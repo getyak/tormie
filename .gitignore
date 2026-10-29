@@ -1,0 +1,19 @@
+# Local operating-system and editor state
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Credentials and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local work and private exports
+work/
+outputs/
+.private/
+*.log
