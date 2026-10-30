@@ -17,7 +17,7 @@ Read `docs/product.md`, `docs/decisions.md` and the relevant files before changi
 
 Use small, reviewable changes. Product-facing text and repository documents are English-first. Do not select a framework, database, hosting platform or license as a side effect of editing the project scaffold.
 
-No application or CI exists yet. Report the checks actually run and any unverified behavior. Do not add badges, example secrets or success claims that imply a running service.
+The live iPhone client and tag-driven internal TestFlight pipeline exist. Read `docs/testflight.md` before releasing. Run native checks and verify a simulator or device build for native changes. Report checks actually run, Apple processing/distribution status and unverified device behavior separately. This does not establish public production readiness.
 
 Keep credentials, private records, account-specific administration links, local exports and temporary assets out of Git. Use synthetic content when a demonstration needs data, and label it as synthetic.
 

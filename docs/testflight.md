@@ -26,3 +26,7 @@ Edit `apps/ios/Release/WhatToTest.txt` before tagging to update the version's te
 ## Verification
 
 The workflow only succeeds after Apple reports valid processing, the internal group contains the build and its internal state is `IN_BETA_TESTING`. Automated distribution is distinct from physical-device acceptance: gestures, haptics, accessibility speech and native identity-provider completion still require device checks. An expired certificate, agreement, revoked API key or Apple outage can block later releases and must be corrected before retrying.
+
+## First verified release — October 30, 2026
+
+Tag `v0.1.0` triggered the workflow without a manual build or upload. Cloud native checks passed (157 checks), the signed archive/export and upload succeeded, Apple processing reached `VALID`, and build `1001` reached `IN_BETA_TESTING` in Private Preview. The group contains one existing owner tester; the build audience is `INTERNAL_ONLY`, with no external beta review. The separate local source check and existing Node suite passed (211 checks). The App Store Connect interface also displayed **Testing**. No physical TestFlight installation is claimed.
