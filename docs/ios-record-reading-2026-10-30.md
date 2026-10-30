@@ -53,3 +53,8 @@ Physical owner-account scrolling, hardware haptics and VoiceOver speech still ne
 
 
 Final local verification: **180 native checks passed**, source/document checks passed, and the current Release simulator target built successfully. Isolated-device touch checks passed for short-card inactivity, body expansion/collapse, more menu, native leading action, explicit unsent reference, closing an action, closed-card left navigation, conversation return, vertical reading and opening a second row before navigating from the first. The shared reveal owner is scoped to a weakly keyed list, with weak cell ownership. No private hierarchy names or authentication changes are involved.
+
+
+Internal release: `v0.1.1` / build `1002` completed cloud native checks, archive, export and upload. Apple processing reached `VALID`; Private Preview contains the build and reports `IN_BETA_TESTING`. The first distribution check encountered Apple's transient internal-group 422 while membership caught up. The retry reused the existing build and passed. Future tags use the GET-only automatic-group waiter, covered by three release tests and checked against the actual installable build. Tester membership and public access remain unchanged.
+
+The additional full working-tree Node run after the release-script change passed 218 of 220 tests. Two tests in the separate uncommitted Web workspace failed around compact/sidebar navigation (`card-workspace.test.cjs` and `layout-polish.test.cjs`). Web sources are outside this native change. These results do not invalidate the passing native build/checks, and are not claimed as an all-platform pass.

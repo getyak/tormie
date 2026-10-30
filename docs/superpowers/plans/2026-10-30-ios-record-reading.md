@@ -21,4 +21,4 @@
 - [x] Add background feed preparation, fast timestamp parsing and no-op merge/persistence guards. Test date ordering, calendar grouping and concurrent/account changes.
 - [x] Replace record scroll content with native List sections. Add shared more/long-press actions, explicit leading quote action and six-line expandable text.
 - [x] Build the Release simulator target. Verify reading, expand/collapse, right-swipe reference, short-card inactivity and accessibility actions with synthetic content.
-- [ ] Review changes, run native/source checks, document timings and limits, then publish the next internal TestFlight version using a tag.
+- [x] Review changes, run native/source checks, document timings and limits, then publish the next internal TestFlight version using a tag.
