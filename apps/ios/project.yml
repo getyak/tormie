@@ -1,0 +1,64 @@
+name: Tormie
+options:
+  bundleIdPrefix: com.tormie
+  deploymentTarget:
+    iOS: "26.0"
+  groupSortPosition: top
+settings:
+  base:
+    DEVELOPMENT_TEAM: 6RG2F8YY59
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Tormie:
+    type: application
+    platform: iOS
+    sources:
+      - path: TormieReleaseApp.swift
+      - path: TormieCompanion.swift
+      - path: InteractionCore.swift
+      - path: LiveCore.swift
+      - path: ServiceClient.swift
+      - path: SecureSession.swift
+      - path: WorkspaceStore.swift
+      - path: SyncDrain.swift
+      - path: AudioDraftStore.swift
+      - path: NativeOAuth.swift
+      - path: VoiceCapture.swift
+      - path: MediaPreviewCore.swift
+      - path: LiveMedia.swift
+      - path: LiveWorkspace.swift
+      - path: LiveSheets.swift
+      - path: build/release-resources/Assets.xcassets
+        buildPhase: resources
+      - path: build/release-resources/TormieAssets
+        type: folder
+        buildPhase: resources
+      - path: Release/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: Tormie
+        PRODUCT_BUNDLE_IDENTIFIER: com.tormie.app
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Release/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Release/Tormie.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_BITCODE: NO
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
+          SWIFT_COMPILATION_MODE: wholemodule
+          DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+          VALIDATE_PRODUCT: YES
+    scheme:
+      archive:
+        config: Release

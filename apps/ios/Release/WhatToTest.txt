@@ -1,0 +1,10 @@
+Tormie — Private Preview
+
+Keep a thought, a voice note, a photo or a file. Return to the original whenever you need it, or continue the conversation with its source in view.
+
+Please try:
+• Moving between Records and Chat, then opening a source or image.
+• Capturing a note and recording audio. Transcription begins only when you choose it.
+• Returning to an unfinished text draft and reconnecting after a brief interruption.
+
+This preview uses the approved private workspace. Connect to its private network before signing in. Some provider and device flows are still being verified.
