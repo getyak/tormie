@@ -1,0 +1,765 @@
+import AVKit
+import CryptoKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct LiveCaptureSheet: View {
+  @Bindable var store: WorkspaceStore
+  var startWithAttachment = false
+  @Environment(\.dismiss) private var dismiss
+  @State private var saving = false
+  @State private var chooseFile = false
+  @State private var localError: String?
+  @FocusState private var focused: Bool
+  var body: some View {
+    NavigationStack {
+      VStack(alignment: .leading, spacing: 16) {
+        TextEditor(text: $store.recordDraft).font(.body).focused($focused).scrollContentBackground(
+          .hidden
+        ).frame(minHeight: 120).accessibilityLabel("Original record").accessibilityIdentifier(
+          "record-draft")
+        if let error = localError {
+          WorkspaceStateView(
+            kind: .error, title: "Couldn’t save this record", message: error, compact: true)
+        }
+        Button {
+          focused = false
+          chooseFile = true
+        } label: {
+          Label("Attach a photo, video or file", systemImage: "paperclip").frame(minHeight: 44)
+        }.disabled(saving)
+        Text("Your original words stay intact. A brief AI response is optional after saving.")
+          .font(.footnote).foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }.padding(20).navigationTitle("Leave a record").navigationBarTitleDisplayMode(.inline).toolbar
+      {
+        ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() }.disabled(saving) }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button {
+            localError = nil
+            saving = true
+            Task {
+              if await store.saveRecord() {
+                dismiss()
+              } else {
+                localError = store.error
+              }
+              saving = false
+            }
+          } label: {
+            if saving { ProgressView() } else { Text("Save") }
+          }.disabled(saving || OriginalText.validate(store.recordDraft) == nil)
+            .accessibilityIdentifier("record-save")
+        }
+      }.task {
+        if startWithAttachment {
+          focused = false
+          chooseFile = true
+        } else {
+          focused = true
+        }
+      }
+        .fileImporter(
+          isPresented: $chooseFile, allowedContentTypes: [.data], allowsMultipleSelection: false
+        ) { result in
+          if case .success(let urls) = result, let url = urls.first { Task { await attach(url) } }
+        }
+    }
+  }
+  private func attach(_ url: URL) async {
+    guard let client = store.client else { return }
+    localError = nil
+    saving = true
+    defer { saving = false }
+    focused = false
+    let access = url.startAccessingSecurityScopedResource()
+    defer { if access { url.stopAccessingSecurityScopedResource() } }
+    do {
+      let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+      guard (values.fileSize ?? 0) <= 30_000_000 else {
+        throw WorkspaceError.server("Choose a file smaller than 30 MB.")
+      }
+      let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first!.appendingPathComponent("Tormie-Attachment-Drafts")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let original = folder.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
+      try FileManager.default.copyItem(at: url, to: original)
+      let bytes = try Data(contentsOf: original)
+      let type = values.contentType ?? .data
+      let asset = try await client.upload(
+        data: bytes, filename: url.lastPathComponent,
+        contentType: type.preferredMIMEType ?? "application/octet-stream",
+        sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(), id: UUID())
+      let kind =
+        type.conforms(to: .image) ? "image" : (type.conforms(to: .movie) ? "video" : "file")
+      try await store.saveAttachment(asset: asset, kind: kind)
+      dismiss()
+    } catch {
+      localError =
+        "The attachment did not sync. A local draft copy is retained; your text is unchanged."
+    }
+  }
+}
+struct LiveVoiceSheet: View {
+  @Bindable var store: WorkspaceStore
+  @State private var capture = VoiceCapture()
+  @State private var saving = false
+  @State private var error: String?
+  @Environment(\.dismiss) private var dismiss
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 24) {
+          TormieCompanion(
+            state: capture.recording ? .listening : .idle, size: 88, animated: capture.recording
+          ).frame(maxWidth: .infinity).padding(.top, 24)
+          Text(capture.recording ? "Recording your original audio" : "A voice record").font(
+            .title2.weight(.medium))
+          Text(
+            "Recordings stay with this account on this device. Return here to share or retry them. Only the audio you choose is sent for transcription."
+          ).font(.body).foregroundStyle(.secondary)
+          if capture.recording, let start = capture.startedAt {
+            Text(start, style: .timer).font(.title.monospacedDigit()).frame(maxWidth: .infinity)
+          }
+          Button {
+            Task { if capture.recording { capture.stop() } else { await capture.start() } }
+          } label: {
+            Label(
+              capture.recording ? "Stop recording" : "Start recording",
+              systemImage: capture.recording ? "stop.fill" : "mic.fill"
+            ).frame(maxWidth: .infinity, minHeight: 52)
+          }.buttonStyle(.borderedProminent).disabled(saving)
+          if !capture.recording, !capture.drafts.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+              Text("Recordings on this device").font(.headline)
+              ForEach(capture.drafts) { draft in
+                Button {
+                  error = nil
+                  capture.select(draft.id)
+                } label: {
+                  HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                      Text(
+                        draft.phase == "recording"
+                          ? "Interrupted recording"
+                          : (draft.pendingCapture == nil ? "Original recording" : "Pending save"))
+                      Text(draft.createdAt).font(.caption.monospacedDigit()).foregroundStyle(
+                        .secondary)
+                    }
+                    Spacer()
+                    if capture.selectedID == draft.id {
+                      Image(systemName: "checkmark").accessibilityLabel("Selected")
+                    }
+                  }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(
+                    .vertical, 5)
+                }.buttonStyle(.plain).disabled(saving)
+              }
+            }
+          }
+          if let url = capture.savedURL, let draft = capture.selected, !capture.recording {
+            ShareLink(item: url) {
+              Label("Share original recording", systemImage: "square.and.arrow.up").frame(
+                minHeight: 44)
+            }
+            if draft.pendingCapture != nil {
+              Text("A save is waiting. Retry keeps the same recording and saved text.").font(
+                .footnote
+              ).foregroundStyle(.secondary)
+            }
+            if store.config?.capabilities.voice == true, draft.pendingCapture == nil {
+              Button {
+                Task { await transcribe(draft, url: url) }
+              } label: {
+                Label("Save audio and transcribe", systemImage: "text.bubble").frame(
+                  maxWidth: .infinity, minHeight: 48)
+              }.buttonStyle(.borderedProminent).disabled(saving)
+            } else if store.config?.capabilities.voice != true {
+              Text("Transcription is unavailable. You can still save or share the original audio.")
+                .font(.footnote).foregroundStyle(.secondary)
+            }
+            Button("Save original audio") { Task { await saveOriginal(draft, url: url) } }
+              .buttonStyle(.borderedProminent).disabled(saving).frame(minHeight: 44)
+            Text(
+              "Your recording stays here until it’s saved. If saving doesn’t finish, you can try again."
+            ).font(.caption).foregroundStyle(.secondary)
+          }
+          if saving {
+            WorkspaceStateView(kind: .loading, title: "Saving recording…", compact: true)
+          }
+          if let error = error ?? capture.error {
+            WorkspaceStateView(
+              kind: .error, title: "Recording needs your attention", message: error, compact: true)
+          }
+        }.padding(24)
+      }.navigationTitle("Voice").navigationBarTitleDisplayMode(.inline).toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Close") {
+            capture.stop()
+            dismiss()
+          }.disabled(saving)
+        }
+      }
+    }.task(id: store.state?.identity.storageKey) { capture.bind(identity: store.state?.identity) }
+      .onDisappear { capture.stop() }
+  }
+  private func audio(_ url: URL) throws -> Data {
+    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+    guard size <= 30_000_000 else {
+      throw WorkspaceError.server(
+        "This recording is too large to upload. You can share its original from this device.")
+    }
+    return try Data(contentsOf: url)
+  }
+  private func assertOwner(_ draft: AudioDraft) throws {
+    guard store.state?.identity == draft.identity else { throw AudioDraftError.wrongOwner }
+    try Task.checkCancellation()
+  }
+  private func commit(_ pending: QueuedCapture, draft: AudioDraft) async throws {
+    try assertOwner(draft)
+    if draft.pendingCapture == nil { try capture.keepPending(pending, for: draft) }
+    let record = try await store.confirmAudioCapture(pending, identity: draft.identity)
+    try assertOwner(draft)
+    try capture.confirmLinked(draft, recordID: record.id)
+    dismiss()
+  }
+  private func transcribe(_ draft: AudioDraft, url: URL) async {
+    guard let client = store.client else { return }
+    saving = true
+    error = nil
+    defer { saving = false }
+    do {
+      try assertOwner(draft)
+      if let pending = draft.pendingCapture {
+        try await commit(pending, draft: draft)
+        return
+      }
+      let response = try await client.transcribe(data: audio(url), filename: url.lastPathComponent)
+      try assertOwner(draft)
+      let pending = QueuedCapture(
+        id: draft.id, text: response.transcript.text, createdAt: draft.createdAt, kind: "audio",
+        asset: response.asset, transcriptProvider: response.transcript.provider,
+        timezone: draft.timezone)
+      try await commit(pending, draft: draft)
+    } catch {
+      self.error =
+        "The original remains in this account’s recordings on this device. Transcription or saving did not finish. Retry, save the original audio, or share it."
+      capture.reload()
+    }
+  }
+  private func saveOriginal(_ draft: AudioDraft, url: URL) async {
+    guard let client = store.client else { return }
+    saving = true
+    error = nil
+    defer { saving = false }
+    do {
+      try assertOwner(draft)
+      if let pending = draft.pendingCapture {
+        try await commit(pending, draft: draft)
+        return
+      }
+      let bytes = try audio(url)
+      let asset = try await client.upload(
+        data: bytes, filename: url.lastPathComponent, contentType: "audio/mp4",
+        sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(), id: draft.id)
+      try assertOwner(draft)
+      let pending = QueuedCapture(
+        id: draft.id, text: "", createdAt: draft.createdAt, kind: "audio", asset: asset,
+        timezone: draft.timezone)
+      try await commit(pending, draft: draft)
+    } catch {
+      self.error =
+        "Saving didn’t finish. The original recording is still in this account on this device. Try again or share it."
+      capture.reload()
+    }
+  }
+}
+struct LiveSettings: View {
+  @Bindable var store: WorkspaceStore
+  @State private var password = ""
+  @State private var passwordBusy = false
+  @State private var passwordSaved = false
+  @Environment(\.dismiss) private var dismiss
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          HStack(spacing: 14) {
+            TormieCompanion(state: .idle, size: 64)
+            VStack(alignment: .leading, spacing: 6) {
+              Text("Tormie").font(.title2.weight(.semibold))
+              Text("Your little paper companion.").font(.footnote).foregroundStyle(.secondary)
+            }
+          }.padding(.vertical, 6)
+        }
+        Section("Account") {
+          if let email = store.session?.user.email { Text(email).textSelection(.enabled) }
+          if let providers = store.session?.user.providers {
+            LabeledContent("Sign-in methods", value: providers.map(signInName).joined(separator: ", "))
+          }
+        }
+        Section {
+          DisclosureGroup("Sign-in help") {
+            if let url = URL(string: store.serverAddress) {
+              Link("Manage sign-in methods on the web", destination: url)
+            }
+            Text(
+              "Sign in to your existing account on the web before adding another sign-in method. This keeps your records together."
+            ).font(.footnote).foregroundStyle(.secondary)
+            Text(
+              "Matching email addresses do not combine accounts automatically. Apple private relay addresses may need a linked sign-in method."
+            ).font(.footnote).foregroundStyle(.secondary)
+          }
+        }
+        Section("Password") {
+          SecureField("New password", text: $password).textContentType(.newPassword)
+          Button(passwordSaved ? "Password saved" : "Add or change password") {
+            passwordSaved = false
+            passwordBusy = true
+            Task {
+              if await store.setPassword(password) {
+                password = ""
+                passwordSaved = true
+              }
+              passwordBusy = false
+            }
+          }.disabled(password.isEmpty || passwordBusy)
+          if passwordBusy {
+            WorkspaceStateView(kind: .loading, title: "Saving password…", compact: true)
+          } else if passwordSaved {
+            WorkspaceStateView(kind: .notice, title: "Password saved", compact: true)
+          }
+        }
+        Section("Capture") {
+          Toggle("Brief AI response after saving", isOn: $store.aiAfterCapture).onChange(
+            of: store.aiAfterCapture
+          ) { _, value in UserDefaults.standard.set(value, forKey: "tormie.live.capture-ai") }
+          Text(
+            "Your originals are saved before Tormie replies. Imported records never request a reply automatically."
+          ).font(.footnote).foregroundStyle(.secondary)
+        }
+        if let error = store.error {
+          Section {
+            WorkspaceStateView(
+              kind: .error, title: "This action didn’t finish", message: error, compact: true)
+          }
+        }
+        Section {
+          Button("Sync now") { Task { await store.refresh() } }
+          Button("Sign out", role: .destructive) {
+            Task {
+              await store.logout()
+              dismiss()
+            }
+          }
+        }
+      }.navigationTitle("Account").navigationBarTitleDisplayMode(.inline).toolbar {
+        ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+      }
+    }
+  }
+  private func signInName(_ provider: String) -> String {
+    switch provider {
+    case "apple": "Apple"
+    case "google": "Google"
+    case "email", "password": "Email"
+    default: provider.capitalized
+    }
+  }
+}
+struct LiveSearch: View {
+  @Bindable var store: WorkspaceStore
+  var onSelect: (ServiceRecord) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var results: [ServiceRecord] = []
+  @State private var cursor: String?
+  @State private var busy = true
+  @State private var query = ""
+  @State private var completedQuery: String?
+  @State private var error: String?
+  var body: some View {
+    NavigationStack {
+      List {
+        if let error, !results.isEmpty, completedQuery == query {
+          WorkspaceStateView(
+            kind: .error, title: "Search didn’t finish", message: error, compact: true,
+            actionTitle: "Try again", action: { Task { await search(more: false) } })
+            .listRowSeparator(.hidden)
+        }
+        ForEach(results) { record in
+          Button {
+            onSelect(record)
+          } label: {
+            VStack(alignment: .leading, spacing: 8) {
+              Text(record.text.isEmpty ? "Attachment" : record.text).font(.body).lineLimit(4)
+              Text(String(record.capturedAt.prefix(10)) + " · " + (record.meta?.source ?? "record"))
+                .font(.caption).foregroundStyle(.secondary)
+            }.padding(.vertical, 8)
+          }.buttonStyle(.plain)
+        }
+        if cursor != nil {
+          if busy || completedQuery != query {
+            WorkspaceStateView(
+              kind: .loading,
+              title: completedQuery == query ? "Loading more results…" : "Searching…", compact: true)
+              .listRowSeparator(.hidden)
+          } else {
+            Button("Load more results") { Task { await search(more: true) } }
+          }
+        }
+      }.listStyle(.plain).overlay {
+        if results.isEmpty {
+          if busy || completedQuery != query {
+            WorkspaceStateView(kind: .loading, title: "Searching…")
+          } else if let error {
+            WorkspaceStateView(
+              kind: .error, title: "Search didn’t finish", message: error,
+              actionTitle: "Try again", action: { Task { await search(more: false) } })
+          } else {
+            WorkspaceStateView(
+              kind: .empty,
+              title: query.isEmpty ? "No records yet" : "No matching records",
+              message: query.isEmpty
+                ? "Your saved records will appear here."
+                : "Try another word or tag from your original records.")
+          }
+        }
+      }.searchable(text: $query, prompt: "Search original words or tags")
+        .navigationTitle("Search records").navigationBarTitleDisplayMode(.inline).toolbar {
+          ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+        }.task(id: query) {
+          busy = true
+          do {
+            try await Task.sleep(for: .milliseconds(300))
+            try Task.checkCancellation()
+            await search(more: false)
+          } catch {}
+        }
+    }
+  }
+  private func search(more: Bool) async {
+    let originalQuery = query
+    guard let client = store.client else {
+      busy = false
+      completedQuery = originalQuery
+      error = "Search is unavailable. Please try again."
+      return
+    }
+    busy = true
+    error = nil
+    defer {
+      if !Task.isCancelled, query == originalQuery {
+        completedQuery = originalQuery
+        busy = false
+      }
+    }
+    do {
+      let page = try await client.records(cursor: more ? cursor : nil, query: originalQuery)
+      guard !Task.isCancelled, query == originalQuery else { return }
+      results = more ? results + page.records : page.records
+      cursor = page.nextCursor
+      error = nil
+    } catch { if !Task.isCancelled { self.error = "Search did not finish. Please try again." } }
+  }
+}
+struct LiveRecordDetail: View {
+  @Bindable var store: WorkspaceStore
+  let record: ServiceRecord
+  @Environment(\.dismiss) private var dismiss
+  @State private var editing = false
+  @State private var draft = ""
+  @State private var saving = false
+  var current: ServiceRecord { store.inspectedRecord?.record ?? record }
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 20) {
+          Text(current.capturedAt).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          if current.bodyIsDerivedTranscript {
+            Text("Derived transcript").font(.headline)
+            if let provider = current.meta?.transcript?.provider {
+              Text("Transcribed by " + provider).font(.caption).foregroundStyle(.secondary)
+            }
+          } else if current.kind == "audio" {
+            Text("Source text").font(.headline)
+          }
+          if editing {
+            TextEditor(text: $draft).font(.body).frame(minHeight: 230)
+          } else {
+            Text(current.text).font(.body).lineSpacing(5).textSelection(.enabled)
+          }
+          if let assets = current.assets {
+            ForEach(assets) { asset in
+              LiveAssetView(client: store.client, asset: asset, identity: store.state?.identity)
+            }
+          }
+          if let meta = current.meta {
+            VStack(alignment: .leading, spacing: 8) {
+              Text("Source").font(.headline)
+              Text(meta.source ?? "Unknown source")
+              if let id = meta.sourceID { Text(id).font(.caption).textSelection(.enabled) }
+              if let hash = meta.sourceHash {
+                DisclosureGroup("Source fingerprint") {
+                  Text(hash).font(.caption.monospaced()).textSelection(.enabled)
+                }
+              }
+              if let timezone = meta.timezone {
+                Text(timezone).font(.caption).foregroundStyle(.secondary)
+              }
+              if let html = meta.originalHTML {
+                DisclosureGroup("Original imported HTML") {
+                  Text(html).font(.footnote.monospaced()).textSelection(.enabled)
+                }
+              }
+            }
+          }
+          Text("Version \(current.version)").font(.footnote).foregroundStyle(.secondary)
+          if let versions = store.inspectedRecord?.versions, !versions.isEmpty {
+            Divider()
+            Text("Previous versions").font(.headline)
+            ForEach(versions) { version in
+              VStack(alignment: .leading, spacing: 7) {
+                Text("Version \(version.version)").font(.caption.weight(.semibold))
+                Text(version.text).font(.body).textSelection(.enabled)
+              }
+            }
+          }
+          if store.detailLoading {
+            WorkspaceStateView(kind: .loading, title: "Loading previous versions…", compact: true)
+          } else if let error = store.detailError {
+            WorkspaceStateView(
+              kind: .error, title: "Couldn’t load previous versions", message: error, compact: true,
+              actionTitle: "Try again", action: { Task { await store.open(record) } })
+          }
+          if let error = store.error {
+            WorkspaceStateView(
+              kind: .error, title: "This action didn’t finish", message: error, compact: true)
+          }
+          if saving {
+            WorkspaceStateView(kind: .loading, title: "Saving this version…", compact: true)
+          }
+          if !editing {
+            Button("Reference in conversation") {
+              store.referenceRecord(current)
+              dismiss()
+            }.frame(minHeight: 44)
+            if store.config?.capabilities.ai == true {
+              Button("Ask Tormie about this record") {
+                Task { await store.requestFeedback(current) }
+              }.frame(minHeight: 44)
+            }
+          }
+        }.padding(24)
+      }.navigationTitle("Original record").navigationBarTitleDisplayMode(.inline).toolbar {
+        ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() }.disabled(saving) }
+        ToolbarItem(placement: .topBarTrailing) {
+          if editing {
+            Button("Save version") {
+              saving = true
+              Task {
+                if await store.edit(record: current, text: draft) { editing = false }
+                saving = false
+              }
+            }.disabled(saving || OriginalText.validate(draft) == nil)
+          } else {
+            Button("Edit") {
+              draft = current.text
+              editing = true
+            }
+          }
+        }
+      }
+    }
+  }
+}
+struct LiveSourceSheet: View {
+  @Bindable var store: WorkspaceStore
+  let source: SourceReference
+  var referencedAssets: [ServiceAsset] = []
+  @Environment(\.dismiss) private var dismiss
+  @State private var original: ServiceRecord?
+  @State private var originalOwner: WorkspaceIdentity?
+  @State private var error: String?
+  @State private var loading = true
+  @State private var showCurrent = false
+  private var currentOriginal: ServiceRecord? {
+    originalOwner == store.state?.identity ? original : nil
+  }
+  private var exactAssets: [ServiceAsset] {
+    if !referencedAssets.isEmpty { return referencedAssets }
+    return currentOriginal?.version == source.version ? (currentOriginal?.assets ?? []) : []
+  }
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 20) {
+          Text("Referenced record · version \(source.version)").font(.headline)
+          if !source.quote.isEmpty {
+            Text(source.quote).font(.body).lineSpacing(5).textSelection(.enabled)
+          }
+          ForEach(exactAssets) { asset in
+            LiveAssetView(client: store.client, asset: asset, identity: store.state?.identity)
+          }
+          Text("Later edits do not replace this reference.").font(.footnote).foregroundStyle(.secondary)
+          if let original = currentOriginal, original.version != source.version {
+            DisclosureGroup("Current original · version \(original.version)", isExpanded: $showCurrent) {
+              if showCurrent {
+                VStack(alignment: .leading, spacing: 16) {
+                  Text(original.text).font(.body).textSelection(.enabled)
+                  ForEach(original.assets ?? []) { asset in
+                    LiveAssetView(client: store.client, asset: asset, identity: store.state?.identity)
+                  }
+                }.padding(.top, 12)
+              }
+            }
+          }
+          if loading {
+            WorkspaceStateView(kind: .loading, title: "Loading original…", compact: true)
+          } else if let error {
+            WorkspaceStateView(kind: .error, title: "Couldn’t load the current original", message: error,
+              compact: true, actionTitle: "Try again", action: { Task { await loadOriginal() } })
+          }
+        }.padding(24)
+      }.navigationTitle("Source").navigationBarTitleDisplayMode(.inline).toolbar {
+        ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+      }
+    }.task(id: source.contextKey + "|" + (store.state?.identity.storageKey ?? "")) { await loadOriginal() }
+  }
+  private func loadOriginal() async {
+    let owner = store.state?.identity
+    if originalOwner != owner { original = nil; showCurrent = false }
+    originalOwner = owner
+    loading = true
+    error = nil
+    defer { if store.state?.identity == owner { loading = false } }
+    do {
+      guard let client = store.client else { throw WorkspaceError.notAuthenticated }
+      let result = try await client.record(source.recordID).record
+      try Task.checkCancellation()
+      guard store.state?.identity == owner else { return }
+      guard result.id == source.recordID else { throw WorkspaceError.invalidResponse }
+      original = result
+    } catch {
+      if !Task.isCancelled, store.state?.identity == owner {
+        self.error = "The quoted version remains here. Check your connection and try again."
+      }
+    }
+  }
+}
+struct LiveAssetView: View {
+  let client: ServiceClient?
+  let asset: ServiceAsset
+  var identity: WorkspaceIdentity? = nil
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var previewFailed = false
+  @State private var reloadToken = 0
+  @State private var url: URL?
+  @State private var player: AVPlayer?
+  @State private var error: String?
+  @State private var loading = false
+  @State private var activeRequest = ""
+  @State private var loadTask: Task<Void, Never>?
+  private var requestKey: String { (identity?.storageKey ?? "") + "|" + asset.id + "|" + (asset.sha256 ?? "") }
+  private var readyURL: URL? { activeRequest == requestKey ? url : nil }
+  private var readyPlayer: AVPlayer? { activeRequest == requestKey ? player : nil }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label(asset.filename ?? "Original attachment", systemImage: "paperclip")
+        .font(.subheadline).lineLimit(2)
+      if asset.mimeType?.lowercased().hasPrefix("image/") == true {
+        LiveImagePreview(client: client, identity: identity, asset: asset, height: 280,
+          reloadToken: reloadToken, onFailure: { previewFailed = true })
+        if previewFailed {
+          Button("Reload image") { previewFailed = false; reloadToken += 1 }.frame(minHeight: 44)
+        }
+      } else if asset.mimeType?.hasPrefix("video/") == true {
+        ZStack {
+          Color(.tertiarySystemFill)
+          if let player = readyPlayer {
+            VideoPlayer(player: player).transition(.opacity)
+          } else {
+            Label("Original video", systemImage: "play.rectangle").foregroundStyle(.secondary)
+          }
+        }.frame(height: 220).clipShape(RoundedRectangle(cornerRadius: 12))
+          .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: readyPlayer != nil)
+      } else if asset.mimeType?.hasPrefix("audio/") == true {
+        Group {
+          if let player = readyPlayer {
+          Button {
+            if player.timeControlStatus == .playing { player.pause() } else { player.play() }
+          } label: {
+            Label("Play original audio", systemImage: "play.circle").frame(minHeight: 44)
+          }
+          } else {
+            Label("Original audio", systemImage: "waveform").foregroundStyle(.secondary)
+          }
+        }.frame(minHeight: 52, alignment: .leading)
+      }
+      if let url = readyURL {
+        ShareLink(item: url) {
+          Label("Open or export original", systemImage: "square.and.arrow.up").frame(minHeight: 44)
+        }
+      } else if activeRequest == requestKey, loading {
+        WorkspaceStateView(kind: .loading, title: "Preparing original…", compact: true)
+          .frame(minHeight: 44)
+      } else if activeRequest == requestKey, let error {
+        WorkspaceStateView(kind: .error, title: "Couldn’t open this attachment", message: error,
+          compact: true, actionTitle: "Try again", action: startLoad)
+      } else {
+        Button(action: startLoad) {
+          Label("Load original", systemImage: "arrow.down.circle").frame(minHeight: 44)
+        }
+      }
+    }
+    .task(id: requestKey) { reset() }
+    .onDisappear { loadTask?.cancel(); player?.pause() }
+  }
+  private func reset() {
+    loadTask?.cancel()
+    player?.pause()
+    player = nil
+    url = nil
+    error = nil
+    previewFailed = false
+    loading = false
+    activeRequest = requestKey
+  }
+  private func startLoad() {
+    reset()
+    loading = true
+    loadTask = Task { await load() }
+  }
+  private func load() async {
+    let requested = requestKey
+    defer { if activeRequest == requested { loading = false } }
+    do {
+      guard let client, let identity,
+        (try? WorkspaceIdentity(baseURL: client.baseURL, userID: identity.userID).origin) == identity.origin
+      else { throw WorkspaceError.notAuthenticated }
+      let data = try await client.bytes(asset: asset)
+      try Task.checkCancellation()
+      guard activeRequest == requested else { return }
+      let owner = identity.storageKey
+      let filename = URL(fileURLWithPath: asset.filename ?? "attachment").lastPathComponent
+      let identifier = SHA256.hash(data: Data(asset.id.utf8)).map { String(format: "%02x", $0) }.joined()
+      let file = try await Task.detached(priority: .utility) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Tormie-Asset-Previews/" + owner)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(identifier + "-" + filename)
+        try data.write(to: file, options: .atomic)
+        try FileManager.default.setAttributes(
+          [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
+        return file
+      }.value
+      try Task.checkCancellation()
+      guard activeRequest == requested else { return }
+      url = file
+      if asset.mimeType?.hasPrefix("audio/") == true || asset.mimeType?.hasPrefix("video/") == true {
+        player = AVPlayer(url: file)
+      }
+    } catch {
+      if !Task.isCancelled, activeRequest == requested {
+        self.error = "Your original is unchanged. Check your connection and try again."
+      }
+    }
+  }
+}

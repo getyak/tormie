@@ -1,0 +1,32 @@
+# TestFlight releases
+
+Push an annotated semantic-version tag, such as `v0.1.0`, to publish an internal iPhone preview. The `Publish TestFlight` workflow validates native behavior, prepares the brand assets, signs an archive, uploads it, waits for Apple processing, updates the testing notes and verifies that the build is installable in **Private Preview**.
+
+```sh
+git tag -a v0.1.1 -m "Tormie 0.1.1"
+git push origin v0.1.1
+```
+
+The tag supplies the displayed version. The workflow run number supplies a separate, increasing build number starting at 1001. Use a new tag for a new version; do not move released tags. Re-running a failed job keeps its build number and resumes an already uploaded build rather than uploading it twice. Invalid or incomplete Apple processing fails the job with its status.
+
+## One-time configuration
+
+The repository's encrypted Actions secrets hold `TORMIE_DIST_CERT_BASE64`, `TORMIE_CERT_PASSWORD`, `TORMIE_PROFILE_BASE64`, `ASC_KEY_BASE64`, `ASC_KEY_ID` and `ASC_ISSUER_ID`. No signing material belongs in Git. Only the selected distribution identity is exported; unrelated identities are excluded. Jobs import it into a temporary keychain and remove the keychain, profile and API key on exit. The profile must be an App Store profile for `com.tormie.app` with Sign in with Apple enabled. Renew its certificate/profile before expiry and replace the corresponding secrets.
+
+The runner uses macOS 26 and its supported Xcode, checks for iOS SDK 26 or newer, and generates the project from `apps/ios/project.yml`. See [GitHub's runner software inventory](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md). XcodeGen is installed from Homebrew when absent.
+
+## Release content and audience
+
+`TormieReleaseApp.swift` opens the live workspace directly. The historical `Tormie.swift` demo entry point and its bundled photo/video/text fixtures are excluded from the release target. `prepare-release.py` packages the allowlisted brand artwork and native app icon. The archive is checked for its identity, version, signature and excluded prototype fixtures before export.
+
+The export is internal-TestFlight-only. The workflow requires the existing internal **Private Preview** group, checks that it has no public link and does not add testers. It does not submit an App Store release or request external beta review. Existing internal testers receive subsequent builds through their group. The app currently uses the approved private service; a connected private network is required. Uploading the app does not make that service public.
+
+Edit `apps/ios/Release/WhatToTest.txt` before tagging to update the version's testing notes. The English beta introduction and feedback contact are configured in App Store Connect. Do not put account credentials or private records in review notes or screenshots. The privacy manifest describes the current implementation; it is separate from public App Store privacy disclosures.
+
+## Verification
+
+The workflow only succeeds after Apple reports valid processing, the internal group contains the build and its internal state is `IN_BETA_TESTING`. Automated distribution is distinct from physical-device acceptance: gestures, haptics, accessibility speech and native identity-provider completion still require device checks. An expired certificate, agreement, revoked API key or Apple outage can block later releases and must be corrected before retrying.
+
+## First verified release — October 30, 2026
+
+Tag `v0.1.0` triggered the workflow without a manual build or upload. Cloud native checks passed (157 checks), the signed archive/export and upload succeeded, Apple processing reached `VALID`, and build `1001` reached `IN_BETA_TESTING` in Private Preview. The group contains one existing owner tester; the build audience is `INTERNAL_ONLY`, with no external beta review. The separate local source check and existing Node suite passed (211 checks). The App Store Connect interface also displayed **Testing**. No physical TestFlight installation is claimed.

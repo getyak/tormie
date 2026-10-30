@@ -1,0 +1,158 @@
+import CryptoKit
+import Foundation
+
+// A cache and its outbox belong to both the server origin and canonical user UUID.
+struct WorkspaceIdentity: Codable, Equatable, Sendable {
+  let origin: String
+  let userID: UUID
+  init(baseURL: URL, userID: UUID) throws {
+    guard var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+      let host = parts.host?.lowercased(), parts.user == nil, parts.password == nil,
+      parts.query == nil, parts.fragment == nil, parts.path.isEmpty || parts.path == "/",
+      parts.scheme == "https"
+        || (parts.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(host))
+    else { throw WorkspaceError.invalidServer }
+    parts.host = host
+    parts.path = ""
+    guard let origin = parts.url?.absoluteString else { throw WorkspaceError.invalidServer }
+    self.origin = origin
+    self.userID = userID
+  }
+  var storageKey: String {
+    SHA256.hash(data: Data((origin + "|" + userID.uuidString.lowercased()).utf8)).map {
+      String(format: "%02x", $0)
+    }.joined()
+  }
+}
+enum WorkspaceError: LocalizedError {
+  case invalidServer, invalidResponse, notAuthenticated
+  case server(String)
+  case storage, providerUnavailable
+  case secureStorage(Int32)
+  case invalidSyncCursor
+  var errorDescription: String? {
+    switch self {
+    case .invalidSyncCursor:
+      return
+        "Sync stopped because the service did not advance its cursor. Your saved records remain here; try again."
+    case .invalidServer: return "Enter an HTTPS service address, or a local development address."
+    case .invalidResponse: return "The service returned an unreadable response. Try again."
+    case .notAuthenticated:
+      return "Your session expired. Sign in again; your pending records remain on this device."
+    case .server(let message): return message
+    case .storage: return "This device could not save the record. Keep your draft and try again."
+    case .secureStorage(let status):
+      return "Secure sign-in storage is unavailable (\(status)). Your session has not been saved."
+    case .providerUnavailable: return "This sign-in provider is not configured on the service yet."
+    }
+  }
+}
+struct SourceReference: Codable, Equatable, Sendable {
+  var recordID: String
+  var version: Int
+  var quote: String
+  var contextKey: String { recordID + ":" + String(version) }
+  enum CodingKeys: String, CodingKey {
+    case recordID = "recordId"
+    case version, quote
+  }
+}
+struct QueuedCapture: Codable, Identifiable, Sendable {
+  var id = UUID()
+  var text: String
+  var createdAt: String
+  var kind: String? = nil
+  var asset: ServiceAsset? = nil
+  var transcriptProvider: String? = nil
+  var timezone: String? = nil
+}
+struct CaptureOutbox: Codable, Sendable {
+  var items: [QueuedCapture] = []
+  mutating func enqueue(_ item: QueuedCapture) {
+    if !items.contains(where: { $0.id == item.id }) { items.append(item) }
+  }
+  mutating func acknowledge(_ id: UUID) { items.removeAll { $0.id == id } }
+}
+struct CachedWorkspace: Codable, Sendable {
+  var identity: WorkspaceIdentity
+  var records: [ServiceRecord] = []
+  var messages: [ServiceMessage] = []
+  var pending = CaptureOutbox()
+  var pendingMessages: [QueuedMessage] = []
+  var syncCursor = "0"
+}
+struct WorkspaceCache: Sendable {
+  var root: URL
+  init(
+    root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+      .first!.appendingPathComponent("Tormie-Accounts")
+  ) { self.root = root }
+  func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
+    let url = root.appendingPathComponent(identity.storageKey + ".json")
+    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    let value = try JSONDecoder().decode(CachedWorkspace.self, from: Data(contentsOf: url))
+    guard value.identity == identity else { throw WorkspaceError.storage }
+    return value
+  }
+  func save(_ value: CachedWorkspace) throws {
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let url = root.appendingPathComponent(value.identity.storageKey + ".json")
+    try JSONEncoder().encode(value).write(to: url, options: .atomic)
+    #if os(iOS)
+      try FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+        ofItemAtPath: url.path)
+    #endif
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    var folder = root
+    try folder.setResourceValues(values)
+  }
+}
+// Wire models are defined alongside the service client.
+
+struct QueuedMessage: Codable, Identifiable, Sendable {
+  var id = UUID()
+  var text: String
+  var sources: [SourceReference]
+  var requestAI: Bool
+  var createdAt: String
+}
+
+// Disk I/O and JSON encoding stay off the UI actor. Revision checks prevent a
+// delayed snapshot from overwriting a newer queue or sync cursor.
+actor WorkspaceDisk {
+  private let cache: WorkspaceCache
+  init(cache: WorkspaceCache = WorkspaceCache()) { self.cache = cache }
+  private var revisions: [String: Int] = [:]
+  func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
+    try cache.load(identity: identity)
+  }
+  func save(_ value: CachedWorkspace, revision: Int) throws {
+    guard revision > (revisions[value.identity.storageKey] ?? -1) else { return }
+    try cache.save(value)
+    revisions[value.identity.storageKey] = revision
+  }
+}
+
+enum RecordMerge {
+  static func apply(existing: [ServiceRecord], incoming: [ServiceRecord]) -> [ServiceRecord] {
+    var map = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+    for record in incoming {
+      if let current = map[record.id], current.version > record.version { continue }
+      map[record.id] = record
+    }
+    let whole = ISO8601DateFormatter()
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let timed: [(record: ServiceRecord, time: Double)] = map.values.map { record in
+      (
+        record: record,
+        time: (fractional.date(from: record.capturedAt) ?? whole.date(from: record.capturedAt))?
+          .timeIntervalSince1970 ?? 0
+      )
+    }
+    return timed.sorted { a, b in a.time > b.time || (a.time == b.time && a.record.id > b.record.id)
+    }.map(\.record)
+  }
+}

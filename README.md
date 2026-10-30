@@ -6,9 +6,9 @@ Tormie is an English-first product being designed for quick, voice-first capture
 
 ## Project status
 
-This repository currently contains the product baseline and project setup documents. It does not yet contain an application. Recording, storage, memory processing, sync, encryption and agent connections have not been implemented or verified here.
+The live SwiftUI iPhone client and version-tag TestFlight pipeline are implemented. The first internal preview, 0.1.0 (1001), passed cloud compilation, signing, Apple processing and private-group distribution. It uses the approved private service; a connected private network is required. Physical-device interactions and native provider completion are not fully verified.
 
-The name **Tormie** and domain **tormie.com** were selected on October 30, 2026. The domain is registered; registration does not mean that a product is deployed. The final character design, application stack and hosting platform are still undecided.
+The name **Tormie** and domain **tormie.com** were selected on October 30, 2026. The domain is registered; registration does not mean that a product is deployed. The current beta uses the folded-paper companion. Public infrastructure and production readiness remain separate decisions.
 
 ## Working principles
 
@@ -31,4 +31,9 @@ Start with the [product baseline](docs/product.md), [decision record](docs/decis
 
 ## Development
 
-No runtime, build command or test suite has been selected. There is nothing to install or run yet. Add concrete setup and validation instructions when an implementation stack is chosen.
+Native checks: `bash apps/ios/test.sh` on macOS with Xcode. Release builds use the generated Xcode project in `apps/ios/project.yml` and the allowlisted assets in `design/assets/tormie/`.
+
+
+## iPhone beta releases
+
+Push a semantic-version tag such as `v0.1.1` to build, sign, upload and distribute the app through internal TestFlight automatically. See [the release guide](docs/testflight.md) for credentials, retries and verification boundaries. The first verified workflow and subsequent runs are available in [GitHub Actions](https://github.com/getyak/tormie/actions/workflows/testflight.yml).

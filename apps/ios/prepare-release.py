@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Package only approved brand assets; no account data or demo originals."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+
+IOS = Path(__file__).resolve().parent
+SOURCE = IOS.parent.parent / "design" / "assets" / "tormie"
+OUTPUT = IOS / "build" / "release-resources"
+ARTWORK = ("app-icon", "idle", "wave", "listening", "thinking", "saved", "rest", "photo")
+
+
+def main():
+    # This directory contains generated release resources only. Rebuild it so a
+    # previous local build cannot smuggle extra files into the signed bundle.
+    if OUTPUT.exists():
+        shutil.rmtree(OUTPUT)
+    destination = OUTPUT / "TormieAssets"
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in ARTWORK:
+        source = SOURCE / f"{name}.png"
+        if not source.is_file():
+            raise SystemExit(f"Missing brand asset: {name}")
+        shutil.copy2(source, destination / source.name)
+    catalog = OUTPUT / "Assets.xcassets"
+    icon = catalog / "AppIcon.appiconset"
+    icon.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["sips", "-z", "1024", "1024", str(SOURCE / "app-icon.png"),
+                    "--out", str(icon / "AppIcon-1024.png")], check=True, capture_output=True)
+    (icon / "Contents.json").write_text(json.dumps({
+        "images": [{"filename": "AppIcon-1024.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}],
+        "info": {"author": "xcode", "version": 1},
+    }, indent=2) + "\n")
+    accent = catalog / "AccentColor.colorset"
+    accent.mkdir(parents=True, exist_ok=True)
+    (accent / "Contents.json").write_text(json.dumps({
+        "colors": [{"idiom": "universal", "color": {"color-space": "srgb", "components": {
+            "red": "0.216", "green": "0.353", "blue": "0.294", "alpha": "1.000"}}}],
+        "info": {"author": "xcode", "version": 1},
+    }, indent=2) + "\n")
+    (catalog / "Contents.json").write_text('{"info":{"author":"xcode","version":1}}\n')
+    print("Prepared Tormie release artwork (brand assets only).")
+
+
+if __name__ == "__main__":
+    main()

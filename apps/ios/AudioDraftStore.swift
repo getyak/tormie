@@ -1,0 +1,121 @@
+import Foundation
+
+struct AudioDraft: Codable, Identifiable, Sendable {
+  var id: UUID
+  var identity: WorkspaceIdentity
+  var createdAt: String
+  var timezone: String
+  var phase: String
+  var pendingCapture: QueuedCapture?
+  var linkedRecordID: String?
+}
+enum AudioDraftError: LocalizedError {
+  case wrongOwner, invalidManifest, pendingMismatch, missingAudio
+  var errorDescription: String? {
+    switch self {
+    case .wrongOwner: return "This recording belongs to another account or service."
+    case .invalidManifest:
+      return "A recording recovery entry could not be read. Its audio has not been removed."
+    case .pendingMismatch:
+      return "This recording already has a pending save. Retry that saved version."
+    case .missingAudio: return "The original recording is unavailable on this device."
+    }
+  }
+}
+
+// This directory is intentionally separate from the historical unbound global
+// audio folder. Only the exact origin+UUID directory is ever enumerated.
+struct AudioDraftStore: Sendable {
+  var root: URL
+  init(
+    root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+      .first!.appendingPathComponent("Tormie-Account-Audio")
+  ) { self.root = root }
+  func begin(identity: WorkspaceIdentity) throws -> AudioDraft {
+    let draft = AudioDraft(
+      id: UUID(), identity: identity, createdAt: ISO8601DateFormatter().string(from: Date()),
+      timezone: TimeZone.current.identifier, phase: "recording")
+    try write(draft)
+    return draft
+  }
+  func load(identity: WorkspaceIdentity, id: UUID) throws -> AudioDraft {
+    let draft = try JSONDecoder().decode(
+      AudioDraft.self, from: Data(contentsOf: manifestURL(identity: identity, id: id)))
+    guard draft.identity == identity else { throw AudioDraftError.wrongOwner }
+    guard draft.id == id, ["recording", "ready", "linked"].contains(draft.phase) else {
+      throw AudioDraftError.invalidManifest
+    }
+    return draft
+  }
+  func audioURL(identity: WorkspaceIdentity, draft: AudioDraft) throws -> URL {
+    guard draft.identity == identity else { throw AudioDraftError.wrongOwner }
+    // The path comes from the UUID, never from mutable manifest filenames.
+    return folder(identity).appendingPathComponent(draft.id.uuidString.lowercased() + ".m4a")
+  }
+  func recoverable(identity: WorkspaceIdentity) throws -> [AudioDraft] {
+    let directory = folder(identity)
+    guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+    var drafts: [AudioDraft] = []
+    for file in try FileManager.default.contentsOfDirectory(
+      at: directory, includingPropertiesForKeys: nil) where file.pathExtension == "json"
+    {
+      guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else {
+        throw AudioDraftError.invalidManifest
+      }
+      let draft = try load(identity: identity, id: id)
+      let audio = try audioURL(identity: identity, draft: draft)
+      let size = (try? audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+      if draft.linkedRecordID == nil, size > 0 { drafts.append(draft) }
+    }
+    return drafts.sorted {
+      $0.createdAt > $1.createdAt
+        || ($0.createdAt == $1.createdAt && $0.id.uuidString > $1.id.uuidString)
+    }
+  }
+  func finish(identity: WorkspaceIdentity, id: UUID) throws {
+    var draft = try load(identity: identity, id: id)
+    let audio = try audioURL(identity: identity, draft: draft)
+    guard (try audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 > 0 else {
+      throw AudioDraftError.missingAudio
+    }
+    draft.phase = "ready"
+    try write(draft)
+  }
+  func keepPending(identity: WorkspaceIdentity, id: UUID, capture: QueuedCapture) throws {
+    var draft = try load(identity: identity, id: id)
+    guard capture.id == id, draft.linkedRecordID == nil else {
+      throw AudioDraftError.pendingMismatch
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    if let pending = draft.pendingCapture, try encoder.encode(pending) != encoder.encode(capture) {
+      throw AudioDraftError.pendingMismatch
+    }
+    draft.pendingCapture = capture
+    try write(draft)
+  }
+  func confirmLinked(identity: WorkspaceIdentity, id: UUID, recordID: String) throws {
+    guard !recordID.isEmpty else { throw AudioDraftError.invalidManifest }
+    var draft = try load(identity: identity, id: id)
+    draft.linkedRecordID = recordID
+    draft.phase = "linked"
+    try write(draft)
+  }
+  private func folder(_ identity: WorkspaceIdentity) -> URL {
+    root.appendingPathComponent(identity.storageKey, isDirectory: true)
+  }
+  private func manifestURL(identity: WorkspaceIdentity, id: UUID) -> URL {
+    folder(identity).appendingPathComponent(id.uuidString.lowercased() + ".json")
+  }
+  private func write(_ draft: AudioDraft) throws {
+    let directory = folder(draft.identity)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let target = manifestURL(identity: draft.identity, id: draft.id)
+    try JSONEncoder().encode(draft).write(to: target, options: .atomic)
+    #if os(iOS)
+      try FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+        ofItemAtPath: target.path)
+    #endif
+  }
+}

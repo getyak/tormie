@@ -16,4 +16,24 @@ Thumbs.db
 work/
 outputs/
 .private/
+.local/
 *.log
+
+# Dependencies, local validation and simulator products
+node_modules/
+.venv/
+__pycache__/
+.playwright-cli/
+test-results/
+playwright-report/
+apps/ios/build/
+*.xcuserstate
+xcuserdata/
+
+# Generated Xcode project, signing and distribution outputs
+apps/ios/Tormie.xcodeproj/
+*.p8
+*.p12
+*.mobileprovision
+*.xcarchive/
+*.ipa

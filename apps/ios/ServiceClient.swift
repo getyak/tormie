@@ -1,0 +1,454 @@
+import CryptoKit
+import Foundation
+
+struct ServiceUser: Codable, Equatable, Sendable {
+  var id: UUID
+  var email: String?
+  var providers: [String]?
+}
+struct ServiceSession: Codable, Sendable {
+  var user: ServiceUser
+  var accessToken: String
+  var expiresAt: String?
+}
+struct AuthResponse: Decodable, Sendable {
+  var user: ServiceUser?
+  var accessToken: String?
+  var expiresAt: String?
+  var confirmationRequired: Bool?
+}
+struct ServiceConfig: Decodable, Sendable {
+  struct Auth: Decodable, Sendable {
+    var mode: String
+    var providers: [String: Bool]
+    var identityLinking: Bool?
+  }
+  struct Capabilities: Decodable, Sendable {
+    var ai: Bool
+    var voice: Bool
+    var sync: Bool
+  }
+  var auth: Auth
+  var capabilities: Capabilities
+}
+struct RecordMetadata: Codable, Sendable {
+  var source: String?
+  var sourceID: String?
+  var timezone: String?
+  var originalHTML: String?
+  var sourceHash: String?
+  var schemaVersion: Int?
+  var textSha256: String?
+  var transcript: TranscriptProvenance?
+  var textLayer: String?
+  enum CodingKeys: String, CodingKey {
+    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer
+    case sourceID = "sourceId"
+    case timezone
+    case originalHTML = "originalHtml"
+  }
+}
+struct TranscriptProvenance: Codable, Sendable {
+  var provider: String
+  var derived: Bool
+  var originalAssetID: String?
+  enum CodingKeys: String, CodingKey {
+    case provider, derived
+    case originalAssetID = "originalAssetId"
+  }
+}
+struct ServiceAsset: Codable, Identifiable, Sendable {
+  var id: String
+  var sha256: String?
+  var filename: String?
+  var mimeType: String?
+  var sizeBytes: Int?
+  var url: String?
+}
+struct ServiceRecord: Codable, Identifiable, Sendable {
+  var id: String
+  var text: String
+  var kind: String
+  var capturedAt: String
+  var createdAt: String?
+  var updatedAt: String?
+  var version: Int
+  var tags: [String]?
+  var assets: [ServiceAsset]?
+  var meta: RecordMetadata?
+  var bodyIsDerivedTranscript: Bool {
+    if let layer = meta?.textLayer { return layer == "derived_transcript" }
+    return meta?.source == "ios" && meta?.transcript?.derived == true
+  }
+  var reference: SourceReference { SourceReference(recordID: id, version: version, quote: text) }
+}
+struct RecordPage: Decodable, Sendable {
+  var records: [ServiceRecord]
+  var nextCursor: String?
+  var total: Int
+}
+struct RecordResponse: Decodable, Sendable {
+  var record: ServiceRecord
+  var versions: [RecordVersion]?
+}
+struct RecordVersion: Decodable, Identifiable, Sendable {
+  var version: Int
+  var text: String
+  var createdAt: String?
+  var id: Int { version }
+}
+struct ServiceMessage: Codable, Identifiable, Sendable {
+  var id: String
+  var conversationID: String?
+  var role: String
+  var text: String
+  var sources: [SourceReference]?
+  var createdAt: String
+  var status: String?
+  enum CodingKeys: String, CodingKey {
+    case id
+    case conversationID = "conversationId"
+    case role, text, sources, createdAt, status
+  }
+}
+struct MessagePage: Decodable, Sendable {
+  var messages: [ServiceMessage]
+  var nextCursor: String?
+}
+struct ServiceRun: Decodable, Sendable {
+  var id: String?
+  var status: String
+  var messageID: String?
+  var partialText: String?
+  var error: RunError?
+  enum CodingKeys: String, CodingKey {
+    case id, status, partialText
+    case messageID = "messageId"
+    case error
+  }
+}
+struct RunError: Decodable, Sendable {
+  var code: String?
+  var message: String?
+}
+struct RunResponse: Decodable, Sendable { var run: ServiceRun }
+struct SendResponse: Decodable, Sendable {
+  var message: ServiceMessage
+  var run: ServiceRun?
+}
+struct VoiceResponse: Decodable, Sendable {
+  struct Transcript: Decodable, Sendable {
+    var text: String
+    var provider: String
+    var derived: Bool
+  }
+  var asset: ServiceAsset
+  var transcript: Transcript
+}
+struct AssetResponse: Decodable, Sendable { var asset: ServiceAsset }
+struct EmptyResponse: Decodable, Sendable { var ok: Bool? }
+struct SyncPage: Decodable, Sendable {
+  var changes: [SyncChange]
+  var cursor: String
+  var hasMore: Bool
+}
+struct SyncChange: Decodable, Sendable {
+  var seq: Int
+  var entity: String
+  var id: String
+  var operation: String
+  var record: ServiceRecord?
+  var message: ServiceMessage?
+  var run: ServiceRun?
+  enum CodingKeys: String, CodingKey { case seq, entity, id, operation, data }
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    seq = try values.decode(Int.self, forKey: .seq)
+    entity = try values.decode(String.self, forKey: .entity)
+    id = try values.decode(String.self, forKey: .id)
+    operation = try values.decode(String.self, forKey: .operation)
+    if entity == "record", operation != "delete" {
+      record = try values.decode(ServiceRecord.self, forKey: .data)
+    }
+    if entity == "message", operation != "delete" {
+      message = try values.decode(ServiceMessage.self, forKey: .data)
+    }
+    if entity == "run", operation != "delete" {
+      run = try values.decode(ServiceRun.self, forKey: .data)
+    }
+  }
+}
+private struct FailureResponse: Decodable {
+  struct Detail: Decodable {
+    var code: String
+    var message: String
+  }
+  var error: Detail
+}
+
+struct ServiceClient: Sendable {
+  let baseURL: URL
+  var token: String? = nil
+  private var decoder: JSONDecoder {
+    let value = JSONDecoder()
+    value.keyDecodingStrategy = .convertFromSnakeCase
+    return value
+  }
+  init(baseURL: URL, token: String? = nil) throws {
+    _ = try WorkspaceIdentity(baseURL: baseURL, userID: UUID())
+    self.baseURL = baseURL
+    self.token = token
+  }
+  func request<T: Decodable & Sendable>(
+    _ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
+    contentType: String = "application/json", idempotency: String? = nil, filename: String? = nil,
+    sha256: String? = nil
+  ) async throws -> T {
+    let url = baseURL.appendingPathComponent("api/v1").appendingPathComponent(path)
+    guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+      throw WorkspaceError.invalidServer
+    }
+    if !query.isEmpty {
+      parts.queryItems = query
+      parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(
+        of: "+", with: "%2B")
+    }
+    guard let target = parts.url else { throw WorkspaceError.invalidServer }
+    var req = URLRequest(url: target)
+    req.httpMethod = method
+    req.httpBody = body
+    req.timeoutInterval = 60
+    req.setValue("application/json", forHTTPHeaderField: "Accept")
+    if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+    if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    if let idempotency { req.setValue(idempotency, forHTTPHeaderField: "Idempotency-Key") }
+    if let filename {
+      req.setValue(
+        filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+        forHTTPHeaderField: "X-Filename")
+    }
+    if let sha256 { req.setValue(sha256, forHTTPHeaderField: "X-Content-SHA256") }
+    let config = URLSessionConfiguration.ephemeral
+    config.httpShouldSetCookies = false
+    let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+    defer { session.finishTasksAndInvalidate() }
+    let (data, response) = try await session.data(for: req)
+    guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
+    if http.statusCode == 401 { throw WorkspaceError.notAuthenticated }
+    guard (200...299).contains(http.statusCode) else {
+      let message =
+        (try? decoder.decode(FailureResponse.self, from: data).error.message)
+        ?? "The service could not complete this request. Try again."
+      throw WorkspaceError.server(String(message.prefix(400)))
+    }
+    do { return try decoder.decode(T.self, from: data) } catch {
+      throw WorkspaceError.invalidResponse
+    }
+  }
+  func json(_ value: [String: Any]) throws -> Data {
+    try JSONSerialization.data(withJSONObject: value)
+  }
+  func config() async throws -> ServiceConfig { try await request("config") }
+  func signIn(email: String, password: String, register: Bool = false) async throws -> AuthResponse
+  {
+    try await request(
+      "auth/email/" + (register ? "register" : "login"), method: "POST",
+      body: json([
+        "email": email.trimmingCharacters(in: .whitespacesAndNewlines), "password": password,
+        "client": "native",
+      ]))
+  }
+  func exchange(code: String) async throws -> AuthResponse {
+    try await request(
+      "auth/exchange", method: "POST", body: json(["code": code, "client": "native"]))
+  }
+  func session() async throws -> AuthResponse { try await request("auth/session") }
+  func setPassword(_ password: String) async throws {
+    let _: EmptyResponse = try await request(
+      "auth/email/password", method: "POST", body: json(["password": password]))
+  }
+  func logout() async throws {
+    let _: EmptyResponse = try await request("auth/logout", method: "POST", body: json([:]))
+  }
+  func records(cursor: String? = nil, query: String = "") async throws -> RecordPage {
+    var items = [URLQueryItem(name: "limit", value: "60")]
+    if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
+    if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+    return try await request("records", query: items)
+  }
+  func record(_ id: String) async throws -> RecordResponse { try await request("records/" + id) }
+  func create(_ capture: QueuedCapture) async throws -> RecordResponse {
+    var metadata: [String: Any] = [
+      "source": "ios", "timezone": capture.timezone ?? TimeZone.current.identifier,
+      "text_layer": capture.transcriptProvider == nil ? "original_text" : "derived_transcript",
+    ]
+    if let provider = capture.transcriptProvider {
+      metadata["transcript"] = [
+        "provider": provider, "derived": true, "original_asset_id": capture.asset?.id ?? "",
+      ]
+    }
+    var value: [String: Any] = [
+      "id": capture.id.uuidString.lowercased(), "text": capture.text,
+      "kind": capture.kind ?? "text", "captured_at": capture.createdAt,
+      "meta": metadata,
+    ]
+    if let asset = capture.asset {
+      let encoder = JSONEncoder()
+      encoder.keyEncodingStrategy = .convertToSnakeCase
+      value["assets"] = [try JSONSerialization.jsonObject(with: encoder.encode(asset))]
+    }
+    return try await request(
+      "records", method: "POST", body: json(value), idempotency: capture.id.uuidString)
+  }
+  func edit(_ record: ServiceRecord, text: String) async throws -> RecordResponse {
+    try await request(
+      "records/" + record.id, method: "PATCH",
+      body: json(["text": text, "expected_version": record.version, "tags": record.tags ?? []]),
+      idempotency: UUID().uuidString)
+  }
+  func messages(cursor: String? = nil) async throws -> MessagePage {
+    var items = [URLQueryItem(name: "limit", value: "60")]
+    if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
+    return try await request("messages", query: items)
+  }
+  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID) async throws
+    -> SendResponse
+  {
+    let refs = sources.map {
+      ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote] as [String: Any]
+    }
+    return try await request(
+      "messages", method: "POST",
+      body: json([
+        "id": id.uuidString.lowercased(), "text": text, "sources": refs, "request_ai": requestAI,
+      ]), idempotency: id.uuidString)
+  }
+  func run(_ id: String) async throws -> ServiceRun {
+    let result: RunResponse = try await request("runs/" + id)
+    return result.run
+  }
+  func feedback(_ record: ServiceRecord, idempotency: UUID? = nil) async throws -> ServiceRun {
+    let response: RunResponse = try await request(
+      "records/" + record.id + "/feedback", method: "POST", body: json([:]),
+      idempotency: (idempotency ?? UUID()).uuidString)
+    return response.run
+  }
+  func transcribe(data: Data, filename: String) async throws -> VoiceResponse {
+    try await request(
+      "voice/transcribe", method: "POST", body: data, contentType: "audio/mp4",
+      idempotency: UUID().uuidString, filename: filename)
+  }
+  func upload(data: Data, filename: String, contentType: String, sha256: String, id: UUID)
+    async throws -> ServiceAsset
+  {
+    let response: AssetResponse = try await request(
+      "assets", method: "POST", body: data, contentType: contentType, idempotency: id.uuidString,
+      filename: filename, sha256: sha256)
+    return response.asset
+  }
+  func sync(cursor: String) async throws -> SyncPage {
+    try await request(
+      "sync",
+      query: [
+        URLQueryItem(name: "cursor", value: cursor), URLQueryItem(name: "limit", value: "100"),
+      ])
+  }
+  func bytes(asset: ServiceAsset) async throws -> Data {
+    let url = baseURL.appendingPathComponent("api/v1/assets/" + asset.id)
+    var request = URLRequest(url: url)
+    if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+    defer { session.finishTasksAndInvalidate() }
+    let (data, response) = try await session.data(for: request)
+    guard let status = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(status)
+    else { throw WorkspaceError.invalidResponse }
+    return data
+  }
+  /// Automatic image previews use a bounded, memory-only reader. Original export keeps `bytes`.
+  func previewBytes(asset: ServiceAsset, maximumBytes: Int = 8 * 1024 * 1024) async throws -> Data {
+    guard asset.mimeType?.lowercased().hasPrefix("image/") == true else {
+      throw PreviewReadError.unsupportedType
+    }
+    let allowedID = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+    guard !asset.id.isEmpty, asset.id.unicodeScalars.allSatisfy({ allowedID.contains($0) }) else {
+      throw PreviewReadError.invalidResponse
+    }
+    let expectedSHA = asset.sha256?.lowercased()
+    if let expectedSHA {
+      guard expectedSHA.utf8.count == 64,
+        expectedSHA.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+      else { throw PreviewReadError.invalidResponse }
+    }
+    let limit = min(maximumBytes, 8 * 1024 * 1024)
+    _ = try PreviewByteBudget(maximumBytes: limit, declaredLength: asset.sizeBytes.map(Int64.init))
+    let url = baseURL.appendingPathComponent("api/v1/assets").appendingPathComponent(asset.id)
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+    request.setValue("image/*", forHTTPHeaderField: "Accept")
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.urlCache = nil
+    configuration.httpCookieStorage = nil
+    configuration.urlCredentialStorage = nil
+    configuration.httpShouldSetCookies = false
+    configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+    let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    return try await withTaskCancellationHandler {
+      defer { session.invalidateAndCancel() }
+      try Task.checkCancellation()
+      let (stream, response) = try await session.bytes(for: request)
+      guard let http = response as? HTTPURLResponse else { throw PreviewReadError.invalidResponse }
+      if http.statusCode == 401 { throw WorkspaceError.notAuthenticated }
+      guard http.statusCode == 200 else { throw PreviewReadError.invalidResponse }
+      guard http.mimeType?.lowercased().hasPrefix("image/") == true else {
+        throw PreviewReadError.unsupportedType
+      }
+      let length = http.expectedContentLength >= 0 ? http.expectedContentLength : nil
+      var bytes = try PreviewByteBudget(maximumBytes: limit, declaredLength: length)
+      for try await byte in stream {
+        if bytes.data.count.isMultiple(of: 4096) { try Task.checkCancellation() }
+        try bytes.append(byte)
+      }
+      try Task.checkCancellation()
+      if let expectedSHA {
+        let actualSHA = SHA256.hash(data: bytes.data).map { String(format: "%02x", $0) }.joined()
+        guard actualSHA == expectedSHA else { throw PreviewReadError.invalidResponse }
+      }
+      try Task.checkCancellation()
+      return bytes.data
+    } onCancel: { session.invalidateAndCancel() }
+  }
+}
+enum PreviewReadError: LocalizedError, Equatable {
+  case invalidLimit, tooLarge, unsupportedType, invalidResponse
+  var errorDescription: String? {
+    switch self {
+    case .tooLarge: "This image is too large for an automatic preview. You can open its original."
+    case .unsupportedType: "This attachment does not have an image preview."
+    case .invalidLimit, .invalidResponse: "The image preview could not load. You can open its original."
+    }
+  }
+}
+struct PreviewByteBudget {
+  let maximumBytes: Int
+  private(set) var data = Data()
+  init(maximumBytes: Int, declaredLength: Int64?) throws {
+    guard maximumBytes > 0 else { throw PreviewReadError.invalidLimit }
+    if let declaredLength {
+      guard declaredLength >= 0 else { throw PreviewReadError.invalidResponse }
+      guard declaredLength <= Int64(maximumBytes) else { throw PreviewReadError.tooLarge }
+    }
+    self.maximumBytes = maximumBytes
+  }
+  mutating func append(_ byte: UInt8) throws {
+    guard data.count < maximumBytes else { throw PreviewReadError.tooLarge }
+    data.append(byte)
+  }
+}
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) { completionHandler(nil) }
+}
