@@ -20,6 +20,9 @@ targets:
       - path: TormieCompanion.swift
       - path: InteractionCore.swift
       - path: LiveCore.swift
+      - path: RecordFeed.swift
+      - path: LiveRecordCard.swift
+      - path: RecordSwipePriority.swift
       - path: ServiceClient.swift
       - path: SecureSession.swift
       - path: WorkspaceStore.swift

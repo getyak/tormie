@@ -1,0 +1,79 @@
+import Foundation
+
+struct RecordTextPreview: Equatable, Sendable {
+  let text: String
+  let hasOmittedText: Bool
+  init(_ original: String) {
+    let end = original.index(original.startIndex, offsetBy: 800, limitedBy: original.endIndex)
+      ?? original.endIndex
+    text = String(original[..<end])
+    hasOmittedText = end != original.endIndex
+  }
+}
+struct RecordCardItem: Equatable, Identifiable, Sendable {
+  let record: ServiceRecord
+  let capturedDate: Date?
+  let preview: RecordTextPreview
+  var id: String { record.id }
+  init(_ record: ServiceRecord) {
+    self.record = record
+    capturedDate = RecordTimestamp.date(record.capturedAt)
+    preview = RecordTextPreview(record.text)
+  }
+}
+struct RecordDaySection: Equatable, Identifiable, Sendable {
+  let date: Date?
+  let records: [RecordCardItem]
+  var id: String { date.map { String($0.timeIntervalSinceReferenceDate) } ?? "undated" }
+}
+struct RecordFeedSnapshot: Equatable, Sendable {
+  let identity: WorkspaceIdentity?
+  let sections: [RecordDaySection]
+  let count: Int
+  static let empty = RecordFeedSnapshot(identity: nil, sections: [], count: 0)
+  var isEmpty: Bool { count == 0 }
+}
+struct PreparedRecordFeed: Sendable {
+  let records: [ServiceRecord]
+  let snapshot: RecordFeedSnapshot
+}
+
+/// This actor owns presentation preparation, not the canonical cache or outbox.
+/// Only current retained records are memoized; original strings remain untouched.
+actor RecordFeedBuilder {
+  private var owner: WorkspaceIdentity?
+  private var items: [String: RecordCardItem] = [:]
+  private var prepared: PreparedRecordFeed?
+  private var preparedCalendar: Calendar?
+  func clear() { owner = nil; items = [:]; prepared = nil; preparedCalendar = nil }
+  func merge(existing: [ServiceRecord], incoming: [ServiceRecord], deleting: Set<String>,
+    identity: WorkspaceIdentity, calendar: Calendar) -> PreparedRecordFeed {
+    if owner != identity { clear(); owner = identity }
+    let retained = deleting.isEmpty ? existing : existing.filter { !deleting.contains($0.id) }
+    let records = RecordMerge.apply(existing: retained, incoming: incoming)
+    if let prepared, preparedCalendar == calendar, prepared.records == records { return prepared }
+    var current: [String: RecordCardItem] = [:]
+    current.reserveCapacity(records.count)
+    var days: [Date: [RecordCardItem]] = [:]
+    var undated: [RecordCardItem] = []
+    for record in records {
+      let item: RecordCardItem
+      if let saved = items[record.id], saved.record == record { item = saved }
+      else { item = RecordCardItem(record) }
+      current[record.id] = item
+      if let date = item.capturedDate {
+        days[calendar.startOfDay(for: date), default: []].append(item)
+      } else { undated.append(item) }
+    }
+    items = current
+    var sections = days.keys.sorted(by: >).map {
+      RecordDaySection(date: $0, records: days[$0] ?? [])
+    }
+    if !undated.isEmpty { sections.append(RecordDaySection(date: nil, records: undated)) }
+    let result = PreparedRecordFeed(records: records,
+      snapshot: RecordFeedSnapshot(identity: identity, sections: sections, count: records.count))
+    prepared = result
+    preparedCalendar = calendar
+    return result
+  }
+}

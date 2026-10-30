@@ -31,7 +31,7 @@ struct ServiceConfig: Decodable, Sendable {
   var auth: Auth
   var capabilities: Capabilities
 }
-struct RecordMetadata: Codable, Sendable {
+struct RecordMetadata: Codable, Equatable, Sendable {
   var source: String?
   var sourceID: String?
   var timezone: String?
@@ -48,7 +48,7 @@ struct RecordMetadata: Codable, Sendable {
     case originalHTML = "originalHtml"
   }
 }
-struct TranscriptProvenance: Codable, Sendable {
+struct TranscriptProvenance: Codable, Equatable, Sendable {
   var provider: String
   var derived: Bool
   var originalAssetID: String?
@@ -57,7 +57,7 @@ struct TranscriptProvenance: Codable, Sendable {
     case originalAssetID = "originalAssetId"
   }
 }
-struct ServiceAsset: Codable, Identifiable, Sendable {
+struct ServiceAsset: Codable, Equatable, Identifiable, Sendable {
   var id: String
   var sha256: String?
   var filename: String?
@@ -65,7 +65,7 @@ struct ServiceAsset: Codable, Identifiable, Sendable {
   var sizeBytes: Int?
   var url: String?
 }
-struct ServiceRecord: Codable, Identifiable, Sendable {
+struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
   var id: String
   var text: String
   var kind: String

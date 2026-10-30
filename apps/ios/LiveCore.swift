@@ -137,22 +137,33 @@ actor WorkspaceDisk {
 
 enum RecordMerge {
   static func apply(existing: [ServiceRecord], incoming: [ServiceRecord]) -> [ServiceRecord] {
+    guard !incoming.isEmpty else { return existing }
     var map = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+    var changed = false
     for record in incoming {
       if let current = map[record.id], current.version > record.version { continue }
+      if map[record.id] == record { continue }
       map[record.id] = record
+      changed = true
     }
-    let whole = ISO8601DateFormatter()
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    guard changed else { return existing }
     let timed: [(record: ServiceRecord, time: Double)] = map.values.map { record in
       (
         record: record,
-        time: (fractional.date(from: record.capturedAt) ?? whole.date(from: record.capturedAt))?
-          .timeIntervalSince1970 ?? 0
+        time: RecordTimestamp.date(record.capturedAt)?.timeIntervalSince1970 ?? 0
       )
     }
     return timed.sorted { a, b in a.time > b.time || (a.time == b.time && a.record.id > b.record.id)
     }.map(\.record)
+  }
+}
+
+// Value format styles avoid the per-record ICU formatter cost of the former
+// main-thread merge and grouping paths. Both wire timestamp forms remain valid.
+enum RecordTimestamp {
+  private static let whole = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+  private static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+  static func date(_ timestamp: String) -> Date? {
+    (try? fractional.parse(timestamp)) ?? (try? whole.parse(timestamp))
   }
 }

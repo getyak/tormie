@@ -93,6 +93,21 @@ struct DockPolicy {
 enum CaptureDraft {
  static func merge(existing:String,capture:String)->String {existing.isEmpty ? capture:existing+"\n"+capture}
 }
+struct RecordSwipeDirection {
+ var revealed=false
+ mutating func begin(x:Double,y:Double)->Bool {
+  let result=Self.prioritizesRow(x:x,y:y,revealed:revealed)
+  revealed=result && x>0
+  return result
+ }
+ static func prioritizesRow(x:Double,y:Double,revealed:Bool)->Bool {
+  guard x.isFinite,y.isFinite,abs(x)>abs(y)*1.5 else{return false}
+  return revealed || x>0
+ }
+ static func opensConversation(x:Double,y:Double,closing:Bool)->Bool {
+  !closing && x.isFinite && y.isFinite && x < -60 && abs(x)>abs(y)*1.5
+ }
+}
 
 enum OriginalText {
  static func inspectionText(current:String,citedSnapshot:String?=nil)->String {citedSnapshot ?? current}

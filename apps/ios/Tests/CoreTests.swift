@@ -74,6 +74,27 @@ import Foundation
   var interruptedDock=DockPolicy();interruptedDock.move(from:80,to:100);interruptedDock.resetTravel();interruptedDock.move(from:100,to:115)
   check(!interruptedDock.collapsed && interruptedDock.travel==15,"Layout changes discard earlier partial collapse distance")
   check(CaptureDraft.merge(existing:"已写好的想法",capture:"新语音")=="已写好的想法\n新语音","Saving voice merges with the existing conversation draft")
+  check(RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: false),
+    "A deliberate rightward swipe belongs to the record")
+  check(!RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: false),
+    "A leftward swipe can page when no record action is open")
+  check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: true),
+    "An open record action keeps the closing swipe instead of paging to chat")
+  check(!RecordSwipeDirection.prioritizesRow(x: 30, y: 120, revealed: true),
+    "Vertical and diagonal reading gestures remain with the list")
+  var cardSwipe = RecordSwipeDirection()
+  let opened = cardSwipe.begin(x: 120, y: 5)
+  let closed = cardSwipe.begin(x: -120, y: 5)
+  check(opened && closed && !cardSwipe.begin(x: -120, y: 5),
+    "A closing swipe consumes reveal priority even when UIKit cancels the observer pan")
+  check(RecordSwipeDirection.opensConversation(x: -90, y: 4, closing: false),
+    "A completed deliberate left pan can enter the adjacent conversation")
+  check(!RecordSwipeDirection.opensConversation(x: -90, y: 4, closing: true),
+    "Closing a revealed action never becomes a conversation navigation")
+  check(!RecordSwipeDirection.opensConversation(x: -20, y: 4, closing: false),
+    "A short horizontal adjustment cannot switch pages")
+  check(!RecordSwipeDirection.opensConversation(x: -90, y: 120, closing: false),
+    "A diagonal reading movement cannot switch pages")
   print("\(checks) checks, \(failures) failures")
   if failures>0{exit(1)}
  }

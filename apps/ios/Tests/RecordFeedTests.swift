@@ -1,0 +1,64 @@
+import Foundation
+
+@main struct RecordFeedTests {
+  static func main() async throws {
+    var checks = 0
+    var failures = 0
+    func check(_ value: Bool, _ name: String) {
+      checks += 1
+      if !value { failures += 1 }
+      print("\(value ? "PASS" : "FAIL") \(name)")
+    }
+    let owner = try WorkspaceIdentity(baseURL: URL(string: "https://synthetic.example")!, userID: UUID())
+    let nextOwner = try WorkspaceIdentity(baseURL: URL(string: "https://synthetic.example")!, userID: UUID())
+    let short = ServiceRecord(id: "short", text: "A short synthetic original.", kind: "text",
+      capturedAt: "2026-10-30T00:30:00.123Z", version: 2)
+    var long = short
+    long.id = "long"; long.text = String(repeating: "合成 reading 🌿\n", count: 300)
+    long.capturedAt = "2026-10-29T23:30:00Z"
+    var invalid = short
+    invalid.id = "undated"; invalid.capturedAt = "not-a-date"
+    let builder = RecordFeedBuilder()
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    let first = await builder.merge(existing: [], incoming: [long, short, invalid], deleting: [],
+      identity: owner, calendar: calendar)
+    check(first.snapshot.sections.count == 3 && first.snapshot.count == 3,
+      "Absolute dates group into local days and retain an explicit undated section")
+    check(first.snapshot.sections.first?.records.first?.record.id == short.id,
+      "Newest originals lead the feed")
+    let preview = first.snapshot.sections.flatMap(\.records).first { $0.record.id == long.id }!
+    check(preview.preview.hasOmittedText && preview.preview.text.count <= 800,
+      "Long originals receive a bounded grapheme-safe presentation preview")
+    check(preview.record.text == long.text && preview.record.reference.quote == long.text,
+      "Preview shortening never changes the original or exact-version reference")
+    var east = calendar; east.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+    let regrouped = await builder.merge(existing: first.records, incoming: [], deleting: [],
+      identity: owner, calendar: east)
+    check(regrouped.snapshot.sections.count == 2 && regrouped.snapshot.sections.first?.records.count == 2,
+      "Changing time zone regroups originals without dropping or rewriting them")
+    let unchanged = await builder.merge(existing: first.records, incoming: [short], deleting: [],
+      identity: owner, calendar: calendar)
+    check(unchanged.records == first.records && unchanged.snapshot == first.snapshot,
+      "A repeated record version produces the same feed snapshot")
+    var stale = short; stale.version = 1; stale.text = "Stale synthetic text"
+    let replay = await builder.merge(existing: first.records, incoming: [stale], deleting: [],
+      identity: owner, calendar: calendar)
+    check(replay.records.first?.text == short.text,
+      "Historical replay cannot replace a newer original")
+    let deleted = await builder.merge(existing: first.records, incoming: [], deleting: [long.id],
+      identity: owner, calendar: calendar)
+    check(!deleted.records.contains { $0.id == long.id } && deleted.snapshot.count == 2,
+      "Deleted originals leave both the retained collection and rendered sections")
+    let other = await builder.merge(existing: [], incoming: [short], deleting: [],
+      identity: nextOwner, calendar: calendar)
+    check(other.snapshot.identity == nextOwner && other.snapshot.count == 1,
+      "Another account receives only its own prepared records")
+    check(RecordTimestamp.date("2026-10-30T08:30:00.123+08:00") == RecordTimestamp.date(short.capturedAt),
+      "Fast timestamp parsing retains fractions and offset meaning")
+    check(RecordTimestamp.date("invalid") == nil,
+      "Invalid source timestamps stay explicitly undated")
+    print("\(checks) record feed checks, \(failures) failures")
+    if failures > 0 { exit(1) }
+  }
+}
