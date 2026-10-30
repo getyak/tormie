@@ -1,0 +1,97 @@
+import Foundation
+
+@main struct AudioDraftTests {
+  static func main() throws {
+    var checks = 0
+    var failures = 0
+    func check(_ value: Bool, _ name: String) {
+      checks += 1
+      if value {
+        print("PASS \(name)")
+      } else {
+        failures += 1
+        print("FAIL \(name)")
+      }
+    }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "tormie-audio-tests-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let owner = try WorkspaceIdentity(
+      baseURL: URL(string: "https://service.example")!, userID: UUID())
+    let otherUser = try WorkspaceIdentity(
+      baseURL: URL(string: "https://service.example")!, userID: UUID())
+    let otherServer = try WorkspaceIdentity(
+      baseURL: URL(string: "https://elsewhere.example")!, userID: owner.userID)
+    let drafts = AudioDraftStore(root: root)
+    let first = try drafts.begin(identity: owner)
+    let firstURL = try drafts.audioURL(identity: owner, draft: first)
+    check(
+      try drafts.load(identity: owner, id: first.id).identity == owner,
+      "Recording manifest is durable and owner-bound before audio starts")
+    let bytes = Data(repeating: 0x61, count: 256)
+    try bytes.write(to: firstURL)
+    try drafts.finish(identity: owner, id: first.id)
+    let reopened = AudioDraftStore(root: root)
+    check(
+      try reopened.recoverable(identity: owner).first?.id == first.id,
+      "Reopening the same account finds the retained original")
+    check(
+      try reopened.recoverable(identity: otherUser).isEmpty
+        && reopened.recoverable(identity: otherServer).isEmpty,
+      "Another user or origin never enumerates the previous account recordings")
+    do {
+      _ = try reopened.audioURL(identity: otherUser, draft: first)
+      check(false, "Foreign draft handles cannot expose another owner audio URL")
+    } catch { check(true, "Foreign draft handles cannot expose another owner audio URL") }
+    let legacy = root.appendingPathComponent("legacy-global.m4a")
+    try bytes.write(to: legacy)
+    check(
+      try reopened.recoverable(identity: otherUser).isEmpty && Data(contentsOf: legacy) == bytes,
+      "Unbound legacy audio is left untouched and never assigned to a signed-in account")
+    let interrupted = try drafts.begin(identity: owner)
+    try bytes.write(to: drafts.audioURL(identity: owner, draft: interrupted))
+    check(
+      try reopened.recoverable(identity: owner).contains(where: {
+        $0.id == interrupted.id && $0.phase == "recording"
+      }), "Interrupted recordings remain recoverable after restart")
+    let pending = QueuedCapture(
+      id: first.id, text: "Synthetic derived transcript.", createdAt: first.createdAt,
+      kind: "audio", asset: ServiceAsset(id: "synthetic-audio-asset"),
+      transcriptProvider: "synthetic-ASR")
+    try drafts.keepPending(identity: owner, id: first.id, capture: pending)
+    let retry = try reopened.load(identity: owner, id: first.id)
+    check(
+      retry.pendingCapture?.id == first.id && retry.pendingCapture?.text == pending.text
+        && retry.linkedRecordID == nil,
+      "A failed service save reopens the same retry identity and transcript without claiming sync")
+    check(
+      try Data(contentsOf: firstURL) == bytes,
+      "Pending or failed network saves never change original audio bytes")
+    let ownerFolder = firstURL.deletingLastPathComponent()
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o500], ofItemAtPath: ownerFolder.path)
+    var failed = false
+    do {
+      try drafts.confirmLinked(
+        identity: owner, id: first.id, recordID: "synthetic-confirmed-record")
+    } catch { failed = true }
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o700], ofItemAtPath: ownerFolder.path)
+    let afterFailure = try reopened.load(identity: owner, id: first.id)
+    let afterFailureBytes = try Data(contentsOf: firstURL)
+    check(
+      failed && afterFailure.linkedRecordID == nil && afterFailureBytes == bytes,
+      "Failed manifest commits preserve the prior recoverable state and original bytes")
+    try drafts.confirmLinked(identity: owner, id: first.id, recordID: "synthetic-confirmed-record")
+    check(
+      try !reopened.recoverable(identity: owner).contains(where: { $0.id == first.id })
+        && Data(contentsOf: firstURL) == bytes,
+      "Confirmed service capture links the manifest while retaining original audio")
+    check(
+      try reopened.recoverable(identity: owner).contains(where: { $0.id == interrupted.id }),
+      "Confirming one recording cannot hide another pending original")
+    print("\(checks) audio recovery checks, \(failures) failures")
+    if failures > 0 { exit(1) }
+  }
+}

@@ -1,0 +1,129 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+
+private actor FetchCount {
+  var value = 0
+  func increment() { value += 1 }
+}
+private actor DeferredImage {
+  private var continuation: CheckedContinuation<Data, Never>?
+  private var observer: CheckedContinuation<Void, Never>?
+  func bytes() async -> Data {
+    await withCheckedContinuation { value in
+      continuation = value
+      observer?.resume()
+      observer = nil
+    }
+  }
+  func waitUntilStarted() async {
+    if continuation != nil { return }
+    await withCheckedContinuation { observer = $0 }
+  }
+  func finish(_ data: Data) {
+    continuation?.resume(returning: data)
+    continuation = nil
+  }
+}
+
+@main struct MediaPreviewTests {
+  static func image(width: Int, height: Int, red: CGFloat = 0.2, orientation: Int = 1) throws -> Data {
+    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.setFillColor(CGColor(red: red, green: 0.5, blue: 0.3, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, context.makeImage()!,
+      [kCGImagePropertyOrientation: orientation] as CFDictionary)
+    guard CGImageDestinationFinalize(destination) else { throw MediaPreviewError.invalidImage }
+    return data as Data
+  }
+
+  static func main() async throws {
+    var checks = 0, failures = 0
+    func check(_ condition: Bool, _ name: String) {
+      checks += 1
+      if condition { print("PASS \(name)") } else { failures += 1; print("FAIL \(name)") }
+    }
+    let owner = try WorkspaceIdentity(baseURL: URL(string: "https://preview.example")!, userID: UUID())
+    let peer = try WorkspaceIdentity(baseURL: URL(string: "https://preview.example")!, userID: UUID())
+    let original = try image(width: 2400, height: 1200)
+    let asset = ServiceAsset(id: "synthetic-image", sha256: "synthetic-v1", filename: "example.jpg",
+      mimeType: "image/jpeg", sizeBytes: original.count, url: "https://private.example/never-fetch")
+    let key = MediaPreviewKey(identity: owner, asset: asset)
+    check(key != MediaPreviewKey(identity: peer, asset: asset), "Accounts never share thumbnail cache keys")
+    var revised = asset; revised.sha256 = "synthetic-v2"
+    check(key != MediaPreviewKey(identity: owner, asset: revised), "Asset revisions invalidate cached previews")
+    var privateURL = asset; privateURL.url = "https://another.example/secret"
+    check(key == MediaPreviewKey(identity: owner, asset: privateURL), "Private URLs never participate in preview identity")
+    let thumbnail = try MediaPreviewDecoder.thumbnail(from: original)
+    check(thumbnail.pixelWidth == 1200 && thumbnail.pixelHeight == 600,
+      "Large originals are downsampled to at most 1200 pixels without changing aspect ratio")
+    let rotated = try MediaPreviewDecoder.thumbnail(from: image(width: 200, height: 100, orientation: 6))
+    check(rotated.pixelWidth == 100 && rotated.pixelHeight == 200,
+      "EXIF orientation is applied to thumbnail pixels")
+    do { _ = try MediaPreviewDecoder.thumbnail(from: Data("broken image".utf8)); check(false, "Damaged images are rejected") }
+    catch { check(true, "Damaged images are rejected") }
+    do { _ = try MediaPreviewDecoder.thumbnail(from: original.prefix(original.count / 2)); check(false, "Truncated originals do not become misleading partial previews") }
+    catch { check(true, "Truncated originals do not become misleading partial previews") }
+    do { try MediaPreviewDecoder.validateDimensions(width: 24001, height: 100); check(false, "Excessive source dimensions are rejected before decoding") }
+    catch { check(true, "Excessive source dimensions are rejected before decoding") }
+    do { try MediaPreviewDecoder.validateDimensions(width: 9000, height: 9000); check(false, "Excessive source pixel counts are rejected before decoding") }
+    catch { check(true, "Excessive source pixel counts are rejected before decoding") }
+    do { _ = try PreviewByteBudget(maximumBytes: 8, declaredLength: 9); check(false, "Oversized declared Content-Length is rejected") }
+    catch { check(true, "Oversized declared Content-Length is rejected") }
+    var budget = try PreviewByteBudget(maximumBytes: 3, declaredLength: nil)
+    try budget.append(1); try budget.append(2); try budget.append(3)
+    check(budget.data.count == 3, "Unknown Content-Length accepts data up to the exact byte limit")
+    do { try budget.append(4); check(false, "Actual streaming bytes cannot exceed the byte limit") }
+    catch { check(budget.data.count == 3, "Actual streaming bytes cannot exceed the byte limit") }
+    do { _ = try PreviewByteBudget(maximumBytes: 0, declaredLength: nil); check(false, "Invalid byte budgets fail closed") }
+    catch { check(true, "Invalid byte budgets fail closed") }
+    let cache = MediaPreviewCache(byteBudget: thumbnail.data.count * 2)
+    let count = FetchCount()
+    let fetch: @Sendable () async throws -> Data = { await count.increment(); return original }
+    _ = try await cache.thumbnail(for: key, fetch: fetch)
+    _ = try await cache.thumbnail(for: key, fetch: fetch)
+    check(await count.value == 1, "A cached thumbnail does not fetch its original again")
+    let isolated = MediaPreviewCache()
+    let ownerFetches = FetchCount()
+    let ownerFetch: @Sendable () async throws -> Data = { await ownerFetches.increment(); return original }
+    _ = try await isolated.thumbnail(for: key, fetch: ownerFetch)
+    _ = try await isolated.thumbnail(for: MediaPreviewKey(identity: peer, asset: asset), fetch: ownerFetch)
+    check(await ownerFetches.value == 2, "A second account must fetch its own authorized original even when asset metadata matches")
+    let secondKey = MediaPreviewKey(identity: owner, asset: revised)
+    _ = try await cache.thumbnail(for: secondKey, fetch: fetch)
+    _ = try await cache.thumbnail(for: key, fetch: fetch)
+    var third = revised; third.sha256 = "synthetic-v3"
+    _ = try await cache.thumbnail(for: MediaPreviewKey(identity: owner, asset: third), fetch: fetch)
+    let stats = await cache.statistics()
+    check(stats.totalBytes <= stats.byteBudget && stats.entryCount == 2,
+      "The shared cache stays within its compressed-thumbnail byte budget")
+    _ = try await cache.thumbnail(for: secondKey, fetch: fetch)
+    check(await count.value == 4, "Least recently used thumbnails are evicted and can be fetched again")
+    let tinyCache = MediaPreviewCache(byteBudget: 1)
+    _ = try await tinyCache.thumbnail(for: key, fetch: fetch)
+    check(await tinyCache.statistics().entryCount == 0, "A thumbnail larger than the cache budget is displayed without being retained")
+    let limited = MediaPreviewCache(maximumDownloadBytes: 8)
+    do {
+      _ = try await limited.thumbnail(for: key, fetch: { Data(repeating: 0, count: 9) })
+      check(false, "Injected fetches cannot bypass the maximum original byte size")
+    } catch { check(await limited.statistics().entryCount == 0, "Injected fetches cannot bypass the maximum original byte size") }
+    let deferred = DeferredImage()
+    let beforeCancellation = await cache.statistics().entryCount
+    let cancelled = Task {
+      try await cache.thumbnail(for: MediaPreviewKey(identity: peer, asset: asset)) {
+        await deferred.bytes()
+      }
+    }
+    await deferred.waitUntilStarted()
+    cancelled.cancel()
+    await deferred.finish(original)
+    do { _ = try await cancelled.value; check(false, "Cancelled requests cannot insert late thumbnails") }
+    catch { check(await cache.statistics().entryCount == beforeCancellation, "Cancelled requests cannot insert late thumbnails") }
+    print("\(checks) checks, \(failures) failures")
+    if failures > 0 { exit(1) }
+  }
+}
