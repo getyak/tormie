@@ -300,9 +300,10 @@ struct AccountWorkspace: View {
   var body: some View {
     NavigationStack {
       TabView(selection: $tab) {
-        LiveRecords(store: store,
+        LiveRecords(store: store, isActive: tab == 0,
           onReference: reference,
           onOpen: { record in Task { await store.open(record) } },
+          onConversation: { changePage(1) },
           onScrollGeometry: scrollGeometry,
           onScrollActivity: scrollActivity)
           .overlay(alignment: .bottom) { captureDock.padding(.bottom, 8) }
@@ -463,65 +464,41 @@ struct WorkspaceStatus: View {
 }
 struct LiveRecords: View {
   @Bindable var store: WorkspaceStore
+  var isActive = true
   var onReference: (ServiceRecord) -> Void
   var onOpen: (ServiceRecord) -> Void
+  var onConversation: () -> Void = {}
   var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
 
-  private struct DayGroup: Identifiable {
-    let date: Date?
-    let records: [ServiceRecord]
-    var id: String { date.map { String($0.timeIntervalSinceReferenceDate) } ?? "undated" }
-  }
-  private var dayGroups: [DayGroup] {
+  private var readingCalendar: Calendar {
     var localCalendar = calendar
     localCalendar.timeZone = timeZone
-    var days: [Date: [ServiceRecord]] = [:]
-    var undated: [ServiceRecord] = []
-    for record in store.records {
-      if let date = LiveRecordRow.capturedDate(record.capturedAt) {
-        days[localCalendar.startOfDay(for: date), default: []].append(record)
-      } else {
-        undated.append(record)
-      }
-    }
-    var groups = days.keys.sorted(by: >).map { day in
-      DayGroup(date: day, records: days[day] ?? [])
-    }
-    if !undated.isEmpty { groups.append(DayGroup(date: nil, records: undated)) }
-    return groups
+    return localCalendar
   }
   var body: some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 9, pinnedViews: [.sectionHeaders]) {
-        WorkspaceStatus(store: store, showError: !store.records.isEmpty || !store.pending.isEmpty)
-        if !store.pending.isEmpty {
+    List {
+        RecordListStatus(store: store)
+          .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
+        PendingRecordSection(store: store)
+        ForEach(store.recordFeed.sections) { group in
           Section {
-            ForEach(store.pending) { capture in
-              VStack(alignment: .leading, spacing: 8) {
-                Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
-                  .foregroundStyle(liveInk).textSelection(.enabled)
-                Label("Saved on this device · waiting to sync", systemImage: "clock")
-                  .font(.caption).foregroundStyle(.secondary)
-              }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(red: 0.969, green: 0.969, blue: 0.961), in: RoundedRectangle(cornerRadius: 16))
-                .overlay {
-                  RoundedRectangle(cornerRadius: 16)
-                    .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
+            ForEach(group.records) { item in
+              LiveRecordRow(
+                item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
+                onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
+                onConversation: onConversation)
+                .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
+                .listRowSeparator(.hidden).listRowBackground(Color.clear)
+                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                  Button { onReference(item.record) } label: {
+                    Label("Reference", systemImage: "quote.bubble")
+                  }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
                 }
             }
-          } header: { dateHeader(nil, pending: true) }
-        }
-        ForEach(dayGroups) { group in
-          Section {
-            ForEach(group.records) { record in
-              LiveRecordRow(
-                record: record, client: store.client, identity: store.state?.identity,
-                onReference: { onReference(record) }, onOpen: { onOpen(record) })
-            }
-          } header: { dateHeader(group.date) }
+          } header: { dateHeader(group.date).textCase(nil) }
         }
         if store.nextRecordCursor != nil {
           Button {
@@ -533,9 +510,14 @@ struct LiveRecords: View {
               Spacer()
             }.frame(minHeight: 48)
           }.disabled(store.loadingRecords).task { await store.loadMoreRecords() }
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
-      }.padding(.horizontal, 14).padding(.bottom, 18)
-    }.contentMargins(.bottom, 88, for: .scrollContent)
+    }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
+      .contentMargins(.top, 0, for: .scrollContent)
+      .contentMargins(.bottom, 88, for: .scrollContent)
+      .task(id: readingCalendar) {
+        await store.updateRecordCalendar(calendar, timeZone: timeZone)
+      }
       .onScrollGeometryChange(for: ReadingScrollMetrics.self, of: {
       ReadingScrollMetrics(
         offset: Double($0.contentOffset.y + $0.contentInsets.top),
@@ -545,8 +527,53 @@ struct LiveRecords: View {
       onScrollGeometry(old, new)
     }.onScrollPhaseChange { _, phase in
       onScrollActivity(phase == .interacting || phase == .decelerating)
-    }.overlay {
-      if store.records.isEmpty && store.pending.isEmpty {
+    }.overlay { RecordListPlaceholder(store: store) }
+      .refreshable { await store.refresh() }.scrollDismissesKeyboard(.interactively)
+      .background(Color(.systemBackground))
+  }
+  private func dateHeader(_ date: Date?) -> some View {
+    HStack {
+      if let date {
+        Text(date, format: .dateTime.weekday(.wide).month(.wide).day().year())
+      } else { Text("Date unavailable") }
+      Spacer(minLength: 0)
+    }.font(.caption).foregroundStyle(.secondary)
+      .padding(.vertical, 6).accessibilityAddTraits(.isHeader)
+  }
+}
+// Queue and status reads remain in small child views. An outbox/cursor change
+// must not invalidate the entire record list through CachedWorkspace.
+private struct RecordListStatus: View {
+  @Bindable var store: WorkspaceStore
+  var body: some View {
+    WorkspaceStatus(store: store,
+      showError: !store.recordFeed.isEmpty || !store.pending.isEmpty)
+  }
+}
+private struct PendingRecordSection: View {
+  @Bindable var store: WorkspaceStore
+  var body: some View {
+    if !store.pending.isEmpty {
+      Section {
+        ForEach(store.pending) { capture in
+          VStack(alignment: .leading, spacing: 8) {
+            Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
+              .foregroundStyle(liveInk).textSelection(.enabled)
+            Label("Saved on this device · waiting to sync", systemImage: "clock")
+              .font(.caption).foregroundStyle(.secondary)
+          }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        }
+      } header: { Text("Waiting to sync").font(.caption).textCase(nil) }
+    }
+  }
+}
+private struct RecordListPlaceholder: View {
+  @Bindable var store: WorkspaceStore
+  var body: some View {
+      if store.recordFeed.isEmpty && store.pending.isEmpty {
         if store.refreshing || (!store.hasLoadedWorkspace && store.error == nil) {
           WorkspaceStateView(kind: .loading, title: "Opening your records…")
         } else if let error = store.error {
@@ -557,124 +584,7 @@ struct LiveRecords: View {
             message: "Write a thought or keep a voice recording.")
         }
       }
-    }.refreshable { await store.refresh() }.scrollDismissesKeyboard(.interactively)
-      .background(Color(.systemBackground))
   }
-  private func dateHeader(_ date: Date?, pending: Bool = false) -> some View {
-    HStack {
-      if pending {
-        Text("Waiting to sync")
-      } else if let date {
-        Text(date, format: .dateTime.weekday(.wide).month(.wide).day().year())
-      } else {
-        Text("Date unavailable")
-      }
-      Spacer(minLength: 0)
-    }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 3)
-      .padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-      .background(Color(.systemBackground))
-  }
-}
-struct LiveRecordRow: View {
-  let record: ServiceRecord
-  var client: ServiceClient? = nil
-  var identity: WorkspaceIdentity? = nil
-  var onReference: () -> Void
-  var onOpen: () -> Void
-
-  private static let fractionalDate: ISO8601DateFormatter = {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
-  }()
-  private static let wholeDate = ISO8601DateFormatter()
-  fileprivate static func capturedDate(_ timestamp: String) -> Date? {
-    fractionalDate.date(from: timestamp) ?? wholeDate.date(from: timestamp)
-  }
-  private var attachmentName: String {
-    if let assets = record.assets, let first = assets.first {
-      let name = first.filename ?? "Original attachment"
-      return assets.count > 1 ? name + " · \(assets.count) attachments" : name
-    }
-    switch record.kind {
-    case "audio": return "Original audio"
-    case "image", "photo": return "Original photo"
-    case "video": return "Original video"
-    default: return "Original file"
-    }
-  }
-  private var attachmentSymbol: String {
-    switch record.kind {
-    case "audio": "mic"
-    case "image", "photo": "photo"
-    case "video": "video"
-    default: "paperclip"
-    }
-  }
-  private var hasAttachment: Bool { record.kind != "text" || !(record.assets ?? []).isEmpty }
-  private var imageAsset: ServiceAsset? {
-    record.assets?.first { $0.mimeType?.lowercased().hasPrefix("image/") == true }
-  }
-  var body: some View {
-    Button(action: onReference) {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(alignment: .firstTextBaseline) {
-          if let date = Self.capturedDate(record.capturedAt) {
-            Text(date, style: .time).monospacedDigit()
-          } else {
-            Text("Time unavailable")
-          }
-          Spacer(minLength: 0)
-          if record.bodyIsDerivedTranscript { Text("Derived transcript") }
-        }.font(.caption2).foregroundStyle(.secondary)
-        if let imageAsset {
-          if record.text.isEmpty {
-            LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 180)
-          } else {
-            HStack(alignment: .center, spacing: 12) {
-              recordText
-              LiveImagePreview(client: client, identity: identity, asset: imageAsset,
-                height: 76, compact: true).frame(width: 96)
-            }
-          }
-        } else if !record.text.isEmpty { recordText }
-        if hasAttachment && imageAsset == nil {
-          Label(attachmentName, systemImage: attachmentSymbol)
-            .font(record.text.isEmpty ? .body : .caption)
-            .foregroundStyle(record.text.isEmpty ? .primary : .secondary)
-            .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-        }
-      }.foregroundStyle(liveInk).padding(.horizontal, 14).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background(Color(red: 0.969, green: 0.969, blue: 0.961), in: RoundedRectangle(cornerRadius: 16))
-        .overlay {
-          RoundedRectangle(cornerRadius: 16)
-            .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 16))
-    }.buttonStyle(TormiePressStyle())
-      .contextMenu {
-        Button("View original and versions", systemImage: "doc.text", action: onOpen)
-        Button("Reference in conversation", systemImage: "quote.bubble", action: onReference)
-        Button("Copy original", systemImage: "doc.on.doc") {
-          UIPasteboard.general.string = record.text
-        }
-      }
-      .accessibilityElement(children: .ignore)
-      .accessibilityAddTraits(.isButton)
-      .accessibilityLabel(
-        (record.bodyIsDerivedTranscript ? "Derived transcript, " : "Record, ")
-          + (record.text.isEmpty ? attachmentName : record.text))
-      .accessibilityHint("Tap to reference in the conversation. Touch and hold for the full original and actions.")
-      .accessibilityAction(named: Text("View original and versions"), onOpen)
-      .accessibilityAction(named: Text("Reference in conversation"), onReference)
-      .accessibilityAction(named: Text("Copy original")) { UIPasteboard.general.string = record.text }
-  }
-  private var recordText: some View {
-    Text(record.text).font(.body).lineSpacing(3).lineLimit(4)
-      .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)
-  }
-
 }
 private func displayTime(_ iso: String) -> String {
   let start = iso.index(iso.startIndex, offsetBy: min(11, iso.count))

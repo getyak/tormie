@@ -9,6 +9,7 @@ import Observation
   var config: ServiceConfig?
   var session: ServiceSession?
   var state: CachedWorkspace?
+  private(set) var recordFeed = RecordFeedSnapshot.empty
   var error: String?
   var notice: String?
   var busy = false
@@ -41,6 +42,9 @@ import Observation
   var detailLoading = false
   var detailError: String?
   @ObservationIgnored private let cache: WorkspaceDisk
+  @ObservationIgnored private let recordFeedBuilder = RecordFeedBuilder()
+  @ObservationIgnored private var recordCalendar = Calendar.current
+  @ObservationIgnored private var publishedRecordCalendar: Calendar?
   init(cache: WorkspaceDisk = WorkspaceDisk()) { self.cache = cache }
   @ObservationIgnored private var diskRevision = 0
   @ObservationIgnored private var generation = UUID()
@@ -106,7 +110,7 @@ import Observation
     try SessionVault(origin: url.absoluteString).save(next)
     try await activate(next)
   }
-  private func activate(_ next: ServiceSession) async throws {
+  func activate(_ next: ServiceSession) async throws {
     guard let url = URL(string: serverAddress) else { throw WorkspaceError.invalidServer }
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
     let local = try await cache.load(identity: identity) ?? CachedWorkspace(identity: identity)
@@ -119,9 +123,8 @@ import Observation
     pollTasks = [:]
     activeRuns = []
     runDrafts = [:]
-    session = next
-    syncPaused = false
-    state = local
+    recordFeed = .empty
+    publishedRecordCalendar = nil
     clearReference()
     clearSentReferenceAssets()
     recordDraft = ""
@@ -131,6 +134,10 @@ import Observation
     query = ""
     hasLoadedWorkspace = false
     refreshing = false
+    session = next
+    syncPaused = false
+    state = local
+    try await applyRecords([])
   }
   func exchange(code: String) async {
     guard let client else { return }
@@ -144,6 +151,7 @@ import Observation
   func logout() async {
     let service = client
     generation = UUID()
+    let stamp = generation
     savingMessage = false
     resetRecordDetail()
     syncTask?.cancel()
@@ -157,6 +165,10 @@ import Observation
       }
       session = nil
       state = nil
+      recordFeed = .empty
+      publishedRecordCalendar = nil
+      await recordFeedBuilder.clear()
+      guard generation == stamp else { return }
       clearReference()
       clearSentReferenceAssets()
       recordDraft = ""
@@ -188,7 +200,8 @@ import Observation
       async let chat = client.messages()
       let (page, conversation) = try await (notes, chat)
       guard stamp == generation else { return }
-      applyRecords(page.records)
+      try await applyRecords(page.records)
+      guard stamp == generation else { return }
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
       applyMessages(conversation.messages)
@@ -211,7 +224,8 @@ import Observation
     do {
       let page = try await client.records(cursor: cursor, query: query)
       guard stamp == generation else { return }
-      applyRecords(page.records)
+      try await applyRecords(page.records)
+      guard stamp == generation else { return }
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
       try await persist()
@@ -267,7 +281,8 @@ import Observation
     guard stamp == generation, state?.identity == identity, !Task.isCancelled else {
       throw CancellationError()
     }
-    applyRecords([response.record])
+    try await applyRecords([response.record])
+    guard stamp == generation, state?.identity == identity else { throw AudioDraftError.wrongOwner }
     try await persist()
     guard stamp == generation, state?.identity == identity, !Task.isCancelled else {
       throw CancellationError()
@@ -344,7 +359,8 @@ import Observation
       while let capture = state?.pending.items.first {
         let response = try await client.create(capture)
         guard stamp == generation else { return }
-        applyRecords([response.record])
+        try await applyRecords([response.record])
+        guard stamp == generation else { return }
         state?.pending.acknowledge(capture.id)
         try await persist()
         notice = "Saved and synced."
@@ -452,7 +468,8 @@ import Observation
     do {
       let result = try await client.edit(record, text: text)
       guard stamp == generation else { return false }
-      applyRecords([result.record])
+      try await applyRecords([result.record])
+      guard stamp == generation else { return false }
       selectedRecord = result.record
       try await persist()
       notice = "New version saved; previous versions retained."
@@ -579,6 +596,7 @@ import Observation
   {
     guard generation == stamp, !syncPaused else { throw CancellationError() }
     try Task.checkCancellation()
+    if page.changes.isEmpty && page.cursor == state?.syncCursor { return }
     if page.hasMore { notice = "Syncing earlier changes…" }
     if !page.changes.isEmpty {
       // A page may contain several events for the same entity. Its final event
@@ -591,10 +609,12 @@ import Observation
         if change.entity == "message" { messageChanges[change.id] = change }
       }
       let deleted = Set(recordChanges.values.filter { $0.operation == "delete" }.map(\.id))
-      state?.records.removeAll { deleted.contains($0.id) }
       let deletedMessages = Set(messageChanges.values.filter { $0.operation == "delete" }.map(\.id))
-      state?.messages.removeAll { deletedMessages.contains($0.id) }
-      applyRecords(recordChanges.values.compactMap(\.record))
+      if !deletedMessages.isEmpty { state?.messages.removeAll { deletedMessages.contains($0.id) } }
+      if !recordChanges.isEmpty {
+        try await applyRecords(recordChanges.values.compactMap(\.record), deleting: deleted)
+        guard generation == stamp, !syncPaused else { throw CancellationError() }
+      }
       applyMessages(messageChanges.values.compactMap(\.message))
       for run in page.changes.compactMap(\.run)
       where ["complete", "failed", "cancelled"].contains(run.status) {
@@ -617,11 +637,37 @@ import Observation
       throw error
     }
   }
-  private func applyRecords(_ values: [ServiceRecord]) {
-    let merged = RecordMerge.apply(existing: records, incoming: values)
-    state?.records = merged
+  func updateRecordCalendar(_ calendar: Calendar, timeZone: TimeZone) async {
+    var next = calendar
+    next.timeZone = timeZone
+    guard next != recordCalendar || next != publishedRecordCalendar else { return }
+    recordCalendar = next
+    guard state != nil else { return }
+    do { try await applyRecords([]) }
+    catch is CancellationError {} catch { self.error = friendly(error) }
+  }
+  private func applyRecords(_ values: [ServiceRecord], deleting: Set<String> = []) async throws {
+    guard let identity = state?.identity else { throw CancellationError() }
+    let stamp = generation
+    while true {
+      guard generation == stamp, state?.identity == identity else { throw CancellationError() }
+      let original = records
+      let calendar = recordCalendar
+      let prepared = await recordFeedBuilder.merge(existing: original, incoming: values,
+        deleting: deleting, identity: identity, calendar: calendar)
+      guard generation == stamp, state?.identity == identity else { throw CancellationError() }
+      try Task.checkCancellation()
+      // Refresh, paging and sync may finish while preparation is off the UI
+      // actor. Retry against the newest collection instead of losing a write.
+      guard records == original, calendar == recordCalendar else { continue }
+      if records != prepared.records { state?.records = prepared.records }
+      if recordFeed != prepared.snapshot { recordFeed = prepared.snapshot }
+      publishedRecordCalendar = calendar
+      return
+    }
   }
   private func applyMessages(_ values: [ServiceMessage]) {
+    guard !values.isEmpty else { return }
     var map = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
     for value in values { map[value.id] = value }
     state?.messages = map.values.sorted {

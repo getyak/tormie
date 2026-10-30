@@ -27,6 +27,13 @@ Edit `apps/ios/Release/WhatToTest.txt` before tagging to update the version's te
 
 The workflow only succeeds after Apple reports valid processing, the internal group contains the build and its internal state is `IN_BETA_TESTING`. Automated distribution is distinct from physical-device acceptance: gestures, haptics, accessibility speech and native identity-provider completion still require device checks. An expired certificate, agreement, revoked API key or Apple outage can block later releases and must be corrected before retrying.
 
+Private Preview must retain automatic distribution. Apple can finish binary processing before its group association is visible. The workflow polls both membership and installable state; it does not manually assign an automatic internal group (that request can return 422 while distribution catches up). A retry reuses an existing uploaded build.
+
 ## First verified release — October 30, 2026
 
 Tag `v0.1.0` triggered the workflow without a manual build or upload. Cloud native checks passed (157 checks), the signed archive/export and upload succeeded, Apple processing reached `VALID`, and build `1001` reached `IN_BETA_TESTING` in Private Preview. The group contains one existing owner tester; the build audience is `INTERNAL_ONLY`, with no external beta review. The separate local source check and existing Node suite passed (211 checks). The App Store Connect interface also displayed **Testing**. No physical TestFlight installation is claimed.
+
+
+## Reading refinement — October 30, 2026
+
+`v0.1.1` / build `1002` is available to Private Preview. Its second workflow attempt resumed the existing valid upload after an automatic-group indexing delay; no duplicate binary was uploaded. The next tag uses a GET-only waiter for automatic internal distribution, rather than a manual internal-group assignment that can return 422. Three release-specific tests and a read-only check against the actual installable build passed.

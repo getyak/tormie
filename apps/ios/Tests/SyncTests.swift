@@ -1,4 +1,12 @@
 import Foundation
+import Observation
+
+private final class FeedInvalidation: @unchecked Sendable {
+  private let lock = NSLock()
+  private var changed = false
+  func mark() { lock.lock(); changed = true; lock.unlock() }
+  var value: Bool { lock.lock(); defer { lock.unlock() }; return changed }
+}
 
 @main @MainActor struct SyncTests {
   static func main() async throws {
@@ -42,6 +50,28 @@ import Foundation
     check(
       store.notice == "Up to date", "Caught-up status is reported only after the final page commits"
     )
+    let invalidation = FeedInvalidation()
+    withObservationTracking { _ = store.records.count } onChange: { invalidation.mark() }
+    await store.synchronize()
+    check(!invalidation.value,
+      "An unchanged sync poll does not invalidate the entire original-record collection")
+    store.referenceRecord(store.records[0])
+    store.messageDraft = "Synthetic previous-account draft."
+    store.recordDraft = "Synthetic previous-account capture."
+    let boundaryLeak = FeedInvalidation()
+    withObservationTracking { _ = store.session } onChange: {
+      MainActor.assumeIsolated {
+        if !store.recordFeed.isEmpty || store.reference != nil
+          || !store.messageDraft.isEmpty || !store.recordDraft.isEmpty { boundaryLeak.mark() }
+      }
+    }
+    let feedNextUser = ServiceUser(id: UUID(), email: "synthetic-next@example.test", providers: ["apple"])
+    try await store.activate(ServiceSession(user: feedNextUser,
+      accessToken: "synthetic-next-session", expiresAt: nil))
+    check(!boundaryLeak.value,
+      "Previous feed, references and drafts are cleared before a new account becomes observable")
+    check(store.recordFeed.identity?.userID == feedNextUser.id && store.recordFeed.isEmpty,
+      "Account activation publishes only the next owner's prepared feed")
 
     let page = try JSONDecoder.withWireKeys.decode(
       SyncPage.self,
@@ -140,11 +170,12 @@ import Foundation
     try Data("Synthetic storage blocker".utf8).write(to: blockedRoot)
     let failed = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: blockedRoot)))
     failed.serverAddress = origin.absoluteString
-    failed.session = store.session
+    failed.session = ServiceSession(user: user, accessToken: "synthetic-backlog", expiresAt: nil)
     failed.state = CachedWorkspace(identity: identity)
     await failed.synchronize()
     check(
-      failed.state?.syncCursor == "0" && failed.error != nil && failed.notice != "Up to date",
+      failed.state?.syncCursor == "0" && !failed.records.isEmpty
+        && failed.error != nil && failed.notice != "Up to date",
       "A failed disk commit cannot advance the retry cursor or claim caught-up status")
     let ordering = WorkspaceStore(
       cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("ordering"))))

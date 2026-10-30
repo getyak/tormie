@@ -1,5 +1,6 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { asc } from './asc.mjs';
+import { waitForInternalDistribution } from './internal-distribution.mjs';
 
 const { RELEASE_VERSION: version, RELEASE_BUILD: number } = process.env;
 if (!/^\d+\.\d+\.\d+$/.test(version ?? '') || !/^\d+$/.test(number ?? '')) throw new Error('A semantic version and numeric build are required.');
@@ -14,7 +15,7 @@ async function findBuild() {
 if (process.argv.includes('--uploaded')) process.exit(await findBuild() ? 0 : 3);
 while (Date.now() < deadline) {
   build = await findBuild();
-  const state = build?.attributes.processingState ?? 'AWAITING_UPLOAD';
+  const state = build?.attributes.processingState ?? 'WAITING_FOR_APPLE_PROCESSING';
   if (state !== lastState) { console.log(`Apple processing: ${state}`); lastState = state; }
   if (['FAILED', 'INVALID'].includes(state)) throw new Error('Apple rejected this build. Check its processing details in App Store Connect.');
   if (state === 'VALID') break;
@@ -30,17 +31,7 @@ else await asc('POST', '/v1/betaBuildLocalizations', { data: { type: 'betaBuildL
 const groups = await asc('GET', `/v1/apps/${app}/betaGroups`);
 const group = groups.data.find(item => item.attributes.name === 'Private Preview' && item.attributes.isInternalGroup);
 if (!group || group.attributes.publicLinkEnabled) throw new Error('The private internal TestFlight group is missing or has a public link.');
-const included = await asc('GET', `/v1/betaGroups/${group.id}/builds?limit=200`);
-if (!included.data.some(item => item.id === build.id)) await asc('POST', `/v1/betaGroups/${group.id}/relationships/builds`, { data: [{ type: 'builds', id: build.id }] });
-const verified = await asc('GET', `/v1/betaGroups/${group.id}/builds?limit=200`);
-if (!verified.data.some(item => item.id === build.id)) throw new Error('TestFlight distribution could not be verified.');
-let state;
-for (let attempt = 0; attempt < 12; attempt++) {
-  const details = await asc('GET', `/v1/builds/${build.id}/buildBetaDetail`);
-  state = details.data.attributes.internalBuildState;
-  if (state === 'IN_BETA_TESTING') break;
-  await new Promise(resolve => setTimeout(resolve, 10000));
-}
-if (state !== 'IN_BETA_TESTING') throw new Error(`The internal build is not installable yet (${state}). Check export compliance and TestFlight status.`);
+await waitForInternalDistribution({ api: asc, group, buildID: build.id,
+  onState: state => console.log(`Internal distribution: ${state}`) });
 console.log(`Tormie ${version} (${number}) is available in Private Preview.`);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Tormie ${version} (${number})\n\nApple processing passed. The build is available to the existing **Private Preview** internal group. No public link or external review was created.\n`);
