@@ -3,8 +3,8 @@
 Push an annotated semantic-version tag, such as `v0.1.0`, to publish an internal iPhone preview. The `Publish TestFlight` workflow validates native behavior, prepares the brand assets, signs an archive, uploads it, waits for Apple processing, updates the testing notes and verifies that the build is installable in **Private Preview**.
 
 ```sh
-git tag -a v0.1.2 -m "Tormie 0.1.2"
-git push origin v0.1.2
+git tag -a v0.1.4 -m "Tormie 0.1.4"
+git push origin v0.1.4
 ```
 
 The tag supplies the displayed version. The workflow run number supplies a separate, increasing build number starting at 1001. Use a new tag for a new version; do not move released tags. Re-running a failed job keeps its build number and resumes an already uploaded build rather than uploading it twice. Invalid or incomplete Apple processing fails the job with its status.
@@ -43,3 +43,19 @@ Tag `v0.1.0` triggered the workflow without a manual build or upload. Cloud nati
 The owner requested a new internal preview containing the [reading/conversation refinement](reading-conversation-2026-10-30.md) and [multimedia composer](conversation-composer-2026-10-31.md). Testing notes now cover double-tap editing, library scrolling, the capsule/glass header, Markdown, multilingual and large-text drafts, photo consent, voice/transcription separation and send recovery.
 
 The new service/personality implementation must be deployed and verified before publishing the native version. Attachment controls require `/config.capabilities.chat_media`; photo understanding also requires `vision`. These fields are additive and the client hides unsupported controls. The acceptance records preserve the earlier local results; this preparation entry does not claim a 0.1.2 upload, valid Apple processing or Private Preview availability. Record those states only after the release workflow verifies them. Physical-device microphone/speaker, hardware keyboard/IME and native OAuth completion remain separate gates.
+
+## 0.1.3 release candidate — October 31, 2026
+
+Both attempts of the 0.1.2 workflow stopped in native verification before signing/upload. The existing tag is preserved. The chat fixture now explicitly closes its readiness file; chat/account-boundary waits allow a bounded 15 seconds, detect an exited child and report the failing stage. Native assertions and application behavior are unchanged. A Web authentication check now allows the finite welcome animation to have completed while its controls are inspected.
+
+A separate actual native/HTTPS smoke exposed object-key-order-sensitive service receipts. New receipt hashes now sort object keys recursively while retaining array order and exact strings; legacy exact-payload receipt hashes remain accepted. Regression checks cover reordered nested objects, changed text/arrays and old receipts. This correction belongs to the private service and does not require a native protocol change. The subsequent 0.1.3 native attempt stopped before upload, as recorded below.
+
+## 0.1.4 verified publication — October 31, 2026
+
+The 0.1.3 tag also stopped before upload; its explicit diagnostic identified a live chat-fixture process that never published readiness. The shared synthetic HTTP transport now binds literal loopback directly, avoiding the standard server's hostname lookup. Three Python regressions and all three fixtures with a failing DNS lookup passed locally, alongside 232 Swift checks. Startup diagnostics remain test-only. No application code or request assertion was weakened.
+
+The non-publishing [native verification run](https://github.com/getyak/tormie/actions/runs/41158254528) passed on the actual macOS 26 runner before another tag. The release-branch workflow uses read-only repository access and no signing secrets. The 0.1.2 and 0.1.3 tags remain untouched. Actual native HTTPS acceptance passes 11 checks, and the complete Node/Web/server suite passes 239 checks.
+
+The [0.1.4 publishing run](https://github.com/getyak/tormie/actions/runs/41158445124) succeeded from source `f39dcc7793847c2f45dba0d9f0006590aca0362d`. The signed archive and export passed, build **1005** uploaded without errors, Apple processing reached `VALID`, and automatic Private Preview distribution reached `IN_BETA_TESTING` at 02:11 UTC on October 31. Testing notes identify 0.1.4. The existing internal audience and private-network service remain unchanged; no public link, external beta review or App Store submission was created.
+
+Cloud verification passed 232 Swift checks, the three new Python transport checks and three distribution checks before signing. This release delivers the reading/expansion and double-tap edits, capsule/glass header, conversational personality, Markdown and recoverable multimedia composer. The companion/media/vision service update and canonical retry fix are active on the owner-private service. TestFlight installability is verified; physical installation, microphone/speaker, hardware keyboard/IME and native OAuth completion remain separate acceptance work.

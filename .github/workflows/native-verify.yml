@@ -1,0 +1,25 @@
+name: Verify native release
+on:
+  push:
+    branches: ['codex/release-*']
+    paths: ['apps/ios/**', 'scripts/release/**', '.github/workflows/native-verify.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-verify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Report native test environment
+        run: |
+          xcodebuild -version
+          python3 --version
+      - name: Verify native behavior without signing or uploading
+        run: |
+          bash apps/ios/test.sh
+          node --test scripts/release/internal-distribution.test.mjs

@@ -3,7 +3,8 @@
 import json
 import sys
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from fixture_server import LoopbackHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
 USER = "12345678-1234-4234-8234-123456789012"
@@ -154,7 +155,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(422, {"error": {"code": "invalid", "message": "Exact source snapshot or AI choice changed."}})
             return self.reply(200, {"message": MESSAGE, "run": {"id": "run-1", "status": "not_requested"}})
         return self.reply(404, {"error": {"code": "not_found", "message": "Not found."}})
-server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+print("Native HTTP fixture: imports ready; binding loopback.", file=sys.stderr, flush=True)
+server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
 with open(sys.argv[1], "w") as handle:
     handle.write(str(server.server_port))
+print("Native HTTP fixture: ready.", file=sys.stderr, flush=True)
 server.serve_forever()

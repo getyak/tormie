@@ -2,7 +2,7 @@ Tormie — Private Preview
 
 Keep a thought, a voice note, a photo or a file. Return to the original whenever you need it, or continue the conversation with its source in view.
 
-New in 0.1.2:
+New in 0.1.4:
 • Smoother library scrolling, quieter collapsing controls and more stable note expansion. Double-tap a resting card to edit its content as a new version.
 • A floating Tormie island, transparent controls, calmer conversation layout and rendered Markdown. Referenced originals stay inspectable without repeated cards in every reply.
 • An expanding message field, full draft editor, large-text layout and recovery of unsent text and attachments after restart.
