@@ -28,8 +28,8 @@ import Foundation
     check(first.snapshot.sections.first?.records.first?.record.id == short.id,
       "Newest originals lead the feed")
     let preview = first.snapshot.sections.flatMap(\.records).first { $0.record.id == long.id }!
-    check(preview.preview.hasOmittedText && preview.preview.text.count <= 800,
-      "Long originals receive a bounded grapheme-safe presentation preview")
+    check(preview.preview.hasOmittedText && preview.preview.text.count <= 400,
+      "Long originals receive a 400-grapheme-safe presentation preview")
     check(preview.record.text == long.text && preview.record.reference.quote == long.text,
       "Preview shortening never changes the original or exact-version reference")
     var east = calendar; east.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
@@ -58,6 +58,12 @@ import Foundation
       "Fast timestamp parsing retains fractions and offset meaning")
     check(RecordTimestamp.date("invalid") == nil,
       "Invalid source timestamps stay explicitly undated")
+    var whitespace = short
+    whitespace.text = "  Leading words\nSecond line\n\n"
+    let reading = RecordCardItem(whitespace)
+    check(reading.displayText == "  Leading words\nSecond line", "Reading omits only trailing empty lines and keeps leading whitespace")
+    check(reading.record.text == whitespace.text && reading.record.reference.quote == whitespace.text,
+      "Reading whitespace cleanup never rewrites saved originals or source snapshots")
     print("\(checks) record feed checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

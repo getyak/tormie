@@ -279,15 +279,18 @@ private enum WorkspaceSheet: String, Identifiable {
 @MainActor private final class ReadingControlsTracker {
   var dock = DockPolicy()
   var header = DockPolicy()
+  var editIntent = RecordEditIntent()
 }
 struct AccountWorkspace: View {
   @Bindable var store: WorkspaceStore
   @State private var tab = 0
   @State private var sheet: WorkspaceSheet?
+  @State private var editingRecord: ServiceRecord?
   @State private var controls = ReadingControlsTracker()
   @State private var dockCollapsed = false
   @State private var headerCollapsed = false
   @Namespace private var captureGlass
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var reading = false
   @State private var atStart = true
   @State private var restoreDock: Task<Void, Never>?
@@ -303,6 +306,9 @@ struct AccountWorkspace: View {
         LiveRecords(store: store, isActive: tab == 0,
           onReference: reference,
           onOpen: { record in Task { await store.open(record) } },
+          onEdit: { record in
+            if controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) { editingRecord = record }
+          },
           onConversation: { changePage(1) },
           onScrollGeometry: scrollGeometry,
           onScrollActivity: scrollActivity)
@@ -313,35 +319,15 @@ struct AccountWorkspace: View {
             LiveMessageComposer(store: store).padding(.vertical, 8)
           }.tag(1).accessibilityIdentifier("workspace-conversation")
       }.tabViewStyle(.page(indexDisplayMode: .never))
-        .navigationTitle("Tormie").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .topBarLeading) {
-            Menu {
-              Button("Account", systemImage: "person.crop.circle") { sheet = .settings }
-              Button("Search records", systemImage: "magnifyingglass") { sheet = .search }
-              Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
-            } label: {
-              Image(systemName: "line.3.horizontal")
-            }.accessibilityLabel("Open menu")
-          }
-          ToolbarItem(placement: .principal) {
-            Button { sheet = .settings } label: {
-              HStack(spacing: 8) {
-                TormieMark(size: 26)
-                Text("Tormie").font(.headline.weight(.semibold)).foregroundStyle(liveInk)
-              }.frame(minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Tormie, open account settings")
-              .accessibilityValue(tab == 0 ? "Records" : "Conversation")
-          }
-          ToolbarItem(placement: .topBarTrailing) {
-            Button { changePage(tab == 0 ? 1 : 0) } label: {
-              Image(systemName: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack")
-            }.accessibilityLabel(tab == 0 ? "Open conversation" : "Back to records")
-          }
+        // The header floats above content. Hiding it never resizes the List.
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) {
+          workspaceHeader.opacity(navigationHidden ? 0 : 1)
+            .offset(y: navigationHidden ? -12 : 0)
+            .allowsHitTesting(!navigationHidden).accessibilityHidden(navigationHidden)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: navigationHidden)
         }
-        .toolbarVisibility(navigationHidden ? .hidden : .visible, for: .navigationBar)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: navigationHidden)
-    }.sheet(item: $sheet) { item in
+    }.tint(liveGreen).sheet(item: $sheet) { item in
       switch item {
       case .capture:
         LiveCaptureSheet(store: store).presentationDetents([.medium, .large])
@@ -356,49 +342,85 @@ struct AccountWorkspace: View {
         })
       }
     }
+    .sheet(item: $editingRecord) { record in LiveRecordEditor(store: store, record: record) }
     .sheet(item: $store.selectedRecord) { record in LiveRecordDetail(store: store, record: record) }
     .onChange(of: tab) { _, _ in restoreDock?.cancel(); restoreControls() }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: voiceOver) { _, _ in restoreControls() }
     .onDisappear { restoreDock?.cancel() }
   }
-  private var captureDock: some View {
-    GlassEffectContainer(spacing: 20) {
-      HStack(spacing: 20) {
-        if !captureCollapsed {
-          Button { sheet = .capture } label: {
-            Image(systemName: "keyboard").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-              .foregroundStyle(liveInk).frame(width: 52, height: 52)
-              .glassEffect(.regular.interactive(), in: .capsule)
-              .glassEffectID("capture.write", in: captureGlass)
-              .glassEffectTransition(reduceMotion ? .identity : .matchedGeometry)
-          }.buttonStyle(TormiePressStyle()).accessibilityLabel("Write a record")
-        }
-        Button {
-          controls.dock.restore()
-          applyControls()
-          sheet = .voice
+  private var workspaceHeader: some View {
+    GlassEffectContainer(spacing: 16) {
+      HStack(spacing: 12) {
+        Menu {
+          Button("Account", systemImage: "person.crop.circle") { sheet = .settings }
+          Button("Search records", systemImage: "magnifyingglass") { sheet = .search }
+          Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
         } label: {
-          HStack(spacing: 10) {
-            Image(systemName: "mic.fill").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            if !compactVoice { Text("Record").font(.body.weight(.medium)).transition(.opacity) }
-          }.foregroundStyle(.white).padding(.horizontal, compactVoice ? 0 : 24)
-            .frame(minWidth: compactVoice ? 52 : 132, minHeight: 52)
-            .glassEffect(.regular.tint(liveGreen).interactive(), in: .capsule)
-            .glassEffectID("capture.voice", in: captureGlass)
-            .glassEffectTransition(reduceMotion ? .identity : .matchedGeometry)
-        }.buttonStyle(TormiePressStyle()).accessibilityLabel("Record original audio")
-        if !captureCollapsed {
-          Button { sheet = .attachment } label: {
-            Image(systemName: "plus").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-              .foregroundStyle(liveInk).frame(width: 52, height: 52)
-              .glassEffect(.regular.interactive(), in: .capsule)
-              .glassEffectID("capture.attachment", in: captureGlass)
-              .glassEffectTransition(reduceMotion ? .identity : .matchedGeometry)
-          }.buttonStyle(TormiePressStyle()).accessibilityLabel("Attach a photo, video or file")
-        }
-      }.padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 60)
-    }.animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.08), value: captureCollapsed)
+          Image(systemName: "line.3.horizontal").font(.body.weight(.medium))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(width: 48, height: 48).foregroundStyle(liveInk)
+        }.buttonStyle(.plain)
+          .glassEffect(reduceTransparency ? .regular.interactive() : .clear.interactive(), in: .circle)
+          .accessibilityLabel("Open menu")
+        Spacer(minLength: 0)
+        Button { sheet = .settings } label: {
+          HStack(spacing: 7) {
+            TormieMark(size: 24)
+            Text("Tormie").font(.headline.weight(.semibold)).lineLimit(1)
+              .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+          }.foregroundStyle(.white).padding(.horizontal, 17).frame(height: 44)
+            .background(Color(red: 0.10, green: 0.12, blue: 0.11), in: Capsule())
+        }.buttonStyle(TormiePressStyle())
+          .accessibilityLabel("Tormie, open account settings")
+          .accessibilityValue(tab == 0 ? "Records" : "Conversation")
+        Spacer(minLength: 0)
+        Button { changePage(tab == 0 ? 1 : 0) } label: {
+          Image(systemName: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack")
+            .font(.body.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .foregroundStyle(liveInk).frame(width: 48, height: 48)
+        }.buttonStyle(.plain)
+          .glassEffect(reduceTransparency ? .regular.interactive() : .clear.interactive(), in: .circle)
+          .accessibilityLabel(tab == 0 ? "Open conversation" : "Back to records")
+      }.padding(.horizontal, 18).frame(height: 60)
+    }
+  }
+  private var captureDock: some View {
+    // Keep all three native glass surfaces alive. Only their transforms change;
+    // recycling a row and morphing removed glass views must not share a layout pass.
+    GlassEffectContainer(spacing: 16) {
+      ZStack {
+        Button { sheet = .capture } label: {
+          Image(systemName: "keyboard").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .foregroundStyle(liveInk).frame(width: 52, height: 52)
+        }.buttonStyle(.plain)
+          .glassEffect(.regular.interactive(), in: .capsule)
+          .offset(x: captureCollapsed ? 0 : -104).opacity(captureCollapsed ? 0 : 1)
+          .allowsHitTesting(!captureCollapsed).accessibilityHidden(captureCollapsed)
+          .accessibilityLabel("Write a record")
+        Button { sheet = .attachment } label: {
+          Image(systemName: "plus").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .foregroundStyle(liveInk).frame(width: 52, height: 52)
+        }.buttonStyle(.plain)
+          .glassEffect(.regular.interactive(), in: .capsule)
+          .offset(x: captureCollapsed ? 0 : 104).opacity(captureCollapsed ? 0 : 1)
+          .allowsHitTesting(!captureCollapsed).accessibilityHidden(captureCollapsed)
+          .accessibilityLabel("Attach a photo, video or file")
+        Button {
+          controls.dock.restore(); applyControls(); sheet = .voice
+        } label: {
+          ZStack {
+            HStack(spacing: 10) {
+              Image(systemName: "mic.fill").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+              if !compactVoice { Text("Record").font(.body.weight(.medium)) }
+            }.fixedSize()
+          }.foregroundStyle(.white).frame(width: compactVoice ? 52 : 132, height: 52)
+        }.buttonStyle(.plain)
+          .glassEffect(.regular.tint(liveGreen).interactive(), in: .capsule)
+          .accessibilityLabel("Record original audio")
+      }.frame(width: 300, height: 60)
+    }.frame(maxWidth: .infinity)
+      .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: captureCollapsed)
   }
   private func applyControls() {
     if dockCollapsed != controls.dock.collapsed { dockCollapsed = controls.dock.collapsed }
@@ -431,6 +453,7 @@ struct AccountWorkspace: View {
     changePage(1)
   }
   private func scrollActivity(_ active: Bool) {
+    controls.editIntent.scrollActivity(active, at: ProcessInfo.processInfo.systemUptime)
     reading = active
     restoreDock?.cancel()
     guard !active else { return }
@@ -467,6 +490,7 @@ struct LiveRecords: View {
   var isActive = true
   var onReference: (ServiceRecord) -> Void
   var onOpen: (ServiceRecord) -> Void
+  var onEdit: (ServiceRecord) -> Void = { _ in }
   var onConversation: () -> Void = {}
   var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
@@ -489,6 +513,7 @@ struct LiveRecords: View {
               LiveRecordRow(
                 item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
                 onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
+                onEdit: { onEdit(item.record) },
                 onConversation: onConversation)
                 .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
                 .listRowSeparator(.hidden).listRowBackground(Color.clear)
@@ -513,7 +538,7 @@ struct LiveRecords: View {
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
-      .contentMargins(.top, 0, for: .scrollContent)
+      .contentMargins(.top, 64, for: .scrollContent)
       .contentMargins(.bottom, 88, for: .scrollContent)
       .task(id: readingCalendar) {
         await store.updateRecordCalendar(calendar, timeZone: timeZone)
@@ -586,13 +611,8 @@ private struct RecordListPlaceholder: View {
       }
   }
 }
-private func displayTime(_ iso: String) -> String {
-  let start = iso.index(iso.startIndex, offsetBy: min(11, iso.count))
-  let end = iso.index(start, offsetBy: min(5, iso.distance(from: start, to: iso.endIndex)))
-  return String(iso[start..<end])
-}
 
-private struct SourcePresentation: Identifiable {
+struct SourcePresentation: Identifiable {
   let reference: SourceReference
   let originID: String
   var id: String { originID }
@@ -601,6 +621,7 @@ private struct SourcePresentation: Identifiable {
   var policy = ChatFollowPolicy()
   var interactionRevision = 0
   var active = false
+  var firstVisibleMessage: String?
 }
 private struct ConversationViewport: Equatable {
   let bottomDistance: Double
@@ -644,8 +665,15 @@ struct LiveConversation: View {
         }
         ForEach(store.pendingMessages) { message in
           VStack(alignment: .trailing, spacing: 6) {
-            Text(message.text).padding(14).background(
-              liveSurface, in: RoundedRectangle(cornerRadius: 17))
+            if !message.text.isEmpty { Text(message.text).font(.body).lineSpacing(4).padding(14).background(
+              liveSurface, in: RoundedRectangle(cornerRadius: 17)) }
+            ForEach(message.attachments ?? []) { media in
+              HStack(spacing: 10) {
+                if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
+                else { Label(media.kind == "audio" ? "Voice message" : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
+                Image(systemName: media.source != nil ? "checkmark.circle" : "clock").foregroundStyle(.secondary)
+              }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
+            }
             ForEach(message.sources) { ref in
               Button {
                 source = SourcePresentation(reference: ref,
@@ -661,6 +689,9 @@ struct LiveConversation: View {
             Text(store.savingMessage && store.pendingMessages.last?.id == message.id
               ? "Saving on this device…" : "Saved here · waiting to send")
               .font(.caption).foregroundStyle(.secondary)
+            if store.error != nil {
+              Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)
+            }
           }.frame(maxWidth: .infinity, alignment: .trailing).id(message.id.uuidString)
         }
         ForEach(store.runDrafts.keys.sorted(), id: \.self) { id in
@@ -681,7 +712,7 @@ struct LiveConversation: View {
             .font(.footnote).foregroundStyle(.secondary)
         }
         Color.clear.frame(height: 1).id("bottom")
-      }.scrollTargetLayout().padding(.horizontal, 18).padding(.vertical, 16)
+      }.scrollTargetLayout().padding(.horizontal, 20).padding(.top, 76).padding(.bottom, 16)
     }
     .scrollPosition($position)
     .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -710,16 +741,25 @@ struct LiveConversation: View {
     }) { old, new in
       tracker.policy.geometry(distance: new.bottomDistance)
       if old.height != new.height || old.contentHeight != new.contentHeight {
-        if tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
+        settleViewport()
+      }
+    }
+    .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { identifiers in
+      let visible = Set(identifiers)
+      if let first = store.messages.first(where: { visible.contains($0.id) })?.id
+        ?? store.pendingMessages.first(where: { visible.contains($0.id.uuidString) })?.id.uuidString {
+        tracker.firstVisibleMessage = first
       }
     }
     .onScrollPhaseChange { old, phase in
       let touching = phase == .tracking || phase == .interacting
       let wasTouching = old == .tracking || old == .interacting
       if touching && !wasTouching { tracker.interactionRevision &+= 1 }
-      tracker.policy.userPhase(scrolling: touching || phase == .decelerating)
+      // A tap on an input tool is contact, not a decision to browse history.
+      if phase == .interacting || phase == .decelerating { tracker.policy.userPhase(scrolling: true) }
+      else if phase == .idle { tracker.policy.userPhase(scrolling: false) }
     }
-    .onAppear { tracker.active = isActive }
+    .onAppear { tracker.active = isActive; settleViewport() }
     .onChange(of: isActive) { _, active in
       tracker.active = active
       if active { followTail() }
@@ -753,6 +793,17 @@ struct LiveConversation: View {
       }
     }
   }
+  private func settleViewport() {
+    let revision = tracker.interactionRevision
+    Task { @MainActor in
+      await Task.yield()
+      guard tracker.active, tracker.interactionRevision == revision else { return }
+      if tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
+      else if !tracker.policy.userScrolling, let anchor = tracker.firstVisibleMessage {
+        position.scrollTo(id: anchor, anchor: .top)
+      }
+    }
+  }
   private func followTail() {
     if tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
   }
@@ -760,7 +811,7 @@ struct LiveConversation: View {
 extension SourceReference: Identifiable { var id: String { contextKey } }
 
 /// A source stays a source: never render a selected original as a sent message.
-private struct ReferencePreviewContent: View {
+struct ReferencePreviewContent: View {
   @Bindable var store: WorkspaceStore
   let reference: SourceReference
   var draft = false
@@ -818,81 +869,47 @@ struct LiveMessageBubble: View {
             Text("Tormie").font(.caption.weight(.medium)).foregroundStyle(.secondary)
           }
         }
-        Text(message.text).font(.body).lineSpacing(4).textSelection(.enabled)
-          .accessibilityLabel(fromUser ? "You: " + message.text : message.text)
-        if let sources = message.sources {
+        if fromUser {
+          if !message.text.isEmpty {
+            Text(message.text).font(.body).lineSpacing(4).textSelection(.enabled)
+              .accessibilityLabel("You: " + message.text)
+          }
+        } else {
+          AssistantMarkdown(text: message.text)
+        }
+        if fromUser, let sources = message.sources {
           ForEach(sources) { ref in
+            if ref.purpose == "attachment" {
+              ChatAttachmentReference(store: store, source: ref, onOpen: { onSource(ref) })
+            } else {
             Button { onSource(ref) } label: {
               ReferencePreviewContent(store: store, reference: ref)
                 .padding(12).background(Color.white.opacity(0.7), in: RoundedRectangle(cornerRadius: 13))
             }.buttonStyle(TormiePressStyle())
               .matchedTransitionSource(id: "message:" + message.id + ":" + ref.contextKey, in: sourceZoom)
               .accessibilityLabel("Open source, version \(ref.version). " + ref.quote)
+            }
           }
         }
-        Text(displayTime(message.createdAt)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-      }.padding(14).background(
-        fromUser ? liveSurface : Color(white: 0.97), in: RoundedRectangle(cornerRadius: 17))
-      if !fromUser { Spacer(minLength: 38) }
-    }.accessibilityElement(children: .contain)
-  }
-}
-struct LiveMessageComposer: View {
-  @Bindable var store: WorkspaceStore
-  @Environment(\.dynamicTypeSize) private var typeSize
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var source: SourcePresentation?
-  @Namespace private var sourceZoom
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if let reference = store.reference {
-        HStack(alignment: .center, spacing: 4) {
-          Button {
-            source = SourcePresentation(reference: reference, originID: "draft:" + reference.contextKey)
-          } label: {
-            ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true)
-          }.buttonStyle(TormiePressStyle())
-            .matchedTransitionSource(id: "draft:" + reference.contextKey, in: sourceZoom)
-            .accessibilityLabel("Open unsent reference, version \(reference.version). " + reference.quote)
-          Button { store.clearReference() } label: {
-            Image(systemName: "xmark").frame(width: 44, height: 44)
-          }.accessibilityLabel("Remove unsent reference")
-        }.padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
-          .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
-      }
-      HStack(alignment: .bottom, spacing: 10) {
-        TextField(typeSize.isAccessibilitySize ? "Message" : "Message Tormie",
-          text: $store.messageDraft, axis: .vertical)
-          .lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
-          .padding(.vertical, 12).padding(.leading, 6)
-          .accessibilityLabel("Message Tormie").accessibilityIdentifier("message-draft")
-        Button { Task { await store.sendMessage() } } label: {
+        HStack(spacing: 12) {
           Group {
-            if store.savingMessage { ProgressView().tint(.white) }
-            else {
-              Image(systemName: "arrow.up").font(.body.weight(.semibold))
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            }
-          }.frame(width: 46, height: 46)
-            .background(liveGreen, in: Circle()).foregroundStyle(.white)
-        }.buttonStyle(TormiePressStyle())
-          .disabled(store.savingMessage || store.messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-          .accessibilityLabel(store.savingMessage ? "Saving message" : "Send message")
-          .accessibilityIdentifier("message-send")
-      }
-    }.padding(10).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
-      .padding(.horizontal, 14)
-      .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.24, bounce: 0),
-        value: store.reference?.contextKey)
-      .sheet(item: $source) { selected in
-        if reduceMotion {
-          LiveSourceSheet(store: store, source: selected.reference,
-            referencedAssets: store.referenceAssets(for: selected.reference))
-        } else {
-          LiveSourceSheet(store: store, source: selected.reference,
-            referencedAssets: store.referenceAssets(for: selected.reference))
-            .navigationTransition(.zoom(sourceID: selected.originID, in: sourceZoom))
+            if let date = RecordTimestamp.date(message.createdAt) { Text(date, style: .time) }
+            else { Text("Time unavailable") }
+          }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+          if let sources = message.sources, !sources.isEmpty,
+            !fromUser || sources.contains(where: { $0.purpose == "attachment" }) {
+            Menu {
+              ForEach(sources) { reference in
+                Button("Open original · version \(reference.version)") { onSource(reference) }
+              }
+            } label: {
+              Image(systemName: "ellipsis").font(.caption).frame(width: 44, height: 44)
+            }.accessibilityLabel("Reply actions and sources")
+          }
         }
-      }
+      }.padding(fromUser ? 14 : 0).padding(.vertical, fromUser ? 0 : 8)
+        .background(fromUser ? liveSurface : Color.clear, in: RoundedRectangle(cornerRadius: 20))
+      if !fromUser { Spacer(minLength: 8) }
+    }.accessibilityElement(children: .contain)
   }
 }

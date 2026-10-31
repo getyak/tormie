@@ -8,6 +8,7 @@ struct LiveRecordRow: View {
   var isActive = true
   var onReference: () -> Void
   var onOpen: () -> Void
+  var onEdit: () -> Void = {}
   var onConversation: () -> Void = {}
   @State private var expanded = false
   @State private var overflows = false
@@ -46,7 +47,7 @@ struct LiveRecordRow: View {
         Spacer(minLength: 0)
         if record.bodyIsDerivedTranscript { Text("Derived transcript") }
         Menu {
-          RecordActions(record: record, onReference: onReference, onOpen: onOpen)
+          RecordActions(record: record, onReference: onReference, onOpen: onOpen, onEdit: onEdit)
         } label: {
           Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.secondary).frame(width: 44, height: 44)
@@ -57,7 +58,7 @@ struct LiveRecordRow: View {
           .padding(.trailing, -10)
       }.font(.caption2).foregroundStyle(.secondary)
       if !record.text.isEmpty {
-        if let imageAsset, !expanded {
+        if let imageAsset {
           HStack(alignment: .top, spacing: 12) {
             originalText
             LiveImagePreview(client: client, identity: identity, asset: imageAsset,
@@ -65,7 +66,7 @@ struct LiveRecordRow: View {
           }
         } else { originalText }
       }
-      if let imageAsset, record.text.isEmpty || expanded {
+      if let imageAsset, record.text.isEmpty {
         LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 180)
       }
       if imageAsset == nil, record.kind != "text" || !(record.assets ?? []).isEmpty {
@@ -89,22 +90,30 @@ struct LiveRecordRow: View {
       }.contentShape(RoundedRectangle(cornerRadius: 16))
       .background(RecordSwipePriority(recordID: record.id, isActive: isActive,
         onConversation: onConversation))
-      .onTapGesture { if canExpand || expanded { toggleExpansion() } }
-      .contextMenu { RecordActions(record: record, onReference: onReference, onOpen: onOpen) }
+      .gesture(TapGesture(count: 2).onEnded { onEdit() }
+        .exclusively(before: TapGesture(count: 1).onEnded {
+          if canExpand || expanded { toggleExpansion() }
+        }))
+      .contextMenu { RecordActions(record: record, onReference: onReference, onOpen: onOpen, onEdit: onEdit) }
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("record-card-" + record.id)
+      .accessibilityAction(named: Text("Edit record"), onEdit)
       .accessibilityAction(named: Text("View original and versions"), onOpen)
       .accessibilityAction(named: Text("Reference in conversation"), onReference)
       .accessibilityAction(named: Text("Copy original")) { UIPasteboard.general.string = record.text }
       .onChange(of: record.version) { _, _ in expanded = false }
   }
   private var originalText: some View {
-    ExpandableRecordText(original: record.text, preview: item.preview, expanded: expanded,
+    ExpandableRecordText(original: item.displayText, preview: item.preview, expanded: expanded,
       overflows: $overflows)
   }
   private func toggleExpansion() {
     guard canExpand || expanded else { return }
-    withAnimation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0)) { expanded.toggle() }
+    // List performs one measured height update. Interpolating a full Unicode
+    // paragraph at every spring frame causes repeated text layout and cell work.
+    var transaction = Transaction(animation: nil)
+    transaction.disablesAnimations = true
+    withTransaction(transaction) { expanded.toggle() }
   }
 }
 
@@ -114,7 +123,9 @@ private struct RecordActions: View {
   let record: ServiceRecord
   let onReference: () -> Void
   let onOpen: () -> Void
+  let onEdit: () -> Void
   var body: some View {
+    Button("Edit record", systemImage: "square.and.pencil", action: onEdit)
     Button("View original and versions", systemImage: "doc.text", action: onOpen)
     Button("Reference in conversation", systemImage: "quote.bubble", action: onReference)
     Button("Copy original", systemImage: "doc.on.doc") { UIPasteboard.general.string = record.text }
@@ -131,6 +142,7 @@ private struct ExpandableRecordText: View {
   var body: some View {
     Text(expanded ? original : preview.text).font(.body).lineSpacing(3)
       .lineLimit(expanded ? nil : 6)
+      .fixedSize(horizontal: false, vertical: true)
       .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)
       .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { next in
         width = next
@@ -140,14 +152,16 @@ private struct ExpandableRecordText: View {
       .onChange(of: preview) { _, _ in measureOverflow() }
   }
   private func measureOverflow() {
-    guard width > 0 else { return }
+    guard width > 0, !expanded else { return }
+    if preview.hasOmittedText { if !overflows { overflows = true }; return }
     let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
     let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = 3
-    // At most 800 graphemes, and only for a visible row at a new width/type size.
+    // Measure only a seventh line to detect six-line overflow. Long text
+    // already has an omission flag; neither path lays out a full original here.
     let height = (preview.text as NSString).boundingRect(
-      with: CGSize(width: width, height: .greatestFiniteMagnitude),
+      with: CGSize(width: width, height: font.lineHeight * 7 + 3 * 6),
       options: [.usesLineFragmentOrigin, .usesFontLeading],
       attributes: [.font: font, .paragraphStyle: paragraph], context: nil).height
     let next = preview.hasOmittedText || height > font.lineHeight * 6 + 3 * 5 + 0.5

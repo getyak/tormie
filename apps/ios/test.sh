@@ -5,10 +5,10 @@ mkdir -p build
 xcrun swiftc InteractionCore.swift Tests/CoreTests.swift -o build/core-tests
 build/core-tests
 
-xcrun swiftc LiveCore.swift ServiceClient.swift Tests/LiveCoreTests.swift -o build/live-core-tests
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/LiveCoreTests.swift -o build/live-core-tests
 build/live-core-tests
 
-xcrun swiftc LiveCore.swift ServiceClient.swift Tests/ServiceTests.swift -o build/service-tests
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/ServiceTests.swift -o build/service-tests
 TORMIE_TEST_TMP="$(mktemp -d)"
 python3 Tests/service-fixture.py "$TORMIE_TEST_TMP/port" &
 TORMIE_FIXTURE_PID=$!
@@ -21,15 +21,51 @@ while [ ! -s "$TORMIE_TEST_TMP/port" ]; do
 done
 build/service-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 
-xcrun swiftc InteractionCore.swift LiveCore.swift ServiceClient.swift RecordFeed.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/SyncTests.swift -o build/sync-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/SyncTests.swift -o build/sync-tests
 build/sync-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 
-xcrun swiftc LiveCore.swift ServiceClient.swift AudioDraftStore.swift Tests/AudioDraftTests.swift -o build/audio-draft-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/EditTests.swift -o build/edit-tests
+build/edit-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
+
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AudioDraftStore.swift Tests/AudioDraftTests.swift -o build/audio-draft-tests
 build/audio-draft-tests
 
 # Bounded, owner-scoped image previews use only generated in-memory fixtures.
-xcrun swiftc LiveCore.swift ServiceClient.swift MediaPreviewCore.swift Tests/MediaPreviewTests.swift -o build/media-preview-tests
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift MediaPreviewCore.swift Tests/MediaPreviewTests.swift -o build/media-preview-tests
 build/media-preview-tests
 
-xcrun swiftc LiveCore.swift ServiceClient.swift RecordFeed.swift Tests/RecordFeedTests.swift -o build/record-feed-tests
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift Tests/RecordFeedTests.swift -o build/record-feed-tests
 build/record-feed-tests
+
+# Native Markdown structure and safe links, without remote media or models.
+xcrun swiftc ChatMarkdown.swift Tests/ChatMarkdownTests.swift -o build/chat-markdown-tests
+build/chat-markdown-tests
+
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/ChatMediaTests.swift -o build/chat-media-tests
+build/chat-media-tests
+
+TORMIE_CHAT_PORT="$TORMIE_TEST_TMP/chat-port"
+python3 Tests/chat-service-fixture.py "$TORMIE_CHAT_PORT" &
+TORMIE_CHAT_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_CHAT_WAIT=0
+while [ ! -s "$TORMIE_CHAT_PORT" ]; do
+ TORMIE_CHAT_WAIT=$((TORMIE_CHAT_WAIT+1))
+ if [ "$TORMIE_CHAT_WAIT" -gt 30 ]; then exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/ChatSendTests.swift -o build/chat-send-tests
+build/chat-send-tests "http://127.0.0.1:$(cat "$TORMIE_CHAT_PORT")"
+
+TORMIE_BOUNDARY_DIR="$TORMIE_TEST_TMP/boundary"
+mkdir -p "$TORMIE_BOUNDARY_DIR"
+python3 Tests/chat-boundary-fixture.py "$TORMIE_BOUNDARY_DIR" &
+TORMIE_BOUNDARY_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_BOUNDARY_WAIT=0
+while [ ! -s "$TORMIE_BOUNDARY_DIR/port" ]; do
+ TORMIE_BOUNDARY_WAIT=$((TORMIE_BOUNDARY_WAIT+1)); if [ "$TORMIE_BOUNDARY_WAIT" -gt 30 ]; then exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/ChatBoundaryTests.swift -o build/chat-boundary-tests
+build/chat-boundary-tests "http://127.0.0.1:$(cat "$TORMIE_BOUNDARY_DIR/port")" "$TORMIE_BOUNDARY_DIR"

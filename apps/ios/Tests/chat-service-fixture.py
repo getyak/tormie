@@ -1,0 +1,42 @@
+import hashlib,json,sys,uuid
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+USER='12345678-1234-4234-8234-123456789012'
+assets={};records={};messages={};receipts={};counts={'uploads':0,'records':0,'messages':0,'record_attempts':0,'message_attempts':0,'feedback':0}
+class Handler(BaseHTTPRequestHandler):
+ def log_message(self,*args):pass
+ def reply(self,status,value):
+  b=json.dumps(value).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
+ def do_GET(self):
+  if self.path.endswith('/qa-counts'):return self.reply(200,counts)
+  return self.reply(200,{'changes':[],'cursor':'0','has_more':False})
+ def do_POST(self):
+  raw=self.rfile.read(int(self.headers.get('Content-Length','0')));route=self.path;key=self.headers.get('Idempotency-Key','')
+  if route.endswith('/assets'):
+   counts['uploads']+=1;sha=hashlib.sha256(raw).hexdigest()
+   if sha!=self.headers.get('X-Content-SHA256'):return self.reply(422,{'error':{'message':'Synthetic checksum mismatch'}})
+   existing=next((a for a in assets.values() if a['sha256']==sha),None)
+   a=existing or {'id':str(uuid.uuid4()),'user_id':USER,'sha256':sha,'filename':self.headers.get('X-Filename','file'),'mime_type':self.headers['Content-Type'],'size_bytes':len(raw)}
+   a['url']='/api/v1/assets/'+a['id'];assets[a['id']]=a;return self.reply(200,{'asset':a})
+  if route.endswith('/feedback'):counts['feedback']+=1;return self.reply(422,{'error':{'message':'Attachment feedback must not run'}})
+  value=json.loads(raw)
+  prior=receipts.get((route,key))
+  if route.endswith('/records'):counts['record_attempts']+=1
+  elif route.endswith('/messages'):counts['message_attempts']+=1
+  if prior:
+   if prior[0]!=raw:return self.reply(409,{'error':{'message':'Frozen request changed'}})
+   return self.reply(200,prior[1])
+  if route.endswith('/records'):
+   counts['records']+=1;r=dict(value,version=1,user_id=USER,assets=[assets[a['id']] for a in value['assets']]);records[r['id']]=r;result={'record':r}
+  elif route.endswith('/messages'):
+   counts['messages']+=1;refs=[]
+   for source in value['sources']:
+    r=records[source['record_id']];ref=dict(source,assets=r['assets'],kind=r['kind'],coordinate='derived_transcript' if r['meta'].get('transcript') else 'original_text')
+    if r['meta'].get('viewing_copy'):ref['viewing_asset']=assets[r['meta']['viewing_copy']['asset_id']]
+    refs.append(ref)
+   m=dict(value,role='user',created_at='2026-10-31T01:00:00Z',sources=refs,status='complete');messages[m['id']]=m;result={'message':m,'run':{'status':'not_requested'}}
+  else:return self.reply(404,{'error':{'message':'Unknown synthetic route'}})
+  receipts[(route,key)]=(raw,result)
+  # Simulate a lost acknowledgement after committing each durable step once.
+  return self.reply(503,{'error':{'message':'Synthetic acknowledgement lost'}})
+server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+open(sys.argv[1],'w').write(str(server.server_port));server.serve_forever()

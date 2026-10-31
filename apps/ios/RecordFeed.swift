@@ -4,7 +4,7 @@ struct RecordTextPreview: Equatable, Sendable {
   let text: String
   let hasOmittedText: Bool
   init(_ original: String) {
-    let end = original.index(original.startIndex, offsetBy: 800, limitedBy: original.endIndex)
+    let end = original.index(original.startIndex, offsetBy: 400, limitedBy: original.endIndex)
       ?? original.endIndex
     text = String(original[..<end])
     hasOmittedText = end != original.endIndex
@@ -13,12 +13,22 @@ struct RecordTextPreview: Equatable, Sendable {
 struct RecordCardItem: Equatable, Identifiable, Sendable {
   let record: ServiceRecord
   let capturedDate: Date?
+  let displayText: String
   let preview: RecordTextPreview
   var id: String { record.id }
   init(_ record: ServiceRecord) {
     self.record = record
     capturedDate = RecordTimestamp.date(record.capturedAt)
-    preview = RecordTextPreview(record.text)
+    // Imported paragraphs can end with empty lines. Remove those only from
+    // reading layout; exact text remains in record, editor and source snapshot.
+    var end = record.text.endIndex
+    while end > record.text.startIndex {
+      let previous = record.text.index(before: end)
+      guard record.text[previous].isNewline else { break }
+      end = previous
+    }
+    displayText = String(record.text[..<end])
+    preview = RecordTextPreview(displayText)
   }
 }
 struct RecordDaySection: Equatable, Identifiable, Sendable {

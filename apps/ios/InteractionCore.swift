@@ -112,3 +112,14 @@ struct RecordSwipeDirection {
 enum OriginalText {
  static func inspectionText(current:String,citedSnapshot:String?=nil)->String {citedSnapshot ?? current}
  static func validate(_ text:String)->String? {let clean=text.trimmingCharacters(in:.whitespacesAndNewlines);return clean.isEmpty ? nil:text}}
+
+/// A tap used to stop momentum is not an edit request. Time is monotonic.
+struct RecordEditIntent {
+ private var reading = false
+ private var settledAt = -Double.infinity
+ mutating func scrollActivity(_ active: Bool, at time: Double) {
+  reading = active
+  if time.isFinite { settledAt = time + 0.18 }
+ }
+ func mayEdit(at time: Double) -> Bool { time.isFinite && !reading && time >= settledAt }
+}

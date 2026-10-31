@@ -69,7 +69,13 @@ struct LiveImagePreview: View {
         try await client.previewBytes(asset: asset)
       }
       try Task.checkCancellation()
-      guard activeRequest == requested, let decoded = UIImage(data: thumbnail.data) else {
+      // Decode/decompress before returning to the UI actor. Cold image arrivals
+      // must not consume the frame in which a recycled row becomes visible.
+      let decoded = await Task.detached(priority: .utility) {
+        UIImage(data: thumbnail.data)?.preparingForDisplay()
+      }.value
+      try Task.checkCancellation()
+      guard activeRequest == requested, let decoded else {
         if activeRequest == requested { failed = true; onFailure?() }
         return
       }

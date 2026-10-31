@@ -27,6 +27,8 @@ struct ServiceConfig: Decodable, Sendable {
     var ai: Bool
     var voice: Bool
     var sync: Bool
+    var vision: Bool? = nil
+    var chatMedia: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -64,6 +66,11 @@ struct ServiceAsset: Codable, Equatable, Identifiable, Sendable {
   var mimeType: String?
   var sizeBytes: Int?
   var url: String?
+  var userID: String? = nil
+  enum CodingKeys: String, CodingKey {
+    case id, sha256, filename, mimeType, sizeBytes, url
+    case userID = "userId"
+  }
 }
 struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
   var id: String
@@ -81,6 +88,10 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
     return meta?.source == "ios" && meta?.transcript?.derived == true
   }
   var reference: SourceReference { SourceReference(recordID: id, version: version, quote: text) }
+  var attachmentReference: SourceReference {
+    SourceReference(recordID: id, version: version, quote: text, purpose: "attachment", kind: kind,
+      assets: assets, coordinate: bodyIsDerivedTranscript ? "derived_transcript" : "original_text")
+  }
 }
 struct RecordPage: Decodable, Sendable {
   var records: [ServiceRecord]
@@ -277,7 +288,7 @@ struct ServiceClient: Sendable {
     return try await request("records", query: items)
   }
   func record(_ id: String) async throws -> RecordResponse { try await request("records/" + id) }
-  func create(_ capture: QueuedCapture) async throws -> RecordResponse {
+  func captureBody(_ capture: QueuedCapture) throws -> Data {
     var metadata: [String: Any] = [
       "source": "ios", "timezone": capture.timezone ?? TimeZone.current.identifier,
       "text_layer": capture.transcriptProvider == nil ? "original_text" : "derived_transcript",
@@ -286,6 +297,9 @@ struct ServiceClient: Sendable {
       metadata["transcript"] = [
         "provider": provider, "derived": true, "original_asset_id": capture.asset?.id ?? "",
       ]
+    }
+    if let view = capture.viewingAsset, let original = capture.asset {
+      metadata["viewing_copy"] = ["asset_id": view.id, "source_asset_id": original.id, "derived": true]
     }
     var value: [String: Any] = [
       "id": capture.id.uuidString.lowercased(), "text": capture.text,
@@ -297,8 +311,11 @@ struct ServiceClient: Sendable {
       encoder.keyEncodingStrategy = .convertToSnakeCase
       value["assets"] = [try JSONSerialization.jsonObject(with: encoder.encode(asset))]
     }
-    return try await request(
-      "records", method: "POST", body: json(value), idempotency: capture.id.uuidString)
+    return try json(value)
+  }
+  func create(_ capture: QueuedCapture, frozenBody: Data? = nil) async throws -> RecordResponse {
+    let body = try frozenBody ?? captureBody(capture)
+    return try await request("records", method: "POST", body: body, idempotency: capture.id.uuidString)
   }
   func edit(_ record: ServiceRecord, text: String) async throws -> RecordResponse {
     try await request(
@@ -311,17 +328,19 @@ struct ServiceClient: Sendable {
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
     return try await request("messages", query: items)
   }
-  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID) async throws
-    -> SendResponse
-  {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false) throws -> Data {
     let refs = sources.map {
-      ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote] as [String: Any]
+      var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
+      if let purpose = $0.purpose { value["purpose"] = purpose }
+      return value
     }
-    return try await request(
-      "messages", method: "POST",
-      body: json([
-        "id": id.uuidString.lowercased(), "text": text, "sources": refs, "request_ai": requestAI,
-      ]), idempotency: id.uuidString)
+    var value: [String: Any] = ["id": id.uuidString.lowercased(), "text": text, "sources": refs, "request_ai": requestAI]
+    if analyzeImages { value["analyze_images"] = true }
+    return try json(value)
+  }
+  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil) async throws -> SendResponse {
+    let body = try frozenBody ?? messageBody(text: text, sources: sources, requestAI: requestAI, id: id)
+    return try await request("messages", method: "POST", body: body, idempotency: id.uuidString)
   }
   func run(_ id: String) async throws -> ServiceRun {
     let result: RunResponse = try await request("runs/" + id)

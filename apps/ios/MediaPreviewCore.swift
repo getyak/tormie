@@ -43,6 +43,54 @@ enum MediaPreviewDecoder {
       throw MediaPreviewError.excessiveDimensions
     }
   }
+  /// Walk T.81 marker segments, skipping APP/EXIF payloads and stuffed scan
+  /// bytes. An embedded thumbnail's EOI cannot stand in for the outer image.
+  /// ImageIO still validates headers and decoded image status separately.
+  static func hasJPEGEndOfImage(_ data: Data) -> Bool {
+    data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+      guard bytes.count >= 4, bytes[0] == 0xff, bytes[1] == 0xd8 else { return false }
+      var index = 2
+      var frame = false
+      var scan = false
+      var entropy = false
+      while index < bytes.count {
+        if entropy {
+          while index < bytes.count {
+            if bytes[index] != 0xff { index += 1; continue }
+            let markerStart = index
+            while index < bytes.count, bytes[index] == 0xff { index += 1 }
+            guard index < bytes.count else { return false }
+            let marker = bytes[index]
+            if marker == 0 || (0xd0...0xd7).contains(marker) || marker == 0x01 {
+              index += 1; continue
+            }
+            index = markerStart
+            break
+          }
+          entropy = false
+        }
+        guard index < bytes.count, bytes[index] == 0xff else { return false }
+        while index < bytes.count, bytes[index] == 0xff { index += 1 }
+        guard index < bytes.count else { return false }
+        let marker = bytes[index]; index += 1
+        if marker == 0xd9 { return frame && scan }
+        if marker == 0x01 { continue }
+        guard marker != 0, marker != 0xd8, !(0xd0...0xd7).contains(marker),
+          index <= bytes.count - 2 else { return false }
+        let length = Int(bytes[index]) * 256 + Int(bytes[index + 1])
+        guard length >= 2, length <= bytes.count - index else { return false }
+        switch marker {
+        case 0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf:
+          frame = true
+        case 0xda: scan = true; entropy = true
+        case 0xdc: entropy = scan // DNL can occur inside a scan.
+        default: break
+        }
+        index += length
+      }
+      return false
+    }
+  }
   static func thumbnail(from data: Data) throws -> MediaThumbnail {
     try Task.checkCancellation()
     guard let source = CGImageSourceCreateWithData(data as CFData,
@@ -53,12 +101,12 @@ enum MediaPreviewDecoder {
       let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
       let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
     else { throw MediaPreviewError.invalidImage }
-    // ImageIO intentionally tolerates some truncated JPEG/PNG files. A preview
-    // must not silently show repaired or partial pixels as the complete image.
+    // ImageIO tolerates some truncated files. Verify the main image terminator;
+    // harmless bytes after a complete JPEG must not hide an otherwise valid photo.
     if let sourceType = CGImageSourceGetType(source) {
       switch sourceType as String {
       case "public.jpeg":
-        guard data.suffix(2) == Data([0xff, 0xd9]) else { throw MediaPreviewError.invalidImage }
+        guard hasJPEGEndOfImage(data) else { throw MediaPreviewError.invalidImage }
       case "public.png":
         guard data.suffix(12) == Data([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82])
         else { throw MediaPreviewError.invalidImage }

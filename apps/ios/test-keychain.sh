@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+if [ "$#" -ne 1 ]; then
+  echo 'Usage: ./apps/ios/test-keychain.sh <booted-simulator-UDID>' >&2
+  exit 1
+fi
+TORMIE_KEYCHAIN_TMP="$(mktemp -d)"
+trap 'rm -rf "$TORMIE_KEYCHAIN_TMP"' EXIT INT TERM
+cat > "$TORMIE_KEYCHAIN_TMP/entitlements.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>application-identifier</key><string>TORMIETEST.com.tormie.qa.keychain-tests</string>
+<key>com.apple.developer.team-identifier</key><string>TORMIETEST</string>
+<key>keychain-access-groups</key><array><string>TORMIETEST.com.tormie.qa.keychain-tests</string></array>
+</dict></plist>
+PLIST
+TORMIE_TEST_ARCH="${TORMIE_SIMULATOR_ARCH:-$(uname -m)}"
+xcrun --sdk iphonesimulator swiftc -parse-as-library \
+  -target "$TORMIE_TEST_ARCH-apple-ios26.0-simulator" \
+  -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$TORMIE_KEYCHAIN_TMP/entitlements.plist" \
+  InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/KeychainTests.swift \
+  -o "$TORMIE_KEYCHAIN_TMP/keychain-tests"
+codesign --force --sign - "$TORMIE_KEYCHAIN_TMP/keychain-tests"
+xcrun simctl spawn "$1" "$TORMIE_KEYCHAIN_TMP/keychain-tests"
