@@ -57,4 +57,4 @@ Use [user stories](docs/user-stories.md), [active API](docs/api-v1.md), [operati
 
 ## iPhone beta releases
 
-Push a semantic-version tag such as `v0.1.2` to build, sign, upload and distribute the app through internal TestFlight automatically. Version 0.1.1 (1002) has verified Private Preview distribution; 0.1.2 is being prepared for the reading and multimedia changes. See [the release guide](docs/testflight.md) for current publication evidence, credentials, retries and verification boundaries. Workflow runs are available in [GitHub Actions](https://github.com/getyak/tormie/actions/workflows/testflight.yml).
+Push a semantic-version tag such as `v0.1.3` to build, sign, upload and distribute the app through internal TestFlight automatically. Version 0.1.1 (1002) has verified Private Preview distribution; 0.1.3 is being prepared for the reading and multimedia changes after 0.1.2 stopped before upload. See [the release guide](docs/testflight.md) for current publication evidence, credentials, retries and verification boundaries. Workflow runs are available in [GitHub Actions](https://github.com/getyak/tormie/actions/workflows/testflight.yml).

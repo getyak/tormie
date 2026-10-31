@@ -39,4 +39,6 @@ class Handler(BaseHTTPRequestHandler):
   # Simulate a lost acknowledgement after committing each durable step once.
   return self.reply(503,{'error':{'message':'Synthetic acknowledgement lost'}})
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
-open(sys.argv[1],'w').write(str(server.server_port));server.serve_forever()
+with open(sys.argv[1],'w') as port_file:
+ port_file.write(str(server.server_port))
+server.serve_forever()

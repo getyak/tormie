@@ -50,8 +50,15 @@ TORMIE_CHAT_PID=$!
 trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
 TORMIE_CHAT_WAIT=0
 while [ ! -s "$TORMIE_CHAT_PORT" ]; do
+ if ! kill -0 "$TORMIE_CHAT_PID" 2>/dev/null; then
+  echo 'Chat send HTTP fixture stopped before publishing its port.' >&2
+  exit 1
+ fi
  TORMIE_CHAT_WAIT=$((TORMIE_CHAT_WAIT+1))
- if [ "$TORMIE_CHAT_WAIT" -gt 30 ]; then exit 1; fi
+ if [ "$TORMIE_CHAT_WAIT" -gt 150 ]; then
+  echo 'Chat send HTTP fixture did not start within the 15-second readiness budget.' >&2
+  exit 1
+ fi
  sleep 0.1
 done
 xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/ChatSendTests.swift -o build/chat-send-tests
@@ -64,7 +71,15 @@ TORMIE_BOUNDARY_PID=$!
 trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
 TORMIE_BOUNDARY_WAIT=0
 while [ ! -s "$TORMIE_BOUNDARY_DIR/port" ]; do
- TORMIE_BOUNDARY_WAIT=$((TORMIE_BOUNDARY_WAIT+1)); if [ "$TORMIE_BOUNDARY_WAIT" -gt 30 ]; then exit 1; fi
+ if ! kill -0 "$TORMIE_BOUNDARY_PID" 2>/dev/null; then
+  echo 'Chat account-boundary HTTP fixture stopped before publishing its port.' >&2
+  exit 1
+ fi
+ TORMIE_BOUNDARY_WAIT=$((TORMIE_BOUNDARY_WAIT+1))
+ if [ "$TORMIE_BOUNDARY_WAIT" -gt 150 ]; then
+  echo 'Chat account-boundary HTTP fixture did not start within the 15-second readiness budget.' >&2
+  exit 1
+ fi
  sleep 0.1
 done
 xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/ChatBoundaryTests.swift -o build/chat-boundary-tests

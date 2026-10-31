@@ -9,6 +9,8 @@ export class Fault extends Error {
 }
 export const fail = (status, code, message, retryable = false) => { throw new Fault(status, code, message, retryable); };
 const json = value => JSON.stringify(value);
+const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedJSON(value[key])])) : value;
 const parsed = value => JSON.parse(value);
 const now = () => new Date().toISOString();
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -56,10 +58,12 @@ export class Store {
   event(user, entity, id, data, operation = 'upsert') { this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()); }
   receipt(user, route, key, payload, work) {
     if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
-    const hash = sha(json(payload));
+    const serialized = json(payload);
+    const hash = sha(json(orderedJSON(JSON.parse(serialized))));
+    const legacyHash = sha(serialized);
     return this.transaction(() => {
       const prior = this.db.prepare('SELECT * FROM receipts WHERE user_id=? AND route=? AND key=?').get(user, route, key);
-      if (prior) { if (prior.payload_hash !== hash) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.'); return parsed(prior.result); }
+      if (prior) { if (prior.payload_hash !== hash && prior.payload_hash !== legacyHash) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.'); return parsed(prior.result); }
       const result = work();
       this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)').run(user, route, key, hash, json(result));
       return result;

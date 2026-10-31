@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { Store } from '../../server/store.mjs';
+import { Store, sha } from '../../server/store.mjs';
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-store-'));
@@ -50,6 +50,26 @@ test('account ownership and failed writes never produce sync events', t => {
   const before = store.sync(user.id, '0').changes.length;
   assert.throws(() => store.updateRecord(user.id, record.id, { text: 'Conflict.', expected_version: 99 }, 'bad'), /version/i);
   assert.equal(store.sync(user.id, '0').changes.length, before);
+});
+
+test('retry identity ignores object-key order but preserves arrays and changed content', t => {
+  const { store, user } = fixture(t);
+  const input = { text: 'Synthetic order proof.', meta: { source: 'ios', timezone: 'UTC' }, tags: ['one', 'two'] };
+  const first = store.createRecord(user.id, input, 'reordered');
+  const reordered = { tags: ['one', 'two'], meta: { timezone: 'UTC', source: 'ios' }, text: input.text };
+  assert.equal(store.createRecord(user.id, reordered, 'reordered').id, first.id);
+  assert.throws(() => store.createRecord(user.id, { ...reordered, tags: ['two', 'one'] }, 'reordered'), /idempotency/i);
+  assert.throws(() => store.createRecord(user.id, { ...reordered, text: input.text + ' changed' }, 'reordered'), /idempotency/i);
+  assert.equal(store.listRecords(user.id).total, 1);
+});
+
+test('existing exact-payload receipt hashes remain replayable after canonical hashing', t => {
+  const { store, user } = fixture(t);
+  const input = { text: 'Synthetic legacy receipt.', meta: { timezone: 'UTC', source: 'ios' } };
+  const first = store.createRecord(user.id, input, 'legacy-receipt');
+  store.db.prepare('UPDATE receipts SET payload_hash=? WHERE user_id=? AND key=?').run(sha(JSON.stringify(input)), user.id, 'legacy-receipt');
+  assert.equal(store.createRecord(user.id, input, 'legacy-receipt').id, first.id);
+  assert.throws(() => store.createRecord(user.id, { ...input, text: 'changed' }, 'legacy-receipt'), /idempotency/i);
 });
 
 test('stable source IDs retain repeated content and make a whole import repeatable', t => {

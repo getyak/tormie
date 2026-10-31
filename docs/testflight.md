@@ -3,8 +3,8 @@
 Push an annotated semantic-version tag, such as `v0.1.0`, to publish an internal iPhone preview. The `Publish TestFlight` workflow validates native behavior, prepares the brand assets, signs an archive, uploads it, waits for Apple processing, updates the testing notes and verifies that the build is installable in **Private Preview**.
 
 ```sh
-git tag -a v0.1.2 -m "Tormie 0.1.2"
-git push origin v0.1.2
+git tag -a v0.1.3 -m "Tormie 0.1.3"
+git push origin v0.1.3
 ```
 
 The tag supplies the displayed version. The workflow run number supplies a separate, increasing build number starting at 1001. Use a new tag for a new version; do not move released tags. Re-running a failed job keeps its build number and resumes an already uploaded build rather than uploading it twice. Invalid or incomplete Apple processing fails the job with its status.
@@ -43,3 +43,9 @@ Tag `v0.1.0` triggered the workflow without a manual build or upload. Cloud nati
 The owner requested a new internal preview containing the [reading/conversation refinement](reading-conversation-2026-10-30.md) and [multimedia composer](conversation-composer-2026-10-31.md). Testing notes now cover double-tap editing, library scrolling, the capsule/glass header, Markdown, multilingual and large-text drafts, photo consent, voice/transcription separation and send recovery.
 
 The new service/personality implementation must be deployed and verified before publishing the native version. Attachment controls require `/config.capabilities.chat_media`; photo understanding also requires `vision`. These fields are additive and the client hides unsupported controls. The acceptance records preserve the earlier local results; this preparation entry does not claim a 0.1.2 upload, valid Apple processing or Private Preview availability. Record those states only after the release workflow verifies them. Physical-device microphone/speaker, hardware keyboard/IME and native OAuth completion remain separate gates.
+
+## 0.1.3 release candidate — October 31, 2026
+
+Both attempts of the 0.1.2 workflow stopped in native verification before signing/upload. The existing tag is preserved. The chat fixture now explicitly closes its readiness file; chat/account-boundary waits allow a bounded 15 seconds, detect an exited child and report the failing stage. Native assertions and application behavior are unchanged. A Web authentication check now allows the finite welcome animation to have completed while its controls are inspected.
+
+A separate actual native/HTTPS smoke exposed object-key-order-sensitive service receipts. New receipt hashes now sort object keys recursively while retaining array order and exact strings; legacy exact-payload receipt hashes remain accepted. Regression checks cover reordered nested objects, changed text/arrays and old receipts. This correction belongs to the private service and does not require a native protocol change. Native 0.1.3 publication is still pending Apple processing and verified internal distribution.
