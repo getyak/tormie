@@ -1,5 +1,11 @@
-import hashlib,json,sys,uuid
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import faulthandler,sys
+faulthandler.enable()
+faulthandler.dump_traceback_later(10)
+print('Chat send HTTP fixture: importing modules.',file=sys.stderr,flush=True)
+import hashlib,json,uuid
+from http.server import BaseHTTPRequestHandler
+from fixture_server import LoopbackHTTPServer
+print('Chat send HTTP fixture: imports ready.',file=sys.stderr,flush=True)
 USER='12345678-1234-4234-8234-123456789012'
 assets={};records={};messages={};receipts={};counts={'uploads':0,'records':0,'messages':0,'record_attempts':0,'message_attempts':0,'feedback':0}
 class Handler(BaseHTTPRequestHandler):
@@ -38,7 +44,10 @@ class Handler(BaseHTTPRequestHandler):
   receipts[(route,key)]=(raw,result)
   # Simulate a lost acknowledgement after committing each durable step once.
   return self.reply(503,{'error':{'message':'Synthetic acknowledgement lost'}})
-server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+server=LoopbackHTTPServer(('127.0.0.1',0),Handler)
+print('Chat send HTTP fixture: bound.',file=sys.stderr,flush=True)
 with open(sys.argv[1],'w') as port_file:
  port_file.write(str(server.server_port))
+faulthandler.cancel_dump_traceback_later()
+print('Chat send HTTP fixture: ready.',file=sys.stderr,flush=True)
 server.serve_forever()

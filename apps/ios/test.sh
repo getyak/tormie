@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p build
+python3 Tests/fixture_server_tests.py
 xcrun swiftc InteractionCore.swift Tests/CoreTests.swift -o build/core-tests
 build/core-tests
 

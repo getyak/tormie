@@ -1,4 +1,5 @@
-from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler
+from fixture_server import LoopbackHTTPServer
 from pathlib import Path
 import json, time, uuid, sys
 root=Path(sys.argv[1])
@@ -20,4 +21,8 @@ class H(BaseHTTPRequestHandler):
   elif self.path=='/api/v1/auth/logout': body={'ok':True}
   else: body={}
   encoded=json.dumps(body).encode(); self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(encoded)));self.end_headers();self.wfile.write(encoded)
-s=ThreadingHTTPServer(('127.0.0.1',0),H);(root/'port').write_text(str(s.server_port));s.serve_forever()
+print('Chat account-boundary HTTP fixture: imports ready; binding loopback.',file=sys.stderr,flush=True)
+s=LoopbackHTTPServer(('127.0.0.1',0),H)
+(root/'port').write_text(str(s.server_port))
+print('Chat account-boundary HTTP fixture: ready.',file=sys.stderr,flush=True)
+s.serve_forever()
