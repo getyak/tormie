@@ -1,0 +1,2 @@
+Synthetic attachment one for Tormie browser round-trip verification.
+The bytes in this file must survive local storage and download unchanged.

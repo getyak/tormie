@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+import { pathToFileURL } from 'node:url';
+import { realpathSync, existsSync } from 'node:fs';
+import { TormieClient } from './client.mjs';
+import { importFlomo } from '../importer/index.mjs';
+import { exportWorkspace } from './export.mjs';
+import { runHarness } from './harness.mjs';
+
+const HELP = `Tormie CLI — local and remote account-scoped API client
+
+Set TORMIE_API_URL and TORMIE_TOKEN in the process environment.
+Global options: --base-url ORIGIN and --token-stdin (never a token argument).
+auth login --email ADDRESS [--password-stdin] [--token-stdout]
+auth session | auth logout
+notes list [--limit 60] [--cursor VALUE] [--q TEXT]
+notes read --id UUID | notes create --text TEXT [--tags TAG,TAG]
+notes search --q TEXT
+conversations list | conversations create [--title TEXT]
+messages list --conversation-id UUID [--cursor VALUE]
+messages create --text TEXT [--conversation-id UUID] [--request-ai]
+agent run --text TEXT [--conversation-id UUID]
+runs read --id UUID
+tokens list | tokens create --name NAME [--scopes records:read,messages:read]
+tokens revoke --id UUID
+import flomo --input ZIP [--timezone Asia/Shanghai] [--dry-run | --apply] [--batch-size 100]
+export --output .private/exports/NEW-DIRECTORY
+harness [--write] [--agent] | config | sync [--cursor 0]
+
+Imports default to dry-run and print counts only. Apply preserves every duplicate.
+Login reads TORMIE_PASSWORD or stdin; password arguments are not accepted.
+--token-stdout returns a secret for process-environment capture; do not log it.
+Agent and --request-ai calls may contact the configured AI provider.
+Export requires a new private directory and includes original media and versions.
+`;
+export function parseArgs(args) {
+  const words = []; const flags = {};
+  for (let i = 0; i < args.length; i += 1) {
+    const part = args[i];
+    if (!part.startsWith('--')) { words.push(part); continue; }
+    const name = part.slice(2);
+    if (['dry-run', 'apply', 'password-stdin', 'token-stdin', 'token-stdout', 'request-ai', 'write', 'agent', 'help'].includes(name)) flags[name] = true;
+    else { if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error(`Missing --${name} value.`); flags[name] = args[++i]; }
+  }
+  return { words, flags };
+}
+function required(flags, name) { if (!flags[name]) throw new Error(`Provide --${name}.`); return flags[name]; }
+function integer(value, fallback) { const n = value === undefined ? fallback : Number(value); if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error('Page and batch limits must be 1–100.'); return n; }
+export async function runCli(args, { client, stdin = process.stdin } = {}) {
+  const { words: [group, command], flags } = parseArgs(args);
+  if (!group || flags.help || group === 'help') return { help: HELP };
+  if (flags['token-stdin'] && flags['password-stdin']) throw new Error('Use stdin for either the bearer token or password.');
+  let token = process.env.TORMIE_TOKEN;
+  if (flags['token-stdin']) { const chunks = []; for await (const chunk of stdin) chunks.push(Buffer.from(chunk)); token = Buffer.concat(chunks).toString('utf8').trim(); }
+  client ??= new TormieClient({ baseUrl: flags['base-url'], token });
+  const key = flags['idempotency-key'];
+  if (group === 'config') return client.config();
+  if (group === 'auth' && command === 'session') return client.session();
+  if (group === 'auth' && command === 'logout') return client.request('/auth/logout', { method: 'POST', body: {}, key });
+  if (group === 'auth' && command === 'login') {
+    if (flags.password) throw new Error('Use TORMIE_PASSWORD or --password-stdin.');
+    let password = process.env.TORMIE_PASSWORD;
+    if (flags['password-stdin']) { const chunks = []; for await (const chunk of stdin) chunks.push(chunk); password = Buffer.concat(chunks.map(c => Buffer.from(c))).toString('utf8').replace(/\r?\n$/, ''); }
+    if (!password) throw new Error('Provide the password through TORMIE_PASSWORD or stdin.');
+    const result = await client.login(required(flags, 'email'), password);
+    if (flags['token-stdout']) { if (!result.access_token) throw new Error('This login did not return a CLI bearer session.'); return { secret: result.access_token }; }
+    return { user: result.user, expires_at: result.expires_at ?? result.session?.expires_at, authenticated: Boolean(result.user), tokenReturned: false };
+  }
+  if (group === 'notes' && ['list', 'search'].includes(command)) return client.notes({ q: command === 'search' ? required(flags, 'q') : flags.q, cursor: flags.cursor, limit: integer(flags.limit, 60) });
+  if (group === 'notes' && command === 'read') return client.note(required(flags, 'id'));
+  if (group === 'notes' && command === 'create') return client.createNote({ text: required(flags, 'text'), tags: flags.tags?.split(',') ?? [] }, key);
+  if (group === 'conversations' && command === 'list') return client.conversations();
+  if (group === 'conversations' && command === 'create') return client.createConversation(flags.title, key);
+  if (group === 'messages' && command === 'list') return client.messages({ conversation_id: required(flags, 'conversation-id'), cursor: flags.cursor, limit: integer(flags.limit, 60) });
+  if (group === 'messages' && command === 'create') return client.createMessage({ text: required(flags, 'text'), conversation_id: flags['conversation-id'], request_ai: Boolean(flags['request-ai']) }, key);
+  if (group === 'agent' && command === 'run') return client.agentRun({ text: required(flags, 'text'), conversation_id: flags['conversation-id'], sources: [] }, key);
+  if (group === 'runs' && command === 'read') return client.run(required(flags, 'id'));
+  if (group === 'sync') return client.sync({ cursor: flags.cursor ?? '0', limit: integer(flags.limit, 100) });
+  if (group === 'tokens' && command === 'list') return client.request('/tokens');
+  if (group === 'tokens' && command === 'create') return client.request('/tokens', { method: 'POST', body: { name: required(flags, 'name'), scopes: flags.scopes?.split(',') ?? ['records:read', 'messages:read'], expires_in_days: Number(flags.days ?? 30) }, key });
+  if (group === 'tokens' && command === 'revoke') return client.request(`/tokens/${encodeURIComponent(required(flags, 'id'))}`, { method: 'DELETE', key });
+  if (group === 'import' && command === 'flomo') {
+    if (flags.apply && flags['dry-run']) throw new Error('Choose either --apply or --dry-run.');
+    return importFlomo(client, required(flags, 'input'), { timezone: flags.timezone ?? 'Asia/Shanghai', dryRun: !flags.apply, batchSize: integer(flags['batch-size'], 100) });
+  }
+  if (group === 'export') return exportWorkspace(client, required(flags, 'output'));
+  if (group === 'harness') return runHarness(client, { write: Boolean(flags.write), callAgent: Boolean(flags.agent) });
+  throw new Error('Unknown command. Run with --help.');
+}
+if (process.argv[1] && existsSync(process.argv[1]) && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  try {
+    const result = await runCli(process.argv.slice(2));
+    process.stdout.write(result.secret !== undefined ? result.secret : result.help ?? JSON.stringify(result, null, 2) + '\n');
+  } catch (error) {
+    // Known messages contain no note bodies, paths from ZIPs or credentials.
+    process.stderr.write(JSON.stringify({ error: error?.name === 'AssertionError' ? 'Harness verification failed.' : error.message }) + '\n');
+    process.exitCode = 1;
+  }
+}

@@ -1,0 +1,53 @@
+/* Tormie light baseline, 2026-10-30.
+ * Agent-selected working defaults; see ../DESIGN.md.
+ * Dark mode in the local specimen is exploratory and is not exported here.
+ */
+:root {
+  --tormie-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --tormie-font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+
+  --tormie-canvas: #ffffff;
+  --tormie-surface: #f5f7f5;
+  --tormie-surface-raised: #ffffff;
+  --tormie-text: #252a28;
+  --tormie-muted: #66736b;
+  --tormie-line: #e3e8e3;
+  --tormie-action: #375a4b;
+  --tormie-action-hover: #2d4a3e;
+  --tormie-action-surface: #eef3ef;
+  --tormie-brand: #4e6d5b;
+  --tormie-focus: #4e6d5b;
+  --tormie-source-highlight: #e1ecdd;
+  --tormie-success: #375a4b;
+  --tormie-error: #8c413b;
+  --tormie-error-surface: #fbf1ef;
+  --tormie-warning: #7b592d;
+  --tormie-warning-surface: #faf5eb;
+
+  --tormie-text-meta: 0.75rem;
+  --tormie-text-small: 0.875rem;
+  --tormie-text-body: 1rem;
+  --tormie-text-section: 1.125rem;
+  --tormie-text-date: 1.5rem;
+  --tormie-leading-meta: 1.5;
+  --tormie-leading-body: 1.65;
+
+  --tormie-space-1: 4px;
+  --tormie-space-2: 8px;
+  --tormie-space-3: 12px;
+  --tormie-space-4: 16px;
+  --tormie-space-6: 24px;
+  --tormie-space-8: 32px;
+  --tormie-space-12: 48px;
+
+  --tormie-radius-small: 4px;
+  --tormie-radius-medium: 8px;
+  --tormie-radius-menu: 12px;
+  --tormie-radius-dialog: 16px;
+  --tormie-shadow-floating: 0 12px 44px rgb(35 51 44 / 10%), 0 1px 5px rgb(35 51 44 / 4%);
+  --tormie-workspace-max: 1500px;
+  --tormie-reading-max: 68ch;
+  --tormie-duration-feedback: 130ms;
+  --tormie-duration-short: 200ms;
+  --tormie-ease-out: cubic-bezier(0.2, 0, 0, 1);
+}

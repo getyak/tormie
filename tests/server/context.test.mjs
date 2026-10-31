@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { compileContext } from '../../server/context.mjs';
+
+test('long multilingual history is bounded without altering retained originals', () => {
+  const messages = Array.from({ length: 2000 }, (_, i) => ({ id: String(i), role: i % 2 ? 'assistant' : 'user', text: 'Synthetic 中文 🙂 ' + 'word '.repeat(100) }));
+  const original = JSON.stringify(messages);
+  const context = compileContext({ messages, budget: 12000 });
+  assert.ok(context.input_bytes <= 12000);
+  assert.ok(context.summarized_message_ids.length > 1000);
+  assert.equal(context.messages.at(-1).content, messages.at(-1).text);
+  assert.equal(JSON.stringify(messages), original);
+  assert.match(context.summary, /Synthetic/);
+});
+
+test('an oversized current turn is rejected before outbound dispatch', () => {
+  assert.throws(() => compileContext({ messages: [{ role: 'user', text: 'x'.repeat(10000) }], budget: 2000 }), /context budget/);
+});
+
+test('personality is conversational, bounded and does not repeat explicit reference cards', () => {
+  const context = compileContext({ messages: [{ role: 'user', text: '你怎么看？' }], sources: [{ record_id: 'synthetic', version: 2, quote: 'Synthetic original' }] });
+  const rules = context.messages[0].content;
+  assert.match(rules, /at most one.*question/i);
+  assert.match(rules, /do not repeat.*source|do not repeat.*card/i);
+  assert.match(rules, /own observations|own judgment/i);
+  assert.match(rules, /plain.*conversation|natural conversation/i);
+  assert.match(rules, /no tools|cannot.*tools/i);
+  assert.match(context.messages.find(x => x.content.includes('Explicit source snapshots')).content, /Synthetic original/);
+});
+
+test('small configured budgets retain useful personality and the newest message', () => {
+  const context = compileContext({ messages: [{role:'user',text:'Hi'}], budget: 2000 });
+  assert.ok(context.input_bytes <= 2000);
+  assert.equal(context.messages.at(-1).content, 'Hi');
+});
+
+test('capture feedback remains separate and never claims a tool result', () => {
+  const context = compileContext({brief:true});
+  assert.match(context.messages[0].content, /at most two short sentences/i);
+  assert.match(context.messages[0].content, /saved|save.*success/i);
+});
+
+test('follow-up turns retain an earlier selected immutable source snapshot', () => {
+ const context = compileContext({ messages:[
+  {role:'user',text:'Think about this.',sources:[{record_id:'synthetic',version:1,quote:'I wrote about Lisbon.'}]},
+  {role:'assistant',text:'Let us stay with that thought.'},
+  {role:'user',text:'Which city did I write about?'}] });
+ assert.ok(context.messages.some(x=>x.content.includes('Lisbon')));
+});
+test('source coordinates retain derived transcript provenance',()=>{
+ const context=compileContext({sources:[{record_id:'synthetic',version:2,quote:'Synthetic transcript',coordinate:'derived_transcript'}]});
+ assert.ok(context.messages.some(x=>x.content.includes('derived_transcript')));
+});
+test('optional summary yields to explicit sources and newest turn at the minimum budget',()=>{
+ const context=compileContext({budget:2000,messages:[{role:'user',text:'Hi'}],sources:[{record_id:'synthetic',version:1,quote:'x'.repeat(100)}],priorSummary:{text:'s'.repeat(500)}});
+ assert.ok(context.input_bytes<=2000);assert.equal(context.messages.at(-1).content,'Hi');
+});
+test('newest user data beginning with an excerpt label cannot be discarded as optional context',()=>{
+ assert.throws(()=>compileContext({budget:2000,messages:[{role:'user',text:'Derived '+ 'x'.repeat(4000)}]}),/context budget/);
+});
+test('media context describes unavailable pixels without sending asset URLs or bytes',()=>{
+ const c=compileContext({sources:[{record_id:'synthetic-photo',version:1,quote:'',kind:'image',purpose:'attachment',assets:[{url:'https://private.invalid/never-model',filename:'never-model.png'}]}]});
+ const prompt=JSON.stringify(c.messages);assert.match(prompt,/image/);assert.match(prompt,/not available|unavailable/i);assert.doesNotMatch(prompt,/never-model/);
+});
+test('a captionless voice attachment is a current input, without promoting an ordinary quoted note',()=>{
+ const voice=compileContext({messages:[{role:'user',text:'',sources:[{record_id:'voice',version:1,kind:'audio',purpose:'attachment',coordinate:'derived_transcript',quote:'Synthetic spoken words'}]}]});
+ assert.match(voice.messages.at(-1).content,/voice message/i);
+ const quote=compileContext({messages:[{role:'user',text:'',sources:[{record_id:'note',version:1,coordinate:'derived_transcript',quote:'Quoted third-party words'}]}]});
+ assert.equal(quote.messages.at(-1).content,'');
+});

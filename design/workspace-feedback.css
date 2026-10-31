@@ -1,0 +1,39 @@
+/* Recovery has its own quiet surface; it never replaces retained originals. */
+.connected-app .recovery-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  margin: 8px 0 16px;
+  border: 1px solid #e5dcd5;
+  border-radius: 10px;
+  background: #faf8f5;
+  box-shadow: 0 1px 2px #252a2805;
+  color: var(--tormie-text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.connected-app .recovery-feedback-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border: 1px solid #b18d77;
+  border-radius: 50%;
+  color: #805e49;
+  font-size: 11px;
+  font-weight: 600;
+}
+.connected-app .recovery-feedback-copy { flex: 1; min-width: 0; }
+.connected-app .recovery-feedback-copy strong { display: block; margin: 0 0 3px; font-size: 13px; font-weight: 550; }
+.connected-app .recovery-feedback-copy > span { display: block; color: var(--tormie-muted); font-size: 12px; }
+.connected-app .recovery-feedback > .quiet-button { flex: 0 0 auto; min-height: 36px; color: var(--tormie-action); }
+.connected-app .quiet-composer .capture-note.recovery-feedback { margin-top: 8px; padding: 12px; }
+@media (max-width: 480px) {
+  .connected-app .recovery-feedback { flex-wrap: wrap; }
+  .connected-app .recovery-feedback-copy { flex-basis: calc(100% - 28px); }
+  .connected-app .recovery-feedback > .quiet-button { margin-left: 28px; min-height: 44px; padding-inline: 0; }
+}

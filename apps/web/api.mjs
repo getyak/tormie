@@ -1,0 +1,63 @@
+// Same-origin, cookie-authenticated API. Tokens and keys never enter browser storage.
+export class APIError extends Error {
+  constructor(message, status = 0, code = '', asset = null) { super(message); this.status = status; this.code = code; this.asset = canonicalAsset(asset); }
+}
+
+// Retain only public asset metadata from partial-success errors. Filesystem paths,
+// credentials, content and arbitrary server fields must never enter recovery UI.
+export function canonicalAsset(value) {
+  if (!value || typeof value !== 'object' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.id || '')) return null;
+  const asset = { id: value.id, url: '/api/v1/assets/' + value.id };
+  if (typeof value.filename === 'string') asset.filename = value.filename.slice(0, 512);
+  if (typeof value.mime_type === 'string') asset.mime_type = value.mime_type.split(';')[0].slice(0, 120);
+  if (Number.isSafeInteger(value.size_bytes) && value.size_bytes >= 0) asset.size_bytes = value.size_bytes;
+  if (typeof value.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(value.sha256)) asset.sha256 = value.sha256;
+  if (typeof value.created_at === 'string' && Number.isFinite(Date.parse(value.created_at))) asset.created_at = value.created_at;
+  return asset;
+}
+
+export class TormieAPI {
+  constructor() { this.csrf = ''; this.timings = []; }
+  async request(path, { method = 'GET', body, signal, headers = {}, idempotencyKey } = {}) {
+    const start = performance.now();
+    const multipart = body instanceof FormData;
+    const binary = body instanceof Blob;
+    const options = { method, credentials: 'same-origin', cache: 'no-store', signal,
+      headers: { Accept: 'application/json', ...(body && !multipart ? { 'Content-Type': binary ? (body.type || 'application/octet-stream') : 'application/json' } : {}),
+        ...(method !== 'GET' ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID(), ...(this.csrf ? { 'X-CSRF-Token': this.csrf } : {}) } : {}), ...headers } };
+    if (body !== undefined) options.body = multipart || binary ? body : JSON.stringify(body);
+    try {
+      const response = await fetch('/api/v1' + path, options);
+      const contentType = response.headers.get('content-type') || '';
+      const result = contentType.includes('json') ? await response.json() : {};
+      if (!response.ok) { const error = new APIError(result.error?.message || result.message || (response.status === 401 ? 'Your session ended. Sign in again.' : 'The request did not finish. Try again.'), response.status, result.error?.code || result.code, result.asset); error.retryable = result.error?.retryable; throw error; }
+      if (result.csrfToken) this.csrf = result.csrfToken;
+      return result;
+    } catch (error) {
+      if (error.name === 'AbortError' || error instanceof APIError) throw error;
+      throw new APIError('Cannot reach Tormie. Your unsaved words are still in this open tab.');
+    } finally {
+      // Only operation names and durations are retained; never record payloads or search terms.
+      const operation = path.split('?')[0].replace(/\/[0-9a-f-]{20,}/gi, '/:id');
+      this.timings.push({ operation, durationMs: Math.round(performance.now() - start) });
+      this.timings = this.timings.slice(-30);
+      performance.measure('tormie:request:' + operation, { start, end: performance.now() });
+      if (performance.getEntriesByType('measure').length > 100) performance.clearMeasures();
+    }
+  }
+}
+
+export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+export const plainOriginal = record => {
+  if (typeof record.text === 'string') return record.text;
+  if (typeof record.content === 'string') return record.content;
+  const parsed = new DOMParser().parseFromString(record.meta?.original_html || record.originalHTML || record.html || '', 'text/html');
+  parsed.querySelectorAll('script,style,iframe,object').forEach(element => element.remove());
+  parsed.querySelectorAll('br').forEach(element => element.replaceWith('\n'));
+  parsed.querySelectorAll('p,div,li').forEach(element => element.append('\n'));
+  return parsed.body.textContent || '';
+};
+export function safeMediaURL(value) {
+  if (typeof value !== 'string') return null;
+  try { const url = new URL(value, location.origin); return url.origin === location.origin && !url.username && !url.password && !url.search && !url.hash && /^\/api\/v1\/assets\/[0-9a-f-]+$/i.test(url.pathname) ? url.href : null; } catch { return null; }
+}

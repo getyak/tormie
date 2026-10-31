@@ -1,0 +1,69 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const webFiles = ['index.html', 'app.js', 'boot.js', 'api.mjs', 'workspace.mjs', 'workspace-layout.mjs', 'workspace-composer.mjs', 'workspace-quiet.mjs', 'workspace-motion.mjs', 'workspace-feedback.mjs', 'workspace-cards.mjs', 'outbox.mjs', 'style.css', 'shell.css', 'brand-shell.css', 'components.css', 'finishing.css', 'sw.js', 'companion.js', 'companion.css', 'companion-preview.html', 'companion-preview.css', 'companion-preview.js'];
+const routes = new Map(webFiles.map(name => ['/' + name, resolve(root, 'apps/web', name)]));
+routes.set('/', routes.get('/index.html'));
+routes.set('/design/tokens.css', resolve(root, 'design/tokens.css'));
+routes.set('/design/workspace.css', resolve(root, 'design/workspace.css'));
+for (const name of ['layout', 'records', 'composer', 'quiet', 'auth', 'demo', 'motion', 'feedback', 'cards']) routes.set(`/design/workspace-${name}.css`, resolve(root, `design/workspace-${name}.css`));
+routes.set('/companion/', resolve(root, 'apps/web/companion-preview.html'));
+for (const name of ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']) {
+  routes.set(`/design/assets/tormie/${name}.png`, resolve(root, `design/assets/tormie/${name}.png`));
+}
+const specimen = resolve(homedir(), '.gstack/projects/github-com-getyak-tormie/designs/2026-10-30-foundation/preview.html');
+routes.set('/brand/', specimen);
+const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', png: 'image/png' };
+
+// A fixed route table prevents serving repository files or following URL paths on disk.
+export function createPreviewServer({ application = null } = {}) {
+  return createServer(async (request, response) => {
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    const pathname = new URL(request.url, 'http://localhost').pathname;
+    if (pathname.startsWith('/api/v1/') && application) {
+      await application.handle(request, response);
+      return;
+    }
+    if (!['GET', 'HEAD'].includes(request.method)) {
+      response.writeHead(405, { Allow: 'GET, HEAD' }).end('Read-only preview');
+      return;
+    }
+    const file = routes.get(pathname);
+    if (!file) {
+      response.writeHead(404).end('Not found');
+      return;
+    }
+    try {
+      const body = await readFile(file);
+      if (pathname === '/sw.js') response.setHeader('Service-Worker-Allowed', '/');
+      const type = mime[file.split('.').pop()] || 'application/octet-stream';
+      response.setHeader('Content-Type', type + (type.startsWith('text/') ? '; charset=utf-8' : ''));
+      response.writeHead(200).end(request.method === 'HEAD' ? undefined : body);
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        response.writeHead(404).end(pathname === '/brand/' ? 'Local brand specimen is not present on this machine. See DESIGN.md.' : 'Not found');
+      } else {
+        response.writeHead(500).end('Unable to read preview resource');
+      }
+    }
+  });
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.TORMIE_PORT || 4173);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('TORMIE_PORT must be between 1 and 65535');
+  const { createApplication } = await import('../server/http.mjs');
+  const application = createApplication();
+  const server = createPreviewServer({ application });
+  server.on('error', async error => { console.error(error.message); await application.close(); process.exitCode = 1; });
+  server.listen(port, '127.0.0.1', () => console.log(`Tormie shared service: http://127.0.0.1:${port}\nBrand specimen: http://127.0.0.1:${port}/brand/`));
+  const shutdown = () => server.close(async () => { await application.close(); process.exit(0); });
+  process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
+}

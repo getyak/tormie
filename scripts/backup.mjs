@@ -1,0 +1,62 @@
+import { DatabaseSync, backup } from 'node:sqlite';
+import { mkdir, copyFile, chmod, readFile, lstat } from 'node:fs/promises';
+import { createReadStream, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { resolve, join, dirname, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+async function hashFile(path) { const hash = createHash('sha256'); for await (const chunk of createReadStream(path)) hash.update(chunk); return hash.digest('hex'); }
+
+export async function backupWorkspace(dataDirectory, destination) {
+  const source = resolve(dataDirectory); const output = resolve(destination);
+  if (output === source || !relative(source, output).startsWith('..')) throw new Error('Backup must be outside the live data directory.');
+  await mkdir(dirname(output), { recursive: true, mode: 0o700 });
+  await mkdir(output, { mode: 0o700 }); // Never overwrite an existing backup.
+  const live = new DatabaseSync(join(source, 'tormie.sqlite'), { readOnly: true });
+  try { await backup(live, join(output, 'tormie.sqlite')); } finally { live.close(); }
+  await chmod(join(output, 'tormie.sqlite'), 0o600);
+  const copy = new DatabaseSync(join(output, 'tormie.sqlite'));
+  let assets = 0, bytes = 0;
+  try {
+    for (const asset of copy.prepare('SELECT * FROM assets').all()) {
+      const path = resolve(asset.path);
+      if (!relative(join(source, 'assets'), path) || relative(join(source, 'assets'), path).startsWith('..') || (await lstat(path)).isSymbolicLink()) throw new Error('Asset path is outside the original media store.');
+      const target = join(output, 'assets', asset.user_id, asset.sha256);
+      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+      await copyFile(path, target); await chmod(target, 0o600);
+      if (await hashFile(target) !== asset.sha256 || (await lstat(target)).size !== asset.size_bytes) throw new Error('Original media checksum failed during backup.');
+      copy.prepare('UPDATE assets SET path=? WHERE id=?').run(target, asset.id);
+      assets++; bytes += asset.size_bytes;
+    }
+    for (const revision of copy.prepare('SELECT snapshot,hash FROM revisions').all()) if (createHash('sha256').update(revision.snapshot).digest('hex') !== revision.hash) throw new Error('Original revision checksum failed.');
+    const integrity = copy.prepare('PRAGMA integrity_check').get();
+    if (Object.values(integrity)[0] !== 'ok') throw new Error('SQLite integrity check failed.');
+    const counts = Object.fromEntries(['users', 'records', 'revisions', 'messages', 'runs'].map(table => [table, copy.prepare(`SELECT count(*) AS n FROM ${table}`).get().n]));
+    const manifest = { format: 'tormie-server-backup-v1', created_at: new Date().toISOString(), counts, assets, asset_bytes: bytes, sqlite_integrity: 'ok', media_verified: true, original_revisions_verified: true, private: true };
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(join(output, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    return manifest;
+  } finally { copy.close(); }
+}
+
+// Restoring to a different location must rebind paths to the copied originals,
+// never accidentally pass a drill by reading files from the live service.
+export async function verifyRestoredWorkspace(directory) {
+  const root = resolve(directory); const db = new DatabaseSync(join(root, 'tormie.sqlite'));
+  try {
+    for (const asset of db.prepare('SELECT * FROM assets').all()) {
+      const file = join(root, 'assets', asset.user_id, asset.sha256);
+      if (await hashFile(file) !== asset.sha256 || (await lstat(file)).size !== asset.size_bytes) throw new Error('Restored original checksum failed.');
+      db.prepare('UPDATE assets SET path=? WHERE id=?').run(file, asset.id);
+    }
+    if (Object.values(db.prepare('PRAGMA integrity_check').get())[0] !== 'ok') throw new Error('Restored database integrity failed.');
+    return { restored: true, assets_verified: db.prepare('SELECT count(*) AS n FROM assets').get().n, records: db.prepare('SELECT count(*) AS n FROM records').get().n };
+  } finally { db.close(); }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [command, source, destination] = process.argv.slice(2);
+  if (command === 'create' && source && destination) console.log(JSON.stringify(await backupWorkspace(source, destination)));
+  else if (command === 'verify' && source) console.log(JSON.stringify(await verifyRestoredWorkspace(source)));
+  else { console.error('Usage: node scripts/backup.mjs create DATA_DIR NEW_BACKUP_DIR | verify RESTORED_DIR'); process.exitCode = 1; }
+}

@@ -1,0 +1,179 @@
+/* Apply the shared baseline after the preserved prototype layers. */
+:root {
+  font-size: 16px;
+  font-family: var(--tormie-font-sans);
+  --ink: var(--tormie-text);
+  --muted: var(--tormie-muted);
+  --faint: var(--tormie-muted);
+  --surface: var(--tormie-surface);
+  --line: var(--tormie-line);
+  --focus: var(--tormie-focus);
+  --tormie: var(--tormie-brand);
+  --component-accent: var(--tormie-action);
+}
+body { font-size: var(--tormie-text-small); color: var(--tormie-text); }
+#workspace { max-width: var(--tormie-workspace-max); }
+.record-body, .message, .memory-card p {
+  font-size: var(--tormie-text-body);
+  line-height: var(--tormie-leading-body);
+}
+.pane-title h1, .companion-heading h2 { font-size: var(--tormie-text-section); }
+.profile-button, .tormie-wordmark { font-size: 20px; }
+.record-time, .record-origin, .record-extra, .record-extra button,
+.day-date .date-month, .day-date small, .day-heading .weekday,
+.pane-title > span, .toolbar .storage-button, .companion-heading .secondary,
+.message-day, .message .author, .message.user .author,
+.context-tray .tray-header, .context-item .context-source,
+.memory-card .memory-meta, .memory-card .memory-source,
+.capture-note, .chat-input-bottom, .dialog-note, .dialog-row small,
+.muted, .search-label, .search-footer, .list-end, .prototype-footer {
+  font-size: var(--tormie-text-meta);
+  line-height: var(--tormie-leading-meta);
+  color: var(--tormie-muted);
+}
+.record-time { font-variant-numeric: tabular-nums; }
+.context-item .context-source, .memory-card .memory-source,
+.sent-source, .message.user .sent-source { color: var(--tormie-action); }
+.file-tile small, .audio-line span { color: var(--tormie-muted); font-size: var(--tormie-text-meta); }
+textarea::placeholder, input::placeholder { color: var(--tormie-muted); opacity: 1; }
+.solid-button, .send-button:not(:disabled), .voice-icon { background: var(--tormie-action); }
+:focus-visible { outline: 2px solid var(--tormie-focus); outline-offset: 3px; }
+.record-row:focus-visible .record-body, .record-row.highlight .record-body { outline-color: var(--tormie-focus); }
+@media (max-width: 360px) {
+  .toolbar { padding-inline: 16px; }
+  .toolbar-left { gap: 8px; }
+  .toolbar-right { gap: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* Account workspace: the same date, original, conversation hierarchy as the demo. */
+.booting { visibility: hidden; }
+.connected-app { background: #fff; }
+.connected-app a { color: var(--tormie-action); text-underline-offset: 3px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.app-loading, .boot-error { padding: 48px 32px; color: var(--tormie-muted); }
+.auth-screen { height: 100dvh; overflow: auto; }
+.auth-card { width: min(400px, calc(100% - 48px)); margin: clamp(36px, 10dvh, 120px) auto 48px; }
+.auth-wordmark { display: inline-block; font-size: 22px; font-weight: 600; color: var(--tormie-text) !important; text-decoration: none; margin-bottom: 48px; }
+.auth-card h1 { font-size: 27px; line-height: 1.25; letter-spacing: -.6px; font-weight: 550; max-width: 340px; margin: 0 0 12px; }
+.auth-card > p { line-height: 1.65; color: var(--tormie-muted); margin: 0 0 30px; }
+.provider-group { display: grid; gap: 8px; }
+.provider-button { width: 100%; border: 1px solid var(--tormie-line); border-radius: 8px; padding: 12px 14px; text-align: left; min-height: 46px; display: flex; justify-content: space-between; gap: 12px; }
+.provider-button:hover:not(:disabled) { border-color: var(--tormie-action); background: var(--tormie-surface); }
+.provider-button:disabled { opacity: 1; color: var(--tormie-muted); background: var(--tormie-surface); }
+.provider-button span { font-size: 12px; }
+.auth-separator { font-size: 12px; color: var(--tormie-muted); text-align: center; margin: 24px 0; }
+.auth-card form { display: flex; flex-direction: column; gap: 9px; }
+.auth-card label, #importForm label, #editForm label { display: block; font-size: 13px; }
+.auth-card input { height: 44px; border: 1px solid var(--tormie-line); border-radius: 6px; padding: 10px 12px; background: #fff; margin-bottom: 8px; width: 100%; }
+.auth-card .solid-button { margin-top: 8px; min-height: 44px; font-size: 14px; }
+.auth-card .auth-scope { font-size: 12px; margin-top: 28px; line-height: 1.65; }
+.inline-error { color: var(--tormie-error, #8c413b); font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.connection-state { color: var(--tormie-muted); font-size: 12px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connected-app #workspace { --record-width: 61fr; --chat-width: 39fr; grid-template-columns: minmax(0,var(--record-width)) 16px minmax(330px,var(--chat-width)); }
+.connected-divider { width: 1px; background: var(--tormie-line); justify-self: center; margin-block: 26px; }
+.connected-search { margin: 0 40px 20px; display: flex; gap: 8px; border-bottom: 1px solid var(--tormie-line); }
+.connected-search input { width: 100%; min-width: 0; border: 0; background: #fff; padding: 10px 0; font-size: 14px; }
+.connected-search input:focus-visible { outline-offset: 0; }
+.outbox-summary { margin: -8px 24px 10px; }
+.outbox-summary button { font-size: 12px; color: var(--tormie-action); background: var(--tormie-surface); }
+.queued-item { border-top: 1px solid var(--tormie-line); padding: 16px 0; }
+.queued-item > strong { font-size: 13px; font-weight: 500; }
+.queued-original-download { display: block; font-size: 12px; overflow-wrap: anywhere; margin-top: 10px; }
+.attachment-preview { max-height: 180px; overflow: auto; margin: 8px 0; }
+.selected-file { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--tormie-line); }
+.selected-file > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.selected-file strong { font-size: 12px; font-weight: 500; }
+.selected-file .muted { display: block; font-size: 11px; }
+.selected-file a, #downloadVoice { font-size: 11px; }
+.selected-file img { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; }
+.connected-app .record-scroller { scroll-behavior: auto; }
+.connected-app .record-body { background: transparent; border: 0; border-radius: 0; padding: 0; cursor: auto; }
+.connected-app .record-body:hover { background: transparent; }
+.connected-app .record-row { margin-bottom: 24px; gap: 18px; grid-template-columns: 42px minmax(0,1fr); content-visibility: auto; contain-intrinsic-size: auto 140px; }
+.connected-app .record-time { padding-top: 2px; }
+.connected-app .record-body p { font-size: 16px; line-height: 1.65; }
+.connected-date { margin: 12px 0 26px; font-size: 18px; font-weight: 500; letter-spacing: -.3px; }
+.connected-date:not(:first-child) { margin-top: 38px; }
+.connected-record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.connected-record-actions > span { font-size: 11px; color: var(--tormie-muted); margin-right: auto; }
+.connected-record-actions .quiet-button { padding: 4px 6px; font-size: 11px; }
+.page-controls { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px 0 6px; font-size: 12px; color: var(--tormie-muted); }
+.page-controls button { min-height: 36px; }
+.connected-app .capture { padding: 16px 20px 18px 85px; }
+.connected-app .companion-pane { margin: 0; background: #fff; border-radius: 0; }
+.connected-app .companion-pane::before { display: none; }
+.connected-app .companion-heading { height: 72px; }
+.connected-app #captureInput { width: 100%; min-height: 75px; max-height: 25dvh; resize: vertical; font-size: 16px; line-height: 1.65; padding: 2px 0 8px; }
+.connected-app #captureInput:focus-visible, .connected-app #chatInput:focus-visible { outline: 2px solid var(--tormie-focus) !important; outline-offset: 3px; border-radius: 3px; }
+.capture-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.capture-controls .solid-button { margin-left: auto; min-width: 64px; min-height: 36px; }
+.ask-option { font-size: 12px; color: var(--tormie-muted); display: flex; align-items: center; gap: 6px; }
+.ask-option input { accent-color: var(--tormie-action); }
+.connected-app .capture-note { min-height: 18px; margin-bottom: 0; }
+.connected-app .chat-input-bottom { align-items: end; }
+.connected-app .chat-input-bottom > span { font-size: 11px; max-width: 75%; line-height: 1.55; }
+.connected-app .chat-input textarea { font-size: 16px; line-height: 1.65; max-height: 25dvh; resize: vertical; }
+.connected-app .prototype-footer { justify-content: space-between; padding-inline: 28px; gap: 16px; }
+.connected-app .prototype-footer button { font-size: 11px; white-space: nowrap; }
+.workspace-empty { padding: 48px 0; color: var(--tormie-muted); line-height: 1.7; }
+.workspace-empty p { font-size: 18px; color: var(--tormie-text); margin: 0 0 6px; }
+.workspace-empty span { font-size: 13px; }
+.account-id { background: var(--tormie-surface); padding: 12px; border-radius: 6px; font-size: 12px; }
+.account-id span { display: block; color: var(--tormie-muted); }
+.account-id code { font-size: 12px; overflow-wrap: anywhere; }
+.connected-app .original-content { font: inherit; white-space: pre-wrap; font-size: 15px; max-height: 42dvh; overflow: auto; }
+.connected-app audio { display: block; width: 100%; margin-block: 12px; }
+.connected-app #importFile { width: 100%; margin-top: 10px; }
+.connected-app #dialogBody details { margin-block: 16px; }
+.recovery-upload { border-top: 1px solid var(--tormie-line); padding: 16px 0; }
+.recovery-upload strong { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.recovery-upload .muted { display: block; margin-top: 5px; overflow-wrap: anywhere; }
+.recovery-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.recovery-actions a { font-size: 12px; }
+.recovery-actions .quiet-button { background: var(--tormie-surface); min-height: 34px; }
+.recovery-status { margin-bottom: 0; }
+.connected-app #recoveryPages { font-size: 11px; gap: 4px; }
+.connected-app summary { cursor: pointer; font-size: 13px; color: var(--tormie-action); }
+#voicePreview { margin: 6px 0 12px; background: var(--tormie-surface); padding: 6px 10px; border-radius: 8px; }
+.connected-app #conversationButton, .connected-app #closeConversation { display: none; }
+@media (min-width: 1650px) {
+  .connected-app .record-scroller, .connected-app .pane-heading, .connected-app .capture { padding-inline: 48px; }
+  .connected-app .connected-search { margin-inline: 48px; }
+}
+@media (max-width: 1000px) {
+  .connected-app .toolbar { padding-inline: 20px; }
+  .connected-app .toolbar-right { gap: 6px; }
+  .connected-app .connection-state { max-width: 160px; }
+  .connected-app #workspace { grid-template-columns: minmax(0,1fr); }
+  .connected-app .connected-divider { display: none; }
+  .connected-app .companion-pane { display: none; }
+  .connected-app #conversationButton, .connected-app #closeConversation { display: inline-flex; }
+  .connected-app.conversation-open .records-pane { display: none; }
+  .connected-app.conversation-open .companion-pane { display: flex; }
+  .connected-app .records-pane { width: min(760px,100%); justify-self: center; }
+  .connected-app .record-scroller, .connected-app .pane-heading, .connected-app .capture { padding-inline: 24px; }
+  .connected-app .connected-search { margin-inline: 24px; }
+}
+@media (max-width: 480px) {
+  .auth-card { width: calc(100% - 40px); margin-top: 36px; }
+  .auth-wordmark { margin-bottom: 36px; }
+  .connected-app .toolbar { padding-inline: 12px; }
+  .connected-app .toolbar-right { gap: 2px; }
+  .connected-app .tormie-wordmark { font-size: 18px; }
+  .connected-app .connection-state { max-width: 76px; font-size: 11px; }
+  .connected-app #refreshButton { font-size: 11px; padding-inline: 5px; }
+  .connected-app #conversationButton { font-size: 11px; padding-inline: 5px; }
+  .connected-app .record-scroller, .connected-app .pane-heading, .connected-app .capture { padding-inline: 16px; }
+  .connected-app .connected-search { margin-inline: 16px; }
+  .connected-app .record-row { grid-template-columns: 36px minmax(0,1fr); gap: 10px; }
+  .connected-app .record-body p { font-size: 15px; }
+  .connected-record-actions > span { width: 100%; }
+  .capture-controls { gap: 6px; }
+  .ask-option { font-size: 11px; }
+  .connected-app .prototype-footer { padding-inline: 12px; font-size: 10px; }
+  .connected-app .prototype-footer > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .connected-app .prototype-footer button { font-size: 10px; }
+}

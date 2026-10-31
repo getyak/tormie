@@ -1,0 +1,949 @@
+import { TormieAPI, APIError, canonicalAsset, escapeHTML as esc, plainOriginal, safeMediaURL } from './api.mjs';
+import { Outbox } from './outbox.mjs';
+import { mountWorkspaceLayout } from './workspace-layout.mjs';
+import { mountComposerControls, formatFileSize } from './workspace-composer.mjs';
+import { mountQuietWorkspace } from './workspace-quiet.mjs';
+import { motion } from './workspace-motion.mjs';
+import { paintIssue, clearIssue } from './workspace-feedback.mjs';
+import { mountCardWorkspace } from './workspace-cards.mjs';
+
+const api = new TormieAPI();
+const outbox = new Outbox();
+let workspaceLayout;
+let composerControls;
+let quietWorkspace;
+let cardWorkspace;
+const $ = selector => document.querySelector(selector);
+const state = { user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
+let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
+
+const companionTimers = new Map();
+function companionPose(id, pose, { motion = 'none', resetAfter = 0 } = {}) {
+  const node = document.getElementById(id); if (!node) return;
+  clearTimeout(companionTimers.get(id));
+  node.setState?.(pose, { motion });
+  if (resetAfter) companionTimers.set(id, setTimeout(() => { if (node.isConnected) node.setState?.('idle'); }, resetAfter));
+}
+const list = result => result.records || result.messages || result.items || (Array.isArray(result) ? result : []);
+const time = value => new Intl.DateTimeFormat('en', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value));
+const date = value => new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date(value));
+const timestamp = record => record.captured_at || record.createdAt || record.created_at || record.timestamp || new Date().toISOString();
+const text = record => plainOriginal(record);
+const recordID = record => record.id || record.uuid;
+const messageText = message => message.text || message.content || '';
+const token = value => esc(String(value ?? ''));
+const version = record => record.version || record.currentVersion || 1;
+function bodyIsDerivedTranscript(record) {
+  const meta = record?.meta || {};
+  if (meta.text_layer !== undefined && meta.text_layer !== null) return meta.text_layer === 'derived_transcript';
+  return meta.source === 'ios' && record.kind === 'audio' && meta.transcript?.derived === true;
+}
+const sourceTextLabel = source => source.coordinate === 'derived_transcript' ? 'Derived transcript' : 'Source text';
+
+document.body.innerHTML = `<div id="application" class="app-loading" role="status">Opening Tormie…</div><div id="liveNotice" class="toast" role="status" hidden></div><dialog id="accountDialog" aria-labelledby="dialogTitle"><div class="dialog-heading"><h2 id="dialogTitle"></h2><button type="button" id="closeDialog" class="quiet-button" aria-label="Close dialog">Close</button></div><div id="dialogBody"></div></dialog>`;
+$('#closeDialog').onclick = () => { dialogRevision++; motion.closeDialog($('#accountDialog')); };
+$('#accountDialog').addEventListener('close', () => { if ($('#accountDialog').open) return; dialogRevision++; dialogURLs.forEach(URL.revokeObjectURL); dialogURLs = []; });
+
+function notice(message) {
+  $('#liveNotice').textContent = message;
+  $('#liveNotice').hidden = false;
+  clearTimeout(notice.timer);
+  notice.timer = setTimeout(() => { $('#liveNotice').hidden = true; }, 6500);
+}
+function dialog(title, html) {
+  dialogURLs.forEach(URL.revokeObjectURL); dialogURLs = [];
+  dialogRevision++;
+  $('#dialogTitle').textContent = title;
+  clearIssue($('#dialogBody'));
+  $('#dialogBody').innerHTML = html;
+  motion.openDialog($('#accountDialog'));
+}
+function setStatus(message = '') {
+  state.status = message;
+  const label = message || (navigator.onLine ? 'Connected' : 'Offline · save on this device');
+  if ($('#syncState') && $('#syncState').textContent !== label) $('#syncState').textContent = label;
+  const regionalIssue = [$('#recordsError'), $('#messagesError')].some(node => node && !node.hidden);
+  const attention = !navigator.onLine || (!regionalIssue && /did not|unavailable|failed|not confirmed|needs attention/i.test(label));
+  if ($('#connectionAlert')) { $('#connectionAlert').hidden = !attention; $('#connectionAlert').textContent = attention ? label : ''; }
+}
+function authProviderEnabled(provider) {
+  const providers = state.config.auth?.providers || state.config.providers || {};
+  return Array.isArray(providers) ? providers.includes(provider) : !!(providers[provider]?.enabled ?? providers[provider] ?? (provider === 'email'));
+}
+function providersMarkup(link = false) {
+  return ['google', 'apple'].filter(authProviderEnabled).map(provider => `<button type="button" class="provider-button" data-provider="${provider}">${link ? 'Link' : 'Continue with'} ${provider === 'google' ? 'Google' : 'Apple'}</button>`).join('');
+}
+function sharedSignInDetails() {
+  if (authProviderEnabled('google') || authProviderEnabled('apple')) return null;
+  const shared = state.config.auth?.shared_sign_in;
+  if (!shared) return null;
+  try {
+    const url = new URL(shared.origin);
+    if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash || url.origin === location.origin) return null;
+    return { origin: url.origin, providers: shared.available === true ? ['google', 'apple'].filter(provider => shared.providers?.[provider] === true) : [] };
+  } catch { return null; }
+}
+function sharedSignInMarkup(emailAvailable) {
+  const shared = sharedSignInDetails();
+  if (!shared) return '';
+  const choices = shared.providers.map(provider => `<button type="button" class="provider-button" data-provider="${provider}" data-shared-provider aria-describedby="sharedSignInScope">Continue with ${provider === 'google' ? 'Google' : 'Apple'}</button>`).join('');
+  return `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Shared workspace sign-in"><p class="auth-alternative-label">Your shared workspace</p><div class="provider-group">${choices || `<a class="provider-button" href="${esc(shared.origin)}/" aria-describedby="sharedSignInScope">Open shared workspace</a>`}</div><p id="sharedSignInScope" class="auth-shared-scope">Opens your shared workspace.${emailAvailable ? ' Email sign-in above stays local.' : ''}</p></section>`;
+}
+function bindProviders(root = document, link = false) {
+  root.querySelectorAll('[data-provider]').forEach(button => button.onclick = () => {
+    const shared = button.hasAttribute('data-shared-provider') ? sharedSignInDetails() : null;
+    if (button.hasAttribute('data-shared-provider') && (!shared || link || !shared.providers.includes(button.dataset.provider))) return;
+    const url = new URL('/api/v1/auth/' + button.dataset.provider + '/start', shared?.origin || location.origin);
+    if (link) url.searchParams.set('link', 'true');
+    location.assign(url.href);
+  });
+}
+let pendingAuthAttempt = null;
+function beginAuthAttempt() {
+  pendingAuthAttempt?.stop('superseded');
+  pendingAuthAttempt?.finish();
+  const controller = new AbortController(), epoch = state.epoch;
+  let rejectStopped, finished = false;
+  const interrupted = new Promise((_, reject) => { rejectStopped = reject; });
+  const attempt = {
+    reason: '',
+    owns: () => pendingAuthAttempt === attempt && state.epoch === epoch,
+    current: () => attempt.owns() && !controller.signal.aborted,
+    request: (path, options = {}) => Promise.race([api.request(path, { ...options, signal: controller.signal }), interrupted]),
+    stop(reason) {
+      if (finished || attempt.reason) return;
+      attempt.reason = reason;
+      controller.abort();
+      rejectStopped(new DOMException('The authentication wait was stopped.', 'AbortError'));
+    },
+    finish() {
+      finished = true; clearTimeout(deadline);
+      if (pendingAuthAttempt === attempt) pendingAuthAttempt = null;
+    }
+  };
+  const deadline = setTimeout(() => attempt.stop('timeout'), 20_000);
+  pendingAuthAttempt = attempt;
+  return attempt;
+}
+function authGate(message = '', unavailable = false) {
+  pendingAuthAttempt?.stop('superseded'); pendingAuthAttempt?.finish();
+  quietWorkspace?.dispose(); quietWorkspace = null;
+  composerControls?.dispose(); composerControls = null;
+  cardWorkspace?.dispose(); cardWorkspace = null;
+  workspaceLayout?.dispose(); workspaceLayout = null;
+  if ($('#accountDialog').open) $('#accountDialog').close();
+  $('#dialogBody').replaceChildren();
+  document.body.classList.remove('conversation-open');
+  const providers = providersMarkup();
+  const emailAvailable = authProviderEnabled('email');
+  const sharedProviders = sharedSignInMarkup(emailAvailable);
+  const retryOnly = unavailable || (!emailAvailable && !providers && !sharedProviders);
+  $('#application').className = 'auth-screen';
+  $('#application').removeAttribute('role');
+  $('#application').removeAttribute('aria-busy');
+  $('#application').innerHTML = `<main class="auth-card" aria-labelledby="authTitle"><div class="auth-identity"><tormie-companion state="wave" motion="once"></tormie-companion><a class="auth-wordmark" href="/">Tormie</a></div><h1 id="authTitle">Your words, a place to return.</h1><p class="auth-intro">Keep your originals and carry the conversation with you.</p>${retryOnly ? `<div class="auth-service-feedback"><p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p><button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button></div>` : `${emailAvailable ? `<form id="authForm" aria-busy="false"><div class="auth-field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" aria-describedby="authError authRecovery" required maxlength="254"></div><div class="auth-field"><label for="authPassword">Password</label><input id="authPassword" name="password" type="password" autocomplete="current-password" aria-describedby="authPasswordHint authError authRecovery" required minlength="6" maxlength="256"><p id="authPasswordHint" class="auth-hint" hidden>Use at least 6 characters.</p></div><div id="authFeedback" class="auth-feedback" data-visible="${!!message}"><div><p id="authError" class="inline-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p><p id="authRecovery" class="auth-recovery" ${message ? '' : 'hidden'}>Check your details, then try again.</p></div></div><button id="authSubmit" class="solid-button" type="submit">Sign in</button><button id="cancelAuth" class="quiet-button auth-cancel" type="button" aria-label="Cancel sign-in" hidden>Cancel</button><button id="switchAuth" class="quiet-button" type="button">Create an account</button></form>` : `${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}`}${providers ? `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Other sign-in options">${emailAvailable ? '<p class="auth-alternative-label">Or continue with</p>' : ''}<div class="provider-group">${providers}</div></section>` : ''}${sharedProviders}`}<p class="auth-scope">Try Tormie with sample notes in the <a href="/?demo=1">synthetic demo</a>.</p></main>`;
+  if (retryOnly) {
+    $('#retryBoot').onclick = boot;
+    return;
+  }
+  bindProviders();
+  if (!emailAvailable) { $('.auth-provider-only .provider-button')?.classList.add('solid-button'); return; }
+  const form = $('#authForm');
+  const email = $('#authEmail'), password = $('#authPassword'), submit = $('#authSubmit'), switchAuth = $('#switchAuth'), cancel = $('#cancelAuth'), passwordHint = $('#authPasswordHint');
+  const authError = $('#authError'), authRecovery = $('#authRecovery');
+  let registering = false, submitting = false, composing = false;
+  const submitLabel = () => registering ? 'Create account' : 'Sign in';
+  const describeFields = () => {
+    const visibleIDs = nodes => nodes.filter(node => !node.hidden && node.textContent.trim()).map(node => node.id).join(' ');
+    for (const [field, nodes] of [[email, [authError, authRecovery]], [password, [passwordHint, authError, authRecovery]]]) {
+      const description = visibleIDs(nodes);
+      if (description) field.setAttribute('aria-describedby', description);
+      else field.removeAttribute('aria-describedby');
+    }
+  };
+  const feedback = (content = '', recovery = '', confirmation = false) => {
+    $('#authFeedback').dataset.visible = String(!!content);
+    $('#authFeedback').dataset.kind = confirmation ? 'confirmation' : 'error';
+    authError.setAttribute('role', confirmation ? 'status' : 'alert');
+    authError.textContent = content; authError.hidden = !content;
+    authRecovery.textContent = recovery; authRecovery.hidden = !recovery;
+    describeFields();
+  };
+  describeFields();
+  form.addEventListener('compositionstart', () => { composing = true; });
+  form.addEventListener('compositionend', () => { composing = false; });
+  form.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (composing || event.isComposing || event.keyCode === 229)) event.preventDefault();
+  });
+  $('#switchAuth').onclick = () => {
+    if (submitting) return;
+    registering = !registering;
+    submit.textContent = submitLabel();
+    switchAuth.textContent = registering ? 'I already have an account' : 'Create an account';
+    password.autocomplete = registering ? 'new-password' : 'current-password';
+    password.minLength = 6;
+    passwordHint.hidden = !registering;
+    feedback();
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submitting || composing || event.isComposing) return;
+    const attempt = beginAuthAttempt(), creating = registering;
+    submitting = true;
+    form.setAttribute('aria-busy', 'true');
+    submit.disabled = true; switchAuth.disabled = true;
+    email.readOnly = true; password.readOnly = true;
+    document.querySelectorAll('.auth-card [data-provider]').forEach(button => { button.disabled = true; });
+    submit.textContent = registering ? 'Creating account…' : 'Signing in…';
+    cancel.hidden = false;
+    cancel.setAttribute('aria-label', creating ? 'Cancel account creation' : 'Cancel sign-in');
+    cancel.onclick = () => attempt.stop('cancelled');
+    feedback();
+    try {
+      const result = await attempt.request('/auth/email/' + (creating ? 'register' : 'login'), { method: 'POST', body: { email: email.value, password: password.value, client: 'web' } });
+      if (!attempt.current() || !form.isConnected) return;
+      if (result.confirmation_required || result.verificationRequired || result.requiresVerification) {
+        feedback('Check your email to finish creating your account.', 'After confirming, come back here to sign in.', true);
+        registering = false; switchAuth.textContent = 'Create an account';
+        password.autocomplete = 'current-password'; password.minLength = 6;
+        passwordHint.hidden = true;
+        describeFields();
+        return;
+      }
+      if (!result.user && !result.account) throw new APIError('Sign-in was not confirmed. Try again.');
+      attempt.finish();
+      await openSession(result);
+    } catch (error) {
+      if (!attempt.owns() || !form.isConnected) return;
+      if (error.name === 'AbortError' || (creating && error.status === 0)) {
+        const message = creating ? 'Account creation was not confirmed.' : 'Sign-in was not confirmed.';
+        const recovery = creating ? 'It may have completed. Try signing in with the details above.' : attempt.reason === 'timeout' ? 'Tormie did not respond in time. Your details are still here; try again.' : 'You stopped waiting. Your details are still here; try again when you’re ready.';
+        if (creating) {
+          registering = false; switchAuth.textContent = 'Create an account';
+          password.autocomplete = 'current-password'; password.minLength = 6;
+          passwordHint.hidden = true;
+        }
+        feedback(message, recovery);
+      } else {
+        const recovery = error.status === 401 ? 'Check your details, then try again.' : navigator.onLine ? 'Your details are still here. Try again when you’re ready.' : 'Your details are still here. Reconnect, then try again.';
+        feedback(error.message || 'Sign-in did not finish.', recovery);
+      }
+      submit.focus();
+    } finally {
+      if (attempt.owns() && form.isConnected) {
+        submitting = false;
+        form.setAttribute('aria-busy', 'false');
+        submit.disabled = false; switchAuth.disabled = false; submit.textContent = submitLabel();
+        cancel.hidden = true; cancel.onclick = null;
+        email.readOnly = false; password.readOnly = false;
+        document.querySelectorAll('.auth-card [data-provider]').forEach(button => { button.disabled = false; });
+        if (!$('#authError').hidden) submit.focus({ preventScroll: true });
+      }
+      attempt.finish();
+    }
+  };
+}
+async function boot() {
+  const attempt = beginAuthAttempt(), application = $('#application');
+  if (application.classList.contains('app-loading')) {
+    application.removeAttribute('role');
+    application.innerHTML = '<span role="status">Opening Tormie…</span><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>';
+    application.setAttribute('aria-busy', 'true');
+  }
+  const retry = $('#retryBoot'), cancel = $('#cancelBoot');
+  if (retry) { retry.disabled = true; retry.textContent = 'Connecting…'; retry.parentElement.setAttribute('aria-busy', 'true'); }
+  if (cancel) { cancel.hidden = false; cancel.onclick = () => attempt.stop('cancelled'); }
+  try {
+    const config = await attempt.request('/config');
+    if (!attempt.current()) return;
+    const result = await attempt.request('/auth/session');
+    if (!attempt.current()) return;
+    state.config = config;
+    application.removeAttribute('aria-busy');
+    attempt.finish();
+    if (result.user || result.account) await openSession(result);
+    else authGate();
+  } catch (error) {
+    if (!attempt.owns()) return;
+    application.removeAttribute('aria-busy');
+    attempt.finish();
+    if (error.name === 'AbortError') {
+      authGate(attempt.reason === 'timeout' ? 'Tormie did not respond in time. Opening your session was not confirmed. Try again.' : 'Opening Tormie was stopped. Try again when you’re ready.', true);
+      return;
+    }
+    if (error.status === 401) authGate();
+    else authGate(navigator.onLine ? 'Tormie could not be reached. Try again when you’re ready.' : 'You are offline. Queued notes and messages remain on this device. Reconnect, then sign in to sync them.', true);
+  } finally { attempt.finish(); }
+}
+async function openSession(result) {
+  state.outboxFlushing?.controller?.abort();
+  state.epoch++;
+  state.user = result.user || result.account;
+  if (!state.user) { await boot(); return; }
+  clearSelectedFiles(); discardVoice();
+  state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
+  shell();
+  enhanceWorkspace();
+  await Promise.all([loadRecords(), loadMessages()]);
+  await refreshOutbox();
+  await flushOutbox();
+  startPolling();
+}
+function enhanceWorkspace() {
+  composerControls?.dispose();
+  cardWorkspace = mountCardWorkspace({
+    root: $('#application'), getState: () => state,
+    onRecords: () => { workspaceLayout?.setView('records', { focus: false }); clearSearch(); $('#recordScroller')?.focus({ preventScroll: true }); cardWorkspace?.update(); },
+    onConversation: () => { workspaceLayout?.setView('chat'); quietWorkspace?.update(); cardWorkspace?.update(); },
+    onAccount: account,
+    onOriginal: id => openOriginal(id),
+    onReference: id => { const record = state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
+    onEdit: id => { const record = state.records.find(item => recordID(item) === id); if (record) editOriginal(record); },
+  });
+  composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => mediaRecorder, getSelectedMedia: () => selectedMedia });
+  $('#captureStatus').textContent = '';
+  const clear = document.createElement('button');
+  clear.id = 'clearSearch'; clear.type = 'button'; clear.className = 'quiet-button'; clear.textContent = 'Clear search'; clear.hidden = !$('#queryInput').value;
+  $('#recordSearch').append(clear);
+  clear.onclick = clearSearch;
+  $('#queryInput').addEventListener('input', () => { clear.hidden = !$('#queryInput').value; });
+  $('#recordList').addEventListener('click', event => { if (event.target.closest('[data-clear-search]')) clearSearch(); });
+  quietWorkspace = mountQuietWorkspace({ root: $('#application'), clearSearch });
+}
+function clearSearch() {
+  clearTimeout(searchTimer);
+  $('#queryInput').value = ''; $('#clearSearch').hidden = true;
+  searchRecords(); $('#queryInput').focus();
+}
+function shell() {
+  quietWorkspace?.dispose(); quietWorkspace = null;
+  composerControls?.dispose(); composerControls = null;
+  cardWorkspace?.dispose(); cardWorkspace = null;
+  workspaceLayout?.dispose();
+  $('#application').className = 'connected-workspace';
+  $('#application').removeAttribute('role');
+  $('#application').innerHTML = `<header class="toolbar">
+    <button id="accountButton" class="profile-button" aria-label="Open account"><img class="tormie-app-icon" src="/design/assets/tormie/app-icon.png" alt="" width="30" height="30"><span class="tormie-wordmark">Tormie</span><span class="caret">⌄</span></button>
+    <div class="workspace-controls quiet-toolbar-actions">
+      <button type="button" id="searchRecordsButton" class="quiet-button" aria-label="Search records" aria-controls="recordSearch" aria-expanded="false"><svg class="compact-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span class="search-label">Search</span></button>
+      <button type="button" id="conversationButton" class="quiet-button" aria-label="Conversation" data-workspace-view="chat" aria-controls="conversationPane" aria-pressed="false" aria-expanded="false"><svg class="compact-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z"/></svg><span class="conversation-label">Conversation</span></button>
+      <details id="workspaceOptions"><summary aria-label="Workspace view" title="Workspace view"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M14 5v14"/></svg></summary><div class="workspace-options-panel">
+        <div class="workspace-view-controls" role="group" aria-label="Workspace view"><button type="button" class="quiet-button" data-workspace-view="records" aria-controls="recordsPane" aria-pressed="true">Records</button><button type="button" class="quiet-button" data-workspace-view="split" aria-controls="recordsPane conversationPane" aria-pressed="false">Side by side</button></div>
+        <label class="pane-width-control" hidden>Width <select id="recordsWidth" aria-label="Records width"><option value="50">Balanced</option><option value="61" selected>More records</option><option value="70">Wide records</option><option value="custom" disabled>Custom</option></select></label>
+        <div class="workspace-diagnostics"><span id="recordCount"></span><span id="syncState" class="connection-state" role="status">Connecting…</span><button id="refreshButton" class="quiet-button" type="button">Refresh</button></div>
+      </div></details>
+    </div>
+  </header><div class="workspace-alerts"><p id="connectionAlert" role="status" hidden></p><div id="outboxSummary" class="outbox-summary" hidden><button id="outboxButton" class="quiet-button"></button></div></div>
+  <main id="workspace" data-view="records">
+    <section id="recordsPane" class="records-pane" aria-label="Records"><h1 class="visually-hidden">Records</h1>
+      <form id="recordSearch" class="connected-search" role="search" hidden><label for="queryInput" class="visually-hidden">Search all your records</label><input id="queryInput" type="search" placeholder="Search your records" autocomplete="off" maxlength="200"></form>
+      <div id="recordScroller" class="record-scroller" tabindex="-1"><div id="recordsError" class="inline-error" role="alert" hidden></div><div id="recordList" aria-live="polite"></div><div id="pageControls" class="page-controls"></div></div>
+      <section class="capture" aria-label="Capture a record"><form id="captureForm"><label class="visually-hidden" for="captureInput">Record text</label><textarea id="captureInput" placeholder="Leave a thought…" rows="1" maxlength="100000"></textarea><div id="voicePreview" hidden></div><div id="attachmentPreview" class="attachment-preview" hidden></div><input id="attachmentInput" type="file" multiple hidden><div class="capture-controls"><tormie-companion id="liveCaptureCompanion" state="idle"></tormie-companion><button id="voiceButton" class="quiet-button" type="button">Record voice</button><button id="addFiles" class="quiet-button" type="button">Add files</button><label class="ask-option"><input id="askAfterSave" type="checkbox" checked> Brief response to text</label><button id="saveCapture" class="solid-button" type="submit">Save</button></div><div id="captureStatus" class="capture-note" role="status"></div></form></section>
+    </section>
+    <div id="splitter" class="connected-divider" role="separator" tabindex="0" aria-label="Resize records and conversation" aria-orientation="vertical" aria-controls="recordsPane conversationPane" aria-valuemin="40" aria-valuemax="76" aria-valuenow="61" hidden></div>
+    <aside id="conversationPane" class="companion-pane" aria-label="Conversation" hidden><div class="companion-heading"><div class="companion-identity"><div><h2>With Tormie</h2>${state.config.capabilities?.ai ? '' : '<span class="secondary">AI replies unavailable · messages still save</span>'}</div></div><button id="closeConversation" class="quiet-button" aria-label="Close conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+      <div id="messageScroller" class="message-scroller"><div id="messagePageControls" class="page-controls"></div><div id="messagesError" class="inline-error" role="alert" hidden></div><div id="messageList"></div></div>
+      <form id="messageForm" class="chat-input-wrap"><div id="contextTray" class="context-tray" hidden></div><div class="chat-input"><label class="visually-hidden" for="chatInput">Conversation input</label><textarea id="chatInput" placeholder="Talk with Tormie…" rows="1" maxlength="30000"></textarea><div class="chat-input-bottom"><div class="companion-input-cue"><tormie-companion id="liveConversationCompanion" state="idle"></tormie-companion><div id="chatStatus" role="status"></div></div><button id="sendButton" class="solid-button" type="submit">Send</button></div></div></form>
+    </aside>
+  </main>`;
+  $('#accountButton').onclick = account;
+  $('#outboxButton').onclick = showOutbox;
+  $('#refreshButton').onclick = refresh;
+  $('#captureForm').onsubmit = event => { event.preventDefault(); saveCapture(); };
+  $('#messageForm').onsubmit = event => { event.preventDefault(); sendMessage(); };
+  $('#voiceButton').onclick = recordVoice;
+  $('#addFiles').onclick = () => $('#attachmentInput').click();
+  $('#attachmentInput').onchange = () => { selectFiles([...$('#attachmentInput').files]); $('#attachmentInput').value = ''; };
+  $('#recordSearch').onsubmit = event => { event.preventDefault(); searchRecords(); };
+  $('#queryInput').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(searchRecords, 300); };
+  ['captureInput', 'chatInput'].forEach(id => $('#' + id).onkeydown = event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); id === 'captureInput' ? saveCapture() : sendMessage(); }
+  });
+  workspaceLayout = mountWorkspaceLayout({ root: $('#application') });
+  setStatus();
+}
+function toggleConversation(open) { workspaceLayout?.openConversation(open); quietWorkspace?.update(); cardWorkspace?.update(); }
+async function request(path, options) {
+  const epoch = state.epoch;
+  try { const result = await api.request(path, options); if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.'); return result; }
+  catch (error) {
+    if (error.status === 401 && state.user) {
+      clearInterval(refreshTimer);
+      state.epoch++;
+      state.user = null; state.records = []; state.messages = []; state.contexts = []; state.queued = [];
+      // Keep unsaved words reachable in this tab while reauthentication happens.
+      const capture = $('#captureInput')?.value || '', chat = $('#chatInput')?.value || '';
+      authGate('Your session ended. Sign in to continue.');
+      if (capture || chat) dialog('Unsaved words', `<p>Your session ended before these words were saved. Copy them before signing in.</p>${capture ? `<h3>Record draft</h3><pre class="original-content">${esc(capture)}</pre>` : ''}${chat ? `<h3>Message draft</h3><pre class="original-content">${esc(chat)}</pre>` : ''}`);
+    }
+    throw error;
+  }
+}
+async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
+  const generation = ++state.request;
+  state.busy = true;
+  if (!silent) $('#recordList')?.setAttribute('aria-busy', 'true');
+  if (!silent) setStatus('Loading records…');
+  const params = new URLSearchParams({ limit: '50' });
+  if (cursor) params.set('cursor', cursor);
+  if (state.query) params.set('q', state.query);
+  try {
+    const result = await request('/records?' + params);
+    if (generation !== state.request || !state.user) return;
+    const incoming = list(result).slice(0, 50);
+    const signature = records => records.map(record => [recordID(record), version(record), record.updated_at || record.updatedAt || '']);
+    const total = result.total ?? result.totalCount ?? incoming.length;
+    const nextCursor = result.nextCursor || result.next_cursor || null;
+    const changed = state.renderedQuery !== state.query || state.cursor !== cursor || state.total !== total || state.nextCursor !== nextCursor || JSON.stringify(signature(state.records)) !== JSON.stringify(signature(incoming));
+    state.records = incoming;
+    state.total = total;
+    state.cursor = cursor;
+    state.nextCursor = nextCursor;
+    $('#recordsError').hidden = true;
+    clearIssue($('#recordsError'));
+    if (changed || !$('#recordList').children.length) renderRecords();
+    setStatus('Up to date');
+    return true;
+  } catch (error) {
+    if (generation !== state.request || !state.user) return false;
+    if ($('#recordsError')) {
+      paintIssue($('#recordsError'), { title: state.records.length ? 'Your records are still here.' : 'Records did not load.', detail: error.message, action: 'Try records again', actionId: 'retryRecords', retry: () => loadRecords(state.cursor) });
+    }
+    setStatus('Records did not refresh'); return false;
+  }
+  finally { if (generation === state.request) { state.busy = false; $('#recordList')?.removeAttribute('aria-busy'); } }
+}
+function recordExcerpt(value, limit = 220) {
+  const original = String(value || '');
+  return original.length > limit ? original.slice(0, limit) + '…' : original;
+}
+function recordFullTimestamp(value) {
+  return new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' }).format(new Date(value));
+}
+function cardTimestamp(value) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en', { year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(value)).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day} ${time(value)}`;
+}
+function recordAssets(record) {
+  return (record.assets || []).map(item => typeof item === 'string' ? { id: item } : item);
+}
+function recordAssetName(asset, record) {
+  return asset.filename || asset.name || (record.kind === 'audio' ? 'Original audio' : 'Original attachment');
+}
+function recordAssetType(asset, record) {
+  const mime = asset.mime_type || asset.mime || '';
+  if (mime === 'application/pdf') return 'PDF document';
+  if (mime === 'text/plain') return 'Text file';
+  if (mime.startsWith('image/')) return 'Image';
+  if (mime.startsWith('audio/') || record.kind === 'audio') return 'Audio';
+  if (mime.startsWith('video/')) return 'Video';
+  return 'File';
+}
+function renderRecords() {
+  const start = performance.now();
+  state.renderedQuery = state.query;
+  $('#recordCount').textContent = state.total.toLocaleString() + (state.total === 1 ? ' record' : ' records');
+  $('#recordList').innerHTML = state.records.length ? state.records.map(record => {
+    const stamp = timestamp(record);
+    const derived = bodyIsDerivedTranscript(record);
+    const content = text(record), long = content.length > 600 || content.split('\n').length > 6;
+    const preview = long ? content.slice(0, 600).split('\n').slice(0, 6).join('\n') + '…' : content;
+    const assets = recordAssets(record);
+    const attachments = assets.length ? `<ul class="record-attachments" aria-label="Original attachments">${assets.map(asset => `<li><button type="button" class="record-file-open" data-original="${token(recordID(record))}" aria-label="Inspect attachment: ${esc(recordAssetName(asset, record))}"><span class="record-file-name">${esc(recordAssetName(asset, record))}</span><span class="record-file-type">${esc(recordAssetType(asset, record))}</span></button></li>`).join('')}</ul>` : record.kind === 'audio' ? '<span class="record-origin">Original audio</span>' : '';
+    return `<article class="record-row card-record" data-record="${token(recordID(record))}" id="record-${token(recordID(record))}"><div class="record-main"><header class="card-record-header"><time class="record-time card-record-time" datetime="${token(stamp)}" title="${token(recordFullTimestamp(stamp))}">${esc(cardTimestamp(stamp))}</time><button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg></button></header><div class="record-body">${derived ? '<span class="record-origin">Derived transcript</span>' : ''}${content ? `<p${long ? ' class="record-excerpt"' : ''}>${esc(preview)}</p>` : ''}${attachments}</div>${long ? `<button type="button" class="quiet-button record-full-note" data-original="${token(recordID(record))}">Read full note</button>` : ''}</div></article>`;
+  }).join('') : `<div class="workspace-empty"><p>${state.query ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query ? 'Try another phrase.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`;
+  const paged = state.records.length && (state.previous.length || state.nextCursor);
+  $('#pageControls').innerHTML = paged ? `<button id="newerPage" class="quiet-button" ${state.previous.length ? '' : 'disabled'}>← Newer</button><span>${state.previous.length * 50 + 1}–${state.previous.length * 50 + state.records.length} shown</span><button id="olderPage" class="quiet-button" ${state.nextCursor ? '' : 'disabled'}>Older →</button>` : '';
+  $('#pageControls').hidden = !paged;
+  if ($('#newerPage')) $('#newerPage').onclick = async () => { if (!state.busy && state.previous.length) { const old = state.cursor, cursor = state.previous.pop(); if (!await loadRecords(cursor)) { state.previous.push(cursor); state.cursor = old; renderRecords(); } else $('#recordScroller').scrollTop = 0; } };
+  if ($('#olderPage')) $('#olderPage').onclick = async () => { if (!state.busy && state.nextCursor) { state.previous.push(state.cursor); if (!await loadRecords(state.nextCursor)) { state.previous.pop(); renderRecords(); } else $('#recordScroller').scrollTop = 0; } };
+  document.querySelectorAll('[data-original]').forEach(button => button.onclick = () => openOriginal(button.dataset.original));
+  cardWorkspace?.update();
+  performance.measure('tormie:records:render', { start, end: performance.now() });
+}
+function searchRecords() {
+  const query = $('#queryInput').value.trim();
+  if (query === state.query) return;
+  state.query = query; state.cursor = null; state.previous = [];
+  loadRecords(null);
+}
+async function openOriginal(id, citedVersion) {
+  dialog(citedVersion ? 'Original · version ' + citedVersion : 'Original', '<p class="dialog-note" role="status">Opening original…</p>');
+  const revision = dialogRevision;
+  try {
+    const result = await request('/records/' + encodeURIComponent(id));
+    if (revision !== dialogRevision || !$('#accountDialog').open) return;
+    const current = result.record || result;
+    const record = citedVersion && Number(citedVersion) !== Number(version(current)) ? (result.versions || []).find(item => Number(item.version) === Number(citedVersion)) : current;
+    if (!record) throw new APIError(citedVersion ? 'The referenced version is unavailable. The current version was not substituted.' : 'The original is unavailable. Try again.');
+    const media = recordAssets(record).map(asset => {
+      const name = recordAssetName(asset, record);
+      const url = safeMediaURL(asset.url || (asset.id ? '/api/v1/assets/' + asset.id : ''));
+      const identity = `<p class="original-asset-name">${esc(name)}<span class="muted">${esc(recordAssetType(asset, record))}</span></p>`;
+      if (!url) return `<section class="original-asset">${identity}<p class="dialog-note">Original file unavailable · external files are not loaded automatically.</p></section>`;
+      if ((asset.mime_type || '').startsWith('audio/') || record.kind === 'audio') return `<section class="original-asset">${identity}<audio aria-label="Original audio" controls preload="none" src="${esc(url)}"></audio><a href="${esc(url)}" download="${esc(name)}">Download original audio</a></section>`;
+      if (/^image\/(png|jpeg|webp|gif)$/.test(asset.mime_type || '')) return `<section class="original-asset">${identity}<img src="${esc(url)}" alt="Original image" loading="lazy"><a href="${esc(url)}" download="${esc(name)}">Download original image</a></section>`;
+      if (/^video\/(mp4|webm)$/.test(asset.mime_type || '')) return `<section class="original-asset">${identity}<video controls preload="metadata" src="${esc(url)}"></video><a href="${esc(url)}" download="${esc(name)}">Download original video</a></section>`;
+      return `<section class="original-asset">${identity}<a href="${esc(url)}" download="${esc(name)}">Download ${esc(name)}</a></section>`;
+    }).join('');
+    const html = record.meta?.original_html;
+    const derived = bodyIsDerivedTranscript(record), attachedTranscript = record.meta?.transcript?.text || (typeof record.meta?.transcript === 'string' ? record.meta.transcript : '');
+    const content = text(record);
+    dialog((derived ? 'Derived transcript' : 'Original') + ' · version ' + version(record), `<p class="muted">${esc(date(timestamp(record)))} · ${esc(time(timestamp(record)))}${record.meta?.source === 'flomo' ? ' · imported from flomo' : ''}</p>${content ? `<h3>${derived ? 'Derived transcript' : 'Original words'}</h3><pre class="original-content">${esc(content)}</pre>` : ''}${media}${!derived && attachedTranscript ? `<h3>Derived transcript</h3><pre class="original-content">${esc(attachedTranscript)}</pre>` : ''}<div class="dialog-actions">${version(record) === version(current) ? '<button id="editOriginal" class="quiet-button">Edit as new version</button>' : ''}<button id="referenceOriginal" class="solid-button">Reference this version</button></div>${html ? `<details><summary>Original HTML source</summary><pre class="original-content">${esc(html)}</pre></details>` : ''}${(result.versions || []).length ? `<details><summary>Previous versions</summary>${result.versions.map(item => `<button class="quiet-button" data-open-version="${token(item.version)}">Version ${token(item.version)}</button>`).join('')}</details>` : ''}`);
+    $('#referenceOriginal').onclick = async () => { if (await motion.closeDialog($('#accountDialog'))) referenceRecord(record); };
+    if ($('#editOriginal')) $('#editOriginal').onclick = () => editOriginal(current);
+    document.querySelectorAll('[data-open-version]').forEach(button => button.onclick = () => openOriginal(id, button.dataset.openVersion));
+  } catch (error) {
+    if (revision !== dialogRevision || !$('#accountDialog').open) return;
+    paintIssue($('#dialogBody'), { title: 'This original did not open.', detail: error.message, action: 'Try again', actionId: 'retryOriginal', retry: () => openOriginal(id, citedVersion) });
+  }
+}
+function editOriginal(record) {
+  const derived = bodyIsDerivedTranscript(record);
+  dialog(derived ? 'Edit derived transcript as a new version' : 'Edit as a new version', `<p>${derived ? 'The original audio stays unchanged. ' : ''}The previous text version stays available to existing references.</p><form id="editForm"><label for="editText">${derived ? 'Derived transcript' : 'Original words'}</label><textarea id="editText" class="dialog-textarea" maxlength="100000"></textarea><p id="editStatus" class="inline-error" role="alert"></p><div class="dialog-actions"><button type="submit" id="saveVersion" class="solid-button">Save new version</button></div></form>`);
+  $('#editText').value = text(record);
+  $('#editForm').onsubmit = async event => {
+    event.preventDefault(); const value = $('#editText').value;
+    if (!value.trim()) return;
+    $('#saveVersion').disabled = true;
+    try { await request('/records/' + encodeURIComponent(recordID(record)), { method: 'PATCH', body: { text: value, expected_version: version(record), tags: record.tags || [] } }); await openOriginal(recordID(record)); await loadRecords(); }
+    catch (error) { if ($('#editStatus')) { $('#editStatus').textContent = error.status === 409 ? 'This record changed elsewhere. Copy your edit, close this window, and reopen the current version.' : error.message; $('#saveVersion').disabled = false; } }
+  };
+}
+function referenceRecord(record) {
+  const id = recordID(record), v = Number(version(record));
+  const priorMessage = state.messages.find(message => (message.sources || []).some(source => source.record_id === id && Number(source.version) === v));
+  if (priorMessage) {
+    toggleConversation(true);
+    document.querySelector(`[data-message-id="${CSS.escape(priorMessage.id)}"]`)?.scrollIntoView({ block: 'center' });
+    notice('Returned to the existing reference context. No message was sent.');
+    return;
+  }
+  const existing = state.contexts.find(item => item.recordId === id && item.version === v);
+  if (!existing) state.contexts.push({ recordId: id, version: v, text: text(record), capturedAt: timestamp(record), attachmentLabel: recordAssets(record).map(asset => recordAssetName(asset, record)).join(', '), coordinate: bodyIsDerivedTranscript(record) ? 'derived_transcript' : 'original_text' });
+  renderContexts(); toggleConversation(true);
+  if (existing) notice('This version is already referenced.');
+}
+function renderContexts() {
+  $('#contextTray').hidden = !state.contexts.length;
+  if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length;
+  $('#contextTray').innerHTML = `<div class="tray-header">References · not sent</div>${state.contexts.map((source, index) => {
+    const display = source.text || source.attachmentLabel || 'Original attachment';
+    const long = display.length > 220;
+    return `<div class="context-item"><p class="reference-excerpt" id="reference-preview-${index}">${esc(source.previewExpanded ? display : recordExcerpt(display))}</p><span class="context-source">${source.capturedAt ? esc(date(source.capturedAt)) + ' · ' : ''}${sourceTextLabel(source)} · version ${token(source.version)}</span><div class="reference-actions">${long ? `<button type="button" class="quiet-button" data-toggle-reference="${index}" aria-expanded="${source.previewExpanded ? 'true' : 'false'}" aria-controls="reference-preview-${index}">${source.previewExpanded ? 'Show less' : 'Read full reference'}</button>` : ''}<button type="button" class="quiet-button" data-context-source="${index}">Open source</button><button type="button" data-remove-reference="${index}" class="quiet-button" aria-label="Remove reference ${index + 1}">Remove</button></div></div>`;
+  }).join('')}`;
+  $('#contextTray').querySelectorAll('[data-toggle-reference]').forEach(button => button.onclick = () => {
+    const index = Number(button.dataset.toggleReference);
+    state.contexts[index].previewExpanded = !state.contexts[index].previewExpanded;
+    renderContexts();
+    $('#contextTray').querySelector(`[data-toggle-reference="${index}"]`)?.focus();
+  });
+  $('#contextTray').querySelectorAll('[data-context-source]').forEach(button => button.onclick = () => {
+    const source = state.contexts[Number(button.dataset.contextSource)];
+    if (source) openOriginal(source.recordId, source.version);
+  });
+  $('#contextTray').querySelectorAll('[data-remove-reference]').forEach(button => button.onclick = () => {
+    const index = Number(button.dataset.removeReference);
+    state.contexts.splice(index, 1); renderContexts();
+    ($('#contextTray').querySelector(`[data-remove-reference="${Math.min(index, state.contexts.length - 1)}"]`) || $('#chatInput')).focus();
+  });
+}
+async function loadMessages(cursor = state.messageCursor) {
+  const generation = ++state.messageRequest;
+  state.messageLoading = generation;
+  try {
+    const params = new URLSearchParams({ limit: '50' }); if (cursor) params.set('cursor', cursor);
+    const result = await request('/messages?' + params); if (!state.user || generation !== state.messageRequest) return;
+    const incoming = list(result).slice(-50);
+    const changed = state.messageCursor !== cursor || JSON.stringify(state.messages) !== JSON.stringify(incoming);
+    const nextCursor = result.next_cursor || null;
+    const pagesChanged = state.messageCursor !== cursor || state.messageNextCursor !== nextCursor;
+    state.messages = incoming; state.messageCursor = cursor; state.messageNextCursor = nextCursor;
+    if (pagesChanged) {
+      $('#messagePageControls').innerHTML = `${state.messageNextCursor ? '<button id="olderMessages" class="quiet-button">Earlier messages</button>' : ''}${state.messageCursor ? '<button id="latestMessages" class="quiet-button">Latest messages</button>' : ''}`;
+      if ($('#olderMessages')) $('#olderMessages').onclick = () => loadMessages(state.messageNextCursor);
+      if ($('#latestMessages')) $('#latestMessages').onclick = () => loadMessages(null);
+    }
+    if (changed || !$('#messageList').children.length) renderMessages(); $('#messagesError').hidden = true; clearIssue($('#messagesError'));
+  }
+  catch (error) {
+    if (generation !== state.messageRequest || !state.user) return;
+    if ($('#messagesError')) {
+      paintIssue($('#messagesError'), { title: state.messages.length ? 'Your conversation is kept.' : 'Conversation did not load.', detail: error.message, action: 'Try messages again', actionId: 'retryMessages', retry: () => loadMessages() });
+    }
+  }
+  finally { if (state.messageLoading === generation) state.messageLoading = 0; }
+}
+function conversationSource(source, assistant = false) {
+  const button = `<button type="button" class="sent-source" data-source-record="${token(source.record_id || source.recordId || source.id)}" data-source-version="${token(source.version)}"><span class="sent-source-meta">${sourceTextLabel(source)} · version ${token(source.version)}</span>${source.quote || source.text ? `<span class="sent-source-excerpt">${esc(recordExcerpt(source.quote || source.text, 100))}</span>` : ''}</button>`;
+  if (assistant || source.purpose !== 'attachment') return button;
+  const media = (source.assets || []).map(asset => {
+    const preview = asset.mime_type?.startsWith('image/') ? (source.viewing_asset || asset) : asset;
+    const url = safeMediaURL(preview.url || '/api/v1/assets/' + preview.id);
+    if (!url) return '';
+    if (/^image\/(png|jpeg|gif|webp)$/.test(preview.mime_type || '')) return `<img class="chat-original-image" src="${esc(url)}" alt="Attached photo" loading="lazy">`;
+    if (preview.mime_type?.startsWith('audio/')) return `<audio controls preload="none" aria-label="Voice message" src="${esc(url)}"></audio>`;
+    return `<p>${esc(asset.filename || 'Original attachment')}</p>`;
+  }).join('');
+  return `<section class="chat-original">${media}${source.coordinate === 'derived_transcript' && source.quote ? `<details><summary>Transcript · unreviewed</summary><p>${esc(source.quote)}</p></details>` : ''}${button}</section>`;
+}
+function renderMessages() {
+  $('#messageList').innerHTML = state.messages.length ? state.messages.map(message => `<article data-message-id="${token(message.id)}" class="message ${message.role === 'assistant' ? 'assistant' : 'user'}"><span class="companion-author">${message.role === 'assistant' ? '<tormie-companion state="idle"></tormie-companion>' : ''}<span class="author">${message.role === 'assistant' ? 'Tormie · AI' : 'You'}</span></span><p class="message-body">${esc(messageText(message))}</p>${(message.sources || message.references || []).length ? (message.role === 'assistant' ? `<details class="message-sources"><summary>Sources</summary>${(message.sources || message.references || []).map(source => conversationSource(source, true)).join('')}</details>` : `<div class="message-sources" aria-label="Referenced sources">${(message.sources || message.references || []).map(source => conversationSource(source)).join('')}</div>`) : ''}${message.status === 'failed' ? '<p class="inline-error">The reply did not finish. Your message was saved.</p>' : ''}</article>`).join('') : '<div class="workspace-empty companion-empty"><button type="button" class="quiet-button" id="browseRecords">Browse records</button></div>';
+  document.querySelectorAll('[data-source-record]').forEach(button => button.onclick = () => openOriginal(button.dataset.sourceRecord, button.dataset.sourceVersion));
+  if ($('#browseRecords')) $('#browseRecords').onclick = () => document.dispatchEvent(new CustomEvent('tormie:browse-records'));
+  if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length;
+}
+function mediaKind(mime = '') { return mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'file'; }
+function selectFiles(files) {
+  if (selectedMedia.length + files.length > 20) { notice('Choose up to 20 original files for one note.'); return; }
+  for (const file of files) selectedMedia.push({ id: crypto.randomUUID(), key: crypto.randomUUID(), filename: file.name, mime: file.type || 'application/octet-stream', blob: file, url: URL.createObjectURL(file) });
+  renderSelectedFiles();
+}
+function clearSelectedFiles() {
+  selectedMedia.forEach(item => URL.revokeObjectURL(item.url)); selectedMedia = [];
+  if ($('#attachmentPreview')) { $('#attachmentPreview').replaceChildren(); $('#attachmentPreview').hidden = true; }
+  composerControls?.update();
+}
+function renderSelectedFiles() {
+  $('#attachmentPreview').hidden = !selectedMedia.length;
+  $('#attachmentPreview').innerHTML = selectedMedia.map(item => `<div class="selected-file" data-selected-file="${token(item.id)}">${/^image\/(png|jpeg|webp|gif)$/.test(item.mime) ? `<img src="${esc(item.url)}" alt="Selected original image" loading="lazy">` : ''}<div><strong>${esc(item.filename)}</strong><span class="muted">Original ${esc(mediaKind(item.mime))} · ${formatFileSize(item.blob.size)} · not saved</span><a href="${esc(item.url)}" download="${esc(item.filename)}">Download original file</a></div><button type="button" class="quiet-button" data-remove-file="${token(item.id)}">Remove</button></div>`).join('');
+  document.querySelectorAll('[data-remove-file]').forEach(button => button.onclick = () => { const item = selectedMedia.find(entry => entry.id === button.dataset.removeFile); if (item) URL.revokeObjectURL(item.url); selectedMedia = selectedMedia.filter(entry => entry.id !== button.dataset.removeFile); renderSelectedFiles(); });
+  composerControls?.update();
+}
+async function saveCapture() {
+  if (state.saving || state.transcribing || !state.user || mediaRecorder?.state === 'recording') return;
+  const original = $('#captureInput').value;
+  if (!original.trim() && !voiceBlob && !selectedMedia.length) return;
+  const owner = state.user.id, epoch = state.epoch;
+  state.saving = true; $('#saveCapture').disabled = true;
+  composerControls?.update();
+  clearIssue($('#captureStatus'));
+  $('#captureStatus').textContent = 'Saving on this device…';
+  const start = performance.now();
+  try {
+    const filesIdentity = selectedMedia.map(item => item.id).join(',');
+    if (!state.captureMutation || state.captureMutation.text !== original || state.captureMutation.blob !== voiceBlob || state.captureMutation.filesIdentity !== filesIdentity) state.captureMutation = { text: original, blob: voiceBlob, filesIdentity, id: crypto.randomUUID(), key: crypto.randomUUID(), capturedAt: new Date().toISOString(), assetKey: crypto.randomUUID(), voiceId: crypto.randomUUID(), asset: voiceDerived?.asset || null, transcript: voiceDerived?.transcript || null };
+    const mutation = state.captureMutation;
+    const media = selectedMedia.map(({ id, key, filename, mime, blob }) => ({ id, key, filename, mime, blob }));
+    if (voiceBlob && !mutation.asset) media.push({ id: mutation.voiceId, key: mutation.assetKey, filename: 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm'), mime: voiceBlob.type, blob: voiceBlob });
+    const kinds = new Set([...media.map(item => mediaKind(item.mime)), ...(mutation.asset ? ['audio'] : [])]);
+    const kind = kinds.size === 1 ? [...kinds][0] : kinds.size > 1 ? 'file' : 'text';
+    const body = { id: mutation.id, text: original, captured_at: mutation.capturedAt, kind, assets: mutation.asset ? [mutation.asset] : [], meta: { source: 'web', ...(mutation.transcript ? { transcript: mutation.transcript } : {}) } };
+    await outbox.enqueue(owner, { id: mutation.id, key: mutation.key, kind: 'record', body, media, askFeedback: !!original.trim() && $('#askAfterSave').checked });
+    if (!state.user || state.epoch !== epoch) return;
+    state.lastCapturedId = mutation.id;
+    if ($('#captureInput').value === original) $('#captureInput').value = '';
+    discardVoice(); clearSelectedFiles(); state.captureMutation = null;
+    $('#captureStatus').textContent = 'Saved on this device · queued for sync.';
+    companionPose('liveCaptureCompanion', 'saved', { motion: 'once', resetAfter: 1700 });
+    await refreshOutbox();
+    if (navigator.onLine) await flushOutbox();
+    performance.measure('tormie:record:save-visible', { start, end: performance.now() });
+  } catch (error) {
+    companionPose('liveCaptureCompanion', 'idle');
+    if (state.user?.id === owner && $('#captureStatus')) paintIssue($('#captureStatus'), { title: 'Not saved yet.', detail: error.message + ' Save not confirmed. Your original remains in this tab.', action: 'Try saving again', actionId: 'retryCapture', retry: () => saveCapture() });
+  } finally { state.saving = false; composerControls?.update(); }
+}
+async function sendMessage(automaticText) {
+  if (state.sending || !state.user) return;
+  const input = automaticText || $('#chatInput').value;
+  if (!input.trim()) { notice('Write a message before sending your references.'); return; }
+  const owner = state.user.id, epoch = state.epoch;
+  state.sending = true; companionPose('liveConversationCompanion', 'thinking', { motion: 'once' }); $('#sendButton').disabled = true; $('#chatStatus').textContent = 'Saving on this device…';
+  clearIssue($('#chatStatus')); $('#chatStatus').textContent = 'Saving on this device…';
+  composerControls?.update();
+  const sources = state.contexts.map(({ recordId, version, text, coordinate }) => ({ record_id: recordId, version, quote: text, coordinate }));
+  try {
+    const fingerprint = JSON.stringify({ input, sources });
+    if (!state.messageMutation || state.messageMutation.fingerprint !== fingerprint) state.messageMutation = { fingerprint, id: crypto.randomUUID(), key: crypto.randomUUID() };
+    const mutation = state.messageMutation;
+    await outbox.enqueue(owner, { id: mutation.id, key: mutation.key, kind: 'message', body: { id: mutation.id, text: input, sources, request_ai: true } });
+    if (!state.user || state.epoch !== epoch) return;
+    state.lastMessageId = mutation.id;
+    if ($('#chatInput').value === input) $('#chatInput').value = '';
+    state.contexts = state.contexts.filter(context => !sources.some(source => source.record_id === context.recordId && source.version === context.version));
+    state.messageMutation = null; renderContexts();
+    $('#chatStatus').textContent = 'Saved on this device · queued for sync.';
+    await refreshOutbox();
+    if (navigator.onLine) await flushOutbox();
+    if ($('#messageScroller')) $('#messageScroller').scrollTop = $('#messageScroller').scrollHeight;
+  } catch (error) { if (state.user?.id === owner && $('#chatStatus')) paintIssue($('#chatStatus'), { title: 'Message not saved yet.', detail: error.message + ' Save not confirmed. Your message remains in this tab.', action: 'Try sending again', actionId: 'retryMessage', retry: () => sendMessage() }); }
+  finally { state.sending = false; companionPose('liveConversationCompanion', 'idle'); composerControls?.update(); }
+}
+async function sha256(blob) {
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+function watchRun(run, attempts = 0, origin = {}) {
+  if (!run || !state.user) return;
+  const feedback = origin.kind === 'capture';
+  function status(message, viewResponse = false) {
+    if (!feedback) { if ($('#chatStatus')) $('#chatStatus').textContent = message; return; }
+    if (origin.recordId !== state.lastCapturedId || !$('#captureStatus')) return;
+    $('#captureStatus').innerHTML = `<span>Saved to your account.</span> <span>${esc(message)}</span>`;
+    if (viewResponse) {
+      $('#captureStatus').insertAdjacentHTML('beforeend', ' <button type="button" class="quiet-button" id="viewCaptureResponse">View response</button>');
+      $('#viewCaptureResponse').onclick = async () => {
+        toggleConversation(true);
+        await loadMessages(null);
+        if (run.message_id) document.querySelector(`[data-message-id="${CSS.escape(run.message_id)}"]`)?.scrollIntoView({ block: 'center' });
+      };
+    }
+  }
+  if (run.status === 'complete') { companionPose('liveConversationCompanion', 'idle'); loadMessages(null); status(feedback ? 'Brief response saved.' : 'Response saved.', true); return; }
+  if (['failed', 'cancelled', 'unavailable', 'not_requested'].includes(run.status)) { companionPose('liveConversationCompanion', 'idle'); status((feedback ? 'Brief response unavailable. ' : 'Your message is saved. ') + (run.error?.message || (run.status === 'not_requested' ? 'No AI response was requested.' : 'The AI response is unavailable.'))); return; }
+  if (attempts > 120) { companionPose('liveConversationCompanion', 'idle'); status(feedback ? 'Brief response is still pending. Refresh to check later.' : 'Your message is saved. The response is still pending; refresh to check later.'); return; }
+  if (attempts === 0) companionPose('liveConversationCompanion', 'thinking', { motion: 'once' }); status(feedback ? 'Waiting for a brief response…' : 'Saved. Waiting for Tormie…');
+  const owner = state.user.id;
+  const timer = setTimeout(async () => {
+    state.runTimers.delete(timer);
+    if (!state.user || state.user.id !== owner) return;
+    try { const result = await request('/runs/' + encodeURIComponent(run.id)); watchRun(result.run, attempts + 1, origin); }
+    catch (error) { status('Saved. ' + error.message); }
+  }, Math.min(1000 + attempts * 150, 5000));
+  state.runTimers.add(timer);
+}
+function startPolling() {
+  clearInterval(refreshTimer);
+  if (!state.user || !navigator.onLine || document.visibilityState !== 'visible') return;
+  refreshTimer = setInterval(() => refresh({ silent: true }), 1500);
+}
+async function refresh({ silent = false } = {}) {
+  if (!state.user || !navigator.onLine || document.visibilityState !== 'visible' || state.busy || state.messageLoading || state.refreshing || state.saving || state.sending || state.transcribing || cardWorkspace?.menuOpen || $('#accountDialog').open) return;
+  state.refreshing = true;
+  try { await flushOutbox(); if (state.user) await Promise.all([loadRecords(state.cursor, { silent }), loadMessages()]); }
+  finally { state.refreshing = false; }
+}
+async function refreshOutbox() {
+  if (!state.user) return;
+  const owner = state.user.id, epoch = state.epoch;
+  try {
+    const items = await outbox.list(owner);
+    if (!state.user || state.epoch !== epoch) return;
+    state.queued = items;
+    $('#outboxSummary').hidden = !items.length;
+    $('#outboxButton').textContent = `On this device · ${items.length} waiting${items.some(item => item.status === 'blocked') ? ' · needs attention' : ''}`;
+  } catch { if ($('#outboxSummary')) { $('#outboxSummary').hidden = false; $('#outboxButton').textContent = 'Device outbox unavailable'; } }
+}
+async function flushOutbox() {
+  if (!state.user || !navigator.onLine || state.outboxFlushing) return;
+  const owner = state.user.id, epoch = state.epoch;
+  const flight = { owner, epoch, controller: new AbortController() };
+  state.outboxFlushing = flight;
+  let recordsChanged = false, messagesChanged = false;
+  try {
+    const items = await outbox.list(owner);
+    for (const item of items.filter(entry => entry.status === 'pending').slice(0, 10)) {
+      if (!state.user || state.epoch !== epoch || !navigator.onLine) break;
+      let accountAcknowledged = item.stage === 'feedback';
+      try {
+        let waiting = item;
+        if (item.stage === 'pending') {
+          for (const original of waiting.media || []) {
+            if (original.uploaded) continue;
+            const uploaded = await request('/assets', { method: 'POST', body: original.blob, headers: { 'Content-Type': original.mime, 'X-Filename': encodeURIComponent(original.filename), 'X-Content-SHA256': original.sha256 || await sha256(original.blob) }, idempotencyKey: original.key, signal: flight.controller.signal });
+            const asset = canonicalAsset(uploaded.asset);
+            if (!asset || asset.sha256 !== original.sha256 || asset.size_bytes !== original.blob.size) throw new APIError('The service did not confirm the original file bytes. The device copy is retained.', 502, 'sync_asset_ack_invalid');
+            waiting = await outbox.mediaUploaded(owner, item.id, original.id, asset);
+            if (!waiting) break;
+          }
+          if (!waiting) continue;
+          const result = await request(item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: waiting.body, idempotencyKey: item.key, signal: flight.controller.signal });
+          if ((item.kind === 'record' ? result.record?.id : result.message?.id) !== item.id) throw new APIError('The service did not confirm this queued item. Its device original is retained.', 502, 'sync_ack_invalid');
+          accountAcknowledged = true;
+          if (item.kind === 'record') recordsChanged = true; else messagesChanged = true;
+          waiting = await outbox.acknowledge(owner, item.id);
+          if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = 'Saved to your account.' + ($('#captureInput').value ? ' Your newer words are still a draft.' : '');
+          if (item.id === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = 'Message saved to your account.';
+          if (item.kind === 'message') watchRun(result.run);
+        }
+        if (waiting?.stage === 'feedback') {
+          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: {}, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal });
+          if (!feedback.run?.id) throw new APIError('The original is saved. The brief response request was not confirmed.', 502, 'sync_feedback_ack_invalid');
+          await outbox.remove(owner, waiting.id);
+          watchRun(feedback.run, 0, { kind: 'capture', recordId: waiting.id });
+        }
+      } catch (error) {
+        if (!state.user || state.epoch !== epoch || error.status === 401) break;
+        if (accountAcknowledged && error.code?.startsWith('outbox_')) notice('Saved to your account. The device queue could not be updated; retrying will reuse the same save.');
+        const retryable = error.status === 0 || error.status === 429 || error.retryable === true || (error.status >= 500 && error.retryable !== false);
+        if (!retryable && !error.code?.startsWith('outbox_')) await outbox.block(owner, item.id, error);
+        if (item.id === state.lastCapturedId && $('#captureStatus') && !accountAcknowledged) $('#captureStatus').textContent = retryable ? 'Saved on this device · queued for sync. Account save not confirmed; retries reuse the same save ID.' : 'Saved on this device · sync blocked. Open the outbox to retry or export the original.';
+        if (item.id === state.lastMessageId && $('#chatStatus') && !accountAcknowledged) $('#chatStatus').textContent = retryable ? 'Saved on this device · queued for sync.' : 'Saved on this device · sync blocked. Open the outbox to retry or export.';
+        if (retryable || error.code?.startsWith('outbox_')) break;
+      }
+    }
+  } catch { /* A failed read never removes or publishes a queued original. */ }
+  finally {
+    if (state.outboxFlushing === flight) state.outboxFlushing = null;
+    if (state.user && state.epoch === epoch) {
+      await refreshOutbox();
+      if (recordsChanged) await loadRecords(state.cursor, { silent: true });
+      if (messagesChanged) await loadMessages();
+    }
+  }
+}
+async function showOutbox() {
+  if (!state.user) return;
+  const owner = state.user.id, epoch = state.epoch;
+  try {
+    const items = await outbox.list(owner);
+    if (!state.user || state.epoch !== epoch) return;
+    dialog('On this device', `<p class="dialog-note">Only this account’s queued notes and messages appear here. “Queued for sync” means the device confirmed storage; it does not mean the service has saved it. Signing out keeps these obligations on this device. Download binary originals separately; the JSON export contains text and metadata.</p>${items.map(item => `<article class="queued-item" data-queued-id="${token(item.id)}"><strong>${item.kind === 'record' ? 'Record' : 'Message'} · ${item.stage === 'feedback' ? 'Original saved to account · brief response waiting' : item.status === 'blocked' ? 'Sync blocked' : 'Queued for sync'}</strong><pre class="original-content">${esc(item.body.text || 'Original media reference')}</pre>${item.kind === 'record' ? `<label class="ask-option"><input type="checkbox" data-queued-feedback="${token(item.id)}" ${item.askFeedback ? 'checked' : ''} ${item.stage !== 'pending' ? 'disabled' : ''}> Brief response after saving</label>` : (item.body.sources || []).map(source => `<p class="muted">${sourceTextLabel(source)} · version ${token(source.version)}<br>${esc(source.quote || '')}</p>`).join('')}${item.error ? `<p class="inline-error">${esc(item.error.message)}</p><button data-retry-queued="${token(item.id)}" class="quiet-button">Retry this item</button>` : ''}</article>`).join('') || '<p>No queued items for this account.</p>'}<div class="dialog-actions"><button id="exportOutbox" class="quiet-button" ${items.length ? '' : 'disabled'}>Export text and metadata</button><button id="syncOutbox" class="solid-button" ${navigator.onLine ? '' : 'disabled'}>Sync now</button></div>`);
+    for (const item of items) for (const media of item.media || []) {
+      if (!(media.blob instanceof Blob)) continue;
+      const row = document.querySelector(`[data-queued-id="${CSS.escape(item.id)}"]`);
+      const link = document.createElement('a'); link.className = 'queued-original-download';
+      const url = URL.createObjectURL(media.blob); dialogURLs.push(url);
+      link.href = url; link.download = media.filename; link.textContent = 'Download queued original · ' + media.filename;
+      row.append(link);
+    }
+    document.querySelectorAll('[data-queued-feedback]').forEach(input => input.onchange = async () => { try { await outbox.feedbackIntent(owner, input.dataset.queuedFeedback, input.checked); await refreshOutbox(); } catch (error) { notice(error.message); } });
+    document.querySelectorAll('[data-retry-queued]').forEach(button => button.onclick = async () => { try { await outbox.retry(owner, button.dataset.retryQueued); await flushOutbox(); if (state.user?.id === owner) await showOutbox(); } catch (error) { notice(error.message); } });
+    $('#syncOutbox').onclick = async () => { $('#syncOutbox').disabled = true; await flushOutbox(); if (state.user?.id === owner) await showOutbox(); };
+    $('#exportOutbox').onclick = async () => {
+      try {
+        const currentItems = await outbox.list(owner);
+        if (state.user?.id !== owner || state.epoch !== epoch) return;
+        const metadataItems = currentItems.map(item => ({ ...item, media: (item.media || []).map(({ blob, ...metadata }) => ({ ...metadata, size_bytes: blob?.size || 0, original_download: 'Download this original separately using the queued-original link.' })) }));
+        const content = { format: 'tormie-outbox-v1', exportedAt: new Date().toISOString(), accountId: owner, originals: 'Binary originals are available as separate downloads; they are not embedded in JSON.', items: metadataItems };
+        const url = URL.createObjectURL(new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' }));
+        const link = document.createElement('a'); link.href = url; link.download = 'tormie-queued-originals.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) { notice(error.message); }
+    };
+  } catch (error) { notice(error.message); }
+}
+function account() {
+  const identities = state.user.identities || (state.user.providers || []).map(provider => ({ provider }));
+  dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in here to keep the same account and records. Sign in to this account before linking another provider, including an Apple private-relay address.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${providersMarkup(true)}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
+  $('#accountDetails').insertAdjacentHTML('beforebegin', `<button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><details><summary>${identities.some(identity => identity.provider === 'email') ? 'Update email password' : 'Add email password'}</summary><form id="passwordForm"><p class="muted">Changes the password for this account. Your account ID and records stay the same.</p><label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="256" required><button type="submit" id="savePassword" class="solid-button">Save password</button><p id="passwordStatus" role="status"></p></form></details>`);
+  $('#accountOutbox').onclick = showOutbox;
+  $('#recoverUploads').onclick = () => recoverUploads();
+  $('#recoverUploads').insertAdjacentHTML('afterend', '<button type="button" id="importInstructions" class="quiet-button">Import instructions</button><button type="button" id="accountDiagnostics" class="quiet-button">Connection details</button>');
+  $('#importInstructions').onclick = importDialog;
+  $('#accountDiagnostics').onclick = diagnostics;
+  bindProviders($('#dialogBody'), true);
+  $('#passwordForm').onsubmit = async event => {
+    event.preventDefault(); $('#savePassword').disabled = true;
+    try { const result = await request('/auth/email/password', { method: 'POST', body: { password: $('#newPassword').value } }); if (result.user) state.user = result.user; $('#newPassword').value = ''; $('#passwordStatus').textContent = 'Password updated for this account.'; }
+    catch (error) { if ($('#passwordStatus')) $('#passwordStatus').textContent = error.message; }
+    finally { if ($('#savePassword')) $('#savePassword').disabled = false; }
+  };
+  $('#signOut').onclick = async () => {
+    $('#signOut').disabled = true;
+    try { await request('/auth/logout', { method: 'POST', body: {} }); state.outboxFlushing?.controller?.abort(); clearSelectedFiles(); state.epoch++; clearInterval(refreshTimer); state.runTimers.forEach(clearTimeout); state.runTimers.clear(); discardVoice(); state.user = null; state.records = []; state.messages = []; state.contexts = []; state.queued = []; state.captureMutation = null; state.messageMutation = null; api.csrf = ''; $('#accountDialog').close(); authGate(); }
+    catch (error) { if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = error.message; $('#signOut').disabled = false; } }
+  };
+}
+async function recoverUploads(cursor = null, previous = []) {
+  dialog('Recover unsaved uploads', '<p class="dialog-note">These originals reached your account but are not yet part of a saved note. You can download them or choose “Save as note”. No AI request is made.</p><div id="recoveryList" role="status">Loading uploaded originals…</div><div id="recoveryPages" class="page-controls"></div>');
+  const revision = dialogRevision;
+  const params = new URLSearchParams({ unattached: 'true', limit: '50' });
+  if (cursor) params.set('cursor', cursor);
+  try {
+    const result = await request('/assets?' + params);
+    if (revision !== dialogRevision || !$('#accountDialog').open) return;
+    const assets = (Array.isArray(result.assets) ? result.assets : []).slice(0, 50).map(canonicalAsset).filter(Boolean);
+    $('#recoveryList').innerHTML = assets.length ? assets.map(asset => `<article class="recovery-upload" data-recovery-asset="${token(asset.id)}"><div><strong>${esc(asset.filename || 'Original upload')}</strong><span class="muted">${esc(asset.mime_type || 'File')} · ${Number(asset.size_bytes || 0).toLocaleString()} bytes${asset.created_at ? ' · ' + esc(date(asset.created_at)) : ''}</span></div><div class="recovery-actions"><a href="${esc(safeMediaURL(asset.url))}" download="${esc(asset.filename || 'original')}">Download original</a><button type="button" class="quiet-button" data-recover-upload="${token(asset.id)}">Save as note</button></div><p class="recovery-status muted" role="status">Uploaded original · not yet a note</p></article>`).join('') : '<p>No unsaved uploads were found in this account.</p>';
+    const next = typeof result.next_cursor === 'string' ? result.next_cursor : null;
+    $('#recoveryPages').innerHTML = `<button type="button" id="newerUploads" class="quiet-button" aria-label="Newer uploads" ${previous.length ? '' : 'disabled'}>← Newer</button><span>Up to 50 uploads per page</span><button type="button" id="olderUploads" class="quiet-button" aria-label="Older uploads" ${next ? '' : 'disabled'}>Older →</button>`;
+    $('#newerUploads').onclick = () => { if (previous.length) recoverUploads(previous.at(-1), previous.slice(0, -1)); };
+    $('#olderUploads').onclick = () => { if (next) recoverUploads(next, [...previous, cursor]); };
+    document.querySelectorAll('[data-recover-upload]').forEach(button => button.onclick = async () => {
+      const asset = assets.find(item => item.id === button.dataset.recoverUpload);
+      if (!asset || button.disabled) return;
+      button.disabled = true;
+      const status = button.closest('[data-recovery-asset]').querySelector('.recovery-status');
+      status.textContent = 'Saving as a note…';
+      const kind = asset.mime_type?.startsWith('audio/') ? 'audio' : asset.mime_type?.startsWith('image/') ? 'image' : asset.mime_type?.startsWith('video/') ? 'video' : 'file';
+      try {
+        // The deterministic key and bounded, canonical payload survive a reload
+        // or an uncertain response without creating a second recovery record.
+        await request('/records', { method: 'POST', body: { text: '', kind, assets: [asset], meta: { source: 'web', recovered_upload: true } }, idempotencyKey: 'recover-upload:' + state.user.id + ':' + asset.id });
+        if (revision !== dialogRevision) return;
+        status.textContent = 'Saved as a note. The original is retained.'; button.textContent = 'Saved';
+        state.cursor = null; state.previous = []; state.query = ''; $('#queryInput').value = '';
+        await loadRecords(null);
+      } catch (error) {
+        if (revision !== dialogRevision) return;
+        status.textContent = error.message + ' Save not confirmed. Retry to check the same save.'; button.disabled = false;
+      }
+    });
+  } catch (error) {
+    if (revision !== dialogRevision || !$('#recoveryList')) return;
+    $('#recoveryList').innerHTML = `<p class="inline-error" role="alert">${esc(error.message)}</p><button id="retryRecovery" class="quiet-button">Try again</button>`;
+    $('#retryRecovery').onclick = () => recoverUploads(cursor, previous);
+  }
+}
+function importDialog() {
+  dialog('Import instructions', `<p>Import a flomo ZIP archive with the Tormie command-line tool. It preserves original text, dates and media.</p><p class="dialog-note">Browser archive upload is not available yet. Imports never request AI feedback. Reimporting the same archive skips existing records.</p><details><summary>Local import steps</summary><p>Sign in to the same service and account with the Tormie command-line tool, then check the archive before applying it.</p><pre class="original-content">tormie import flomo --input /path/to/archive.zip --dry-run\ntormie import flomo --input /path/to/archive.zip --apply</pre><p class="dialog-note">The export timezone defaults to Asia/Shanghai. Set --timezone if the archive uses a different timezone.</p><p class="muted">Account ID: ${esc(state.user.id)}</p></details><div class="dialog-actions"><button id="refreshImported" class="solid-button">Refresh records</button></div>`);
+  $('#refreshImported').onclick = async () => { state.cursor = null; state.previous = []; await loadRecords(null); $('#accountDialog').close(); };
+}
+async function recordVoice() {
+  if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
+  if (voiceBlob) { notice('Save or discard the current recording before starting another.'); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { notice('Voice recording is unavailable in this browser. Use text or a supported browser over HTTPS.'); return; }
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(type => MediaRecorder.isTypeSupported(type));
+    mediaRecorder = new MediaRecorder(mediaStream, mimeType ? { mimeType } : undefined);
+    voiceChunks = [];
+    mediaRecorder.ondataavailable = event => { if (event.data.size) voiceChunks.push(event.data); };
+    mediaRecorder.onstop = () => { companionPose('liveCaptureCompanion', 'idle');
+      mediaStream.getTracks().forEach(track => track.stop());
+      voiceBlob = new Blob(voiceChunks, { type: mediaRecorder.mimeType });
+      voiceURL = URL.createObjectURL(voiceBlob);
+      $('#voicePreview').hidden = false; $('#voicePreview').innerHTML = '<audio controls aria-label="Recorded original audio"></audio><a id="downloadVoice" download="voice-note.webm">Download original audio</a><button type="button" id="discardVoice" class="quiet-button">Discard recording</button><button type="button" id="transcribeVoice" class="quiet-button" aria-describedby="transcriptionScope">Create transcript</button><p id="transcriptionScope" class="muted">Create transcript uploads this audio for transcription. The original is retained.</p><p id="transcriptStatus" class="muted" role="status"></p>';
+      $('#voicePreview audio').src = voiceURL; $('#discardVoice').onclick = discardVoice;
+      $('#downloadVoice').href = voiceURL; $('#downloadVoice').download = 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm');
+      $('#transcribeVoice').onclick = transcribeVoice;
+      $('#voiceButton').textContent = 'Record voice'; $('#saveCapture').disabled = false;
+      $('#captureStatus').textContent = 'Original audio · not saved. Save keeps its original bytes on this device before upload.';
+      composerControls?.update();
+    };
+    mediaRecorder.onerror = () => { companionPose('liveCaptureCompanion', 'idle'); mediaStream.getTracks().forEach(track => track.stop()); notice('Recording stopped unexpectedly. Check the preview before saving.'); };
+    mediaRecorder.start(1000); companionPose('liveCaptureCompanion', 'listening', { motion: 'once' }); $('#voiceButton').textContent = 'Stop recording'; $('#saveCapture').disabled = true;
+    $('#captureStatus').textContent = 'Recording · microphone active. Stop to review before saving.';
+    composerControls?.update();
+  } catch { notice('Microphone access did not start. You can write a note instead.'); }
+}
+function discardVoice() {
+  companionPose('liveCaptureCompanion', 'idle');
+  if (mediaRecorder?.state === 'recording') { mediaRecorder.onstop = null; mediaRecorder.stop(); }
+  mediaStream?.getTracks().forEach(track => track.stop());
+  if (voiceURL) URL.revokeObjectURL(voiceURL);
+  voiceBlob = null; voiceURL = null; voiceChunks = []; voiceDerived = null;
+  if ($('#voicePreview')) { $('#voicePreview').replaceChildren(); $('#voicePreview').hidden = true; }
+  composerControls?.update();
+}
+async function transcribeVoice() {
+  if (!voiceBlob || !$('#transcribeVoice') || state.saving || state.transcribing) return;
+  state.transcribing = true;
+  composerControls?.update();
+  $('#transcribeVoice').disabled = true; $('#saveCapture').disabled = true;
+  $('#transcriptStatus').textContent = 'Uploading original audio for transcription…';
+  const blob = voiceBlob;
+  try {
+    const result = await request('/voice/transcribe', { method: 'POST', body: blob, headers: { 'X-Filename': encodeURIComponent('voice-note.' + (blob.type.includes('mp4') ? 'm4a' : 'webm')) } });
+    if (voiceBlob !== blob) return;
+    voiceDerived = result;
+    $('#transcriptStatus').textContent = 'Derived transcript · original audio retained: ' + result.transcript.text;
+    $('#transcribeVoice').textContent = 'Transcript created';
+  } catch (error) {
+    if (voiceBlob === blob && error.asset) voiceDerived = { asset: error.asset };
+    if ($('#transcriptStatus')) { $('#transcriptStatus').textContent = error.message + (error.asset ? ' Find this original later in Account → Recover unsaved uploads, or save it as a note now.' : ' Original audio stays in this tab.'); $('#transcribeVoice').disabled = false; }
+  }
+  finally { state.transcribing = false; composerControls?.update(); }
+}
+function diagnostics() {
+  const timings = api.timings.slice(-8);
+  dialog('Connection details', `<div class="dialog-row"><span>Storage</span><span class="muted">Tormie account service</span></div><div class="dialog-row"><span>Account record cache</span><span class="muted">Not used</span></div><div class="dialog-row"><span>Explicitly saved offline notes, messages and media</span><span class="muted">Device outbox · pending account sync</span></div><div class="dialog-row"><span>Unsaved drafts and unqueued originals</span><span class="muted">Open tab only</span></div><p class="dialog-note">An account save is confirmed only after the service acknowledges it. Queued items use separate device storage until then. Cross-device updates need a connection. Timing measurements contain operation names and durations only.</p>${timings.map(item => `<div class="dialog-row"><span>${esc(item.operation)}</span><span class="muted">${item.durationMs} ms</span></div>`).join('')}`);
+}
+window.addEventListener('offline', () => { startPolling(); setStatus(); });
+window.addEventListener('online', () => { startPolling(); setStatus(); refresh({ silent: true }); });
+document.addEventListener('visibilitychange', () => { startPolling(); if (document.visibilityState === 'visible') refresh({ silent: true }); });
+window.addEventListener('beforeunload', event => {
+  if ($('#captureInput')?.value || $('#chatInput')?.value || selectedMedia.length || voiceBlob || mediaRecorder?.state === 'recording' || state.saving || state.sending) { event.preventDefault(); event.returnValue = ''; }
+});
+await boot();

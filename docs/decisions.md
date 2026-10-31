@@ -1,5 +1,15 @@
 # Decisions
 
+## 2026-10-30 — Email password minimum
+
+The owner requested lowering the Web-only ten-character restriction to six characters. The implementation accepts six or more characters, matching the existing shared server. Web registration, sign-in and password updates use that same threshold and matching copy. Existing identities and record ownership retain their current rules.
+
+## 2026-10-30 — Web card workspace refinement
+
+The owner supplied a flomo Web screenshot and explicitly requested a similar card-based aesthetic and experience while retaining Tormie's own artistic identity. This supersedes the earlier open-stream/bottom-capture Web working defaults.
+
+Implementation choices: light workspace navigation, visible feed search, a top capture card, continuous white note cards, quiet timestamp and more-actions within each card, and a separate persistent conversation. Preserve paper/ink/sage materials and the folded-paper identity. The reference's private text/statistics are not reused, and unsupported features are not represented as available controls. This does not select a new stack, data model, provider, native layout or deployment.
+
 ## 2026-10-30 — Product name and domain
 
 Confirmed by the owner:
@@ -19,8 +29,45 @@ The initial repository is private. GitHub holds source and reviews, Linear track
 
 ## Still open
 
-- Final character, wordmark and production icon assets. A small otter or stoat is a proposal, not an approved design.
-- Application framework, database, media storage and hosting.
+- Final wordmark and production icon assets. The anime folded-paper character direction is selected; its prototype artwork and state library do not finalize production assets.
+- Public/multi-node infrastructure, production encryption and release policy. The owner-selected private shared service has an explicit initial implementation ADR.
 - Offline behavior, multi-device sync and recovery design.
 - Privacy and encryption implementation, connected-agent permissions and verification.
 - Release scope and real-device acceptance criteria.
+
+## 2026-10-30 — Initialization and prototype migration
+
+The owner requested project organization, brand and design guidance, suitable collaboration templates and migration of the existing code. This authorizes the local foundation work described in [migration.md](migration.md).
+
+Agent-selected implementation defaults for this request:
+
+- Keep the final Web v3 and native iOS v8 explorations in `apps/web/` and `apps/ios/`; use the Tormie name and separate local storage identities.
+- Use the design-consultation document structure for `DESIGN.md`, grounded in the existing record workspace. Retain platform typography, white canvas, a date rail, gray support surfaces and subdued green for source/focus cues.
+- Keep `AGENTS.md` as the shared instruction source and `CLAUDE.md` as a short tool entry point.
+- Preserve the data/event contracts as explicit proposals. Their migration does not implement an API or select a database.
+
+These defaults are reviewable starting points, not a record of separate owner approval of every visual detail. The later character-direction selection is recorded below. The production icon and wordmark still need a decision. No DNS, email, deployment, organization membership or account administration operation is included.
+
+## 2026-10-30 — Folded-paper companion direction
+
+The owner selected the second icon concept, the folded-paper companion, and requested a more anime-like, personified and distinctive character. The following request authorized batch imagery, dynamic effects and App/chat integration.
+
+Implementation defaults for that request: seven transparent poses, the existing green icon exploration, finite action-triggered motion, and a local interactive character specimen. Web and SwiftUI surfaces use the same assets for identity, conversation and state feedback. This records the selected direction and delivered prototype work, not owner approval of each pose or a final production icon. See [the companion system](brand-companion.md) for files, boundaries and acceptance evidence.
+
+## 2026-10-30 — Shared product and owner-selected host
+
+The owner requested real email/Google/Apple account continuity, cross-platform records and messages, metadata, AI/voice, CLI/MCP, a bounded harness, flomo ingestion and measured interaction quality. They explicitly selected their Mac mini service for the backend and database. This supersedes the earlier scaffold-only infrastructure boundary for this work; it does not authorize unrelated DayPage changes or public DNS/email operations.
+
+The existing Supabase environment belongs to an inactive DayPage project and is not reused. Tormie uses the independent shared-service implementation in ADR 0001 and a separate HTTPS port, preserving the host's existing root service. Canonical identity linking is explicit; an email match never merges a new provider identity. The owner subsequently authorized direct registration of Tormie’s Google/Apple clients. Both are configured on the private service; actual owner linking, repeat sign-in and remaining gates are recorded separately in the delivery record.
+
+New interactive captures may request a brief AI expression after durable saving, with visible opt-out. Supplied flomo history is imported without model or ASR processing. Exact originals, explicit versions, derived transcripts and source-linked replies remain distinct. The current voice preference is Doubao, with trusted local conversion for unsupported recording containers and no silent provider fallback.
+
+Actual service/import/provider measurements and unfinished gates are in `docs/delivery-2026-10-30.md`. No production-readiness score or all-platform physical-device acceptance is recorded.
+
+## 2026-10-30 — Fluid reading and conversational companion
+
+The owner requested smoother dock merging and card expansion, double-tap editing, a dark capsule-style Tormie header with transparent native glass side controls, readable assistant Markdown and no duplicated assistant source cards. They supplied the companion personality reference. The implementation preserves inspectable sources in a quiet reply menu and stores the personality as versioned server instructions. Later in the session the owner explicitly selected simulator acceptance instead of physical-device testing. See [the refinement record](reading-conversation-2026-10-30.md) for checks and unresolved performance-score gates. These are local changes; no service deployment or TestFlight upload is implied.
+
+## 2026-10-31 — Conversation composer and multimedia
+
+The owner requested continued deep refinement of message typography, voice and photos. Implementation reuses the existing original-record/version model: originals are kept in Records and sent as explicitly distinguished attachment sources, rather than introducing another media ownership schema. Draft selection stays local. Sending, ASR and image understanding are separate visible actions. The current DeepSeek Flash configuration supports bounded viewing-copy analysis without choosing another model. Raw images and audio are not interpreted automatically; photo consent applies only to current attachments and is reset across accounts and completed drafts. See [the composer refinement](conversation-composer-2026-10-31.md). This remains local work, not a service/TestFlight release.

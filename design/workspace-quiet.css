@@ -1,0 +1,174 @@
+/* The original stream is the default surface. Optional workspace tools disclose in place. */
+.connected-app .connected-workspace .toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 16px;
+  height: 64px;
+  min-height: 64px;
+  margin-inline: auto;
+  padding: 8px 28px;
+  overflow: visible;
+  z-index: 5;
+}
+.connected-workspace .quiet-toolbar-actions,
+.connected-workspace .workspace-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  grid-column: auto;
+  grid-row: auto;
+  gap: 4px;
+  min-width: 0;
+}
+.connected-app .connected-workspace .toolbar .profile-button { flex: 0 0 auto; gap: 8px; min-height: 44px; }
+.connected-app .connected-workspace #searchRecordsButton,
+.connected-app .connected-workspace #conversationButton,
+.connected-workspace #workspaceOptions > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px;
+  border-radius: 7px;
+  color: var(--tormie-muted);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.connected-app .connected-workspace #conversationButton[aria-pressed="true"] {
+  color: var(--tormie-action);
+  background: var(--tormie-action-surface, #eef3ef);
+}
+.connected-workspace #searchRecordsButton svg { width: 17px; height: 17px; }
+.connected-workspace .toolbar .compact-nav-icon { display: none; }
+.connected-workspace #workspaceOptions { position: relative; flex: 0 0 auto; }
+.connected-workspace #workspaceOptions > summary { list-style: none; cursor: pointer; }
+.connected-workspace #workspaceOptions > summary::-webkit-details-marker { display: none; }
+.connected-workspace #workspaceOptions > summary:hover,
+.connected-workspace #workspaceOptions[open] > summary { background: var(--tormie-surface); }
+.connected-workspace #workspaceOptions > summary svg { width: 18px; height: 18px; }
+.connected-workspace .workspace-options-panel {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 4px);
+  right: 0;
+  width: 280px;
+  max-width: calc(100vw - 24px);
+  max-height: min(480px, calc(100dvh - 80px));
+  overflow: auto;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid var(--tormie-line);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px #252a2814;
+}
+.connected-workspace #workspaceOptions .workspace-view-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  max-width: none;
+  border: 0;
+  padding: 0;
+}
+.connected-workspace #workspaceOptions .workspace-view-controls .quiet-button {
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.connected-workspace #workspaceOptions .pane-width-control {
+  justify-content: space-between;
+  width: 100%;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+.connected-workspace #workspaceOptions .pane-width-control select { min-height: 44px; }
+.connected-workspace .workspace-diagnostics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px 2px;
+  border-top: 1px solid var(--tormie-line);
+  color: var(--tormie-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.connected-workspace .workspace-diagnostics #recordCount { flex-basis: 100%; }
+.connected-workspace .workspace-diagnostics .connection-state {
+  flex: 1 1 140px;
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.connected-workspace #workspaceOptions #refreshButton { min-height: 44px; padding: 8px 0; font-size: 12px; }
+.connected-workspace .workspace-alerts { flex: 0 0 auto; width: 100%; max-width: 1500px; margin-inline: auto; }
+.connected-workspace .workspace-alerts:has(> :not([hidden])) { padding: 0 28px 8px; }
+.connected-workspace #connectionAlert {
+  padding: 8px 12px;
+  color: var(--tormie-warning, #7b592d);
+  background: var(--tormie-surface);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.connected-workspace .workspace-alerts .outbox-summary { margin: 0; }
+.connected-workspace .workspace-alerts #outboxButton { min-height: 44px; text-align: left; white-space: normal; }
+.connected-app .connected-workspace .connected-search { margin-block: 4px 12px; }
+.connected-workspace .connected-search #clearSearch { flex: 0 0 auto; min-height: 44px; font-size: 12px; }
+.connected-workspace .connected-search input { min-height: 44px; }
+.connected-app .connected-workspace #workspace .record-scroller { padding-top: 18px; }
+.connected-app .connected-workspace .connected-date { margin-top: 0; margin-bottom: 18px; }
+.connected-app .connected-workspace .connected-date:not(:first-child) { margin-top: 32px; }
+.connected-app .connected-workspace .record-row { margin-bottom: 24px; }
+.connected-app .connected-workspace .record-body p { font-size: 16px; line-height: 1.65; }
+.connected-app .connected-workspace .connected-record-actions { margin-top: 2px; gap: 6px; }
+.connected-app .connected-workspace .connected-record-actions .record-time-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  margin: 0;
+  padding: 4px 0;
+  color: var(--tormie-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-decoration: underline;
+  text-decoration-color: var(--tormie-line);
+  text-underline-offset: 4px;
+}
+.connected-app .connected-workspace .record-time-button:hover { color: var(--tormie-action); text-decoration-color: currentColor; background: transparent; }
+@media (max-width: 760px) {
+  .connected-app .connected-workspace .toolbar { height: 60px; min-height: 60px; padding: 8px 16px; gap: 8px; }
+  .connected-workspace .quiet-toolbar-actions,
+  .connected-workspace .workspace-controls { gap: 0; width: auto; }
+  .connected-app .connected-workspace .toolbar .profile-button { gap: 6px; padding-inline: 0; }
+  .connected-app .connected-workspace #searchRecordsButton,
+  .connected-app .connected-workspace #conversationButton,
+  .connected-workspace #workspaceOptions > summary { padding-inline: 8px; font-size: 12px; }
+  .connected-workspace .workspace-alerts:has(> :not([hidden])) { padding-inline: 16px; }
+  .connected-app .connected-workspace #workspace .record-scroller { padding-top: 16px; }
+  .connected-app .connected-workspace .connected-record-actions .record-time-button { min-height: 44px; padding-block: 8px; }
+}
+@media (max-width: 390px) {
+  .connected-app .connected-workspace .toolbar { padding-inline: 12px; gap: 4px; }
+  .connected-app .connected-workspace .toolbar .tormie-wordmark { font-size: 18px; }
+  .connected-app .connected-workspace .toolbar .profile-button { gap: 5px; }
+  .connected-workspace #workspaceOptions > summary .options-label,
+  .connected-workspace #searchRecordsButton .search-label { display: none; }
+}
+@media (max-width: 360px) {
+  .connected-workspace .toolbar .compact-nav-icon { display: block; width: 18px; height: 18px; }
+  .connected-workspace #conversationButton .conversation-label { display: none; }
+}

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Tormie · Companion study</title>
+  <link rel="icon" href="/design/assets/tormie/app-icon.png" type="image/png">
+  <link rel="stylesheet" href="/design/tokens.css">
+  <link rel="stylesheet" href="/companion.css">
+  <link rel="stylesheet" href="/companion-preview.css">
+  <script src="/companion.js" defer></script>
+  <script src="/companion-preview.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to companion preview</a>
+  <svg class="svg-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="preview-play" viewBox="0 0 24 24"><path d="m9 5 10 7-10 7z"/></symbol>
+      <symbol id="preview-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+      <symbol id="preview-loop" viewBox="0 0 24 24"><path d="M19 8H8a5 5 0 0 0-5 5v1m16-6-4-4m4 4-4 4M5 16h11a5 5 0 0 0 5-5v-1M5 16l4-4m-4 4 4 4"/></symbol>
+      <symbol id="preview-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+      <symbol id="preview-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+      <symbol id="preview-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+      <symbol id="preview-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M8 14h8m-8 3h5"/></symbol>
+      <symbol id="preview-window" viewBox="0 0 560 340">
+        <rect width="560" height="340" fill="#e7ece5"/>
+        <path d="M0 286 560 220v120H0Z" fill="#d6dfd2"/>
+        <rect x="62" y="0" width="282" height="258" fill="#fbfcf5"/>
+        <rect x="76" y="0" width="254" height="243" fill="#c7d9d0"/>
+        <path d="M76 175c70-55 102 15 158-31s68-38 96-30v129H76Z" fill="#a8bdaa"/>
+        <path d="M200 0v244M76 96h254" stroke="#f8faf3" stroke-width="12"/>
+        <path d="M52 253h303v15H52Z" fill="#7b8f80"/>
+        <path d="m90 268 169 72h145l-69-72Z" fill="#f8f9e7" opacity=".7"/>
+        <ellipse cx="421" cy="290" rx="67" ry="11" fill="#b8c8b7"/>
+        <path d="m385 236 10 54h51l11-54Z" fill="#8d9d83"/>
+        <path d="M420 239v-78m0 42c-2-37-42-51-48-31-5 19 27 31 48 31Zm1-21c0-33 29-50 37-34 8 17-15 30-37 34Zm-1 47c1-30 34-44 41-28 7 17-17 28-41 28Z" fill="#566f55"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <header class="page-header">
+    <a class="brand" href="/?demo=1" aria-label="Tormie local demo">
+      <img src="/design/assets/tormie/app-icon.png" width="30" height="30" alt="">
+      <span>Tormie</span>
+    </a>
+    <a class="workspace-link" href="/?demo=1">Open local demo <svg aria-hidden="true"><use href="#preview-arrow"/></svg></a>
+  </header>
+
+  <main id="main">
+    <div class="intro">
+      <div><p class="study-label">Companion study</p><h1>The Tormie companion</h1></div>
+      <p class="intro-copy">Explore expressions, motion and the small places it appears.</p>
+    </div>
+
+    <section class="character-lab" aria-label="Character and motion preview">
+      <div class="stage" id="characterStage">
+        <div class="stage-top"><span>Character &amp; motion</span><span class="static-indicator" id="motionStatus">Still</span></div>
+        <div class="character-space">
+          <tormie-companion id="mainCompanion" state="idle" motion="none" label="Tormie, sitting quietly"></tormie-companion>
+        </div>
+        <div class="stage-caption"><div><h2 id="stateTitle">Idle</h2><p id="stateDescription">Here, with room for a thought.</p></div><a id="stateAssetLink" class="text-link" href="/design/assets/tormie/idle.png" target="_blank" rel="noopener">Open PNG <span class="sr-only">for the current expression</span></a></div>
+      </div>
+
+      <div class="lab-controls">
+        <h2 class="section-label">Choose an expression</h2>
+        <div class="state-list" role="group" aria-label="Companion expression">
+          <button type="button" class="state-button" data-state="idle" aria-pressed="true"><img src="/design/assets/tormie/idle.png" width="40" height="40" alt=""><span>Idle</span><svg class="state-check" aria-hidden="true"><use href="#preview-check"/></svg></button>
+          <button type="button" class="state-button" data-state="wave" aria-pressed="false"><img src="/design/assets/tormie/wave.png" width="40" height="40" alt=""><span>Wave</span><svg class="state-check" aria-hidden="true"><use href="#preview-check"/></svg></button>
+          <button type="button" class="state-button" data-state="listening" aria-pressed="false"><img src="/design/assets/tormie/listening.png" width="40" height="40" alt=""><span>Listening</span><svg class="state-check" aria-hidden="true"><use href="#preview-check"/></svg></button>
+          <button type="button" class="state-button" data-state="thinking" aria-pressed="false"><img src="/design/assets/tormie/thinking.png" width="40" height="40" alt=""><span>Thinking</span><svg class="state-check" aria-hidden="true"><use href="#preview-check"/></svg></button>
+          <button type="button" class="state-button" data-state="saved" aria-pressed="false"><img src="/design/assets/tormie/saved.png" width="40" height="40" alt=""><span>Saved</span><svg class="state-check" aria-hidden="true"><use href="#preview-check"/></svg></button>
+          <button type="button" class="state-button" data-state="rest" aria-pressed="false"><img src="/design/assets/tormie/rest.png" width="40" height="40" alt=""><span>Rest</span><svg class="state-check" aria-hidden="true"><use href="#preview-check"/></svg></button>
+          <button type="button" class="state-button" data-state="photo" aria-pressed="false"><img src="/design/assets/tormie/photo.png" width="40" height="40" alt=""><span>Photo</span><svg class="state-check" aria-hidden="true"><use href="#preview-check"/></svg></button>
+        </div>
+        <div class="motion-controls" role="group" aria-label="Preview motion">
+          <button type="button" id="playOnce" class="button primary-button"><svg aria-hidden="true"><use href="#preview-play"/></svg>Play once</button>
+          <button type="button" id="loopMotion" class="button" aria-pressed="false"><svg aria-hidden="true"><use href="#preview-loop"/></svg>Loop</button>
+          <button type="button" id="pauseMotion" class="button icon-button" aria-label="Pause motion" title="Pause motion" disabled><svg aria-hidden="true"><use href="#preview-pause"/></svg></button>
+        </div>
+        <p class="motion-note" id="motionNote">Motion starts only when you play it.</p>
+      </div>
+    </section>
+    <p class="preview-boundary">Visual preview only. No recording, saving, messages or model calls.</p>
+    <p id="previewAnnouncement" class="sr-only" role="status" aria-live="polite"></p>
+
+    <section class="scale-section" aria-labelledby="scaleTitle">
+      <div class="scale-intro"><h2 id="scaleTitle">Small, on purpose.</h2><p>A face beside the conversation.<br> The words keep their space.</p></div>
+      <div class="size-ruler" aria-label="Avatars shown at their actual CSS pixel sizes">
+        <figure><div class="avatar-slot"><img src="/design/assets/tormie/idle.png" width="24" height="24" alt="Tormie avatar at 24 pixels"></div><figcaption>24 px</figcaption></figure>
+        <figure><div class="avatar-slot"><img src="/design/assets/tormie/idle.png" width="32" height="32" alt="Tormie avatar at 32 pixels"></div><figcaption>32 px</figcaption></figure>
+        <figure><div class="avatar-slot"><img src="/design/assets/tormie/idle.png" width="48" height="48" alt="Tormie avatar at 48 pixels"></div><figcaption>48 px</figcaption></figure>
+        <figure><div class="avatar-slot"><img src="/design/assets/tormie/idle.png" width="64" height="64" alt="Tormie avatar at 64 pixels"></div><figcaption>64 px</figcaption></figure>
+      </div>
+      <div class="app-icon-preview"><a href="/design/assets/tormie/app-icon.png" target="_blank" rel="noopener" aria-label="Open Tormie app icon PNG"><img src="/design/assets/tormie/app-icon.png" width="72" height="72" alt="Tormie app icon"></a><div><h3>App icon</h3><a class="text-link" href="/design/assets/tormie/app-icon.png" target="_blank" rel="noopener">Open PNG</a></div></div>
+    </section>
+
+    <section class="scenes-section" aria-labelledby="scenesTitle">
+      <div class="section-heading"><div><h2 id="scenesTitle">In the workspace</h2><p>Synthetic examples. Every interaction stays in this preview.</p></div></div>
+      <div class="scene-tabs" role="tablist" aria-label="Workspace scene">
+        <button type="button" id="tab-conversation" role="tab" aria-selected="true" aria-controls="scene-conversation" tabindex="0" data-scene="conversation">Conversation</button>
+        <button type="button" id="tab-original" role="tab" aria-selected="false" aria-controls="scene-original" tabindex="-1" data-scene="original">Original &amp; source</button>
+        <button type="button" id="tab-attachment" role="tab" aria-selected="false" aria-controls="scene-attachment" tabindex="-1" data-scene="attachment">Image attachment</button>
+        <button type="button" id="tab-empty" role="tab" aria-selected="false" aria-controls="scene-empty" tabindex="-1" data-scene="empty">First visit</button>
+      </div>
+      <div class="scene-frame">
+        <div class="scene-panel conversation-scene" id="scene-conversation" role="tabpanel" aria-labelledby="tab-conversation" tabindex="0">
+          <div class="scene-record">
+            <div class="scene-pane-heading"><h3>Records</h3><span>Synthetic</span></div>
+            <p class="record-date">October 30</p>
+            <div class="record-line"><time>16:24</time><div><p>I took the long way home. The light was still in the trees.</p><span class="record-meta">Original text · version 1</span></div></div>
+            <div class="record-footnote">A record can stay just a record.</div>
+          </div>
+          <div class="scene-conversation">
+            <div class="conversation-heading"><img src="/design/assets/tormie/idle.png" width="32" height="32" alt=""><div><h3>With Tormie</h3><span>Simulated conversation</span></div></div>
+            <div class="reference-context"><span class="reference-label">Reference context · not sent</span><p>“I took the long way home.”</p><button class="text-link source-trigger" type="button">Oct 30 · Original version 1</button></div>
+            <div class="conversation-message"><img src="/design/assets/tormie/idle.png" width="24" height="24" alt=""><div><span class="message-author">Tormie · simulated reply</span><p>Would you like to stay with that moment, or leave it here for now?</p></div></div>
+            <div class="composer-preview" aria-label="Conversation composer preview"><span>Continue the conversation…</span><span class="composer-arrow" aria-hidden="true"><svg><use href="#preview-arrow"/></svg></span></div>
+          </div>
+        </div>
+
+        <div class="scene-panel original-scene" id="scene-original" role="tabpanel" aria-labelledby="tab-original" tabindex="0" hidden>
+          <div class="original-sheet"><div class="scene-pane-heading"><h3>Original record</h3><span>Synthetic</span></div><p class="record-date">October 30</p><div class="record-line"><time>16:24</time><div><p>I took the long way home. The light was still in the trees.</p><span class="record-meta">Text input · version 1 · unchanged</span></div></div><p class="original-note">Your words stay as you left them.</p></div>
+          <div class="interpretation-sheet"><div class="interpretation-label"><tormie-companion state="thinking" motion="none"></tormie-companion><span>Tormie’s interpretation</span></div><p id="interpretationText">A little more space at the end of the day may matter to you.</p><span class="interpretation-qualification">An interpretation, open to correction.</span><button class="source-trigger source-button" type="button"><svg aria-hidden="true"><use href="#preview-file"/></svg><span>Source: Oct 30, original v1</span></button><button id="editInterpretation" class="text-link" type="button">Edit this interpretation</button><form id="correctionForm" class="correction-form" hidden><label for="correctionInput">Change the interpretation</label><textarea id="correctionInput" rows="3" maxlength="500"></textarea><p>The original record stays unchanged.</p><div><button type="submit" class="button primary-button">Apply to preview</button><button type="button" id="cancelCorrection" class="button">Cancel</button></div></form><p id="correctionStatus" class="correction-status" role="status" hidden></p></div>
+        </div>
+
+        <div class="scene-panel attachment-scene" id="scene-attachment" role="tabpanel" aria-labelledby="tab-attachment" tabindex="0" hidden>
+          <div class="attachment-original"><div class="scene-pane-heading"><h3>Image record</h3><span>Synthetic</span></div><button id="openAttachment" type="button" class="image-preview" aria-label="Inspect synthetic window illustration"><svg viewBox="0 0 560 340" role="img" aria-label="Synthetic illustration of afternoon light through a window, beside a plant"><use href="#preview-window"/></svg><span>Inspect original</span></button><div class="attachment-metadata"><strong>afternoon-window.svg</strong><span>Synthetic illustration · original file</span></div></div>
+          <div class="attachment-companion"><tormie-companion state="photo" motion="none" label="Tormie, holding a photograph"></tormie-companion><h3>Keep the image, too.</h3><p>The original file belongs beside your words. Any later description stays separate.</p><span class="record-meta">Preview only · no file uploaded</span></div>
+        </div>
+
+        <div class="scene-panel empty-scene" id="scene-empty" role="tabpanel" aria-labelledby="tab-empty" tabindex="0" hidden>
+          <tormie-companion state="wave" motion="none" label="Tormie, raising a paw in welcome"></tormie-companion><h3>A place for a first thought.</h3><p>A sentence, a photo, something to return to.<br>Start with whatever you have.</p><button type="button" id="previewFirstNote" class="button primary-button">Preview a note <svg aria-hidden="true"><use href="#preview-arrow"/></svg></button><span class="record-meta">Synthetic first-visit state</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="page-footer"><p>Working character direction · Local prototype</p><a class="text-link" href="/?demo=1">Open local demo <svg aria-hidden="true"><use href="#preview-arrow"/></svg></a></footer>
+
+  <dialog id="sourceDialog" class="preview-dialog" aria-labelledby="sourceDialogTitle"><div class="dialog-heading"><h2 id="sourceDialogTitle">Original record</h2><button type="button" class="button icon-button" data-close-dialog aria-label="Close original record"><svg aria-hidden="true"><use href="#preview-close"/></svg></button></div><p class="dialog-meta">Synthetic text input · October 30, 16:24 · version 1</p><blockquote>I took the long way home. The light was still in the trees.</blockquote><p class="dialog-note">This is the exact source version used in the preview. Editing an interpretation does not change these words.</p></dialog>
+  <dialog id="attachmentDialog" class="preview-dialog attachment-dialog" aria-labelledby="attachmentDialogTitle"><div class="dialog-heading"><h2 id="attachmentDialogTitle">afternoon-window.svg</h2><button type="button" class="button icon-button" data-close-dialog aria-label="Close image attachment"><svg aria-hidden="true"><use href="#preview-close"/></svg></button></div><svg class="full-attachment" viewBox="0 0 560 340" role="img" aria-label="Synthetic illustration of afternoon light through a window, beside a plant"><use href="#preview-window"/></svg><p class="dialog-note">Synthetic illustration · Original attachment preview. No file is uploaded or saved.</p></dialog>
+</body>
+</html>

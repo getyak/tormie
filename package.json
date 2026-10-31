@@ -1,0 +1,31 @@
+{
+  "name": "tormie-prototypes",
+  "version": "0.1.0",
+  "private": true,
+  "bin": { "tormie": "packages/cli/index.mjs", "tormie-mcp": "packages/mcp/index.mjs" },
+  "description": "Tormie shared service, Web and native clients, CLI and scoped MCP.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "design": "node scripts/render-brand.mjs",
+    "predev": "npm run design",
+    "dev": "node scripts/serve.mjs",
+    "check": "node scripts/check.mjs",
+    "test": "node --test tests/tooling/*.test.mjs tests/web/*.test.cjs tests/server/*.test.mjs tests/importer.test.mjs tests/integration/agent*.test.mjs",
+    "cli": "node packages/cli/index.mjs",
+    "mcp": "node packages/mcp/index.mjs",
+    "backup": "node scripts/backup.mjs",
+    "test:ios": "bash apps/ios/test.sh",
+    "build:ios": "bash apps/ios/build.sh",
+    "test:contracts": "python3 contracts/verify.py"
+  },
+  "devDependencies": {
+    "playwright": "1.64.1"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "jose": "6.2.14",
+    "zod": "3.25.76"
+  }
+}
