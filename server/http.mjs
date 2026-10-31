@@ -1,0 +1,208 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Store, Fault, fail, sha, validateID } from './store.mjs';
+import { configuration } from './config.mjs';
+import { OAuthBroker } from './oauth.mjs';
+import { RunService } from './runs.mjs';
+import { transcribeAudio } from './voice.mjs';
+import { acquireInstance } from './instance.mjs';
+import { sharedSignIn } from './shared-sign-in.mjs';
+
+const SCOPES = ['records:read', 'records:write', 'messages:read', 'messages:write', 'agent:run'];
+const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
+const date = () => new Date().toISOString();
+const cookieName = 'tormie_session';
+const json = (response, status, body) => { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' }).end(JSON.stringify(body)); };
+async function body(request, max = 4 * 1024 * 1024) {
+  if (Number(request.headers['content-length']) > max) fail(413, 'too_large', 'This upload exceeds the request limit.');
+  let size = 0; const chunks = [];
+  for await (const chunk of request) { size += chunk.length; if (size > max) fail(413, 'too_large', 'This upload exceeds the request limit.'); chunks.push(chunk); }
+  return Buffer.concat(chunks);
+}
+async function data(request) {
+  if (!(request.headers['content-type'] || '').startsWith('application/json')) fail(415, 'json_required', 'Use application/json.');
+  const bytes = await body(request); let value;
+  try { value = JSON.parse(bytes.toString('utf8')); } catch { fail(400, 'invalid_json', 'The request is not valid JSON.'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'invalid_json', 'The request must be a JSON object.');
+  return value;
+}
+const cookies = request => Object.fromEntries((request.headers.cookie || '').split(';').map(part => { const index = part.indexOf('='); return index < 0 ? [] : [part.slice(0, index).trim(), part.slice(index + 1)]; }).filter(pair => pair.length === 2));
+const bearer = request => request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : cookies(request)[cookieName];
+const key = request => request.headers['idempotency-key'] || null;
+
+export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
+  const releaseInstance = acquireInstance(config.directory);
+  try { store ||= new Store(config.directory); } catch (error) { releaseInstance(); throw error; }
+  oauth ||= new OAuthBroker({ store, config, fetchImpl });
+  runs ||= new RunService({ store, config, fetchImpl });
+  const discoverSharedSignIn = !config.public_url && config.shared_service_url ? sharedSignIn(config.shared_service_url, fetchImpl) : null;
+  // Warm only the public configuration while the local preview starts.
+  if (discoverSharedSignIn) void discoverSharedSignIn();
+  const rates = new Map(); const metrics = [];
+  try { runs.start(); } catch (error) { store.close(); releaseInstance(); throw error; }
+  const originOf = request => {
+    if (config.public_url) return new URL(config.public_url).origin;
+    const host = request.headers.host || '127.0.0.1';
+    if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host)) fail(400, 'invalid_host', 'Use the configured service origin.');
+    return 'http://' + host;
+  };
+  const scope = (session, required) => { if (session.kind === 'api' && !session.scopes.includes(required)) fail(403, 'scope_denied', 'This token does not allow that action.'); };
+  const sessionOnly = session => { if (session.kind !== 'session') fail(403, 'session_required', 'Use an interactive sign-in for account administration.'); };
+  function setCookie(response, origin, token, expires) {
+    response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, Math.floor((Date.parse(expires) - Date.now()) / 1000))}${origin.startsWith('https:') ? '; Secure' : ''}`);
+  }
+  function sessionResult(user, token, origin, client = 'web') {
+    return { user, session: { expires_at: token.expires_at, realm: origin }, ...(['native', 'cli'].includes(client) ? { access_token: token.token, expires_at: token.expires_at } : {}) };
+  }
+  function limitRate(request, namespace, max = 20) {
+    const id = namespace + ':' + (request.socket.remoteAddress || 'local'); const previous = rates.get(id);
+    const bucket = previous && previous.until > Date.now() ? previous : { count: 0, until: Date.now() + 60000 };
+    if (++bucket.count > max) fail(429, 'rate_limited', 'Too many attempts. Wait a minute and try again.', true);
+    rates.set(id, bucket);
+    if (rates.size > 10000) for (const [id, value] of rates) if (value.until <= Date.now()) rates.delete(id);
+  }
+  async function putAsset(user, request) {
+    let filename; try { filename = decodeURIComponent(request.headers['x-filename'] || 'original'); } catch { fail(400, 'invalid_filename', 'Invalid encoded filename.'); }
+    if (!filename || filename.length > 512 || /[\r\n\0]/.test(filename)) fail(400, 'invalid_filename', 'Use a short original filename.');
+    const bytes = await body(request, 100 * 1024 * 1024); if (!bytes.length) fail(400, 'empty_asset', 'The original file is empty.');
+    const hash = sha(bytes); const expected = request.headers['x-content-sha256'];
+    if (expected && (!/^[0-9a-f]{64}$/.test(expected) || expected !== hash)) fail(422, 'asset_hash_mismatch', 'Original bytes do not match their checksum.');
+    const previous = store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?').get(user, hash, filename);
+    if (previous) { const asset = store.asset(user, previous.id); delete asset.path; return asset; }
+    const directory = join(config.directory, 'assets', user); await mkdir(directory, { recursive: true, mode: 0o700 });
+    const target = join(directory, hash); const temporary = target + '.' + randomUUID() + '.tmp';
+    await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' }); await rename(temporary, target);
+    const id = randomUUID();
+    store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id, user, hash, filename, String(request.headers['content-type'] || 'application/octet-stream').split(';')[0].slice(0, 120), bytes.length, target, date());
+    const asset = store.asset(user, id); delete asset.path; return asset;
+  }
+  async function route(request, response) {
+    const origin = originOf(request); const url = new URL(request.url, origin); const path = url.pathname.slice('/api/v1'.length); const method = request.method;
+    const requestID = randomUUID(); response.setHeader('X-Request-ID', requestID); response.setHeader('Cache-Control', 'private, no-store'); response.setHeader('X-Content-Type-Options', 'nosniff'); response.setHeader('Referrer-Policy', 'no-referrer');
+    const start = performance.now();
+    response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
+    if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
+    const supplied = bearer(request); let session = null;
+    if (supplied) { try { session = store.authenticate(supplied); } catch (error) { if (path !== '/auth/session') throw error; } }
+    if (path === '/auth/callback' && ['GET', 'POST'].includes(method)) {
+      const callback = method === 'POST' ? new URLSearchParams((await body(request, 65536)).toString('utf8')) : url.searchParams;
+      const result = await oauth.callback({ code: callback.get('code'), state: callback.get('state'), error: callback.get('error'), origin, cookieState: cookies(request).tormie_flow });
+      response.setHeader('Set-Cookie', `tormie_flow=; Path=/api/v1/auth; HttpOnly; SameSite=${origin.startsWith('https:') ? 'None; Secure' : 'Lax'}; Max-Age=0`);
+      if (result.client === 'native') {
+        const code = randomBytes(32).toString('base64url'); store.db.prepare('INSERT INTO exchange_codes VALUES(?,?,?)').run(sha(code), result.user.id, new Date(Date.now() + 60000).toISOString());
+        const destination = new URL(result.nativeRedirect); destination.searchParams.set('code', code); response.writeHead(302, { Location: destination.href }).end(); return;
+      }
+      const token = store.issueSession(result.user.id); setCookie(response, origin, token.token, token.expires_at); response.writeHead(302, { Location: origin + '/' }).end(); return;
+    }
+    const authStart = path.match(/^\/auth\/(google|apple)\/start$/);
+    if (method === 'GET' && authStart) {
+      limitRate(request, 'oauth');
+      const linking = url.searchParams.get('link') === 'true'; if (linking && !session) fail(401, 'session_required', 'Sign in before linking a provider.'); if (linking) sessionOnly(session);
+      const started = oauth.start(authStart[1], { origin, linkUserId: linking ? session.user_id : null, linkSessionHash: linking ? session.hash : null, client: url.searchParams.get('client') || 'web', nativeRedirect: url.searchParams.get('redirect_uri') || null });
+      response.setHeader('Set-Cookie', `tormie_flow=${started.state}; Path=/api/v1/auth; HttpOnly; SameSite=${origin.startsWith('https:') ? 'None; Secure' : 'Lax'}; Max-Age=600`);
+      response.writeHead(302, { Location: started.url }).end(); return;
+    }
+    // Callback POST is the sole cross-origin exception; the broker checks one-use state, nonce and its flow cookie.
+    if (!['GET', 'HEAD'].includes(method) && request.headers.origin && request.headers.origin !== origin) fail(403, 'origin_denied', 'This request came from another origin.');
+    if (method === 'GET' && path === '/auth/session') return json(response, 200, session ? { user: session.user, session: { expires_at: session.expires_at, realm: origin }, ...(session.kind === 'api' ? { token: { kind: 'api', scopes: session.scopes, expires_at: session.expires_at } } : {}) } : { user: null });
+    if (method === 'POST' && ['/auth/email/login', '/auth/email/register'].includes(path)) {
+      limitRate(request, 'password', 20); const input = await data(request);
+      if (!['web', 'native', 'cli', undefined].includes(input.client)) fail(400, 'invalid_client', 'Unknown sign-in client.');
+      const user = path.endsWith('register') ? store.createUser(input.email, input.password) : store.login(input.email, input.password);
+      const token = store.issueSession(user.id); setCookie(response, origin, token.token, token.expires_at);
+      return json(response, path.endsWith('register') ? 201 : 200, sessionResult(user, token, origin, input.client));
+    }
+    if (method === 'POST' && path === '/auth/exchange') {
+      limitRate(request, 'exchange'); const input = await data(request);
+      if (typeof input.code !== 'string' || input.code.length > 100) fail(400, 'invalid_code', 'Invalid one-use sign-in code.');
+      const row = store.db.prepare('DELETE FROM exchange_codes WHERE hash=? RETURNING user_id,expires_at').get(sha(input.code));
+      if (!row || Date.parse(row.expires_at) <= Date.now()) fail(401, 'code_expired', 'This one-use code expired or was already used.');
+      const token = store.issueSession(row.user_id); return json(response, 200, sessionResult(store.publicUser(row.user_id), token, origin, 'native'));
+    }
+    if (!session) fail(401, 'unauthorized', 'Sign in to continue.');
+    const user = session.user_id;
+    if (method === 'POST' && path === '/auth/logout') { store.revoke(supplied); store.db.prepare("DELETE FROM oauth_flows WHERE json_extract(data,'$.linkUserId')=?").run(user); setCookie(response, origin, '', new Date(0).toISOString()); return json(response, 200, { ok: true }); }
+    if (method === 'POST' && path === '/auth/refresh') { sessionOnly(session); const token = store.issueSession(user); store.revoke(supplied); setCookie(response, origin, token.token, token.expires_at); return json(response, 200, sessionResult(session.user, token, origin, (await data(request)).client)); }
+    if (method === 'POST' && path === '/auth/email/password') { sessionOnly(session); const input = await data(request); return json(response, 200, { user: store.setPassword(user, input.password) }); }
+    if (path === '/tokens' && method === 'POST') {
+      sessionOnly(session); const input = await data(request); const scopes = input.scopes || ['records:read', 'messages:read'];
+      if (!Array.isArray(scopes) || !scopes.length || scopes.some(scope => !SCOPES.includes(scope))) fail(400, 'invalid_scope', 'Choose explicit API scopes.');
+      const days = input.expires_in_days ?? 30; if (!Number.isInteger(days) || days < 1 || days > 90) fail(400, 'invalid_expiry', 'Use a token lifetime from 1 to 90 days.');
+      return json(response, 201, store.issueSession(user, { kind: 'api', scopes: [...new Set(scopes)], days, name: String(input.name || 'Agent').slice(0, 100) }));
+    }
+    if (path === '/tokens' && method === 'GET') { sessionOnly(session); return json(response, 200, { tokens: store.db.prepare("SELECT substr(hash,1,24) AS id,name,scopes,expires_at,created_at FROM sessions WHERE user_id=? AND kind='api'").all(user).map(row => ({ ...row, scopes: JSON.parse(row.scopes) })) }); }
+    if (path.startsWith('/tokens/') && method === 'DELETE') { sessionOnly(session); store.db.prepare("DELETE FROM sessions WHERE user_id=? AND kind='api' AND substr(hash,1,24)=?").run(user, path.split('/')[2]); return json(response, 200, { ok: true }); }
+    if (path === '/records' && method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.listRecords(user, Object.fromEntries(url.searchParams))); }
+    if (path === '/records' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); const record = store.createRecord(user, input, key(request)); return json(response, 201, { record, feedback: { status: 'not_requested', text: null } }); }
+    if (path === '/records/import' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); return json(response, 200, store.importRecords(user, input.records, key(request) || input.batch_id)); }
+    const recordPath = path.match(/^\/records\/([0-9a-f-]+)(\/feedback)?$/i);
+    if (recordPath) {
+      const id = validateID(recordPath[1]);
+      if (recordPath[2] && method === 'POST') {
+        scope(session, 'agent:run'); scope(session, 'records:read'); scope(session, 'messages:write'); const run = store.receipt(user, 'feedback:' + id, key(request), { record_id: id }, () => runs.insert(user, { kind: 'feedback', record_id: id })); runs.wake(); return json(response, 202, { run });
+      }
+      if (method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.getRecord(user, id)); }
+      if (method === 'PATCH') { scope(session, 'records:write'); return json(response, 200, { record: store.updateRecord(user, id, await data(request), key(request)) }); }
+    }
+    if (path === '/assets' && method === 'POST') { scope(session, 'records:write'); return json(response, 201, { asset: await putAsset(user, request) }); }
+    if (path === '/assets' && method === 'GET') {
+      scope(session, 'records:read');
+      const referenced = new Set();
+      if (url.searchParams.get('unattached') === 'true') for (const row of store.db.prepare('SELECT assets,meta FROM records WHERE user_id=? AND deleted_at IS NULL').all(user)) { for (const asset of JSON.parse(row.assets)) referenced.add(typeof asset === 'string' ? asset : asset.id); const view=JSON.parse(row.meta)?.viewing_copy; if(view?.derived === true) referenced.add(view.asset_id); }
+      const cursor = url.searchParams.get('cursor') || ''; if (cursor) validateID(cursor);
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 100));
+      const rows = store.db.prepare('SELECT id FROM assets WHERE user_id=? AND id>? ORDER BY id').all(user, cursor).filter(row => !referenced.has(row.id));
+      const selected = rows.slice(0, limit).map(row => { const { path, ...asset } = store.asset(user, row.id); return asset; });
+      return json(response, 200, { assets: selected, next_cursor: rows.length > limit ? selected.at(-1).id : null });
+    }
+    if (path.startsWith('/assets/') && method === 'GET') {
+      scope(session, 'records:read'); const asset = store.asset(user, validateID(path.split('/')[2])); const bytes = await readFile(asset.path);
+      const safe = /^(image\/(png|jpeg|webp|gif)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+|application\/pdf)$/i.test(asset.mime_type);
+      response.writeHead(200, { 'Content-Type': safe ? asset.mime_type : 'application/octet-stream', 'Content-Length': bytes.length, 'Content-Disposition': `${safe ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(asset.filename)}`, 'Content-Security-Policy': "default-src 'none'; sandbox" }).end(bytes); return;
+    }
+    if (path === '/conversations' && method === 'GET') { scope(session, 'messages:read'); store.transaction(() => store.primaryConversation(user)); return json(response, 200, { conversations: store.db.prepare('SELECT * FROM conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC').all(user) }); }
+    if (path === '/conversations' && method === 'POST') { scope(session, 'messages:write'); const input = await data(request); const conversation = store.receipt(user, 'conversations:create', key(request), input, () => { const value = { id: randomUUID(), user_id: user, title: String(input.title || 'With Tormie').slice(0, 200), updated_at: date(), is_primary: 0 }; store.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,0)').run(value.id, user, value.title, value.updated_at); store.event(user, 'conversation', value.id, value); return value; }); return json(response, 201, { conversation }); }
+    if (path === '/messages' && method === 'GET') { scope(session, 'messages:read'); return json(response, 200, store.listMessages(user, Object.fromEntries(url.searchParams))); }
+    if (['/messages', '/agent/run'].includes(path) && method === 'POST') {
+      scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false;
+      if (input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
+      if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
+      const result = store.receipt(user, 'messages:withrun', key(request), input, () => { const message = store.insertMessage(user, input); const run = useAI ? runs.insert(user, { kind: 'conversation', conversation_id: message.conversation_id, message_id: message.id, sources: message.sources, analyze_images: input.analyze_images === true }) : { id: null, status: 'not_requested' }; return { message, run }; });
+      runs.wake(); return json(response, 201, result);
+    }
+    if (path.startsWith('/runs/')) { scope(session, 'agent:run'); const id = validateID(path.split('/')[2]); if (method === 'GET') return json(response, 200, { run: runs.get(user, id) }); if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: runs.cancel(user, id) }); }
+    if (path === '/voice/transcribe' && method === 'POST') {
+      scope(session, 'records:write'); scope(session, 'agent:run'); const asset = await putAsset(user, request);
+      const original = store.asset(user, asset.id);
+      try {
+        const transcript = await transcribeAudio({ bytes: await readFile(original.path), filename: asset.filename, mime: asset.mime_type, userId: user }, config.voice, fetchImpl);
+        return json(response, 200, { asset, transcript });
+      } catch (error) {
+        const known = error instanceof Fault;
+        return json(response, known ? error.status : 502, { error: { code: known ? error.code : 'transcription_failed', message: known ? error.message : 'The original audio is saved. Transcription did not complete; retry later.', retryable: known ? error.retryable : true }, asset });
+      }
+    }
+
+    if (path === '/sync' && method === 'GET') { scope(session, 'records:read'); scope(session, 'messages:read'); return json(response, 200, store.sync(user, url.searchParams.get('cursor') || '0', url.searchParams.get('limit'))); }
+    if (path === '/metrics' && method === 'GET') { sessionOnly(session); return json(response, 200, { samples: metrics, scope: 'process-local API durations; no note or message content' }); }
+    fail(404, 'not_found', 'API endpoint not found.');
+  }
+  const handle = async (request, response) => {
+    try { await route(request, response); }
+    catch (error) {
+      // Only classify this boundary with a fixed code. Request URLs, provider
+      // bodies, cookies and exception messages must never enter diagnostics.
+      try {
+        const code = error instanceof Fault ? error.code : null;
+        if (CALLBACK_FAULT_CODES.has(code) && ['GET', 'POST'].includes(request.method) && new URL(request.url, 'http://localhost').pathname === '/api/v1/auth/callback') callbackDiagnostic({ event: 'oauth_callback_failed', code });
+      } catch { /* A diagnostic sink cannot change the public response. */ }
+      if (response.headersSent) { response.destroy(); return; }
+      if (error instanceof Fault) json(response, error.status, { error: { code: error.code, message: error.message, retryable: error.retryable }, request_id: response.getHeader('X-Request-ID') });
+      else json(response, 500, { error: { code: 'internal_error', message: 'The service could not complete this request.', retryable: true }, request_id: response.getHeader('X-Request-ID') });
+    }
+  };
+  let closed = false;
+  return { handle, store, config, runs, async close() { if (closed) return; closed = true; try { await runs.close(); } finally { store.close(); releaseInstance(); } } };
+}

@@ -61,6 +61,22 @@ private actor DeferredImage {
     let thumbnail = try MediaPreviewDecoder.thumbnail(from: original)
     check(thumbnail.pixelWidth == 1200 && thumbnail.pixelHeight == 600,
       "Large originals are downsampled to at most 1200 pixels without changing aspect ratio")
+    let padded = original + Data("Synthetic transport padding".utf8)
+    do {
+      let preview = try MediaPreviewDecoder.thumbnail(from: padded)
+      check(preview.pixelWidth == thumbnail.pixelWidth && preview.pixelHeight == thumbnail.pixelHeight,
+        "A complete JPEG with trailing transport bytes retains its preview")
+    } catch { check(false, "A complete JPEG with trailing transport bytes retains its preview") }
+    let embedded = try image(width: 8, height: 8)
+    let segmentLength = embedded.count + 2
+    let appSegment = Data([0xff, 0xe2, UInt8(segmentLength >> 8), UInt8(segmentLength & 255)]) + embedded
+    let missingOuterEnd = Data(original.prefix(2)) + appSegment + original.dropFirst(2).dropLast(2)
+    check(!MediaPreviewDecoder.hasJPEGEndOfImage(missingOuterEnd),
+      "An EXIF or APP thumbnail terminator cannot disguise a truncated outer JPEG")
+    check(MediaPreviewDecoder.hasJPEGEndOfImage(Data(original.prefix(2)) + appSegment + original.dropFirst(2)),
+      "A complete JPEG may contain an embedded thumbnail and retain its own terminator")
+    check(!MediaPreviewDecoder.hasJPEGEndOfImage(Data([0xff, 0xd8, 0xff, 0xe1, 0, 1, 0xff, 0xd9])),
+      "Malformed JPEG segment lengths fail closed")
     let rotated = try MediaPreviewDecoder.thumbnail(from: image(width: 200, height: 100, orientation: 6))
     check(rotated.pixelWidth == 100 && rotated.pixelHeight == 200,
       "EXIF orientation is applied to thumbnail pixels")

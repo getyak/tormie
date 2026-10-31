@@ -1,0 +1,67 @@
+import { createHash, randomUUID } from 'node:crypto';
+
+export class ApiError extends Error {
+  constructor(status, code) {
+    // Never reflect a server body, credential, source text or arbitrary URL.
+    super(`Tormie request failed (${status}; ${code}).`);
+    this.status = status;
+    this.code = code;
+  }
+}
+export function stableKey(namespace, value) {
+  return `${namespace}:${createHash('sha256').update(JSON.stringify(value)).digest('hex')}`;
+}
+export function apiOrigin(value = process.env.TORMIE_API_URL ?? 'http://127.0.0.1:4173') {
+  const url = new URL(value);
+  if (url.username || url.password || url.search || url.hash || !['http:', 'https:'].includes(url.protocol)) throw new Error('Use an API origin without credentials or query parameters.');
+  if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw new Error('A remote API requires HTTPS.');
+  if (!['', '/', '/api/v1', '/api/v1/'].includes(url.pathname)) throw new Error('Use the API origin or its /api/v1 base path.');
+  return url.origin;
+}
+export class TormieClient {
+  constructor({ baseUrl, token = process.env.TORMIE_TOKEN, fetchImpl = fetch, timeoutMs = 60_000 } = {}) {
+    this.origin = apiOrigin(baseUrl);
+    this.token = token;
+    this.fetch = fetchImpl;
+    this.timeoutMs = timeoutMs;
+  }
+  async request(path, { method = 'GET', body, binary, headers = {}, key } = {}) {
+    if (!path.startsWith('/') || path.startsWith('//') || path.split('?')[0].split('/').some(segment => ['.', '..'].includes(decodeURIComponent(segment)))) throw new Error('Invalid API path.');
+    const actualHeaders = { Accept: 'application/json', ...headers };
+    if (this.token) actualHeaders.Authorization = `Bearer ${this.token}`;
+    if (body !== undefined) actualHeaders['Content-Type'] = 'application/json';
+    if (method !== 'GET' && method !== 'HEAD') actualHeaders['Idempotency-Key'] = key ?? randomUUID();
+    let response;
+    try {
+      response = await this.fetch(`${this.origin}/api/v1${path}`, {
+        method, headers: actualHeaders, body: binary ?? (body === undefined ? undefined : JSON.stringify(body)),
+        ...(binary ? { duplex: 'half' } : {}), redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch {
+      throw new ApiError(0, 'connection_failed');
+    }
+    let data;
+    try { data = await response.json(); } catch { throw new ApiError(response.status, 'invalid_response'); }
+    if (!response.ok) {
+      const code = /^[a-z0-9_]{1,80}$/.test(data?.error?.code ?? '') ? data.error.code : 'request_failed';
+      throw new ApiError(response.status, code);
+    }
+    return data;
+  }
+  config() { return this.request('/config'); }
+  session() { return this.request('/auth/session'); }
+  login(email, password) { return this.request('/auth/email/login', { method: 'POST', body: { email, password, client: 'cli' } }); }
+  notes({ q, limit = 60, cursor } = {}) { return this.request(`/records?${query({ q, limit, cursor })}`); }
+  note(id) { return this.request(`/records/${encodeURIComponent(id)}`); }
+  createNote(input, key) { return this.request('/records', { method: 'POST', body: { ...input, meta: { schema_version: 1, source: 'cli', ...input.meta } }, key }); }
+  conversations() { return this.request('/conversations'); }
+  createConversation(title, key) { return this.request('/conversations', { method: 'POST', body: { ...(title ? { title } : {}) }, key }); }
+  messages({ conversation_id, limit = 60, cursor } = {}) { return this.request(`/messages?${query({ conversation_id, limit, cursor })}`); }
+  createMessage(input, key) { return this.request('/messages', { method: 'POST', body: { request_ai: false, ...input }, key }); }
+  agentRun(input, key) { return this.request('/agent/run', { method: 'POST', body: input, key }); }
+  run(id) { return this.request(`/runs/${encodeURIComponent(id)}`); }
+  sync({ cursor = '0', limit = 100 } = {}) { return this.request(`/sync?${query({ cursor, limit })}`); }
+}
+function query(object) {
+  return new URLSearchParams(Object.entries(object).filter(([, value]) => value !== undefined && value !== null).map(([key, value]) => [key, String(value)])).toString();
+}

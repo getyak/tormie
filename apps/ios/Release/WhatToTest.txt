@@ -2,10 +2,14 @@ Tormie — Private Preview
 
 Keep a thought, a voice note, a photo or a file. Return to the original whenever you need it, or continue the conversation with its source in view.
 
-In this preview:
-• Browse a larger library and tell us where scrolling still feels uneven.
-• Tap a long note or Show More to read it in place. Short notes stay put.
-• Swipe a card to the right, then tap Reference to bring its original into Chat. Nothing is sent until you choose Send.
-• Open the small more menu, or touch and hold, for the original, versions and copy actions.
+New in 0.1.2:
+• Smoother library scrolling, quieter collapsing controls and more stable note expansion. Double-tap a resting card to edit its content as a new version.
+• A floating Tormie island, transparent controls, calmer conversation layout and rendered Markdown. Referenced originals stay inspectable without repeated cards in every reply.
+• An expanding message field, full draft editor, large-text layout and recovery of unsent text and attachments after restart.
+• Attach photos or files with local preview and removal. Photo understanding is off until you explicitly enable it for that message. Sending preserves the original in Records.
+• Record or attach a voice message, play it back and choose transcription separately. The recording, transcript and typed caption remain distinct.
+• Recover failed sends without duplicate messages; new drafts remain editable while an earlier message is being saved.
+
+Please try rapid scrolling, card expansion and double-tap editing, mixed-language drafts, photo/voice messages and large text. Microphone, hardware-keyboard and physical-device behavior still need testing.
 
 This preview uses the approved private workspace. Connect to its private network before signing in.

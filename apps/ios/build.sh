@@ -1,0 +1,50 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+TORMIE_SIMULATOR_ARCH="${TORMIE_SIMULATOR_ARCH:-$(uname -m)}"
+case "$TORMIE_SIMULATOR_ARCH" in
+  arm64|x86_64) ;;
+  *) echo "Unsupported simulator architecture: $TORMIE_SIMULATOR_ARCH" >&2; exit 1 ;;
+esac
+TORMIE_SIMULATOR_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+TORMIE_ASSET_SOURCE="../../design/assets/tormie"
+for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo; do
+  if [ ! -f "$TORMIE_ASSET_SOURCE/$TORMIE_ASSET.png" ]; then
+    printf 'Missing companion artwork: %s/%s.png\n' "$TORMIE_ASSET_SOURCE" "$TORMIE_ASSET" >&2
+    exit 1
+  fi
+done
+mkdir -p build/Tormie.app
+TORMIE_SIGNING_ID="TORMIETEST.${TORMIE_BUNDLE_IDENTIFIER:-com.tormie.prototype}"
+cat > build/simulator-entitlements.plist <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>application-identifier</key><string>$TORMIE_SIGNING_ID</string>
+<key>com.apple.developer.team-identifier</key><string>TORMIETEST</string>
+<key>keychain-access-groups</key><array><string>$TORMIE_SIGNING_ID</string></array>
+</dict></plist>
+EOF
+xcrun --sdk iphonesimulator swiftc -parse-as-library \
+  -target "$TORMIE_SIMULATOR_ARCH-apple-ios26.0-simulator" \
+  -sdk "$TORMIE_SIMULATOR_SDK" -Onone -module-name TormiePrototype \
+  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker build/simulator-entitlements.plist \
+  Tormie.swift TormieCompanion.swift InteractionCore.swift LiveCore.swift ChatMedia.swift RecordFeed.swift LiveRecordCard.swift ChatMarkdown.swift AssistantMarkdown.swift RecordSwipePriority.swift ServiceClient.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift NativeOAuth.swift VoiceCapture.swift MediaPreviewCore.swift LiveMedia.swift LiveWorkspace.swift LiveChatComposer.swift ChatComposerMedia.swift LiveSheets.swift -o build/Tormie.app/Tormie
+cp Info.plist build/Tormie.app/Info.plist
+if [ -n "${TORMIE_BUNDLE_IDENTIFIER:-}" ]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $TORMIE_BUNDLE_IDENTIFIER" build/Tormie.app/Info.plist
+fi
+cp Resources/bookshop.png Resources/window.mp4 Resources/photobook-notes.txt build/Tormie.app/
+mkdir -p build/Tormie.app/TormieAssets
+for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo; do
+  cp "$TORMIE_ASSET_SOURCE/$TORMIE_ASSET.png" "build/Tormie.app/TormieAssets/$TORMIE_ASSET.png"
+done
+# Derive simulator icon sizes from the approved master, without changing source artwork.
+sips -z 120 120 "$TORMIE_ASSET_SOURCE/app-icon.png" --out build/Tormie.app/AppIcon60x60@2x.png >/dev/null
+sips -z 180 180 "$TORMIE_ASSET_SOURCE/app-icon.png" --out build/Tormie.app/AppIcon60x60@3x.png >/dev/null
+/usr/libexec/PlistBuddy -c 'Add :CFBundleIcons dict' build/Tormie.app/Info.plist
+/usr/libexec/PlistBuddy -c 'Add :CFBundleIcons:CFBundlePrimaryIcon dict' build/Tormie.app/Info.plist
+/usr/libexec/PlistBuddy -c 'Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles array' build/Tormie.app/Info.plist
+/usr/libexec/PlistBuddy -c 'Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60' build/Tormie.app/Info.plist
+codesign --force --sign - build/Tormie.app
+printf 'Built %s\n' "$(pwd)/build/Tormie.app"

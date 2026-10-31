@@ -1,0 +1,247 @@
+import { DatabaseSync } from 'node:sqlite';
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { mkdirSync, chmodSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const sha = value => createHash('sha256').update(value).digest('hex');
+export class Fault extends Error {
+  constructor(status, code, message, retryable = false) { super(message); Object.assign(this, { status, code, retryable }); }
+}
+export const fail = (status, code, message, retryable = false) => { throw new Fault(status, code, message, retryable); };
+const json = value => JSON.stringify(value);
+const parsed = value => JSON.parse(value);
+const now = () => new Date().toISOString();
+const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+export const validateID = value => { if (!uuid(value)) fail(400, 'invalid_id', 'A UUID is required.'); return value; };
+export const emailAddress = value => {
+  if (typeof value !== 'string' || value.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(400, 'invalid_email', 'Enter a valid email address.');
+  return value.trim().toLowerCase();
+};
+export function passwordHash(value, salt = randomBytes(16).toString('hex')) {
+  if (typeof value !== 'string' || value.length < 6 || value.length > 1024) fail(400, 'invalid_password', 'Use a password between 6 and 1024 characters.');
+  return { salt, hash: scryptSync(value, salt, 64).toString('hex') };
+}
+
+export class Store {
+  constructor(directory) {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    this.directory = directory;
+    this.db = new DatabaseSync(join(directory, 'tormie.sqlite'));
+    chmodSync(join(directory, 'tormie.sqlite'), 0o600);
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,password_hash TEXT,salt TEXT,email_verified INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS identities(provider TEXT,subject TEXT,realm TEXT DEFAULT '',user_id TEXT NOT NULL REFERENCES users(id),email TEXT,PRIMARY KEY(provider,subject,realm));
+      CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,scopes TEXT NOT NULL,expires_at TEXT NOT NULL,name TEXT,created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),text TEXT NOT NULL,kind TEXT NOT NULL,captured_at TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,version INTEGER NOT NULL,tags TEXT NOT NULL,assets TEXT NOT NULL,meta TEXT NOT NULL,deleted_at TEXT);
+      CREATE INDEX IF NOT EXISTS record_owner_time ON records(user_id,captured_at DESC,id DESC);
+      CREATE TABLE IF NOT EXISTS record_sources(user_id TEXT,source TEXT,source_id TEXT,record_id TEXT NOT NULL REFERENCES records(id),PRIMARY KEY(user_id,source,source_id));
+      CREATE TABLE IF NOT EXISTS revisions(record_id TEXT NOT NULL,user_id TEXT NOT NULL,version INTEGER NOT NULL,snapshot TEXT NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(record_id,version));
+      CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,sha256 TEXT NOT NULL,filename TEXT NOT NULL,mime_type TEXT NOT NULL,size_bytes INTEGER NOT NULL,path TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(user_id,sha256,filename));
+      CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,title TEXT NOT NULL,updated_at TEXT NOT NULL,is_primary INTEGER NOT NULL DEFAULT 0);
+      CREATE UNIQUE INDEX IF NOT EXISTS primary_conversation ON conversations(user_id) WHERE is_primary=1;
+      CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT NOT NULL REFERENCES conversations(id),role TEXT NOT NULL,text TEXT NOT NULL,sources TEXT NOT NULL,created_at TEXT NOT NULL,status TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS message_owner_time ON messages(user_id,conversation_id,created_at DESC,id DESC);
+      CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,entity TEXT NOT NULL,id TEXT NOT NULL,operation TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS changes_owner ON changes(user_id,seq);
+      CREATE TABLE IF NOT EXISTS receipts(user_id TEXT,route TEXT,key TEXT,payload_hash TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(user_id,route,key));
+      CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT,kind TEXT NOT NULL,input TEXT NOT NULL,status TEXT NOT NULL,attempt INTEGER NOT NULL DEFAULT 0,lease TEXT,error TEXT,message_id TEXT,partial_text TEXT DEFAULT '',metrics TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS pending_runs ON runs(status,created_at);
+      CREATE TABLE IF NOT EXISTS summaries(conversation_id TEXT PRIMARY KEY,user_id TEXT NOT NULL,body TEXT NOT NULL,message_ids TEXT NOT NULL,created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS oauth_flows(hash TEXT PRIMARY KEY,data TEXT NOT NULL,expires_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS exchange_codes(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS email_tokens(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at TEXT NOT NULL);`);
+  }
+  close() { this.db.close(); }
+  transaction(work) { this.db.exec('BEGIN IMMEDIATE'); try { const result = work(); this.db.exec('COMMIT'); return result; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
+  event(user, entity, id, data, operation = 'upsert') { this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()); }
+  receipt(user, route, key, payload, work) {
+    if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
+    const hash = sha(json(payload));
+    return this.transaction(() => {
+      const prior = this.db.prepare('SELECT * FROM receipts WHERE user_id=? AND route=? AND key=?').get(user, route, key);
+      if (prior) { if (prior.payload_hash !== hash) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.'); return parsed(prior.result); }
+      const result = work();
+      this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)').run(user, route, key, hash, json(result));
+      return result;
+    });
+  }
+  createUser(email, password, verified = false) {
+    email = emailAddress(email); const { salt, hash } = passwordHash(password); const id = randomUUID();
+    try { this.db.prepare('INSERT INTO users VALUES(?,?,?,?,?,?)').run(id, email, hash, salt, verified ? 1 : 0, now()); }
+    catch (error) { if (String(error).includes('UNIQUE')) fail(409, 'email_exists', 'This email already has an account. Sign in to link a provider.'); throw error; }
+    return this.publicUser(id);
+  }
+  publicUser(id) {
+    const row = this.db.prepare('SELECT id,email,email_verified,password_hash FROM users WHERE id=?').get(id);
+    if (!row) fail(401, 'unauthorized', 'Sign in to continue.');
+    const providers = this.db.prepare('SELECT provider FROM identities WHERE user_id=?').all(id).map(x => x.provider);
+    if (row.password_hash) providers.unshift('email');
+    return { id: row.id, email: row.email, email_verified: !!row.email_verified, providers: [...new Set(providers)] };
+  }
+  login(email, password) {
+    email = emailAddress(email);
+    const row = this.db.prepare('SELECT * FROM users WHERE email=?').get(email);
+    // A dummy derivation makes unknown-email timing less distinguishable.
+    const result = passwordHash(password, row?.salt || '00000000000000000000000000000000');
+    if (!row?.password_hash || !timingSafeEqual(Buffer.from(result.hash, 'hex'), Buffer.from(row.password_hash, 'hex'))) fail(401, 'invalid_credentials', 'Email or password is incorrect.');
+    return this.publicUser(row.id);
+  }
+  setPassword(user, password) { const { salt, hash } = passwordHash(password); this.db.prepare('UPDATE users SET password_hash=?,salt=? WHERE id=?').run(hash, salt, user); return this.publicUser(user); }
+  resolveIdentity(identity, linkUser = null) {
+    const { provider, subject, email, email_verified } = identity;
+    if (!['google', 'apple'].includes(provider) || typeof subject !== 'string' || !subject || !email_verified) fail(401, 'unverified_identity', 'Provider identity must be verified.');
+    const realm = identity.realm || provider;
+    return this.transaction(() => {
+      const previous = this.db.prepare('SELECT user_id FROM identities WHERE provider=? AND subject=? AND realm=?').get(provider, subject, realm);
+      if (previous) { if (linkUser && previous.user_id !== linkUser) fail(409, 'identity_in_use', 'This provider is linked to another account.'); return this.publicUser(previous.user_id); }
+      let user;
+      if (linkUser) user = this.publicUser(linkUser);
+      else {
+        const normalized = emailAddress(email);
+        const existing = this.db.prepare('SELECT * FROM users WHERE email=?').get(normalized);
+        if (existing) fail(409, 'explicit_link_required', 'Sign in to your existing account, then explicitly link this provider. An email match does not merge accounts.');
+        const id = randomUUID(); this.db.prepare('INSERT INTO users(id,email,email_verified,created_at) VALUES(?,?,1,?)').run(id, normalized, now()); user = this.publicUser(id);
+      }
+      this.db.prepare('INSERT INTO identities VALUES(?,?,?,?,?)').run(provider, subject, realm, user.id, email || null);
+      return this.publicUser(user.id);
+    });
+  }
+  issueSession(user, { kind = 'session', scopes = ['*'], days = 14, name = '' } = {}) {
+    const token = (kind === 'api' ? 'tmk_' : 'tms_') + randomBytes(32).toString('base64url');
+    const expires_at = new Date(Date.now() + days * 86400000).toISOString();
+    this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(sha(token), user, kind, json(scopes), expires_at, name, now());
+    return { token, expires_at, id: sha(token).slice(0, 24), scopes };
+  }
+  authenticate(token) {
+    if (typeof token !== 'string' || !/^tm[sk]_/.test(token)) fail(401, 'unauthorized', 'Sign in to continue.');
+    const row = this.db.prepare('SELECT * FROM sessions WHERE hash=? AND expires_at>?').get(sha(token), now());
+    if (!row) fail(401, 'session_expired', 'Your session has expired. Sign in again.');
+    return { ...row, scopes: parsed(row.scopes), user: this.publicUser(row.user_id) };
+  }
+  revoke(token) { this.db.prepare('DELETE FROM sessions WHERE hash=?').run(sha(token)); }
+  record(row) { if (!row) return null; return { ...row, tags: parsed(row.tags), assets: parsed(row.assets), meta: parsed(row.meta) }; }
+  validateRecord(input) {
+    const text = input.text ?? '';
+    if (typeof text !== 'string' || Buffer.byteLength(text) > 1024 * 1024) fail(413, 'record_too_large', 'Record text must be at most 1 MiB.');
+    if (!text.trim() && !input.assets?.length) fail(400, 'empty_record', 'Add original text or a file.');
+    const kind = input.kind || 'text'; if (!['text', 'audio', 'image', 'video', 'file'].includes(kind)) fail(400, 'invalid_kind', 'Unknown record kind.');
+    if (input.tags && (!Array.isArray(input.tags) || input.tags.length > 200 || input.tags.some(x => typeof x !== 'string' || x.length > 200))) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
+    const meta = input.meta || {};
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta) || Buffer.byteLength(json(meta)) > 1024 * 1024) fail(400, 'invalid_meta', 'Record metadata is invalid or too large.');
+    const captured_at = input.captured_at || now(); if (!Number.isFinite(Date.parse(captured_at))) fail(400, 'invalid_time', 'Use a valid ISO capture timestamp.');
+    if (!Array.isArray(input.assets || []) || (input.assets || []).length > 100) fail(400, 'invalid_assets', 'Assets must be a bounded list.');
+    return { text, kind, captured_at: new Date(captured_at).toISOString(), tags: input.tags || [], assets: input.assets || [], meta: { ...meta, schema_version: 1, source: meta.source || 'web', source_id: meta.source_id || null, source_hash: meta.source_hash || sha(text), text_sha256: sha(text), timezone: meta.timezone || 'UTC' } };
+  }
+  insertRecord(user, input) {
+    const value = this.validateRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
+    if (this.db.prepare('SELECT id FROM records WHERE id=?').get(id)) fail(409, 'record_exists', 'This record ID already exists. Reuse the original idempotency key.');
+    value.assets = value.assets.map(value => {
+      const id = typeof value === 'string' ? value : value?.id;
+      if (!uuid(id)) fail(400, 'invalid_assets', 'Each original asset needs its UUID.');
+      const { path, ...asset } = this.asset(user, id);
+      return asset;
+    });
+    const date = now();
+    this.db.prepare('INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)').run(id, user, value.text, value.kind, value.captured_at, date, date, 1, json(value.tags), json(value.assets), json(value.meta));
+    if (value.meta.source_id) this.db.prepare('INSERT INTO record_sources VALUES(?,?,?,?)').run(user, value.meta.source, String(value.meta.source_id), id);
+    const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
+    this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, 1, json(record), sha(json(record)));
+    this.event(user, 'record', id, record); return record;
+  }
+  createRecord(user, input, key) { return this.receipt(user, 'records:create', key, input, () => this.insertRecord(user, input)); }
+  importRecords(user, records, batch) {
+    if (!Array.isArray(records) || records.length > 100 || !records.length) fail(400, 'invalid_batch', 'Import 1 to 100 records per batch.');
+    return this.receipt(user, 'records:import', batch, records, () => {
+      let imported = 0, duplicates = 0; const record_ids = [];
+      for (const input of records) {
+        if (input.meta?.source !== 'flomo' || !input.meta?.source_id) fail(400, 'source_id_required', 'Each import requires its stable flomo source ID.');
+        const existing = this.db.prepare('SELECT record_id FROM record_sources WHERE user_id=? AND source=? AND source_id=?').get(user, 'flomo', String(input.meta.source_id));
+        if (existing) { duplicates++; record_ids.push(existing.record_id); }
+        else { const row = this.insertRecord(user, input); imported++; record_ids.push(row.id); }
+      }
+      return { imported, duplicates, record_ids };
+    });
+  }
+  getRecord(user, id) {
+    validateID(id); const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=? AND user_id=? AND deleted_at IS NULL').get(id, user));
+    if (!record) fail(404, 'not_found', 'Record not found.');
+    const versions = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? ORDER BY version').all(id, user).map(row => parsed(row.snapshot));
+    return { record, versions };
+  }
+  listRecords(user, { limit = 60, cursor = null, q = '' } = {}) {
+    limit = Math.min(100, Math.max(1, Number(limit) || 60)); q = String(q).slice(0, 500);
+    const where = ['user_id=?', 'deleted_at IS NULL']; const args = [user];
+    if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match); }
+    const total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
+    if (cursor) { let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); } if (!Array.isArray(position) || position.length !== 2) fail(400, 'invalid_cursor', 'Invalid record cursor.'); where.push('(captured_at < ? OR (captured_at = ? AND id < ?))'); args.push(position[0], position[0], position[1]); }
+    const rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at DESC,id DESC LIMIT ?`).all(...args, limit + 1);
+    const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
+    return { records, total, next_cursor: has ? Buffer.from(json([last.captured_at, last.id])).toString('base64url') : null, server_time: now() };
+  }
+  updateRecord(user, id, input, key) {
+    return this.receipt(user, 'records:edit:' + id, key, input, () => {
+      const { record } = this.getRecord(user, id);
+      if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
+      const value = this.validateRecord({ ...record, ...input, meta: record.meta }); const version = record.version + 1; const updated_at = now();
+      const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
+      this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), version, updated_at, id, user);
+      const result = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
+      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(result), sha(json(result)));
+      this.event(user, 'record', id, result); return result;
+    });
+  }
+  asset(user, id) { const row = this.db.prepare('SELECT * FROM assets WHERE id=? AND user_id=?').get(id, user); if (!row) fail(404, 'not_found', 'Asset not found.'); return { ...row, url: '/api/v1/assets/' + row.id }; }
+  primaryConversation(user) {
+    let row = this.db.prepare('SELECT * FROM conversations WHERE user_id=? AND is_primary=1').get(user);
+    if (!row) { const id = randomUUID(); this.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,1)').run(id, user, 'With Tormie', now()); row = this.db.prepare('SELECT * FROM conversations WHERE id=?').get(id); this.event(user, 'conversation', id, row); }
+    return row;
+  }
+  conversation(user, id) { const row = id ? this.db.prepare('SELECT * FROM conversations WHERE user_id=? AND id=?').get(user, id) : this.primaryConversation(user); if (!row) fail(404, 'not_found', 'Conversation not found.'); return row; }
+  validateSources(user, sources = []) {
+    if (!Array.isArray(sources) || sources.length > 20) fail(400, 'invalid_sources', 'Use at most 20 source references.');
+    return sources.map(source => {
+      const { record } = this.getRecord(user, source.record_id);
+      const version = source.version || record.version;
+      const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);
+      if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
+      const original = parsed(row.snapshot); const quote = source.quote ?? original.text;
+      if (typeof quote !== 'string' || !original.text.includes(quote)) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
+      const derived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
+      const purpose = source.purpose || 'reference';
+      if (!['reference', 'attachment'].includes(purpose)) fail(400, 'invalid_source_purpose', 'Unknown source purpose.');
+      if (purpose === 'attachment' && !original.assets?.length) fail(400, 'invalid_attachment', 'An attachment needs an original media file.');
+      let viewingAsset;
+      const view = original.meta?.viewing_copy;
+      if (view?.derived === true && original.assets?.some(asset => asset.id === view.source_asset_id)) {
+        const {path, ...ownedView} = this.asset(user, view.asset_id); viewingAsset = ownedView;
+      }
+      return { ...(viewingAsset ? {viewing_asset: viewingAsset} : {}), record_id: record.id, version, quote, source_hash: row.hash, coordinate: derived ? 'derived_transcript' : 'original_text',
+        kind: original.kind, purpose, ...(original.assets?.length ? { assets: original.assets.map(({path, ...asset}) => asset) } : {}) };
+    });
+  }
+  message(row) { return row ? { ...row, sources: parsed(row.sources) } : null; }
+  insertMessage(user, input, role = 'user') {
+    const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
+    const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources);
+    const id = input.id ? validateID(input.id) : randomUUID(); const created_at = now();
+    this.db.prepare('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)').run(id, user, conversation.id, role, text, json(sources), created_at, 'complete');
+    this.db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(created_at, conversation.id);
+    const message = this.message(this.db.prepare('SELECT * FROM messages WHERE id=?').get(id)); this.event(user, 'message', id, message); return message;
+  }
+  createMessage(user, input, key) { return this.receipt(user, 'messages:create', key, input, () => this.insertMessage(user, input)); }
+  listMessages(user, { conversation_id, limit = 60, cursor = null } = {}) {
+    const conversation = this.conversation(user, conversation_id); limit = Math.min(100, Math.max(1, Number(limit) || 60));
+    const where = ['user_id=?', 'conversation_id=?']; const args = [user, conversation.id];
+    if (cursor) { let p; try { p = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid message cursor.'); } if (!Array.isArray(p) || p.length !== 2) fail(400, 'invalid_cursor', 'Invalid message cursor.'); where.push('(created_at < ? OR (created_at = ? AND id < ?))'); args.push(p[0], p[0], p[1]); }
+    const rows = this.db.prepare(`SELECT * FROM messages WHERE ${where.join(' AND ')} ORDER BY created_at DESC,id DESC LIMIT ?`).all(...args, limit + 1);
+    const list = rows.slice(0, limit); const last = list.at(-1);
+    return { messages: list.reverse().map(row => this.message(row)), next_cursor: rows.length > limit ? Buffer.from(json([last.created_at, last.id])).toString('base64url') : null };
+  }
+  sync(user, cursor = '0', limit = 100) {
+    if (!/^\d+$/.test(String(cursor)) || !Number.isSafeInteger(Number(cursor))) fail(400, 'invalid_cursor', 'Invalid sync cursor.');
+    limit = Math.min(100, Math.max(1, Number(limit) || 100));
+    const rows = this.db.prepare('SELECT * FROM changes WHERE user_id=? AND seq>? ORDER BY seq LIMIT ?').all(user, Number(cursor), limit + 1); const page = rows.slice(0, limit);
+    return { changes: page.map(row => ({ seq: row.seq, entity: row.entity, id: row.id, operation: row.operation, data: parsed(row.data) })), cursor: String(page.at(-1)?.seq || cursor), has_more: rows.length > limit, server_time: now() };
+  }
+  run(row) { return row ? { ...row, input: undefined, metrics: parsed(row.metrics), error: row.error ? parsed(row.error) : null } : null; }
+}

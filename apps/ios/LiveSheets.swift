@@ -763,3 +763,97 @@ struct LiveAssetView: View {
     }
   }
 }
+
+/// Editing pins the complete selected version. A sync arriving while typing
+/// cannot silently rebase the draft; the server rejects a stale expected version.
+struct LiveRecordEditor: View {
+  @Bindable var store: WorkspaceStore
+  let record: ServiceRecord
+  @State private var base: ServiceRecord
+  @State private var latest: ServiceRecord?
+  @State private var comparing = false
+  @State private var loadingLatest = false
+  @State private var draft: String
+  @State private var saving = false
+  @State private var failure: String?
+  @State private var confirmDiscard = false
+  @FocusState private var focused: Bool
+  @Environment(\.dismiss) private var dismiss
+  init(store: WorkspaceStore, record: ServiceRecord) {
+    self.store = store; self.record = record
+    _draft = State(initialValue: record.text)
+    _base = State(initialValue: record)
+  }
+  private var changed: Bool { draft != base.text }
+  var body: some View {
+    NavigationStack {
+      VStack(alignment: .leading, spacing: 12) {
+        TextEditor(text: $draft).font(.body).focused($focused)
+          .scrollContentBackground(.hidden).disabled(saving).accessibilityLabel("Edit original record")
+          .accessibilityIdentifier("record-edit-draft")
+        if let failure {
+          Text(failure).font(.footnote).foregroundStyle(.red)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("record-edit-error")
+        }
+        if failure != nil {
+          Button(loadingLatest ? "Loading latest version…" : "Compare latest version") {
+            loadingLatest = true
+            Task {
+              do {
+                latest = try await store.client?.record(record.id).record
+                comparing = latest != nil
+              } catch { failure = "The latest version couldn’t load. Your draft is still here." }
+              loadingLatest = false
+            }
+          }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
+        }
+        Text("Saving keeps version \(base.version) in your history.")
+          .font(.footnote).foregroundStyle(.secondary)
+      }.padding(20).navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") { if changed { confirmDiscard = true } else { dismiss() } }
+              .disabled(saving)
+          }
+          ToolbarItem(placement: .confirmationAction) {
+            Button {
+              saving = true; failure = nil
+              Task {
+                if await store.edit(record: base, text: draft) { dismiss() }
+                else { failure = store.error ?? "This version wasn’t saved. Your draft is still here." }
+                saving = false
+              }
+            } label: {
+              if saving { ProgressView() } else { Text("Save") }
+            }.disabled(saving || !changed || OriginalText.validate(draft) == nil)
+              .accessibilityIdentifier("record-edit-save")
+          }
+        }.confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+          Button("Discard changes", role: .destructive) { dismiss() }
+          Button("Keep editing", role: .cancel) {}
+        }.sheet(isPresented: $comparing) {
+          if let latest {
+            NavigationStack {
+              ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                  Text("Latest · version \(latest.version)").font(.headline)
+                  Text(latest.text).textSelection(.enabled)
+                  Divider()
+                  Text("Your draft").font(.headline)
+                  Text(draft).textSelection(.enabled)
+                  Button("Use my draft for the next version") {
+                    base = latest; failure = nil; comparing = false
+                  }.buttonStyle(.borderedProminent)
+                  Text("Review both texts before saving. The latest version will stay in your history.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                }.padding(20)
+              }.navigationTitle("Compare versions").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back") { comparing = false } } }
+            }
+          }
+        }.interactiveDismissDisabled(changed || saving)
+        .task { focused = true }
+    }
+  }
+}

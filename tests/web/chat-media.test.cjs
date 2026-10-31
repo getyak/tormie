@@ -1,0 +1,21 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {workspace}=require('./helpers/workspace.cjs');
+const {chooseView}=require('./helpers/ui.cjs');
+test('received media has one user photo, intentional audio playback and collapsed assistant sources',async t=>{
+ const f=await workspace(t,{count:1,viewport:{width:900,height:960}});
+ const photo={id:randomUUID(),mime_type:'image/png',filename:'Synthetic photo.png',url:'/api/v1/assets/'+randomUUID()};
+ const audio={id:randomUUID(),mime_type:'audio/wav',filename:'Synthetic voice.wav',url:'/api/v1/assets/'+randomUUID()};
+ const imageSource={record_id:f.records[0].id,version:1,purpose:'attachment',kind:'image',quote:'',assets:[photo]};
+ const voiceSource={record_id:f.records[0].id,version:1,purpose:'attachment',kind:'audio',coordinate:'derived_transcript',quote:'Synthetic unreviewed speech.',assets:[audio]};
+ f.messages.push({id:randomUUID(),role:'user',text:'Synthetic media',sources:[imageSource,voiceSource]});
+ f.messages.push({id:randomUUID(),role:'assistant',text:'Synthetic response',sources:[imageSource,voiceSource]});
+ await f.page.reload();await f.page.locator('.card-workspace').waitFor();await chooseView(f.page,'chat');
+ assert.equal(await f.page.locator('.chat-original-image').count(),1);
+ assert.equal(await f.page.locator('.chat-original audio').getAttribute('preload'),'none');
+ assert.equal(await f.page.locator('.message.assistant details.message-sources').getAttribute('open'),null);
+ await f.page.getByText('Transcript · unreviewed',{exact:true}).click();
+ assert.match(await f.page.locator('.chat-original').nth(1).innerText(),/Synthetic unreviewed speech/);
+});

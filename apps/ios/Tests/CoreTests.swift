@@ -95,6 +95,13 @@ import Foundation
     "A short horizontal adjustment cannot switch pages")
   check(!RecordSwipeDirection.opensConversation(x: -90, y: 120, closing: false),
     "A diagonal reading movement cannot switch pages")
+  var editIntent = RecordEditIntent()
+  check(editIntent.mayEdit(at: 10), "A resting card accepts deliberate double tap")
+  editIntent.scrollActivity(true, at: 10)
+  check(!editIntent.mayEdit(at: 11), "Fast scrolling cannot open an editor from incidental taps")
+  editIntent.scrollActivity(false, at: 12)
+  check(!editIntent.mayEdit(at: 12.1) && editIntent.mayEdit(at: 12.3), "A short settling interval separates momentum stopping from editing")
+  check(!editIntent.mayEdit(at: .nan), "Invalid gesture times cannot authorize an editor")
   print("\(checks) checks, \(failures) failures")
   if failures>0{exit(1)}
  }

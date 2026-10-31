@@ -1,0 +1,414 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { workspace } = require('./helpers/workspace.cjs');
+
+// All requests below are route-backed synthetic fixtures. No provider is opened.
+async function signIn(t, providers = { email: true, google: false, apple: false }, options = {}) {
+  const fixture = await workspace(t, { signedIn: false, count: 0, ...options });
+  await fixture.page.route('**/api/v1/config', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { mode: 'server', providers, ...(options.sharedSignIn ? { shared_sign_in: options.sharedSignIn } : {}) }, capabilities: {} }) }));
+  await fixture.page.reload();
+  await fixture.page.locator('.auth-card').waitFor();
+  return fixture;
+}
+
+test('email is one primary action and unavailable providers do not occupy the sign-in screen', async t => {
+  const { page } = await signIn(t);
+  assert.equal(await page.locator('[data-provider]').count(), 0);
+  assert.equal(await page.locator('.auth-card .solid-button').count(), 1);
+  assert.equal(await page.locator('link[href="/design/workspace-auth.css"]').count(), 1);
+  assert.equal(await page.locator('#authSubmit').innerText(), 'Sign in');
+  assert.equal(await page.getByRole('button', { name: 'Create an account', exact: true }).isVisible(), true);
+  assert.equal(await page.getByRole('link', { name: 'synthetic demo', exact: true }).getAttribute('href'), '/?demo=1');
+  assert.equal(await page.locator('.auth-card tormie-companion').getAttribute('motion'), 'once');
+});
+
+test('local Google and Apple entrances finish on the configured shared origin with an explicit destination', async t => {
+  const origin = 'https://shared.tormie.test:18443';
+  const { page } = await signIn(t, undefined, { sharedSignIn: { origin, available: true, providers: { google: true, apple: true } } });
+  for (const provider of ['google', 'apple']) {
+    if (provider === 'apple') await page.goBack();
+    const button = page.getByRole('button', { name: 'Continue with ' + (provider === 'google' ? 'Google' : 'Apple'), exact: true });
+    assert.equal(await button.isEnabled(), true);
+    assert.equal(await button.getAttribute('aria-describedby'), 'sharedSignInScope');
+    assert.match(await page.locator('#sharedSignInScope').innerText(), /shared workspace.*Email sign-in above stays local/);
+    await page.route(origin + '/api/v1/auth/' + provider + '/start', route => route.fulfill({ contentType: 'text/html', body: '<p>Synthetic shared sign-in entrance</p>' }));
+    await button.click();
+    await page.waitForURL(origin + '/api/v1/auth/' + provider + '/start');
+    assert.equal(new URL(page.url()).search, '');
+  }
+});
+
+test('unavailable discovery has an honest shared-workspace link, while unsafe and duplicate destinations stay absent', async t => {
+  const origin = 'https://shared.tormie.test';
+  const { page } = await signIn(t, undefined, { sharedSignIn: { origin, available: false, providers: { google: false, apple: false } } });
+  assert.equal(await page.locator('[data-provider]').count(), 0);
+  assert.equal(await page.getByRole('link', { name: 'Open shared workspace', exact: true }).getAttribute('href'), origin + '/');
+  for (const [providers, sharedOrigin] of [
+    [{ email: true, google: false, apple: false }, 'javascript:alert(1)'],
+    [{ email: true, google: false, apple: false }, origin + '/?token=secret'],
+    [{ email: true, google: true, apple: true }, origin],
+  ]) {
+    await page.route('**/api/v1/config', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { providers, shared_sign_in: { origin: sharedOrigin, available: true, providers: { google: true, apple: true } } } }) }));
+    await page.reload();
+    await page.locator('.auth-card').waitFor();
+    assert.equal(await page.locator('[data-shared-provider]').count(), 0);
+    assert.equal(await page.locator('#sharedSignInScope').count(), 0);
+  }
+});
+
+test('configured providers are secondary working choices and disabled email is not offered', async t => {
+  const { page } = await signIn(t, { email: true, google: { enabled: true }, apple: false });
+  assert.equal(await page.locator('[data-provider]').count(), 1);
+  const google = page.getByRole('button', { name: 'Continue with Google', exact: true });
+  assert.equal(await google.isEnabled(), true);
+  assert.equal(await google.evaluate(node => !!node.closest('.auth-alternatives')), true);
+  assert.equal(await page.locator('#authSubmit').evaluate(node => !!node.closest('.auth-alternatives')), false);
+  await page.route('**/api/v1/auth/google/start', route => route.fulfill({ contentType: 'text/html', body: '<p>Synthetic provider entrance</p>' }));
+  await google.click();
+  await page.waitForURL('**/api/v1/auth/google/start');
+  await page.goBack();
+  await page.route('**/api/v1/config', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { providers: { email: false, apple: true } } }) }));
+  await page.reload();
+  await page.getByRole('button', { name: 'Continue with Apple', exact: true }).waitFor();
+  assert.equal(await page.locator('#authForm').count(), 0);
+  assert.equal(await page.locator('#switchAuth').count(), 0);
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map(animation => animation.finished)));
+  assert.deepEqual(await page.locator('.auth-provider-only .solid-button').evaluate(node => {
+    const style = getComputedStyle(node);
+    return { foreground: style.color, background: style.backgroundColor };
+  }), { foreground: 'rgb(255, 255, 255)', background: 'rgb(55, 90, 75)' });
+});
+
+test('failed email sign-in preserves the mounted form and details with an announced recovery', async t => {
+  const { page } = await signIn(t, { email: true, google: true, apple: false });
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/v1/auth/email/login', async route => {
+    await pending;
+    await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { code: 'invalid_credentials', message: 'The email or password did not match.' } }) });
+  });
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only');
+  await page.locator('#authForm').evaluate(node => { node.dataset.preserved = 'yes'; });
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#authForm').getAttribute('aria-busy') === 'true');
+  assert.equal(await page.locator('#authSubmit').isDisabled(), true);
+  assert.equal(await page.locator('#switchAuth').isDisabled(), true);
+  assert.equal(await page.locator('[data-provider]').isDisabled(), true);
+  release();
+  await page.getByRole('alert').filter({ hasText: 'The email or password did not match.' }).waitFor();
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map(animation => animation.finished)));
+  assert.equal(await page.locator('#authForm').getAttribute('data-preserved'), 'yes');
+  assert.equal(await page.getByLabel('Email', { exact: true }).inputValue(), 'synthetic@example.test');
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), 'synthetic-password-only');
+  assert.match(await page.locator('#authRecovery').innerText(), /try again/i);
+  assert.equal(await page.locator('#authForm').getAttribute('aria-busy'), 'false');
+  assert.equal(await page.locator('#authSubmit').isEnabled(), true);
+  assert.match(await page.locator('#authPassword').getAttribute('aria-describedby'), /authError/);
+  assert.equal(await page.locator('#authSubmit').evaluate(node => node === document.activeElement), true);
+  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  assert.equal(await page.locator('#authPassword').getAttribute('autocomplete'), 'new-password');
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), 'synthetic-password-only');
+});
+
+test('composition Enter does not submit and ordinary Enter recovers using the same form', async t => {
+  const { page } = await signIn(t);
+  let submissions = 0;
+  await page.route('**/api/v1/auth/email/login', route => {
+    submissions++;
+    return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic sign-in rejection.' } }) });
+  });
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only');
+  await page.locator('#authPassword').dispatchEvent('compositionstart');
+  await page.locator('#authPassword').press('Enter');
+  assert.equal(submissions, 0);
+  await page.locator('#authPassword').dispatchEvent('compositionend');
+  await page.locator('#authPassword').press('Enter');
+  await page.getByText('Synthetic sign-in rejection.', { exact: true }).waitFor();
+  assert.equal(submissions, 1);
+});
+
+test('phone and reduced-motion sign-in keeps the next action visible and motion finite', async t => {
+  const { page } = await signIn(t, { email: true, google: false, apple: false }, { viewport: { width: 320, height: 640 } });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.locator('#authSubmit').scrollIntoViewIfNeeded();
+  assert.equal(await page.locator('#authSubmit').evaluate(node => { const rect = node.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= innerHeight; }), true);
+  assert.equal(await page.locator('.auth-card tormie-companion img').evaluate(node => getComputedStyle(node).animationName), 'none');
+  assert.equal(await page.locator('[motion="loop"]').count(), 0);
+  await page.route('**/api/v1/auth/email/login', route => route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { message: 'The email or password did not match. Please check the address and password before trying again.' } }) }));
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('#authError').waitFor();
+  assert.equal(await page.locator('#authSubmit').evaluate(node => { const rect = node.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= innerHeight; }), true);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('#authError').waitFor();
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map(animation => animation.finished)));
+  assert.equal(await page.locator('#authSubmit').evaluate(node => { const rect = node.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= innerHeight; }), true);
+});
+
+test('account linking retains explicit link intent and filters unconfigured choices', async t => {
+  const { page } = await workspace(t, { count: 0 });
+  await page.route('**/api/v1/config', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { providers: ['email', 'google'] }, capabilities: {} }) }));
+  await page.reload();
+  await page.getByRole('button', { name: 'Open account', exact: true }).click();
+  await page.locator('#accountDetails summary').click();
+  assert.equal(await page.locator('#accountDetails [data-provider]').count(), 1);
+  await page.route('**/api/v1/auth/google/start?link=true', route => route.fulfill({ contentType: 'text/html', body: '<p>Synthetic explicit link entrance</p>' }));
+  await page.getByRole('button', { name: 'Link Google', exact: true }).click();
+  await page.waitForURL('**/api/v1/auth/google/start?link=true');
+});
+
+test('registration confirmation is a status and returns to sign-in without clearing details', async t => {
+  const { page } = await signIn(t);
+  await page.route('**/api/v1/auth/email/register', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ confirmation_required: true }) }));
+  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only');
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: 'Check your email to finish creating your account.' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Sign in', exact: true }).isEnabled(), true);
+  assert.equal(await page.getByLabel('Email', { exact: true }).inputValue(), 'synthetic@example.test');
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), 'synthetic-password-only');
+  assert.equal(await page.locator('#authPassword').getAttribute('autocomplete'), 'current-password');
+});
+
+test('registration accepts six characters and prevents shorter passwords from being sent', async t => {
+  const { page, calls } = await signIn(t);
+  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  await page.getByLabel('Email', { exact: true }).fill('six-character-synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).pressSequentially('abc12');
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  assert.equal(calls.filter(call => call.endpoint === '/auth/email/register').length, 0);
+  await page.getByLabel('Password', { exact: true }).pressSequentially('3');
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await page.locator('#captureForm').waitFor();
+  const registered = calls.filter(call => call.endpoint === '/auth/email/register');
+  assert.equal(registered.length, 1);
+  assert.equal(registered[0].body.password, 'abc123');
+});
+
+test('registration explains the password rule before submission and resting fields remain distinct', async t => {
+  const { page } = await signIn(t, undefined, { viewport: { width: 320, height: 640 } });
+  assert.equal(await page.locator('#authPasswordHint').isVisible(), false);
+  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  assert.equal(await page.locator('#authPasswordHint').isVisible(), true);
+  assert.match(await page.locator('#authPasswordHint').innerText(), /at least 6 characters/i);
+  assert.match(await page.locator('#authPassword').getAttribute('aria-describedby'), /authPasswordHint/);
+  await page.mouse.move(0, 0);
+  const restingContrast = await page.locator('#authEmail').evaluate(node => {
+    const color = getComputedStyle(node).borderTopColor.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const linear = color.map(value => { const channel = value / 255; return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4; });
+    return 1.05 / (linear[0] * .2126 + linear[1] * .7152 + linear[2] * .0722 + .05);
+  });
+  assert.equal(restingContrast >= 3, true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.emulateMedia({ colorScheme: 'dark', forcedColors: 'active' });
+  assert.equal(await page.locator('#authEmail').evaluate(node => {
+    const style = getComputedStyle(node);
+    return style.borderTopStyle === 'solid' && style.borderTopColor !== style.backgroundColor;
+  }), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
+test('field descriptions include only visible guidance for the current authentication mode', async t => {
+  const { page, context } = await signIn(t);
+  let cdp;
+  const passwordDescription = async () => {
+    const document = await cdp.send('DOM.getDocument');
+    const element = await cdp.send('DOM.querySelector', { nodeId: document.root.nodeId, selector: '#authPassword' });
+    const tree = await cdp.send('Accessibility.getPartialAXTree', { nodeId: element.nodeId, fetchRelatives: false });
+    return tree.nodes[0].description?.value || '';
+  };
+  if (process.env.TORMIE_TEST_BROWSER !== 'webkit') {
+    cdp = await context.newCDPSession(page);
+    t.after(async () => { if (!page.isClosed()) await cdp.detach(); });
+    assert.equal(await passwordDescription(), '');
+  }
+  assert.equal(await page.locator('#authEmail').getAttribute('aria-describedby'), null);
+  assert.equal(await page.locator('#authPassword').getAttribute('aria-describedby'), null);
+  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  assert.equal(await page.locator('#authPassword').getAttribute('aria-describedby'), 'authPasswordHint');
+  if (cdp) assert.equal(await passwordDescription(), 'Use at least 6 characters.');
+  await page.route('**/api/v1/auth/email/register', route => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic registration validation error.' } }) }));
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only');
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#authForm').getAttribute('aria-busy') === 'false');
+  assert.equal(await page.locator('#authPassword').getAttribute('aria-describedby'), 'authPasswordHint authError authRecovery');
+  assert.equal(await page.locator('#authEmail').getAttribute('aria-describedby'), 'authError authRecovery');
+  if (cdp) assert.match(await passwordDescription(), /^Use at least 6 characters\. Synthetic registration validation error\./);
+  await page.getByRole('button', { name: 'I already have an account', exact: true }).click();
+  assert.equal(await page.locator('#authPassword').getAttribute('aria-describedby'), null);
+  assert.equal(await page.locator('#authEmail').getAttribute('aria-describedby'), null);
+  if (cdp) assert.equal(await passwordDescription(), '');
+});
+
+test('ordinary registration transport interruption has an honest sign-in recovery while explicit 4xx keeps registration', async t => {
+  const { page } = await signIn(t);
+  await page.route('**/api/v1/auth/email/register', route => route.abort('failed'), { times: 1 });
+  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only');
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#authForm').getAttribute('aria-busy') === 'false');
+  assert.match(await page.locator('#authError').textContent(), /creation was not confirmed/i);
+  assert.match(await page.locator('#authRecovery').textContent(), /may have completed/i);
+  assert.equal(await page.getByRole('button', { name: 'Sign in', exact: true }).isEnabled(), true);
+  assert.equal(await page.getByLabel('Email', { exact: true }).inputValue(), 'synthetic@example.test');
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), 'synthetic-password-only');
+  assert.equal(await page.locator('#authPassword').getAttribute('minlength'), '6');
+  assert.equal(await page.locator('#authPasswordHint').isVisible(), false);
+  assert.equal(await page.locator('#authPassword').getAttribute('aria-describedby'), 'authError authRecovery');
+  await page.route('**/api/v1/auth/email/register', route => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic registration validation error.' } }) }));
+  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#authForm').getAttribute('aria-busy') === 'false');
+  assert.equal(await page.locator('#authError').textContent(), 'Synthetic registration validation error.');
+  assert.equal(await page.getByRole('button', { name: 'Create account', exact: true }).isEnabled(), true);
+  assert.equal(await page.locator('#authPassword').getAttribute('minlength'), '6');
+  assert.equal(await page.locator('#authPasswordHint').isVisible(), true);
+});
+
+test('a held email request times out, preserves details and can be retried without a late sign-in', async t => {
+  const { page } = await signIn(t);
+  await page.clock.install();
+  let release, started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const requestStarted = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  await page.route('**/api/v1/auth/email/login', async route => {
+    started(); await pending;
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ user: { id: 'synthetic-late-account', email: 'late@example.test' } }) }).catch(() => {});
+  }, { times: 1 });
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only');
+  assert.equal(await page.locator('#cancelAuth').isVisible(), false);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await requestStarted;
+  assert.equal(await page.getByRole('button', { name: 'Cancel sign-in', exact: true }).isEnabled(), true);
+  await page.clock.fastForward(20_001);
+  await page.waitForFunction(() => document.querySelector('#authForm').getAttribute('aria-busy') === 'false');
+  assert.match(await page.locator('#authError').textContent(), /not confirmed/i);
+  assert.equal(await page.getByLabel('Email', { exact: true }).inputValue(), 'synthetic@example.test');
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), 'synthetic-password-only');
+  assert.equal(await page.locator('#cancelAuth').isVisible(), false);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('#recordList').waitFor();
+  release();
+  await page.getByRole('button', { name: 'Open account', exact: true }).click();
+  assert.equal(await page.getByText('synthetic@example.test', { exact: true }).isVisible(), true);
+  assert.equal(await page.getByText('late@example.test', { exact: true }).count(), 0);
+});
+
+test('registration cancel is honest and a transport that resolves late cannot replace a newer account attempt', async t => {
+  const { page } = await signIn(t);
+  // Deliberately ignore AbortSignal for this one synthetic response to exercise
+  // the attempt guard independently from browser fetch cancellation.
+  await page.evaluate(() => {
+    const originalFetch = window.fetch;
+    window.fetch = (url, options) => String(url).endsWith('/auth/email/register') ? new Promise(resolve => {
+      window.finishSyntheticRegistration = () => resolve(Response.json({ user: { id: 'synthetic-old-account', email: 'old@example.test' } }));
+    }) : originalFetch(url, options);
+  });
+  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only');
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await page.getByRole('button', { name: 'Cancel account creation', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#authForm').getAttribute('aria-busy') === 'false');
+  assert.match(await page.locator('#authError').textContent(), /creation.*not confirmed/i);
+  assert.match(await page.locator('#authRecovery').textContent(), /may.*created|may.*complete/i);
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), 'synthetic-password-only');
+  assert.equal(await page.getByRole('button', { name: 'Sign in', exact: true }).isEnabled(), true);
+  let release, started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const requestStarted = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  await page.route('**/api/v1/auth/email/login', async route => { started(); await pending; await route.fallback(); }, { times: 1 });
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await requestStarted;
+  await page.evaluate(() => window.finishSyntheticRegistration());
+  assert.equal(await page.locator('#authForm').getAttribute('aria-busy'), 'true');
+  assert.equal(await page.locator('#recordList').count(), 0);
+  release();
+  await page.locator('#recordList').waitFor();
+  await page.getByRole('button', { name: 'Open account', exact: true }).click();
+  assert.equal(await page.getByText('synthetic@example.test', { exact: true }).isVisible(), true);
+  assert.equal(await page.getByText('old@example.test', { exact: true }).count(), 0);
+});
+
+for (const endpoint of ['config', 'auth/session']) test(`held ${endpoint} boot is bounded and a later retry ignores the old result`, async t => {
+  const { page } = await signIn(t);
+  await page.clock.install();
+  let release, started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const requestStarted = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  await page.route('**/api/v1/' + endpoint, async route => {
+    started(); await pending;
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(endpoint === 'config' ? { auth: { providers: { email: false } } } : { user: { id: 'synthetic-late-session', email: 'late-session@example.test' } }) }).catch(() => {});
+  }, { times: 1 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await requestStarted;
+  assert.equal(await page.getByRole('button', { name: 'Cancel opening Tormie', exact: true }).isEnabled(), true);
+  await page.clock.fastForward(20_001);
+  await page.getByRole('button', { name: 'Try again', exact: true }).waitFor();
+  assert.match(await page.getByRole('alert').textContent(), /not confirmed|did not respond/i);
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await page.locator('#authForm').waitFor();
+  release();
+  assert.equal(await page.locator('#authForm').isVisible(), true);
+  assert.equal(await page.locator('#recordList').count(), 0);
+});
+
+test('pending boot can be canceled and its late session cannot replace a later signed-in account', async t => {
+  const { page } = await signIn(t);
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const originalFetch = window.fetch;
+    let held = false;
+    window.fetch = (url, options) => String(url).endsWith('/auth/session') && !held ? (held = true, new Promise(resolve => {
+      window.finishSyntheticBoot = () => {
+        const response = Response.json({ user: { id: 'synthetic-old-session', email: 'old-session@example.test' } });
+        const originalJSON = response.json.bind(response);
+        response.json = async () => { const value = await originalJSON(); window.syntheticLateBootRead = true; return value; };
+        resolve(response);
+      };
+    })) : originalFetch(url, options);
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => typeof window.finishSyntheticBoot === 'function');
+  await page.getByRole('button', { name: 'Cancel opening Tormie', exact: true }).click();
+  await page.getByRole('button', { name: 'Try again', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await page.locator('#authForm').waitFor();
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('#recordList').waitFor();
+  await page.locator('#recordList').evaluate(node => { node.dataset.retained = 'newer-account'; });
+  await page.evaluate(() => window.finishSyntheticBoot());
+  await page.waitForFunction(() => window.syntheticLateBootRead);
+  assert.equal(await page.locator('#recordList').getAttribute('data-retained'), 'newer-account');
+  await page.getByRole('button', { name: 'Open account', exact: true }).click();
+  assert.equal(await page.getByText('synthetic@example.test', { exact: true }).isVisible(), true);
+  assert.equal(await page.getByText('old-session@example.test', { exact: true }).count(), 0);
+  assert.equal(await page.locator('#retryBoot').count(), 0);
+});
+
+test('no configured entrance offers an honest retry and the separate synthetic demo', async t => {
+  const { page } = await signIn(t, { email: false, google: false, apple: false });
+  await page.getByRole('alert').filter({ hasText: 'Sign-in is not available on this service yet.' }).waitFor();
+  assert.equal(await page.locator('#authForm, [data-provider]').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Try again', exact: true }).isEnabled(), true);
+  assert.equal(await page.getByRole('link', { name: 'synthetic demo', exact: true }).getAttribute('href'), '/?demo=1');
+  await page.route('**/api/v1/config', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { providers: { email: true } } }) }));
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await page.locator('#authForm').waitFor();
+});

@@ -1,0 +1,166 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { createHash } from 'node:crypto';
+import { transcribeAudio, convertToWav } from '../../server/voice.mjs';
+
+// Synthetic audio + injected HTTP responses only. No environment files or real
+// provider credentials are read, and no actual recognition success is claimed.
+const doubao = { provider: 'doubao', timeout_ms: 500, doubao: { app_id: 'synthetic-app', access_token: 'synthetic-access-not-for-logs', secret_key: 'synthetic-unused-secret' } };
+function wave() {
+  const output = Buffer.alloc(44 + 3200);
+  output.write('RIFF', 0); output.writeUInt32LE(output.length - 8, 4); output.write('WAVEfmt ', 8);
+  output.writeUInt32LE(16, 16); output.writeUInt16LE(1, 20); output.writeUInt16LE(1, 22);
+  output.writeUInt32LE(16000, 24); output.writeUInt32LE(32000, 28); output.writeUInt16LE(2, 32); output.writeUInt16LE(16, 34);
+  output.write('data', 36); output.writeUInt32LE(output.length - 44, 40);
+  return output;
+}
+const input = { bytes: wave(), filename: 'SYNTHETIC_PRIVATE_FILENAME.wav', mime: 'audio/wav', userId: 'synthetic-canonical-account' };
+const response = (body = { result: { text: 'Synthetic 你好 transcript.' } }, status = '20000000') => Response.json(body, { headers: { 'X-Api-Status-Code': status } });
+
+test('Doubao flash uses official headers, resource and inline original bytes without secret-key or filename leakage', async () => {
+  let seen;
+  const result = await transcribeAudio(input, doubao, async (url, options) => { seen = { url, options }; return response(); });
+  assert.deepEqual(result, { text: 'Synthetic 你好 transcript.', provider: 'doubao', derived: true });
+  assert.equal(seen.url, 'https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash');
+  assert.equal(seen.options.headers['X-Api-App-Key'], doubao.doubao.app_id);
+  assert.equal(seen.options.headers['X-Api-Access-Key'], doubao.doubao.access_token);
+  assert.equal(seen.options.headers['X-Api-Resource-Id'], 'volc.bigasr.auc_turbo');
+  assert.equal(seen.options.headers['X-Api-Sequence'], '-1');
+  assert.match(seen.options.headers['X-Api-Request-Id'], /^[0-9a-f-]{36}$/);
+  assert.equal(seen.options.redirect, 'error');
+  const body = JSON.parse(seen.options.body);
+  assert.deepEqual(Buffer.from(body.audio.data, 'base64'), input.bytes);
+  assert.equal(body.audio.url, undefined);
+  assert.equal(body.request.model_name, 'bigmodel');
+  assert.ok(!JSON.stringify(seen).includes(doubao.doubao.secret_key));
+  assert.ok(!seen.options.body.includes(input.userId));
+  assert.ok(!seen.options.body.includes(input.filename));
+  assert.deepEqual(Object.keys(body).sort(), ['audio', 'request', 'user']);
+});
+
+test('Whisper is used only when selected, keeps multipart bytes and never receives Doubao credentials', async () => {
+  let seen;
+  const selected = { provider: 'whisper', key: 'synthetic-whisper-key', base_url: 'https://api.openai.com/v1', model: 'whisper-1', timeout_ms: 500, doubao: doubao.doubao };
+  const result = await transcribeAudio(input, selected, async (url, options) => { seen = { url, options }; return Response.json({ text: 'Synthetic legacy transcript.' }); });
+  assert.equal(result.provider, 'whisper');
+  assert.equal(result.derived, true);
+  assert.equal(seen.url, 'https://api.openai.com/v1/audio/transcriptions');
+  assert.equal(seen.options.headers.Authorization, 'Bearer synthetic-whisper-key');
+  assert.equal(seen.options.headers['X-Api-Access-Key'], undefined);
+  assert.equal(seen.options.body.get('model'), 'whisper-1');
+  assert.equal(seen.options.body.get('response_format'), 'json');
+  const file = seen.options.body.get('file');
+  assert.equal(file.name, 'recording.wav');
+  assert.equal(file.type, 'audio/wav');
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), input.bytes);
+  assert.equal(seen.options.redirect, 'error');
+});
+
+test('missing, unknown and incomplete provider configurations fail closed without outbound fallback', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return response(); };
+  for (const settings of [{}, { provider: 'unknown', key: 'synthetic' }, { ...doubao, doubao: {} }, { ...doubao, doubao: { app_id: 'synthetic-only' }, key: 'synthetic-whisper-key' }, { provider: 'whisper', doubao: doubao.doubao }]) {
+    await assert.rejects(transcribeAudio(input, settings, fetchImpl), error => error.status === 503 && error.code === 'voice_unconfigured');
+  }
+  await assert.rejects(transcribeAudio(input, { ...doubao, doubao: { ...doubao.doubao, resource_id: 'unverified-resource' } }, fetchImpl), { code: 'voice_resource_unavailable' });
+  assert.equal(calls, 0);
+});
+
+test('formats and limits are checked before dispatch and user file URLs are never fetched', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return response(); };
+  await assert.rejects(transcribeAudio({ ...input, bytes: 'https://private.example.invalid/original.wav' }, doubao, fetchImpl), { code: 'voice_invalid_audio' });
+  await assert.rejects(transcribeAudio({ ...input, bytes: Buffer.alloc(0) }, doubao, fetchImpl), { code: 'voice_empty_audio' });
+  await assert.rejects(transcribeAudio({ ...input, bytes: Buffer.from('SYNTHETIC_NOT_AUDIO'), mime: 'audio/wav' }, doubao, fetchImpl), { code: 'voice_unsupported_format' });
+  await assert.rejects(transcribeAudio({ ...input, bytes: Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2]) }, doubao, fetchImpl), { code: 'voice_unsupported_format' });
+  await assert.rejects(transcribeAudio({ ...input, bytes: Buffer.alloc(25000001) }, { provider: 'whisper', key: 'synthetic' }, fetchImpl), { code: 'voice_too_large' });
+  await assert.rejects(transcribeAudio(input, { provider: 'whisper', key: 'synthetic', base_url: 'http://insecure.invalid/v1' }, fetchImpl), { code: 'voice_configuration' });
+  assert.equal(calls, 0);
+});
+
+test('Doubao success requires a completed status header and verified JSON text', async () => {
+  for (const status of [undefined, '20000001', '20000002', '45000001', '55000000']) {
+    const fetchImpl = async () => Response.json({ result: { text: 'DO_NOT_PUBLISH_PENDING_OR_FAILED_TEXT' } }, { headers: status ? { 'X-Api-Status-Code': status } : {} });
+    await assert.rejects(transcribeAudio(input, doubao, fetchImpl), error => error.code === 'voice_provider_protocol' && !error.message.includes('DO_NOT_PUBLISH'));
+  }
+  await assert.rejects(transcribeAudio(input, doubao, async () => response({}, '20000003')), { code: 'voice_no_speech' });
+  await assert.rejects(transcribeAudio(input, doubao, async () => response({}, '45000151')), { code: 'voice_unsupported_format' });
+  await assert.rejects(transcribeAudio(input, doubao, async () => response({}, '55000031')), { code: 'voice_provider_busy', retryable: true });
+  await assert.rejects(transcribeAudio(input, doubao, async () => response({ result: { text: 42 } })), { code: 'voice_provider_protocol' });
+  await assert.rejects(transcribeAudio(input, doubao, async () => new Response('data: SYNTHETIC_PRIVATE_STREAM\n\n', { headers: { 'Content-Type': 'text/event-stream', 'X-Api-Status-Code': '20000000' } })), { code: 'voice_provider_protocol' });
+  await assert.rejects(transcribeAudio(input, doubao, async () => new Response('SYNTHETIC_PRIVATE_MALFORMED_JSON', { headers: { 'Content-Type': 'application/json', 'X-Api-Status-Code': '20000000' } })), error => error.code === 'voice_provider_protocol' && !error.message.includes('SYNTHETIC_PRIVATE'));
+});
+
+test('provider HTTP errors and exceptions are redacted and never trigger a different provider', async () => {
+  let calls = 0;
+  for (const status of [401, 403, 429, 500]) {
+    await assert.rejects(transcribeAudio(input, { ...doubao, key: 'synthetic-whisper-fallback-forbidden' }, async url => { calls++; assert.equal(new URL(url).hostname, 'openspeech.bytedance.com'); return new Response('SYNTHETIC_PRIVATE_PROVIDER_BODY', { status }); }), error => error.code.startsWith('voice_provider_') && error.status !== 401 && !error.message.includes('SYNTHETIC_PRIVATE'));
+  }
+  await assert.rejects(transcribeAudio(input, doubao, async () => { calls++; throw new Error('SYNTHETIC_PRIVATE_PROVIDER_EXCEPTION synthetic-access-not-for-logs'); }), error => error.code === 'voice_provider_unavailable' && !error.message.includes('SYNTHETIC_PRIVATE') && !error.message.includes('synthetic-access'));
+  assert.equal(calls, 5);
+});
+
+test('timeouts bound fetch and response-body stalls even when an injected provider ignores abort', async () => {
+  const settings = { ...doubao, timeout_ms: 15 };
+  let signal;
+  await assert.rejects(transcribeAudio(input, settings, async (_url, options) => { signal = options.signal; return new Promise(() => {}); }), { code: 'voice_timeout' });
+  assert.equal(signal.aborted, true);
+  await assert.rejects(transcribeAudio(input, settings, async () => new Response(new ReadableStream({ pull() { return new Promise(() => {}); } }), { headers: { 'Content-Type': 'application/json', 'X-Api-Status-Code': '20000000' } })), { code: 'voice_timeout' });
+});
+
+function fakeConverter(output, { stall = false, exit = 0 } = {}) {
+  const seen = { killed: false };
+  const spawnImpl = (path, args, options) => {
+    Object.assign(seen, { path, args, options });
+    const child = new EventEmitter(); child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.kill = () => { seen.killed = true; return true; };
+    child.stdin.on('finish', () => { if (stall) return; queueMicrotask(() => { child.stderr.write('SYNTHETIC_PRIVATE_DECODER_FAILURE'); child.stdout.end(output); child.emit('close', exit); }); });
+    return child;
+  };
+  return { seen, spawnImpl };
+}
+test('local conversion invokes a trusted path without a shell, external protocols, filenames or truncation', async () => {
+  const f = fakeConverter(wave());
+  const result = await convertToWav(input.bytes, '/synthetic/trusted/ffmpeg', { spawnImpl: f.spawnImpl });
+  assert.equal(f.seen.options.shell, false);
+  assert.equal(f.seen.args[f.seen.args.indexOf('-protocol_whitelist') + 1], 'pipe');
+  assert.equal(f.seen.args[f.seen.args.indexOf('-i') + 1], 'pipe:0');
+  assert.equal(f.seen.args.at(-1), 'pipe:1');
+  assert.equal(f.seen.args.includes('-t'), false);
+  assert.equal(f.seen.args.includes(input.filename), false);
+  assert.deepEqual(result, wave());
+  await assert.rejects(convertToWav(input.bytes, 'relative/ffmpeg'), { code: 'voice_unsupported_format' });
+});
+test('conversion failures, oversized output and timeouts retain no stderr details and stop the process', async () => {
+  const failed = fakeConverter(Buffer.alloc(0), { exit: 1 });
+  await assert.rejects(convertToWav(input.bytes, '/synthetic/ffmpeg', { spawnImpl: failed.spawnImpl }), error => error.code === 'voice_conversion_failed' && !error.message.includes('SYNTHETIC_PRIVATE'));
+  const big = fakeConverter(wave());
+  await assert.rejects(convertToWav(input.bytes, '/synthetic/ffmpeg', { spawnImpl: big.spawnImpl, maxBytes: 50 }), { code: 'voice_conversion_too_large' });
+  assert.equal(big.seen.killed, true);
+  const slow = fakeConverter(Buffer.alloc(0), { stall: true });
+  await assert.rejects(convertToWav(input.bytes, '/synthetic/ffmpeg', { spawnImpl: slow.spawnImpl, timeoutMs: 15 }), { code: 'voice_conversion_timeout' });
+  assert.equal(slow.seen.killed, true);
+});
+
+const ffmpegPath = ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].find(existsSync);
+test('actual local FFmpeg converts synthetic WebM and M4A to mono 16kHz PCM WAV before the mocked Doubao call', { skip: !ffmpegPath }, async () => {
+  for (const container of ['webm', 'm4a']) {
+    const flags = container === 'webm' ? ['-c:a', 'libopus', '-f', 'webm'] : ['-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4'];
+    const encoded = spawnSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'wav', '-i', 'pipe:0', ...flags, 'pipe:1'], { input: wave(), timeout: 5000, maxBuffer: 1024 * 1024, shell: false });
+    assert.equal(encoded.status, 0, 'synthetic local audio fixture encoding must succeed');
+    const before = createHash('sha256').update(encoded.stdout).digest('hex');
+    let sent;
+    const result = await transcribeAudio({ ...input, bytes: encoded.stdout, filename: 'synthetic.' + container, mime: container === 'webm' ? 'audio/webm' : 'audio/mp4' }, { ...doubao, ffmpeg_path: ffmpegPath }, async (_url, options) => { sent = Buffer.from(JSON.parse(options.body).audio.data, 'base64'); return response(); });
+    assert.equal(result.provider, 'doubao');
+    assert.equal(sent.toString('ascii', 0, 4), 'RIFF'); assert.equal(sent.toString('ascii', 8, 12), 'WAVE');
+    const fmt = sent.indexOf(Buffer.from('fmt '));
+    assert.equal(sent.readUInt16LE(fmt + 8), 1, 'PCM');
+    assert.equal(sent.readUInt16LE(fmt + 10), 1, 'mono');
+    assert.equal(sent.readUInt32LE(fmt + 12), 16000);
+    assert.equal(createHash('sha256').update(encoded.stdout).digest('hex'), before, 'the original bytes stay unchanged');
+  }
+});

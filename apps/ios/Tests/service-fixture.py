@@ -125,6 +125,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/sync":
             return self.reply(200, {"changes": [{"seq": 1, "entity": "record", "id": RECORD["id"], "operation": "upsert", "data": RECORD}], "cursor": "1", "has_more": False})
         return self.reply(404, {"error": {"code": "not_found", "message": "Not found."}})
+    def do_PATCH(self):
+        value = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+        if value.get("expected_version") != RECORD["version"]:
+            return self.reply(409, {"error": {"code": "version_conflict", "message": "This record changed. Your draft is unchanged."}})
+        return self.reply(200, {"record": dict(RECORD, text=value["text"], version=RECORD["version"]+1)})
     def do_POST(self):
         value = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         path = urlsplit(self.path).path

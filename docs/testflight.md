@@ -3,8 +3,8 @@
 Push an annotated semantic-version tag, such as `v0.1.0`, to publish an internal iPhone preview. The `Publish TestFlight` workflow validates native behavior, prepares the brand assets, signs an archive, uploads it, waits for Apple processing, updates the testing notes and verifies that the build is installable in **Private Preview**.
 
 ```sh
-git tag -a v0.1.1 -m "Tormie 0.1.1"
-git push origin v0.1.1
+git tag -a v0.1.2 -m "Tormie 0.1.2"
+git push origin v0.1.2
 ```
 
 The tag supplies the displayed version. The workflow run number supplies a separate, increasing build number starting at 1001. Use a new tag for a new version; do not move released tags. Re-running a failed job keeps its build number and resumes an already uploaded build rather than uploading it twice. Invalid or incomplete Apple processing fails the job with its status.
@@ -37,3 +37,9 @@ Tag `v0.1.0` triggered the workflow without a manual build or upload. Cloud nati
 ## Reading refinement — October 30, 2026
 
 `v0.1.1` / build `1002` is available to Private Preview. Its second workflow attempt resumed the existing valid upload after an automatic-group indexing delay; no duplicate binary was uploaded. The next tag uses a GET-only waiter for automatic internal distribution, rather than a manual internal-group assignment that can return 422. Three release-specific tests and a read-only check against the actual installable build passed.
+
+## 0.1.2 preparation — October 31, 2026
+
+The owner requested a new internal preview containing the [reading/conversation refinement](reading-conversation-2026-10-30.md) and [multimedia composer](conversation-composer-2026-10-31.md). Testing notes now cover double-tap editing, library scrolling, the capsule/glass header, Markdown, multilingual and large-text drafts, photo consent, voice/transcription separation and send recovery.
+
+The new service/personality implementation must be deployed and verified before publishing the native version. Attachment controls require `/config.capabilities.chat_media`; photo understanding also requires `vision`. These fields are additive and the client hides unsupported controls. The acceptance records preserve the earlier local results; this preparation entry does not claim a 0.1.2 upload, valid Apple processing or Private Preview availability. Record those states only after the release workflow verifies them. Physical-device microphone/speaker, hardware keyboard/IME and native OAuth completion remain separate gates.

@@ -1,0 +1,38 @@
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+// Parse configuration as data. Do not source shell files or replace PATH from a shared .env.
+export function environment(path = resolve('.env'), override = process.env) {
+  const values = {};
+  if (existsSync(path)) for (const line of readFileSync(path, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (match) { let value = match[2]; if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1); values[match[1]] = value; }
+  }
+  return { ...values, ...override };
+}
+export function configuration(values = environment()) {
+  const number = (key, fallback, min, max) => { const value = Number(values[key] || fallback); if (!Number.isInteger(value) || value < min || value > max) throw new Error(`Invalid ${key}`); return value; };
+  let sharedServiceURL = null;
+  if (values.TORMIE_SHARED_SERVICE_URL) {
+    try {
+      const url = new URL(values.TORMIE_SHARED_SERVICE_URL);
+      if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error();
+      sharedServiceURL = url.origin;
+    } catch { throw new Error('TORMIE_SHARED_SERVICE_URL must be an HTTPS origin without credentials, path, query or fragment.'); }
+  }
+  const provider = values.TORMIE_AI_PROVIDER || (values.DEEPSEEK_API_KEY ? 'deepseek' : values.OPENROUTER_API_KEY ? 'openrouter' : 'none');
+  const ai = provider === 'deepseek' ? { base_url: values.DEEPSEEK_BASE_URL || 'https://api.deepseek.com', key: values.DEEPSEEK_API_KEY, model: values.DEEPSEEK_MODEL || 'deepseek-chat' }
+    : provider === 'openrouter' ? { base_url: values.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1', key: values.OPENROUTER_API_KEY, model: values.TORMIE_AI_MODEL || 'deepseek/deepseek-chat' } : {};
+  return {
+    directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
+    public_url: values.TORMIE_PUBLIC_URL || null,
+    shared_service_url: sharedServiceURL,
+    port: number('TORMIE_PORT', 4173, 1, 65535), host: values.TORMIE_HOST || '127.0.0.1',
+    ai: { ...ai, enabled: !!ai.key, provider, vision: !!ai.key && provider === 'deepseek' && ['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp'].includes(ai.model) && new URL(ai.base_url).origin === 'https://api.deepseek.com', timeout_ms: number('TORMIE_AI_TIMEOUT_MS', 45000, 100, 120000), input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 36000, 2000, 200000), output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 768, 64, 4096), concurrency: number('TORMIE_AI_CONCURRENCY', 2, 1, 8), max_pending_per_user: number('TORMIE_AI_QUEUE_PER_USER', 16, 1, 100) },
+    voice: { provider: values.TORMIE_TRANSCRIPTION_PROVIDER || values.VOICE_ASR_PROVIDER || 'whisper', ffmpeg_path: values.TORMIE_FFMPEG_PATH || '', key: values.OPENAI_WHISPER_API_KEY || values.OPENAI_API_KEY || '', base_url: values.TORMIE_TRANSCRIPTION_BASE_URL || 'https://api.openai.com/v1', model: values.TORMIE_TRANSCRIPTION_MODEL || 'whisper-1', timeout_ms: 60000,
+      doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo' } },
+    google: { client_id: values.TORMIE_GOOGLE_CLIENT_ID || '', client_secret: values.TORMIE_GOOGLE_CLIENT_SECRET || '' },
+    apple: { client_id: values.TORMIE_APPLE_CLIENT_ID || '', team_id: values.TORMIE_APPLE_TEAM_ID || '', key_id: values.TORMIE_APPLE_KEY_ID || '', private_key: (values.TORMIE_APPLE_PRIVATE_KEY || '').replace(/\\n/g, '\n') },
+    email: { key: values.RESEND_API_KEY || '', from: values.RESEND_FROM_EMAIL || '' },
+  };
+}

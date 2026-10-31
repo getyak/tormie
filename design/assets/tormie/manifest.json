@@ -1,0 +1,197 @@
+{
+  "schema_version": 1,
+  "product": "Tormie",
+  "created_on": "2026-10-30",
+  "concept": {
+    "name": "Folded-paper spirit",
+    "selection": "Owner-selected character direction",
+    "artwork_status": "Generated local prototype assets",
+    "production_icon_status": "Not finalized",
+    "release_status": "No deployed or released product implied"
+  },
+  "states": [
+    {
+      "state": "idle",
+      "file": "idle.png",
+      "description": "Calm attention",
+      "width": 1254,
+      "height": 1254,
+      "color_mode": "RGBA",
+      "has_alpha": true,
+      "alpha_range": [
+        0,
+        255
+      ],
+      "fully_transparent_pixels": 799632,
+      "fully_opaque_pixels": 1256,
+      "sha256": "2167068031b205120c2b5d0a910325b8236f7b6e4b8fc165214055dccab6a02e",
+      "source": {
+        "generator": "built-in image_gen",
+        "operation": "identity-preserve",
+        "reference_image": "outputs/brand-icons/2026-10-30/tormie-page-pal-anime-v2.png",
+        "imagegen_output_filename": "exec-4fc7882f-1596-497b-8ad5-61ea122b474b.png",
+        "prompt_file": "prompts.json"
+      }
+    },
+    {
+      "state": "wave",
+      "file": "wave.png",
+      "description": "Gentle greeting",
+      "width": 1254,
+      "height": 1254,
+      "color_mode": "RGBA",
+      "has_alpha": true,
+      "alpha_range": [
+        0,
+        255
+      ],
+      "fully_transparent_pixels": 782516,
+      "fully_opaque_pixels": 1454,
+      "sha256": "c9c7608fee5fee0ff0f7bd80cc23f5429b98e11fe94a480e2a6ef0f09d663e22",
+      "source": {
+        "generator": "built-in image_gen",
+        "operation": "identity-preserve",
+        "reference_image": "outputs/brand-icons/2026-10-30/tormie-page-pal-anime-v2.png",
+        "imagegen_output_filename": "exec-7fb94d6b-65f0-4ec5-a71c-4507a8bc6663.png",
+        "prompt_file": "prompts.json"
+      }
+    },
+    {
+      "state": "listening",
+      "file": "listening.png",
+      "description": "Attentive listening",
+      "width": 1254,
+      "height": 1254,
+      "color_mode": "RGBA",
+      "has_alpha": true,
+      "alpha_range": [
+        0,
+        255
+      ],
+      "fully_transparent_pixels": 807955,
+      "fully_opaque_pixels": 1383,
+      "sha256": "dd7970e07ab8609572d092c3f61e86044cbe79e16b865dee472c3b6b077c2aa1",
+      "source": {
+        "generator": "built-in image_gen",
+        "operation": "identity-preserve",
+        "reference_image": "outputs/brand-icons/2026-10-30/tormie-page-pal-anime-v2.png",
+        "imagegen_output_filename": "exec-a2efa04d-afc3-46a8-862b-525a50d8077f.png",
+        "prompt_file": "prompts.json"
+      }
+    },
+    {
+      "state": "thinking",
+      "file": "thinking.png",
+      "description": "Quiet thought",
+      "width": 1254,
+      "height": 1254,
+      "color_mode": "RGBA",
+      "has_alpha": true,
+      "alpha_range": [
+        0,
+        255
+      ],
+      "fully_transparent_pixels": 805691,
+      "fully_opaque_pixels": 1229,
+      "sha256": "29114976f151e40d57dc511509c315f307d0a94d7b7c9cbab42be2920f94ad1c",
+      "source": {
+        "generator": "built-in image_gen",
+        "operation": "identity-preserve",
+        "reference_image": "outputs/brand-icons/2026-10-30/tormie-page-pal-anime-v2.png",
+        "imagegen_output_filename": "exec-79d5ed1e-9fe3-4044-ba21-3b18826fee56.png",
+        "prompt_file": "prompts.json"
+      }
+    },
+    {
+      "state": "saved",
+      "file": "saved.png",
+      "description": "Closed-eye contentment",
+      "width": 1254,
+      "height": 1254,
+      "color_mode": "RGBA",
+      "has_alpha": true,
+      "alpha_range": [
+        0,
+        255
+      ],
+      "fully_transparent_pixels": 782411,
+      "fully_opaque_pixels": 1515,
+      "sha256": "137625163ab0ae0f01d2a62c45090a4abbfd0c2207b549a98b0099d8cbb58acf",
+      "source": {
+        "generator": "built-in image_gen",
+        "operation": "identity-preserve",
+        "reference_image": "outputs/brand-icons/2026-10-30/tormie-page-pal-anime-v2.png",
+        "imagegen_output_filename": "exec-e0aee7ac-9527-402f-a6ef-8fb82350ae32.png",
+        "prompt_file": "prompts.json"
+      }
+    },
+    {
+      "state": "rest",
+      "file": "rest.png",
+      "description": "Peaceful seated rest",
+      "width": 1254,
+      "height": 1254,
+      "color_mode": "RGBA",
+      "has_alpha": true,
+      "alpha_range": [
+        0,
+        255
+      ],
+      "fully_transparent_pixels": 773427,
+      "fully_opaque_pixels": 1506,
+      "sha256": "ca64bdd77af97dfd9f79b05a1cba724fdaeef64104480471f87287ecb5d885e0",
+      "source": {
+        "generator": "built-in image_gen",
+        "operation": "identity-preserve",
+        "reference_image": "outputs/brand-icons/2026-10-30/tormie-page-pal-anime-v2.png",
+        "imagegen_output_filename": "exec-30e82f8b-f3ba-4494-accf-775bc4da9766.png",
+        "prompt_file": "prompts.json"
+      }
+    },
+    {
+      "state": "photo",
+      "file": "photo.png",
+      "description": "Holding a synthetic landscape photo",
+      "width": 1254,
+      "height": 1254,
+      "color_mode": "RGBA",
+      "has_alpha": true,
+      "alpha_range": [
+        0,
+        255
+      ],
+      "fully_transparent_pixels": 786548,
+      "fully_opaque_pixels": 1403,
+      "sha256": "9debe00f8f94f02bd1aa9bdd07103304d5d1c36b3edd407c94aa9d97280c94bc",
+      "source": {
+        "generator": "built-in image_gen",
+        "operation": "identity-preserve",
+        "reference_image": "outputs/brand-icons/2026-10-30/tormie-page-pal-anime-v2.png",
+        "imagegen_output_filename": "exec-8ff4af0c-d4f1-4a63-8871-734c3b4bde1a.png",
+        "prompt_file": "prompts.json"
+      }
+    }
+  ],
+  "app_icon": {
+    "file": "app-icon.png",
+    "width": 1254,
+    "height": 1254,
+    "color_mode": "RGB",
+    "has_alpha": false,
+    "sha256": "c4fd40b75dfd3804a823e69ed3619685584926a1a1df8bc2ab2430a797a9bac8",
+    "source": {
+      "generator": "built-in image_gen (existing source)",
+      "operation": "byte-for-byte copy",
+      "file": "outputs/brand-icons/2026-10-30/tormie-page-pal-anime-icon-v3.png"
+    },
+    "status": "production icon not finalized"
+  },
+  "verification": {
+    "png_decode": "passed for all seven state images",
+    "state_alpha": "all state images contain fully transparent and fully opaque pixels",
+    "visual_inspection": "each generated state inspected for identity, pose, complete framing and transparent background",
+    "app_icon_copy": "byte-for-byte match to selected source",
+    "image_processing": "No resampling or alpha modifications applied",
+    "application_integration": "Separate implementation; not verified by asset generation"
+  }
+}

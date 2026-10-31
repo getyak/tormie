@@ -1,0 +1,201 @@
+/* Live workspace only. View changes keep both surfaces and their drafts mounted. */
+#application.connected-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-width: 0;
+  overflow: hidden;
+}
+.connected-workspace [hidden] { display: none !important; }
+.connected-workspace .toolbar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+  width: 100%;
+  max-width: 1500px;
+  height: auto;
+  min-height: 76px;
+  padding: 12px 28px;
+  flex: 0 0 auto;
+}
+.connected-workspace .workspace-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+}
+.connected-workspace .workspace-view-controls {
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid var(--tormie-line);
+  border-radius: 8px;
+  gap: 2px;
+  min-width: 0;
+}
+.connected-workspace .workspace-view-controls .quiet-button,
+.connected-app .connected-workspace #conversationButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--tormie-muted);
+}
+.connected-workspace .workspace-view-controls button[aria-pressed="true"] {
+  color: var(--tormie-action);
+  background: var(--tormie-action-surface, #eef3ef);
+  font-weight: 600;
+}
+.connected-workspace .workspace-view-controls button:disabled {
+  opacity: .65;
+  cursor: default;
+}
+.connected-workspace .pane-width-control {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--tormie-muted);
+  font-size: 12px;
+}
+.connected-workspace .pane-width-control select {
+  background: #fff;
+  border: 1px solid var(--tormie-line);
+  border-radius: 5px;
+  color: var(--tormie-text);
+  font: inherit;
+  min-height: 36px;
+  max-width: 140px;
+  padding: 5px 7px;
+}
+.connected-workspace .toolbar-right { gap: 10px; min-width: 0; }
+.connected-workspace .connection-state { max-width: 180px; }
+.connected-workspace #workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  width: 100%;
+  max-width: 1500px;
+  padding: 0 24px;
+  margin: 0 auto;
+  gap: 0;
+}
+.connected-workspace #workspace[data-view="split"] {
+  grid-template-columns: minmax(0, var(--record-width)) 24px minmax(0, var(--chat-width));
+}
+.connected-workspace #workspace > .records-pane:not([hidden]),
+.connected-workspace #workspace > .companion-pane:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  position: relative;
+  inset: auto;
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+  background: #fff;
+}
+.connected-workspace #workspace[data-view="records"] > .records-pane { max-width: 880px; justify-self: center; }
+.connected-workspace #workspace[data-view="chat"] > .companion-pane { max-width: 820px; justify-self: center; }
+.connected-workspace .record-scroller,
+.connected-workspace .message-scroller { min-height: 0; flex: 1 1 0; overflow: auto; overscroll-behavior: contain; }
+.connected-workspace #workspace .record-scroller,
+.connected-workspace #workspace .pane-heading,
+.connected-workspace #workspace .capture { padding-inline: 24px; }
+.connected-workspace .connected-search { margin-inline: 24px; }
+.connected-workspace .pane-heading,
+.connected-workspace .connected-search,
+.connected-workspace .capture,
+.connected-workspace .chat-input-wrap,
+.connected-workspace .companion-heading { flex-shrink: 0; }
+.connected-workspace .pane-heading { height: auto; min-height: 72px; gap: 12px; }
+.connected-workspace .pane-title { flex-wrap: wrap; row-gap: 2px; min-width: 0; }
+.connected-workspace .companion-heading { height: auto; min-height: 80px; gap: 12px; padding: 14px 24px; }
+.connected-workspace .companion-identity { min-width: 0; }
+.connected-workspace .companion-identity > div { min-width: 0; }
+.connected-workspace .companion-heading .secondary { line-height: 1.5; overflow-wrap: anywhere; }
+.connected-app .connected-workspace #closeConversation { display: inline-flex; align-items: center; min-height: 36px; flex-shrink: 0; }
+.connected-workspace .connected-divider {
+  display: block;
+  width: 24px;
+  justify-self: stretch;
+  margin: 16px 0;
+  background: transparent;
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  border-radius: 5px;
+}
+.connected-workspace .connected-divider::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: calc(50% - 20px);
+  width: 3px;
+  height: 40px;
+  border-radius: 3px;
+  background: var(--tormie-line);
+}
+.connected-workspace .connected-divider:hover::before,
+.connected-workspace .connected-divider:focus-visible::before { background: var(--tormie-focus); }
+.resizing-workspace, .resizing-workspace * { cursor: col-resize !important; user-select: none !important; }
+.connected-workspace .prototype-footer {
+  flex: 0 0 auto;
+  min-height: 32px;
+  height: auto;
+  padding: 7px 28px;
+  line-height: 1.5;
+}
+@media (max-width: 1099px) {
+  .connected-workspace #workspace { padding-inline: 16px; }
+  .connected-workspace .toolbar { padding-inline: 20px; gap: 12px; }
+  .connected-workspace .connection-state { max-width: 130px; }
+  .connected-workspace .record-scroller,
+  .connected-workspace .pane-heading,
+  .connected-workspace .capture { padding-inline: 24px; }
+}
+@media (max-width: 760px) {
+  .connected-workspace .toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 10px 16px 12px;
+    gap: 10px 8px;
+  }
+  .connected-workspace .workspace-controls { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+  .connected-workspace .workspace-view-controls { width: 100%; max-width: 440px; }
+  .connected-workspace .workspace-view-controls .quiet-button,
+  .connected-app .connected-workspace #conversationButton { flex: 1; padding-inline: 8px; font-size: 12px; min-height: 38px; }
+  .connected-workspace .toolbar-right { grid-column: 2; grid-row: 1; gap: 5px; }
+  .connected-workspace .connection-state { max-width: 96px; font-size: 11px; }
+  .connected-workspace #refreshButton { padding-inline: 5px; font-size: 12px; min-height: 36px; }
+  .connected-workspace #workspace { padding: 0; }
+  .connected-workspace #workspace .record-scroller,
+  .connected-workspace #workspace .pane-heading,
+  .connected-workspace #workspace .capture { padding-inline: 20px; }
+  .connected-workspace .connected-search { margin-inline: 20px; }
+  .connected-workspace .companion-heading { padding-inline: 20px; }
+  .connected-workspace .prototype-footer { padding-inline: 16px; gap: 12px; }
+}
+@media (max-width: 390px) {
+  .connected-workspace .toolbar { padding-inline: 12px; }
+  .connected-workspace .connection-state { max-width: 76px; }
+  .connected-workspace .profile-button { gap: 6px; padding-inline: 0; }
+  .connected-workspace .profile-button .caret { margin-left: 0; }
+  .connected-workspace #workspace .record-scroller,
+  .connected-workspace #workspace .pane-heading,
+  .connected-workspace #workspace .capture { padding-inline: 16px !important; }
+  .connected-workspace .connected-search { margin-inline: 16px; }
+  .connected-workspace .companion-heading { padding-inline: 16px; }
+  .connected-workspace .companion-heading > .companion-identity { gap: 5px; }
+  .connected-workspace .companion-heading h2 { font-size: 17px; }
+  .connected-workspace .prototype-footer { padding-inline: 12px; }
+}

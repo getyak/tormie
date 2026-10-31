@@ -1,0 +1,82 @@
+{
+  "sourceArtifact": "01a18758-8625-7342-b436-874682b7deb4/moray-parallel/03-ios/native-v8",
+  "sourceIterationDate": "2026-10-30",
+  "status": "historical prototype source, migrated and adapted; not production verification",
+  "files": [
+    {
+      "source": "Mori.swift",
+      "destination": "Tormie.swift",
+      "sourceSha256": "d92c483b7b658118c1f6807338313b105eabc629cf6b1b898ad37595923e9d9f",
+      "migratedSha256": "e5e0216edff672b945691d141a0f91c4e24c0075b68ccef7a4180c9afbc902dd",
+      "adapted": true
+    },
+    {
+      "source": "InteractionCore.swift",
+      "destination": "InteractionCore.swift",
+      "sourceSha256": "537c18b9ae300758c9f55a5b842d86505042ffebe93db2b9c7dfdb34a485cba9",
+      "migratedSha256": "43c832f0962cde7cbd247f22b8cd31d2db0ca2708d202aaaf67535b41425e82c",
+      "adapted": true
+    },
+    {
+      "source": "Info.plist",
+      "destination": "Info.plist",
+      "sourceSha256": "6c90b97786675c2ea142062fbf7c4fd91bfe99e9ab1688ca1b589f97d13759eb",
+      "migratedSha256": "a9d05481ba920ac89b9be3a9a05b24b1556ee6df8a36b163b1f3066c6e67415c",
+      "adapted": true
+    },
+    {
+      "source": "build.sh",
+      "destination": "build.sh",
+      "sourceSha256": "c794f4db0b9d73070084d5cc1decc7f70180a8315cf21143689ade893f905180",
+      "migratedSha256": "575063680bdee46955b51e94077bbdfce0f190a88b7c17295336a6fdd842b4fd",
+      "adapted": true
+    },
+    {
+      "source": "test.sh",
+      "destination": "test.sh",
+      "sourceSha256": "db408e9e238133e0b6b8f988e9671edef011580eed71935e6e0ebac9fb5ed1ac",
+      "migratedSha256": "d205cca2c3d1a94cc72ac1faf5a4209fea706c61130cc6cbb34ea80fa8f10a04",
+      "adapted": true
+    },
+    {
+      "source": "Tests/CoreTests.swift",
+      "destination": "Tests/CoreTests.swift",
+      "sourceSha256": "1e32072d390c14c29fa4719f25c2b861eebcee97b343e946eaa9c25fa63f9c21",
+      "migratedSha256": "bed6eb382a1de16d97a2aa590c8a93c84a6772746a3c6245c7e32eabae3c72e2",
+      "adapted": true
+    },
+    {
+      "source": "Resources/bookshop.png",
+      "destination": "Resources/bookshop.png",
+      "sourceSha256": "97d67bb12a5c76a2d99a0a78c1b259f0250f6189f1bc50d8edb3ed5b7ac0b7b7",
+      "migratedSha256": "97d67bb12a5c76a2d99a0a78c1b259f0250f6189f1bc50d8edb3ed5b7ac0b7b7",
+      "adapted": false
+    },
+    {
+      "source": "Resources/window.mp4",
+      "destination": "Resources/window.mp4",
+      "sourceSha256": "56c98a3ac0492394f5e27b2e311b834669c3a1be020b18bb718c0025ba57fa11",
+      "migratedSha256": "56c98a3ac0492394f5e27b2e311b834669c3a1be020b18bb718c0025ba57fa11",
+      "adapted": false
+    },
+    {
+      "source": "Resources/photobook-notes.txt",
+      "destination": "Resources/photobook-notes.txt",
+      "sourceSha256": "327e69dd98da0e64a43c01957c54d852f98b3642146dd714c0cce44b0261892f",
+      "migratedSha256": "bc8975d257ccb37c76b94222fa1454702ff4d22a794364d6a09ba3d5acc84830",
+      "adapted": true
+    }
+  ],
+  "resourceEvidence": [
+    {
+      "artifact": "videos/shiri-concept/verification/v6/acceptance.md",
+      "line": 25,
+      "statement": "Fictional people and records; generated photograph; video made by camera motion over that photograph."
+    },
+    {
+      "artifact": "videos/shiri-concept/capture/extracted/asset-descriptions.md",
+      "line": 1,
+      "statement": "No existing application or external app assets were captured."
+    }
+  ]
+}

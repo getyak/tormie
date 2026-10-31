@@ -51,10 +51,15 @@ struct SourceReference: Codable, Equatable, Sendable {
   var recordID: String
   var version: Int
   var quote: String
+  var purpose: String? = nil
+  var kind: String? = nil
+  var assets: [ServiceAsset]? = nil
+  var coordinate: String? = nil
+  var viewingAsset: ServiceAsset? = nil
   var contextKey: String { recordID + ":" + String(version) }
   enum CodingKeys: String, CodingKey {
     case recordID = "recordId"
-    case version, quote
+    case version, quote, purpose, kind, assets, coordinate, viewingAsset
   }
 }
 struct QueuedCapture: Codable, Identifiable, Sendable {
@@ -65,6 +70,7 @@ struct QueuedCapture: Codable, Identifiable, Sendable {
   var asset: ServiceAsset? = nil
   var transcriptProvider: String? = nil
   var timezone: String? = nil
+  var viewingAsset: ServiceAsset? = nil
 }
 struct CaptureOutbox: Codable, Sendable {
   var items: [QueuedCapture] = []
@@ -117,13 +123,19 @@ struct QueuedMessage: Codable, Identifiable, Sendable {
   var sources: [SourceReference]
   var requestAI: Bool
   var createdAt: String
+  var attachments: [ChatMediaDraft]? = nil
+  var wireBody: Data? = nil
+  var analyzeImages: Bool? = nil
 }
 
 // Disk I/O and JSON encoding stay off the UI actor. Revision checks prevent a
 // delayed snapshot from overwriting a newer queue or sync cursor.
 actor WorkspaceDisk {
   private let cache: WorkspaceCache
-  init(cache: WorkspaceCache = WorkspaceCache()) { self.cache = cache }
+  nonisolated let chatDraftRoot: URL
+  init(cache: WorkspaceCache = WorkspaceCache()) {
+    self.cache = cache; chatDraftRoot = cache.root.appendingPathComponent("chat-drafts")
+  }
   private var revisions: [String: Int] = [:]
   func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
     try cache.load(identity: identity)

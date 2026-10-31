@@ -6,9 +6,9 @@ Tormie is an English-first product being designed for quick, voice-first capture
 
 ## Project status
 
-The live SwiftUI iPhone client and version-tag TestFlight pipeline are implemented. The first internal preview, 0.1.0 (1001), passed cloud compilation, signing, Apple processing and private-group distribution. It uses the approved private service; a connected private network is required. Physical-device interactions and native provider completion are not fully verified.
+Tormie now has a real shared service, a live Web client, a SwiftUI iOS client, CLI, scoped MCP and a bounded AI harness. The owner-private [running service](https://smile-m4-minimac-mini.tail25e61f.ts.net:18443/) uses the selected Mac mini and one account-scoped API. The supplied flomo archive has been imported and reconciled. See the [delivery and acceptance record](docs/delivery-2026-10-30.md) for actual checks and remaining gates.
 
-The name **Tormie** and domain **tormie.com** were selected on October 30, 2026. The domain is registered; registration does not mean that a product is deployed. The current beta uses the folded-paper companion. Public infrastructure and production readiness remain separate decisions.
+The public domain **tormie.com** remains registered without a public application deployment. Email/password login is active. Google and Apple are configured on the private service; owner linking and repeat Web sign-in were verified against the same account. Public Google availability, separate Apple private-relay cases and physical native sign-in remain unverified. A paper companion is the current visual implementation.
 
 ## Working principles
 
@@ -27,13 +27,34 @@ The name **Tormie** and domain **tormie.com** were selected on October 30, 2026.
 | [Notion](https://app.notion.com/p/408a444a6c00817bbc4feb82b1dcd9d6?pvs=204) | Project knowledge and decisions |
 | [tormie.com](https://tormie.com) | Registered product domain; no application deployment is claimed |
 
-Start with the [product baseline](docs/product.md), [decision record](docs/decisions.md) and [setup record](docs/setup.md). Repository working guidance is in [AGENTS.md](AGENTS.md).
+Start with the [product baseline](docs/product.md), [decision record](docs/decisions.md), [design system](DESIGN.md) and [repository map](docs/structure.md). [AGENTS.md](AGENTS.md) is the shared working guidance; [CLAUDE.md](CLAUDE.md) is the Claude entry point.
 
 ## Development
 
-Native checks: `bash apps/ios/test.sh` on macOS with Xcode. Release builds use the generated Xcode project in `apps/ios/project.yml` and the allowlisted assets in `design/assets/tormie/`.
+Use Node.js 22 or later:
+
+```sh
+npm ci
+npx playwright install chromium
+npm run dev
+```
+
+Open [the local service](http://127.0.0.1:4173) and [brand specimen](http://127.0.0.1:4173/brand/). Configure server-only keys using [.env.example](.env.example). Startup generates the specimen outside Git from [the portable specimen source](scripts/render-brand.mjs) and [shared tokens](design/tokens.css). The earlier synthetic browser exploration remains available only with `?demo=1`; the native equivalent uses `-demo`.
+
+```sh
+npm run check
+npm test
+npm run test:ios
+npm run build:ios
+```
+
+The browser retains plain HTML/CSS/JavaScript for future Web/macOS reuse. The backend uses Node 22, SQLite WAL, signed OAuth verification and provider adapters. Browser tests use Playwright; iOS commands need macOS and Xcode with the iOS 26 simulator SDK. [Native setup](apps/ios/README.md) explains the build and platform limits. Optional [proposal-contract checks](contracts/README.md) remain distinct from real runtime tests.
+
+Saved records, versions, originals and messages belong to the authenticated shared account. Clients retain separately labeled local obligations for retry/recovery. Private notes, imports, media, exports, provider keys and access tokens stay outside Git. Provider tests use synthetic material; importing history does not trigger AI or ASR.
+
+Use [user stories](docs/user-stories.md), [active API](docs/api-v1.md), [operations/OAuth setup](docs/operations.md), [CLI](packages/cli/README.md) and [MCP](packages/mcp/README.md). [Migration provenance](docs/migration.md) and the [foundation checks](docs/verification.md) are historical; the [shared-service acceptance record](docs/delivery-2026-10-30.md) separates verified provider/service results from remaining device gates. [Reading and conversation refinement](docs/reading-conversation-2026-10-30.md) and [the multimedia composer](docs/conversation-composer-2026-10-31.md) record the later local acceptance. No end-to-end encryption, public production readiness or complete device-loss recovery is claimed.
 
 
 ## iPhone beta releases
 
-Push a semantic-version tag such as `v0.1.1` to build, sign, upload and distribute the app through internal TestFlight automatically. See [the release guide](docs/testflight.md) for credentials, retries and verification boundaries. The first verified workflow and subsequent runs are available in [GitHub Actions](https://github.com/getyak/tormie/actions/workflows/testflight.yml).
+Push a semantic-version tag such as `v0.1.2` to build, sign, upload and distribute the app through internal TestFlight automatically. Version 0.1.1 (1002) has verified Private Preview distribution; 0.1.2 is being prepared for the reading and multimedia changes. See [the release guide](docs/testflight.md) for current publication evidence, credentials, retries and verification boundaries. Workflow runs are available in [GitHub Actions](https://github.com/getyak/tormie/actions/workflows/testflight.yml).

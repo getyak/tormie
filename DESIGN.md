@@ -1,0 +1,190 @@
+# Tormie design baseline
+
+Status: agent-selected working defaults, October 30, 2026. These rules guide the migrated prototypes and future design work. They are not a separate owner approval, a finished brand identity or evidence of a released product.
+
+Read [the product baseline](docs/product.md) and [decisions](docs/decisions.md) alongside this document. Shared CSS values live in [design/tokens.css](design/tokens.css).
+
+## Product context
+
+Tormie gives people a low-effort place to leave something and an ongoing conversation in which to return to it. Voice is the default capture direction; text, photos, video and files belong to the same record model. The initial audience is English-speaking.
+
+The primary design object is a person's saved record. The companion can help interpret it later, with inspectable sources and a correction path. Capturing a record and sending a message are separate actions.
+
+## Brand character and voice
+
+Tormie should feel attentive, plainspoken and unhurried. Express care through accurate save states, readable originals and a short path back to context. Leave room for the person's own meaning.
+
+Use concrete English and short labels. Describe what happened, where a record is saved, and what an action will do. Acknowledge uncertainty in interpretations. Use the name **Tormie** in current product copy; the final wordmark and character remain open.
+
+| Situation | Copy direction |
+| --- | --- |
+| Capture succeeded locally | “Saved on this device.” Only use this when local saving has succeeded. |
+| A later upload failed | “Saved here. Upload didn’t finish.” Show a retry action and the actual saved scope. |
+| Record is a conversation reference | “Referenced from Oct 30 · version 1.” Keep it separate from sent messages. |
+| Interpreting a record | “You mentioned wanting an evening without plans. Is that still true?” |
+| Correcting an interpretation | “Edit this interpretation.” Explain that the original is retained. |
+
+Capture normally ends with a brief save state. Longer commentary follows an intentional conversation action. Avoid streaks, guilt about returning, diagnostic labels and claims of knowing what the person feels. Prototype simulations need explicit nearby labels.
+
+## Aesthetic direction
+
+Selected Web direction: **a place to write, then a collection of original cards**. The owner supplied a flomo reference and explicitly selected its top-capture, continuous-card reading structure. Use a warm neutral workspace, light left navigation, a visible search field, a defined white capture card and white note cards with quiet timestamps and more-actions in their top row. The persistent conversation remains separate and can appear beside the records.
+
+Containment gives each original its own readable object. Preserve Tormie's paper/ink/sage language, selected folded-paper identity and finite meaningful feedback. Card bodies stay content-led; ordinary text is selectable, long-note and attachment inspection are real actions, and referencing remains explicit. Earlier open-stream and bottom-capture studies remain historical evidence, not the current Web default.
+
+The strongest visual signature is the relation between an original, its time, its versions and later understanding. Keep that relation visible as the content changes. Do not introduce a decorative hero, a dashboard full of category badges or a permanent mascot in the reading flow as a foundation default.
+
+The historical Web v3 and native v8 sources inform these defaults. Their names, Chinese examples and former brand marks do not become approved Tormie assets. The native conversation's separate bubbles remain a useful phone-specific direction. References are influences and evidence of earlier work, not a claim that other products or designers endorse Tormie.
+
+## Distinguishable content layers
+
+| Layer | Required treatment |
+| --- | --- |
+| Original record | Preserve the input and source metadata. Make original text, media and explicit versions inspectable. |
+| Transcript | Label it as derived from audio or video. Keep the original media reachable. |
+| Interpretation / Memory | Identify Tormie's interpretation, link to the exact source versions, and offer a correction path. |
+| Proposed change | Show the proposed wording, its source and the action needed to apply it. |
+| Saved human edit | Make the explicit save and previous versions inspectable. |
+| Tool action and outcome | Explain the scope before action and show what actually happened afterward. |
+
+Distinguish these layers through labels, position, spacing and source links. Color can reinforce the distinction. It must not carry it alone. Quoting a record creates reference context; it does not fabricate a sent user message or authorize a tool. Reopening the same record version should reuse its reference context.
+
+## Typography
+
+Use the platform system sans stack for both reading and controls. This is an intentional continuity choice across the existing browser and SwiftUI prototypes. It keeps text familiar, supports platform accessibility settings and avoids remote font requests. Do not require a display face to make the workspace feel branded.
+
+| Role | Initial Web baseline |
+| --- | --- |
+| English record body | 16px / 1.65, regular |
+| Conversation body | 16px / 1.65, regular |
+| Secondary controls | 14px / 1.5 |
+| Time, source and version metadata | 12px / 1.5 |
+| Section title | 18px / 1.4, semibold |
+| Card date and time | 12px / 1.5, regular |
+| Wordmark placeholder | 20px / 1.2, semibold, normal capitalization |
+
+Use tabular numerals for timestamps and dates. In the current Web design, timestamps belong inside each card's quiet top row, alongside one more-actions entrance. Keep the full timestamp inspectable without turning it into a separate time rail. Use readable card widths and test real lengths; do not stretch the cards across an entire large monitor. Preserve original line breaks where meaningful. Long file names, source identifiers and quotes must wrap. Input leading scales with its actual text size.
+
+The inherited Chinese prototype uses 15px text with more leading. The English baseline above is a new working default, not a claim that the old layout has already been checked with every language. Future native implementation should use semantic platform styles and scale with the user's text settings. The migrated iOS prototype still uses inherited fixed-size system fonts; Dynamic Type support has not been implemented or verified. Do not copy CSS pixel sizes into native typography.
+
+## Color
+
+The light baseline is white with neutral gray surfaces, near-black text and a subdued green reserved for actions, source anchors and focus. The green comes from the latest Web prototype. Keep content visually stronger than identity.
+
+| Token role | Value | Use |
+| --- | --- | --- |
+| Paper | `#ffffff` | Note/capture cards, dialogs and login surfaces |
+| Card workspace | `#f5f4ef` | Warm-neutral field behind the white capture and note cards |
+| Navigation field | `#f0f1eb` | Quiet desktop sidebar |
+| Surface | `#f5f7f5` | Inputs, attachments and compact contained objects |
+| Text | `#252a28` | Originals and primary interface text |
+| Muted text | `#66736b` | Small metadata and secondary copy |
+| Action / source | `#375a4b` | Primary controls and inspectable source links |
+| Identity / focus | `#4e6d5b` | Restrained identity detail and keyboard focus |
+| Action surface | `#eef3ef` | Hover and selected backgrounds, with a non-color cue |
+| Line | `#e3e8e3` | Necessary local boundaries |
+| Error | `#8c413b` | Actual errors, paired with text and recovery |
+| Warning | `#7b592d` | Unresolved states that need attention, paired with text |
+
+Calculated contrast on white is approximately 14.58:1 for primary text, 4.97:1 for muted text and 7.70:1 for action text. These checks cover those pairs only. Verify the actual foreground, background, size and state when components change. The older prototype's lighter metadata colors are not the new small-text default.
+
+The local specimen includes an **exploratory dark palette** to inspect hierarchy. It does not establish application dark-mode support. Shipping dark mode needs its own complete state, media, contrast and device checks.
+
+## Spacing, shape and layout
+
+Use a 4px base with 8, 12, 16, 24, 32 and 48px steps. Compact record spacing should support browsing an ordinary day of entries. Let dates and alignment provide structure before adding lines or cards.
+
+Live Web note and capture cards use about 14px radii; compact controls use 6–8px and menus 10–12px. Dialogs may use 16px. White card separation and faint warm lines do most of the work; shadows remain small or reserved for floating layers. Use platform-native shapes where native conventions are clearer.
+
+The Web workspace offers Records, Split and Chat views. Start with Records; explicit reference intent opens Split when width permits, or Chat in a narrow window. Desktop navigation is roughly 220px, the primary feed about 760–880px, and the capture card stays above the saved-card scroller. Collapse navigation to an explicit drawer before compromising usable pane widths. Chat can occupy the workspace while keeping its text column readable. Preserve both mounted composers, draft references and reading positions across view changes. Respect a manually closed conversation when the window grows. Provide a keyboard-operable resize handle and a non-drag width choice. Treat breakpoints and minimum pane widths as testable product parameters, not standards.
+
+On phones, use a deliberate single-surface composition. Dates move above their record groups; time stays close to its record. Conversation uses individual message bubbles, clear authorship and a composer above the keyboard. Treat reference context as attached material rather than another sent message. Reflow the structure instead of shrinking desktop columns.
+
+## Components and states
+
+- **Capture:** one clear voice entry, a reachable text alternative and attachment action. Distinguish idle, active capture, draft, saving, saved and failed states. Only report successful storage after it happens.
+- **Records:** let the content lead. Controls may recede visually but remain reachable by keyboard and touch. Selecting text must not trigger a send.
+- **Conversation:** show authorship; preserve a separate unsent reference area. Keep the original record reachable before and after a reply.
+- **Sources:** show a human-readable date or title and the cited version. An interpretation's source action opens that version, including when newer edits exist.
+- **Correction:** show the interpretation being edited, its source context and the resulting state. Keep the original unchanged and retain explicit human-edit history.
+- **Errors and offline states:** place the message by the affected object. Describe actual saved scope and offer a usable recovery action. Never turn simulated progress into a real completion claim.
+- **Empty and loading states:** explain the next action or actual pending work briefly. Preserve existing content while loading more whenever possible.
+
+## Motion and accessibility
+
+Motion explains a state change or preserves spatial continuity. Start with 130–200ms transitions for control feedback; longer transitions need a specific purpose. Avoid animated decoration in the record stream. Respect reduced motion and preserve a static way to understand recording or loading state.
+
+Keep keyboard focus visible. Give icon controls accessible names, associate labels and errors with inputs, and expose save-state changes without interrupting reading. Use platform-appropriate hit areas, including larger invisible hit regions around compact native controls. Test expanded text and wrapping with the actual control labels.
+
+## Specimen and verification boundary
+
+The local brand specimen is a self-contained review artifact stored outside Git. It demonstrates palette, typography, a synthetic record workspace, source inspection, interpretation correction and control states. Its interactions change that page's preview state only. It does not record audio, save records, send messages or contact a model.
+
+Run `npm run design` to rebuild it from [scripts/render-brand.mjs](scripts/render-brand.mjs). The generator reads the shared tokens for the light palette and recalculates its contrast labels. Its default output is the local Tormie design-review folder under `~/.gstack/`; the generated HTML is not repository source. The foundation development server exposes the specimen at `/brand/`.
+
+For each relevant change, inspect fresh desktop and phone output with populated, empty, error and long-content states. Check keyboard use, text scaling, reduced motion, source-version reopening and the distinction between referencing and sending. Record tests actually run in the migration or change handoff. A visual specimen and calculated color pairs do not prove production accessibility or native-device behavior.
+
+## Working decisions and open items
+
+| Date | Working decision | Basis |
+| --- | --- | --- |
+| 2026-10-30 | Use the open original-text stream with a nearby conversation | Latest Web exploration; preserved reading density and source relationships |
+| 2026-10-30 | Keep platform system typography | Existing Web and SwiftUI continuity; no remote font dependency |
+| 2026-10-30 | Retain subdued green and deepen small metadata text | Latest Web palette, with calculated contrast for the proposed small-text pair |
+| 2026-10-30 | Keep a character outside the record stream | Product boundary; final character remains undecided |
+
+These are implementation defaults chosen for this foundation. The owner subsequently selected the anime folded-paper companion direction. Final production icon and wordmark, broader brand testing, application dark mode and real-device acceptance remain open. Storage, encryption, sync, hosting and connected-agent permissions remain product and architecture decisions; visual treatments do not resolve them.
+
+## Folded-paper companion
+
+The selected character has an ivory paper body, one sage folded forelock, large green eyes and a dark contour. Preserve these identifiers across expressions. Seven generated transparent poses and the opaque icon exploration live in [design/assets/tormie](design/assets/tormie/README.md); exact prompts and provenance accompany them.
+
+Use the close portrait for the App icon and compact brand identity. Transparent poses support companion authorship, profiles, first-use/empty conversation states and short capture feedback. Do not attach a mascot to every original record. Show original attachments as original attachments; a character holding a synthetic photo is a brand illustration, not a record thumbnail.
+
+Normal App idle is static. On meaningful state entry, a small nod or tilt can play once or twice, for less than two seconds. A saved pose requires successful storage confirmation. A listening pose uses actual microphone state, or an explicitly labeled simulation. The local specimen permits a user-controlled loop with Pause. Reduced motion disables movement while preserving the expression and neighboring text.
+
+Shared Web component: `tormie-companion`, with `state`, `motion` and optional accessible `label`. Native component: `TormieCompanion(state:size:animated:)`. Both are presentation-only. See [the companion system](docs/brand-companion.md) for integration and verification boundaries.
+
+## October 30 content-first refinement
+
+Historical iteration, superseded for the live Web layout by the owner's card-workspace reference below. Its source/version and recovery boundaries still apply.
+
+The owner requested that record content lead and time become secondary. The live Web refinement removes the separate time rail, reduces repeated default metadata, makes long originals and referenced versions reachable, and adds explicit view control. This updates the earlier working defaults; it does not rewrite historical prototype evidence or establish native/physical-device acceptance. See [the surface audit](docs/research/2026-10-30-workspace-surface-audit.md) for the full inventory and delivery boundaries.
+
+## Quiet reading, second iteration
+
+Historical presentation iteration. The current live Web uses the owner's later top-capture/card-feed direction; do not restore its bottom dock or hide the persistent search field.
+
+The owner rejected the first refinement as still too noisy. Default tools now follow an intentional task rather than repeat at each layer: one toolbar, a deliberately opened search field, view/width/healthy-status controls in a native disclosure, and no visible Records/count heading above an already dated stream. Each original has one understated timestamp button for inspection; the explicit reference action belongs in that inspection layer. Ordinary text remains selectable and is not made into a large button. Keep long-note access explicit.
+
+Idle capture is one line. Typing, recording or adding media expands the mounted form. Do not display constant capture headings, shortcut legends, mascots or redundant scope paragraphs in the reading flow. Keep accessible names and shortcuts, and show actual pending/failure/storage states when relevant. A typed note's AI-response choice and scope must remain visible with the save action, including short-height windows; hiding a default model request is not an acceptable reduction.
+
+Keep the original 16px reading type and meaningful source/derived labels. The reduction comes from fewer default layers and fewer repeated actions, not from unreadably faint controls. Preserve the previous three workspace views and all original/source version boundaries. See [the second iteration](docs/research/2026-10-30-quiet-workspace-iteration.md) for the compared alternatives and evidence.
+
+## Perceived quality and finite motion
+
+Login presents one usable primary route and only configured alternatives. Recovery keeps the form and its words; pending requests have a bounded wait and a cancel path. Registration uncertainty is stated rather than pretending the server rolled back.
+
+The sample workspace keeps a single persistent sample/simulated-AI identity. Active simulation remains explicit, but ordinary records do not carry repeated debug paragraphs, fake waveforms, fake default failures or fabricated progress. Only ephemeral fixture transfer state resets on reopening; originals, versions, drafts, Memory and user-created file state remain intact.
+
+Use finite 240–340ms source-anchored transitions for deliberate surfaces and symmetric exits. Animate actual mounted nodes with translation/opacity rather than cloning or scaling original text. Rapid reversal, stale completion and reduced-motion changes must retain the latest interaction. Resize, pointer drag and initial rendering remain immediate. Layer depth belongs to menus, dialogs and editors, not every original.
+
+The companion has a stable feedback slot so actual listening/saved states cannot move the pressed control. Idle remains visually quiet; app motion is finite. Only the separate character gallery may offer an explicit user-controlled loop.
+
+Five independent, non-author reviews assessed login, sample entry, timeline, capture and Memory. The owner requested a 96-point internal threshold; the [review record](docs/research/2026-10-30-perceived-quality-review.md) preserves the initial failures, concrete corrections, final scoped scores and unverified external gates. Scores never replace functional evidence or the owner's aesthetic judgment.
+
+## Native continuity with Mori iOS v8
+
+The owner explicitly selected the Mori iOS v8 video as the native layout reference. Keep its unified companion header, date-grouped compact neutral cards, horizontally adjacent records/conversation pages, and floating voice-first capture dock. Use the system page transition rather than a persistent bottom tab bar. Tormie remains the product name and the shared service remains the data source.
+
+The later header refinement removes the chevron and two page-indicator strokes. Use a single centered horizontal companion mark and semantic Tormie title, with no visible drag or paging ornament. The existing title/account action retains a 44 pt hit area and spoken page context; the menu, page switch button and system horizontal paging remain available.
+
+The owner's later native card refinement supersedes tap-to-reference: short cards are passive, long cards expand in place, and a leading swipe reveals an explicit Reference action. A small top-right menu and long press share original/version, reference and copy actions. See `docs/ios-record-reading-2026-10-30.md`. Scroll-driven capture controls reuse the existing tested dock policy, restore on reverse movement or after reading stops, and respect Reduce Motion. Empty/loading/error views use the same compact or full template; initial loading must not flash an empty library.
+
+Refine this composition with semantic system text, restrained brand green, native materials for floating controls, accessible actions and short press feedback. Existing attachments and authentic source-linked replies can inform presentation. Do not copy prototype-generated replies, pretend waveforms, automatic feedback on historical records, unimplemented pinning, Skills or Memory surfaces into the live client. Native companion motion is a single finite response; login has its own bounded stagger and no separate decorative animation.
+
+## Native reading and conversation continuation
+
+The October 30 owner continuation uses a floating dark companion capsule with clear native glass side controls. Reading chrome may hide without changing the List viewport. Capture controls keep stable glass identities while compacting. Original cards keep stable image slots, and expansion should avoid interpolating expensive text layout through every spring frame. Double-tap editing is deliberate and unavailable during reading momentum.
+
+Assistant prose has an open reading surface; a user's selected source stays with their message. Assistant source inspection belongs in a quiet action menu rather than repeating a complete source card. Structured Markdown needs real block hierarchy and one aligned horizontal viewport for wide tables. See [the implementation and evidence](docs/reading-conversation-2026-10-30.md); the requested numerical score is not a substitute for the remaining performance checks.

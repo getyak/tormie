@@ -1,0 +1,72 @@
+# Private service operation
+
+The owner selected a Mac mini shared service. The active private entry is [Tormie](https://smile-m4-minimac-mini.tail25e61f.ts.net:18443/). Tailscale access is required. The host's pre-existing HTTPS root and other services are preserved. No public Funnel, domain/DNS, email-domain, team-sharing or paid infrastructure operation was performed.
+
+## Runtime and data
+
+The service uses a pinned Node 22 runtime, SQLite WAL with full synchronous commits, owner-private original media and a per-user LaunchAgent named `com.getyak.tormie`. The host process listens on loopback port 4183; Tailscale Serve terminates HTTPS on 18443. The LaunchAgent restarts a stopped process while its owner login session is available. A host reboot/power-loss acceptance test has not been performed.
+
+The deployment separates source releases from a private `shared/` area containing configuration, database, originals, imports and backups. Secret configuration is permission-restricted and copied over SSH; it is not in Git, client code or URLs. Application logs omit notes, transcripts, tokens and provider response bodies. Temporary acceptance tokens are scoped and expired or revoked independently.
+
+For local development use `npm ci`, copy only the needed blank keys from [.env.example](../.env.example) into an ignored `.env`, then `npm run dev`. There is no default production password or automatic development account. The authorized owner test workspace was provisioned separately without recording its password in repository files.
+
+The October 30 password-minimum patch is deployed as `20261030-password-six-3a13687d2272`, copied from the previous `20261030-oauth-sealed-5870ac6b58d3` release. Only the Web password validators and service-worker cache version changed. Web registration and password updates now accept six characters, matching the existing server. The previous release remains available for rollback; private configuration and storage retain their separate locations. Local checks passed 222/222 with serial test execution; WebKit auth/workspace checks passed 25 with three platform-specific skips. An earlier concurrent run exposed a navigation resize regression; the local guard now preserves real breakpoint-crossing notifications, and the final complete suite passed.
+
+## Conversation-media release — October 31, 2026
+
+The private service is deployed as `20261031-composer-0.1.2`. A verified online backup and independent restore check covered all 195 existing original assets before switching the source-release symlink. Configuration, database and originals remain in the separate shared area. No database migration, provider switch or public-network exposure was needed. The previous `20261030-password-six-3a13687d2272` release remains available for rollback by restoring `current` and restarting the same LaunchAgent.
+
+Staging passed with an isolated synthetic database. The live HTTPS configuration advertises `chat_media`, `vision`, `voice`, `ai` and `sync`. A separate synthetic-only native session preserved a photo original and derived viewing copy, replayed the same message without duplication and completed one real vision request, correctly answering “Blue”. Explicit transcription of generated synthetic speech retained its original asset and recognized the code word Bluebird. The temporary session was revoked. No owner's historical material was used in these provider checks. Native TestFlight distribution is tracked separately in [testflight.md](testflight.md).
+
+## OAuth configuration and identity linking
+
+Email/password authentication is active. On October 30 the owner authorized direct registration in the Google and Apple consoles. A dedicated Tormie OAuth configuration and Web client were created in an existing unconfigured Google project because the account had reached its new-project limit; unrelated product clients were retained. Apple has a Tormie primary App ID, Web Services ID and app-specific Sign in with Apple key. Both provider credentials are installed in the private service environment, outside Git. Google remains in External / Testing mode with the owner’s existing Google account as a test user; this is not public branding verification or general production publication.
+
+Actual owner linking and signed-out sign-in passed for both Google and Apple, preserving the same imported workspace UUID and 4,515 records. These are real private Web-service checks, not physical iOS OAuth or separate Apple private-relay acceptance. An earlier Apple token exchange had a transport failure; the later sign-ins succeeded without relaxing signature, state or nonce checks. Only allowlisted failure stages/codes are logged, without provider response bodies, credentials or note content. Provider configuration alone is not successful acceptance.
+
+Configure the `TORMIE_GOOGLE_*` and `TORMIE_APPLE_*` keys listed in `.env.example`. The exact redirect URL to register is:
+
+```text
+https://smile-m4-minimac-mini.tail25e61f.ts.net:18443/api/v1/auth/callback
+```
+
+Google uses state, nonce, S256 PKCE and signed OIDC verification. Apple uses its documented confidential-client authorization-code flow, signed ID-token verification and `form_post`; the short-lived flow cookie is Secure/SameSite=None while the normal session cookie remains HTTP-only/SameSite=Lax. Apple metadata does not advertise PKCE, so the implementation does not claim Apple PKCE protection. See [Google OIDC](https://developers.google.com/identity/openid-connect/openid-connect), [Apple authorization requests](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server).
+
+To retain the imported workspace, sign in with its existing email account, then link Google/Apple in Account. Linking preserves the canonical Tormie UUID. New provider identities never silently merge by email, including verified email matches or Apple private-relay addresses. Subsequent sign-ins with the linked subject reuse that UUID. Native first sign-in uses `tormie://auth-callback` with a one-use, one-minute exchange code; permanent tokens never enter the callback URL. Native provider linking currently opens the same-service Web account-management flow.
+
+Actual owner linking and signed-out Web sign-ins have passed for both providers. Synthetic checks separately cover cancellation, expired state and identity isolation. Separate private-relay and physical native OAuth/cross-client acceptance remain open; passing a generated-token test is not that acceptance.
+
+### Local Web preview entrance
+
+The local preview can set `TORMIE_SHARED_SERVICE_URL` to the shared service's HTTPS origin in its ignored `.env`. Google and Apple entrances then open that service's existing registered OAuth flow. Sign-in finishes in the shared workspace; the local email account and local records remain separate. Account linking is offered only for providers configured on the current service.
+
+The preview reads only `/api/v1/config`, without user cookies, authorization headers or record data. Discovery is warmed at startup, bounded to eight seconds and 16 KiB, coalesced, and cached for 30 seconds (five seconds after failure). Only verified boolean availability is advertised. If discovery fails, email still works locally and the preview offers a direct shared-workspace link. No provider credentials, permanent tokens, new callbacks, account merges or shared-service deployment are introduced by this entrance.
+
+The October 30 entrance check confirmed enabled local Google/Apple choices, both real provider authorization redirects and the registered HTTPS callback. These checks did not repeat the earlier owner sign-in ceremony; the real owner-login acceptance above remains separately scoped.
+
+## CLI and MCP
+
+`npm run cli -- --help` lists the commands. Use `TORMIE_API_URL` for the service origin. CLI login reads the password from stdin and only emits a token when explicitly requested with `--token-stdout`; capture it directly into a process environment rather than logs or files.
+
+Create a short-lived token with `tokens create --name ... --scopes records:read,messages:read`. Start MCP using `npm run mcp` with `TORMIE_TOKEN` in the process environment. MCP accepts only `tmk_` scoped tokens, checks the server's grants, and defaults to read-only tools. A general `tms_` sign-in session is rejected by MCP. Writes and `agent:run` require explicit grants, with the backend enforcing source/history read dependencies as well.
+
+The harness is a bounded provider adapter, not an unrestricted coding agent. It has no shell, external-message tool or private vault mount. Runs retain attempts, timeouts, cancellation, source eligibility and publication ownership. Context retains the full conversation in storage while supplying bounded recent turns and derived summaries to the model. Default limits are 36,000 input bytes, 768 output tokens, two concurrent runs, two attempts and 16 outstanding runs per user. Queue saturation records a failed AI attempt while retaining the original message.
+
+## Originals, backup and restore
+
+`npm run cli -- export --output .private/exports/NEW-DIRECTORY` produces a readable account export containing record versions, messages, original media, unattached uploads and a manifest. It needs authenticated read scopes and a new private directory. Export fails rather than silently skipping missing media or checksums.
+
+Server-owner commands:
+
+```sh
+node scripts/backup.mjs create DATA_DIRECTORY NEW_BACKUP_DIRECTORY
+node scripts/backup.mjs verify RESTORED_DIRECTORY
+```
+
+Backup uses SQLite's online backup API and verifies every copied original and revision. Restore verification rewrites paths to the copied media, so it cannot accidentally pass by reading the live service's files. The October 30 post-import backup was copied to an independent private directory and verified with all 190 original media and 4,515 records. These checks are not a host-disk loss, off-site recovery or physical power-loss test. See [Node 22 SQLite](https://nodejs.org/docs/latest-v22.x/api/sqlite.html).
+
+For unsaved uploaded audio/files, Account → Recover unsaved uploads offers original download or an explicit note save. Browser outbox entries remain account/origin-bound; storage quota and private/unsupported storage failures never claim a successful local save. Native audio drafts have their own account-bound recovery manifests and explicit manual retry. Clearing site data or destroying a device can still remove unsynced local-only data; no end-to-end encryption or universal device-loss recovery is claimed.
+
+## Provider boundaries
+
+Import does not call AI or transcription. New typed captures may request a brief response through their visible preference. Original audio is retained before any conversion/transcription. Doubao uses the documented flash API; WebM/M4A are converted locally to derived WAV using a pinned trusted FFmpeg path, without shell or network protocols. There is no silent switch to another provider. Synthetic WAV, WebM and M4A were tested against the real deployed adapter; real microphone/privacy prompts remain a separate device gate. [Doubao protocol](https://docs.volcengine.com/docs/doubao-voice/large-model-recording-file-lite-recognition-api?lang=zh).

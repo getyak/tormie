@@ -1,0 +1,111 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { Store } from '../../server/store.mjs';
+
+function fixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-store-'));
+  const store = new Store(directory);
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const user = store.createUser('synthetic@example.invalid', 'synthetic-password-123');
+  return { store, user, directory };
+}
+
+test('six-character passwords work for registration, sign-in and updates without changing identity', t => {
+  const { store } = fixture(t);
+  assert.throws(() => store.createUser('six-character-synthetic@example.invalid', 'abc12'), /between 6/);
+  const user = store.createUser('six-character-synthetic@example.invalid', 'abc123');
+  assert.equal(store.login(user.email, 'abc123').id, user.id);
+  assert.throws(() => store.setPassword(user.id, 'def45'), /between 6/);
+  assert.equal(store.login(user.email, 'abc123').id, user.id);
+  assert.equal(store.setPassword(user.id, 'def456').id, user.id);
+  assert.equal(store.login(user.email, 'def456').id, user.id);
+  assert.throws(() => store.login(user.email, 'abc123'), /incorrect/);
+});
+
+test('originals, revisions and idempotency survive reopening the actual store', t => {
+  const { store, user, directory } = fixture(t);
+  const input = { text: '\n  Synthetic original.  \n', meta: { source: 'cli' } };
+  const one = store.createRecord(user.id, input, 'capture-1');
+  assert.equal(one.text, input.text);
+  assert.equal(store.createRecord(user.id, input, 'capture-1').id, one.id);
+  assert.throws(() => store.createRecord(user.id, { ...input, text: 'Different.' }, 'capture-1'), /idempotency/i);
+  store.updateRecord(user.id, one.id, { text: 'Edited.', expected_version: 1 }, 'edit-1');
+  assert.equal(store.getRecord(user.id, one.id).versions[0].text, input.text);
+  const second = new Store(directory);
+  assert.equal(second.getRecord(user.id, one.id).record.version, 2);
+  second.close();
+});
+
+test('account ownership and failed writes never produce sync events', t => {
+  const { store, user } = fixture(t);
+  const other = store.createUser('other@example.invalid', 'synthetic-password-456');
+  const record = store.createRecord(user.id, { text: 'Account A.' }, 'a');
+  assert.throws(() => store.getRecord(other.id, record.id), /not found/i);
+  assert.equal(store.listRecords(other.id).total, 0);
+  assert.equal(store.sync(other.id, '0').changes.length, 0);
+  const before = store.sync(user.id, '0').changes.length;
+  assert.throws(() => store.updateRecord(user.id, record.id, { text: 'Conflict.', expected_version: 99 }, 'bad'), /version/i);
+  assert.equal(store.sync(user.id, '0').changes.length, before);
+});
+
+test('stable source IDs retain repeated content and make a whole import repeatable', t => {
+  const { store, user } = fixture(t);
+  const records = ['source-a', 'source-b'].map(source_id => ({ text: 'Repeated synthetic words.', meta: { source: 'flomo', source_id } }));
+  assert.equal(store.importRecords(user.id, records, 'batch').imported, 2);
+  assert.equal(store.importRecords(user.id, records, 'batch').imported, 2);
+  const repeat = store.importRecords(user.id, records, 'second-batch');
+  assert.equal(repeat.imported, 0);
+  assert.equal(repeat.duplicates, 2);
+  assert.equal(store.listRecords(user.id).total, 2);
+});
+
+test('references open immutable versions and cannot quote another owner', t => {
+  const { store, user } = fixture(t);
+  const record = store.createRecord(user.id, { text: 'First synthetic version.' }, 'one');
+  store.updateRecord(user.id, record.id, { text: 'Second version.', expected_version: 1 }, 'edit');
+  const message = store.createMessage(user.id, { text: 'Reference this.', sources: [{ record_id: record.id, version: 1, quote: 'First synthetic version.' }] }, 'message');
+  assert.equal(message.sources[0].quote, 'First synthetic version.');
+  assert.throws(() => store.createMessage(user.id, { text: 'Bad quote.', sources: [{ record_id: record.id, version: 1, quote: 'Invented quote.' }] }, 'badquote'), /source|quote/i);
+});
+
+test('email verification and authenticated identity linking preserve one canonical UUID', t => {
+  const { store, user } = fixture(t);
+  const linked = store.resolveIdentity({ provider: 'google', subject: randomUUID(), email: user.email, email_verified: true }, user.id);
+  assert.equal(linked.id, user.id);
+  assert.deepEqual(store.publicUser(user.id).providers.sort(), ['email', 'google']);
+  assert.throws(() => store.resolveIdentity({ provider: 'apple', subject: randomUUID(), email: user.email, email_verified: true }), /link|verified/i);
+  const apple = store.resolveIdentity({ provider: 'apple', subject: 'private-relay-subject', email: 'relay@example.invalid', email_verified: true }, user.id);
+  assert.equal(apple.id, user.id);
+});
+
+test('a verified email never silently merges a new provider identity', t => {
+  const { store } = fixture(t);
+  const google = store.resolveIdentity({ provider: 'google', subject: 'synthetic-google', email: 'verified@example.invalid', email_verified: true });
+  assert.throws(() => store.resolveIdentity({ provider: 'apple', subject: 'synthetic-apple', email: 'verified@example.invalid', email_verified: true }), /link/i);
+  assert.equal(store.resolveIdentity({ provider: 'apple', subject: 'synthetic-apple', email: 'verified@example.invalid', email_verified: true }, google.id).id, google.id);
+});
+
+test('typed source words stay distinct from an attached derived transcript', t => {
+  const { store, user } = fixture(t);
+  const typed = store.createRecord(user.id, { text: 'My original caption.', kind: 'audio', meta: { source: 'web', transcript: { text: 'Derived words.', derived: true } } }, 'typed');
+  const derived = store.createRecord(user.id, { text: 'Derived words.', kind: 'audio', meta: { source: 'ios', text_layer: 'derived_transcript', transcript: { derived: true } } }, 'derived');
+  assert.equal(store.validateSources(user.id, [{ record_id: typed.id }])[0].coordinate, 'original_text');
+  assert.equal(store.validateSources(user.id, [{ record_id: derived.id }])[0].coordinate, 'derived_transcript');
+});
+
+test('attachment sources expose only the cited revision’s owned media and ignore supplied metadata', t => {
+ const {store,user}=fixture(t);const asset=randomUUID();
+ store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(asset,user.id,'a'.repeat(64),'Synthetic photo.png','image/png',42,'/unused/synthetic',new Date().toISOString());
+ const record=store.createRecord(user.id,{text:'',kind:'image',assets:[{id:asset}]},'photo');
+ const source=store.validateSources(user.id,[{record_id:record.id,version:1,purpose:'attachment',assets:[{id:'invented'}]}])[0];
+ assert.equal(source.purpose,'attachment');assert.equal(source.kind,'image');assert.equal(source.assets[0].id,asset);assert.equal(source.assets[0].path,undefined);
+ const other=store.createUser('other-media@example.invalid','synthetic-password');
+ assert.throws(()=>store.validateSources(other.id,[{record_id:record.id,purpose:'attachment'}]),/not found/i);
+ const text=store.createRecord(user.id,{text:'Synthetic text'},'text-no-media');
+ assert.throws(()=>store.validateSources(user.id,[{record_id:text.id,purpose:'attachment'}]),/attachment/i);
+ assert.throws(()=>store.validateSources(user.id,[{record_id:record.id,purpose:'execute'}]),/purpose/i);
+});

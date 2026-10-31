@@ -1,0 +1,131 @@
+/* Account records share one reading axis; time belongs to the record footer. */
+.connected-app .record-row {
+  display: block;
+  grid-template-columns: none;
+  margin-bottom: 28px;
+}
+.connected-app .record-main { max-inline-size: 68ch; }
+.connected-app .record-body p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+  line-height: 1.65;
+}
+.connected-app .record-body p.record-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+.connected-app .record-body .record-origin { margin: 0 0 6px; }
+.connected-app .connected-date { margin-bottom: 20px; font-size: .875rem; font-weight: 500; color: var(--tormie-muted); }
+.connected-app .connected-record-actions {
+  gap: 4px 10px;
+  margin-top: 6px;
+  justify-content: flex-start;
+}
+.connected-app .connected-record-actions .record-time {
+  padding: 0;
+  font-size: .75rem;
+  line-height: 1.5;
+  color: var(--tormie-muted);
+}
+.connected-app .connected-record-actions .record-version {
+  width: auto;
+  margin: 0;
+  font-size: .75rem;
+}
+.connected-app .connected-record-actions .quiet-button {
+  min-height: 36px;
+  padding: 6px;
+  font-size: .8125rem;
+  color: var(--tormie-action);
+}
+.connected-app .record-full-note { text-decoration: underline; text-underline-offset: 3px; }
+.connected-app .record-attachments {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.connected-app .record-body > .record-attachments:first-child { margin-top: 0; }
+.connected-app .record-attachments li {
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--tormie-surface);
+  border-radius: 6px;
+  line-height: 1.5;
+}
+.connected-app .record-file-name {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+}
+.connected-app .record-file-type { display: block; color: var(--tormie-muted); font-size: .75rem; }
+.connected-app .record-file-open { display: block; width: 100%; min-height: 44px; padding: 0; text-align: left; color: inherit; }
+.connected-app .record-file-open:hover { color: var(--tormie-action); }
+.connected-app .workspace-empty > .quiet-button { display: flex; margin-top: 12px; min-height: 44px; }
+
+.connected-app .context-tray {
+  max-block-size: min(33dvh, 300px);
+  overflow: auto;
+  overscroll-behavior: auto;
+  background: var(--tormie-surface);
+  padding: 12px 14px;
+  border: 1px solid var(--tormie-line);
+  border-radius: 8px;
+}
+.connected-app .context-item {
+  padding: 10px 0;
+  margin: 0;
+  min-width: 0;
+  background: transparent;
+  border-radius: 0;
+}
+.connected-app .context-item + .context-item { border-top: 1px solid var(--tormie-line); }
+.connected-app .context-item .reference-excerpt {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+  line-height: 1.6;
+  color: var(--tormie-text);
+}
+.connected-app .context-item .context-source { display: block; font-size: .75rem; color: var(--tormie-muted); }
+.connected-app .reference-actions { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 5px; }
+.connected-app .reference-actions .quiet-button { min-height: 36px; padding: 6px 0; font-size: .8125rem; color: var(--tormie-action); }
+.connected-app .message-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.connected-app .message-sources { display: grid; gap: 8px; margin-top: 12px; max-block-size: 240px; overflow: auto; }
+.connected-app .message .sent-source {
+  display: block;
+  min-width: 0;
+  min-height: 44px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--tormie-line);
+  background: var(--tormie-surface);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.connected-app .sent-source .sent-source-meta { display: block; color: var(--tormie-muted); font-size: .75rem; }
+.connected-app .sent-source .sent-source-excerpt { display: block; color: var(--tormie-action); font-size: .875rem; }
+
+.connected-app .original-asset { margin-block: 18px; overflow-wrap: anywhere; }
+.connected-app .original-asset-name { margin: 0 0 8px; font-size: .875rem; overflow-wrap: anywhere; }
+.connected-app .original-asset-name .muted { display: block; font-size: .75rem; }
+.connected-app .original-asset img,
+.connected-app .original-asset video { display: block; max-width: 100%; max-height: 50dvh; margin-bottom: 10px; }
+.connected-app #dialogBody .original-content { overflow-wrap: anywhere; }
+.connected-app #dialogBody:has(.original-content, .original-asset) .dialog-actions { flex-wrap: wrap; }
+.connected-app #dialogBody:has(.original-content, .original-asset) .dialog-actions button { white-space: normal; min-height: 44px; }
+
+@media (max-width: 600px), (pointer: coarse) {
+  .connected-app .connected-record-actions { gap: 0 6px; }
+  .connected-app .connected-record-actions .quiet-button,
+  .connected-app .reference-actions .quiet-button { min-height: 44px; }
+}

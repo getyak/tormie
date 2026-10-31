@@ -24,20 +24,20 @@ AI replies remain visually and semantically separate from the user's original wo
 
 ## Capture and reading
 
-A successful capture normally needs a short save state. Do not automatically respond with a long interpretation. Errors and offline states must describe what has actually been saved and where.
+A successful capture normally needs a short save state. Under the owner's October 30 continuation, a new interactive note may also request a brief AI response through a visible preference. Save the original first and keep that response separate; do not turn capture into an automatic long interpretation. Imports never trigger historical responses. Errors and offline states must describe what has actually been saved and where.
 
-The reading surface should remain calm and dense enough to browse real records: white backgrounds, restrained gray cards, dark text, subtle times and a shared date hierarchy. Avoid category badges and rainbow tags competing with the content.
+The reading surface should remain calm and dense enough to browse real records: white backgrounds, restrained gray surfaces, dark text, subtle times and a shared date hierarchy. Gray surfaces can group attachments, references and inputs; original text can also run openly along the date hierarchy. Avoid category badges and rainbow tags competing with the content. This is the initial visual interpretation documented in `DESIGN.md`, rather than a new storage or behavior decision.
 
 Desktop work should support wide screens, a keyboard, multimedia and cross-device continuation. It should not mechanically enlarge a phone layout. The phone conversation direction uses individual chat bubbles; record management remains compact and deliberate.
 
-A character may appear in the companion profile and first-use guidance. The final animal or object is undecided. Character behavior should not add hunger meters, streak pressure or guilt about returning.
+A character may appear in the companion profile and first-use guidance. The owner selected an anime-like folded-paper companion with large eyes. The character also supports conversation identity and brief state feedback in the prototypes; it stays outside the original-record reading flow. Character behavior should not add hunger meters, streak pressure or guilt about returning. Final production artwork remains open.
 
 ## Architecture questions to resolve
 
 Before implementation, decide how originals, media, versions, provenance and Memory are represented; how offline capture and sync conflicts are recovered; which operations stay local; what leaves the device; how tool permissions work; and how a user exports or migrates their data.
 
-No storage, encryption, sync or deployment technology is selected by this document.
+The owner subsequently selected their Mac mini for a shared backend and database. The initial implementation deliberately uses Node, SQLite WAL and private original-file storage, recorded in `docs/adr/0001-shared-service-and-client-boundaries.md`. Public/multi-node infrastructure and an end-to-end encryption design remain separate decisions.
 
 ## Current implementation boundary
 
-This repository has project documents and collaboration templates only. Earlier local concept work is reference material, not evidence of a deployed Tormie application. No real user records, credentials or account administration details have been imported.
+The default Web and SwiftUI entry points now use the real shared API. Email/password sessions, records, messages, originals, versions, scoped tokens, AI runs and transcription have actual implementations and named checks. The provided private flomo archive was imported into the owner-authorized test workspace, outside Git and without historical model dispatch. The earlier synthetic demos remain explicitly separated. Actual Google/Apple linking and signed-out Web sign-in now preserve the same workspace. Physical native OAuth/device behavior, separate Apple private-relay acceptance and broader production recovery remain open gates. See `docs/delivery-2026-10-30.md`; `docs/migration.md` and `docs/verification.md` retain the earlier migration evidence.
