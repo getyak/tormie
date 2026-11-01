@@ -70,3 +70,12 @@ The native release reuses existing generic original-attachment APIs and does not
 This entry records candidate scope only. Apple processing, build number and Private Preview availability must be recorded after the tag workflow verifies them. Physical installation, microphone/speaker, finger/haptic feel, VoiceOver speech and native OAuth remain separate acceptance work.
 
 Pre-tag local acceptance for this isolated candidate: **293 Swift checks**, three Python fixture-server checks, three internal-distribution checks, the full Node/Web/server suite and the simulator build passed. This count intentionally differs from the 383-check full working tree, because unrelated Agent/onboarding/MCP implementations and their tests are excluded. A read-only review verified the preserved capture behaviors and confirmed that server/Web sources stay at the 0.1.4 baseline.
+
+
+## 0.1.5 verified publication — November 1, 2026
+
+The [0.1.5 publishing run](https://github.com/getyak/tormie/actions/runs/41261674779) succeeded from source `6f23ced9efbb15989b88ae94e9b0086fa6afff8d`. The signed archive/export passed and build **1006** uploaded without errors. Apple processing reached `VALID`, then the existing Private Preview group reached `IN_BETA_TESTING` at 01:39 UTC on November 1. The testing notes identify 0.1.5. No public link, audience expansion, external beta review, App Store submission or backend deployment was created.
+
+The [pre-tag cloud native run](https://github.com/getyak/tormie/actions/runs/41261559492) passed on the isolated candidate before publication. Local acceptance passed 293 Swift checks, three Python fixture-server helper checks, three distribution checks, all 239 Node/Web/server tests, repository checks and the simulator build. Source review confirmed that Agent/onboarding/MCP and server/Web changes were excluded; the signed release includes only the native capture/media dependencies and the direct-recording/card-dismissal refinement. [PR #5](https://github.com/getyak/tormie/pull/5) retains the reviewable release diff.
+
+TestFlight installability is verified. Physical installation, microphone/speaker, finger/haptic feel, VoiceOver speech and native OAuth remain separate acceptance work.
