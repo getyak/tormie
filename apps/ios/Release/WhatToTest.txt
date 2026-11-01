@@ -1,5 +1,12 @@
 Tormie — Private Preview
 
+New in 0.1.6:
+• Safer account restoration: the app verifies the saved account identity before opening its cached workspace. Existing sessions need one online check after this update; verified accounts can still reopen their own saved originals offline.
+• Expired or changed sessions return to sign-in and hide the previous workspace. Original recordings, cached notes and pending saves stay on this device, bound to their original account.
+• Signing out remains effective if the device cannot confirm credential removal. Only an intentional sign-in restores access. A delayed request from a previous session cannot sign out the next account.
+
+Using synthetic content, please try signing out and reopening the app, signing into two different accounts in turn, returning after session expiry, and reopening a previously verified account while offline. Confirm that each account sees only its own originals and pending saves. These checks do not import, transcribe or analyze historical records.
+
 New in 0.1.5:
 • Record immediately from the bottom microphone. Tap to keep recording, tap again to cancel; hold and release to finish. Slide up to cancel a held recording.
 • A smaller recording review with local playback and a clear original-audio save action. Transcription stays a separate choice. Closing the review keeps the original on this device.

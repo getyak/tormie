@@ -41,18 +41,84 @@ import Foundation
       let workspace = WorkspaceStore(cache: WorkspaceDisk(cache: cache))
       workspace.serverAddress = offlineOrigin
       await workspace.configure()
-      guard workspace.session?.user.id == user.id, workspace.state?.identity == identity,
-        try audioStore.recoverable(identity: workspace.state!.identity).first?.id == draft.id,
-        workspace.config == nil, workspace.error != nil
+      guard workspace.session == nil, workspace.state == nil else {
+        print("FAIL A legacy unverified session reopened cached originals while offline")
+        exit(1)
+      }
+      print("PASS Legacy sessions require online identity verification before offline originals reopen")
+      var verifiedJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as! [String: Any]
+      verifiedJSON["verifiedEmail"] = "synthetic@example.test"
+      let verified = try JSONDecoder().decode(ServiceSession.self, from: JSONSerialization.data(withJSONObject: verifiedJSON))
+      try offlineVault.save(verified)
+      let verifiedWorkspace = WorkspaceStore(cache: WorkspaceDisk(cache: cache))
+      verifiedWorkspace.serverAddress = offlineOrigin
+      await verifiedWorkspace.configure()
+      guard verifiedWorkspace.session?.user.id == user.id, verifiedWorkspace.state?.identity == identity,
+        try audioStore.recoverable(identity: verifiedWorkspace.state!.identity).first?.id == draft.id,
+        verifiedWorkspace.config == nil, verifiedWorkspace.error != nil
       else {
         print(
           "FAIL Offline startup did not restore the authenticated owner needed to recover audio")
         exit(1)
       }
-      workspace.pause()
+      verifiedWorkspace.pause()
       print(
         "PASS Offline native startup restores the Keychain owner and recoverable recording before network configuration"
       )
+
+      if CommandLine.arguments.count > 1 {
+        let onlineOrigin = CommandLine.arguments[1]
+        let onlineVault = SessionVault(origin: onlineOrigin)
+        let requiresSignIn = "tormie.session.requires-sign-in:" + onlineOrigin
+        defer { try? onlineVault.clear(); UserDefaults.standard.removeObject(forKey: requiresSignIn) }
+        let onlineUser = ServiceUser(id: UUID(uuidString: "12345678-1234-4234-8234-123456789012")!, email: "synthetic@example.test")
+        let onlineIdentity = try WorkspaceIdentity(baseURL: URL(string: onlineOrigin)!, userID: onlineUser.id)
+        let onlineCache = WorkspaceCache(root: root.appendingPathComponent("online-cache"))
+        var original = CachedWorkspace(identity: onlineIdentity)
+        original.records = [ServiceRecord(id: "synthetic-private-cache", text: "Synthetic old owner original", kind: "text", capturedAt: "2026-11-01T00:00:00Z", version: 1)]
+        try onlineCache.save(original)
+        for token in ["synthetic-email-drift", "synthetic-missing-user"] {
+          UserDefaults.standard.removeObject(forKey: requiresSignIn)
+          try onlineVault.save(ServiceSession(user: onlineUser, accessToken: token))
+          let candidate = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache))
+          candidate.serverAddress = onlineOrigin
+          await candidate.configure()
+          guard candidate.session == nil, candidate.state == nil, try onlineVault.read() == nil,
+            try onlineCache.load(identity: onlineIdentity)?.records.count == 1 else {
+            print("FAIL Online identity rejection exposed or destroyed old cached originals")
+            exit(1)
+          }
+        }
+        UserDefaults.standard.removeObject(forKey: requiresSignIn)
+        try onlineVault.save(ServiceSession(user: onlineUser, accessToken: "synthetic-valid"))
+        let matched = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache))
+        matched.serverAddress = onlineOrigin
+        await matched.configure()
+        guard matched.session?.user.id == onlineUser.id,
+          let verifiedSaved = try onlineVault.read(), verifiedSaved.canRestoreOffline else {
+          print("FAIL Online identity proof did not preserve the verified offline contract")
+          exit(1)
+        }
+        matched.pause()
+        print("PASS Online UUID/email proof gates legacy caches, clears rejected credentials and permits verified offline recovery")
+        UserDefaults.standard.set(true, forKey: requiresSignIn)
+        let signedOut = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache))
+        signedOut.serverAddress = onlineOrigin
+        await signedOut.configure()
+        guard signedOut.session == nil, signedOut.state == nil,
+          UserDefaults.standard.bool(forKey: requiresSignIn) else {
+          print("FAIL A valid residual credential bypassed explicit sign-out during online startup")
+          exit(1)
+        }
+        await signedOut.login(email: "synthetic@example.test", password: "synthetic-password", register: false)
+        guard signedOut.session?.user.id == onlineUser.id,
+          !UserDefaults.standard.bool(forKey: requiresSignIn) else {
+          print("FAIL Explicit sign-in did not recover the intended owner after a failed credential deletion")
+          exit(1)
+        }
+        signedOut.pause()
+        print("PASS Explicit sign-out survives a residual valid credential; only deliberate sign-in restores access")
+      }
 
     } catch {
       print("FAIL " + error.localizedDescription)

@@ -10,6 +10,28 @@ struct ServiceSession: Codable, Sendable {
   var user: ServiceUser
   var accessToken: String
   var expiresAt: String?
+  // Old sessions have no proof marker and must verify online before reopening a cache.
+  var verifiedEmail: String?
+  static func normalizedEmail(_ value: String?) -> String? {
+    guard let email = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      !email.isEmpty else { return nil }
+    return email
+  }
+  func matches(_ candidate: ServiceUser?) -> Bool {
+    candidate?.id == user.id
+      && Self.normalizedEmail(candidate?.email) == Self.normalizedEmail(user.email)
+  }
+  var canRestoreOffline: Bool {
+    guard let email = Self.normalizedEmail(user.email), verifiedEmail == email else { return false }
+    if let expiresAt {
+      let fractional = ISO8601DateFormatter()
+      fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      guard let expiry = fractional.date(from: expiresAt) ?? ISO8601DateFormatter().date(from: expiresAt)
+      else { return false }
+      return expiry > Date()
+    }
+    return true
+  }
 }
 struct AuthResponse: Decodable, Sendable {
   var user: ServiceUser?
@@ -200,15 +222,27 @@ private struct FailureResponse: Decodable {
 struct ServiceClient: Sendable {
   let baseURL: URL
   var token: String? = nil
+  private let expectedUserID: UUID?
+  private let onAuthenticationFailure: (@Sendable () async -> Void)?
   private var decoder: JSONDecoder {
     let value = JSONDecoder()
     value.keyDecodingStrategy = .convertFromSnakeCase
     return value
   }
-  init(baseURL: URL, token: String? = nil) throws {
+  init(baseURL: URL, token: String? = nil, expectedUserID: UUID? = nil,
+    onAuthenticationFailure: (@Sendable () async -> Void)? = nil) throws {
     _ = try WorkspaceIdentity(baseURL: baseURL, userID: UUID())
     self.baseURL = baseURL
     self.token = token
+    self.expectedUserID = expectedUserID
+    self.onAuthenticationFailure = onAuthenticationFailure
+  }
+  private func checkAuthentication(status: Int, data: Data = Data()) async throws {
+    let code = status == 409 ? (try? decoder.decode(FailureResponse.self, from: data).error.code) : nil
+    if status == 401 || code == "user_context_required" || code == "user_context_mismatch" {
+      await onAuthenticationFailure?()
+      throw WorkspaceError.notAuthenticated
+    }
   }
   func request<T: Decodable & Sendable>(
     _ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
@@ -232,6 +266,7 @@ struct ServiceClient: Sendable {
     req.setValue("application/json", forHTTPHeaderField: "Accept")
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
     if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    if let expectedUserID { req.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
     if let idempotency { req.setValue(idempotency, forHTTPHeaderField: "Idempotency-Key") }
     if let filename {
       req.setValue(
@@ -245,7 +280,7 @@ struct ServiceClient: Sendable {
     defer { session.finishTasksAndInvalidate() }
     let (data, response) = try await session.data(for: req)
     guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
-    if http.statusCode == 401 { throw WorkspaceError.notAuthenticated }
+    try await checkAuthentication(status: http.statusCode, data: data)
     guard (200...299).contains(http.statusCode) else {
       let message =
         (try? decoder.decode(FailureResponse.self, from: data).error.message)
@@ -376,11 +411,15 @@ struct ServiceClient: Sendable {
     let url = baseURL.appendingPathComponent("api/v1/assets/" + asset.id)
     var request = URLRequest(url: url)
     if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-    let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+    if let expectedUserID { request.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.httpShouldSetCookies = false
+    let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
     let (data, response) = try await session.data(for: request)
-    guard let status = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(status)
-    else { throw WorkspaceError.invalidResponse }
+    guard let status = (response as? HTTPURLResponse)?.statusCode else { throw WorkspaceError.invalidResponse }
+    try await checkAuthentication(status: status, data: data)
+    guard (200...299).contains(status) else { throw WorkspaceError.invalidResponse }
     return data
   }
   /// Automatic image previews use a bounded, memory-only reader. Original export keeps `bytes`.
@@ -405,6 +444,7 @@ struct ServiceClient: Sendable {
     request.setValue("image/*", forHTTPHeaderField: "Accept")
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
     if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    if let expectedUserID { request.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
     let configuration = URLSessionConfiguration.ephemeral
     configuration.urlCache = nil
     configuration.httpCookieStorage = nil
@@ -417,7 +457,11 @@ struct ServiceClient: Sendable {
       try Task.checkCancellation()
       let (stream, response) = try await session.bytes(for: request)
       guard let http = response as? HTTPURLResponse else { throw PreviewReadError.invalidResponse }
-      if http.statusCode == 401 { throw WorkspaceError.notAuthenticated }
+      if http.statusCode == 409 {
+        var failure = Data()
+        for try await byte in stream { failure.append(byte); if failure.count >= 4096 { break } }
+        try await checkAuthentication(status: http.statusCode, data: failure)
+      } else { try await checkAuthentication(status: http.statusCode) }
       guard http.statusCode == 200 else { throw PreviewReadError.invalidResponse }
       guard http.mimeType?.lowercased().hasPrefix("image/") == true else {
         throw PreviewReadError.unsupportedType
