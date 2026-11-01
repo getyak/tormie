@@ -2,13 +2,19 @@
 
 Status: active implementation contract. The October 30 baseline runs on the owner-private shared service, with actual acceptance recorded in [the delivery record](delivery-2026-10-30.md). The October 31 conversation-media additions and retry-order correction are deployed as `20261031-composer-0.1.3`; [operations](operations.md) records real HTTPS/provider checks. Native publication remains separate; see [the release record](testflight.md).
 
-Base path: `/api/v1`. All timestamps are ISO 8601 with offsets; user IDs are stable Tormie UUIDs. The backend origin plus user ID defines a realm. New provider identities never merge existing accounts by email, including verified matches. Google/Apple identities link only after authenticating the existing account; Apple private-relay addresses require the same explicit linking.
+Base path: `/api/v1`. All timestamps are ISO 8601 with offsets; user IDs are stable Tormie UUIDs. The backend origin plus user ID defines a realm. New provider identities never merge existing accounts by email, including verified matches. Google/Apple identities link only after authenticating the existing account and matching its verified email. Different emails, including Apple private-relay addresses, use separate accounts; historical cross-email bindings are rejected.
 
 ## Transport and errors
 
 JSON requests and responses. Errors: `{ "error": { "code": "unauthorized", "message": "Sign in to continue.", "retryable": false }, "request_id": "uuid" }`. Status codes retain meaning (401 session, 403 scope, 409 version/idempotency conflict, 413 size, 429 limit, 503 dependency unavailable). Cookies are HTTP-only, same-site Lax and secure on HTTPS. Native/CLI/MCP may use a bearer session or scoped API token. Never put permanent tokens in URLs.
 
 Record, message, conversation, import and feedback writes bind `Idempotency-Key` to their payload. Replaying the same key/payload returns its receipt; a changed payload returns 409. Binary upload retries deduplicate by authenticated owner, hash and filename. Authentication and token issuance retain their own lifecycle semantics. All reads/writes are account scoped; browser mutations enforce origin, and user-data responses are `private, no-store`.
+
+Cookie-authenticated data requests require `X-Tormie-User-ID` with the UUID bound by the client before that request. Bootstrap configuration, session discovery, email sign-in/registration, one-use exchange and ordinary provider sign-in do not require that context. Missing context returns `409 user_context_required`; a changed account returns `409 user_context_mismatch`. Clients clear the old workspace and preserve queued originals under their original owner. Bearer clients remain compatible without a context header; any provided context must match.
+
+DOM media URLs and explicit provider-link navigation may instead use `?owner=<expected UUID>` on `/assets/:id` and `/auth/google|apple/start?link=true`. Other data routes require the header. Duplicate or conflicting contexts are rejected. `/config` advertises `capabilities.identity_context: true` and `auth.identity_policy: "email-scoped-v1"`.
+
+Startup rejects stored provider-email/account mismatches with `identity_email_migration_required` before workers start. Offline ownership repair must precede service startup; a restored database with an invalid binding cannot reopen the old shared workspace.
 
 ## Configuration and authentication
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Keep different verified provider emails in separate accounts, reject historical cross-email bindings and stop startup before background work when stored ownership is inconsistent.
+- Bind browser reads, writes, media and provider-link navigation to the intended account; retain queued originals under their original owner after a cookie changes.
+
 ## 0.1.5 — 2026-11-01
 
 - Start a voice recording directly from the bottom microphone. Tap again to cancel, or hold and release to finish; slide up to cancel a held recording.

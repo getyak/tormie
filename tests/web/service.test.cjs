@@ -67,7 +67,7 @@ test('browser cookies persist real service records and messages across clients w
   assert.equal(await otherPage.locator('.message.user').count(), 0);
   // A failed ASR call retained this synthetic original before a note existed.
   const originalAudio = Buffer.from('RIFF\u0004\u0000\u0000\u0000WAVE-SYNTHETIC-RECOVERY-TEST');
-  const failedASR = await first.request.post(origin + '/api/v1/voice/transcribe', { headers: { Origin: origin, 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-recovery.wav', 'Idempotency-Key': 'synthetic-asr-recovery' }, data: originalAudio });
+  const failedASR = await first.request.post(origin + '/api/v1/voice/transcribe', { headers: { Origin: origin, 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-recovery.wav', 'Idempotency-Key': 'synthetic-asr-recovery', 'X-Tormie-User-ID': owner.id }, data: originalAudio });
   assert.equal(failedASR.status(), 503);
   const partial = await failedASR.json();
   assert.ok(partial.asset?.id);
@@ -138,7 +138,7 @@ test('foreground polling automatically displays independent peer writes within t
   for (let i = 1; i <= 3; i++) {
     const content = 'SYNC_ARRIVAL_SYNTHETIC_' + i;
     const start = performance.now();
-    const saved = await peer.request.post(origin + '/api/v1/records', { headers: { Origin: origin, 'Idempotency-Key': randomUUID() }, data: { text: content, meta: { source: 'cli' } } });
+    const saved = await peer.request.post(origin + '/api/v1/records', { headers: { Origin: origin, 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': owner.id }, data: { text: content, meta: { source: 'cli' } } });
     assert.equal(saved.status(), 201);
     await page.getByText(content, { exact: true }).waitFor({ state: 'visible', timeout: 3000 });
     const elapsed = performance.now() - start; samples.push(Math.round(elapsed));
@@ -169,7 +169,7 @@ test('native transcript bodies keep derived labels and original audio while type
   const login = await context.request.post(origin + '/api/v1/auth/email/login', { data: { email: user.email, password: 'synthetic-provenance-password', client: 'native' } });
   assert.equal(login.status(), 200);
   const originalAudio = Buffer.from('RIFF\u0000\u0000\u0000\u0000WAVE-SYNTHETIC-ORIGINAL-AUDIO');
-  const upload = await context.request.post(origin + '/api/v1/assets', { headers: { 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-native-original.wav', 'Idempotency-Key': randomUUID() }, data: originalAudio });
+  const upload = await context.request.post(origin + '/api/v1/assets', { headers: { 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-native-original.wav', 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': user.id }, data: originalAudio });
   const asset = (await upload.json()).asset;
   const definitions = [
     { text: 'Synthetic native derived body.', meta: { source: 'ios', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'synthetic-ASR', original_asset_id: asset.id } } },
@@ -178,7 +178,7 @@ test('native transcript bodies keep derived labels and original audio while type
     { text: 'Synthetic explicit original native caption.', meta: { source: 'ios', text_layer: 'original_text', transcript: { derived: true, provider: 'synthetic-ASR' } } }
   ];
   for (const record of definitions) {
-    const saved = await context.request.post(origin + '/api/v1/records', { headers: { 'Idempotency-Key': randomUUID() }, data: { ...record, kind: 'audio', assets: [asset] } });
+    const saved = await context.request.post(origin + '/api/v1/records', { headers: { 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': user.id }, data: { ...record, kind: 'audio', assets: [asset] } });
     assert.equal(saved.status(), 201);
   }
   const page = await context.newPage(), errors = []; page.on('pageerror', error => errors.push(error.message));

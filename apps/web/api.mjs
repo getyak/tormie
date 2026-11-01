@@ -17,19 +17,30 @@ export function canonicalAsset(value) {
 }
 
 export class TormieAPI {
-  constructor() { this.csrf = ''; this.timings = []; }
-  async request(path, { method = 'GET', body, signal, headers = {}, idempotencyKey } = {}) {
+  constructor() { this.csrf = ''; this.timings = []; this.userID = null; this.binding = 0; }
+  bindUser(userID = null) {
+    if (userID !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userID)) throw new APIError('Sign in to the intended account.', 409, 'user_context_required');
+    this.userID = userID; this.binding++; this.csrf = '';
+  }
+  async request(path, { method = 'GET', body, signal, headers = {}, idempotencyKey, expectedUserID } = {}) {
+    const userID = this.userID, binding = this.binding;
+    const publicRequest = ['/config', '/auth/session', '/auth/email/login', '/auth/email/register', '/auth/exchange'].includes(path.split('?')[0]);
+    if (!publicRequest && !userID) throw new APIError('Sign in to the intended account.', 409, 'user_context_required');
+    if (expectedUserID !== undefined && expectedUserID !== userID) throw new APIError('The account changed. Reopen the requested item.', 0, 'user_context_stale');
     const start = performance.now();
     const multipart = body instanceof FormData;
     const binary = body instanceof Blob;
     const options = { method, credentials: 'same-origin', cache: 'no-store', signal,
       headers: { Accept: 'application/json', ...(body && !multipart ? { 'Content-Type': binary ? (body.type || 'application/octet-stream') : 'application/json' } : {}),
         ...(method !== 'GET' ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID(), ...(this.csrf ? { 'X-CSRF-Token': this.csrf } : {}) } : {}), ...headers } };
+    options.headers = new Headers(options.headers);
+    if (!publicRequest) options.headers.set('X-Tormie-User-ID', userID);
     if (body !== undefined) options.body = multipart || binary ? body : JSON.stringify(body);
     try {
       const response = await fetch('/api/v1' + path, options);
       const contentType = response.headers.get('content-type') || '';
       const result = contentType.includes('json') ? await response.json() : {};
+      if (binding !== this.binding || userID !== this.userID) throw new APIError('The account changed. Reopen the requested item.', 0, 'user_context_stale');
       if (!response.ok) { const error = new APIError(result.error?.message || result.message || (response.status === 401 ? 'Your session ended. Sign in again.' : 'The request did not finish. Try again.'), response.status, result.error?.code || result.code, result.asset); error.retryable = result.error?.retryable; throw error; }
       if (result.csrfToken) this.csrf = result.csrfToken;
       return result;
@@ -57,7 +68,14 @@ export const plainOriginal = record => {
   parsed.querySelectorAll('p,div,li').forEach(element => element.append('\n'));
   return parsed.body.textContent || '';
 };
-export function safeMediaURL(value) {
-  if (typeof value !== 'string') return null;
-  try { const url = new URL(value, location.origin); return url.origin === location.origin && !url.username && !url.password && !url.search && !url.hash && /^\/api\/v1\/assets\/[0-9a-f-]+$/i.test(url.pathname) ? url.href : null; } catch { return null; }
+export function safeMediaURL(value, userID) {
+  if (typeof value !== 'string' || typeof userID !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userID)) return null;
+  try {
+    const url = new URL(value, location.origin);
+    if (url.origin !== location.origin || url.username || url.password || url.hash || !/^\/api\/v1\/assets\/[0-9a-f-]+$/i.test(url.pathname)) return null;
+    const query = [...url.searchParams];
+    if (query.length && (query.length !== 1 || query[0][0] !== 'owner' || query[0][1] !== userID)) return null;
+    url.searchParams.set('owner', userID);
+    return url.href;
+  } catch { return null; }
 }
