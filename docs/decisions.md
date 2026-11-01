@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-11-01 — Separate test and private account ownership
+
+The assistant testing account and the owner's private account must have separate identities and workspaces. Multiple provider methods may share an account only when their verified email matches the account. Different emails cannot be linked or merged; earlier cross-email shared-UUID observations describe an incorrect binding.
+
+Browser requests bind their expected account before reading or writing, including media and provider-link navigation. A cookie replacement with another account requires fresh sign-in; queued originals remain with their original owner. Startup refuses invalid stored identity bindings before starting background work. These source-control guards do not migrate account data or deploy a new client.
+
 ## 2026-10-30 — Email password minimum
 
 The owner requested lowering the Web-only ten-character restriction to six characters. The implementation accepts six or more characters, matching the existing shared server. Web registration, sign-in and password updates use that same threshold and matching copy. Existing identities and record ownership retain their current rules.

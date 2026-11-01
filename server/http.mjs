@@ -8,9 +8,10 @@ import { RunService } from './runs.mjs';
 import { transcribeAudio } from './voice.mjs';
 import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
+import { requireIdentityContext, assertIdentityEmailIntegrity } from './identity-context.mjs';
 
 const SCOPES = ['records:read', 'records:write', 'messages:read', 'messages:write', 'agent:run'];
-const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
+const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_email_mismatch', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
 const date = () => new Date().toISOString();
 const cookieName = 'tormie_session';
 const json = (response, status, body) => { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' }).end(JSON.stringify(body)); };
@@ -33,7 +34,7 @@ const key = request => request.headers['idempotency-key'] || null;
 
 export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
   const releaseInstance = acquireInstance(config.directory);
-  try { store ||= new Store(config.directory); } catch (error) { releaseInstance(); throw error; }
+  try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
   oauth ||= new OAuthBroker({ store, config, fetchImpl });
   runs ||= new RunService({ store, config, fetchImpl });
   const discoverSharedSignIn = !config.public_url && config.shared_service_url ? sharedSignIn(config.shared_service_url, fetchImpl) : null;
@@ -83,7 +84,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { identity_context: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
     const supplied = bearer(request); let session = null;
     if (supplied) { try { session = store.authenticate(supplied); } catch (error) { if (path !== '/auth/session') throw error; } }
     if (path === '/auth/callback' && ['GET', 'POST'].includes(method)) {
@@ -100,6 +101,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (method === 'GET' && authStart) {
       limitRate(request, 'oauth');
       const linking = url.searchParams.get('link') === 'true'; if (linking && !session) fail(401, 'session_required', 'Sign in before linking a provider.'); if (linking) sessionOnly(session);
+      if (linking) requireIdentityContext(request, session, path, url);
       const started = oauth.start(authStart[1], { origin, linkUserId: linking ? session.user_id : null, linkSessionHash: linking ? session.hash : null, client: url.searchParams.get('client') || 'web', nativeRedirect: url.searchParams.get('redirect_uri') || null });
       response.setHeader('Set-Cookie', `tormie_flow=${started.state}; Path=/api/v1/auth; HttpOnly; SameSite=${origin.startsWith('https:') ? 'None; Secure' : 'Lax'}; Max-Age=600`);
       response.writeHead(302, { Location: started.url }).end(); return;
@@ -121,6 +123,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (!row || Date.parse(row.expires_at) <= Date.now()) fail(401, 'code_expired', 'This one-use code expired or was already used.');
       const token = store.issueSession(row.user_id); return json(response, 200, sessionResult(store.publicUser(row.user_id), token, origin, 'native'));
     }
+    requireIdentityContext(request, session, path, url);
     if (!session) fail(401, 'unauthorized', 'Sign in to continue.');
     const user = session.user_id;
     if (method === 'POST' && path === '/auth/logout') { store.revoke(supplied); store.db.prepare("DELETE FROM oauth_flows WHERE json_extract(data,'$.linkUserId')=?").run(user); setCookie(response, origin, '', new Date(0).toISOString()); return json(response, 200, { ok: true }); }

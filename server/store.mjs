@@ -96,17 +96,25 @@ export class Store {
     if (!['google', 'apple'].includes(provider) || typeof subject !== 'string' || !subject || !email_verified) fail(401, 'unverified_identity', 'Provider identity must be verified.');
     const realm = identity.realm || provider;
     return this.transaction(() => {
-      const previous = this.db.prepare('SELECT user_id FROM identities WHERE provider=? AND subject=? AND realm=?').get(provider, subject, realm);
-      if (previous) { if (linkUser && previous.user_id !== linkUser) fail(409, 'identity_in_use', 'This provider is linked to another account.'); return this.publicUser(previous.user_id); }
+      const normalized = emailAddress(typeof email === 'string' ? email.trim() : email);
+      const previous = this.db.prepare('SELECT user_id,email FROM identities WHERE provider=? AND subject=? AND realm=?').get(provider, subject, realm);
+      if (previous) {
+        if (linkUser && previous.user_id !== linkUser) fail(409, 'identity_in_use', 'This provider is linked to another account.');
+        const user = this.publicUser(previous.user_id);
+        if (emailAddress(user.email) !== normalized || !previous.email || emailAddress(previous.email.trim()) !== normalized) fail(409, 'identity_email_mismatch', 'Different email addresses require separate accounts. Sign in with this provider separately.');
+        return user;
+      }
       let user;
-      if (linkUser) user = this.publicUser(linkUser);
+      if (linkUser) {
+        user = this.publicUser(linkUser);
+        if (emailAddress(user.email) !== normalized) fail(409, 'identity_email_mismatch', 'Different email addresses require separate accounts. Sign in with this provider separately.');
+      }
       else {
-        const normalized = emailAddress(email);
         const existing = this.db.prepare('SELECT * FROM users WHERE email=?').get(normalized);
         if (existing) fail(409, 'explicit_link_required', 'Sign in to your existing account, then explicitly link this provider. An email match does not merge accounts.');
         const id = randomUUID(); this.db.prepare('INSERT INTO users(id,email,email_verified,created_at) VALUES(?,?,1,?)').run(id, normalized, now()); user = this.publicUser(id);
       }
-      this.db.prepare('INSERT INTO identities VALUES(?,?,?,?,?)').run(provider, subject, realm, user.id, email || null);
+      this.db.prepare('INSERT INTO identities VALUES(?,?,?,?,?)').run(provider, subject, realm, user.id, normalized);
       return this.publicUser(user.id);
     });
   }

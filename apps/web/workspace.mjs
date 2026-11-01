@@ -94,7 +94,11 @@ function bindProviders(root = document, link = false) {
     const shared = button.hasAttribute('data-shared-provider') ? sharedSignInDetails() : null;
     if (button.hasAttribute('data-shared-provider') && (!shared || link || !shared.providers.includes(button.dataset.provider))) return;
     const url = new URL('/api/v1/auth/' + button.dataset.provider + '/start', shared?.origin || location.origin);
-    if (link) url.searchParams.set('link', 'true');
+    if (link) {
+      if (!state.user) return;
+      url.searchParams.set('link', 'true');
+      url.searchParams.set('owner', state.user.id);
+    }
     location.assign(url.href);
   });
 }
@@ -126,6 +130,14 @@ function beginAuthAttempt() {
   return attempt;
 }
 function authGate(message = '', unavailable = false) {
+  state.epoch++;
+  api.bindUser(null);
+  state.outboxFlushing?.controller?.abort();
+  clearInterval(refreshTimer); clearTimeout(searchTimer);
+  state.runTimers.forEach(clearTimeout); state.runTimers.clear();
+  clearSelectedFiles(); discardVoice();
+  state.user = null; state.records = []; state.messages = []; state.contexts = []; state.queued = [];
+  state.captureMutation = null; state.messageMutation = null;
   pendingAuthAttempt?.stop('superseded'); pendingAuthAttempt?.finish();
   quietWorkspace?.dispose(); quietWorkspace = null;
   composerControls?.dispose(); composerControls = null;
@@ -280,6 +292,7 @@ async function openSession(result) {
   state.epoch++;
   state.user = result.user || result.account;
   if (!state.user) { await boot(); return; }
+  api.bindUser(state.user.id);
   clearSelectedFiles(); discardVoice();
   state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
   shell();
@@ -368,13 +381,13 @@ async function request(path, options) {
   const epoch = state.epoch;
   try { const result = await api.request(path, options); if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.'); return result; }
   catch (error) {
-    if (error.status === 401 && state.user) {
+    if ((error.status === 401 || (error.status === 409 && ['user_context_required', 'user_context_mismatch'].includes(error.code))) && state.user && epoch === state.epoch) {
       clearInterval(refreshTimer);
       state.epoch++;
       state.user = null; state.records = []; state.messages = []; state.contexts = []; state.queued = [];
       // Keep unsaved words reachable in this tab while reauthentication happens.
       const capture = $('#captureInput')?.value || '', chat = $('#chatInput')?.value || '';
-      authGate('Your session ended. Sign in to continue.');
+      authGate(error.status === 409 ? 'The signed-in account changed. Sign in again before continuing. Queued originals remain with their original account.' : 'Your session ended. Sign in to continue.');
       if (capture || chat) dialog('Unsaved words', `<p>Your session ended before these words were saved. Copy them before signing in.</p>${capture ? `<h3>Record draft</h3><pre class="original-content">${esc(capture)}</pre>` : ''}${chat ? `<h3>Message draft</h3><pre class="original-content">${esc(chat)}</pre>` : ''}`);
     }
     throw error;
@@ -479,7 +492,7 @@ async function openOriginal(id, citedVersion) {
     if (!record) throw new APIError(citedVersion ? 'The referenced version is unavailable. The current version was not substituted.' : 'The original is unavailable. Try again.');
     const media = recordAssets(record).map(asset => {
       const name = recordAssetName(asset, record);
-      const url = safeMediaURL(asset.url || (asset.id ? '/api/v1/assets/' + asset.id : ''));
+      const url = safeMediaURL(asset.url || (asset.id ? '/api/v1/assets/' + asset.id : ''), state.user?.id);
       const identity = `<p class="original-asset-name">${esc(name)}<span class="muted">${esc(recordAssetType(asset, record))}</span></p>`;
       if (!url) return `<section class="original-asset">${identity}<p class="dialog-note">Original file unavailable · external files are not loaded automatically.</p></section>`;
       if ((asset.mime_type || '').startsWith('audio/') || record.kind === 'audio') return `<section class="original-asset">${identity}<audio aria-label="Original audio" controls preload="none" src="${esc(url)}"></audio><a href="${esc(url)}" download="${esc(name)}">Download original audio</a></section>`;
@@ -580,7 +593,7 @@ function conversationSource(source, assistant = false) {
   if (assistant || source.purpose !== 'attachment') return button;
   const media = (source.assets || []).map(asset => {
     const preview = asset.mime_type?.startsWith('image/') ? (source.viewing_asset || asset) : asset;
-    const url = safeMediaURL(preview.url || '/api/v1/assets/' + preview.id);
+    const url = safeMediaURL(preview.url || '/api/v1/assets/' + preview.id, state.user?.id);
     if (!url) return '';
     if (/^image\/(png|jpeg|gif|webp)$/.test(preview.mime_type || '')) return `<img class="chat-original-image" src="${esc(url)}" alt="Attached photo" loading="lazy">`;
     if (preview.mime_type?.startsWith('audio/')) return `<audio controls preload="none" aria-label="Voice message" src="${esc(url)}"></audio>`;
@@ -742,14 +755,15 @@ async function flushOutbox() {
         if (item.stage === 'pending') {
           for (const original of waiting.media || []) {
             if (original.uploaded) continue;
-            const uploaded = await request('/assets', { method: 'POST', body: original.blob, headers: { 'Content-Type': original.mime, 'X-Filename': encodeURIComponent(original.filename), 'X-Content-SHA256': original.sha256 || await sha256(original.blob) }, idempotencyKey: original.key, signal: flight.controller.signal });
+            const uploaded = await request('/assets', { method: 'POST', body: original.blob, headers: { 'Content-Type': original.mime, 'X-Filename': encodeURIComponent(original.filename), 'X-Content-SHA256': original.sha256 || await sha256(original.blob) }, idempotencyKey: original.key, signal: flight.controller.signal, expectedUserID: owner });
             const asset = canonicalAsset(uploaded.asset);
             if (!asset || asset.sha256 !== original.sha256 || asset.size_bytes !== original.blob.size) throw new APIError('The service did not confirm the original file bytes. The device copy is retained.', 502, 'sync_asset_ack_invalid');
             waiting = await outbox.mediaUploaded(owner, item.id, original.id, asset);
             if (!waiting) break;
           }
           if (!waiting) continue;
-          const result = await request(item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: waiting.body, idempotencyKey: item.key, signal: flight.controller.signal });
+          if (!state.user || state.epoch !== epoch) break;
+          const result = await request(item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: waiting.body, idempotencyKey: item.key, signal: flight.controller.signal, expectedUserID: owner });
           if ((item.kind === 'record' ? result.record?.id : result.message?.id) !== item.id) throw new APIError('The service did not confirm this queued item. Its device original is retained.', 502, 'sync_ack_invalid');
           accountAcknowledged = true;
           if (item.kind === 'record') recordsChanged = true; else messagesChanged = true;
@@ -759,7 +773,8 @@ async function flushOutbox() {
           if (item.kind === 'message') watchRun(result.run);
         }
         if (waiting?.stage === 'feedback') {
-          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: {}, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal });
+          if (!state.user || state.epoch !== epoch) break;
+          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: {}, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
           if (!feedback.run?.id) throw new APIError('The original is saved. The brief response request was not confirmed.', 502, 'sync_feedback_ack_invalid');
           await outbox.remove(owner, waiting.id);
           watchRun(feedback.run, 0, { kind: 'capture', recordId: waiting.id });
@@ -816,7 +831,7 @@ async function showOutbox() {
 }
 function account() {
   const identities = state.user.identities || (state.user.providers || []).map(provider => ({ provider }));
-  dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in here to keep the same account and records. Sign in to this account before linking another provider, including an Apple private-relay address.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${providersMarkup(true)}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
+  dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in with the same verified email to keep this account and its records. A different email, including an Apple private-relay address, uses a separate account.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${providersMarkup(true)}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', `<button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><details><summary>${identities.some(identity => identity.provider === 'email') ? 'Update email password' : 'Add email password'}</summary><form id="passwordForm"><p class="muted">Changes the password for this account. Your account ID and records stay the same.</p><label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="256" required><button type="submit" id="savePassword" class="solid-button">Save password</button><p id="passwordStatus" role="status"></p></form></details>`);
   $('#accountOutbox').onclick = showOutbox;
   $('#recoverUploads').onclick = () => recoverUploads();
@@ -845,7 +860,7 @@ async function recoverUploads(cursor = null, previous = []) {
     const result = await request('/assets?' + params);
     if (revision !== dialogRevision || !$('#accountDialog').open) return;
     const assets = (Array.isArray(result.assets) ? result.assets : []).slice(0, 50).map(canonicalAsset).filter(Boolean);
-    $('#recoveryList').innerHTML = assets.length ? assets.map(asset => `<article class="recovery-upload" data-recovery-asset="${token(asset.id)}"><div><strong>${esc(asset.filename || 'Original upload')}</strong><span class="muted">${esc(asset.mime_type || 'File')} · ${Number(asset.size_bytes || 0).toLocaleString()} bytes${asset.created_at ? ' · ' + esc(date(asset.created_at)) : ''}</span></div><div class="recovery-actions"><a href="${esc(safeMediaURL(asset.url))}" download="${esc(asset.filename || 'original')}">Download original</a><button type="button" class="quiet-button" data-recover-upload="${token(asset.id)}">Save as note</button></div><p class="recovery-status muted" role="status">Uploaded original · not yet a note</p></article>`).join('') : '<p>No unsaved uploads were found in this account.</p>';
+    $('#recoveryList').innerHTML = assets.length ? assets.map(asset => `<article class="recovery-upload" data-recovery-asset="${token(asset.id)}"><div><strong>${esc(asset.filename || 'Original upload')}</strong><span class="muted">${esc(asset.mime_type || 'File')} · ${Number(asset.size_bytes || 0).toLocaleString()} bytes${asset.created_at ? ' · ' + esc(date(asset.created_at)) : ''}</span></div><div class="recovery-actions"><a href="${esc(safeMediaURL(asset.url, state.user?.id))}" download="${esc(asset.filename || 'original')}">Download original</a><button type="button" class="quiet-button" data-recover-upload="${token(asset.id)}">Save as note</button></div><p class="recovery-status muted" role="status">Uploaded original · not yet a note</p></article>`).join('') : '<p>No unsaved uploads were found in this account.</p>';
     const next = typeof result.next_cursor === 'string' ? result.next_cursor : null;
     $('#recoveryPages').innerHTML = `<button type="button" id="newerUploads" class="quiet-button" aria-label="Newer uploads" ${previous.length ? '' : 'disabled'}>← Newer</button><span>Up to 50 uploads per page</span><button type="button" id="olderUploads" class="quiet-button" aria-label="Older uploads" ${next ? '' : 'disabled'}>Older →</button>`;
     $('#newerUploads').onclick = () => { if (previous.length) recoverUploads(previous.at(-1), previous.slice(0, -1)); };

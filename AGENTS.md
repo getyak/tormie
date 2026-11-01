@@ -26,3 +26,9 @@ Keep credentials, private records, account-specific administration links, local 
 The owner authorized the supplied private flomo archive for import and local reconciliation. That does not authorize putting its contents in fixtures, screenshots, logs, telemetry or automatic model/ASR calls. New capture feedback and explicit transcription remain separate visible actions. API tokens require source/history read scopes before they can include those data in a write or model request.
 
 The domain is registered. DNS, email and deployment changes are separate operations and should follow the user's current authorization and the actual environment.
+
+## Account boundaries
+
+The assistant testing account and the owner's private account are distinct accounts. Different email addresses must not be linked or merged. Multiple sign-in methods may share an account only when their verified email matches that account. A previous cross-email binding is an error, not authorization to use private data.
+
+Routine testing uses the dedicated assistant test workspace and synthetic content. Private-account operations require the owner's specific authorization. Never use a workspace with unresolved account ownership for testing; limit necessary boundary audits to identity metadata.
