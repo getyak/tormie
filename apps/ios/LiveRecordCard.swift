@@ -62,12 +62,12 @@ struct LiveRecordRow: View {
           HStack(alignment: .top, spacing: 12) {
             originalText
             LiveImagePreview(client: client, identity: identity, asset: imageAsset,
-              height: 76, compact: true).frame(width: 96)
+              height: 76, compact: true, opensViewer: true).frame(width: 96)
           }
         } else { originalText }
       }
       if let imageAsset, record.text.isEmpty {
-        LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 180)
+        LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 340, adaptive: true, opensViewer: true)
       }
       if imageAsset == nil, record.kind != "text" || !(record.assets ?? []).isEmpty {
         Label(attachmentName, systemImage: attachmentSymbol)

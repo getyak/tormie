@@ -42,7 +42,7 @@ struct AudioDraftStore: Sendable {
     let draft = try JSONDecoder().decode(
       AudioDraft.self, from: Data(contentsOf: manifestURL(identity: identity, id: id)))
     guard draft.identity == identity else { throw AudioDraftError.wrongOwner }
-    guard draft.id == id, ["recording", "ready", "linked"].contains(draft.phase) else {
+    guard draft.id == id, ["recording", "ready", "linked", "canceled"].contains(draft.phase) else {
       throw AudioDraftError.invalidManifest
     }
     return draft
@@ -65,12 +65,22 @@ struct AudioDraftStore: Sendable {
       let draft = try load(identity: identity, id: id)
       let audio = try audioURL(identity: identity, draft: draft)
       let size = (try? audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-      if draft.linkedRecordID == nil, size > 0 { drafts.append(draft) }
+      if draft.linkedRecordID == nil, draft.phase != "canceled", size > 0 { drafts.append(draft) }
     }
     return drafts.sorted {
       $0.createdAt > $1.createdAt
         || ($0.createdAt == $1.createdAt && $0.id.uuidString > $1.id.uuidString)
     }
+  }
+  // Explicit cancellation hides only an uncommitted draft. Retain its original
+  // bytes, just as we retain originals after a successful service save.
+  func cancel(identity: WorkspaceIdentity, id: UUID) throws {
+    var draft = try load(identity: identity, id: id)
+    guard draft.pendingCapture == nil, draft.linkedRecordID == nil else {
+      throw AudioDraftError.pendingMismatch
+    }
+    draft.phase = "canceled"
+    try write(draft)
   }
   func finish(identity: WorkspaceIdentity, id: UUID) throws {
     var draft = try load(identity: identity, id: id)

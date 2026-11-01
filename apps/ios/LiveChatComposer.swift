@@ -110,30 +110,7 @@ if let reference = store.reference {
   @ViewBuilder private var mediaTray: some View {
     if !store.chatMedia.isEmpty {
       ChatDraftMediaTray(store: store)
-      if typeSize.isAccessibilitySize {
-        HStack {
-          Text("Also in Records").font(.caption).foregroundStyle(.secondary)
-          Spacer(minLength: 0)
-          Button { originalInfo = true } label: { icon("info.circle", size: 44) }
-            .buttonStyle(.plain).accessibilityLabel("Original attachment details")
-        }
-      } else {
-        Text("Attached originals are also kept in Records.").font(.caption).foregroundStyle(.secondary)
-        if store.chatMedia.contains(where: { $0.kind == "audio" && $0.transcript == nil }) {
-          Text(store.config?.capabilities.voice == true ? "Tap Voice to listen or transcribe before sending." : "Original voice only. Add words if you want Tormie to reply.")
-            .font(.caption).foregroundStyle(.secondary)
-        }
-      }
-      if store.chatMedia.contains(where: \.supportsPhotoUnderstanding), store.config?.capabilities.vision == true {
-        Toggle(typeSize.isAccessibilitySize ? "Let AI view" : "Let Tormie view these photos", isOn: $store.analyzeChatImages)
-          .font(.footnote).tint(liveGreen).accessibilityLabel("Let Tormie view these photos")
-          .accessibilityIdentifier("chat-photo-understanding")
-        if !typeSize.isAccessibilitySize {
-          Text(store.analyzeChatImages ? "Only a smaller viewing copy is shared when you send." : "Photo understanding is off. Your originals can still be sent.").font(.caption2).foregroundStyle(.secondary)
-        }
-      } else if store.chatMedia.contains(where: { $0.kind == "image" }), !typeSize.isAccessibilitySize {
-        Text("Photo understanding isn’t available here yet. You can still send the original.").font(.caption).foregroundStyle(.secondary)
-      }
+
     }
   }
   @ViewBuilder private var inputBar: some View {
@@ -186,7 +163,7 @@ if let reference = store.reference {
       Group {
         if store.savingMessage { ProgressView().tint(.white) }
         else { Image(systemName: "arrow.up").font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
-      }.frame(width: 44, height: 44).background(liveGreen, in: Circle()).foregroundStyle(.white)
+      }.frame(width: 44, height: 44).background(liveInk, in: Circle()).foregroundStyle(.white)
     }.buttonStyle(TormiePressStyle()).disabled(busy || !store.canSendChat)
       .accessibilityLabel(store.savingMessage ? "Saving message" : "Send message").accessibilityIdentifier("message-send")
   }

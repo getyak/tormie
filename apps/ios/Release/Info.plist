@@ -27,6 +27,8 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<false/>
@@ -35,7 +37,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Record a voice note and keep the original audio. Transcription starts only when you choose it.</string>
+	<string>Record original audio for voice notes and video diaries. Transcription starts only when you choose it.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -49,5 +51,7 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Record a video diary with your camera. Review it before saving the original to Tormie.</string>
 </dict>
 </plist>

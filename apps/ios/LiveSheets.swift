@@ -1,11 +1,19 @@
 import AVKit
 import CryptoKit
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct LiveCaptureSheet: View {
   @Bindable var store: WorkspaceStore
   var startWithAttachment = false
+  var startWithPhotos = false
+  @State private var choosePhoto = false
+  @State private var pickedPhoto: PhotosPickerItem?
+  @State private var pickerOwner: WorkspaceIdentity?
+  @State private var importTask: Task<Void, Never>?
+  @State private var importSession = CaptureImportSession()
+  @State private var importing = false
   @Environment(\.dismiss) private var dismiss
   @State private var saving = false
   @State private var chooseFile = false
@@ -27,13 +35,14 @@ struct LiveCaptureSheet: View {
           chooseFile = true
         } label: {
           Label("Attach a photo, video or file", systemImage: "paperclip").frame(minHeight: 44)
-        }.disabled(saving)
+        }.disabled(saving || importing)
+        if importing { ProgressView("Preparing original…") }
         Text("Your original words stay intact. A brief AI response is optional after saving.")
           .font(.footnote).foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }.padding(20).navigationTitle("Leave a record").navigationBarTitleDisplayMode(.inline).toolbar
       {
-        ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() }.disabled(saving) }
+        ToolbarItem(placement: .topBarLeading) { Button("Close") { cancelImport(); dismiss() }.disabled(saving) }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
             localError = nil
@@ -48,26 +57,54 @@ struct LiveCaptureSheet: View {
             }
           } label: {
             if saving { ProgressView() } else { Text("Save") }
-          }.disabled(saving || OriginalText.validate(store.recordDraft) == nil)
+          }.disabled(saving || importing || OriginalText.validate(store.recordDraft) == nil)
             .accessibilityIdentifier("record-save")
         }
       }.task {
-        if startWithAttachment {
+        pickerOwner = store.state?.identity
+        if startWithPhotos {
+          focused = false
+          choosePhoto = true
+        } else if startWithAttachment {
           focused = false
           chooseFile = true
         } else {
           focused = true
         }
       }
+        .photosPicker(isPresented: $choosePhoto, selection: $pickedPhoto, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        .onChange(of: pickedPhoto) { _, item in
+          guard let item else { return }
+          let owner = pickerOwner
+          importTask?.cancel()
+          let attempt = importSession.begin()
+          importing = true
+          importTask = Task {
+            defer { if importSession.accepts(attempt) { importing = false } }
+            do {
+              guard let imported = try await item.loadTransferable(type: ImportedCaptureMedia.self) else { return }
+              defer { try? FileManager.default.removeItem(at: imported.url.deletingLastPathComponent()) }
+              guard !Task.isCancelled, importSession.accepts(attempt), store.state?.identity == owner else { return }
+              await attach(imported.url)
+            } catch {
+              if !Task.isCancelled, importSession.accepts(attempt) { localError = "That original couldn’t be opened. Please try again." }
+            }
+          }
+        }
         .fileImporter(
           isPresented: $chooseFile, allowedContentTypes: [.data], allowsMultipleSelection: false
         ) { result in
-          if case .success(let urls) = result, let url = urls.first { Task { await attach(url) } }
+          if case .success(let urls) = result, let url = urls.first, pickerOwner == store.state?.identity {
+            importTask = Task { await attach(url) }
+          }
         }
+        .interactiveDismissDisabled(saving)
+        .onDisappear { cancelImport() }
     }
   }
+  private func cancelImport() { importSession.cancel(); importTask?.cancel(); importing = false }
   private func attach(_ url: URL) async {
-    guard let client = store.client else { return }
+    guard !Task.isCancelled, let client = store.client, let owner = store.state?.identity else { return }
     localError = nil
     saving = true
     defer { saving = false }
@@ -90,6 +127,7 @@ struct LiveCaptureSheet: View {
         data: bytes, filename: url.lastPathComponent,
         contentType: type.preferredMIMEType ?? "application/octet-stream",
         sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(), id: UUID())
+      guard store.state?.identity == owner, !Task.isCancelled else { return }
       let kind =
         type.conforms(to: .image) ? "image" : (type.conforms(to: .movie) ? "video" : "file")
       try await store.saveAttachment(asset: asset, kind: kind)
@@ -102,13 +140,20 @@ struct LiveCaptureSheet: View {
 }
 struct LiveVoiceSheet: View {
   @Bindable var store: WorkspaceStore
-  @State private var capture = VoiceCapture()
+  @State var capture = VoiceCapture()
+  var compactReview = false
+  @State private var showAllRecordings = false
   @State private var saving = false
   @State private var error: String?
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var typeSize
+  private var showingReview: Bool { compactReview && !showAllRecordings }
   var body: some View {
     NavigationStack {
       ScrollView {
+        if showingReview {
+          completedRecording
+        } else {
         VStack(alignment: .leading, spacing: 24) {
           TormieCompanion(
             state: capture.recording ? .listening : .idle, size: 88, animated: capture.recording
@@ -128,7 +173,7 @@ struct LiveVoiceSheet: View {
               capture.recording ? "Stop recording" : "Start recording",
               systemImage: capture.recording ? "stop.fill" : "mic.fill"
             ).frame(maxWidth: .infinity, minHeight: 52)
-          }.buttonStyle(.borderedProminent).disabled(saving)
+          }.buttonStyle(.borderedProminent).disabled(saving || capture.starting)
           if !capture.recording, !capture.drafts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
               Text("Recordings on this device").font(.headline)
@@ -191,7 +236,20 @@ struct LiveVoiceSheet: View {
               kind: .error, title: "Recording needs your attention", message: error, compact: true)
           }
         }.padding(24)
-      }.navigationTitle("Voice").navigationBarTitleDisplayMode(.inline).toolbar {
+        }
+      }.navigationTitle(showingReview ? "Recording ready" : "Voice").navigationBarTitleDisplayMode(.inline).toolbar {
+        if showingReview {
+          ToolbarItem(placement: .topBarLeading) {
+            Menu {
+              Button("Recordings on this device", systemImage: "tray") { showAllRecordings = true }
+              if let url = capture.savedURL {
+                ShareLink(item: url) { Label("Share original", systemImage: "square.and.arrow.up") }
+              }
+            } label: {
+              Image(systemName: "ellipsis").frame(width: 44, height: 44)
+            }.disabled(saving).accessibilityLabel("Recording options")
+          }
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Close") {
             capture.stop()
@@ -201,6 +259,48 @@ struct LiveVoiceSheet: View {
       }
     }.task(id: store.state?.identity.storageKey) { capture.bind(identity: store.state?.identity) }
       .onDisappear { capture.stop() }
+      .interactiveDismissDisabled(saving)
+      .presentationDetents(showingReview && typeSize <= .xxLarge ? [.height(340), .large] : [.large])
+      .presentationDragIndicator(.visible)
+  }
+  private var completedRecording: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      if let url = capture.savedURL, let draft = capture.selected {
+        ChatAudioPlayer(localURL: url, title: "Original recording")
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 8).padding(.vertical, 6)
+          .background(liveSurface, in: RoundedRectangle(cornerRadius: 16))
+        Button {
+          Task { await saveOriginal(draft, url: url) }
+        } label: {
+          HStack(spacing: 8) {
+            if saving { ProgressView().tint(.white) }
+            Text(saving ? "Saving…" : (draft.pendingCapture == nil ? "Save original audio" : "Retry save"))
+          }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50)
+        }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(saving)
+          .accessibilityIdentifier("voice-review-save")
+        HStack(alignment: .center, spacing: 12) {
+          Text("Kept on this device. Save adds it to Records.")
+            .font(.caption).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
+          if store.config?.capabilities.voice == true, draft.pendingCapture == nil {
+            Button("Transcribe & save") { Task { await transcribe(draft, url: url) } }
+              .font(.footnote).tint(liveGreen).frame(minHeight: 44).disabled(saving)
+              .accessibilityIdentifier("voice-review-transcribe")
+          }
+        }
+      } else {
+        WorkspaceStateView(kind: .error, title: "Recording couldn’t be opened",
+          message: "Check the recordings saved on this device.", compact: true,
+          actionTitle: "Saved recordings", action: { showAllRecordings = true })
+      }
+      if let error = error ?? capture.error {
+        Text(error).font(.footnote).foregroundStyle(.red)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("voice-review-error")
+      }
+    }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
   }
   private func audio(_ url: URL) throws -> Data {
     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -282,15 +382,6 @@ struct LiveSettings: View {
   var body: some View {
     NavigationStack {
       Form {
-        Section {
-          HStack(spacing: 14) {
-            TormieCompanion(state: .idle, size: 64)
-            VStack(alignment: .leading, spacing: 6) {
-              Text("Tormie").font(.title2.weight(.semibold))
-              Text("Your little paper companion.").font(.footnote).foregroundStyle(.secondary)
-            }
-          }.padding(.vertical, 6)
-        }
         Section("Account") {
           if let email = store.session?.user.email { Text(email).textSelection(.enabled) }
           if let providers = store.session?.user.providers {
@@ -329,6 +420,7 @@ struct LiveSettings: View {
             WorkspaceStateView(kind: .notice, title: "Password saved", compact: true)
           }
         }
+        CaptureShortcutSettings()
         Section("Capture") {
           Toggle("Brief AI response after saving", isOn: $store.aiAfterCapture).onChange(
             of: store.aiAfterCapture
@@ -352,7 +444,7 @@ struct LiveSettings: View {
             }
           }
         }
-      }.navigationTitle("Account").navigationBarTitleDisplayMode(.inline).toolbar {
+      }.navigationTitle("App settings").navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
       }
     }
@@ -666,7 +758,7 @@ struct LiveAssetView: View {
       Label(asset.filename ?? "Original attachment", systemImage: "paperclip")
         .font(.subheadline).lineLimit(2)
       if asset.mimeType?.lowercased().hasPrefix("image/") == true {
-        LiveImagePreview(client: client, identity: identity, asset: asset, height: 280,
+        LiveImagePreview(client: client, identity: identity, asset: asset, height: 440, adaptive: true, opensViewer: true,
           reloadToken: reloadToken, onFailure: { previewFailed = true })
         if previewFailed {
           Button("Reload image") { previewFailed = false; reloadToken += 1 }.frame(minHeight: 44)
@@ -789,6 +881,7 @@ struct LiveRecordEditor: View {
     NavigationStack {
       VStack(alignment: .leading, spacing: 12) {
         TextEditor(text: $draft).font(.body).focused($focused)
+          .scrollDismissesKeyboard(.interactively)
           .scrollContentBackground(.hidden).disabled(saving).accessibilityLabel("Edit original record")
           .accessibilityIdentifier("record-edit-draft")
         if let failure {
