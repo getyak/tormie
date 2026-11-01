@@ -6,6 +6,7 @@ import Observation
 // starts. Closing the sheet, restarting, or failing a request never deletes it.
 @MainActor @Observable final class VoiceCapture {
   var recording = false
+  var starting = false
   var drafts: [AudioDraft] = []
   var selectedID: UUID?
   var error: String?
@@ -13,6 +14,7 @@ import Observation
   @ObservationIgnored private var identity: WorkspaceIdentity?
   @ObservationIgnored private let storage = AudioDraftStore()
   @ObservationIgnored private var recorder: AVAudioRecorder?
+  @ObservationIgnored private var startAttempt: UUID?
   var selected: AudioDraft? { drafts.first { $0.id == selectedID } }
   var savedURL: URL? {
     guard let identity, let selected else { return nil }
@@ -47,16 +49,22 @@ import Observation
     error = nil
   }
   func start() async {
+    guard !recording, !starting, !Task.isCancelled else { return }
     error = nil
     guard let owner = identity else {
       error = "Sign in before recording so the original stays with your account."
       return
     }
-    guard await AVAudioApplication.requestRecordPermission() else {
+    let attempt = UUID()
+    startAttempt = attempt
+    starting = true
+    defer { if startAttempt == attempt { starting = false; startAttempt = nil } }
+    let permitted = await AVAudioApplication.requestRecordPermission()
+    guard startAttempt == attempt, identity == owner, !Task.isCancelled else { return }
+    guard permitted else {
       error = "Microphone access is off. Enable it in Settings, or write a record."
       return
     }
-    guard identity == owner else { return }
     do {
       let draft = try storage.begin(identity: owner)
       let url = try storage.audioURL(identity: owner, draft: draft)
@@ -81,10 +89,13 @@ import Observation
     }
   }
   func stop() {
+    startAttempt = nil
+    starting = false
     guard let recorder else { return }
     recorder.stop()
     self.recorder = nil
     recording = false
+    startedAt = nil
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     guard let owner = identity, let id = selectedID else { return }
     do {
@@ -94,6 +105,18 @@ import Observation
       self.error =
         "Recording stopped, but its recovery state could not be updated. Existing audio has not been removed."
       reload()
+    }
+  }
+  func cancel() {
+    // Capture the active ID before stop/reload can select another old draft.
+    let id = recording ? selectedID : nil
+    stop()
+    guard let owner = identity, let id else { return }
+    do {
+      try storage.cancel(identity: owner, id: id)
+      reload()
+    } catch {
+      self.error = "Cancel didn’t finish. Your original is still available in saved recordings."
     }
   }
   func keepPending(_ capture: QueuedCapture, for draft: AudioDraft) throws {

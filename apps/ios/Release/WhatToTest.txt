@@ -1,15 +1,12 @@
 Tormie — Private Preview
 
-Keep a thought, a voice note, a photo or a file. Return to the original whenever you need it, or continue the conversation with its source in view.
+New in 0.1.5:
+• Record immediately from the bottom microphone. Tap to keep recording, tap again to cancel; hold and release to finish. Slide up to cancel a held recording.
+• A smaller recording review with local playback and a clear original-audio save action. Transcription stays a separate choice. Closing the review keeps the original on this device.
+• More stable cancellation near the gesture boundary, distinct tap/hold hints and restrained recording feedback. Larger text expands the review; failed saves keep the original available for retry.
+• Smoother card-editor dismissal: the background list keeps its height while the editor and keyboard close. The editor now has a visible grabber.
+• Compact configurable capture shortcuts, original photo fitting/viewing and recoverable front-camera video diaries support the native capture workspace.
 
-New in 0.1.4:
-• Smoother library scrolling, quieter collapsing controls and more stable note expansion. Double-tap a resting card to edit its content as a new version.
-• A floating Tormie island, transparent controls, calmer conversation layout and rendered Markdown. Referenced originals stay inspectable without repeated cards in every reply.
-• An expanding message field, full draft editor, large-text layout and recovery of unsent text and attachments after restart.
-• Attach photos or files with local preview and removal. Photo understanding is off until you explicitly enable it for that message. Sending preserves the original in Records.
-• Record or attach a voice message, play it back and choose transcription separately. The recording, transcript and typed caption remain distinct.
-• Recover failed sends without duplicate messages; new drafts remain editable while an earlier message is being saved.
+Please try card double-tap → keyboard → drag to close, quick tap/cancel, hold/release, slide-up cancellation, recording playback, larger text and interrupted saves. Physical microphone/speaker, haptics and finger feel still need device testing.
 
-Please try rapid scrolling, card expansion and double-tap editing, mixed-language drafts, photo/voice messages and large text. Microphone, hardware-keyboard and physical-device behavior still need testing.
-
-This preview uses the approved private workspace. Connect to its private network before signing in.
+This is an internal preview for the existing Private Preview group. Connect to the approved private network before signing in. No external beta review or public link is included.

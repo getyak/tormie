@@ -59,3 +59,23 @@ The non-publishing [native verification run](https://github.com/getyak/tormie/ac
 The [0.1.4 publishing run](https://github.com/getyak/tormie/actions/runs/41158445124) succeeded from source `f39dcc7793847c2f45dba0d9f0006590aca0362d`. The signed archive and export passed, build **1005** uploaded without errors, Apple processing reached `VALID`, and automatic Private Preview distribution reached `IN_BETA_TESTING` at 02:11 UTC on October 31. Testing notes identify 0.1.4. The existing internal audience and private-network service remain unchanged; no public link, external beta review or App Store submission was created.
 
 Cloud verification passed 232 Swift checks, the three new Python transport checks and three distribution checks before signing. This release delivers the reading/expansion and double-tap edits, capsule/glass header, conversational personality, Markdown and recoverable multimedia composer. The companion/media/vision service update and canonical retry fix are active on the owner-private service. TestFlight installability is verified; physical installation, microphone/speaker, hardware keyboard/IME and native OAuth completion remain separate acceptance work.
+
+
+## 0.1.5 native capture release candidate — November 1, 2026
+
+The owner authorized an internal TestFlight release of direct recording and card-dismissal polish. The candidate starts from the exact 0.1.4/main tree and includes only the native capture/media dependencies, new original-audio controls, compact local-playback review, cancellation stabilization and editor keyboard isolation. Agent space, conversational onboarding, MCP/connection management, Web and server work from the local checkout are excluded. The Tormie header retains account-settings entry in this scoped candidate.
+
+The native release reuses existing generic original-attachment APIs and does not require a service migration or deployment. Original recordings remain account scoped, are retained before review, and are never transcribed solely by releasing a held microphone. The test notes cover tap/cancel, hold/release, slide cancellation, larger text, local playback, interrupted saves and editor/keyboard dismissal. Camera/media capture dependencies retain their explicit review and recovery paths.
+
+This entry records candidate scope only. Apple processing, build number and Private Preview availability must be recorded after the tag workflow verifies them. Physical installation, microphone/speaker, finger/haptic feel, VoiceOver speech and native OAuth remain separate acceptance work.
+
+Pre-tag local acceptance for this isolated candidate: **293 Swift checks**, three Python fixture-server checks, three internal-distribution checks, the full Node/Web/server suite and the simulator build passed. This count intentionally differs from the 383-check full working tree, because unrelated Agent/onboarding/MCP implementations and their tests are excluded. A read-only review verified the preserved capture behaviors and confirmed that server/Web sources stay at the 0.1.4 baseline.
+
+
+## 0.1.5 verified publication — November 1, 2026
+
+The [0.1.5 publishing run](https://github.com/getyak/tormie/actions/runs/41261674779) succeeded from source `6f23ced9efbb15989b88ae94e9b0086fa6afff8d`. The signed archive/export passed and build **1006** uploaded without errors. Apple processing reached `VALID`, then the existing Private Preview group reached `IN_BETA_TESTING` at 01:39 UTC on November 1. The testing notes identify 0.1.5. No public link, audience expansion, external beta review, App Store submission or backend deployment was created.
+
+The [pre-tag cloud native run](https://github.com/getyak/tormie/actions/runs/41261559492) passed on the isolated candidate before publication. Local acceptance passed 293 Swift checks, three Python fixture-server helper checks, three distribution checks, all 239 Node/Web/server tests, repository checks and the simulator build. Source review confirmed that Agent/onboarding/MCP and server/Web changes were excluded; the signed release includes only the native capture/media dependencies and the direct-recording/card-dismissal refinement. [PR #5](https://github.com/getyak/tormie/pull/5) retains the reviewable release diff.
+
+TestFlight installability is verified. Physical installation, microphone/speaker, finger/haptic feel, VoiceOver speech and native OAuth remain separate acceptance work.

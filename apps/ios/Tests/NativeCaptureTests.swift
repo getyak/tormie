@@ -1,0 +1,73 @@
+import Foundation
+
+@main struct NativeCaptureTests {
+  static func main() {
+    var checks = 0
+    func check(_ value: Bool, _ label: String) {
+      checks += 1
+      guard value else { print("FAIL \(label)"); exit(1) }
+    }
+    check(CaptureShortcuts.decode("") == [.write, .voice, .add], "New installs retain voice-first defaults")
+    check(CaptureShortcuts.decode("video,voice,search") == [.video, .voice, .search], "Three chosen shortcuts restore in order")
+    check(CaptureShortcuts.decode("voice,voice,add") == CaptureShortcuts.defaults, "Duplicate shortcuts recover usable defaults")
+    check(CaptureShortcuts.decode("write,unknown,add") == CaptureShortcuts.defaults, "Unknown values cannot remove an entrance")
+    check(CaptureShortcuts.decode("write,voice") == CaptureShortcuts.defaults, "Incomplete preferences recover defaults")
+    check(CaptureShortcuts.encode([.video, .voice, .add]) == "video,voice,add", "Custom shortcuts persist without account content")
+    check(CaptureShortcuts.replacing(0, with: .voice, in: CaptureShortcuts.defaults) == [.voice, .write, .add], "Choosing an occupied action swaps shortcuts without duplicates")
+    check(CaptureShortcuts.replacing(2, with: .video, in: CaptureShortcuts.defaults) == [.write, .voice, .video], "An unused action replaces one shortcut")
+    var importSession = CaptureImportSession()
+    let first = importSession.begin()
+    check(importSession.accepts(first), "The active media selection may finish")
+    importSession.cancel()
+    check(!importSession.accepts(first), "Closing capture rejects a late iCloud download")
+    let second = importSession.begin()
+    check(!importSession.accepts(first) && importSession.accepts(second), "Reopening capture cannot authorize an older selection")
+    var press = VoicePressIntent()
+    check(press.begin(active: false, at: 10) == .start, "Touch-down requests recording without waiting for a hold")
+    check(press.end(at: 10.1) == .none, "A tap keeps recording after release")
+    check(press.begin(active: true, at: 11) == .cancel, "The next tap cancels rather than starting a second recording")
+    check(press.end(at: 11.1) == .none, "Cancel release cannot restart recording")
+    check(press.begin(active: false, at: 12) == .start, "A new hold starts a fresh recording")
+    check(press.end(at: 12.5) == .finish, "Releasing a hold finishes for explicit review")
+    _ = press.begin(active: false, at: 13)
+    press.move(x: 0, y: -60)
+    check(press.cancelArmed && press.end(at: 14) == .cancel, "Sliding up cancels a held recording")
+    _ = press.begin(active: false, at: 15)
+    press.move(x: 0, y: -60); press.move(x: 0, y: 0)
+    check(!press.cancelArmed && press.end(at: 16) == .finish, "Returning to the microphone disarms slide cancellation")
+    _ = press.begin(active: false, at: 17)
+    check(press.interrupt() == .cancel && press.end(at: 18) == .none, "System touch cancellation cannot latch the microphone")
+    check(press.begin(active: false, at: .nan) == .none, "Invalid timing cannot start recording")
+    _ = press.begin(active: false, at: 20)
+    check(!press.isHeld(at: 20.1) && press.isHeld(at: 20.3), "Hold feedback follows elapsed touch time without delaying start")
+    press.move(x: 0, y: -50)
+    press.move(x: 0, y: -47)
+    check(press.cancelArmed, "Small jitter across the cancel boundary cannot disarm cancellation")
+    press.move(x: 0, y: -33)
+    check(press.cancelArmed, "The return band keeps cancellation stable until the finger moves back")
+    press.move(x: 0, y: -31)
+    check(!press.cancelArmed, "Moving deliberately back to the microphone disarms cancellation")
+    press.move(x: 105, y: 0); press.move(x: 95, y: 0)
+    check(press.cancelArmed, "Horizontal drag-away cancellation has the same stable return band")
+    press.move(x: 80, y: 0)
+    check(!press.cancelArmed, "Returning horizontally restores the intended recording")
+    _ = press.end(at: 21)
+    check(!press.isHeld(at: 22), "Release clears hold feedback before the next recording")
+    check(!press.isHeld(at: .nan), "Invalid timing cannot show a held recording")
+    _ = press.begin(active: true, at: 23)
+    check(!press.isHeld(at: 24), "A cancel tap never becomes a held recording")
+    let landscape = MediaDisplaySize.fit(pixelWidth: 1600, pixelHeight: 900, availableWidth: 320, maximumHeight: 360)
+    check(landscape.width == 320 && landscape.height == 180, "Landscape photos preserve aspect ratio")
+    let portrait = MediaDisplaySize.fit(pixelWidth: 900, pixelHeight: 1600, availableWidth: 320, maximumHeight: 360)
+    check(portrait.width == 202.5 && portrait.height == 360, "Portrait photos remain bounded without cropping")
+    let panorama = MediaDisplaySize.fit(pixelWidth: 8000, pixelHeight: 1000, availableWidth: 320, maximumHeight: 360)
+    check(panorama.width == 320 && panorama.height == 40, "Panoramas do not stretch into a tall box")
+    let wideScreen = MediaDisplaySize.fit(pixelWidth: 900, pixelHeight: 1600, availableWidth: 750, maximumHeight: 240)
+    check(wideScreen.width == 135 && wideScreen.height == 240, "A short landscape viewport bounds portrait height")
+    for bad in [Double.nan, .infinity, -1, 0] {
+      let size = MediaDisplaySize.fit(pixelWidth: bad, pixelHeight: 900, availableWidth: 320, maximumHeight: 360)
+      check(size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0, "Invalid source sizes have a finite placeholder")
+    }
+    print("\(checks) native capture policy checks, 0 failures")
+  }
+}

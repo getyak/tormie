@@ -321,6 +321,19 @@ import Observation
     }
     return response.record
   }
+  func confirmVideoDiary(_ capture: QueuedCapture, frozenBody: Data, identity: WorkspaceIdentity) async throws -> ServiceRecord {
+    guard state?.identity == identity, capture.kind == "video", let client else { throw ChatMediaError.wrongOwner }
+    let stamp = generation
+    let response = try await client.create(capture, frozenBody: frozenBody)
+    guard stamp == generation, state?.identity == identity, !Task.isCancelled else { throw CancellationError() }
+    try await applyRecords([response.record])
+    guard stamp == generation, state?.identity == identity else { throw CancellationError() }
+    try await persist()
+    guard stamp == generation, state?.identity == identity, !Task.isCancelled else { throw CancellationError() }
+    notice = "Video saved and synced."
+    guard stamp == generation, state?.identity == identity else { throw CancellationError() }
+    return response.record
+  }
   func saveVoice(_ response: VoiceResponse) async throws {
     let capture = QueuedCapture(
       text: response.transcript.text, createdAt: Self.timestamp(), kind: "audio",
