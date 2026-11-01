@@ -25,6 +25,21 @@ build/service-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/SyncTests.swift -o build/sync-tests
 build/sync-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 
+# Revoked identities hide cached content without deleting owner-bound originals.
+TORMIE_SESSION_PORT="$TORMIE_TEST_TMP/session-port"
+python3 Tests/session-boundary-fixture.py "$TORMIE_SESSION_PORT" &
+TORMIE_SESSION_PID=$!
+TORMIE_SESSION_WAIT=0
+while [ ! -s "$TORMIE_SESSION_PORT" ]; do
+ TORMIE_SESSION_WAIT=$((TORMIE_SESSION_WAIT+1))
+ if [ "$TORMIE_SESSION_WAIT" -gt 100 ]; then kill "$TORMIE_SESSION_PID"; echo 'Session fixture readiness timed out.' >&2; exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/SessionBoundaryTests.swift -o build/session-boundary-tests
+build/session-boundary-tests "http://127.0.0.1:$(cat "$TORMIE_SESSION_PORT")"
+kill "$TORMIE_SESSION_PID"
+
+
 xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/EditTests.swift -o build/edit-tests
 build/edit-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 

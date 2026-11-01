@@ -60,6 +60,7 @@ import Observation
   }
   @ObservationIgnored private var diskRevision = 0
   @ObservationIgnored private var generation = UUID()
+  @ObservationIgnored private var activation: UUID?
   @ObservationIgnored private var detailRequestID = UUID()
   @ObservationIgnored private var syncTask: Task<Void, Never>?
   @ObservationIgnored private var pollingGeneration: UUID?
@@ -70,8 +71,15 @@ import Observation
   var pending: [QueuedCapture] { state?.pending.items ?? [] }
   var pendingMessages: [QueuedMessage] { state?.pendingMessages ?? [] }
   var client: ServiceClient? {
-    try? ServiceClient(
-      baseURL: URL(string: serverAddress) ?? URL(fileURLWithPath: "/"), token: session?.accessToken)
+    guard activation == nil else { return nil }
+    let snapshot = session, stamp = generation
+    return try? ServiceClient(
+      baseURL: URL(string: serverAddress) ?? URL(fileURLWithPath: "/"), token: snapshot?.accessToken,
+      expectedUserID: snapshot?.user.id,
+      onAuthenticationFailure: { [weak self] in
+        guard let snapshot else { return }
+        await self?.authenticationExpired(snapshot, generation: stamp)
+      })
   }
   var userID: String { session?.user.id.uuidString.lowercased() ?? "" }
   func configure() async {
@@ -83,17 +91,44 @@ import Observation
     error = nil
     busy = true
     defer { busy = false }
+    let stamp = generation
+    let vault = SessionVault(origin: url.absoluteString)
+    var saved: ServiceSession?
+    let requiresSignIn = UserDefaults.standard.bool(forKey: offlineAccessKey(url))
     do {
-      // A known Keychain owner can reopen their local originals while offline.
-      // Network configuration and server authentication still gate all sync.
-      if let saved = try SessionVault(origin: url.absoluteString).read() {
-        try await activate(saved)
-      }
+      // Explicit sign-out gates online restoration too, even if Keychain deletion failed.
+      if !requiresSignIn { saved = try vault.read() }
       let loaded = try await service.config()
+      guard generation == stamp else { return }
       config = loaded
       UserDefaults.standard.set(serverAddress, forKey: "tormie.live.server")
+      if requiresSignIn {
+        if session != nil { await logout(revoke: false) }
+        return
+      }
+      if var next = saved {
+        let proof = try await ServiceClient(baseURL: url, token: next.accessToken).session()
+        guard generation == stamp else { return }
+        guard next.matches(proof.user) else { throw WorkspaceError.notAuthenticated }
+        next.verifiedEmail = ServiceSession.normalizedEmail(next.user.email)
+        try vault.save(next)
+        UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
+        try await activate(next)
+      }
       if session != nil { await refresh() }
-    } catch { self.error = friendly(error) }
+    } catch {
+      guard generation == stamp else { return }
+      if case WorkspaceError.notAuthenticated = error {
+        UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
+        try? vault.clear()
+        if session != nil { await logout(revoke: false) }
+      } else if error is URLError, let saved, saved.canRestoreOffline,
+        !UserDefaults.standard.bool(forKey: offlineAccessKey(url)) {
+        // Only a previously verified UUID/email pair can reopen its own originals offline.
+        do { try await activate(saved) } catch { self.error = friendly(error); return }
+      }
+      self.error = friendly(error)
+    }
   }
   func login(email: String, password: String, register: Bool) async {
     guard let client else {
@@ -126,15 +161,22 @@ import Observation
     scheduleChatDraftSave(immediate: true)
     guard let url = URL(string: serverAddress) else { throw WorkspaceError.invalidServer }
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
-    let local = try await cache.load(identity: identity) ?? CachedWorkspace(identity: identity)
     generation = UUID()
-    syncing = false
-    savingMessage = false
-    resetRecordDetail()
+    let stamp = generation
+    activation = stamp
+    defer { if activation == stamp { activation = nil } }
     syncTask?.cancel()
     syncTask = nil
     pollTasks.values.forEach { $0.cancel() }
     pollTasks = [:]
+    let local = try await cache.load(identity: identity) ?? CachedWorkspace(identity: identity)
+    guard generation == stamp, activation == stamp,
+      let currentURL = URL(string: serverAddress),
+      (try? WorkspaceIdentity(baseURL: currentURL, userID: next.user.id)) == identity
+    else { throw CancellationError() }
+    syncing = false
+    savingMessage = false
+    resetRecordDetail()
     activeRuns = []
     runDrafts = [:]
     recordFeed = .empty
@@ -152,8 +194,11 @@ import Observation
     session = next
     syncPaused = false
     state = local
+    activation = nil
     try await applyRecords([])
+    guard generation == stamp, state?.identity == identity else { throw CancellationError() }
     await restoreChatDraft()
+    guard generation == stamp, state?.identity == identity else { throw CancellationError() }
   }
   func exchange(code: String) async {
     guard let client else { return }
@@ -164,10 +209,20 @@ import Observation
       await refresh()
     } catch { self.error = friendly(error) }
   }
-  func logout() async {
+  private func offlineAccessKey(_ url: URL) -> String {
+    "tormie.session.requires-sign-in:" + ((try? WorkspaceIdentity(baseURL: url, userID: UUID()).origin) ?? url.absoluteString)
+  }
+  private func authenticationExpired(_ expected: ServiceSession, generation stamp: UUID) async {
+    guard generation == stamp, session?.user.id == expected.user.id,
+      session?.accessToken == expected.accessToken else { return }
+    await logout(revoke: false)
+    if session == nil { error = WorkspaceError.notAuthenticated.localizedDescription }
+  }
+  func logout(revoke: Bool = true) async {
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()
+    activation = nil
     let stamp = generation
     savingMessage = false
     resetRecordDetail()
@@ -178,7 +233,9 @@ import Observation
     runDrafts = [:]
     do {
       if let url = URL(string: serverAddress) {
-        try SessionVault(origin: url.absoluteString).clear()
+        UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
+        // Hide the old workspace even if secure storage cannot confirm deletion.
+        try? SessionVault(origin: url.absoluteString).clear()
       }
       session = nil
       state = nil
@@ -194,7 +251,7 @@ import Observation
       error = nil
       notice = nil
       refreshing = false
-      try await service?.logout()
+      if revoke { try await service?.logout() }
     } catch {
       self.error = "Signed out on this device. The service could not confirm session revocation."
     }
@@ -208,7 +265,20 @@ import Observation
     do {
       let proof = try await client.session()
       guard stamp == generation else { return }
-      guard proof.user?.id == session?.user.id else { throw WorkspaceError.notAuthenticated }
+      guard var verified = session else { return }
+      guard verified.matches(proof.user) else {
+        await authenticationExpired(verified, generation: stamp)
+        return
+      }
+      verified.verifiedEmail = ServiceSession.normalizedEmail(verified.user.email)
+      if let url = URL(string: serverAddress) {
+        let vault = SessionVault(origin: url.absoluteString)
+        if let persisted = try? vault.read(), persisted.accessToken == verified.accessToken {
+          try vault.save(verified)
+          UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
+        }
+      }
+      session = verified
       if config == nil {
         let loaded = try await client.config()
         guard stamp == generation else { return }
