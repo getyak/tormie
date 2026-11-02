@@ -17,6 +17,7 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
   const desktop = win.matchMedia('(min-width: 1200px)');
   let disposed = false, drawerOpen = false, trigger = null, selectedID = null, menuScrollTop = 0, menuScrollLeft = 0;
   let viewportSignature = '';
+  let consumedDesktopMatch = desktop.matches;
 
   function create(tag, className, label) {
     const node = doc.createElement(tag);
@@ -137,6 +138,7 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
     if (!compact()) return;
     placeAccount();
     viewportSignature = viewportKey();
+    consumedDesktopMatch = desktop.matches;
     closeMenu();
     root.querySelector('#workspaceOptions')?.removeAttribute('open');
     drawerOpen = true; app.dataset.navigationOpen = 'true';
@@ -227,12 +229,14 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
   }, { signal });
   function responsive(event) {
     const current = viewportKey();
+    const desktopMatch = event?.type === 'change' ? event.matches : desktop.matches;
     // Window, media-query and visual-viewport events can describe the same
     // already-applied resize after the user has intentionally opened a drawer.
     // A real breakpoint crossing still closes navigation when a quick resize
     // round-trip has returned to the previous dimensions before dispatch.
-    if (current === viewportSignature && event?.type !== 'change') return;
+    if (current === viewportSignature && desktopMatch === consumedDesktopMatch) return;
     viewportSignature = current;
+    consumedDesktopMatch = desktopMatch;
     closeMenu({ restoreFocus: true });
     placeAccount(); closeDrawer();
   }
