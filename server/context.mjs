@@ -1,12 +1,13 @@
 import { fail } from './store.mjs';
 
 import { personalityInstructions } from './personality.mjs';
+import { compileSpaceContext } from './agent-space.mjs';
 
 const size = messages => Buffer.byteLength(JSON.stringify(messages), 'utf8') + messages.length * 128;
 const bounded = (text, bytes) => { let value = String(text); while (Buffer.byteLength(value, 'utf8') > bytes) value = value.slice(0, Math.floor(value.length * 0.85)); return value; };
 
 // Byte-based upper bounds are deliberately conservative across Latin/CJK/emoji tokenization.
-export function compileContext({ messages = [], sources = [], budget = 36000, brief = false, priorSummary = null, imageRecordIDs = [] }) {
+export function compileContext({ messages = [], sources = [], budget = 36000, brief = false, priorSummary = null, imageRecordIDs = [], agentSpace = null }) {
   if (!Number.isInteger(budget) || budget < 2000) fail(400, 'context_budget', 'Context budget is too small.');
   const projectSource = (source, count) => ({ record_id: source.record_id, version: source.version,
     coordinate: source.coordinate === 'derived_transcript' ? 'derived_transcript' : 'original_text',
@@ -14,6 +15,8 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
     quote: bounded(source.quote, Math.floor(budget / Math.max(4, count * 2))) });
   const selected = sources.map(source => projectSource(source, sources.length));
   const system = { role: 'system', content: personalityInstructions(budget) + (brief ? '\nThis is feedback after a new note. Use at most two short sentences; do not turn it into a task or demand a reply.' : '') };
+  const space=agentSpace?.version > 0 ? compileSpaceContext(agentSpace, Math.min(6000, Math.floor(budget * 0.18))) : null;
+  if (space) system.content += "\n" + space.text;
   const result = [system];
   if (priorSummary) {
     const text = typeof priorSummary === 'string' ? priorSummary : priorSummary.text;
@@ -51,5 +54,5 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
 
   }
   if (size(result) > budget) fail(413, 'context_too_large', 'Selected sources or the newest message exceed the context budget. Shorten the request or select fewer sources.');
-  return { messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: result.filter(x => x.role !== 'system').length };
+  return { memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: result.filter(x => x.role !== 'system').length };
 }
