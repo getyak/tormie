@@ -132,6 +132,7 @@ function beginAuthAttempt() {
 }
 function authGate(message = '', unavailable = false) {
   state.epoch++;
+  state.saving = false; state.sending = false;
   api.bindUser(null);
   state.outboxFlushing?.controller?.abort();
   clearInterval(refreshTimer); clearTimeout(searchTimer);
@@ -291,6 +292,7 @@ async function boot() {
 async function openSession(result) {
   state.outboxFlushing?.controller?.abort();
   state.epoch++;
+  state.saving = false; state.sending = false;
   state.user = result.user || result.account;
   if (!state.user) { await boot(); return; }
   api.bindUser(state.user.id);
@@ -630,6 +632,7 @@ async function saveCapture() {
   const original = $('#captureInput').value;
   if (!original.trim() && !voiceBlob && !selectedMedia.length) return;
   const owner = state.user.id, epoch = state.epoch;
+  let queued = false;
   state.saving = true; $('#saveCapture').disabled = true;
   composerControls?.update();
   clearIssue($('#captureStatus'));
@@ -652,18 +655,24 @@ async function saveCapture() {
     $('#captureStatus').textContent = 'Saved on this device · queued for sync.';
     companionPose('liveCaptureCompanion', 'saved', { motion: 'once', resetAfter: 1700 });
     await refreshOutbox();
-    if (navigator.onLine) await flushOutbox();
+    queued = true;
     performance.measure('tormie:record:save-visible', { start, end: performance.now() });
   } catch (error) {
     companionPose('liveCaptureCompanion', 'idle');
     if (state.user?.id === owner && $('#captureStatus')) paintIssue($('#captureStatus'), { title: 'Not saved yet.', detail: error.message + ' Save not confirmed. Your original remains in this tab.', action: 'Try saving again', actionId: 'retryCapture', retry: () => saveCapture() });
-  } finally { state.saving = false; composerControls?.update(); }
+  } finally {
+    if (state.epoch === epoch) { state.saving = false; composerControls?.update(); }
+  }
+  // The immutable original is durable now. Network delivery has its own lock,
+  // so a slow acknowledgement must not block capturing the next original.
+  if (queued && state.epoch === epoch && navigator.onLine) await flushOutbox();
 }
 async function sendMessage(automaticText) {
   if (state.sending || !state.user) return;
   const input = automaticText || $('#chatInput').value;
   if (!input.trim()) { notice('Write a message before sending your references.'); return; }
   const owner = state.user.id, epoch = state.epoch;
+  let queued = false;
   state.sending = true; companionPose('liveConversationCompanion', 'thinking', { motion: 'once' }); $('#sendButton').disabled = true; $('#chatStatus').textContent = 'Saving on this device…';
   clearIssue($('#chatStatus')); $('#chatStatus').textContent = 'Saving on this device…';
   composerControls?.update();
@@ -680,10 +689,15 @@ async function sendMessage(automaticText) {
     state.messageMutation = null; renderContexts();
     $('#chatStatus').textContent = 'Saved on this device · queued for sync.';
     await refreshOutbox();
-    if (navigator.onLine) await flushOutbox();
-    if ($('#messageScroller')) $('#messageScroller').scrollTop = $('#messageScroller').scrollHeight;
+    queued = true;
   } catch (error) { if (state.user?.id === owner && $('#chatStatus')) paintIssue($('#chatStatus'), { title: 'Message not saved yet.', detail: error.message + ' Save not confirmed. Your message remains in this tab.', action: 'Try sending again', actionId: 'retryMessage', retry: () => sendMessage() }); }
-  finally { state.sending = false; companionPose('liveConversationCompanion', 'idle'); composerControls?.update(); }
+  finally {
+    if (state.epoch === epoch) { state.sending = false; companionPose('liveConversationCompanion', 'idle'); composerControls?.update(); }
+  }
+  if (queued && state.epoch === epoch) {
+    if (navigator.onLine) await flushOutbox();
+    if (state.epoch === epoch && $('#messageScroller')) $('#messageScroller').scrollTop = $('#messageScroller').scrollHeight;
+  }
 }
 async function sha256(blob) {
   const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
@@ -691,9 +705,14 @@ async function sha256(blob) {
 }
 function watchRun(run, attempts = 0, origin = {}) {
   if (!run || !state.user) return;
+  const epoch = state.epoch;
   const feedback = origin.kind === 'capture';
   function status(message, viewResponse = false) {
-    if (!feedback) { if ($('#chatStatus')) $('#chatStatus').textContent = message; return; }
+    if (state.epoch !== epoch) return;
+    if (!feedback) {
+      if (origin.messageId === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = message;
+      return;
+    }
     if (origin.recordId !== state.lastCapturedId || !$('#captureStatus')) return;
     $('#captureStatus').innerHTML = `<span>Saved to your account.</span> <span>${esc(message)}</span>`;
     if (viewResponse) {
@@ -769,15 +788,17 @@ async function flushOutbox() {
           accountAcknowledged = true;
           if (item.kind === 'record') recordsChanged = true; else messagesChanged = true;
           waiting = await outbox.acknowledge(owner, item.id);
+          if (!state.user || state.epoch !== epoch) break;
           if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = 'Saved to your account.' + ($('#captureInput').value ? ' Your newer words are still a draft.' : '');
           if (item.id === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = 'Message saved to your account.';
-          if (item.kind === 'message') watchRun(result.run);
+          if (item.kind === 'message') watchRun(result.run, 0, { kind: 'message', messageId: item.id });
         }
         if (waiting?.stage === 'feedback') {
           if (!state.user || state.epoch !== epoch) break;
           const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: {}, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
           if (!feedback.run?.id) throw new APIError('The original is saved. The brief response request was not confirmed.', 502, 'sync_feedback_ack_invalid');
           await outbox.remove(owner, waiting.id);
+          if (!state.user || state.epoch !== epoch) break;
           watchRun(feedback.run, 0, { kind: 'capture', recordId: waiting.id });
         }
       } catch (error) {
