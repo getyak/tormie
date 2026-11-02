@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 
+private let recordMetadataInk = Color(red: 0.400, green: 0.451, blue: 0.420)
+
 struct LiveRecordRow: View {
   let item: RecordCardItem
   var client: ServiceClient? = nil
@@ -13,6 +15,7 @@ struct LiveRecordRow: View {
   @State private var expanded = false
   @State private var overflows = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.timeZone) private var timeZone
   private var record: ServiceRecord { item.record }
   private var canExpand: Bool { overflows || item.preview.hasOmittedText }
   private var imageAsset: ServiceAsset? {
@@ -41,22 +44,26 @@ struct LiveRecordRow: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
-        if let date = item.capturedDate {
-          Text(date, style: .time).monospacedDigit()
-        } else { Text("Time unavailable") }
+        VStack(alignment: .leading, spacing: 4) {
+          if let date = item.capturedDate {
+            Text(RecordTimestamp.cardLabel(date, timeZone: timeZone))
+              .monospacedDigit().fixedSize(horizontal: false, vertical: true)
+              .accessibilityLabel(Text(date, format: .dateTime.year().month(.wide).day().hour().minute()))
+          } else { Text("Time unavailable") }
+          if record.bodyIsDerivedTranscript { Text("Derived transcript") }
+        }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
-        if record.bodyIsDerivedTranscript { Text("Derived transcript") }
         Menu {
           RecordActions(record: record, onReference: onReference, onOpen: onOpen, onEdit: onEdit)
         } label: {
           Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.secondary).frame(width: 44, height: 44)
+            .foregroundStyle(recordMetadataInk).frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }.buttonStyle(.borderless).tint(liveInk)
           .accessibilityLabel("More record actions")
           .accessibilityIdentifier("record-more-" + record.id)
           .padding(.trailing, -10)
-      }.font(.caption2).foregroundStyle(.secondary)
+      }.font(.caption2).foregroundStyle(recordMetadataInk)
       if !record.text.isEmpty {
         if let imageAsset {
           HStack(alignment: .top, spacing: 12) {

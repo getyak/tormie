@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-02 — Keep capture timestamps inside record cards
+
+The owner requested removing time displays outside record cards. Each live iOS card now shows its complete capture date and time as `YYYY-MM-DD HH:mm`, matching the existing live Web presentation. Use the viewer's current time zone and a zero-based 24-hour clock; omit seconds from the reading surface. Day headers are removed from the native feed. Original timestamps, chronological ordering, exact-version sources and pending capture recovery retain their existing behavior. Invalid timestamps remain explicitly unavailable inside the affected card. This is a client presentation change, not a service deployment or TestFlight release.
+
 ## 2026-11-01 — Separate test and private account ownership
 
 The assistant testing account and the owner's private account must have separate identities and workspaces. Multiple provider methods may share an account only when their verified email matches the account. Different emails cannot be linked or merged; earlier cross-email shared-UUID observations describe an incorrect binding.
