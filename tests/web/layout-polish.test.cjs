@@ -21,6 +21,34 @@ test('duplicate viewport notifications do not close a newly opened navigation dr
   assert.equal(await visibleView(page), 'chat');
 });
 
+test('duplicate media-query notifications preserve a new drawer while queued crossings close it', async t => {
+  const { page } = await workspace(t, { viewport: { width: 390, height: 844 } });
+  await page.addInitScript(() => {
+    const original = window.matchMedia.bind(window);
+    window.syntheticCardQueries = [];
+    window.matchMedia = query => {
+      const result = original(query);
+      if (query === '(min-width: 1200px)') window.syntheticCardQueries.push(result);
+      return result;
+    };
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+  const conversation = page.locator('[data-card-nav="conversation"]');
+  await conversation.waitFor({ state: 'visible' });
+  await page.evaluate(() => {
+    const query = window.syntheticCardQueries[0];
+    query.dispatchEvent(new MediaQueryListEvent('change', { media: query.media, matches: query.matches }));
+  });
+  assert.equal(await conversation.isVisible(), true, 'an already-applied media state cannot undo the new open intent');
+  await page.evaluate(() => {
+    const query = window.syntheticCardQueries[0];
+    query.dispatchEvent(new MediaQueryListEvent('change', { media: query.media, matches: !query.matches }));
+    query.dispatchEvent(new MediaQueryListEvent('change', { media: query.media, matches: query.matches }));
+  });
+  assert.equal(await conversation.isVisible(), false, 'a real queued breakpoint round trip still closes the drawer');
+});
+
 test('records lead on first visit and an intentional reference opens an adjacent conversation', async t => {
   const { page, calls, messages } = await workspace(t, { count: 2 });
   assert.equal(await page.locator('#conversationPane').isVisible(), false, 'conversation is initially closed');
