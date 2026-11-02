@@ -49,7 +49,7 @@ class RunnerBoundaryTests(unittest.TestCase):
                  mock.patch.object(audit.subprocess, 'Popen') as launch:
                 with self.assertRaises(StopAtPreparation):
                     audit.run(args)
-                prepare.assert_called_once_with(root, None, 'retry')
+                prepare.assert_called_once_with(root.resolve(), None, 'retry')
                 launch.assert_not_called()
             marker = root / '.phase-retry.started.json'
             reserved = marker.read_bytes()
