@@ -9,7 +9,7 @@ export class LinearFeedback {
   async query(query, variables = {}) {
     let response, payload;
     try {
-      response = await this.fetch('https://api.linear.app/graphql', { method: 'POST', redirect: 'error', headers: { Authorization: this.config.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(10000) });
+      response = await this.fetch('https://api.linear.app/graphql', { method: 'POST', redirect: 'error', headers: { Authorization: this.config.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(this.config.timeout_ms || 30000) });
       // Never log or reflect Linear bodies: their errors may echo private inputs.
       const text = await response.text(); if (text.length > 1048576) throw new Error(); payload = JSON.parse(text);
     } catch { fail(503, 'feedback_delivery_unavailable', 'Feedback delivery could not be confirmed. Retry the same submission.', true); }
@@ -37,8 +37,8 @@ export class LinearFeedback {
     return issue;
   }
   title(subject, praise = false) { return praise ? '[Praise] Tormie feedback' : `[FB:${subject}] `; }
-  async find(subject, mapped, praise = false) {
-    await this.metadata();
+  async find(subject, mapped, praise = false, verifiedMetadata = null) {
+    if (!verifiedMetadata) await this.metadata();
     const data = await this.query(`query FeedbackIssue($project:ID!,$prefix:String!){ issues(first:2,includeArchived:true,filter:{project:{id:{eq:$project}},title:{startsWith:$prefix}}) { nodes { ${fields} } } }`, { project: this.config.project_id, prefix: this.title(subject, praise) });
     const nodes = data.issues.nodes;
     if (nodes.length > 1) fail(503, 'feedback_duplicate_subject', 'Multiple feedback issues match this subject. A human must reconcile them.');
@@ -53,7 +53,7 @@ export class LinearFeedback {
     const label = name => labels.find(x => x.name.toLowerCase() === name.toLowerCase());
     const requireLabel = name => { const value = label(name); if (!value) fail(503, 'feedback_labels_unavailable', 'Feedback labels need configuration before delivery.'); return value.id; };
     const praise = report.payload.kind === 'positive-feedback';
-    let issue = await this.find(report.subject, subject.issue_id, praise);
+    let issue = await this.find(report.subject, subject.issue_id, praise, metadata);
     if (!issue) {
       const state = metadata.states.find(x => x.type === (praise ? 'completed' : 'backlog'));
       if (!state) fail(503, 'feedback_states_unavailable', 'Feedback workflow states need configuration.');

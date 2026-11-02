@@ -27,7 +27,7 @@ export function openProductFeedback({ owner, dialog, request }) {
     event.preventDefault(); if (draft.pending || draft.sent) return;
     if (draft.summary.trim() !== draft.summary || draft.summary.length < 5 || privateText(draft.summary)) { draft.error = 'Use one short public sentence without personal details, links or credentials.'; paint(); return; }
     draft.pending = true; draft.error = ''; paint();
-    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 25000);
+    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 90000);
     try {
       const result = await request('/feedback', { method: 'POST', body: { action: 'feedback_file', kind: draft.kind, subject: draft.subject, summary: draft.summary, confirmed_summary: draft.summary }, idempotencyKey: draft.key, expectedUserID: owner, signal: controller.signal });
       if (result.filed !== true) throw new Error('Feedback delivery was not confirmed. Your words are still here.');

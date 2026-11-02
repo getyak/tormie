@@ -1,6 +1,6 @@
 # Product feedback
 
-Status: implemented in source for Tormie. Runtime credentials, live Linear acceptance and Symphony pickup are separate deployment gates. The local behavioral suite uses synthetic accounts and a simulated Linear transport; read-only API schema validation does not establish a successful production write.
+Status: implemented in source for Tormie. Runtime credentials, live Linear acceptance and Symphony pickup are separate deployment gates. Local checks use synthetic accounts and a simulated Linear transport. A separate real Linear acceptance passed issue creation, same-key retry, two-report dedupe, same-user Bug regression, classification routing, pull checks and a completed favorite praise log. Synthetic work and praise comments were removed; no private record was used. Live service activation and Symphony pickup remain separate gates.
 
 ## Shared contract
 
@@ -29,7 +29,7 @@ The server owns the destination; callers cannot choose a project or team. It ver
 
 - One work issue per project/subject: `[FB:<subject>] <summary>`, with Feedback and Bug or Feature.
 - Every accepted report has one comment: `+1, n=<count>`, its public sentence, kind and automatically supplied version/surface. The first report also has a count comment.
-- Issue and comment IDs are durable, so an ambiguous network acknowledgement can be recovered without a second create. Existing exact subject titles are reused; multiple remote matches stop that subject for human reconciliation. Failure of one subject does not block others.
+- Issue and comment IDs are durable and use Linear-compatible UUID v4 version/variant bits, so an ambiguous network acknowledgement can be recovered without a second create. Existing exact subject titles are reused; multiple remote matches stop that subject for human reconciliation. Failure of one subject does not block others.
 - Threshold defaults to **1**, as confirmed by the owner. Active eligible work receives AI Ready; eligible Backlog work moves to Todo to match the existing Symphony queue. Started work keeps its state. Existing Needs Human, a configured human-judgment subject or conflicting Bug/Feature classification receives Needs Human and loses AI Ready. Different kinds mapping to Feature continue on the same issue.
 - A new report for a Done Bug reopens it. Done features receive the comment while retaining Done. An acknowledgement retry cannot reopen a report already delivered before it was subsequently completed.
 - Positive feedback shares one completed `[Praise] Tormie feedback` issue per project and favorites it for the API actor. A favorite is an actor's sidebar entry, not a team-wide pinned view. Praise never gets Bug/Feature or AI Ready. Positive and work feedback need distinct subject slugs.
@@ -48,13 +48,14 @@ TORMIE_FEEDBACK_LINEAR_WORKSPACE_ID=
 TORMIE_FEEDBACK_LINEAR_TEAM_ID=
 TORMIE_FEEDBACK_LINEAR_PROJECT_ID=
 TORMIE_FEEDBACK_THRESHOLD=1
+TORMIE_FEEDBACK_TIMEOUT_MS=30000
 TORMIE_FEEDBACK_HUMAN_SUBJECTS=account-migration
 ```
 
-The API key must belong to the workspace containing Tormie. The supplied DayPage key was checked and excluded from this destination. Task delivery used the existing verified GetYak OAuth MCP connection; those OAuth tokens are not copied into the product.
+The API key must belong to the workspace containing Tormie. The supplied DayPage key was checked and excluded from this destination. After explicit authorization, the owner's existing Google login was used to create a separate Tormie feedback key in GetYak, restricted to that team with read/write and no Admin permission. Its workspace/project were verified and it was installed directly into private local and service configuration. Task tracking used the existing verified OAuth MCP connection; those OAuth tokens are not copied into the product.
 
-For local setup, the owner can place the correct key in `/Users/cubxxw/.config/tormie/feedback.env`; this private file is a preparation artifact, not automatically loaded by the resident service. Install its values in the existing service environment only as part of a verified release.
+For local setup, the owner can place the correct key in `/Users/cubxxw/.config/tormie/feedback.env`; this private file is not automatically loaded by the resident service. Its verified values were installed in the existing private runtime environment; the source release must be activated separately.
 
-On November 2 the current Symphony registry does not include Tormie. It consumes registered Todo issues and has no AI Ready requirement. For this request the existing AI Ready label was restored and the Feedback team label created through verified GetYak OAuth, then read back. This source change does not register Tormie or change other projects. Register Tormie and verify pickup before claiming automatic execution. Label assignment alone is not pickup evidence.
+On November 2 Tormie was added to the local Symphony registry with its verified Linear UUID, Git remote and existing Codex project mapping; validation and readback passed. It consumes registered Todo issues and has no AI Ready requirement. For this request the existing AI Ready label was restored and the Feedback team label created through verified GetYak OAuth, then read back. Other project mappings and concurrency remain intact. Existing manual/model pause markers explicitly require a resume and were preserved. Verify resumed pickup before claiming automatic execution. Label assignment alone is not pickup evidence.
 
-See [the API](api-v1.md), [operations](operations.md) and [MCP](../packages/mcp/README.md). The adapter uses Linear's [official GraphQL API](https://linear.app/developers/graphql); current read-query shapes were checked against that API without writing test feedback into a real project.
+See [the API](api-v1.md), [operations](operations.md) and [MCP](../packages/mcp/README.md). The adapter uses Linear's [official GraphQL API](https://linear.app/developers/graphql); read-query shapes were checked against that API, followed by isolated, explicitly synthetic live-write acceptance and cleanup.

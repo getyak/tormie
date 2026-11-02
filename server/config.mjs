@@ -33,7 +33,7 @@ export function configuration(values = environment()) {
       doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo' } },
     google: { client_id: values.TORMIE_GOOGLE_CLIENT_ID || '', client_secret: values.TORMIE_GOOGLE_CLIENT_SECRET || '' },
     apple: { client_id: values.TORMIE_APPLE_CLIENT_ID || '', team_id: values.TORMIE_APPLE_TEAM_ID || '', key_id: values.TORMIE_APPLE_KEY_ID || '', private_key: (values.TORMIE_APPLE_PRIVATE_KEY || '').replace(/\\n/g, '\n') },
-    feedback: { project: 'tormie', version: values.TORMIE_RELEASE_SHA || '0.1.0', key: values.TORMIE_FEEDBACK_LINEAR_API_KEY || '', team_id: values.TORMIE_FEEDBACK_LINEAR_TEAM_ID || '', project_id: values.TORMIE_FEEDBACK_LINEAR_PROJECT_ID || '', workspace_id: values.TORMIE_FEEDBACK_LINEAR_WORKSPACE_ID || '', threshold: number('TORMIE_FEEDBACK_THRESHOLD', 1, 1, 100), human_subjects: (values.TORMIE_FEEDBACK_HUMAN_SUBJECTS || '').split(',').map(x => x.trim()).filter(Boolean) },
+    feedback: { timeout_ms: number('TORMIE_FEEDBACK_TIMEOUT_MS', 30000, 1000, 60000), project: 'tormie', version: values.TORMIE_RELEASE_SHA || '0.1.0', key: values.TORMIE_FEEDBACK_LINEAR_API_KEY || '', team_id: values.TORMIE_FEEDBACK_LINEAR_TEAM_ID || '', project_id: values.TORMIE_FEEDBACK_LINEAR_PROJECT_ID || '', workspace_id: values.TORMIE_FEEDBACK_LINEAR_WORKSPACE_ID || '', threshold: number('TORMIE_FEEDBACK_THRESHOLD', 1, 1, 100), human_subjects: (values.TORMIE_FEEDBACK_HUMAN_SUBJECTS || '').split(',').map(x => x.trim()).filter(Boolean) },
     email: { key: values.RESEND_API_KEY || '', from: values.RESEND_FROM_EMAIL || '' },
   };
 }
