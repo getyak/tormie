@@ -1,0 +1,201 @@
+import XCTest
+
+@MainActor final class InteractionQATests: XCTestCase {
+  let app = XCUIApplication(bundleIdentifier: "com.tormie.qa.get366")
+  let root = "__AUDIT_ROOT__"
+  let phase = "__AUDIT_PHASE__"
+  var runName: String { phase + "-" + name.replacingOccurrences(of: " ", with: "_") }
+  var config: [String: Any] { (try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-config.json")))) as! [String: Any] }
+  var firstID: String { ((config["fixtures"] as! [[String: Any]]).first { $0["index"] as? Int == 0 }!["id"] as! String) }
+  var firstCard: XCUIElement { app.descendants(matching: .any)["record-card-" + firstID].firstMatch }
+  override func setUpWithError() throws { continueAfterFailure = false }
+  override func tearDownWithError() throws { app.terminate() }
+  func launch(reduced: Bool = false, large: Bool = false) {
+    print("Audit harness phase: \(phase)")
+    app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0"]
+    app.launch()
+    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 40))
+  }
+  func snapshot(_ label: String) {
+    let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = phase + "-" + label; attachment.lifetime = .keepAlways; add(attachment)
+    try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: root + "/" + phase + "-" + label.replacingOccurrences(of: "baseline-", with: "") + ".png"))
+  }
+  func waitLabel(_ element: XCUIElement, _ label: String) {
+    let condition = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
+    XCTAssertEqual(XCTWaiter.wait(for: [condition], timeout: 4), .completed)
+  }
+  func conversation() {
+    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    snapshot("baseline-conversation-inspection")
+    try? app.debugDescription.write(toFile: root + "/conversation-hierarchy.txt", atomically: true, encoding: .utf8)
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
+  }
+  func records() {
+    app.buttons["workspace-menu"].tap(); app.buttons["Back to records"].tap()
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 10))
+  }
+  func drag(from: CGVector, to: CGVector, duration: TimeInterval = 0.2, velocity: Double = 500) {
+    app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to), withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: duration)
+  }
+  func test01TapAndDoubleTap() {
+    launch(); snapshot("baseline-records")
+    let expand = app.buttons["record-expand-" + firstID]
+    XCTAssertTrue(expand.exists)
+    for _ in 0..<3 { expand.tap(); waitLabel(expand, "Collapse"); expand.tap(); waitLabel(expand, "Show More") }
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).tap()
+    waitLabel(expand, "Collapse")
+    expand.tap()
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).doubleTap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 8))
+    snapshot("baseline-editor")
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    snapshot("baseline-after-double-tap")
+  }
+  func test02HorizontalNavigation() {
+    launch()
+    for _ in 0..<3 {
+      drag(from: CGVector(dx: 0.8, dy: 0.35), to: CGVector(dx: 0.2, dy: 0.35))
+      snapshot("baseline-after-horizontal")
+      XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 8))
+      drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.45))
+      XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    }
+    drag(from: CGVector(dx: 0.7, dy: 0.32), to: CGVector(dx: 0.62, dy: 0.32), duration: 0.5, velocity: 30)
+    XCTAssertTrue(firstCard.isHittable)
+    firstCard.swipeRight(velocity: .slow)
+    XCTAssertTrue(app.buttons["record-reference-" + firstID].waitForExistence(timeout: 5))
+    snapshot("baseline-row-action")
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).tap()
+    XCTAssertTrue(firstCard.isHittable)
+  }
+  func test03KeyboardComposerAndHistory() {
+    launch(); conversation()
+    let input = app.textFields["Message Tormie"]
+    input.tap(); input.typeText("SYNTHETIC GET-366 draft\nSecond line\nThird line")
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
+    XCTAssertTrue(app.buttons["Send message"].isHittable)
+    snapshot("baseline-keyboard")
+    app.swipeDown(velocity: .slow)
+    snapshot("baseline-history-with-draft")
+    app.buttons["Expand draft"].tap()
+    XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 5))
+    snapshot("baseline-full-draft")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 5))
+    XCTAssertTrue((input.value as? String ?? "").contains("SYNTHETIC GET-366"))
+    app.terminate(); app.launch()
+    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 30)); conversation()
+    XCTAssertTrue((input.value as? String ?? "").contains("SYNTHETIC GET-366"))
+  }
+  func test04UnicodeExpansionAndLargeText() {
+    launch(large: true)
+    let expand = app.buttons["record-expand-" + firstID]
+    XCTAssertTrue(expand.exists)
+    expand.tap(); waitLabel(expand, "Collapse")
+    snapshot("baseline-large-expanded")
+    app.swipeUp(velocity: .slow); app.swipeDown(velocity: .slow)
+    XCTAssertFalse(app.navigationBars["Edit record"].exists)
+  }
+  func test05ReducedMotionAndInterruptedControls() {
+    launch(reduced: true)
+    for _ in 0..<3 {
+      app.buttons["tormie-account-settings"].tap()
+      XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 8))
+      snapshot("baseline-reduced-settings")
+      if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+      else { app.swipeDown(velocity: .slow) }
+      XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 8))
+    }
+  }
+  func test06ScrollingAndStableExpansion() {
+    launch()
+    for _ in 0..<7 { app.swipeUp(velocity: .fast) }
+    snapshot("baseline-deep-feed")
+    for _ in 0..<7 { app.swipeDown(velocity: .fast) }
+    XCTAssertFalse(app.navigationBars["Edit record"].exists)
+    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
+    for _ in 0..<3 { app.swipeDown(velocity: .fast); app.swipeUp(velocity: .fast) }
+    snapshot("baseline-chat-scroll")
+  }
+  func test07DirectButtonRoutingRegression() {
+    launch()
+    let button = app.buttons["record-expand-" + firstID]
+    button.tap(); waitLabel(button, "Collapse")
+    let path = root + "/events-" + runName + ".jsonl"
+    let rows = (try! String(contentsOfFile: path, encoding: .utf8)).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    let start = rows.lastIndex { $0["event"] as? String == "launch" } ?? 0
+    let current = Array(rows[start...])
+    XCTAssertTrue(current.contains { $0["event"] as? String == "press-state" && $0["pressed"] as? Bool == true }, "Explicit expansion must use its Button press feedback")
+    XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
+  }
+  func control(_ route: String, _ body: [String: Any]) {
+    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/qa/" + route)!)
+    request.httpMethod = "POST"; request.httpBody = try! JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    let ready = expectation(description: "Synthetic fixture control completed")
+    URLSession.shared.dataTask(with: request) { _, response, error in
+      XCTAssertNil(error); XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200); ready.fulfill()
+    }.resume()
+    wait(for: [ready], timeout: 10)
+  }
+  func test08HistoryDuringDelayedUpdates() {
+    launch(); conversation()
+    let input = app.textFields["Message Tormie"]
+    input.tap(); input.typeText("SYNTHETIC GET-366 streaming viewport check")
+    app.buttons["Send message"].tap()
+    let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "# Synthetic reply")).firstMatch
+    XCTAssertTrue(reply.waitForExistence(timeout: 8))
+    app.swipeDown(velocity: .slow); app.swipeDown(velocity: .slow)
+    let visible = app.staticTexts.allElementsBoundByIndex.filter { $0.label.hasPrefix("SYNTHETIC GET-366 MESSAGE") && $0.isHittable && $0.frame.minY > 100 && $0.frame.minY < 550 }
+    XCTAssertFalse(visible.isEmpty)
+    let anchor = visible[0]; let before = anchor.frame.minY
+    control("delay", ["milliseconds": 1500])
+    control("message", ["text": "This generated update must preserve historical reading."])
+    let settled = expectation(description: "Wait for synthetic stream and delayed sync")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 10) { settled.fulfill() }
+    wait(for: [settled], timeout: 12)
+    XCTAssertTrue(anchor.exists); XCTAssertEqual(anchor.frame.minY, before, accuracy: 8)
+    XCTAssertTrue(input.isHittable)
+    snapshot("baseline-history-during-stream")
+    control("delay", ["milliseconds": 0])
+  }
+  func test09CancelledRowReveal() {
+    launch()
+    drag(from: CGVector(dx: 0.3, dy: 0.28), to: CGVector(dx: 0.34, dy: 0.28), duration: 0.6, velocity: 30)
+    snapshot("baseline-canceled-reveal")
+    drag(from: CGVector(dx: 0.8, dy: 0.35), to: CGVector(dx: 0.2, dy: 0.35))
+    let header = app.buttons["tormie-account-settings"]
+    let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Conversation"), object: header)
+    XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 6), .completed)
+  }
+  func test10ImageAndReferenceControls() {
+    launch()
+    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Image preview")).firstMatch
+    for _ in 0..<3 { if preview.exists { break }; app.swipeUp(velocity: .slow) }
+    XCTAssertTrue(preview.waitForExistence(timeout: 10))
+    preview.tap()
+    XCTAssertTrue(app.navigationBars["Photo"].waitForExistence(timeout: 6))
+    snapshot("baseline-photo-viewer")
+    app.buttons["Done"].tap()
+    for _ in 0..<4 { if firstCard.isHittable { break }; app.swipeDown(velocity: .fast) }
+    app.buttons["record-more-" + firstID].tap()
+    app.buttons["Reference in conversation"].tap()
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 8))
+    snapshot("baseline-unsent-reference")
+    XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
+    app.buttons["Remove unsent reference"].tap()
+    XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
+  }
+  func test11CloseRowBeforePaging() {
+    launch()
+    firstCard.swipeRight(velocity: .slow)
+    XCTAssertTrue(app.buttons["record-reference-" + firstID].waitForExistence(timeout: 5))
+    drag(from: CGVector(dx: 0.8, dy: 0.28), to: CGVector(dx: 0.2, dy: 0.28))
+    XCTAssertEqual(app.buttons["tormie-account-settings"].value as? String, "Records")
+    XCTAssertFalse(app.buttons["record-reference-" + firstID].isHittable)
+    drag(from: CGVector(dx: 0.8, dy: 0.28), to: CGVector(dx: 0.2, dy: 0.28))
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 8))
+  }
+}
