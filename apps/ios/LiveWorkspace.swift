@@ -318,7 +318,6 @@ struct AccountWorkspace: View {
           onEdit: { record in
             if controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) { editingRecord = record }
           },
-          onConversation: { changePage(1) },
           onScrollGeometry: scrollGeometry,
           onScrollActivity: scrollActivity)
           .overlay(alignment: .bottom) { captureDock.padding(.bottom, 8) }
@@ -588,7 +587,6 @@ struct LiveRecords: View {
   var onReference: (ServiceRecord) -> Void
   var onOpen: (ServiceRecord) -> Void
   var onEdit: (ServiceRecord) -> Void = { _ in }
-  var onConversation: () -> Void = {}
   var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
   @Environment(\.calendar) private var calendar
@@ -609,8 +607,7 @@ struct LiveRecords: View {
             LiveRecordRow(
               item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
-              onEdit: { onEdit(item.record) },
-              onConversation: onConversation)
+              onEdit: { onEdit(item.record) })
               .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
               .listRowSeparator(.hidden).listRowBackground(Color.clear)
               .swipeActions(edge: .leading, allowsFullSwipe: false) {

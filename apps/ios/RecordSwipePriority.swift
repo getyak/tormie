@@ -10,10 +10,9 @@ import UIKit
 struct RecordSwipePriority: UIViewRepresentable {
   let recordID: String
   let isActive: Bool
-  let onConversation: () -> Void
   func makeUIView(context: Context) -> SwipePriorityView { SwipePriorityView() }
   func updateUIView(_ view: SwipePriorityView, context: Context) {
-    view.configure(recordID: recordID, isActive: isActive, onConversation: onConversation)
+    view.configure(recordID: recordID, isActive: isActive)
   }
   static func dismantleUIView(_ view: SwipePriorityView, coordinator: ()) { view.detach() }
 }
@@ -26,8 +25,6 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   private weak var pagingPan: UIGestureRecognizer?
   private var gate: UIPanGestureRecognizer?
   private var tap: UITapGestureRecognizer?
-  private var closingTouch = false
-  private var onConversation: (() -> Void)?
   private var recordID: String?
   private var active = false
   private var direction = RecordSwipeDirection()
@@ -37,10 +34,9 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     isAccessibilityElement = false
   }
   required init?(coder: NSCoder) { nil }
-  func configure(recordID: String, isActive: Bool, onConversation: @escaping () -> Void) {
+  func configure(recordID: String, isActive: Bool) {
     if self.recordID != recordID { detach(); self.recordID = recordID }
     active = isActive
-    self.onConversation = onConversation
     if active { resolve() } else { detach() }
   }
   override func didMoveToWindow() {
@@ -73,7 +69,7 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     let owner = Self.revealOwners.object(forKey: scroll) ?? SwipeRevealOwner()
     Self.revealOwners.setObject(owner, forKey: scroll)
     revealOwner = owner
-    let gate = UIPanGestureRecognizer(target: self, action: #selector(trackDirection))
+    let gate = UIPanGestureRecognizer()
     gate.delegate = self
     gate.cancelsTouchesInView = false
     row.addGestureRecognizer(gate)
@@ -90,18 +86,12 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     if let gate { gate.isEnabled = false; gate.view?.removeGestureRecognizer(gate) }
     if let tap { tap.isEnabled = false; tap.view?.removeGestureRecognizer(tap) }
     gate = nil; cell = nil; list = nil; pagingPan = nil
-    tap = nil; closingTouch = false; direction = RecordSwipeDirection()
+    tap = nil; direction = RecordSwipeDirection()
     revealOwner = nil
   }
   @objc private func clearReveal() {
     direction = RecordSwipeDirection()
     revealOwner?.cell = nil
-  }
-  @objc private func trackDirection() {
-    guard let gate, gate.state == .ended else { return }
-    let distance = gate.translation(in: gate.view)
-    if RecordSwipeDirection.opensConversation(x: Double(distance.x), y: Double(distance.y),
-      closing: closingTouch) { onConversation?() }
   }
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     if gestureRecognizer === tap { return true }
@@ -109,16 +99,17 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     let velocity = pan.velocity(in: pan.view)
     // Native swipe actions can take over and cancel this observer pan. Consume
     // closing priority at begin, rather than relying on an ended callback.
-    _ = direction.begin(x: Double(velocity.x), y: Double(velocity.y))
+    let prioritizesRow = direction.begin(x: Double(velocity.x), y: Double(velocity.y))
     revealOwner?.cell = direction.revealed ? cell : nil
-    return velocity.x.isFinite && velocity.y.isFinite && abs(velocity.x) > abs(velocity.y) * 1.5
+    // Failing here releases an unrevealed leftward drag to the native pager,
+    // which owns interactive tracking, settlement and cancellation.
+    return prioritizesRow
   }
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     if gestureRecognizer === gate {
       // Opening a second row closes the first native action. Share only the
       // visible row owner, so the old row cannot keep a stale closing priority.
       direction.revealed = cell != nil && revealOwner?.cell === cell
-      closingTouch = direction.revealed
     }
     return true
   }
