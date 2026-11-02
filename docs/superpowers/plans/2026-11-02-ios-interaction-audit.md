@@ -49,10 +49,10 @@
 
 **Acceptance:** A button responds to its own action once; double tap opens one editor without an unintended expansion; stopping momentum does not edit. Press feedback appears without waiting for service work. No claim of sub-frame latency from XCTest timings.
 
-- [ ] Execute baseline and preserve evidence.
-- [ ] Identify whether delayed action is double-tap arbitration, layout or service work.
-- [ ] Delegate a minimal confirmed fix if needed; retain the double-tap contract.
-- [ ] Repeat the same cases on the final build.
+- [x] Execute baseline and preserve evidence.
+- [x] Identify whether delayed action is double-tap arbitration, layout or service work.
+- [x] Delegate the confirmed button-boundary fix; retain the double-tap contract.
+- [x] Repeat the same cases on the final build.
 
 ## 2. Interactive Horizontal Navigation
 
@@ -62,10 +62,10 @@
 
 **Acceptance:** One gesture has one coherent owner; vertical reading remains native; a canceled drag stays on the original page; revealed row actions close predictably; both pages remain usable after repeated reversals. An end-only fallback must not cause duplicate navigation or a visible jump.
 
-- [ ] Execute baseline and classify page/row gesture ownership.
-- [ ] Reproduce any jump, failed cancellation or direction conflict.
-- [ ] Delegate only the diagnosed ownership/state defect.
-- [ ] Repeat navigation, row-action and vertical-scroll regressions.
+- [x] Execute baseline and classify page/row gesture ownership.
+- [x] Reproduce any jump, failed cancellation or direction conflict.
+- [x] Delegate the diagnosed ownership/state and observation-scope fixes.
+- [x] Repeat navigation, row-action and vertical-scroll regressions.
 
 ## 3. Keyboard, Composer and Conversation Stability
 
@@ -75,10 +75,10 @@
 
 **Acceptance:** Input and primary actions remain reachable; the tail follows only when appropriate; historical reading retains its anchor; pending/durable messages do not duplicate or jump. The Records page does not resize behind an editor's keyboard. A failed request retains the original draft.
 
-- [ ] Execute baseline at tail and history positions.
-- [ ] Check draft preservation and keyboard isolation across navigation.
-- [ ] Delegate a confirmed viewport/composer defect if found.
-- [ ] Repeat with delayed response and restored draft.
+- [x] Execute baseline at tail and history positions.
+- [x] Check draft preservation and keyboard isolation across navigation.
+- [x] Assess viewport/composer findings; no production defect reproduced in inspected cases.
+- [x] Repeat with delayed response and restored draft.
 
 ## 4. Long Record Expansion
 
@@ -88,10 +88,10 @@
 
 **Acceptance:** Complete original remains available in the editor; collapsed preview is bounded; expansion does not animate full-text layout every frame. Image width remains stable. Abrupt geometry is a design candidate only if a safe bounded alternative is verified faster and clearer.
 
-- [ ] Execute Unicode/boundary and geometry baseline.
-- [ ] Distinguish deliberate no-animation behavior from a correctness/performance failure.
-- [ ] Delegate only an evidence-supported refinement.
-- [ ] Repeat at default and large text settings available in the QA host.
+- [x] Execute Unicode/boundary and geometry baseline.
+- [x] Distinguish deliberate no-animation behavior from a correctness/performance failure.
+- [x] Retain the existing measured-height design; no expansion animation change justified.
+- [x] Repeat at default and large text settings available in the QA host.
 
 ## 5. Motion and Meaningful Haptics
 
@@ -101,10 +101,10 @@
 
 **Acceptance:** No repeated vibration trigger on minor threshold tremor; success reflects completed work; canceled/disabled actions do not claim completion. Motion can be interrupted. Reduced Motion removes custom spatial interpolation while preserving feedback and reachability.
 
-- [ ] Execute gesture and state-transition baseline.
-- [ ] Audit meaningful trigger semantics and Reduced Motion behavior.
-- [ ] Delegate reproducible semantic/motion defects.
-- [ ] Repeat trigger and accessibility checks; leave physical haptics explicitly unverified.
+- [x] Execute gesture and state-transition baseline.
+- [x] Audit meaningful trigger semantics and Reduced Motion behavior.
+- [x] Repair direct-button feedback through Task 1; no additional motion/haptic change justified.
+- [x] Repeat trigger and accessibility checks; leave physical haptics explicitly unverified.
 
 ## 6. Rendering and Responsiveness
 
@@ -114,17 +114,19 @@
 
 **Acceptance:** No unbounded main-thread decode/layout work or stale asynchronous publication across identities; unchanged feeds reuse prepared data; UI remains operable during delayed sync. Quantitative claims name the instrument, sample and limitation; no invented FPS or percentile results.
 
-- [ ] Capture baseline and identify the specific expensive work, if present.
-- [ ] Run relevant native host regressions.
-- [ ] Delegate a confirmed bottleneck with the measured workload.
-- [ ] Capture comparable final evidence and explain remaining limits.
+- [x] Capture baseline and identify the specific expensive work, if present.
+- [x] Run relevant native host regressions.
+- [x] Retain the scoped CPU evidence; no source-level bottleneck established for a safe additional refactor.
+- [x] Capture comparable final evidence and explain remaining limits.
 
 ## Delivery
 
-- [ ] Main agent writes the six-dimension evidence report and recommendations.
-- [ ] Sub-agents implement bounded confirmed issues; review each implementation.
-- [ ] Run required native checks and an optimized simulator build; run repository checks appropriate to tooling/docs changes.
-- [ ] Independent whole-branch review; resolve confirmed P0/P1 findings.
-- [ ] Open the GET-366-linked PR; merge only after applicable gates pass.
+- [x] Main agent writes the six-dimension evidence report and recommendations.
+- [x] Sub-agents implement bounded confirmed issues; review each implementation.
+- [x] Run required native checks and an optimized simulator build; run repository checks appropriate to tooling/docs changes.
+- [x] Independent whole-branch review; resolve confirmed P0/P1 findings.
+- [x] Open GET-366-linked PR #12 with merge conditional on applicable gates; subsequent delivery status is read from the PR.
 - [ ] Read back the Linear status; do not claim TestFlight or physical-device acceptance.
 - [ ] Remove task-created synthetic records/resources and retain unique evidence/recovery references before cleanup.
+
+Local verification checkpoint: see `docs/ios-interaction-audit-2026-11-03.md`. Linear readback and resource closeout are performed after the final merge gate; they are not predeclared above.
