@@ -39,8 +39,11 @@ final class WorkspaceInteractionUITests: XCTestCase {
     XCTAssertFalse(identity(app).isHittable, "Reading hides the floating header")
     drag(app, CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.7))
     XCTAssertTrue(identity(app).waitForExistence(timeout: 4))
-    // A short adjustment cancels back to Records, with no hard-coded page jump.
-    drag(app, CGVector(dx: 0.55, dy: 0.55), CGVector(dx: 0.50, dy: 0.55))
+    // Cancel a slow, short adjustment. A short fast flick is deliberately left
+    // to UIKit's velocity-based page settling, rather than a pixel threshold.
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.55)).press(forDuration: 0.05,
+      thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.55)),
+      withVelocity: XCUIGestureVelocity(rawValue: 40), thenHoldForDuration: 0.3)
     expectPage(app, "Records")
     drag(app, CGVector(dx: 0.85, dy: 0.55), CGVector(dx: 0.15, dy: 0.55))
     expectPage(app, "Conversation")
@@ -57,8 +60,14 @@ final class WorkspaceInteractionUITests: XCTestCase {
     let title = app.buttons["tormie-agent-space"]
     XCTAssertTrue(title.waitForExistence(timeout: 4))
     title.tap()
-    XCTAssertTrue(app.staticTexts["Soul"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.staticTexts["Skills"].exists)
+    let space = app.navigationBars["Agent space"]
+    guard space.waitForExistence(timeout: 5) else {
+      XCTFail("The Tormie title must present its Agent space before testing its controls")
+      return
+    }
+    XCTAssertTrue(app.buttons["agent-soul"].exists)
+    XCTAssertTrue(app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Skills")).firstMatch.exists)
     XCTAssertTrue(app.buttons["Connections"].exists)
     XCTAssertTrue(app.buttons["Activity"].exists)
   }
