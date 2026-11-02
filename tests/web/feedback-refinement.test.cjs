@@ -6,7 +6,15 @@ const { refreshRecords } = require('./helpers/ui.cjs');
 
 test('record failure retains the reading flow and offers a local recovery surface', async t => {
   const { page } = await workspace(t, { count: 2 });
-  await page.route('**/api/v1/records?**', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic records temporarily unavailable.' } }) }), { times: 1 });
+  // Keep the synthetic outage until the user retries. A one-request failure can
+  // heal through normal background polling before Playwright clicks the button.
+  await page.route('**/api/v1/records?**', async route => {
+    if (await page.evaluate(() => window.syntheticRecordsRetry === true)) return route.fallback();
+    return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic records temporarily unavailable.' } }) });
+  });
+  await page.evaluate(() => document.addEventListener('click', event => {
+    if (event.target.closest('#retryRecords')) window.syntheticRecordsRetry = true;
+  }, true));
   await refreshRecords(page);
   await page.getByText('Your records are still here.', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-record]').count(), 2);
