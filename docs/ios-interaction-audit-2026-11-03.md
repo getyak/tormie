@@ -54,7 +54,7 @@ Early composer assertions used identifiers overwritten by the outer SwiftUI page
 
 Whole-branch review identified three QA issues: broad Instruments process selection, possible same-phase evidence overwrite and an insufficient release-only navigation oracle. The fixes attach only to the verified QA executable, reserve phases before any preparation/write and assert an intermediate pager offset before touch-up. Scoped re-review found no remaining actionable source issue.
 
-Repository CI also exposed a Web navigation race: a delayed media-query notification could close a newly opened drawer. A deterministic duplicate-notification regression failed before the consumed-media-state fix and passed afterward; genuine queued breakpoint crossings still close navigation. This is a separate CI repair, not an iOS performance measurement.
+Repository CI also exposed Web navigation races. The first consumed-media-state fix passed its deterministic duplicate-notification regression, but a later documentation-only CI run reproduced two real viewport cases. Event capture showed that a trusted resize round trip can be coalesced back to the original dimensions; it must still close a drawer opened earlier. Separately, the navigation test helper sometimes saw a stale desktop sidebar and never performed the intended compact Open action. The final production fix compares native event creation time with the last explicit open intent; the helper uses the CSS-visible compact toggle and its expanded state. Afterward, the complete layout/card files passed 14/14 and two bounded 12-iteration real-viewport experiments reported no failures. The earlier green run is retained as a single result, not proof that the first fix was complete. This is a separate CI repair, not an iOS performance measurement.
 
 ## Final gate
 
@@ -67,12 +67,12 @@ Repository CI also exposed a Web navigation race: a delayed media-query notifica
 | Standard Simulator build | `npm run build:ios` passed (arm64) |
 | Release-distribution policy | 3/3 host tests passed; no upload was performed |
 | QA host evidence/process boundaries | 3/3 passed after the canonical-path test correction |
-| Local Web layout regression file | 7/7 passed using the already-cached full Chromium 1248; no browser download |
+| Local Web layout/card regression files | 14/14 passed using the already-cached full Chromium 1248; two real-viewport experiments completed 12 iterations each without failure; no browser download |
 | Repository checks | `npm run check`, syntax and diff checks passed |
-| Full Web/service CI at `a93a99d` | 289 tests: 288 passed, one skipped, zero failed; earlier run had one real drawer failure retained separately |
+| Historical full Web/service CI at `a93a99d` | 289 tests: 288 passed, one skipped, zero failed; subsequent `e0d2478` failed two viewport cases, both retained and investigated; post-fix merge gating is recorded in the PR |
 | Independent reviews | Three implementation reviews plus whole-branch review and scoped fix re-review; all actionable findings addressed |
 
-The only later source change after the UI snapshot is the added Web regression; subsequent acceptance-report edits do not change the tested Swift components. Latest merge/CI status is available in [PR #12](https://github.com/getyak/tormie/pull/12). A later passing CI is not used to erase an earlier failure.
+Subsequent Web-only CI repairs and acceptance-report edits do not change the tested Swift components. Latest merge/CI status is available in [PR #12](https://github.com/getyak/tormie/pull/12). A later passing CI is not used to erase an earlier failure.
 
 ## Remaining acceptance
 
