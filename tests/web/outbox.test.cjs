@@ -9,7 +9,7 @@ const { createServer } = require('node:http');
 const { createHash } = require('node:crypto');
 const { chromium, webkit } = require('playwright');
 
-async function fixture(t, { quotaFailure = false } = {}) {
+async function fixture(t, { quotaFailure = false, serviceWorkers = 'allow' } = {}) {
   const [{ createPreviewServer }, { createApplication }, { configuration }] = await Promise.all([import('../../scripts/serve.mjs'), import('../../server/http.mjs'), import('../../server/config.mjs')]);
   const directory = await mkdtemp(join(tmpdir(), 'tormie-outbox-synthetic-'));
   const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'none' }) });
@@ -31,7 +31,7 @@ async function fixture(t, { quotaFailure = false } = {}) {
   // WebKit's ephemeral test sessions reject IndexedDB Blob writes with
   // UnknownError. Exercise disk-backed browser storage for durability proof.
   const browser = process.env.TORMIE_TEST_BROWSER === 'webkit' ? null : await chromium.launch({ headless: true });
-  const context = browser ? await browser.newContext({ acceptDownloads: true }) : await webkit.launchPersistentContext(join(directory, 'browser-profile'), { headless: true, acceptDownloads: true });
+  const context = browser ? await browser.newContext({ acceptDownloads: true, serviceWorkers }) : await webkit.launchPersistentContext(join(directory, 'browser-profile'), { headless: true, acceptDownloads: true, serviceWorkers });
   if (quotaFailure) await context.addInitScript(() => {
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args) { if (this.name === 'items') throw new DOMException('Synthetic quota rejection', 'QuotaExceededError'); return put.apply(this, args); };
@@ -50,6 +50,129 @@ async function fixture(t, { quotaFailure = false } = {}) {
   await signIn(a);
   return { app, a, b, page, context, origin, writes, assetWrites, signIn, signOut, asrCalls: () => asrCalls, dropNextRecordResponse() { dropRecordResponse = true; }, dropNextAssetResponse() { dropAssetResponse = true; } };
 }
+
+// Keep gated requests outside the shell worker so WebKit also reaches the
+// Playwright response gates. Offline acceptance below keeps the real worker.
+test('a slow account acknowledgement does not lock the next locally saved capture', async t => {
+  const { page, context, app, a, writes } = await fixture(t, { serviceWorkers: 'block' });
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  await context.route('**/api/v1/records', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    await waiting;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await page.getByLabel('Record text', { exact: true }).fill('Synthetic first slow capture.');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#captureInput').value === '');
+    await page.getByLabel('Record text', { exact: true }).fill('Synthetic second capture.');
+    assert.equal(await page.locator('#saveCapture').isEnabled(), true, 'local durability releases Save before the network acknowledgement');
+    assert.equal(await page.locator('#addFiles').isEnabled(), true);
+    assert.equal(await page.locator('#voiceButton').isEnabled(), true);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#captureInput').value === '');
+    await page.locator('#outboxButton').filter({ hasText: '2 waiting' }).waitFor();
+  } finally { release(); }
+  await page.waitForFunction(() => document.querySelector('#outboxSummary').hidden);
+  assert.deepEqual(app.store.listRecords(a.id).records.map(record => record.text).sort(), ['Synthetic first slow capture.', 'Synthetic second capture.']);
+  assert.equal(writes.length, 2);
+  assert.equal(new Set(writes).size, 2, 'each explicit local save has its own stable request identity');
+});
+
+test('a slow message acknowledgement does not lock the next locally saved message', async t => {
+  const { page, context, app, a } = await fixture(t, { serviceWorkers: 'block' });
+  await chooseView(page, 'chat');
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  await context.route('**/api/v1/messages', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    await waiting;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await page.getByLabel('Conversation input', { exact: true }).fill('Synthetic first slow message.');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#chatInput').value === '');
+    await page.getByLabel('Conversation input', { exact: true }).fill('Synthetic second message.');
+    assert.equal(await page.locator('#sendButton').isEnabled(), true, 'local durability releases Send before the network acknowledgement');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#chatInput').value === '');
+    await page.locator('#outboxButton').filter({ hasText: '2 waiting' }).waitFor();
+  } finally { release(); }
+  await page.waitForFunction(() => document.querySelector('#outboxSummary').hidden);
+  assert.deepEqual(app.store.listMessages(a.id).messages.filter(message => message.role === 'user').map(message => message.text).sort(), ['Synthetic first slow message.', 'Synthetic second message.']);
+});
+
+for (const kind of ['record', 'message']) test(`a delayed local ${kind} completion cannot lock the next account`, async t => {
+  const { page, a, b, signOut, signIn, app } = await fixture(t, { serviceWorkers: 'block' });
+  await page.evaluate(async () => {
+    const { Outbox } = await import('/outbox.mjs');
+    const enqueue = Outbox.prototype.enqueue;
+    let hold = true;
+    const waiting = new Promise(resolve => { window.releaseSyntheticEnqueue = resolve; });
+    Outbox.prototype.enqueue = async function (...args) {
+      const result = await enqueue.apply(this, args);
+      if (hold) { hold = false; window.syntheticEnqueueCommitted = true; await waiting; window.syntheticEnqueueReleased = true; }
+      return result;
+    };
+  });
+  const input = kind === 'record' ? '#captureInput' : '#chatInput';
+  const action = kind === 'record' ? '#saveCapture' : '#sendButton';
+  if (kind === 'message') await chooseView(page, 'chat');
+  await page.locator(input).fill('Synthetic delayed account A original.');
+  await page.locator(action).click();
+  await page.waitForFunction(() => window.syntheticEnqueueCommitted);
+  try {
+    if (kind === 'message') await chooseView(page, 'records');
+    await signOut(); await signIn(b);
+    if (kind === 'message') await chooseView(page, 'chat');
+    await page.locator(input).fill('Synthetic account B original.');
+    assert.equal(await page.locator(action).isEnabled(), true, 'a new account starts with its own local commit state');
+    await page.locator(action).click();
+    await page.waitForFunction(selector => document.querySelector(selector).value === '', input);
+    await page.waitForFunction(() => document.querySelector('#outboxSummary').hidden);
+  } finally { await page.evaluate(() => window.releaseSyntheticEnqueue()); }
+  await page.waitForFunction(() => window.syntheticEnqueueReleased);
+  const queuedA = await page.evaluate(async owner => {
+    const { Outbox } = await import('/outbox.mjs');
+    return (await new Outbox().list(owner)).map(item => item.body.text);
+  }, a.id);
+  assert.deepEqual(queuedA, ['Synthetic delayed account A original.']);
+  const savedB = kind === 'record' ? app.store.listRecords(b.id).records : app.store.listMessages(b.id).messages;
+  assert.deepEqual(savedB.map(item => item.text), ['Synthetic account B original.']);
+});
+
+test('an earlier message acknowledgement cannot replace a newer device-only save state', async t => {
+  const { page, context } = await fixture(t, { serviceWorkers: 'block' });
+  await chooseView(page, 'chat');
+  let releaseFirst, releaseSecond, firstStarted, firstFinished, secondStarted;
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+  const secondGate = new Promise(resolve => { releaseSecond = resolve; });
+  const started = new Promise(resolve => { firstStarted = resolve; });
+  const finished = new Promise(resolve => { firstFinished = resolve; });
+  const nextStarted = new Promise(resolve => { secondStarted = resolve; });
+  await context.route('**/api/v1/messages', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    const first = route.request().postDataJSON().text.includes('first');
+    if (first) { firstStarted(); await firstGate; }
+    else { secondStarted(); await secondGate; }
+    await route.fulfill({ response }).catch(() => {});
+    if (first) firstFinished();
+  });
+  try {
+    await page.locator('#chatInput').fill('Synthetic first delayed status.');
+    await page.locator('#sendButton').click(); await started;
+    await page.locator('#chatInput').fill('Synthetic second device-only status.');
+    await page.locator('#sendButton').click();
+    await page.locator('#outboxButton').filter({ hasText: '2 waiting' }).waitFor();
+    releaseFirst(); await finished; await nextStarted;
+    assert.match(await page.locator('#chatStatus').innerText(), /Saved on this device.*queued for sync/, 'an older run must not claim account acknowledgement for the latest message');
+  } finally { releaseFirst(); releaseSecond(); }
+});
 
 test('offline notes and frozen messages survive actual reload, stay isolated from account B, and sync once after A reauthenticates', async t => {
   const f = await fixture(t);
