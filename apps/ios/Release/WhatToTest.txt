@@ -1,5 +1,11 @@
 Tormie — Private Preview
 
+New in 0.1.7:
+• Each record card shows its complete capture date and time as YYYY-MM-DD HH:mm in the device's current time zone. Separate day headings no longer interrupt the feed.
+• The original capture timestamp, record order and exact-version references are preserved. An invalid timestamp is shown as unavailable inside its card.
+
+Using synthetic content, check cards across midnight and a device time-zone change, long notes, larger text, scrolling and double-tap editing. Confirm that the full timestamp stays inside its card. Also repeat the account-switching, offline reopening and recording-recovery checks below. Web feedback and slow-sync improvements are separate from this native update.
+
 New in 0.1.6:
 • Safer account restoration: the app verifies the saved account identity before opening its cached workspace. Existing sessions need one online check after this update; verified accounts can still reopen their own saved originals offline.
 • Expired or changed sessions return to sign-in and hide the previous workspace. Original recordings, cached notes and pending saves stay on this device, bound to their original account.

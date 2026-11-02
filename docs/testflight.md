@@ -79,3 +79,11 @@ The [0.1.5 publishing run](https://github.com/getyak/tormie/actions/runs/4126167
 The [pre-tag cloud native run](https://github.com/getyak/tormie/actions/runs/41261559492) passed on the isolated candidate before publication. Local acceptance passed 293 Swift checks, three Python fixture-server helper checks, three distribution checks, all 239 Node/Web/server tests, repository checks and the simulator build. Source review confirmed that Agent/onboarding/MCP and server/Web changes were excluded; the signed release includes only the native capture/media dependencies and the direct-recording/card-dismissal refinement. [PR #5](https://github.com/getyak/tormie/pull/5) retains the reviewable release diff.
 
 TestFlight installability is verified. Physical installation, microphone/speaker, finger/haptic feel, VoiceOver speech and native OAuth remain separate acceptance work.
+
+## 0.1.7 release candidate — November 2, 2026
+
+The owner requested merging every open Tormie PR and publishing a new internal TestFlight. All ten existing PRs were already merged when checked; current main is `fc94141d09131f53e5dae2712800aeeb91480645`, with successful service/Web CI. The latest published tag is 0.1.6. This candidate starts from that current main and updates the testing notes for the native record-card timestamps from [PR #8](https://github.com/getyak/tormie/pull/8), while retaining account-isolation and recording-recovery checks.
+
+The full capture date/time belongs inside each card, in the viewer's current time zone, without separate day headings. Original timestamps, ordering and exact-version references retain their existing behavior. The unified feedback pipeline from [PR #9](https://github.com/getyak/tormie/pull/9) and slow-sync responsiveness from [PR #10](https://github.com/getyak/tormie/pull/10) are Web/service source changes; this native publication does not claim new native feedback controls or a service deployment.
+
+This entry records preparation only. Native verification, the simulator build, signed upload, Apple processing and Private Preview installability must be recorded from their actual results. Publication reuses the existing private service and internal audience, without adding testers, a public link, external beta review or an App Store submission. Physical installation and device acceptance remain separate.
