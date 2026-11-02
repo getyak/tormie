@@ -4,6 +4,7 @@ import { mountWorkspaceLayout } from './workspace-layout.mjs';
 import { mountComposerControls, formatFileSize } from './workspace-composer.mjs';
 import { mountQuietWorkspace } from './workspace-quiet.mjs';
 import { motion } from './workspace-motion.mjs';
+import { openProductFeedback } from './product-feedback.mjs';
 import { paintIssue, clearIssue } from './workspace-feedback.mjs';
 import { mountCardWorkspace } from './workspace-cards.mjs';
 
@@ -833,6 +834,8 @@ function account() {
   const identities = state.user.identities || (state.user.providers || []).map(provider => ({ provider }));
   dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in with the same verified email to keep this account and its records. A different email, including an Apple private-relay address, uses a separate account.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${providersMarkup(true)}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', `<button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><details><summary>${identities.some(identity => identity.provider === 'email') ? 'Update email password' : 'Add email password'}</summary><form id="passwordForm"><p class="muted">Changes the password for this account. Your account ID and records stay the same.</p><label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="256" required><button type="submit" id="savePassword" class="solid-button">Save password</button><p id="passwordStatus" role="status"></p></form></details>`);
+  $('#accountDetails').insertAdjacentHTML('beforebegin', '<button id="productFeedbackButton" type="button" class="quiet-button">Send feedback</button>');
+  $('#productFeedbackButton').onclick = () => openProductFeedback({ owner: state.user.id, dialog, request });
   $('#accountOutbox').onclick = showOutbox;
   $('#recoverUploads').onclick = () => recoverUploads();
   $('#recoverUploads').insertAdjacentHTML('afterend', '<button type="button" id="importInstructions" class="quiet-button">Import instructions</button><button type="button" id="accountDiagnostics" class="quiet-button">Connection details</button>');

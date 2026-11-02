@@ -1,5 +1,8 @@
 # Decisions
 
+## 2026-11-02 — Unified confirmed product feedback
+
+The owner selected Tormie as the first project for one feedback tool/API with local draft, user-confirmed filing and on-demand status checks. Four kinds remain: broken behavior, missing capability, missing integration and positive feedback; improvements use missing-capability and Feature. The owner explicitly selected a threshold of one for execution routing. Local context never goes to Linear; subject dedupe and persistent limits apply to both agents and direct user submission. Runtime destination, actual Linear writes and Symphony pickup remain separate acceptance gates, documented in [feedback.md](feedback.md).
 ## 2026-11-02 — Keep capture timestamps inside record cards
 
 The owner requested removing time displays outside record cards. Each live iOS card now shows its complete capture date and time as `YYYY-MM-DD HH:mm`, matching the existing live Web presentation. Use the viewer's current time zone and a zero-based 24-hour clock; omit seconds from the reading surface. Day headers are removed from the native feed. Original timestamps, chronological ordering, exact-version sources and pending capture recovery retain their existing behavior. Invalid timestamps remain explicitly unavailable inside the affected card. This is a client presentation change, not a service deployment or TestFlight release.
