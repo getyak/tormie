@@ -25,10 +25,38 @@ import XCTest
     let condition = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
     XCTAssertEqual(XCTWaiter.wait(for: [condition], timeout: 4), .completed)
   }
+  func waitPage(_ page: String, target: XCUIElement) {
+    let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", page), object: app.buttons["tormie-account-settings"])
+    XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 8), .completed, "Expected settled \(page) page")
+    let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: target)
+    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 8), .completed, "\(page) controls must be reachable")
+  }
+  func assertFirstDragTrackedBeforeRelease() {
+    do {
+      let text = try String(contentsOfFile: root + "/events-" + runName + ".jsonl", encoding: .utf8)
+      let rows = try text.split(separator: "\n").map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any] }
+      guard let launch = rows.lastIndex(where: { $0["event"] as? String == "launch" }) else {
+        XCTFail("Missing current-launch QA events"); return
+      }
+      let current = Array(rows.dropFirst(launch + 1))
+      guard let begin = current.firstIndex(where: { $0["event"] as? String == "touch" && $0["phase"] as? Int == 0 }),
+        let end = current.indices.first(where: { $0 > begin && current[$0]["event"] as? String == "touch" && [3, 4].contains(current[$0]["phase"] as? Int ?? -1) }) else {
+        XCTFail("Missing first drag's delivered touch begin/end segment"); return
+      }
+      XCTAssertEqual(current[end]["phase"] as? Int, 3, "First forward drag must deliver touch-up")
+      let frames = current[(begin + 1)..<end].filter { $0["event"] as? String == "frame" && $0["pagerX"] is NSNumber && $0["pagerWidth"] is NSNumber }
+      XCTAssertFalse(frames.isEmpty, "Pager sampling unavailable during the first drag")
+      XCTAssertTrue(frames.contains { frame in
+        let x = (frame["pagerX"] as! NSNumber).doubleValue
+        let width = (frame["pagerWidth"] as! NSNumber).doubleValue
+        return x > 1 && x < width
+      }, "Native pager must move >1 point, below page width, before this drag's touch-up; release-only paging does not qualify")
+    } catch { XCTFail("Cannot inspect current-run QA events: \(error)") }
+  }
   func conversation() {
     app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
     snapshot("baseline-conversation-inspection")
-    try? app.debugDescription.write(toFile: root + "/conversation-hierarchy.txt", atomically: true, encoding: .utf8)
+    try? app.debugDescription.write(toFile: root + "/" + phase + "-conversation-hierarchy.txt", atomically: true, encoding: .utf8)
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
   }
   func records() {
@@ -55,20 +83,21 @@ import XCTest
   }
   func test02HorizontalNavigation() {
     launch()
-    for _ in 0..<3 {
+    for round in 0..<3 {
       drag(from: CGVector(dx: 0.8, dy: 0.35), to: CGVector(dx: 0.2, dy: 0.35))
       snapshot("baseline-after-horizontal")
-      XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 8))
+      waitPage("Conversation", target: app.textFields["Message Tormie"])
+      if round == 0 { assertFirstDragTrackedBeforeRelease() }
       drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.45))
-      XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+      waitPage("Records", target: firstCard)
     }
     drag(from: CGVector(dx: 0.7, dy: 0.32), to: CGVector(dx: 0.62, dy: 0.32), duration: 0.5, velocity: 30)
-    XCTAssertTrue(firstCard.isHittable)
+    waitPage("Records", target: firstCard)
     firstCard.swipeRight(velocity: .slow)
     XCTAssertTrue(app.buttons["record-reference-" + firstID].waitForExistence(timeout: 5))
     snapshot("baseline-row-action")
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).tap()
-    XCTAssertTrue(firstCard.isHittable)
+    waitPage("Records", target: firstCard)
   }
   func test03KeyboardComposerAndHistory() {
     launch(); conversation()
@@ -193,9 +222,9 @@ import XCTest
     firstCard.swipeRight(velocity: .slow)
     XCTAssertTrue(app.buttons["record-reference-" + firstID].waitForExistence(timeout: 5))
     drag(from: CGVector(dx: 0.8, dy: 0.28), to: CGVector(dx: 0.2, dy: 0.28))
-    XCTAssertEqual(app.buttons["tormie-account-settings"].value as? String, "Records")
+    waitPage("Records", target: firstCard)
     XCTAssertFalse(app.buttons["record-reference-" + firstID].isHittable)
     drag(from: CGVector(dx: 0.8, dy: 0.28), to: CGVector(dx: 0.2, dy: 0.28))
-    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 8))
+    waitPage("Conversation", target: app.textFields["Message Tormie"])
   }
 }

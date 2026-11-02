@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run native interaction checks against a disposable synthetic-only service."""
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
@@ -20,6 +21,88 @@ import binascii
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 GUARD = pathlib.Path.home() / '.local/bin/dev-ios-session'
+QA_BUNDLE = 'com.tormie.qa.get366'
+
+
+def phase_evidence(root, phase):
+    exact = {f'{phase}.xcresult', f'.phase-{phase}.started.json'}
+    exact.update(f'{kind}-{phase}{suffix}' for kind, suffix in [
+        ('service', '.log'), ('metadata', '.json'), ('build', '.log'),
+        ('ui', '.log'), ('trace', '.log'), ('profile', '.trace'), ('cpu', '.txt')])
+    prefixes = (f'events-{phase}-', f'{phase}-', f'synthetic-config-before-{phase}-')
+    return sorted(path.name for path in root.iterdir() if path.name in exact or path.name.startswith(prefixes))
+
+
+def reserve_phase(root, phase):
+    """Reserve even failed attempts before preparing sources or replacing evidence."""
+    existing = phase_evidence(root, phase)
+    if existing:
+        raise SystemExit(f'Phase {phase!r} already has evidence ({existing[0]}). Choose a fresh --phase.')
+    try:
+        with (root / f'.phase-{phase}.started.json').open('x') as marker:
+            json.dump({'phase': phase, 'started_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}, marker)
+    except FileExistsError:
+        raise SystemExit(f'Phase {phase!r} is already reserved. Choose a fresh --phase.')
+
+
+def exact_executable_pid(processes, executable):
+    """Match ps's complete executable path, never its basename or command arguments."""
+    for line in processes.splitlines():
+        fields = line.strip().split(None, 1)
+        if len(fields) == 2 and fields[0].isdigit() and fields[1] == str(executable):
+            return fields[0]
+    return None
+
+
+def current_qa_pid(device):
+    try:
+        probe = subprocess.run(['xcrun', 'simctl', 'get_app_container', device, QA_BUNDLE, 'app'], capture_output=True, text=True)
+    except OSError:
+        return None
+    if probe.returncode != 0:
+        return None
+    container = pathlib.Path(probe.stdout.strip())
+    if not container.is_absolute() or container.suffix != '.app':
+        return None
+    try:
+        info = plistlib.loads((container / 'Info.plist').read_bytes())
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return None
+    if info.get('CFBundleIdentifier') != QA_BUNDLE or info.get('CFBundleExecutable') != 'InteractionQA':
+        return None
+    try:
+        processes = subprocess.check_output(['ps', '-axo', 'pid=,comm='], text=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return exact_executable_pid(processes, container / 'InteractionQA')
+
+
+def wait_for_qa_pid(test, device, previous_pid):
+    deadline = time.monotonic() + 25
+    while test.poll() is None and time.monotonic() < deadline:
+        pid = current_qa_pid(device)
+        if pid is not None and pid != previous_pid:
+            return pid
+        time.sleep(0.25)
+    return None
+
+
+def finish_process(process, timeout=10, interrupt=False):
+    """Bound cleanup to the exact child, including interruption/error paths."""
+    if process.poll() is None and interrupt:
+        try:
+            process.send_signal(2)
+        except ProcessLookupError:
+            pass
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 def command(arguments, **kwargs):
@@ -118,67 +201,60 @@ def run(args):
         raise SystemExit('Agent pause is active; heavy native checks were not started.')
     if shutil.disk_usage(root).free < 30 * 1024**3:
         raise SystemExit('Below the 30 GiB resource floor; reclaim proven disposable artifacts first.')
+    reserve_phase(root, args.phase)
     prepare(root, args.source_ref, args.phase)
     config_path = root / 'synthetic-config.json'
     if config_path.exists(): config_path.rename(root / f'synthetic-config-before-{args.phase}-{time.time_ns()}.json')
-    server_log = open(root / f'service-{args.phase}.log', 'w')
-    server = subprocess.Popen(['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO, stdout=server_log, stderr=subprocess.STDOUT)
-    trace = None
-    trace_log = None
-    try:
+    # Every child is registered immediately, before the next operation can fail.
+    # ExitStack keeps its log open until cleanup has reaped that exact process.
+    with contextlib.ExitStack() as cleanup:
+        server_log = cleanup.enter_context(open(root / f'service-{args.phase}.log', 'x'))
+        server = subprocess.Popen(['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO, stdout=server_log, stderr=subprocess.STDOUT)
+        cleanup.callback(finish_process, server, timeout=0, interrupt=True)
         deadline = time.monotonic() + 15
         while not config_path.exists():
             if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
             time.sleep(0.1)
         config = json.loads(config_path.read_text()); seed_image(root, config)
         metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps and weak pager-offset sampling; reduced-motion branch injected locally'}
-        (root / f'metadata-{args.phase}.json').write_text(json.dumps(metadata, indent=2))
+        with (root / f'metadata-{args.phase}.json').open('x') as metadata_file:
+            json.dump(metadata, metadata_file, indent=2)
         base = ['-project', root / 'InteractionQA.xcodeproj', '-scheme', 'InteractionQA', '-configuration', 'Release', '-destination', 'id=' + args.device, '-derivedDataPath', root / 'DerivedData', 'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=YES']
-        with open(root / f'build-{args.phase}.log', 'w') as log:
+        with open(root / f'build-{args.phase}.log', 'x') as log:
             command(['/usr/bin/xcodebuild', 'build-for-testing', *base, '-jobs', '2'], stdout=log, stderr=subprocess.STDOUT)
         command(['codesign', '--force', '--sign', '-', root / 'DerivedData/Build/Products/Release-iphonesimulator/InteractionQA.app'])
         # Replace only this harness's runner so XCTest cannot reuse a loaded
         # test bundle from an earlier source/phase. The QA app/cache is retained.
         subprocess.run(['xcrun', 'simctl', 'terminate', args.device, 'com.tormie.qa.get366.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, 'com.tormie.qa.get366.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if args.trace:
-            trace_log = open(root / f'trace-{args.phase}.log', 'w')
-            trace = subprocess.Popen(['xcrun', 'xctrace', 'record', '--template', args.trace_template, '--device', args.device, '--all-processes', '--time-limit', '60s', '--output', str(root / f'profile-{args.phase}.trace')], stdout=trace_log, stderr=subprocess.STDOUT)
-        selected = []
-        for name in args.only:
-            selected.append('-only-testing:InteractionQATests/InteractionQATests/' + name)
-        with open(root / f'ui-{args.phase}.log', 'w') as log:
-            test = subprocess.Popen([str(x) for x in ['/usr/bin/xcodebuild', 'test-without-building', *base, '-parallel-testing-enabled', 'NO', '-resultBundlePath', root / f'{args.phase}.xcresult', *selected]], stdout=log, stderr=subprocess.STDOUT)
-            sampler = None
-            if args.cpu_sample:
-                deadline = time.monotonic() + 25
-                while test.poll() is None and time.monotonic() < deadline:
-                    probe = subprocess.run(['xcrun', 'simctl', 'get_app_container', args.device, 'com.tormie.qa.get366', 'app'], capture_output=True, text=True)
-                    executable = probe.stdout.strip() + '/InteractionQA' if probe.returncode == 0 else None
-                    processes = subprocess.check_output(['ps', '-axo', 'pid=,comm=']).decode().splitlines()
-                    match = next((line.split(None, 1)[0] for line in processes if len(line.split(None, 1)) == 2 and line.split(None, 1)[1].strip() == executable), None)
-                    if match:
-                        sampler = subprocess.Popen(['/usr/bin/sample', match, '15', '5', '-file', str(root / f'cpu-{args.phase}.txt')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        break
-                    time.sleep(0.25)
-            result = test.wait()
-            if sampler is not None:
-                try: sampler.wait(timeout=20)
-                except subprocess.TimeoutExpired: sampler.terminate(); sampler.wait(timeout=5)
-                print(json.dumps({'cpu_sample_exit_code': sampler.returncode}))
-            if result: raise subprocess.CalledProcessError(result, test.args)
-        print(json.dumps({'phase': args.phase, 'ui_tests': 'passed', 'artifact': str(root)}))
-    finally:
+        diagnostics = args.trace or args.cpu_sample
+        previous_pid = current_qa_pid(args.device) if diagnostics else None
+        selected = ['-only-testing:InteractionQATests/InteractionQATests/' + name for name in args.only]
+        log = cleanup.enter_context(open(root / f'ui-{args.phase}.log', 'x'))
+        test = subprocess.Popen([str(x) for x in ['/usr/bin/xcodebuild', 'test-without-building', *base, '-parallel-testing-enabled', 'NO', '-resultBundlePath', root / f'{args.phase}.xcresult', *selected]], stdout=log, stderr=subprocess.STDOUT)
+        cleanup.callback(finish_process, test, timeout=0, interrupt=True)
+        trace = sampler = None
+        if diagnostics:
+            pid = wait_for_qa_pid(test, args.device, previous_pid)
+            if pid is None:
+                print(json.dumps({'diagnostics': 'unavailable', 'reason': 'No freshly launched QA executable PID was verified; no trace or sample started.'}))
+            else:
+                if args.trace:
+                    trace_log = cleanup.enter_context(open(root / f'trace-{args.phase}.log', 'x'))
+                    trace = subprocess.Popen(['xcrun', 'xctrace', 'record', '--template', args.trace_template, '--device', args.device, '--attach', pid, '--time-limit', '60s', '--output', str(root / f'profile-{args.phase}.trace')], stdout=trace_log, stderr=subprocess.STDOUT)
+                    cleanup.callback(finish_process, trace, timeout=15, interrupt=True)
+                if args.cpu_sample:
+                    sampler = subprocess.Popen(['/usr/bin/sample', pid, '15', '5', '-file', str(root / f'cpu-{args.phase}.txt')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    cleanup.callback(finish_process, sampler, timeout=20)
+        result = test.wait()
+        if sampler is not None:
+            finish_process(sampler, timeout=20)
+            print(json.dumps({'cpu_sample_exit_code': sampler.returncode}))
         if trace is not None:
-            if trace.poll() is None: trace.send_signal(2)
-            try: trace.wait(timeout=15)
-            except subprocess.TimeoutExpired: trace.terminate(); trace.wait(timeout=5)
-            print(json.dumps({'trace_exit_code': trace.returncode, 'trace_log': str(root / f'trace-{args.phase}.log')}))
-        if trace_log: trace_log.close()
-        server.terminate()
-        try: server.wait(timeout=10)
-        except subprocess.TimeoutExpired: server.kill(); server.wait()
-        server_log.close()
+            finish_process(trace, timeout=15, interrupt=True)
+            print(json.dumps({'trace_exit_code': trace.returncode, 'trace_log': str(root / f'trace-{args.phase}.log'), 'trace_requires_inspection': True}))
+        if result: raise subprocess.CalledProcessError(result, test.args)
+        print(json.dumps({'phase': args.phase, 'ui_tests': 'passed', 'artifact': str(root)}))
 
 
 if __name__ == '__main__':

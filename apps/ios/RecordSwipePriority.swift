@@ -15,6 +15,7 @@ struct RecordSwipePriority: UIViewRepresentable {
 }
 final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   private weak var cell: UICollectionViewCell?
+  private weak var listScroll: UIScrollView?
   private weak var pagingPan: UIGestureRecognizer?
   private var gate: UIPanGestureRecognizer?
   private var swipeWasRevealed = false
@@ -54,19 +55,21 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
       }
       ancestor = view.superview
     }
-    guard let row, scroll != nil, let pager else { return }
-    if cell === row, gate != nil { return }
+    guard let row, let scroll, let pager else { return }
+    if cell === row, listScroll === scroll, gate != nil { return }
     detach()
-    cell = row; pagingPan = pager.panGestureRecognizer
+    cell = row; listScroll = scroll; pagingPan = pager.panGestureRecognizer
     let gate = UIPanGestureRecognizer()
     gate.delegate = self
     gate.cancelsTouchesInView = false
-    row.addGestureRecognizer(gate)
+    // Native action presentation can receive closing touches outside the cell's
+    // hierarchy. Observe the List, then restrict each observer to its own row.
+    scroll.addGestureRecognizer(gate)
     self.gate = gate
   }
   func detach() {
     if let gate { gate.isEnabled = false; gate.view?.removeGestureRecognizer(gate) }
-    gate = nil; cell = nil; pagingPan = nil
+    gate = nil; cell = nil; listScroll = nil; pagingPan = nil
     swipeWasRevealed = false
   }
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -79,10 +82,11 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   }
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     if gestureRecognizer === gate {
-      // UIKit may close an action without delivering that gesture to this gate.
+      guard active, let cell, let listScroll, cell.window === window,
+        cell.convert(cell.bounds, to: listScroll).contains(touch.location(in: listScroll)) else { return false }
       // Snapshot actual state before this touch can begin closing the action;
       // resample on the next touch instead of predicting the native outcome.
-      swipeWasRevealed = cell?.configurationState.isSwiped ?? false
+      swipeWasRevealed = cell.configurationState.isSwiped
     }
     return true
   }
