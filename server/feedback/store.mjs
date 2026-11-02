@@ -63,8 +63,9 @@ export class FeedbackStore {
   delivered(id) { this.db.prepare("UPDATE feedback_reports SET status='filed' WHERE id=? AND project=?").run(id, this.project); }
 }
 
-// Stable UUIDs make retried provider mutations refer to the same resource.
+// Stable UUID-shaped IDs make retries refer to the same provider resource.
+// Linear IssueCreateInput explicitly validates the v4 version/variant bits.
 export function feedbackID(project, subject) {
-  const hex = sha(`tormie-feedback:v1:${project}:${subject}`).slice(0, 32).split(''); hex[12] = '5'; hex[16] = '8';
+  const hex = sha(`tormie-feedback:v1:${project}:${subject}`).slice(0, 32).split(''); hex[12] = '4'; hex[16] = '8';
   const s = hex.join(''); return `${s.slice(0,8)}-${s.slice(8,12)}-${s.slice(12,16)}-${s.slice(16,20)}-${s.slice(20)}`;
 }

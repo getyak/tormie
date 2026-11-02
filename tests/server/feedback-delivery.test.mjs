@@ -19,7 +19,7 @@ function provider() {
   if(query.includes('query FeedbackIssue('))return send({issues:{nodes:[...state.issues.values()].filter(x=>x.title.startsWith(v.prefix))}});
   if(query.includes('query FeedbackIssueID'))return send({issues:{nodes:[...state.issues.values()].filter(x=>x.id===v.id)}});
   if(query.includes('mutation FeedbackCreate')){
-   const i=v.input;assert.ok(!state.issues.has(i.id),'provider rejects duplicate creates');
+   const i=v.input;assert.match(i.id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);assert.ok(!state.issues.has(i.id),'provider rejects duplicate creates');
    const issue={id:i.id,title:i.title,project:{id:i.projectId},team:{id:i.teamId},state:states.find(x=>x.id===i.stateId),labels:{nodes:i.labelIds.map(id=>({id,name:id}))}};state.issues.set(i.id,issue);
    if(state.dropIssue){state.dropIssue=false;throw new Error('Synthetic lost acknowledgement');}return send({issueCreate:{success:true,issue}});
   }
@@ -121,4 +121,9 @@ test('check distinguishes a pending new report from an earlier delivered report'
 test('eligible backlog feedback enters Todo for the existing Symphony queue while human judgment stays in Backlog',async t=>{
  const f=fixture(t,{human_subjects:['account-migration']});await f.file(f.actor(1));assert.equal([...f.remote.issues.values()][0].state.type,'unstarted');
  await f.file(f.actor(2),'account-migration');assert.equal([...f.remote.issues.values()][1].state.type,'backlog');
+});
+
+test('stable provider resource IDs satisfy Linear IssueCreateInput UUID v4 validation',async()=>{
+ const {feedbackID}=await import('../../server/feedback/store.mjs');const id=feedbackID(config.project_id,'search-after-clear');
+ assert.match(id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);assert.equal(id,feedbackID(config.project_id,'search-after-clear'));assert.notEqual(id,feedbackID(config.project_id,'other-subject'));
 });
