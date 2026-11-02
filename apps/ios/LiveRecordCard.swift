@@ -11,7 +11,6 @@ struct LiveRecordRow: View {
   var onReference: () -> Void
   var onOpen: () -> Void
   var onEdit: () -> Void = {}
-  var onConversation: () -> Void = {}
   @State private var expanded = false
   @State private var overflows = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -95,8 +94,7 @@ struct LiveRecordRow: View {
         RoundedRectangle(cornerRadius: 16)
           .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
       }.contentShape(RoundedRectangle(cornerRadius: 16))
-      .background(RecordSwipePriority(recordID: record.id, isActive: isActive,
-        onConversation: onConversation))
+      .background(RecordSwipePriority(recordID: record.id, isActive: isActive))
       .gesture(TapGesture(count: 2).onEnded { onEdit() }
         .exclusively(before: TapGesture(count: 1).onEnded {
           if canExpand || expanded { toggleExpansion() }

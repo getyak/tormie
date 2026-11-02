@@ -67,7 +67,11 @@ import Observation
   @ObservationIgnored private var syncPaused = false
   @ObservationIgnored private var pollTasks: [String: Task<Void, Never>] = [:]
   var records: [ServiceRecord] { state?.records ?? [] }
-  var messages: [ServiceMessage] { state?.messages ?? [] }
+  var messages: [ServiceMessage] {
+    guard let state else { return [] }
+    guard let primary = state.primaryConversationID else { return state.messages }
+    return state.messages.filter { $0.conversationID == primary || $0.conversationID == nil }
+  }
   var pending: [QueuedCapture] { state?.pending.items ?? [] }
   var pendingMessages: [QueuedMessage] { state?.pendingMessages ?? [] }
   var client: ServiceClient? {
@@ -292,7 +296,7 @@ import Observation
       guard stamp == generation else { return }
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
-      applyMessages(conversation.messages)
+      applyPrimaryMessages(conversation)
       nextMessageCursor = conversation.nextCursor
       hasLoadedWorkspace = true
       try await persist()
@@ -327,7 +331,7 @@ import Observation
     do {
       let page = try await client.messages(cursor: cursor)
       guard stamp == generation else { return }
-      applyMessages(page.messages)
+      applyPrimaryMessages(page)
       nextMessageCursor = page.nextCursor
       try await persist()
     } catch { if stamp == generation { self.error = friendly(error) } }
@@ -534,7 +538,8 @@ import Observation
         let response = try await client.send(
           text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody)
         guard stamp == generation else { return }
-        applyMessages([response.message])
+        applyPrimaryMessages(MessagePage(messages: [response.message], nextCursor: nil,
+          conversationID: response.message.conversationID))
         state?.pendingMessages.removeAll { $0.id == item.id }
         try await persist()
         guard stamp == generation else { return }
@@ -698,7 +703,7 @@ import Observation
           if result.status == "complete" || result.status == "cancelled" {
             let page = try await client.messages()
             guard self.generation == stamp else { return }
-            self.applyMessages(page.messages)
+            self.applyPrimaryMessages(page)
             try await self.persist()
             return
           }
@@ -789,16 +794,20 @@ import Observation
         try await applyRecords(recordChanges.values.compactMap(\.record), deleting: deleted)
         guard generation == stamp, !syncPaused else { throw CancellationError() }
       }
-      applyMessages(messageChanges.values.compactMap(\.message))
+      // Sync is account-wide; its other Agent conversations are not this chat.
+      // Older services may omit the primary ID, so resolve it through the
+      // authoritative /messages page before admitting any sync message.
+      let needsPrimary = state?.primaryConversationID == nil && !messageChanges.isEmpty
+      if !needsPrimary { applyMessages(messageChanges.values.compactMap(\.message)) }
       for run in page.changes.compactMap(\.run)
       where ["complete", "failed", "cancelled"].contains(run.status) {
         if let id = run.id { runDrafts[id] = nil }
       }
-      if page.changes.contains(where: { $0.entity == "run" }) {
+      if needsPrimary || page.changes.contains(where: { $0.entity == "run" }) {
         let messages = try await client.messages()
         guard generation == stamp, !syncPaused else { throw CancellationError() }
         try Task.checkCancellation()
-        applyMessages(messages.messages)
+        applyPrimaryMessages(messages)
       }
     }
     guard generation == stamp, !syncPaused else { throw CancellationError() }
@@ -840,7 +849,23 @@ import Observation
       return
     }
   }
+  private func applyPrimaryMessages(_ page: MessagePage) {
+    // A populated legacy page also proves its primary conversation. Empty
+    // legacy pages deliberately cannot infer it from an arbitrary sync event.
+    if let primary = page.conversationID ?? page.messages.compactMap(\.conversationID).first {
+      state?.primaryConversationID = primary
+      state?.messages.removeAll { $0.conversationID != nil && $0.conversationID != primary }
+    } else if state?.primaryConversationID == nil, page.messages.isEmpty, page.nextCursor == nil {
+      // A proven empty legacy primary page cannot validate an old unscoped
+      // cache. Pending sends are separate, and an acknowledged concurrent send
+      // establishes its conversation above before this can clear that cache.
+      state?.messages = []
+    }
+    applyMessages(page.messages)
+  }
   private func applyMessages(_ values: [ServiceMessage]) {
+    let primary = state?.primaryConversationID
+    let values = values.filter { primary == nil || $0.conversationID == primary || $0.conversationID == nil }
     guard !values.isEmpty else { return }
     var map = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
     for value in values { map[value.id] = value }

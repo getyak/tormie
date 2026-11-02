@@ -28,6 +28,33 @@ private final class FeedInvalidation: @unchecked Sendable {
     let origin = URL(string: CommandLine.arguments[1])!
     let user = ServiceUser(id: UUID(), email: "synthetic-sync@example.test", providers: ["email"])
     let identity = try WorkspaceIdentity(baseURL: origin, userID: user.id)
+    let isolatedDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("agent-chat")))
+    let isolatedChat = WorkspaceStore(cache: isolatedDisk)
+    isolatedChat.serverAddress = origin.absoluteString
+    isolatedChat.session = ServiceSession(user: user, accessToken: "synthetic-agent-sync", expiresAt: nil)
+    isolatedChat.state = CachedWorkspace(identity: identity)
+    let foreignCached = ServiceMessage(id: "custom-agent-reply", conversationID: "custom-conversation",
+      role: "assistant", text: "Synthetic foreign cached reply", sources: [], createdAt: "2026-10-30T01:02:03Z")
+    let earlierPrimary = ServiceMessage(id: "earlier-primary", conversationID: "primary-conversation",
+      role: "user", text: "Synthetic earlier primary message", sources: [], createdAt: "2026-10-30T01:01:03Z")
+    isolatedChat.state?.messages = [earlierPrimary, foreignCached]
+    await isolatedChat.synchronize()
+    check(Set(isolatedChat.messages.map(\.id)) == ["earlier-primary", "primary-chat"],
+      "Account-wide Agent task events cannot enter primary chat or discard its older history")
+    check(isolatedChat.state?.syncCursor == "1",
+      "Ignoring a foreign conversation still durably advances the account sync cursor")
+    let isolatedSaved = try await isolatedDisk.load(identity: identity)
+    check(isolatedSaved?.primaryConversationID == "primary-conversation"
+      && isolatedSaved?.messages.contains(where: { $0.id == foreignCached.id }) == false,
+      "Primary conversation ownership persists and removes foreign messages from an older cache")
+    let legacyChat = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("legacy-agent-chat"))))
+    legacyChat.serverAddress = origin.absoluteString
+    legacyChat.session = ServiceSession(user: user, accessToken: "synthetic-agent-sync-legacy", expiresAt: nil)
+    legacyChat.state = CachedWorkspace(identity: identity)
+    legacyChat.state?.messages = [foreignCached]
+    await legacyChat.synchronize()
+    check(legacyChat.messages.isEmpty && legacyChat.state?.syncCursor == "1",
+      "An older service with an empty primary page cannot admit another Agent's sync messages")
     let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("working")))
     let store = WorkspaceStore(cache: disk)
     store.serverAddress = origin.absoluteString
