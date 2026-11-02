@@ -178,4 +178,10 @@ enum RecordTimestamp {
   static func date(_ timestamp: String) -> Date? {
     (try? fractional.parse(timestamp)) ?? (try? whole.parse(timestamp))
   }
+  static func cardLabel(_ date: Date, timeZone: TimeZone) -> String {
+    date.formatted(Date.VerbatimFormatStyle(
+      format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+      locale: Locale(identifier: "en_US_POSIX"), timeZone: timeZone,
+      calendar: Calendar(identifier: .gregorian)))
+  }
 }

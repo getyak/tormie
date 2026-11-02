@@ -58,6 +58,24 @@ import Foundation
       "Fast timestamp parsing retains fractions and offset meaning")
     check(RecordTimestamp.date("invalid") == nil,
       "Invalid source timestamps stay explicitly undated")
+    let utc = TimeZone(secondsFromGMT: 0)!
+    let shanghai = TimeZone(identifier: "Asia/Shanghai")!
+    let losAngeles = TimeZone(identifier: "America/Los_Angeles")!
+    let midnight = RecordTimestamp.date("2003-01-01T00:00:00Z")!
+    check(RecordTimestamp.cardLabel(midnight, timeZone: utc) == "2003-01-01 00:00",
+      "Every card includes its full date and zero-based 24-hour time without seconds")
+    check(RecordTimestamp.cardLabel(midnight, timeZone: losAngeles) == "2002-12-31 16:00",
+      "A local date crossing the year boundary stays consistent with its time")
+    check(RecordTimestamp.cardLabel(midnight, timeZone: shanghai) == "2003-01-01 08:00",
+      "Changing the viewer's time zone updates both the date and the time")
+    let beforeDST = RecordTimestamp.date("2026-03-08T09:59:59Z")!
+    let afterDST = RecordTimestamp.date("2026-03-08T10:00:00Z")!
+    check(RecordTimestamp.cardLabel(beforeDST, timeZone: losAngeles) == "2026-03-08 01:59"
+      && RecordTimestamp.cardLabel(afterDST, timeZone: losAngeles) == "2026-03-08 03:00",
+      "Card timestamps follow daylight-saving transitions without displaying nonexistent local times")
+    check(RecordTimestamp.cardLabel(RecordCardItem(short).capturedDate!, timeZone: shanghai) == "2026-10-30 08:30"
+      && short.capturedAt == "2026-10-30T00:30:00.123Z",
+      "Minute-only presentation leaves the original fractional timestamp untouched")
     var whitespace = short
     whitespace.text = "  Leading words\nSecond line\n\n"
     let reading = RecordCardItem(whitespace)

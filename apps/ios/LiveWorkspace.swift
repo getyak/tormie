@@ -605,22 +605,20 @@ struct LiveRecords: View {
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         PendingRecordSection(store: store)
         ForEach(store.recordFeed.sections) { group in
-          Section {
-            ForEach(group.records) { item in
-              LiveRecordRow(
-                item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
-                onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
-                onEdit: { onEdit(item.record) },
-                onConversation: onConversation)
-                .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
-                .listRowSeparator(.hidden).listRowBackground(Color.clear)
-                .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                  Button { onReference(item.record) } label: {
-                    Label("Reference", systemImage: "quote.bubble")
-                  }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
-                }
-            }
-          } header: { dateHeader(group.date).textCase(nil) }
+          ForEach(group.records) { item in
+            LiveRecordRow(
+              item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
+              onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
+              onEdit: { onEdit(item.record) },
+              onConversation: onConversation)
+              .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
+              .listRowSeparator(.hidden).listRowBackground(Color.clear)
+              .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                Button { onReference(item.record) } label: {
+                  Label("Reference", systemImage: "quote.bubble")
+                }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
+              }
+          }
         }
         if store.nextRecordCursor != nil {
           Button {
@@ -652,15 +650,6 @@ struct LiveRecords: View {
     }.overlay { RecordListPlaceholder(store: store) }
       .refreshable { await store.refresh() }.scrollDismissesKeyboard(.interactively)
       .background(Color(.systemBackground))
-  }
-  private func dateHeader(_ date: Date?) -> some View {
-    HStack {
-      if let date {
-        Text(date, format: .dateTime.weekday(.wide).month(.wide).day().year())
-      } else { Text("Date unavailable") }
-      Spacer(minLength: 0)
-    }.font(.caption).foregroundStyle(.secondary)
-      .padding(.vertical, 6).accessibilityAddTraits(.isHeader)
   }
 }
 // Queue and status reads remain in small child views. An outbox/cursor change
