@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-02 — Unified confirmed product feedback
+
+The owner selected Tormie as the first project for one feedback tool/API with local draft, user-confirmed filing and on-demand status checks. Four kinds remain: broken behavior, missing capability, missing integration and positive feedback; improvements use missing-capability and Feature. The owner explicitly selected a threshold of one for execution routing. Local context never goes to Linear; subject dedupe and persistent limits apply to both agents and direct user submission. Runtime destination, actual Linear writes and Symphony pickup remain separate acceptance gates, documented in [feedback.md](feedback.md).
+
 ## 2026-11-01 — Separate test and private account ownership
 
 The assistant testing account and the owner's private account must have separate identities and workspaces. Multiple provider methods may share an account only when their verified email matches the account. Different emails cannot be linked or merged; earlier cross-email shared-UUID observations describe an incorrect binding.

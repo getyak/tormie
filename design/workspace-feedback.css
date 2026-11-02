@@ -37,3 +37,16 @@
   .connected-app .recovery-feedback-copy { flex-basis: calc(100% - 28px); }
   .connected-app .recovery-feedback > .quiet-button { margin-left: 28px; min-height: 44px; padding-inline: 0; }
 }
+
+/* Deliberate product feedback shares the account dialog, outside the record flow. */
+.connected-app #productFeedback { display: grid; gap: 8px; min-width: 0; }
+.connected-app #productFeedback .dialog-note { margin: 0 0 8px; }
+.connected-app #productFeedback label { display: block; margin-top: 8px; color: var(--ink); font-size: 13px; font-weight: 550; }
+.connected-app #productFeedback input,
+.connected-app #productFeedback select,
+.connected-app #productFeedback textarea { width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; background: #fbfcfa; color: var(--ink); font: inherit; font-size: 16px; line-height: 1.5; padding: 10px 12px; }
+.connected-app #productFeedback textarea { min-height: 108px; resize: vertical; }
+.connected-app #productFeedback :is(input,select,textarea):focus-visible { outline: 2px solid #365b4c !important; outline-offset: 2px; }
+.connected-app #feedbackStatus { min-height: 1.5em; margin: 0; color: #365b4c; }
+.connected-app #productFeedback .dialog-actions { margin-top: 4px; }
+.connected-app #sendProductFeedback { min-height: 44px; font-size: 14px; }

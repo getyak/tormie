@@ -1,3 +1,4 @@
+import { FeedbackService } from './feedback/service.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
 import { requireIdentityContext, assertIdentityEmailIntegrity } from './identity-context.mjs';
 
-const SCOPES = ['records:read', 'records:write', 'messages:read', 'messages:write', 'agent:run'];
+const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'messages:read', 'messages:write', 'agent:run'];
 const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_email_mismatch', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
 const date = () => new Date().toISOString();
 const cookieName = 'tormie_session';
@@ -35,6 +36,7 @@ const key = request => request.headers['idempotency-key'] || null;
 export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
   const releaseInstance = acquireInstance(config.directory);
   try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
+  const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
   oauth ||= new OAuthBroker({ store, config, fetchImpl });
   runs ||= new RunService({ store, config, fetchImpl });
   const discoverSharedSignIn = !config.public_url && config.shared_service_url ? sharedSignIn(config.shared_service_url, fetchImpl) : null;
@@ -137,6 +139,13 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (path === '/tokens' && method === 'GET') { sessionOnly(session); return json(response, 200, { tokens: store.db.prepare("SELECT substr(hash,1,24) AS id,name,scopes,expires_at,created_at FROM sessions WHERE user_id=? AND kind='api'").all(user).map(row => ({ ...row, scopes: JSON.parse(row.scopes) })) }); }
     if (path.startsWith('/tokens/') && method === 'DELETE') { sessionOnly(session); store.db.prepare("DELETE FROM sessions WHERE user_id=? AND kind='api' AND substr(hash,1,24)=?").run(user, path.split('/')[2]); return json(response, 200, { ok: true }); }
+    if (path === '/feedback' && method === 'POST') {
+      const input = await data(request);
+      const hint = request.headers['x-tormie-surface'];
+      const surface = session.kind === 'api' ? (hint === 'mcp' ? 'mcp' : 'api') : supplied?.startsWith('tms_') && request.headers.authorization ? (hint === 'ios' ? 'ios' : 'api') : 'web';
+      const result = await feedback.handle(user, input, { key: key(request), surface, api: session.kind === 'api', scopes: session.scopes.filter(value => value !== 'records:read' || request.headers['x-tormie-feedback-source-read'] !== 'no') });
+      return json(response, input.action === 'feedback_draft' ? 201 : 200, result);
+    }
     if (path === '/records' && method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.listRecords(user, Object.fromEntries(url.searchParams))); }
     if (path === '/records' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); const record = store.createRecord(user, input, key(request)); return json(response, 201, { record, feedback: { status: 'not_requested', text: null } }); }
     if (path === '/records/import' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); return json(response, 200, store.importRecords(user, input.records, key(request) || input.batch_id)); }

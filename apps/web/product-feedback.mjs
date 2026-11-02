@@ -1,0 +1,39 @@
+import { escapeHTML as esc } from './api.mjs';
+
+// Unsent feedback stays in this tab, separated by account. No record, chat,
+// telemetry, model call or background submission is attached to it.
+const drafts = new Map();
+const privateText = value => /[\r\n\t\x00-\x1f<>@`]|https?:|www\.|(?:tm[ks]_|lin_api_|sk-|Bearer\s)|(?:\+?\d[\d ().-]{7,}\d)/i.test(value);
+
+export function openProductFeedback({ owner, dialog, request }) {
+  let draft = drafts.get(owner);
+  if (!draft || draft.sent) { draft = { kind: 'broken-behavior', subject: '', summary: '', key: crypto.randomUUID(), pending: false, sent: false, error: '' }; drafts.set(owner, draft); }
+  dialog('Send feedback', `<form id="productFeedback"><p class="dialog-note">Send one public sentence. Leave out names, contact details and private note content.</p><label for="feedbackKind">Feedback type</label><select id="feedbackKind"><option value="broken-behavior">Something is broken</option><option value="missing-capability">An idea or improvement</option><option value="missing-integration">A missing integration</option><option value="positive-feedback">Something I like</option></select><label for="feedbackSubject">Topic</label><input id="feedbackSubject" maxlength="64" pattern="[a-z][a-z0-9]*(?:-[a-z0-9]+)*" placeholder="search-after-clear" autocomplete="off" required><label for="feedbackSummary">Public summary</label><textarea id="feedbackSummary" maxlength="240" rows="3" required>${esc(draft.summary)}</textarea><p id="feedbackError" class="inline-error" role="alert" hidden></p><p id="feedbackStatus" role="status"></p><div class="dialog-actions"><button id="sendProductFeedback" class="solid-button" type="submit">Send feedback</button></div></form>`);
+  const form = document.querySelector('#productFeedback');
+  const kind = form.querySelector('#feedbackKind'), subject = form.querySelector('#feedbackSubject'), summary = form.querySelector('#feedbackSummary');
+  kind.value = draft.kind; subject.value = draft.subject;
+  const current = () => form.isConnected;
+  const paint = () => {
+    if (!current()) return;
+    for (const control of [kind, subject, summary, form.querySelector('button')]) control.disabled = draft.pending || draft.sent;
+    form.querySelector('#feedbackError').hidden = !draft.error; form.querySelector('#feedbackError').textContent = draft.error;
+    form.querySelector('#feedbackStatus').textContent = draft.sent ? 'Feedback sent.' : draft.pending ? 'Sending feedback…' : '';
+  };
+  draft.paint = paint;
+  const changed = () => { if (draft.pending || draft.sent) return; draft.kind = kind.value; draft.subject = subject.value; draft.summary = summary.value; draft.key = crypto.randomUUID(); draft.error = ''; paint(); };
+  for (const control of [kind, subject, summary]) control.addEventListener('input', changed);
+  kind.addEventListener('change', changed);
+  form.onsubmit = async event => {
+    event.preventDefault(); if (draft.pending || draft.sent) return;
+    if (draft.summary.trim() !== draft.summary || draft.summary.length < 5 || privateText(draft.summary)) { draft.error = 'Use one short public sentence without personal details, links or credentials.'; paint(); return; }
+    draft.pending = true; draft.error = ''; paint();
+    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 25000);
+    try {
+      const result = await request('/feedback', { method: 'POST', body: { action: 'feedback_file', kind: draft.kind, subject: draft.subject, summary: draft.summary, confirmed_summary: draft.summary }, idempotencyKey: draft.key, expectedUserID: owner, signal: controller.signal });
+      if (result.filed !== true) throw new Error('Feedback delivery was not confirmed. Your words are still here.');
+      draft.sent = true;
+    } catch (error) { draft.error = error.name === 'AbortError' ? 'Feedback delivery was not confirmed. Retry the same submission.' : error.message; }
+    finally { clearTimeout(timeout); draft.pending = false; draft.paint(); }
+  };
+  paint(); subject.focus();
+}

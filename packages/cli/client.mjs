@@ -48,6 +48,7 @@ export class TormieClient {
     }
     return data;
   }
+  feedback(input, key, { sourceReadAllowed = false } = {}) { return this.request('/feedback', { method: 'POST', body: input, key, headers: { 'X-Tormie-Surface': 'mcp', 'X-Tormie-Feedback-Source-Read': sourceReadAllowed ? 'yes' : 'no' } }); }
   config() { return this.request('/config'); }
   session() { return this.request('/auth/session'); }
   login(email, password) { return this.request('/auth/email/login', { method: 'POST', body: { email, password, client: 'cli' } }); }

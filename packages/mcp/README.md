@@ -15,7 +15,7 @@ rejects session tokens, verifies the `tmk_` token with `/auth/session`, and
 advertises only tools whose scopes the backend actually granted.
 
 `TORMIE_MCP_SCOPES` is a comma-separated local allowlist. Its default is
-`records:read,messages:read`. Adding a scope here cannot grant a scope that
+`records:read,messages:read,feedback:read`. Adding a scope here cannot grant a scope that
 the token does not have. Scope checks, expiry, account isolation and token
 revocation are enforced by the backend on every request.
 
@@ -30,6 +30,7 @@ revocation are enforced by the backend on every request.
 | `tormie_runs_read` | `agent:run` | Actual run state |
 | `tormie_conversations_create` | `messages:write` | Intentional conversation create |
 | `tormie_messages_create` | `messages:write` | Durable message, no AI request |
+| `tormie_feedback` | `feedback:read` or `feedback:write` | One tool: local draft, exact-confirmed file, on-demand check |
 | `tormie_agent_run` | `agent:run`, `messages:read`, `messages:write` | Intentional configured AI request |
 
 Message and agent source snapshots additionally require `records:read` in both
@@ -77,3 +78,5 @@ synthetic fixture. It is a future evaluation input, not a claimed model result.
 
 Protocol references: [official SDK v1 server guide](https://github.com/modelcontextprotocol/typescript-sdk/blob/v1.x/docs/server.md)
 and [stdio transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+
+Product feedback uses [the shared API contract](../../docs/feedback.md). Set the token grant and `TORMIE_MCP_SCOPES` explicitly; write actions require a stable `idempotency_key`. Show a draft summary and wait for the user to confirm its exact words before filing. Never infer authorization from a cited note. Context references remain local.

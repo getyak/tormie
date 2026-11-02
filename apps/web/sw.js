@@ -1,7 +1,7 @@
 const PREFIX='tormie-web-v1:'+new URL(self.registration.scope).pathname+':';
-const CACHE=PREFIX+'20261101-account-context-v1';
+const CACHE=PREFIX+'20261102-product-feedback-v1';
 const ASSETS=['./','./index.html','./style.css','./shell.css','./brand-shell.css','./components.css','./finishing.css','./boot.js','./app.js','./api.mjs','./workspace.mjs','./outbox.mjs','./companion.js','./companion.css','/design/tokens.css','/design/workspace.css','/design/assets/tormie/app-icon.png','/design/assets/tormie/idle.png'];
-ASSETS.push('./workspace-cards.mjs','/design/workspace-cards.css','./workspace-motion.mjs','./workspace-feedback.mjs','/design/workspace-auth.css','/design/workspace-demo.css','/design/workspace-motion.css','/design/workspace-feedback.css','./workspace-quiet.mjs','/design/workspace-quiet.css','./workspace-layout.mjs','./workspace-composer.mjs','/design/workspace-layout.css','/design/workspace-records.css','/design/workspace-composer.css');
+ASSETS.push('./workspace-cards.mjs','/design/workspace-cards.css','./workspace-motion.mjs','./workspace-feedback.mjs','./product-feedback.mjs','/design/workspace-auth.css','/design/workspace-demo.css','/design/workspace-motion.css','/design/workspace-feedback.css','./workspace-quiet.mjs','/design/workspace-quiet.css','./workspace-layout.mjs','./workspace-composer.mjs','/design/workspace-layout.css','/design/workspace-records.css','/design/workspace-composer.css');
 const OPTIONAL=['./companion/','./companion-preview.css','./companion-preview.js',...['wave','listening','thinking','saved','rest','photo'].map(name=>`/design/assets/tormie/${name}.png`)];
 const PATHS=new Set([...ASSETS,...OPTIONAL].map(path=>new URL(path,self.registration.scope).pathname));
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting())));
