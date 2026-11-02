@@ -18,6 +18,7 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
   let disposed = false, drawerOpen = false, trigger = null, selectedID = null, menuScrollTop = 0, menuScrollLeft = 0;
   let viewportSignature = '';
   let consumedDesktopMatch = desktop.matches;
+  let drawerOpenedAt = 0;
 
   function create(tag, className, label) {
     const node = doc.createElement(tag);
@@ -136,6 +137,7 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
   }
   function openDrawer() {
     if (!compact()) return;
+    drawerOpenedAt = win.performance.now();
     placeAccount();
     viewportSignature = viewportKey();
     consumedDesktopMatch = desktop.matches;
@@ -229,12 +231,21 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
   }, { signal });
   function responsive(event) {
     const current = viewportKey();
+    const trustedWhileOpen = drawerOpen && event?.isTrusted;
+    // A queued notification created before this explicit open cannot revoke it.
+    // Consume live state rather than a possibly obsolete media-event payload.
+    if (trustedWhileOpen && event.timeStamp <= drawerOpenedAt) {
+      viewportSignature = current;
+      consumedDesktopMatch = desktop.matches;
+      return;
+    }
     const desktopMatch = event?.type === 'change' ? event.matches : desktop.matches;
     // Window, media-query and visual-viewport events can describe the same
     // already-applied resize after the user has intentionally opened a drawer.
-    // A real breakpoint crossing still closes navigation when a quick resize
-    // round-trip has returned to the previous dimensions before dispatch.
-    if (current === viewportSignature && desktopMatch === consumedDesktopMatch) return;
+    // A newer trusted event still closes a drawer after a coalesced round trip,
+    // even when live dimensions and media state have returned before dispatch.
+    const changedAfterOpen = trustedWhileOpen && event.timeStamp > drawerOpenedAt;
+    if (current === viewportSignature && desktopMatch === consumedDesktopMatch && !changedAfterOpen) return;
     viewportSignature = current;
     consumedDesktopMatch = desktopMatch;
     closeMenu({ restoreFocus: true });
