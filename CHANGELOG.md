@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep reading-chrome collapse out of the record/page view tree, and return leftward dragging to native interactive paging and settling.
+- Reuse credential-free, cookie-free and cache-free native API connections while preserving request-local ownership and independent image-preview cancellation.
+- Open Tormie's versioned Agent space from its title, with Soul, curated Memory, instruction Skills, safe links and paused schedules; keep account settings in the menu.
+- Keep other Agents' sync messages out of the primary conversation and expose exact curated Memory sources separately from user-selected references.
 - Keep different verified provider emails in separate accounts, reject historical cross-email bindings and stop startup before background work when stored ownership is inconsistent.
 - Bind browser reads, writes, media and provider-link navigation to the intended account; retain queued originals under their original owner after a cookie changes.
 
