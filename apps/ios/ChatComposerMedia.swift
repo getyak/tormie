@@ -132,13 +132,13 @@ extension Notification.Name {
         }
         try Task.checkCancellation()
         guard requestID == request else { throw CancellationError() }
-        downloadedFile = temporary
-        let next = AVPlayer(url: file); player = next
+        let next = AVPlayer(url: file)
         if position > 0 {
           await next.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
           try Task.checkCancellation()
-          guard requestID == request, player === next else { throw CancellationError() }
+          guard requestID == request else { throw CancellationError() }
         }
+        downloadedFile = temporary; player = next
         timeObserver = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self, weak next] time in
           Task { @MainActor in
             guard let self, let next, self.player === next else { return }
