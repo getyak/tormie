@@ -27,10 +27,9 @@ The manual `Verify native interaction` GitHub workflow runs the same suite on an
 isolated macOS worker, including native logic and a Simulator build. Its existing
 iOS 26 device belongs exclusively to that job, so it passes the selected UDID and
 `--inside-session` instead of installing the shared Mac mini's session wrapper.
-It never changes the Mac mini's pause marker or device pool. Test 14 uses an
-explicitly synthetic audio-shaped file and extends only its first receipt to 30
-seconds for XCTest startup; subsequent resends exercise the real five-second
-window. This is UI/recovery evidence, not microphone, ASR, Photos-library or
+It never changes the Mac mini's pause marker or device pool. Test 14 uses a
+generated silent WAV to exercise pending playback, seeking and recovered-draft
+resending without a creation Undo receipt. This is UI/recovery evidence, not microphone, ASR, Photos-library or
 physical-device evidence. CI artifacts exclude synthetic sign-in credentials.
 
 An explicit owner-approved one-run exception can use `--pause-exception-reason`
