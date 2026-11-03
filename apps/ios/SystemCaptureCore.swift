@@ -55,6 +55,7 @@ struct SystemCaptureRoute: Codable, Identifiable, Sendable {
   let mode: SystemCaptureMode
   let context: SystemCaptureContext
   var createdAt = Date()
+  var recordingID: UUID? = nil
 }
 struct SystemCaptureFileInput: Sendable {
   let url: URL
@@ -143,7 +144,7 @@ struct SystemCaptureJournal: Sendable {
   }
   func activate(_ account: SystemCaptureAccount) throws -> SystemCaptureContext {
     try locked {
-      if let old = try? currentContext(), old.account == account, old.expiresAt.timeIntervalSinceNow > 3600 { return old }
+      if let old = try? currentContext(), old.account == account { return old }
       let next = SystemCaptureContext(account: account, generation: UUID(), expiresAt: Date().addingTimeInterval(24 * 3600))
       try write(next, to: contextURL)
       return next
@@ -163,7 +164,7 @@ struct SystemCaptureJournal: Sendable {
 
   func stage(id: UUID = UUID(), context: SystemCaptureContext, text: String,
     suppliedText: String? = nil, sourceURLs: [String] = [], channel: String = "shortcut",
-    files: [SystemCaptureFileInput] = []) throws -> SystemCaptureReceipt {
+    files: [SystemCaptureFileInput] = [], capturedAt: Date = Date(), timezone: String = TimeZone.current.identifier) throws -> SystemCaptureReceipt {
     guard text.utf8.count <= 256_000, (suppliedText?.utf8.count ?? 0) <= 256_000,
       files.count <= 20, sourceURLs.count <= 20 else { throw SystemCaptureError.tooLarge }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { throw SystemCaptureError.empty }
@@ -209,7 +210,7 @@ struct SystemCaptureJournal: Sendable {
       }
       try validate(context)
       let receipt = SystemCaptureReceipt(id: id, account: context.account, text: text, suppliedText: suppliedText,
-        sourceURLs: sourceURLs, channel: channel, createdAt: Date(), timezone: TimeZone.current.identifier, files: originals)
+        sourceURLs: sourceURLs, channel: channel, createdAt: capturedAt, timezone: timezone, files: originals)
       try write(receipt, to: temporary.appendingPathComponent("receipt.json"))
       try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
       try FileManager.default.moveItem(at: temporary, to: destination)

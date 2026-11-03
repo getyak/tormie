@@ -23,6 +23,7 @@ import Observation
     } catch { context = nil; route = nil; routeQueue = []; self.error = error.localizedDescription }
   }
   func invalidate() {
+    SystemRecordingCoordinator.shared.accountWillChange()
     context = nil; route = nil; routeQueue = []; pendingCount = 0; notice = nil
     do { try SystemCaptureJournal.live().deactivate() }
     catch SystemCaptureError.unavailable { /* Historical prototype has no group entitlement. */ }
@@ -48,6 +49,11 @@ import Observation
   func open(_ mode: SystemCaptureMode) {
     guard let context, accepts(context) else { error = SystemCaptureError.signIn.localizedDescription; return }
     routeQueue.append(SystemCaptureRoute(mode: mode, context: context)); nextRoute()
+  }
+  func openRecording(_ id: UUID) {
+    guard let context, accepts(context) else { error = SystemCaptureError.signIn.localizedDescription; return }
+    var next = SystemCaptureRoute(mode: .voice, context: context)
+    next.recordingID = id; routeQueue.append(next); nextRoute()
   }
   func nextRoute() {
     guard route == nil else { return }

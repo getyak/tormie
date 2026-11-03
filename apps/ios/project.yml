@@ -21,6 +21,11 @@ targets:
       - path: SystemCaptureBridge.swift
       - path: SystemCaptureIntents.swift
       - path: SystemCaptureViews.swift
+      - path: SystemRecordingCore.swift
+      - path: SystemRecording.swift
+      - path: SystemRecordingIntents.swift
+      - path: RecordingActivity.swift
+      - path: SystemRecordingViews.swift
       - path: SystemAppDelegate.swift
       - path: TormieCompanion.swift
       - path: InteractionCore.swift
@@ -101,6 +106,10 @@ targets:
       - path: SystemCaptureCore.swift
       - path: SystemCaptureIntents.swift
       - path: Extensions/Widgets/TormieWidgets.swift
+      - path: SystemRecordingCore.swift
+      - path: SystemRecordingIntents.swift
+      - path: RecordingActivity.swift
+      - path: Extensions/Widgets/RecordingLiveActivity.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tormie.app.widgets

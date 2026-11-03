@@ -46,10 +46,10 @@ struct TormieWriteControl: ControlWidget {
 struct TormieVoiceControl: ControlWidget {
   var body: some ControlWidgetConfiguration {
     StaticControlConfiguration(kind: "com.tormie.capture.voice") {
-      ControlWidgetButton(action: OpenCaptureIntent(mode: .voice)) { Label("Record Voice", systemImage: "mic") }
-    }.displayName("Record Voice").description("Open voice capture in Tormie.")
+      ControlWidgetButton(action: StartSystemRecordingIntent()) { Label("Record Voice", systemImage: "mic") }
+    }.displayName("Record Voice").description("Record original audio with a visible Live Activity.")
   }
 }
 @main struct TormieWidgets: WidgetBundle {
-  var body: some Widget { TormieCaptureWidget(); TormieWriteControl(); TormieVoiceControl() }
+  var body: some Widget { TormieCaptureWidget(); TormieWriteControl(); TormieVoiceControl(); RecordingLiveActivity() }
 }

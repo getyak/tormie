@@ -28,6 +28,7 @@ import Speech
   @ObservationIgnored private var finishAttempt: UUID?
   @ObservationIgnored private var interruption: NSObjectProtocol?
   @ObservationIgnored private var startAttempt: UUID?
+  @ObservationIgnored private var microphoneLease: UUID?
   init() {
     interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
       guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
@@ -79,9 +80,17 @@ import Speech
       return
     }
     let attempt = UUID()
+    guard CaptureMicrophoneGate.acquire(attempt) else {
+      error = "A recording is already active. Finish it before starting another."
+      return
+    }
+    microphoneLease = attempt
     startAttempt = attempt
     starting = true
-    defer { if startAttempt == attempt { starting = false; startAttempt = nil } }
+    defer {
+      if startAttempt == attempt { starting = false; startAttempt = nil }
+      if !recording { CaptureMicrophoneGate.release(attempt); if microphoneLease == attempt { microphoneLease = nil } }
+    }
     let permitted = await AVAudioApplication.requestRecordPermission()
     guard startAttempt == attempt, identity == owner, !Task.isCancelled else { return }
     guard permitted else {
@@ -118,6 +127,7 @@ import Speech
     }
   }
   func stop(finishingSpeech: Bool = false) {
+    if let lease = microphoneLease { CaptureMicrophoneGate.release(lease); microphoneLease = nil }
     startAttempt = nil
     starting = false
     speechStartTask?.cancel(); speechStartTask = nil

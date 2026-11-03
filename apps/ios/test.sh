@@ -149,3 +149,6 @@ build/agent-space-model-tests "http://127.0.0.1:$(cat "$TORMIE_AGENT_PORT")"
 # Credential-free system capture, real filesystem boundaries.
 xcrun swiftc SystemCaptureCore.swift Tests/SystemCaptureTests.swift -o build/system-capture-tests
 build/system-capture-tests
+
+xcrun swiftc SystemCaptureCore.swift SystemRecordingCore.swift Tests/SystemRecordingTests.swift -o build/system-recording-tests
+build/system-recording-tests

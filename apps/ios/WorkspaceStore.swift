@@ -52,6 +52,7 @@ import Observation
   var detailLoading = false
   var detailError: String?
   @ObservationIgnored private let cache: WorkspaceDisk
+  @ObservationIgnored var onIdentityChange: ((WorkspaceIdentity?) -> Void)?
   @ObservationIgnored private let recordFeedBuilder = RecordFeedBuilder()
   @ObservationIgnored private var recordCalendar = Calendar.current
   @ObservationIgnored private var publishedRecordCalendar: Calendar?
@@ -168,12 +169,10 @@ import Observation
     try await activate(next)
   }
   func activate(_ next: ServiceSession) async throws {
-    #if os(iOS)
-    if session?.user.id != next.user.id { SystemCaptureBridge.shared.invalidate() }
-    #endif
     scheduleChatDraftSave(immediate: true)
     guard let url = URL(string: serverAddress) else { throw WorkspaceError.invalidServer }
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
+    onIdentityChange?(identity)
     generation = UUID()
     committingCaptures = []; committingMessages = []
     let stamp = generation
@@ -233,9 +232,7 @@ import Observation
     if session == nil { error = WorkspaceError.notAuthenticated.localizedDescription }
   }
   func logout(revoke: Bool = true) async {
-    #if os(iOS)
-    SystemCaptureBridge.shared.invalidate()
-    #endif
+    onIdentityChange?(nil)
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()

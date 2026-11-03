@@ -44,7 +44,7 @@ struct TormieAppShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
     AppShortcut(intent: CaptureTextIntent(), phrases: ["Capture text in \(.applicationName)", "Save a thought in \(.applicationName)"], shortTitle: "Capture Text", systemImageName: "square.and.pencil")
     AppShortcut(intent: OpenCaptureIntent(mode: .write), phrases: ["Write a record in \(.applicationName)"], shortTitle: "Write a Record", systemImageName: "keyboard")
-    AppShortcut(intent: OpenCaptureIntent(mode: .voice), phrases: ["Record voice in \(.applicationName)"], shortTitle: "Record Voice", systemImageName: "mic")
+    AppShortcut(intent: StartSystemRecordingIntent(), phrases: ["Record voice in \(.applicationName)"], shortTitle: "Record Voice", systemImageName: "mic")
   }
 }
 #endif

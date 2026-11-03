@@ -26,6 +26,7 @@ struct VideoDiarySheet: View {
   @State private var player: AVPlayer?
   @State private var camera = false
   @State private var cameraOwner: WorkspaceIdentity?
+  @State private var cameraLease: UUID?
   @State private var importVideo = false
   @State private var importOwner: WorkspaceIdentity?
   @State private var busy = false
@@ -91,7 +92,7 @@ struct VideoDiarySheet: View {
       if UIImagePickerController.isSourceTypeAvailable(.camera) { await openCamera() }
     }
     .fullScreenCover(isPresented: $camera) {
-      VideoDiaryCamera(onCapture: { url in
+      VideoDiaryCamera(microphoneLease: cameraLease, onCapture: { url in
         let capturedOwner = cameraOwner
         work = Task { await retain(url, for: capturedOwner); camera = false }
       }, onCancel: { camera = false })
@@ -103,7 +104,13 @@ struct VideoDiarySheet: View {
         work = Task { await retain(url, for: selectedOwner) }
       }
     }
-    .onDisappear { player?.pause(); work?.cancel() }
+    .onChange(of: camera) { _, shown in
+      if !shown, let lease = cameraLease { CaptureMicrophoneGate.release(lease); cameraLease = nil }
+    }
+    .onDisappear {
+      player?.pause(); work?.cancel()
+      if cameraOwner != owner || !camera, let lease = cameraLease { CaptureMicrophoneGate.release(lease); cameraLease = nil }
+    }
     .tint(liveInk)
   }
   private func openCamera() async {
@@ -120,6 +127,9 @@ struct VideoDiarySheet: View {
     let audio = await AVAudioApplication.requestRecordPermission()
     guard owner == current, !Task.isCancelled else { return }
     guard audio else { permissionDenied = true; error = "Enable microphone access in Settings to record your video’s sound."; return }
+    let lease = UUID()
+    guard CaptureMicrophoneGate.acquire(lease) else { error = "Finish the active recording before opening the video camera."; return }
+    cameraLease = lease
     cameraOwner = current; player?.pause(); camera = true
   }
   private func retain(_ url: URL, for current: WorkspaceIdentity?) async {
@@ -200,6 +210,7 @@ struct VideoDiarySheet: View {
 }
 
 private struct VideoDiaryCamera: UIViewControllerRepresentable {
+  var microphoneLease: UUID?
   var onCapture: (URL) -> Void
   var onCancel: () -> Void
   func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -215,6 +226,10 @@ private struct VideoDiaryCamera: UIViewControllerRepresentable {
     return picker
   }
   func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+  static func dismantleUIViewController(_ controller: UIImagePickerController, coordinator: Coordinator) {
+    controller.stopVideoCapture()
+    if let id = coordinator.parent.microphoneLease { CaptureMicrophoneGate.release(id) }
+  }
   final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     let parent: VideoDiaryCamera
     private var completed = false

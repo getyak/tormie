@@ -112,10 +112,17 @@ struct LiveWorkspace: View {
                value: store.session != nil)
     .sensoryFeedback(.success, trigger: store.session != nil) { _, signedIn in signedIn }
     .tint(liveGreen).preferredColorScheme(.light)
-    .task { await store.configure(); await SystemCaptureBridge.shared.resume(store) }
+    .task {
+      store.onIdentityChange = { expected in
+        let current = try? SystemCaptureJournal.live().currentContext().account.key
+        if expected == nil || current != expected?.storageKey { SystemCaptureBridge.shared.invalidate() }
+      }
+      await store.configure(); await SystemCaptureBridge.shared.resume(store)
+    }
     .onChange(of: store.state?.identity.storageKey) { _, _ in SystemCaptureBridge.shared.bind(store) }
     .onOpenURL { url in
       if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
+      else if let id = SystemRecordingLink.sessionID(url: url) { SystemCaptureBridge.shared.openRecording(id) }
     }
     .onReceive(NotificationCenter.default.publisher(for: .tormieSystemCapture)) { _ in
       Task { await SystemCaptureBridge.shared.resume(store) }
@@ -333,6 +340,10 @@ struct AccountWorkspace: View {
   @Bindable var store: WorkspaceStore
   @State private var systemCapture = SystemCaptureBridge.shared
   @State private var systemCaptureSheet: SystemCaptureRoute?
+  @State private var showSystemRecording = false
+  @State private var systemVoiceFallback = false
+  @State private var systemRecordingAutoStart = false
+  @State private var systemRecordingID: UUID?
   @State private var tab = 0
   @State private var sheet: WorkspaceSheet?
   @State private var editingRecord: ServiceRecord?
@@ -394,6 +405,9 @@ struct AccountWorkspace: View {
         .overlay(alignment: .top) {
           CaptureDeliveryShelf(store: store) { editingCapture = $0 }.padding(.top, 62)
         }
+        .overlay(alignment: .bottom) {
+          SystemRecordingBanner { systemRecordingAutoStart = false; systemRecordingID = nil; showSystemRecording = true }.padding(.bottom, 72)
+        }
     }.tint(liveInk)
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
     .sheet(item: $sheet) { item in
@@ -421,6 +435,9 @@ struct AccountWorkspace: View {
     }
     .sheet(item: $editingCapture) { CaptureDraftEditor(store: store, selection: $0) }
     .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute() }) { request in SystemCaptureEditor(request: request) }
+    .sheet(isPresented: $showSystemRecording, onDismiss: {
+      if systemVoiceFallback { systemVoiceFallback = false; sheet = .voice } else { consumeSystemRoute() }
+    }) { SystemRecordingView(autoStart: systemRecordingAutoStart, requestedID: systemRecordingID, foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
     .sheet(item: $store.selectedRecord) { record in LiveRecordDetail(store: store, record: record) }
     .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
       attachmentActions
@@ -430,6 +447,7 @@ struct AccountWorkspace: View {
     .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } else { consumeSystemRoute() } }
     .onChange(of: systemCapture.route?.id) { _, _ in consumeSystemRoute() }
+    .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: editingRecord?.id) { _, next in if next == nil { consumeSystemRoute() } }
     .onChange(of: store.selectedRecord?.id) { _, next in if next == nil { consumeSystemRoute() } }
     .onAppear { consumeSystemRoute() }
@@ -482,11 +500,13 @@ struct AccountWorkspace: View {
   }
   private func consumeSystemRoute() {
     guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
-      editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, !reviewVoice else { return }
+      editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, !showSystemRecording, !reviewVoice else { return }
     restoreControls()
     switch route.mode {
     case .write, .attachment: systemCaptureSheet = route
-    case .voice: sheet = .voice; systemCapture.finishRoute()
+    case .voice:
+      if !voiceActive { systemRecordingAutoStart = route.recordingID == nil; systemRecordingID = route.recordingID; showSystemRecording = true }
+      systemCapture.finishRoute()
     case .search: sheet = .search; systemCapture.finishRoute()
     }
   }
