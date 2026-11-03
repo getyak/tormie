@@ -37,3 +37,14 @@ received syntax/static checks only; the last local build and full test results
 precede the upstream integration and final copy-cleanup changes. They do not
 prove the final PR head. The issue remains In Progress with `need human` until
 GitHub Actions billing/allowance is restored and final checks actually run.
+
+## Direct-publication follow-up
+
+The owner subsequently authorized direct publication. The two final-head CI jobs
+were retried once and again stopped before runner allocation for billing/spending
+restrictions. The existing safe cache scan found no candidates; maintenance
+cooldowns and the incident-owned pause were preserved. Version 0.1.10 testing
+notes are prepared because the remote 0.1.9 tag already exists. This is release
+preparation, not a successful merge, signed build, upload or installability claim.
+The known reading-header modifier-order correction from the 0.1.9 candidate is
+carried forward so recording state cannot expose a hidden header to hit testing.

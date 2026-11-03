@@ -1,15 +1,16 @@
 Tormie — Private Preview
 
-New in 0.1.8:
-• Reading controls collapse and return with less work in the record list. Swipe between Records and Chat, including short cancelled drags and quick direction changes.
-• Tap the Tormie title to configure its Soul, Prompt, curated Memory, instruction Skills and safe links. Create additional Agents and review their activity. New schedules start paused; instructions and links do not grant permission to use external tools.
-• Reused API connections reduce repeat-request overhead. Account-bound requests and caches keep their ownership checks, and other Agents’ messages stay out of the primary conversation.
-• Keep original records separate from curated Memory and assistant interpretations. Replies and task results show their exact source versions when available.
+New in 0.1.10:
+• Browse more than one screen away from your latest record or message, then use the floating arrow to return. Reading older messages should keep your place until you choose to return.
+• Move between Records and Chat in both directions. Try short cancelled drags, rapid reversals, keyboard dismissal and returning to a long conversation. Both pages retain their reading position and draft.
+• Finish a voice recording or video diary to queue its original directly. For five seconds, tap Undo to open a separate editable draft. Close and reopen the app to recover an undone capture from Unsent captures without replacing a newer message draft.
+• Live captions are generated on device when the selected language and Speech permission support it. Finish sends the original and transcript. Edit a transcript through Undo; the original audio remains unchanged. Unavailable captions must leave audio capture usable.
+• Chat + opens Photos, Files and Text. Recent photos appear only after explicit library permission and respect limited access. Selecting a photo stages it locally; Send remains explicit. Cancelling preparation must not attach a late photo to a newer message.
 
-Using synthetic content, check long feeds, hide/show controls, repeated left/right swipes and short drags that should return to the current page. Open the Agent space, save and reopen a Soul edit, Skill or safe link, then create a paused schedule. Confirm that App settings still opens from the left menu. Larger text, offline reopening and pending saves should retain their original account.
+Retained recording controls include hold to record, upward hands-free lock and reversible left-slide cancellation. Hold a collapsed card to expand it; repeated holds should keep it readable. A hidden reading header must not intercept taps, including after recording closes.
 
-Also repeat recording recovery: tap/cancel, hold/release, slide up to cancel, local playback and interrupted original saves. Transcription remains a separate action. Existing record timestamps remain inside their cards.
+Using synthetic content, check slow/offline sending, repeated Undo/edit/resend, account changes, larger text and interrupted microphone permission. A recording must never start after the held control has been released. Originals and pending drafts retain their account ownership.
 
-Simulator acceptance passed; physical-device finger feel, microphone/speaker, haptics, VoiceOver and native OAuth still need device testing. Simulator timing contains a cold outlier and does not establish hitch-free rendering.
+Final candidate acceptance is still pending. Physical microphone/speaker quality, language availability, Photos permission flows, haptics, VoiceOver, frame pacing and native OAuth require device checks. Simulator results do not establish hitch-free rendering.
 
-This internal preview uses the existing Private Preview group and approved private-network service. Connect to that network before signing in. No public link or external beta review is included.
+This preview is limited to the existing Private Preview internal group and approved private-network service. Connect to that network before signing in. No new tester, public link, external beta review or App Store submission is included.

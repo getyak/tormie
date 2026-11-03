@@ -289,13 +289,14 @@ private enum WorkspaceSheet: String, Identifiable {
 private struct WorkspaceHeaderChrome<Content: View>: View {
   let appearance: ReadingChromeState
   let isRecords: Bool
+  var recording = false
   @ViewBuilder var content: () -> Content
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private var hidden: Bool { isRecords && appearance.headerCollapsed && !voiceOver && !reduceMotion }
   var body: some View {
     content().opacity(hidden ? 0 : 1).offset(y: hidden ? -12 : 0)
-      .allowsHitTesting(!hidden).accessibilityHidden(hidden)
+      .allowsHitTesting(!hidden && !recording).accessibilityHidden(hidden || recording)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hidden)
   }
 }
@@ -379,8 +380,7 @@ struct AccountWorkspace: View {
         // The header floats above content. Hiding it never resizes the List.
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .top) {
-          WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0) { workspaceHeader }
-            .allowsHitTesting(!voiceActive).accessibilityHidden(voiceActive)
+          WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0, recording: voiceActive) { workspaceHeader }
         }
         .overlay(alignment: .top) {
           CaptureDeliveryShelf(store: store) { editingCapture = $0 }.padding(.top, 62)
