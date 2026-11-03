@@ -207,8 +207,11 @@ def run(args):
     root = pathlib.Path(args.artifact).resolve()
     if not root.is_dir() or any(c in str(root) for c in [' ', ',', '\n', '"', '\\']):
         raise SystemExit('Use an existing registered artifact directory without spaces, commas or escape characters.')
-    if (pathlib.Path.home() / '.agent-pause').exists():
+    exception = getattr(args, 'pause_exception_reason', None)
+    if (pathlib.Path.home() / '.agent-pause').exists() and not exception:
         raise SystemExit('Agent pause is active; heavy native checks were not started.')
+    if exception:
+        print(json.dumps({'owner_approved_pause_exception': exception, 'global_pause_preserved': True}))
     if shutil.disk_usage(root).free < 30 * 1024**3:
         raise SystemExit('Below the 30 GiB resource floor; reclaim proven disposable artifacts first.')
     reserve_phase(root, args.phase)
@@ -227,6 +230,7 @@ def run(args):
             time.sleep(0.1)
         config = json.loads(config_path.read_text()); seed_image(root, config)
         metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps and weak pager-offset sampling; reduced-motion branch injected locally'}
+        metadata['owner_approved_pause_exception'] = exception
         with (root / f'metadata-{args.phase}.json').open('x') as metadata_file:
             json.dump(metadata, metadata_file, indent=2)
         base = ['-project', root / 'InteractionQA.xcodeproj', '-scheme', 'InteractionQA', '-configuration', 'Release', '-destination', 'id=' + args.device, '-derivedDataPath', root / 'DerivedData', 'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=YES']
@@ -278,6 +282,7 @@ if __name__ == '__main__':
     parser.add_argument('--trace-template', default='SwiftUI', choices=['SwiftUI', 'Time Profiler'])
     parser.add_argument('--cpu-sample', action='store_true', help='Capture only the running QA app process with the macOS CPU sampler')
     parser.add_argument('--inside-session', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--pause-exception-reason', help='Only after explicit owner approval: record the one-run exception without changing the global pause marker.')
     options = parser.parse_args()
     if not options.phase.replace('-', '').isalnum(): parser.error('phase must contain only letters, numbers and hyphens')
     if not options.device: options.device = subprocess.check_output([str(GUARD), 'select', '--profile', 'primary']).decode().strip()

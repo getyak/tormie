@@ -19,6 +19,25 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_pause_requires_explicit_owner_exception_and_marker_stays_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            marker = root / '.agent-pause'
+            original = b'incident-owned-pause\n'
+            marker.write_bytes(original)
+            args = types.SimpleNamespace(artifact=str(root), phase='owner-approved', source_ref=None)
+            with mock.patch.object(pathlib.Path, 'home', return_value=root), \
+                 mock.patch.object(audit.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=40 * 1024**3)), \
+                 mock.patch.object(audit, 'prepare', side_effect=StopAtPreparation) as prepare:
+                with self.assertRaisesRegex(SystemExit, 'Agent pause is active'):
+                    audit.run(args)
+                prepare.assert_not_called()
+                args.pause_exception_reason = 'GET-372: explicit owner approval in current chat'
+                with self.assertRaises(StopAtPreparation):
+                    audit.run(args)
+                prepare.assert_called_once()
+            self.assertEqual(marker.read_bytes(), original)
+
     def test_legacy_phase_evidence_is_rejected_before_preparation_without_overwrite(self):
         for name in ['service-final.log', 'metadata-final.json', 'build-final.log', 'ui-final.log',
                      'trace-final.log', 'cpu-final.txt', 'profile-final.trace', 'final.xcresult',

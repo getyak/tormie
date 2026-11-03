@@ -32,3 +32,9 @@ explicitly synthetic audio-shaped file and extends only its first receipt to 30
 seconds for XCTest startup; subsequent resends exercise the real five-second
 window. This is UI/recovery evidence, not microphone, ASR, Photos-library or
 physical-device evidence. CI artifacts exclude synthetic sign-in credentials.
+
+An explicit owner-approved one-run exception can use `--pause-exception-reason`
+with the actual task/authorization reason. It is not a default or automatic
+recovery path: approval must already exist in the current chat. The reason is
+printed and recorded in phase metadata; the global pause marker remains intact,
+and the disk floor, serialized device session and all other boundaries remain.
