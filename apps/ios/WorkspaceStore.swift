@@ -64,6 +64,10 @@ import Observation
   @ObservationIgnored private var detailRequestID = UUID()
   @ObservationIgnored private var syncTask: Task<Void, Never>?
   @ObservationIgnored private var pollingGeneration: UUID?
+  @ObservationIgnored private var committingCaptures: Set<UUID> = []
+  @ObservationIgnored private var committingMessages: Set<UUID> = []
+  @ObservationIgnored private var undoneDraftTask: Task<Void, Never>?
+  @ObservationIgnored private var captureDeliveryTask: Task<Void, Never>?
   @ObservationIgnored private var syncPaused = false
   @ObservationIgnored private var pollTasks: [String: Task<Void, Never>] = [:]
   var records: [ServiceRecord] { state?.records ?? [] }
@@ -74,6 +78,8 @@ import Observation
   }
   var pending: [QueuedCapture] { state?.pending.items ?? [] }
   var pendingMessages: [QueuedMessage] { state?.pendingMessages ?? [] }
+  var captureDrafts: [QueuedCapture] { state?.mediaDrafts ?? [] }
+  var unsentMessageDrafts: [QueuedMessage] { state?.messageDrafts ?? [] }
   var client: ServiceClient? {
     guard activation == nil else { return nil }
     let snapshot = session, stamp = generation
@@ -166,6 +172,7 @@ import Observation
     guard let url = URL(string: serverAddress) else { throw WorkspaceError.invalidServer }
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
     generation = UUID()
+    committingCaptures = []; committingMessages = []
     let stamp = generation
     activation = stamp
     defer { if activation == stamp { activation = nil } }
@@ -364,6 +371,140 @@ import Observation
     await flush()
     return true
   }
+  /// Copy and journal before returning to the reading surface. Nothing leaves
+  /// the device until the durable five-second not-before deadline has passed.
+  func queueMediaCapture(_ url: URL, owner expectedOwner: WorkspaceIdentity, mime: String, id: UUID, createdAt: String, timezone: String,
+    text: String = "", transcriptProvider: String? = nil, recordingID: UUID? = nil, videoDiaryID: UUID? = nil) async -> Bool {
+    guard let owner = state?.identity, owner == expectedOwner else { return false }
+    if pending.contains(where: { $0.id == id }) || records.contains(where: { $0.id == id.uuidString.lowercased() }) { return true }
+    if let draft = captureDrafts.first(where: { $0.id == id }) { return await resendCapture(draft, text: draft.text) }
+    guard text.utf8.count <= 256_000, !committingCaptures.contains(id) else { return false }
+    committingCaptures.insert(id)
+    defer { if !pending.contains(where: { $0.id == id }) { committingCaptures.remove(id) } }
+    let stamp = generation
+    do {
+      var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: createdAt, timezone: timezone)
+      guard stamp == generation, state?.identity == owner, !Task.isCancelled else {
+        try? await chatFiles.remove(media, owner: owner); return false
+      }
+      media.recordingID = recordingID
+      media.videoDiaryID = videoDiaryID
+      let capture = QueuedCapture(id: id, text: text, createdAt: createdAt,
+        kind: mime.hasPrefix("video/") ? "video" : "audio", transcriptProvider: transcriptProvider,
+        timezone: timezone, localMedia: media, notBefore: .distantFuture)
+      state?.pending.enqueue(capture)
+      do { try await persist() } catch {
+        if stamp == generation { state?.pending.acknowledge(id) }
+        try? await chatFiles.remove(media, owner: owner)
+        throw error
+      }
+      guard stamp == generation else { return false }
+      armCaptureWindow(id, generation: stamp)
+      return true
+    } catch {
+      committingCaptures.remove(id)
+      if stamp == generation { self.error = "Couldn’t queue the original. It remains in this account’s saved recordings; try again." }
+      return false
+    }
+  }
+  func undoCapture(_ id: UUID, at now: Date = Date()) async -> QueuedCapture? {
+    guard let capture = pending.first(where: { $0.id == id }), capture.canUndo(at: now) else { return nil }
+    let stamp = generation
+    state?.pending.acknowledge(id)
+    let restoredDrafts = captureDrafts + [capture]
+    state?.mediaDrafts = restoredDrafts
+    do { try await persist() } catch {
+      if stamp == generation {
+        state?.mediaDrafts?.removeAll { $0.id == id }
+        state?.pending.enqueue(capture)
+        self.error = "Undo couldn’t be saved. The original is still waiting to send."
+        scheduleCaptureDelivery()
+      }
+      return nil
+    }
+    guard stamp == generation else { return nil }
+    scheduleCaptureDelivery()
+    return capture
+  }
+  func resendCapture(_ draft: QueuedCapture, text: String) async -> Bool {
+    guard let saved = captureDrafts.first(where: { $0.id == draft.id }), let media = saved.localMedia, media.owner == state?.identity, text.utf8.count <= 256_000,
+      !pending.contains(where: { $0.id == draft.id }), !records.contains(where: { $0.id == draft.id.uuidString.lowercased() }) else { return false }
+    let stamp = generation
+    var capture = saved
+    capture.text = text
+    if text != draft.text, let provider = capture.transcriptProvider, !provider.hasSuffix("-edited") { capture.transcriptProvider = provider + "-edited" }
+    capture.notBefore = .distantFuture
+    committingCaptures.insert(draft.id)
+    capture.frozenBody = nil
+    state?.pending.enqueue(capture)
+    state?.mediaDrafts?.removeAll { $0.id == draft.id }
+    do { try await persist() } catch {
+      if stamp == generation {
+        state?.pending.acknowledge(draft.id)
+        committingCaptures.remove(draft.id)
+        let restoredDrafts = captureDrafts + [saved]
+        state?.mediaDrafts = restoredDrafts
+        self.error = "Your changes couldn’t be saved. Keep this draft open and try again."
+      }
+      return false
+    }
+    guard stamp == generation else { return false }
+    armCaptureWindow(draft.id, generation: stamp)
+    return true
+  }
+  func updateUnsentCapture(_ id: UUID, text: String, immediate: Bool = false) {
+    guard captureDrafts.contains(where: { $0.id == id }) || unsentMessageDrafts.contains(where: { $0.id == id }) else { return }
+    if let index = state?.mediaDrafts?.firstIndex(where: { $0.id == id }) { state?.mediaDrafts?[index].text = text }
+    if let index = state?.messageDrafts?.firstIndex(where: { $0.id == id }) { state?.messageDrafts?[index].text = text }
+    let stamp = generation
+    undoneDraftTask?.cancel()
+    undoneDraftTask = Task {
+      if !immediate { do { try await Task.sleep(for: .milliseconds(250)) } catch { return } }
+      guard stamp == generation, !Task.isCancelled else { return }
+      do { try await persist() } catch { if stamp == generation { self.error = "Your latest draft edit couldn’t be saved. Keep it open and try again." } }
+    }
+  }
+  func updateUnsentTranscript(_ id: UUID, mediaID: UUID, text: String) {
+    guard let index = state?.messageDrafts?.firstIndex(where: { $0.id == id }),
+      let mediaIndex = state?.messageDrafts?[index].attachments?.firstIndex(where: { $0.id == mediaID }),
+      let media = state?.messageDrafts?[index].attachments?[mediaIndex], media.owner == state?.identity,
+      media.source == nil, let transcript = media.transcript, transcript.text != text else { return }
+    let provider = transcript.provider.hasSuffix("-edited") ? transcript.provider : transcript.provider + "-edited"
+    state?.messageDrafts?[index].attachments?[mediaIndex].transcript = ChatTranscript(text: text, provider: provider)
+    state?.messageDrafts?[index].attachments?[mediaIndex].recordBody = nil
+    let draftText = state?.messageDrafts?[index].text ?? ""
+    updateUnsentCapture(id, text: draftText)
+  }
+  private func armCaptureWindow(_ id: UUID, generation stamp: UUID) {
+    guard let index = state?.pending.items.firstIndex(where: { $0.id == id }) else { committingCaptures.remove(id); return }
+    state?.pending.items[index].notBefore = Date().addingTimeInterval(5)
+    Task {
+      do { try await persist() } catch { if stamp == generation { self.error = "The original is saved here. Delivery will retry when storage is available." } }
+      guard stamp == generation else { return }
+      committingCaptures.remove(id)
+      scheduleCaptureDelivery()
+    }
+  }
+  private func armMessageWindow(_ id: UUID, generation stamp: UUID, duration: TimeInterval = 5) {
+    guard let index = state?.pendingMessages.firstIndex(where: { $0.id == id }) else { committingMessages.remove(id); return }
+    state?.pendingMessages[index].notBefore = Date().addingTimeInterval(duration)
+    Task {
+      do { try await persist() } catch { if stamp == generation { self.error = "The message is saved here. Delivery will retry when storage is available." } }
+      guard stamp == generation else { return }
+      committingMessages.remove(id)
+      scheduleCaptureDelivery()
+    }
+  }
+  private func scheduleCaptureDelivery() {
+    captureDeliveryTask?.cancel(); captureDeliveryTask = nil
+    guard let deadline = (pending.compactMap(\.notBefore) + pendingMessages.compactMap(\.notBefore)).filter({ $0 > Date() && $0 < .distantFuture }).min() else { return }
+    let stamp = generation
+    captureDeliveryTask = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
+      guard let self, self.generation == stamp, !Task.isCancelled else { return }
+      await self.flush()
+    }
+  }
   func confirmAudioCapture(_ capture: QueuedCapture, identity: WorkspaceIdentity) async throws
     -> ServiceRecord
   {
@@ -424,7 +565,7 @@ import Observation
     notice = "Saved on this device. Waiting to sync."
     await flush()
   }
-  func sendMessage() async {
+  func sendMessage(undoWindow: TimeInterval? = nil) async {
     guard !savingMessage, !preparingChatMedia, canSendChat, state != nil else { return }
     let text = messageDraft
     let selectedMedia = chatMedia
@@ -437,16 +578,21 @@ import Observation
     let wantsReply = shareImages || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedMedia.contains { !($0.transcript?.text ?? "").isEmpty }
     let item = QueuedMessage(
       text: text, sources: selectedReference.map { [$0] } ?? [], requestAI: wantsReply && config?.capabilities.ai == true,
-      createdAt: Self.timestamp(), attachments: selectedMedia.isEmpty ? nil : selectedMedia, analyzeImages: shareImages)
+      createdAt: Self.timestamp(), attachments: selectedMedia.isEmpty ? nil : selectedMedia, analyzeImages: shareImages,
+      notBefore: undoWindow.map { _ in .distantFuture })
+    committingMessages.insert(item.id)
     state?.pendingMessages.append(item)
     do { try await persist() } catch {
       guard generation == stamp else { return }
       savingMessage = false
       state?.pendingMessages.removeAll { $0.id == item.id }
+      committingMessages.remove(item.id)
       self.error = WorkspaceError.storage.localizedDescription
       return
     }
     guard generation == stamp else { return }
+    if let undoWindow { armMessageWindow(item.id, generation: stamp, duration: undoWindow) }
+    else { committingMessages.remove(item.id) }
     // Release local-save exclusion before network delivery; offline sync must not block a new draft.
     savingMessage = false
     if let selectedReference, !selectedAssets.isEmpty {
@@ -465,21 +611,135 @@ import Observation
     scheduleChatDraftSave(immediate: true)
     await flush()
   }
+  func undoMessage(_ id: UUID, at now: Date = Date()) async -> QueuedMessage? {
+    guard let message = pendingMessages.first(where: { $0.id == id }), message.canUndo(at: now) else { return nil }
+    let stamp = generation
+    state?.pendingMessages.removeAll { $0.id == id }
+    let restoredDrafts = unsentMessageDrafts + [message]
+    state?.messageDrafts = restoredDrafts
+    do { try await persist() } catch {
+      if stamp == generation {
+        state?.messageDrafts?.removeAll { $0.id == id }
+        state?.pendingMessages.append(message)
+        self.error = "Undo couldn’t be saved. Your message is still waiting to send."
+        scheduleCaptureDelivery()
+      }
+      return nil
+    }
+    guard stamp == generation else { return nil }
+    scheduleCaptureDelivery()
+    return message
+  }
+  func resendMessage(_ draft: QueuedMessage, text: String) async -> Bool {
+    guard let owner = state?.identity, let saved = unsentMessageDrafts.first(where: { $0.id == draft.id }),
+      text.utf8.count <= 256_000, (saved.attachments ?? []).allSatisfy({ $0.owner == owner }),
+      (saved.attachments ?? []).allSatisfy({ ($0.transcript?.text.utf8.count ?? 0) <= 256_000 }),
+      !committingMessages.contains(draft.id), !pendingMessages.contains(where: { $0.id == draft.id }), !messages.contains(where: { $0.id == draft.id.uuidString.lowercased() }) else { return false }
+    let stamp = generation
+    committingMessages.insert(draft.id)
+    var message = saved
+    var stagedCopies: [ChatMediaDraft] = []
+    do {
+      for index in (message.attachments ?? []).indices {
+        let media = message.attachments![index]
+        guard media.source == nil, media.transcript?.provider.hasSuffix("-edited") == true else { continue }
+        let file = try await chatFiles.url(media, owner: owner)
+        var copy = try await chatFiles.stage(file, owner: owner, mime: media.mime, createdAt: media.createdAt, timezone: media.timezone)
+        stagedCopies.append(copy)
+        guard stamp == generation, state?.identity == owner else {
+          await releaseUnreferencedCopies(stagedCopies, owner: owner); return false
+        }
+        copy.transcript = media.transcript
+        message.attachments![index] = copy
+      }
+    } catch {
+      committingMessages.remove(draft.id)
+      if stamp == generation { self.error = "The corrected transcript couldn’t be prepared. Its original and draft remain here." }
+      await releaseUnreferencedCopies(stagedCopies, owner: owner)
+      return false
+    }
+    message.text = text; message.wireBody = nil; message.notBefore = .distantFuture
+    let wantsReply = message.analyzeImages == true || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (message.attachments ?? []).contains { !($0.transcript?.text ?? "").isEmpty }
+    message.requestAI = wantsReply && config?.capabilities.ai == true
+    committingMessages.insert(draft.id)
+    state?.pendingMessages.append(message)
+    state?.messageDrafts?.removeAll { $0.id == draft.id }
+    do { try await persist() } catch {
+      if stamp == generation {
+        state?.pendingMessages.removeAll { $0.id == draft.id }
+        committingMessages.remove(draft.id)
+        let restoredDrafts = unsentMessageDrafts + [saved]
+        state?.messageDrafts = restoredDrafts
+        self.error = "Your message draft couldn’t be saved. Keep it open and try again."
+      }
+      await releaseUnreferencedCopies(stagedCopies, owner: owner)
+      return false
+    }
+    guard stamp == generation else { return false }
+    armMessageWindow(draft.id, generation: stamp)
+    return true
+  }
+  private func releaseUnreferencedCopies(_ copies: [ChatMediaDraft], owner: WorkspaceIdentity) async {
+    guard !copies.isEmpty else { return }
+    // A filesystem error may happen after an atomic write. Read back the actual
+    // journal before reclaiming, and retain bytes when that read is uncertain.
+    let saved: CachedWorkspace?
+    do { saved = try await cache.load(identity: owner) } catch { return }
+    let messages = (saved?.pendingMessages ?? []) + (saved?.messageDrafts ?? [])
+    let captures = (saved?.pending.items ?? []) + (saved?.mediaDrafts ?? [])
+    let retained = Set(messages.flatMap { $0.attachments ?? [] }.map(\.id) + captures.compactMap { $0.localMedia?.id })
+    for copy in copies where !retained.contains(copy.id) {
+      if state?.identity == owner, retainsLocalMedia(copy.id) { continue }
+      try? await chatFiles.remove(copy, owner: owner)
+    }
+  }
   func flush() async {
     guard !syncing, let client, state != nil else { return }
     syncing = true
     let stamp = generation
-    defer { if generation == stamp { syncing = false } }
+    // A crash between the original journal and receipt activation leaves an
+    // unarmed sentinel. Give that recovered item a fresh visible Undo window.
+    for capture in pending where capture.notBefore == .distantFuture && !committingCaptures.contains(capture.id) {
+      committingCaptures.insert(capture.id); armCaptureWindow(capture.id, generation: stamp)
+    }
+    for message in pendingMessages where message.notBefore == .distantFuture && !committingMessages.contains(message.id) {
+      committingMessages.insert(message.id); armMessageWindow(message.id, generation: stamp)
+    }
+    defer { if generation == stamp { syncing = false; scheduleCaptureDelivery() } }
     do {
-      while let capture = state?.pending.items.first {
+      while var capture = state?.pending.items.first {
         guard stamp == generation else { return }
-        let response = try await client.create(capture)
+        if committingCaptures.contains(capture.id) { break }
+        if let deadline = capture.notBefore, Date() < deadline { break }
+        if var media = capture.localMedia {
+          guard let owner = state?.identity, media.owner == owner else { throw ChatMediaError.wrongOwner }
+          if capture.asset == nil {
+            let bytes = try await chatFiles.bytes(media, owner: owner)
+            guard stamp == generation else { return }
+            let asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
+            guard stamp == generation else { return }
+            media.asset = asset; capture.asset = asset; capture.localMedia = media
+          }
+          if capture.frozenBody == nil { capture.frozenBody = try client.captureBody(capture) }
+          guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
+          state?.pending.items[index] = capture
+          try await persist()
+          guard stamp == generation else { return }
+        }
+        let response = try await client.create(capture, frozenBody: capture.frozenBody)
         guard stamp == generation else { return }
         try await applyRecords([response.record])
         guard stamp == generation else { return }
         state?.pending.acknowledge(capture.id)
         try await persist()
         guard stamp == generation else { return }
+        if let media = capture.localMedia, let owner = state?.identity {
+          if let id = media.recordingID { try? AudioDraftStore().confirmLinked(identity: owner, id: id, recordID: response.record.id) }
+          if let id = media.videoDiaryID { try? await VideoDiaryStore.shared.confirmQueued(id, recordID: response.record.id, owner: owner) }
+          guard stamp == generation else { return }
+          // The outbox copy is retained after acknowledgement for local recovery;
+          // it is never removed by a failed network or metadata checkpoint.
+        }
         notice = "Saved and synced."
         if aiAfterCapture, config?.capabilities.ai == true {
           do {
@@ -493,6 +753,8 @@ import Observation
       }
       while var item = state?.pendingMessages.first {
         guard stamp == generation else { return }
+        if committingMessages.contains(item.id) { break }
+        if let deadline = item.notBefore, Date() < deadline { break }
         guard let owner = state?.identity else { throw WorkspaceError.notAuthenticated }
         for index in (item.attachments ?? []).indices {
           guard stamp == generation, state?.identity == owner else { return }
@@ -545,8 +807,7 @@ import Observation
         guard stamp == generation else { return }
         if let run = response.run { watch(run) }
         for media in item.attachments ?? [] {
-          if !chatMedia.contains(where: { $0.id == media.id }),
-            !pendingMessages.contains(where: { ($0.attachments ?? []).contains { $0.id == media.id } }) {
+          if !retainsLocalMedia(media.id) {
             try? await chatFiles.remove(media, owner: owner)
             guard stamp == generation else { return }
           }
@@ -922,7 +1183,7 @@ import Observation
       chatMedia = saved.media; analyzeChatImages = saved.media.contains(where: \.supportsPhotoUnderstanding) && (saved.analyzeImages ?? false)
     } catch { if stamp == generation { composerError = "Your draft couldn’t be reopened. Local originals remain on this device." } }
   }
-  func stageChatMedia(_ url: URL, mime: String, createdAt: String? = nil, timezone: String? = nil, recordingID: UUID? = nil) async -> Bool {
+  func stageChatMedia(_ url: URL, mime: String, createdAt: String? = nil, timezone: String? = nil, recordingID: UUID? = nil, transcript: ChatTranscript? = nil) async -> Bool {
     guard let owner = state?.identity, !preparingChatMedia else { return false }
     guard chatMedia.count < ChatMediaStore.maximumItems else { composerError = "Attach up to four originals in one message."; return false }
     let stamp = generation
@@ -931,7 +1192,7 @@ import Observation
     var staged: ChatMediaDraft?
     do {
       var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: createdAt, timezone: timezone)
-      media.recordingID = recordingID; staged = media
+      media.recordingID = recordingID; media.transcript = transcript; staged = media
       if media.kind == "image" {
         do {
           let bytes = try await chatFiles.bytes(media, owner: owner)
@@ -953,12 +1214,19 @@ import Observation
       if stamp == generation { composerError = error.localizedDescription }; return false
     }
   }
+  private func retainsLocalMedia(_ id: UUID) -> Bool {
+    chatMedia.contains { $0.id == id }
+      || pendingMessages.contains { ($0.attachments ?? []).contains { $0.id == id } }
+      || unsentMessageDrafts.contains { ($0.attachments ?? []).contains { $0.id == id } }
+      || pending.contains { $0.localMedia?.id == id }
+      || captureDrafts.contains { $0.localMedia?.id == id }
+  }
   func removeChatMedia(_ id: UUID) {
     guard let owner = state?.identity, let media = chatMedia.first(where: { $0.id == id }) else { return }
     chatMedia.removeAll { $0.id == id }
     if !chatMedia.contains(where: { $0.kind == "image" }) { analyzeChatImages = false }
     scheduleChatDraftSave(immediate: true)
-    if !pendingMessages.contains(where: { ($0.attachments ?? []).contains { $0.id == id } }) {
+    if !retainsLocalMedia(id) {
       Task { try? await chatFiles.remove(media, owner: owner) }
     }
   }

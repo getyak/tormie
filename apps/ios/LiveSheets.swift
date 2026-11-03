@@ -167,13 +167,14 @@ struct LiveVoiceSheet: View {
             Text(start, style: .timer).font(.title.monospacedDigit()).frame(maxWidth: .infinity)
           }
           Button {
-            Task { if capture.recording { capture.stop() } else { await capture.start() } }
+            Task { if capture.recording { saving = true; let id = capture.selectedID; await capture.finish(); saving = false; if capture.selectedID == id { await queueCompleted() } } else { await capture.start() } }
           } label: {
             Label(
-              capture.recording ? "Stop recording" : "Start recording",
+              capture.recording ? "Finish and send" : "Start recording",
               systemImage: capture.recording ? "stop.fill" : "mic.fill"
             ).frame(maxWidth: .infinity, minHeight: 52)
           }.buttonStyle(.borderedProminent).disabled(saving || capture.starting)
+          LiveCaptionPreview(capture: capture)
           if !capture.recording, !capture.drafts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
               Text("Recordings on this device").font(.headline)
@@ -302,6 +303,15 @@ struct LiveVoiceSheet: View {
       }
     }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
   }
+  private func queueCompleted() async {
+    guard let draft = capture.selected, let url = capture.savedURL, !saving else { return }
+    saving = true
+    defer { saving = false }
+    let transcript = capture.liveTranscript
+    if await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id, createdAt: draft.createdAt,
+      timezone: draft.timezone, text: transcript, transcriptProvider: transcript.isEmpty ? nil : "apple-on-device", recordingID: draft.id) { dismiss() }
+    else { error = "The original is still here. Try saving it again." }
+  }
   private func audio(_ url: URL) throws -> Data {
     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
     guard size <= 30_000_000 else {
@@ -347,6 +357,7 @@ struct LiveVoiceSheet: View {
     }
   }
   private func saveOriginal(_ draft: AudioDraft, url: URL) async {
+    if draft.pendingCapture == nil { await queueCompleted(); return }
     guard let client = store.client else { return }
     saving = true
     error = nil

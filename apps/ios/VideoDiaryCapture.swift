@@ -79,7 +79,7 @@ struct VideoDiarySheet: View {
             Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
               .frame(minHeight: 44)
           }
-          Text("Review your video before saving. Recording starts only when you tap Record in the camera.")
+          Text("Finished videos send with five seconds to Undo. Originals stay on this device if sending is interrupted.")
             .font(.footnote).foregroundStyle(.secondary)
         }.padding(24)
       }.navigationTitle("Video diary").navigationBarTitleDisplayMode(.inline)
@@ -88,6 +88,7 @@ struct VideoDiarySheet: View {
     .task(id: owner?.storageKey) {
       camera = false; player?.pause(); player = nil; selected = nil; file = nil; error = nil
       await reload()
+      if UIImagePickerController.isSourceTypeAvailable(.camera) { await openCamera() }
     }
     .fullScreenCover(isPresented: $camera) {
       VideoDiaryCamera(onCapture: { url in
@@ -129,6 +130,11 @@ struct VideoDiarySheet: View {
       let draft = try await storage.stage(url, owner: current)
       guard owner == current, !Task.isCancelled else { return }
       await reload(); await select(draft)
+      if draft.canUpload {
+        let file = try await storage.file(draft, owner: current)
+        if await store.queueMediaCapture(file, owner: draft.owner, mime: draft.mime, id: draft.id, createdAt: draft.createdAt,
+          timezone: draft.timezone, videoDiaryID: draft.id) { dismiss() }
+      }
     } catch {
       if owner == current { self.error = "This video couldn’t be retained. Keep its original and try again." }
     }
@@ -138,7 +144,7 @@ struct VideoDiarySheet: View {
     do {
       let values = try await storage.recoverable(owner: current)
       guard owner == current, !Task.isCancelled else { return }
-      drafts = values
+      drafts = values.filter { value in !store.pending.contains { $0.id == value.id } && !store.records.contains { $0.id == value.id.uuidString.lowercased() } }
       if selected == nil, let first = values.first { await select(first) }
     } catch { if owner == current { self.error = "Saved videos couldn’t be listed. Their originals have not been removed." } }
   }
@@ -152,6 +158,11 @@ struct VideoDiarySheet: View {
   }
   private func save(_ draft: VideoDiaryDraft) async {
     guard owner == draft.owner, let client = store.client, !busy else { return }
+    if draft.pending == nil, let file {
+      if await store.queueMediaCapture(file, owner: draft.owner, mime: draft.mime, id: draft.id, createdAt: draft.createdAt,
+        timezone: draft.timezone, videoDiaryID: draft.id) { dismiss() }
+      return
+    }
     busy = true; error = nil; player?.pause()
     defer { busy = false }
     func assertOwner() throws {

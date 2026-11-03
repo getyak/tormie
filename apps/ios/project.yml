@@ -45,6 +45,9 @@ targets:
       - path: VideoDiaryStore.swift
       - path: VideoDiaryCapture.swift
       - path: LiveMedia.swift
+      - path: WorkspacePager.swift
+      - path: CaptureDelivery.swift
+      - path: ChatAttachmentPicker.swift
       - path: LiveWorkspace.swift
       - path: LiveChatComposer.swift
       - path: ChatComposerMedia.swift

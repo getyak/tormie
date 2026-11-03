@@ -1,0 +1,130 @@
+import Photos
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The system picker needs no library permission. Recent thumbnails are an
+/// optional, explicit read-access path, including the user's limited selection.
+struct ChatAttachmentPicker: View {
+  let disabled: Bool
+  let photos: () -> Void
+  let files: () -> Void
+  let text: () -> Void
+  let selectRecent: (URL, String) async -> Void
+  let onPreparing: (Bool) -> Void
+  @State private var recent: [PHAsset] = []
+  @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+  @State private var loading = false
+  @State private var failure: String?
+  @State private var work: Task<Void, Never>?
+  @State private var activeRequest: UUID?
+  @Environment(\.scenePhase) private var scenePhase
+  private var allowed: Bool { authorization == .authorized || authorization == .limited }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 8) {
+        action("Photos", symbol: "photo", perform: photos)
+        action("Files", symbol: "folder", perform: files)
+        action("Text", symbol: "text.cursor", perform: text)
+      }
+      if allowed, !recent.isEmpty {
+        ScrollView(.horizontal) {
+          HStack(spacing: 8) {
+            ForEach(recent, id: \.localIdentifier) { asset in
+              Button { work = Task { await choose(asset) } } label: { RecentPhotoThumbnail(asset: asset) }
+                .buttonStyle(TormiePressStyle()).disabled(disabled || loading)
+                .accessibilityLabel("Attach recent photo").accessibilityHint("Adds this original to your unsent message")
+            }
+          }
+        }.scrollIndicators(.hidden).frame(height: 76).accessibilityIdentifier("chat-recent-photos")
+      } else if !allowed {
+        if authorization == .notDetermined {
+          Button {
+            Task { authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite); refresh() }
+          } label: { Label("Show recent photos", systemImage: "photo.on.rectangle").font(.footnote).frame(minHeight: 44) }
+            .disabled(disabled || loading).accessibilityIdentifier("chat-enable-recent-photos")
+        } else {
+          Text("Use Photos to choose from your library.").font(.caption).foregroundStyle(.secondary)
+        }
+      } else {
+        Text(authorization == .limited ? "Your shared photos will appear here." : "No recent photos yet.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      if loading {
+        HStack {
+          ProgressView("Preparing photo…").font(.caption)
+          Spacer()
+          Button("Cancel") { activeRequest = nil; work?.cancel(); loading = false; onPreparing(false) }
+            .font(.footnote).frame(minHeight: 44)
+        }
+      }
+      if let failure { Text(failure).font(.caption).foregroundStyle(.secondary) }
+    }.padding(12).background(liveSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 20))
+      .task { refresh() }.onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
+      .onDisappear { activeRequest = nil; work?.cancel(); onPreparing(false) }
+      .accessibilityIdentifier("chat-attachment-tray")
+  }
+  private func action(_ title: String, symbol: String, perform: @escaping () -> Void) -> some View {
+    Button(action: perform) {
+      Label(title, systemImage: symbol).font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
+        .background(.background.opacity(0.85), in: RoundedRectangle(cornerRadius: 14))
+    }.buttonStyle(TormiePressStyle()).disabled(disabled || loading)
+  }
+  private func refresh() {
+    authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    guard allowed else { recent = []; return }
+    let options = PHFetchOptions()
+    options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+    options.fetchLimit = 12
+    let assets = PHAsset.fetchAssets(with: .image, options: options)
+    var result: [PHAsset] = []
+    assets.enumerateObjects { asset, _, _ in result.append(asset) }
+    recent = result
+  }
+  private func choose(_ asset: PHAsset) async {
+    guard !disabled, !loading else { return }
+    let attempt = UUID(); activeRequest = attempt
+    loading = true; failure = nil; onPreparing(true)
+    defer { if activeRequest == attempt { activeRequest = nil; loading = false; onPreparing(false) } }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Tormie-Recent-Photo/" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    do {
+      guard let resource = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .photo }) else { throw ChatMediaError.missing }
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let file = folder.appendingPathComponent(URL(fileURLWithPath: resource.originalFilename).lastPathComponent)
+      let options = PHAssetResourceRequestOptions(); options.isNetworkAccessAllowed = true
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        PHAssetResourceManager.default().writeData(for: resource, toFile: file, options: options) { error in
+          if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+        }
+      }
+      try Task.checkCancellation()
+      guard activeRequest == attempt else { return }
+      guard (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= ChatMediaStore.maximumBytes else { throw ChatMediaError.tooLarge }
+      await selectRecent(file, UTType(resource.uniformTypeIdentifier)?.preferredMIMEType ?? "image/jpeg")
+    } catch {
+      if activeRequest == attempt, !Task.isCancelled {
+        failure = "This photo couldn’t be opened. Try Photos, or choose an original smaller than 30 MB."
+      }
+    }
+  }
+}
+
+private struct RecentPhotoThumbnail: View {
+  let asset: PHAsset
+  @State private var image: UIImage?
+  @State private var request: PHImageRequestID?
+  var body: some View {
+    ZStack {
+      liveGreen.opacity(0.08)
+      if let image { Image(uiImage: image).resizable().scaledToFill() }
+      else { Image(systemName: "photo").foregroundStyle(.secondary) }
+    }.frame(width: 76, height: 76).clipShape(RoundedRectangle(cornerRadius: 12))
+      .task(id: asset.localIdentifier) {
+        let options = PHImageRequestOptions(); options.deliveryMode = .opportunistic; options.isNetworkAccessAllowed = false
+        request = PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 180, height: 180), contentMode: .aspectFill, options: options) { value, info in
+          guard info?[PHImageCancelledKey] as? Bool != true else { return }
+          Task { @MainActor in image = value }
+        }
+      }.onDisappear { if let request { PHImageManager.default().cancelImageRequest(request) }; image = nil }
+  }
+}

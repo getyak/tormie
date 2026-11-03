@@ -71,6 +71,10 @@ struct QueuedCapture: Codable, Identifiable, Sendable {
   var transcriptProvider: String? = nil
   var timezone: String? = nil
   var viewingAsset: ServiceAsset? = nil
+  var localMedia: ChatMediaDraft? = nil
+  var notBefore: Date? = nil
+  var frozenBody: Data? = nil
+  func canUndo(at now: Date) -> Bool { localMedia != nil && notBefore.map { $0 != .distantFuture && now < $0 } == true }
 }
 struct CaptureOutbox: Codable, Sendable {
   var items: [QueuedCapture] = []
@@ -86,6 +90,8 @@ struct CachedWorkspace: Codable, Sendable {
   var primaryConversationID: String? = nil
   var pending = CaptureOutbox()
   var pendingMessages: [QueuedMessage] = []
+  var mediaDrafts: [QueuedCapture]? = nil
+  var messageDrafts: [QueuedMessage]? = nil
   var syncCursor = "0"
 }
 struct WorkspaceCache: Sendable {
@@ -127,6 +133,8 @@ struct QueuedMessage: Codable, Identifiable, Sendable {
   var attachments: [ChatMediaDraft]? = nil
   var wireBody: Data? = nil
   var analyzeImages: Bool? = nil
+  var notBefore: Date? = nil
+  func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
 }
 
 // Disk I/O and JSON encoding stay off the UI actor. Revision checks prevent a

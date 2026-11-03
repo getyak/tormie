@@ -7,6 +7,7 @@ struct LiveMessageComposer: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var source: SourcePresentation?
+  @State private var attachments = false
   @State private var photos = false
   @State private var files = false
   @State private var voice = false
@@ -25,6 +26,18 @@ struct LiveMessageComposer: View {
       referenceTray
 
       mediaTray
+      if attachments {
+        ChatAttachmentPicker(disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
+          photos: { focused = false; pickerOwner = store.state?.identity; photos = true },
+          files: { focused = false; pickerOwner = store.state?.identity; files = true },
+          text: { attachments = false; focused = true },
+          selectRecent: { url, mime in
+            let owner = pickerOwner
+            guard owner == store.state?.identity else { return }
+            _ = await store.stageChatMedia(url, mime: mime)
+          }, onPreparing: { importing = $0 })
+          .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+      }
 
       if store.messageDraft.utf8.count > 256_000 {
         Text("This draft is too long for one message. Split it into smaller messages.").font(.footnote).foregroundStyle(.red)
@@ -44,6 +57,7 @@ struct LiveMessageComposer: View {
       }
     }.padding(10).glassEffect(.regular, in: .rect(cornerRadius: 26)).padding(.horizontal, 12)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.reference?.contextKey)
+      .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: attachments)
       .task(id: store.state?.identity.storageKey) { await store.prepareChatDraft() }
       .onChange(of: store.messageDraft) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.reference) { _, _ in store.scheduleChatDraftSave() }
@@ -143,12 +157,14 @@ if let reference = store.reference {
   }
   @ViewBuilder private var attachmentMenu: some View {
     if canAttach {
-      Menu {
-        Button("Photos", systemImage: "photo") { focused = false; pickerOwner = store.state?.identity; photos = true }
-        Button("Files", systemImage: "folder") { focused = false; pickerOwner = store.state?.identity; files = true }
-      } label: { icon("plus", size: 44) }
-        .buttonStyle(.plain).disabled(busy || store.chatMedia.count >= ChatMediaStore.maximumItems)
-        .accessibilityLabel("Attach an original").accessibilityIdentifier("chat-attach")
+      Button {
+        focused = false
+        pickerOwner = store.state?.identity
+        attachments.toggle()
+      } label: { icon(attachments ? "xmark" : "plus", size: 44) }
+        .buttonStyle(TormiePressStyle()).disabled(busy)
+        .accessibilityLabel(attachments ? "Close attachments" : "Attach an original")
+        .accessibilityIdentifier("chat-attach")
     }
   }
   @ViewBuilder private var voiceButton: some View {

@@ -78,6 +78,11 @@ struct InlineRecordingStatus: View {
   var holding: Bool
   var finish: () -> Void
   var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if !capture.liveTranscript.isEmpty {
+        Text(capture.liveTranscript).font(.subheadline).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityIdentifier("voice-live-transcript")
+      }
     HStack(spacing: 12) {
       Image(systemName: cancelArmed ? "xmark" : "record.circle")
         .foregroundStyle(cancelArmed ? .red : liveGreen).accessibilityHidden(true)
@@ -88,12 +93,17 @@ struct InlineRecordingStatus: View {
         Text(cancelArmed ? "Release to cancel" : (holding ? "Release to finish · slide up to cancel" : "Tap × to cancel"))
           .font(.caption).foregroundStyle(.secondary)
       }.frame(maxWidth: .infinity, alignment: .leading)
+      Button { capture.setLiveCaptions(!capture.liveCaptions) } label: {
+        Image(systemName: capture.liveCaptions ? "captions.bubble.fill" : "captions.bubble").frame(width: 44, height: 44)
+      }.buttonStyle(.plain).accessibilityLabel(capture.liveCaptions ? "Turn off live captions" : "Turn on live captions")
       Button(action: finish) {
         Image(systemName: "checkmark").font(.body.weight(.semibold)).frame(width: 44, height: 44)
       }.buttonStyle(TormiePressStyle()).disabled(!capture.recording)
         .accessibilityLabel("Finish recording").accessibilityIdentifier("capture-voice-finish")
-    }.padding(.horizontal, 12).padding(.vertical, 6)
-      .glassEffect(.regular, in: .capsule)
+    }
+      if let notice = capture.speechNotice { Text(notice).font(.caption2).foregroundStyle(.secondary) }
+    }.padding(.horizontal, 12).padding(.vertical, 8)
+      .glassEffect(.regular, in: .rect(cornerRadius: 22))
       .accessibilityElement(children: .contain)
       .sensoryFeedback(.selection, trigger: cancelArmed)
   }
@@ -117,6 +127,21 @@ struct CaptureShortcutSettings: View {
       Button("Restore default shortcuts") { stored = CaptureShortcuts.encode(CaptureShortcuts.defaults) }
       Text("The middle shortcut stays visible while reading. All capture options are also in the menu.")
         .font(.footnote).foregroundStyle(.secondary)
+    }
+  }
+}
+
+struct LiveCaptionPreview: View {
+  @Bindable var capture: VoiceCapture
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Toggle("Live captions · on device", isOn: Binding(get: { capture.liveCaptions }, set: { capture.setLiveCaptions($0) }))
+        .font(.subheadline).tint(liveGreen)
+      if !capture.liveTranscript.isEmpty {
+        Text(capture.liveTranscript).font(.body).lineSpacing(4).textSelection(.enabled)
+          .accessibilityIdentifier("voice-live-transcript")
+      }
+      if let notice = capture.speechNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
     }
   }
 }
