@@ -117,3 +117,20 @@ The owner explicitly requested publishing the GET-372 navigation/capture work in
 This entry records preparation only. The latest implementation's prior native tests/build and final static review do not establish final-candidate acceptance or publication. On the owner's renewed request, both final-head GitHub jobs were retried once; both were rejected before runner allocation again because of recent account payment failures or insufficient spending allowance. The incident-owned local heavy-work pause remains active; the safe-cache dry run found no candidates, and routine/deep maintenance remained in its existing cooldown. No billing/protection setting, pause marker, tester audience or released tag was changed.
 
 Signed archive/export, upload, Apple processing and Private Preview installability remain unperformed for 0.1.10. The existing local publication tooling and internal group remain the intended path once the final candidate can be verified. No App Store publication is claimed.
+
+## 0.1.10 local release gate — November 3, 2026
+
+After the preparation checkpoint above, the owner explicitly approved one serial
+local acceptance and publication run while preserving the global host pause.
+The frozen native source `a0670ca5dfb4c124d957981d34952e686d58f60d` passed all 14 optimized synthetic UI cases,
+392 Swift checks, three fixture checks, five runner checks and three distribution
+checks. The service/Web suite passed 305 tests, failed zero and skipped one
+optional FFmpeg path-discovery check; repository static checks passed. First
+failures, corrections, browser selection and device limits are recorded in
+[the capture verification record](native-capture-2026-11-03.md).
+
+GitHub billing still prevents hosted CI execution. The owner-approved passing
+local checks are the publication basis; no hosted status or repository
+protection is changed. A compatible Tormie profile uses an existing distribution
+certificate with the previous entitlements. Signed upload, Apple processing and
+internal-group availability will be recorded from their actual receipts.

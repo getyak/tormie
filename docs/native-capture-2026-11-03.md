@@ -1,6 +1,6 @@
 # Native fluid navigation and capture
 
-Issue: GET-372. Baseline: `39ff98c` (Tormie 0.1.8 source), then integrated upstream `74f2e13` (recording module and card hold). Status: implemented in PR #18; blocked before final CI/UI acceptance and merge.
+Issue: GET-372. Baseline: `39ff98c` (Tormie 0.1.8 source), then integrated upstream `74f2e13` (recording module and card hold). Status: implemented and locally verified in PR #18; signed publication is tracked separately.
 
 ## Behavior
 
@@ -11,7 +11,7 @@ Issue: GET-372. Baseline: `39ff98c` (Tormie 0.1.8 source), then integrated upstr
 - Speech recognition produces partial captions using the device-only Apple Speech path. A single microphone stream writes the original AAC audio and optional recognition request. Finish allows up to 500 ms for final words, blocks a new recording, and validates the original ID. Unsupported language, denied permission or recognition failure retains original audio. The existing explicit shared-service transcription route remains available. Captions are generated on device; choosing Finish sends the original and transcript. Transcript edits remain derived and do not overwrite audio.
 - Chat + expands Photos, Files and Text. The system picker remains available without library-wide access. Recent thumbnails require explicit read permission, respect limited access and fetch at most 12 image entries. Selection stages an original locally; Send is explicit. Preparation disables Send, supports cancellation and checks the current account before staging.
 
-[Apple's device support contract](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition) and [requiresOnDeviceRecognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition) inform the recognition boundary. No new API credential, provider, service deployment, account linking or TestFlight publication is introduced.
+[Apple's device support contract](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition) and [requiresOnDeviceRecognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition) inform the recognition boundary. No new API credential, external ASR provider, service deployment or account linking is introduced. Private TestFlight publication is tracked separately below.
 
 ## Review and verification
 
@@ -91,3 +91,24 @@ six real swipes to establish an actually visible historical anchor, then keeps
 the same delayed-update position assertion and timeout. Failure to reach history
 still fails the case. This is a bounded fixture/navigation correction; the native
 product source remains unchanged from 9234174.
+
+## Final local acceptance
+
+The frozen source `a0670ca5dfb4c124d957981d34952e686d58f60d` passed the complete optimized 14-case synthetic UI
+suite in a single run after the documented product and fixture corrections.
+Native implementation files remain equal to reviewed 9234174; final testing
+notes are included in the frozen source. The
+final integrated native run passed 392 Swift checks and three Python fixture
+checks; five runner checks and three internal-distribution checks also passed.
+`npm run check` passed. The serial service/Web run passed 305 of 306 tests with
+zero failures and one optional FFmpeg path-discovery skip. It reused installed
+Playwright Chromium 1248 through its documented Chromium channel; an external
+preload only selected that binary and changed no test assertion.
+
+The one-run owner exception kept the incident-owned pause and resident services
+in place. Hosted CI billing failures remain failures, separate from this local
+release basis. The same-team Tormie App Store profile was prepared for the
+existing distribution certificate with entitlements identical to the previous
+profile. No certificate/key, role, account or tester audience was expanded.
+Physical microphone/ASR/Photos permissions, VoiceOver speech and touch/frame
+pacing remain device acceptance work under GET-367.
