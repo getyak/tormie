@@ -288,27 +288,33 @@ import XCTest
     snapshot("rapid-reversal")
   }
 
-  func test14UndoDraftSurvivesRestart() {
+  func test14RecoveredVoiceDraftAndPlayback() {
     launch(undo: true)
-    let undo = app.buttons["capture-undo-voice-queued"]
-    XCTAssertTrue(undo.waitForExistence(timeout: 8))
-    undo.tap()
+    XCTAssertFalse(app.buttons["capture-undo-voice-queued"].exists)
+    app.buttons["workspace-menu"].tap(); app.buttons["Unsent captures"].tap()
+    app.buttons.containing(.staticText, identifier: "Voice draft").firstMatch.tap()
     let editor = app.textViews["capture-edit-text"]
     XCTAssertTrue(editor.waitForExistence(timeout: 8))
-    editor.tap(); editor.typeText("Synthetic editable caption retained after restart")
+    let play = app.buttons["voice-play"].firstMatch
+    XCTAssertTrue(play.waitForExistence(timeout: 8))
+    play.tap()
+    XCTAssertTrue(app.sliders["voice-seek"].waitForExistence(timeout: 8))
+    app.sliders["voice-seek"].adjust(toNormalizedSliderPosition: 0.5)
+    editor.tap(); editor.typeText("Synthetic caption retained after restart")
     app.buttons["Done"].tap()
-    app.terminate()
-    launch(undo: true)
+    app.terminate(); launch(undo: true)
     app.buttons["workspace-menu"].tap(); app.buttons["Unsent captures"].tap()
-    app.buttons.containing(.staticText, identifier: "Synthetic editable caption retained after restart").firstMatch.tap()
+    app.buttons.containing(.staticText, identifier: "Synthetic caption retained after restart").firstMatch.tap()
     XCTAssertTrue(editor.waitForExistence(timeout: 8))
-    XCTAssertEqual(editor.value as? String, "Synthetic editable caption retained after restart")
-    snapshot("undo-restored-editor")
+    XCTAssertEqual(editor.value as? String, "Synthetic caption retained after restart")
+    snapshot("voice-recovered-editor")
     app.buttons["capture-edit-send"].tap()
-    XCTAssertTrue(undo.waitForExistence(timeout: 4))
-    undo.tap()
-    XCTAssertTrue(editor.waitForExistence(timeout: 8))
-    XCTAssertEqual(editor.value as? String, "Synthetic editable caption retained after restart")
+    XCTAssertFalse(app.buttons["capture-undo-voice-queued"].exists)
+    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 8))
+    let card = app.descendants(matching: .any)["record-card-deead372-0000-4000-8000-000000000001"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 20))
+    XCTAssertTrue(card.buttons["voice-play"].firstMatch.exists)
+    snapshot("voice-saved-card")
   }
 
 }

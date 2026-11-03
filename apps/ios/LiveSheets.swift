@@ -167,7 +167,7 @@ struct LiveVoiceSheet: View {
             Text(start, style: .timer).font(.title.monospacedDigit()).frame(maxWidth: .infinity)
           }
           Button {
-            Task { if capture.recording { saving = true; let id = capture.selectedID; await capture.finish(); saving = false; if capture.selectedID == id { await queueCompleted() } } else { await capture.start() } }
+            Task { if capture.recording { saving = true; let id = capture.selectedID; await capture.finish(); saving = false; if capture.selectedID == id { await queueCompleted(transcribe: store.canTranscribeVoice && store.transcribeNewVoice) } } else { await capture.start() } }
           } label: {
             Label(
               capture.recording ? "Finish and send" : "Start recording",
@@ -175,6 +175,7 @@ struct LiveVoiceSheet: View {
             ).frame(maxWidth: .infinity, minHeight: 52)
           }.buttonStyle(.borderedProminent).disabled(saving || capture.starting)
           LiveCaptionPreview(capture: capture)
+          VoiceTranscriptionChoice(store: store)
           if !capture.recording, !capture.drafts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
               Text("Recordings on this device").font(.headline)
@@ -212,14 +213,14 @@ struct LiveVoiceSheet: View {
                 .footnote
               ).foregroundStyle(.secondary)
             }
-            if store.config?.capabilities.voice == true, draft.pendingCapture == nil {
+            if store.canTranscribeVoice, draft.pendingCapture == nil {
               Button {
                 Task { await transcribe(draft, url: url) }
               } label: {
                 Label("Save audio and transcribe", systemImage: "text.bubble").frame(
                   maxWidth: .infinity, minHeight: 48)
               }.buttonStyle(.borderedProminent).disabled(saving)
-            } else if store.config?.capabilities.voice != true {
+            } else if !store.canTranscribeVoice {
               Text("Transcription is unavailable. You can still save or share the original audio.")
                 .font(.footnote).foregroundStyle(.secondary)
             }
@@ -285,7 +286,7 @@ struct LiveVoiceSheet: View {
             .font(.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 0)
-          if store.config?.capabilities.voice == true, draft.pendingCapture == nil {
+          if store.canTranscribeVoice, draft.pendingCapture == nil {
             Button("Transcribe & save") { Task { await transcribe(draft, url: url) } }
               .font(.footnote).tint(liveGreen).frame(minHeight: 44).disabled(saving)
               .accessibilityIdentifier("voice-review-transcribe")
@@ -303,13 +304,12 @@ struct LiveVoiceSheet: View {
       }
     }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
   }
-  private func queueCompleted() async {
+  private func queueCompleted(transcribe: Bool = false) async {
     guard let draft = capture.selected, let url = capture.savedURL, !saving else { return }
     saving = true
     defer { saving = false }
-    let transcript = capture.liveTranscript
     if await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id, createdAt: draft.createdAt,
-      timezone: draft.timezone, text: transcript, transcriptProvider: transcript.isEmpty ? nil : "apple-on-device", recordingID: draft.id) { dismiss() }
+      timezone: draft.timezone, recordingID: draft.id, transcribe: transcribe, duration: capture.duration) { dismiss() }
     else { error = "The original is still here. Try saving it again." }
   }
   private func audio(_ url: URL) throws -> Data {
@@ -333,6 +333,7 @@ struct LiveVoiceSheet: View {
     dismiss()
   }
   private func transcribe(_ draft: AudioDraft, url: URL) async {
+    if draft.pendingCapture == nil { await queueCompleted(transcribe: true); return }
     guard let client = store.client else { return }
     saving = true
     error = nil
@@ -571,6 +572,8 @@ struct LiveRecordDetail: View {
   @State private var editing = false
   @State private var draft = ""
   @State private var saving = false
+  @State private var transcribing = false
+  @State private var transcriptionRequest = UUID()
   var current: ServiceRecord { store.inspectedRecord?.record ?? record }
   var body: some View {
     NavigationStack {
@@ -578,12 +581,12 @@ struct LiveRecordDetail: View {
         VStack(alignment: .leading, spacing: 20) {
           Text(current.capturedAt).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
           if current.bodyIsDerivedTranscript {
-            Text("Derived transcript").font(.headline)
+            Text("Transcript").font(.headline)
             if let provider = current.meta?.transcript?.provider {
               Text("Transcribed by " + provider).font(.caption).foregroundStyle(.secondary)
             }
-          } else if current.kind == "audio" {
-            Text("Source text").font(.headline)
+          } else if current.kind == "audio", !current.text.isEmpty {
+            Text("Caption").font(.headline)
           }
           if editing {
             TextEditor(text: $draft).font(.body).frame(minHeight: 230)
@@ -594,6 +597,18 @@ struct LiveRecordDetail: View {
             ForEach(assets) { asset in
               LiveAssetView(client: store.client, asset: asset, identity: store.state?.identity)
             }
+          }
+          if current.kind == "audio", current.text.isEmpty, store.canTranscribeVoice, store.config?.voice?.recordTranscript == true {
+            Button(transcribing ? "Transcribing…" : "Transcribe with Doubao", systemImage: "text.bubble") {
+              let original = current
+              transcribing = true
+              Task {
+                let completed = await store.transcribeSavedVoice(original, requestID: transcriptionRequest)
+                if completed { transcriptionRequest = UUID() }
+                transcribing = false
+              }
+            }.disabled(transcribing || saving || editing).frame(minHeight: 44)
+              .accessibilityIdentifier("record-transcribe")
           }
           if let meta = current.meta {
             VStack(alignment: .leading, spacing: 8) {
@@ -785,17 +800,7 @@ struct LiveAssetView: View {
         }.frame(height: 220).clipShape(RoundedRectangle(cornerRadius: 12))
           .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: readyPlayer != nil)
       } else if asset.mimeType?.hasPrefix("audio/") == true {
-        Group {
-          if let player = readyPlayer {
-          Button {
-            if player.timeControlStatus == .playing { player.pause() } else { player.play() }
-          } label: {
-            Label("Play original audio", systemImage: "play.circle").frame(minHeight: 44)
-          }
-          } else {
-            Label("Original audio", systemImage: "waveform").foregroundStyle(.secondary)
-          }
-        }.frame(minHeight: 52, alignment: .leading)
+        ChatAudioPlayer(client: client, asset: asset, owner: identity)
       }
       if let url = readyURL {
         ShareLink(item: url) {

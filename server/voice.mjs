@@ -42,7 +42,7 @@ export function convertToWav(bytes, ffmpegPath, { timeoutMs = 20000, maxBytes = 
       if (error) { child?.kill('SIGKILL'); reject(error); } else resolve(result);
     };
     try {
-      child = spawnImpl(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-protocol_whitelist', 'pipe', '-i', 'pipe:0', '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1'], { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      child = spawnImpl(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '1', '-filter_threads', '1', '-protocol_whitelist', 'pipe', '-i', 'pipe:0', '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-threads', '1', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1'], { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       timer = setTimeout(() => settle(voiceFault(504, 'voice_conversion_timeout', 'Audio conversion timed out. The original is retained.', true)), timeoutMs);
       child.once('error', () => settle(voiceFault(503, 'voice_conversion_unavailable', 'Local audio conversion is unavailable. The original is retained.')));
       child.stderr.resume();

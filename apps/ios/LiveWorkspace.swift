@@ -334,6 +334,7 @@ struct AccountWorkspace: View {
   @State private var voiceCancelArmed = false
   @State private var voiceHolding = false
   @State private var voiceLocked = false
+  @State private var voiceGesture = VoiceGestureProgress()
   @State private var showCaptureAttachments = false
   @State private var voicePanelHeight: CGFloat = 620
   @State private var voiceNotice: String?
@@ -381,9 +382,6 @@ struct AccountWorkspace: View {
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .top) {
           WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0, recording: voiceActive) { workspaceHeader }
-        }
-        .overlay(alignment: .top) {
-          CaptureDeliveryShelf(store: store) { editingCapture = $0 }.padding(.top, 62)
         }
     }.tint(liveInk)
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
@@ -488,8 +486,9 @@ struct AccountWorkspace: View {
       }
       .overlay(alignment: .bottom) {
         if voiceActive {
-          VoiceRecordingModule(capture: voiceCapture, cancelArmed: voiceCancelArmed,
-            holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, finish: finishVoice, cancel: { handleVoice(.cancel) })
+          VoiceRecordingModule(capture: voiceCapture, store: store, cancelArmed: voiceCancelArmed,
+            holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, progress: voiceGesture,
+            finish: finishVoice, cancel: { handleVoice(.cancel) })
             .frame(maxWidth: 440).padding(.horizontal, 16).padding(.bottom, 64)
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         } else if let error = voiceCapture.error {
@@ -508,7 +507,7 @@ struct AccountWorkspace: View {
   }
   private func shortcut(_ action: CaptureShortcut) -> some View {
     DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
-      cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 }, tap: { openShortcut(action) })
+      cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 }, progress: { voiceGesture = $0 }, tap: { openShortcut(action) })
       .frame(width: 52, height: 52)
   }
   private func openShortcut(_ action: CaptureShortcut) {
@@ -552,15 +551,16 @@ struct AccountWorkspace: View {
     guard voiceCapture.recording else { stopVoiceForNavigation(); return }
     voiceStartTask?.cancel(); voiceCancelArmed = false; voiceHolding = false; voiceLocked = false
     controls.dock.holdsPosition = false
-    let finishedID = voiceCapture.selectedID
-    voiceStartTask = Task {
-      await voiceCapture.finish()
-      guard !Task.isCancelled, voiceCapture.selectedID == finishedID, let url = voiceCapture.savedURL, let draft = voiceCapture.selected else { return }
-      let transcript = voiceCapture.liveTranscript
+    voiceCapture.stop()
+    guard let url = voiceCapture.savedURL, let draft = voiceCapture.selected else { return }
+    let transcribe = store.canTranscribeVoice && store.transcribeNewVoice
+    let duration = voiceCapture.duration
+    // A new recording or navigation may cancel microphone startup. It must not
+    // cancel the independent handoff of an original that was already sent.
+    Task {
       let queued = await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id,
-        createdAt: draft.createdAt, timezone: draft.timezone, text: transcript,
-        transcriptProvider: transcript.isEmpty ? nil : "apple-on-device", recordingID: draft.id)
-      if !queued, !Task.isCancelled { reviewVoice = true }
+        createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id, transcribe: transcribe, duration: duration)
+      if !queued, voiceCapture.selectedID == draft.id, !voiceActive { reviewVoice = true }
     }
   }
   private func stopVoiceForNavigation() {
@@ -728,9 +728,13 @@ private struct PendingRecordSection: View {
       Section {
         ForEach(store.pending) { capture in
           VStack(alignment: .leading, spacing: 8) {
-            Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
-              .foregroundStyle(liveInk).textSelection(.enabled)
-            Label("Saved on this device · waiting to sync", systemImage: "clock")
+            if capture.kind == "audio", let media = capture.localMedia {
+              LocalVoicePlayer(store: store, media: media)
+            } else {
+              Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
+                .foregroundStyle(liveInk).textSelection(.enabled)
+            }
+            Label(store.syncing && store.pending.first?.id == capture.id ? (capture.localMedia?.transcribeOnSend == true && capture.asset != nil ? "Transcribing…" : "Sending…") : "Saved here · waiting to sync", systemImage: "clock")
               .font(.caption).foregroundStyle(.secondary)
           }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
@@ -817,6 +821,7 @@ struct LiveConversation: View {
             ForEach(message.attachments ?? []) { media in
               HStack(spacing: 10) {
                 if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
+                else if media.kind == "audio" { LocalVoicePlayer(store: store, media: media) }
                 else { Label(media.kind == "audio" ? "Voice message" : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
                 Image(systemName: media.source != nil ? "checkmark.circle" : "clock").foregroundStyle(.secondary)
               }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))

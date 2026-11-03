@@ -1,5 +1,25 @@
 import Foundation
 
+enum VoiceCaptionLanguage: String, CaseIterable, Identifiable {
+  case automatic, chinese, english
+  var id: String { rawValue }
+  var title: String { switch self { case .automatic: "Keyboard language"; case .chinese: "中文"; case .english: "English" } }
+  func localeIdentifier(preferred: [String], keyboards: [String]) -> String {
+    switch self {
+    case .chinese: return "zh-CN"
+    case .english: return "en-US"
+    case .automatic:
+      let language = (keyboards + preferred).first { $0 != "emoji" && !$0.isEmpty } ?? "en-US"
+      return language.lowercased().hasPrefix("zh") ? "zh-CN" : language
+    }
+  }
+}
+
+struct VoiceGestureProgress: Equatable {
+  var cancel = 0.0
+  var lock = 0.0
+}
+
 struct CaptureImportSession {
   private var active: UUID?
   mutating func begin() -> UUID { let id = UUID(); active = id; return id }
@@ -72,6 +92,7 @@ struct VoicePressIntent {
   enum Action { case none, start, finish, cancel, lock, shortcut }
   enum Activation { case touchDown, hold }
   private(set) var cancelArmed = false
+  private(set) var progress = VoiceGestureProgress()
   private var beganAt: Double?
   private var started = false
   private var locked = false
@@ -100,6 +121,7 @@ struct VoicePressIntent {
       if abs(x) > 12 || abs(y) > 12 { abandoned = true }
       return .none
     }
+    progress = VoiceGestureProgress(cancel: min(1, max(0, -x / 88)), lock: abs(y) > abs(x) ? min(1, max(0, -y / 72)) : 0)
     if cancelArmed { cancelArmed = x <= -64 }
     else { cancelArmed = x <= -88 }
     if !cancelArmed, y <= -72, abs(y) > abs(x) {
@@ -122,6 +144,6 @@ struct VoicePressIntent {
     return shouldCancel ? .cancel : .none
   }
   private mutating func reset() {
-    beganAt = nil; started = false; locked = false; abandoned = false; cancelArmed = false
+    beganAt = nil; started = false; locked = false; abandoned = false; cancelArmed = false; progress = VoiceGestureProgress()
   }
 }

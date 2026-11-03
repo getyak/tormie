@@ -79,7 +79,7 @@ struct VideoDiarySheet: View {
             Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
               .frame(minHeight: 44)
           }
-          Text("Finished videos send with five seconds to Undo. Originals stay on this device if sending is interrupted.")
+          Text("Originals stay on this device if sending is interrupted.")
             .font(.footnote).foregroundStyle(.secondary)
         }.padding(24)
       }.navigationTitle("Video diary").navigationBarTitleDisplayMode(.inline)

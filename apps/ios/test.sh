@@ -82,6 +82,21 @@ done
 xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatSendTests.swift -o build/chat-send-tests
 build/chat-send-tests "http://127.0.0.1:$(cat "$TORMIE_CHAT_PORT")"
 
+# New voice sends hand off before provider work, with one owned original.
+TORMIE_VOICE_PORT="$TORMIE_TEST_TMP/voice-port"
+python3 Tests/chat-service-fixture.py "$TORMIE_VOICE_PORT" &
+TORMIE_VOICE_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "${TORMIE_VOICE_PID:-}" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_VOICE_WAIT=0
+while [ ! -s "$TORMIE_VOICE_PORT" ]; do
+ TORMIE_VOICE_WAIT=$((TORMIE_VOICE_WAIT+1))
+ if [ "$TORMIE_VOICE_WAIT" -gt 150 ]; then echo 'Voice fixture readiness timed out.' >&2; exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/VoiceFlowTests.swift -o build/voice-flow-tests
+build/voice-flow-tests "http://127.0.0.1:$(cat "$TORMIE_VOICE_PORT")"
+kill "$TORMIE_VOICE_PID"
+
 # Durable Undo uses its own synthetic service so lost-ack fixtures remain independent.
 TORMIE_UNDO_PORT="$TORMIE_TEST_TMP/undo-port"
 python3 Tests/chat-service-fixture.py "$TORMIE_UNDO_PORT" &

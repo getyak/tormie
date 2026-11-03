@@ -48,6 +48,15 @@ export function createApplication({ config = configuration(), store = null, fetc
   // Warm only the public configuration while the local preview starts.
   if (discoverSharedSignIn) void discoverSharedSignIn();
   const rates = new Map(); const metrics = [];
+  let voiceActive = false;
+  async function recognize(user, asset) {
+    if (voiceActive) fail(429, 'voice_busy', 'Another recording is being transcribed. Try again shortly.');
+    voiceActive = true;
+    try {
+      const original = store.asset(user, asset.id);
+      return await transcribeAudio({ bytes: await readFile(original.path), filename: asset.filename, mime: asset.mime_type, userId: user }, config.voice, fetchImpl);
+    } finally { voiceActive = false; }
+  }
   try { runs.start(); tasks.start(); } catch (error) { store.close(); releaseInstance(); throw error; }
   const originOf = request => {
     if (config.public_url) return new URL(config.public_url).origin;
@@ -104,7 +113,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
     const supplied = bearer(request); let session = null;
     if (supplied) { try { session = store.authenticate(supplied); } catch (error) { if (path !== '/auth/session') throw error; } }
     if (path === '/auth/callback' && ['GET', 'POST'].includes(method)) {
@@ -199,6 +208,19 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (path === '/records' && method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.listRecords(user, Object.fromEntries(url.searchParams))); }
     if (path === '/records' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); const record = store.createRecord(user, input, key(request)); return json(response, 201, { record, feedback: { status: 'not_requested', text: null } }); }
     if (path === '/records/import' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); return json(response, 200, store.importRecords(user, input.records, key(request) || input.batch_id)); }
+    const transcriptPath = path.match(/^\/records\/([0-9a-f-]+)\/transcript$/i);
+    if (transcriptPath && method === 'POST') {
+      scope(session, 'records:read'); scope(session, 'records:write'); scope(session, 'agent:run');
+      const id = validateID(transcriptPath[1]), input = await data(request);
+      const payload = { expected_version: input.expected_version };
+      const prior = store.lookupReceipt(user, 'records:transcript:' + id, key(request), payload);
+      if (prior) return json(response, 200, { record: prior });
+      const record = store.voiceRecord(user, id, input.expected_version);
+      const asset = record.assets.find(item => item.mime_type?.startsWith('audio/'));
+      if (!asset) fail(422, 'voice_required', 'Choose an original audio recording.');
+      const transcript = await recognize(user, asset);
+      return json(response, 200, { record: store.saveRecordTranscript(user, id, input.expected_version, transcript, asset.id, key(request)) });
+    }
     const recordPath = path.match(/^\/records\/([0-9a-f-]+)(\/feedback)?$/i);
     if (recordPath) {
       const id = validateID(recordPath[1]);
@@ -252,11 +274,21 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: runs.cancel(user, id) });
     }
     if (path === '/voice/transcribe' && method === 'POST') {
-      scope(session, 'records:write'); scope(session, 'agent:run'); const asset = await putAsset(user, request);
-      const original = store.asset(user, asset.id);
+      scope(session, 'records:write'); scope(session, 'agent:run');
+      let asset;
+      if ((request.headers['content-type'] || '').startsWith('application/json')) {
+        scope(session, 'records:read');
+        const input = await data(request);
+        asset = store.asset(user, validateID(input.asset_id)); delete asset.path;
+      } else { asset = await putAsset(user, request); }
+      const payload = { asset_id: asset.id };
+      // Legacy binary callers without a key retain their existing behavior.
+      const prior = key(request) ? store.lookupReceipt(user, 'voice:transcribe', key(request), payload) : null;
+      if (prior) return json(response, 200, prior);
       try {
-        const transcript = await transcribeAudio({ bytes: await readFile(original.path), filename: asset.filename, mime: asset.mime_type, userId: user }, config.voice, fetchImpl);
-        return json(response, 200, { asset, transcript });
+        const transcript = await recognize(user, asset);
+        const result = { asset, transcript };
+        return json(response, 200, key(request) ? store.receipt(user, 'voice:transcribe', key(request), payload, () => result) : result);
       } catch (error) {
         const known = error instanceof Fault;
         return json(response, known ? error.status : 502, { error: { code: known ? error.code : 'transcription_failed', message: known ? error.message : 'The original audio is saved. Transcription did not complete; retry later.', retryable: known ? error.retryable : true }, asset });

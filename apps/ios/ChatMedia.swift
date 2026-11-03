@@ -25,6 +25,9 @@ struct ChatMediaDraft: Codable, Identifiable, Equatable, Sendable {
   var visionAsset: ServiceAsset? = nil
   var recordingID: UUID? = nil
   var videoDiaryID: UUID? = nil
+  var transcribeOnSend: Bool? = nil
+  var transcriptionFailed: Bool? = nil
+  var durationSeconds: Double? = nil
   var supportsPhotoUnderstanding: Bool {
     kind == "image" && viewingMime != nil
   }

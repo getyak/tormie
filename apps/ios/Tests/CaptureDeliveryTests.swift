@@ -22,7 +22,7 @@ extension WorkspaceDisk {
     let input = root.appendingPathComponent("synthetic.m4a")
     try Data("Explicitly synthetic audio-shaped fixture; no microphone or ASR".utf8).write(to: input)
     let id = UUID()
-    check(await store.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: id, createdAt: "2026-11-03T01:00:00Z", timezone: "UTC"), "Local media queues")
+    check(await store.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: id, createdAt: "2026-11-03T01:00:00Z", timezone: "UTC", undoWindow: 5), "Local media queues")
     check(store.pending.count == 1 && store.pending[0].canUndo(at: .now), "Queue has a five-second Undo window")
     let media = store.pending[0].localMedia!
     while try await disk.load(identity: owner)?.pending.items.first?.notBefore == .distantFuture { await Task.yield() }
@@ -40,9 +40,7 @@ extension WorkspaceDisk {
     check(store.messageDraft == "Newer composer stays here" && store.captureDrafts.isEmpty, "Resend leaves a newer composer unchanged")
     while try await disk.load(identity: owner)?.pending.items.first?.notBefore == .distantFuture { await Task.yield() }
     await Task.yield()
-    let deadline = store.pending[0].notBefore!
-    check(await store.undoCapture(id, at: deadline) == nil, "Undo closes exactly at the delivery deadline")
-    store.state?.pending.items[0].notBefore = .distantPast
+    check(store.pending[0].notBefore == nil, "Resending a recovered capture does not introduce another Undo delay")
     await store.flush() // fixture commits then loses its acknowledgement
     check(store.pending.first?.frozenBody != nil, "Lost acknowledgement retains frozen media body")
     await store.flush()
@@ -65,7 +63,7 @@ extension WorkspaceDisk {
     check(store.pendingMessages[0].requestAI && store.pendingMessages[0].attachments?.first?.transcript?.text == "Corrected synthetic words", "Resend recomputes reply intent and uses corrected transcript")
     while try await disk.load(identity: owner)?.pendingMessages.first?.notBefore == .distantFuture { await Task.yield() }
     await Task.yield()
-    store.state?.pendingMessages[0].notBefore = .distantPast
+    check(store.pendingMessages[0].notBefore == nil, "Resending a recovered message sends directly")
     await store.flush(); await store.flush(); await store.flush()
     check(store.pendingMessages.isEmpty && store.messages.count == 1, "Direct message retries exactly once")
     let originalVoice = message.attachments!.first!
@@ -93,7 +91,7 @@ extension WorkspaceDisk {
     let hold = Task.detached { await slowDisk.holdReceipt(ready: ready.continuation, release: release) }
     var readiness = ready.stream.makeAsyncIterator(); _ = await readiness.next()
     let slowID = UUID()
-    let queue = Task { await slow.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: slowID, createdAt: "2026-11-03T00:00:00Z", timezone: "UTC") }
+    let queue = Task { await slow.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: slowID, createdAt: "2026-11-03T00:00:00Z", timezone: "UTC", undoWindow: 5) }
     while slow.pending.isEmpty { await Task.yield() }
     try await Task.sleep(for: .milliseconds(5100))
     await slow.flush()
@@ -103,7 +101,7 @@ extension WorkspaceDisk {
     _ = await slow.undoCapture(slowID)
     let other = try WorkspaceIdentity(baseURL: url, userID: UUID())
     store.state = CachedWorkspace(identity: other)
-    check(!(await store.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: UUID(), createdAt: "2026-11-03T00:00:00Z", timezone: "UTC")), "A stale recording callback cannot assign its original to a new account")
+    check(!(await store.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: UUID(), createdAt: "2026-11-03T00:00:00Z", timezone: "UTC", undoWindow: 5)), "A stale recording callback cannot assign its original to a new account")
     let crossedOwner = await store.resendCapture(undone, text: "wrong account")
     check(!store.pending.contains { $0.id == id } && !crossedOwner, "An undone capture cannot cross accounts")
     check(!LatestScrollThreshold.showsArrow(distance: 600, viewport: 600), "One viewport does not show an early arrow")

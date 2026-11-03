@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Observation
 import Speech
+import UIKit
 
 // Every new original has an owner-bound recovery manifest before the recorder
 // starts. Closing the sheet, restarting, or failing a request never deletes it.
@@ -14,6 +15,8 @@ import Speech
   var error: String?
   var startedAt: Date?
   var liveTranscript = ""
+  var duration = 0.0
+  var captionLanguage = VoiceCaptionLanguage(rawValue: UserDefaults.standard.string(forKey: "tormie.voice.caption-language") ?? "") ?? .automatic
   var speechNotice: String?
   var liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions") as? Bool ?? true
   @ObservationIgnored private var identity: WorkspaceIdentity?
@@ -74,6 +77,7 @@ import Speech
     guard !recording, !starting, !finishing, !Task.isCancelled else { return }
     error = nil
     liveTranscript = ""; speechNotice = nil
+    duration = 0
     guard let owner = identity else {
       error = "Sign in before recording so the original stays with your account."
       return
@@ -91,6 +95,7 @@ import Speech
     do {
       let draft = try storage.begin(identity: owner)
       let url = try storage.audioURL(identity: owner, draft: draft)
+      NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)
       try AVAudioSession.sharedInstance().setActive(true)
       let next = AVAudioEngine()
@@ -131,6 +136,7 @@ import Speech
     self.engine = nil
     let writeFailed = sink?.failed == true
     sink?.close(); sink = nil
+    duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0
     recording = false
     startedAt = nil
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -148,22 +154,9 @@ import Speech
   }
   func finish() async {
     guard recording, !finishing else { return }
-    let finalization = UUID(); finishAttempt = finalization; finishing = true
-    defer { if finishAttempt == finalization { finishAttempt = nil; finishing = false } }
-    let attempt = speechAttempt, owner = identity, id = selectedID
-    stop(finishingSpeech: true)
-    // Give the recognizer a bounded chance to finalize the last spoken words.
-    // The original is already closed and durable during this short handoff.
-    for _ in 0..<25 {
-      guard attempt != nil, !speechCompleted, !Task.isCancelled, speechAttempt == attempt else { break }
-      try? await Task.sleep(for: .milliseconds(20))
-    }
-    guard identity == owner, selectedID == id, finishAttempt == finalization, !Task.isCancelled else { return }
-    finishingSpeech = false; speechAttempt = nil; speechTask?.cancel(); speechTask = nil
-    if let owner, let id, !liveTranscript.isEmpty {
-      try? storage.keepTranscript(identity: owner, id: id, text: liveTranscript)
-      reload()
-    }
+    // Device captions are an ephemeral preview. Finishing never waits for a
+    // recognizer; the selected provider processes the preserved original later.
+    stop()
   }
   func microphoneLevel() -> Double { recording ? (sink?.level ?? 0) : 0 }
   func cancel() {
@@ -184,12 +177,18 @@ import Speech
     if enabled, recording { startLiveCaptions() }
     else { speechStartTask?.cancel(); speechAttempt = nil; sink?.endSpeech(); speechTask?.cancel(); speechTask = nil; speechNotice = nil }
   }
+  func setCaptionLanguage(_ language: VoiceCaptionLanguage) {
+    captionLanguage = language
+    UserDefaults.standard.set(language.rawValue, forKey: "tormie.voice.caption-language")
+    if recording, liveCaptions { liveTranscript = ""; startLiveCaptions() }
+  }
   private func startLiveCaptions() {
     speechStartTask?.cancel()
     let attempt = UUID(), owner = identity
     speechAttempt = attempt
     speechCompleted = false; finishingSpeech = false
-    speechNotice = "Live captions · on device"
+    speechTask?.cancel(); sink?.endSpeech()
+    speechNotice = nil
     speechStartTask = Task {
       // The original is already recording; a Speech prompt never delays capture.
       let permission = await withCheckedContinuation { continuation in
@@ -197,7 +196,9 @@ import Speech
       }
       guard !Task.isCancelled, speechAttempt == attempt, recording, identity == owner else { return }
       guard permission == .authorized else { speechNotice = "Live captions are off. Original audio is recording."; return }
-      guard let recognizer = SFSpeechRecognizer(locale: Locale.current), recognizer.supportsOnDeviceRecognition,
+      let language = captionLanguage.localeIdentifier(preferred: Locale.preferredLanguages,
+        keyboards: UITextInputMode.activeInputModes.compactMap(\.primaryLanguage))
+      guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)), recognizer.supportsOnDeviceRecognition,
         recognizer.isAvailable else { speechNotice = "Live captions aren’t available in this language. Original audio is recording."; return }
       let request = SFSpeechAudioBufferRecognitionRequest()
       request.requiresOnDeviceRecognition = true
