@@ -2,7 +2,7 @@ Tormie — Private Preview
 
 New in 0.1.11:
 • Hold to record, slide left to cancel, or slide up for hands-free recording. Sliding back restores the send gesture. Watch the compact waveform and recording time.
-• Finish queues the original immediately. Upload and optional transcription continue in the background so you can keep writing. Normal creation no longer shows an Undo countdown; failed originals remain available in Unsent captures.
+• Finish queues the original immediately. Upload and optional transcription continue in the background so you can keep writing. Normal creation no longer shows an Undo countdown; failed originals remain available on this device.
 • Optional Live captions · Doubao recognizes Chinese, English and mixed speech automatically. No language picker is needed. Enabling it sends this recording’s temporary audio stream to Doubao; it starts off. A preview failure must leave original audio capture usable. Final transcription remains a separate choice.
 • Play original audio from a saved voice card or pending capture. Try pause, replay, seeking before playback, switching between cards and cancelling a loading download. Expand the transcript when needed; the original stays intact.
 • Check slow/offline sending and account changes. Retries must keep the original and avoid duplicate transcription. Sensitive actions and deletion retain their confirmation paths.

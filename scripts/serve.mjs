@@ -58,6 +58,15 @@ export function createPreviewServer({ application = null } = {}) {
   return server;
 }
 
+// Stop accepting HTTP work and close upgraded voice sockets together. Waiting
+// for HTTP drain before closing the application can strand an active caption.
+export async function closePreviewServer(server, application) {
+  await Promise.all([
+    new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+    application.close(),
+  ]);
+}
+
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.TORMIE_PORT || 4173);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('TORMIE_PORT must be between 1 and 65535');
@@ -66,6 +75,6 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const server = createPreviewServer({ application });
   server.on('error', async error => { console.error(error.message); await application.close(); process.exitCode = 1; });
   server.listen(port, '127.0.0.1', () => console.log(`Tormie shared service: http://127.0.0.1:${port}\nBrand specimen: http://127.0.0.1:${port}/brand/`));
-  const shutdown = () => server.close(async () => { await application.close(); process.exit(0); });
+  const shutdown = () => closePreviewServer(server, application).then(() => process.exit(0), () => process.exit(1));
   process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
 }
