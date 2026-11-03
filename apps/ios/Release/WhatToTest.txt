@@ -1,25 +1,15 @@
 Tormie — Private Preview
 
-New in 0.1.7:
-• Each record card shows its complete capture date and time as YYYY-MM-DD HH:mm in the device's current time zone. Separate day headings no longer interrupt the feed.
-• The original capture timestamp, record order and exact-version references are preserved. An invalid timestamp is shown as unavailable inside its card.
+New in 0.1.8:
+• Reading controls collapse and return with less work in the record list. Swipe between Records and Chat, including short cancelled drags and quick direction changes.
+• Tap the Tormie title to configure its Soul, Prompt, curated Memory, instruction Skills and safe links. Create additional Agents and review their activity. New schedules start paused; instructions and links do not grant permission to use external tools.
+• Reused API connections reduce repeat-request overhead. Account-bound requests and caches keep their ownership checks, and other Agents’ messages stay out of the primary conversation.
+• Keep original records separate from curated Memory and assistant interpretations. Replies and task results show their exact source versions when available.
 
-Using synthetic content, check cards across midnight and a device time-zone change, long notes, larger text, scrolling and double-tap editing. Confirm that the full timestamp stays inside its card. Also repeat the account-switching, offline reopening and recording-recovery checks below. Web feedback and slow-sync improvements are separate from this native update.
+Using synthetic content, check long feeds, hide/show controls, repeated left/right swipes and short drags that should return to the current page. Open the Agent space, save and reopen a Soul edit, Skill or safe link, then create a paused schedule. Confirm that App settings still opens from the left menu. Larger text, offline reopening and pending saves should retain their original account.
 
-New in 0.1.6:
-• Safer account restoration: the app verifies the saved account identity before opening its cached workspace. Existing sessions need one online check after this update; verified accounts can still reopen their own saved originals offline.
-• Expired or changed sessions return to sign-in and hide the previous workspace. Original recordings, cached notes and pending saves stay on this device, bound to their original account.
-• Signing out remains effective if the device cannot confirm credential removal. Only an intentional sign-in restores access. A delayed request from a previous session cannot sign out the next account.
+Also repeat recording recovery: tap/cancel, hold/release, slide up to cancel, local playback and interrupted original saves. Transcription remains a separate action. Existing record timestamps remain inside their cards.
 
-Using synthetic content, please try signing out and reopening the app, signing into two different accounts in turn, returning after session expiry, and reopening a previously verified account while offline. Confirm that each account sees only its own originals and pending saves. These checks do not import, transcribe or analyze historical records.
+Simulator acceptance passed; physical-device finger feel, microphone/speaker, haptics, VoiceOver and native OAuth still need device testing. Simulator timing contains a cold outlier and does not establish hitch-free rendering.
 
-New in 0.1.5:
-• Record immediately from the bottom microphone. Tap to keep recording, tap again to cancel; hold and release to finish. Slide up to cancel a held recording.
-• A smaller recording review with local playback and a clear original-audio save action. Transcription stays a separate choice. Closing the review keeps the original on this device.
-• More stable cancellation near the gesture boundary, distinct tap/hold hints and restrained recording feedback. Larger text expands the review; failed saves keep the original available for retry.
-• Smoother card-editor dismissal: the background list keeps its height while the editor and keyboard close. The editor now has a visible grabber.
-• Compact configurable capture shortcuts, original photo fitting/viewing and recoverable front-camera video diaries support the native capture workspace.
-
-Please try card double-tap → keyboard → drag to close, quick tap/cancel, hold/release, slide-up cancellation, recording playback, larger text and interrupted saves. Physical microphone/speaker, haptics and finger feel still need device testing.
-
-This is an internal preview for the existing Private Preview group. Connect to the approved private network before signing in. No external beta review or public link is included.
+This internal preview uses the existing Private Preview group and approved private-network service. Connect to that network before signing in. No public link or external beta review is included.
