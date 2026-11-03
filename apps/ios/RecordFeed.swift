@@ -39,10 +39,55 @@ struct RecordDaySection: Equatable, Identifiable, Sendable {
 struct RecordFeedSnapshot: Equatable, Sendable {
   let identity: WorkspaceIdentity?
   let sections: [RecordDaySection]
+  let items: [RecordCardItem]
+  private let positions: [String: Int]
   let count: Int
+  init(identity: WorkspaceIdentity?, sections: [RecordDaySection], count: Int) {
+    self.identity = identity; self.sections = sections; self.count = count
+    // Prepare once on RecordFeedBuilder, never flatten a whole library in body.
+    items = sections.flatMap(\.records)
+    positions = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.element.id, $0.offset) })
+  }
   static let empty = RecordFeedSnapshot(identity: nil, sections: [], count: 0)
   var isEmpty: Bool { count == 0 }
+  func position(of recordID: String) -> Int? { positions[recordID] }
+  func isAppending(to previous: Self) -> Bool {
+    identity == previous.identity && count >= previous.count
+      && zip(items, previous.items).allSatisfy { $0.record == $1.record }
+  }
+  func shouldPrefetch(near recordID: String, total: Int) -> Bool {
+    guard total > count, let index = positions[recordID] else { return false }
+    return count - index - 1 <= ServiceClient.recordPageSize
+  }
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    // Flat items and positions derive entirely from sections. Avoid comparing
+    // the same originals twice when publishing an unchanged snapshot.
+    lhs.identity == rhs.identity && lhs.count == rhs.count && lhs.sections == rhs.sections
+  }
 }
+/// One coherent list publication, including every section/header/footer that
+/// can change reading geometry independently of canonical record synchronization.
+struct RecordListPresentation: Equatable, Sendable {
+  var feed: RecordFeedSnapshot
+  var pending: [QueuedCapture] = []
+  var pendingMessageCount = 0
+  var error: String?
+  var notice: String?
+  var hasEarlierRecords = false
+  var loadingRecords = false
+  var pageError: String?
+  private var visibleNotice: String? {
+    guard let notice, !["Up to date", "Checking for changes…", "Syncing earlier changes…"].contains(notice)
+    else { return nil }
+    return notice
+  }
+  func mayPublishDuringScroll(after previous: Self) -> Bool {
+    pending == previous.pending && pendingMessageCount == previous.pendingMessageCount
+      && error == previous.error && visibleNotice == previous.visibleNotice
+      && feed.isAppending(to: previous.feed)
+  }
+}
+
 struct PreparedRecordFeed: Sendable {
   let records: [ServiceRecord]
   let snapshot: RecordFeedSnapshot

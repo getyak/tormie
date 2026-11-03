@@ -62,7 +62,7 @@ struct SourceReference: Codable, Equatable, Sendable {
     case version, quote, purpose, kind, assets, coordinate, viewingAsset
   }
 }
-struct QueuedCapture: Codable, Identifiable, Sendable {
+struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
   var createdAt: String

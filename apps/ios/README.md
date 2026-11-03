@@ -38,6 +38,12 @@ The Keychain check uses a unique synthetic namespace and removes only its own it
 
 The connected views use semantic platform typography, lazy record/message stacks, stable IDs and explicit loading/error/pending states. Scroll following stops when the user leaves the conversation bottom. Local simulator runs exercised real configured image responses and explicit speech transcription using synthetic material; they do not establish physical microphone/speaker, native OAuth, hardware keyboard/IME, VoiceOver speech, every Dynamic Type size, network-transition or long-term recovery acceptance. Local caches are not an independently audited encryption or backup system.
 
+## Continuous reading regression
+
+The native feed now uses precomputed flat rows and thirty-record data read-ahead without imposing a thirty-view window. Cached content and reading/draft state remain available while page requests run. Automatic failure uses a local history-boundary retry; exact original data and account ownership remain unchanged. See [the continuity record](../../docs/native-continuity-2026-11-03.md) for acceptance scope and remaining physical-device checks.
+
+The optional [optimized component regression](Tests/ReadingPerformance/README.md) runs a separate synthetic app and preserves source hashes and results outside Git. It checks large multi-day feeds, bounded card calculations and viewport/draft continuity; it is distinct from physical gestures and distribution.
+
 ## Optional historical demo
 
 Launch with `-demo` to open the migrated synthetic interaction prototype. It uses the separate `Tormie-Prototype-Demo` local folder and does not contact the service. Its AI and voice are simulations. The connected workspace never seeds an account with these examples or imports the prototype's stored records.

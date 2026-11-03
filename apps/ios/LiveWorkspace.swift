@@ -583,16 +583,23 @@ struct AccountWorkspace: View {
 struct WorkspaceStatus: View {
   @Bindable var store: WorkspaceStore
   var showError = true
+  var presentation: RecordListPresentation?
+  private var currentError: String? { if let presentation { return presentation.error }; return store.error }
+  private var currentNotice: String? { if let presentation { return presentation.notice }; return store.notice }
+  private var hasPending: Bool {
+    if let presentation { return !presentation.pending.isEmpty || presentation.pendingMessageCount > 0 }
+    return !store.pending.isEmpty || !store.pendingMessages.isEmpty
+  }
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      if showError, let error = store.error {
+      if showError, let error = currentError {
         WorkspaceStateView(kind: .error, title: "Couldn’t update right now", message: error,
           compact: true, actionTitle: "Try again", action: { Task { await store.refresh() } })
-      } else if let notice = store.notice,
+      } else if let notice = currentNotice,
         !["Up to date", "Checking for changes…", "Syncing earlier changes…"].contains(notice) {
         WorkspaceStateView(kind: .notice, title: notice, compact: true)
       }
-      if !store.pending.isEmpty || !store.pendingMessages.isEmpty {
+      if hasPending {
         Label("Saved here · waiting to sync", systemImage: "arrow.triangle.2.circlepath")
           .font(.footnote).foregroundStyle(.secondary)
       }
@@ -609,6 +616,29 @@ struct LiveRecords: View {
   var onScrollActivity: (Bool) -> Void = { _ in }
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
+  @State private var viewport = RecordReadingViewport()
+  @State private var presented: RecordListPresentation?
+  private var incoming: RecordListPresentation {
+    RecordListPresentation(feed: store.recordFeed, pending: store.pending,
+      pendingMessageCount: store.pendingMessages.count, error: store.error, notice: store.notice,
+      hasEarlierRecords: store.hasEarlierRecords, loadingRecords: store.loadingRecords,
+      pageError: store.recordPageError)
+  }
+  private var presentation: RecordListPresentation {
+    if let presented, presented.feed.identity == store.recordFeed.identity { return presented }
+    return incoming
+  }
+  private func publish(_ next: RecordListPresentation) {
+    let previous = presentation
+    if viewport.userScrolling, next.feed.identity == previous.feed.identity,
+      !next.mayPublishDuringScroll(after: previous) {
+      viewport.deferred = next
+      return
+    }
+    viewport.deferred = nil
+    viewport.prepare(from: previous.feed, to: next.feed)
+    presented = next
+  }
 
   private var readingCalendar: Calendar {
     var localCalendar = calendar
@@ -617,15 +647,16 @@ struct LiveRecords: View {
   }
   var body: some View {
     List {
-        RecordListStatus(store: store)
+        RecordListStatus(store: store, presentation: presentation)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-        PendingRecordSection(store: store)
-        ForEach(store.recordFeed.sections) { group in
-          ForEach(group.records) { item in
+        PendingRecordSection(captures: presentation.pending)
+        ForEach(presentation.feed.items) { item in
             LiveRecordRow(
-              item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
+              item: item, client: store.client, identity: presentation.feed.identity, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
               onEdit: { onEdit(item.record) })
+              .background(RecordViewportObserver(id: item.id, tracker: viewport))
+              .task(id: isActive) { await store.prefetchRecords(near: item.id, isActive: isActive) }
               .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
               .listRowSeparator(.hidden).listRowBackground(Color.clear)
               .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -633,21 +664,27 @@ struct LiveRecords: View {
                   Label("Reference", systemImage: "quote.bubble")
                 }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
               }
-          }
         }
-        if store.nextRecordCursor != nil {
-          Button {
-            Task { await store.loadMoreRecords() }
-          } label: {
-            HStack {
-              Spacer()
-              if store.loadingRecords { ProgressView() } else { Text("Load earlier records") }
-              Spacer()
-            }.frame(minHeight: 48)
-          }.disabled(store.loadingRecords).task { await store.loadMoreRecords() }
+        if presentation.hasEarlierRecords {
+          VStack(spacing: 8) {
+            if let message = presentation.pageError {
+              Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+            Button {
+              Task { await store.loadMoreRecords() }
+            } label: {
+              HStack {
+                Spacer()
+                if presentation.loadingRecords { ProgressView() }
+                else { Text(presentation.pageError == nil ? "Load earlier records" : "Try again") }
+                Spacer()
+              }.frame(minHeight: 48)
+            }.disabled(presentation.loadingRecords)
+          }
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
-    }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
+    }.onChange(of: incoming, initial: true) { _, next in publish(next) }
+      .listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
       .contentMargins(.top, 64, for: .scrollContent)
       .contentMargins(.bottom, 88, for: .scrollContent)
       .task(id: readingCalendar) {
@@ -661,6 +698,8 @@ struct LiveRecords: View {
     }) { old, new in
       onScrollGeometry(old, new)
     }.onScrollPhaseChange { _, phase in
+      viewport.scrolling(phase == .tracking || phase == .interacting || phase == .decelerating)
+      if phase == .idle, let next = viewport.deferred { publish(next) }
       onScrollActivity(phase == .interacting || phase == .decelerating)
     }.overlay { RecordListPlaceholder(store: store) }
       .refreshable { await store.refresh() }.scrollDismissesKeyboard(.interactively)
@@ -671,17 +710,18 @@ struct LiveRecords: View {
 // must not invalidate the entire record list through CachedWorkspace.
 private struct RecordListStatus: View {
   @Bindable var store: WorkspaceStore
+  let presentation: RecordListPresentation
   var body: some View {
     WorkspaceStatus(store: store,
-      showError: !store.recordFeed.isEmpty || !store.pending.isEmpty)
+      showError: !presentation.feed.isEmpty || !presentation.pending.isEmpty, presentation: presentation)
   }
 }
 private struct PendingRecordSection: View {
-  @Bindable var store: WorkspaceStore
+  let captures: [QueuedCapture]
   var body: some View {
-    if !store.pending.isEmpty {
+    if !captures.isEmpty {
       Section {
-        ForEach(store.pending) { capture in
+        ForEach(captures) { capture in
           VStack(alignment: .leading, spacing: 8) {
             Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
               .foregroundStyle(liveInk).textSelection(.enabled)

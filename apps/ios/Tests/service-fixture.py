@@ -150,8 +150,26 @@ class Handler(BaseHTTPRequestHandler):
                 id="22222222-2222-4222-8222-222222222222", text="Synthetic latest original"), "versions": []})
         if path.startswith("/api/v1/records/"):
             return self.reply(200, {"record": RECORD, "versions": [{"version": 1, "text": "Earlier synthetic original."}]})
+        if path == "/api/v1/prefetch-stats":
+            return self.reply(200, getattr(self.server, "prefetch_counts", {}))
         if path == "/api/v1/records":
             query = parse_qs(parsed.query)
+            cursor = query.get("cursor", [""])[0]
+            if cursor in ["prefetch-success", "prefetch-failure", "prefetch-slow"]:
+                if not hasattr(self.server, "prefetch_counts"):
+                    self.server.prefetch_counts = {}
+                counts = self.server.prefetch_counts
+                counts[cursor] = counts.get(cursor, 0) + 1
+                if cursor == "prefetch-slow":
+                    time.sleep(0.2)
+                if cursor == "prefetch-failure" and counts[cursor] == 1:
+                    return self.reply(503, {"error": {"code": "unavailable", "message": "Synthetic page unavailable."}})
+                if query.get("limit") != ["30"]:
+                    return self.reply(422, {"error": {"code": "invalid", "message": "Expected thirty records."}})
+                records = [dict(RECORD, id=f"prefetch-{i}", text=f"Synthetic prefetched {i}") for i in range(60, 90)]
+                return self.reply(200, {"records": records, "total": 120, "next_cursor": "prefetch-done"})
+            if query.get("q") == ["synthetic-page-size"]:
+                return self.reply(200, {"records": [dict(RECORD, text=query.get("limit", ["missing"])[0])], "total": 61, "next_cursor": None})
             if query.get("q") == ["空 白 & ?"] and query.get("cursor") == ["next+cursor"]:
                 return self.reply(200, {"records": [RECORD], "total": 61, "next_cursor": None})
             return self.reply(200, {"records": [RECORD], "total": 61, "next_cursor": "next+cursor"})

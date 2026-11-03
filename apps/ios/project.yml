@@ -22,6 +22,7 @@ targets:
       - path: LiveCore.swift
       - path: ChatMedia.swift
       - path: RecordFeed.swift
+      - path: RecordReadingViewport.swift
       - path: LiveRecordCard.swift
       - path: ChatMarkdown.swift
       - path: AssistantMarkdown.swift

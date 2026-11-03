@@ -14,6 +14,14 @@ import Observation
   var notice: String?
   var busy = false
   var loadingRecords = false
+  var recordPageError: String?
+  @ObservationIgnored private var recordLoadID: UUID?
+  @ObservationIgnored private var lastRecordPageAttempt: RecordPageAttempt?
+  private struct RecordPageAttempt: Equatable {
+    let generation: UUID
+    let cursor: String
+    let query: String
+  }
   var loadingMessages = false
   var savingMessage = false
   var refreshing = false
@@ -67,6 +75,9 @@ import Observation
   @ObservationIgnored private var syncPaused = false
   @ObservationIgnored private var pollTasks: [String: Task<Void, Never>] = [:]
   var records: [ServiceRecord] { state?.records ?? [] }
+  var hasEarlierRecords: Bool {
+    nextRecordCursor != nil && (totalRecords == 0 || recordFeed.count < totalRecords)
+  }
   var messages: [ServiceMessage] {
     guard let state else { return [] }
     guard let primary = state.primaryConversationID else { return state.messages }
@@ -166,6 +177,7 @@ import Observation
     guard let url = URL(string: serverAddress) else { throw WorkspaceError.invalidServer }
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
     generation = UUID()
+    resetRecordPaging()
     let stamp = generation
     activation = stamp
     defer { if activation == stamp { activation = nil } }
@@ -226,6 +238,7 @@ import Observation
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()
+    resetRecordPaging()
     activation = nil
     let stamp = generation
     savingMessage = false
@@ -308,20 +321,47 @@ import Observation
       startSync()
     } catch { if stamp == generation { self.error = friendly(error) } }
   }
-  func loadMoreRecords() async {
-    guard !loadingRecords, let cursor = nextRecordCursor, let client else { return }
-    loadingRecords = true
-    defer { loadingRecords = false }
+  private func resetRecordPaging() {
+    recordLoadID = nil; lastRecordPageAttempt = nil
+    loadingRecords = false; recordPageError = nil
+  }
+  func prefetchRecords(near recordID: String, isActive: Bool) async {
+    guard isActive, !Task.isCancelled, recordFeed.identity == state?.identity,
+      recordFeed.shouldPrefetch(near: recordID, total: totalRecords) else { return }
+    await loadMoreRecords(automatically: true)
+  }
+  func loadMoreRecords(automatically: Bool = false) async {
+    guard !loadingRecords, let cursor = nextRecordCursor, let client,
+      let identity = state?.identity else { return }
     let stamp = generation
+    let attempt = RecordPageAttempt(generation: stamp, cursor: cursor, query: query)
+    guard !automatically || lastRecordPageAttempt != attempt else { return }
+    let requestID = UUID()
+    recordLoadID = requestID
+    lastRecordPageAttempt = attempt
+    loadingRecords = true
+    recordPageError = nil
+    defer {
+      if recordLoadID == requestID { loadingRecords = false; recordLoadID = nil }
+    }
     do {
       let page = try await client.records(cursor: cursor, query: query)
-      guard stamp == generation else { return }
+      try Task.checkCancellation()
+      guard stamp == generation, state?.identity == identity, query == attempt.query else { return }
       try await applyRecords(page.records)
-      guard stamp == generation else { return }
+      guard stamp == generation, state?.identity == identity, query == attempt.query,
+        nextRecordCursor == cursor else { return }
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
       try await persist()
-    } catch { if stamp == generation { self.error = friendly(error) } }
+    } catch {
+      guard stamp == generation, state?.identity == identity, recordLoadID == requestID else { return }
+      if Task.isCancelled || error is CancellationError {
+        // A recycled row or a page reversal can cancel prefetch. A later
+        // visible row is allowed to resume; cancellation is not a load error.
+        if lastRecordPageAttempt == attempt { lastRecordPageAttempt = nil }
+      } else { recordPageError = friendly(error) }
+    }
   }
   func loadOlderMessages() async {
     guard !loadingMessages, let cursor = nextMessageCursor, let client else { return }
