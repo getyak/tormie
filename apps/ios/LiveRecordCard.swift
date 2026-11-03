@@ -95,10 +95,6 @@ struct LiveRecordRow: View {
           .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
       }.contentShape(RoundedRectangle(cornerRadius: 16))
       .background(RecordSwipePriority(recordID: record.id, isActive: isActive))
-      .gesture(TapGesture(count: 2).onEnded { onEdit() }
-        .exclusively(before: TapGesture(count: 1).onEnded {
-          if canExpand || expanded { toggleExpansion() }
-        }))
       .contextMenu { RecordActions(record: record, onReference: onReference, onOpen: onOpen, onEdit: onEdit) }
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("record-card-" + record.id)
@@ -111,6 +107,13 @@ struct LiveRecordRow: View {
   private var originalText: some View {
     ExpandableRecordText(original: item.displayText, preview: item.preview, expanded: expanded,
       overflows: $overflows)
+      // Only reading text waits for double-tap recognition. Sibling buttons,
+      // menus and image previews retain their own native press/tap handling.
+      .contentShape(Rectangle())
+      .gesture(TapGesture(count: 2).onEnded { onEdit() }
+        .exclusively(before: TapGesture(count: 1).onEnded {
+          if canExpand || expanded { toggleExpansion() }
+        }))
   }
   private func toggleExpansion() {
     guard canExpand || expanded else { return }

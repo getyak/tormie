@@ -1,9 +1,6 @@
 import SwiftUI
 import UIKit
 
-@MainActor private final class SwipeRevealOwner {
-  weak var cell: UICollectionViewCell?
-}
 /// UIPageViewController's horizontal pan can win before a List row's native
 /// leading action. A direction-only gate lets that row handle rightward motion;
 /// it never translates content or replaces the system swipe animation.
@@ -17,17 +14,13 @@ struct RecordSwipePriority: UIViewRepresentable {
   static func dismantleUIView(_ view: SwipePriorityView, coordinator: ()) { view.detach() }
 }
 final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
-  private static let revealOwners = NSMapTable<UIScrollView, SwipeRevealOwner>(
-    keyOptions: .weakMemory, valueOptions: .strongMemory)
-  private var revealOwner: SwipeRevealOwner?
   private weak var cell: UICollectionViewCell?
-  private weak var list: UIScrollView?
+  private weak var listScroll: UIScrollView?
   private weak var pagingPan: UIGestureRecognizer?
   private var gate: UIPanGestureRecognizer?
-  private var tap: UITapGestureRecognizer?
+  private var swipeWasRevealed = false
   private var recordID: String?
   private var active = false
-  private var direction = RecordSwipeDirection()
   init() {
     super.init(frame: .zero)
     isUserInteractionEnabled = false
@@ -63,53 +56,37 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
       ancestor = view.superview
     }
     guard let row, let scroll, let pager else { return }
-    if cell === row, gate != nil { return }
+    if cell === row, listScroll === scroll, gate != nil { return }
     detach()
-    cell = row; list = scroll; pagingPan = pager.panGestureRecognizer
-    let owner = Self.revealOwners.object(forKey: scroll) ?? SwipeRevealOwner()
-    Self.revealOwners.setObject(owner, forKey: scroll)
-    revealOwner = owner
+    cell = row; listScroll = scroll; pagingPan = pager.panGestureRecognizer
     let gate = UIPanGestureRecognizer()
     gate.delegate = self
     gate.cancelsTouchesInView = false
-    row.addGestureRecognizer(gate)
+    // Native action presentation can receive closing touches outside the cell's
+    // hierarchy. Observe the List, then restrict each observer to its own row.
+    scroll.addGestureRecognizer(gate)
     self.gate = gate
-    let tap = UITapGestureRecognizer(target: self, action: #selector(clearReveal))
-    tap.delegate = self
-    tap.cancelsTouchesInView = false
-    tap.delaysTouchesEnded = false
-    row.addGestureRecognizer(tap)
-    self.tap = tap
   }
   func detach() {
-    if let cell, revealOwner?.cell === cell { revealOwner?.cell = nil }
     if let gate { gate.isEnabled = false; gate.view?.removeGestureRecognizer(gate) }
-    if let tap { tap.isEnabled = false; tap.view?.removeGestureRecognizer(tap) }
-    gate = nil; cell = nil; list = nil; pagingPan = nil
-    tap = nil; direction = RecordSwipeDirection()
-    revealOwner = nil
-  }
-  @objc private func clearReveal() {
-    direction = RecordSwipeDirection()
-    revealOwner?.cell = nil
+    gate = nil; cell = nil; listScroll = nil; pagingPan = nil
+    swipeWasRevealed = false
   }
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-    if gestureRecognizer === tap { return true }
     guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
     let velocity = pan.velocity(in: pan.view)
-    // Native swipe actions can take over and cancel this observer pan. Consume
-    // closing priority at begin, rather than relying on an ended callback.
-    let belongsToRow = direction.begin(x: Double(velocity.x), y: Double(velocity.y))
-    revealOwner?.cell = direction.revealed ? cell : nil
-    // An unrevealed row must fail immediately on a left pan. UIKit's pager
-    // then tracks the finger and decides whether to settle or cancel the page.
-    return belongsToRow
+    // Failing here releases an unrevealed leftward drag to the native pager,
+    // which owns interactive tracking, settlement and cancellation.
+    return RecordSwipeDirection.prioritizesRow(x: Double(velocity.x), y: Double(velocity.y),
+      revealed: swipeWasRevealed)
   }
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     if gestureRecognizer === gate {
-      // Opening a second row closes the first native action. Share only the
-      // visible row owner, so the old row cannot keep a stale closing priority.
-      direction.revealed = cell != nil && revealOwner?.cell === cell
+      guard active, let cell, let listScroll, cell.window === window,
+        cell.convert(cell.bounds, to: listScroll).contains(touch.location(in: listScroll)) else { return false }
+      // Snapshot actual state before this touch can begin closing the action;
+      // resample on the next touch instead of predicting the native outcome.
+      swipeWasRevealed = cell.configurationState.isSwiped
     }
     return true
   }

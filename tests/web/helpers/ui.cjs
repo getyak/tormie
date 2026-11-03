@@ -6,7 +6,12 @@ async function openWorkspaceOptions(page) {
 }
 async function chooseView(page, view) {
   if (view === 'chat' && await page.locator('.card-workspace').count()) {
-    if (!await page.locator('[data-card-nav="conversation"]').isVisible()) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    const toggle = page.locator('.card-navigation-toggle');
+    // CSS adopts the viewport before queued resize handlers update the sidebar.
+    // Use the compact control's state, not a stale desktop-sidebar snapshot.
+    if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') !== 'true') {
+      await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    }
     await page.locator('[data-card-nav="conversation"]').click();
     return;
   }
