@@ -159,8 +159,9 @@ build verification then passed. This was not an additional upload. No tester,
 public link, external beta review or App Store submission was added.
 
 The [tag workflow](https://github.com/getyak/tormie/actions/runs/41657444145)
-allocated sequence 11/build 1011 and was queued without execution at publication
-readback. Other hosted checks were rejected before runner allocation for billing.
+allocated sequence 11/build 1011 and later finished cancelled before runner
+allocation (`runner_id=0`, zero executed steps). Other hosted checks were
+rejected before runner allocation for billing.
 This release used the owner's explicitly approved serial local acceptance basis;
 no hosted success status, protection setting, billing configuration or old tag
 was changed. The full local results and first failures remain in
