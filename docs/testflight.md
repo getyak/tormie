@@ -96,3 +96,16 @@ The owner authorized a local signed publication and an update of the existing pr
 The existing App Store Connect account reports 0.1.7/build 1008 as its newest upload. The next tag-workflow sequence is 9, so this candidate reserves 0.1.8/build 1009 for the same internal-only pipeline. Existing local signing/profile and keychain-backed upload credentials are used without committing them. GitHub-hosted checks could not start because of the account's billing/spending restriction; the native source has completed local acceptance as recorded in [the fluidity report](native-fluidity-2026-11-03.md). Release verification and the signed archive/export run again locally before upload.
 
 Publication remains limited to the existing Private Preview internal group and private-network service. Apple processing and installability must be recorded from their actual results. No public App Store submission, new tester, public link, DNS or email change is included. Physical-device acceptance remains open.
+
+
+## 0.1.8 verified local publication — November 3, 2026
+
+Tag `v0.1.8` identifies main `1305a6ed62588c1a3b7fdb40d67b2e44e96e2b9a` from [PR #14](https://github.com/getyak/tormie/pull/14), with the native implementation from PRs #12 and #13. The actual native/release subtree was verified equal to the locally archived source. A local Release archive and App Store Connect IPA export passed bundle/version, signature and excluded-prototype checks. The 10,988,788-byte IPA has SHA-256 `18bb07fb65e1a44ee927946523fc2bd111cb90f6eae09c23742a30a04109e82d`.
+
+Local upload of **0.1.8 / build 1009** succeeded without errors at 01:34:27 UTC. Apple processing reached **VALID** and the existing automatic **Private Preview** internal group reached **IN_BETA_TESTING**. Readback confirmed group membership, internal-only audience, no public link and an exact match to the committed English testing notes. No tester was added, external beta review requested or App Store submission created.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41560401788) allocated sequence 9/build 1009 but could not start because of GitHub's account billing/spending restriction; its release job had no allocated runner and zero executed steps. Publication used the verified local signing/export/upload path and existing keychain-backed credentials instead. The tag was not moved, no status/protection/billing setting was altered, and a later workflow retry can resume this existing upload. This is not a successful hosted-workflow claim.
+
+Repository checks, 358 Swift assertions, three Python fixture helper checks and three internal-distribution tests passed again before the local archive. The earlier simulator/functional UI evidence and cold timing outlier remain in [the fluidity report](native-fluidity-2026-11-03.md). Before the native upload, the private service was updated and the actual account-bound native transport decoded its live Agent/task/message responses; [the operation record](operations.md) documents the exact source overlay and existing test-suite limitations.
+
+The build is installable in the existing internal group. Physical installation, finger feel, microphone/speaker, haptics, VoiceOver and native OAuth completion remain unverified. Connect to the approved private network before signing in.
