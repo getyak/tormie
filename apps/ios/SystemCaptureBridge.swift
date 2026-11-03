@@ -14,7 +14,7 @@ import Observation
 
   func bind(_ store: WorkspaceStore) {
     self.store = store
-    if store.busy, store.session == nil, store.state == nil { return }
+    if store.busy || store.restoringSession, store.session == nil, store.state == nil { return }
     guard let identity = store.state?.identity, store.session != nil else { invalidate(); return }
     do {
       let account = try SystemCaptureAccount(origin: identity.origin, userID: identity.userID)

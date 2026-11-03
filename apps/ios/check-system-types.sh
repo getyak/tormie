@@ -7,7 +7,7 @@ case "$TORMIE_SYSTEM_ARCH" in arm64|x86_64) ;; *) exit 1 ;; esac
 # Type checking only: no app build, signing, audio, Simulator or service launch.
 xcrun --sdk iphonesimulator swiftc -typecheck -parse-as-library \
   -target "$TORMIE_SYSTEM_ARCH-apple-ios26.0-simulator" -sdk "$TORMIE_SYSTEM_SDK" \
-  InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift \
+  NativeCaptureCore.swift LiveCaptionCore.swift LiveCaptionAudio.swift InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift \
   MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift \
   SystemCaptureCore.swift SystemCaptureBridge.swift SystemCaptureIntents.swift SystemCaptureViews.swift \
   SystemRecordingCore.swift RecordingActivity.swift SystemRecording.swift SystemRecordingIntents.swift SystemRecordingViews.swift \

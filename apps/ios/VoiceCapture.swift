@@ -1,31 +1,31 @@
 import AVFoundation
 import Foundation
 import Observation
-import Speech
 
 // Every new original has an owner-bound recovery manifest before the recorder
 // starts. Closing the sheet, restarting, or failing a request never deletes it.
 @MainActor @Observable final class VoiceCapture {
   var recording = false
   var starting = false
-  private(set) var finishing = false
   var drafts: [AudioDraft] = []
   var selectedID: UUID?
   var error: String?
   var startedAt: Date?
   var liveTranscript = ""
+  var duration = 0.0
   var speechNotice: String?
-  var liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions") as? Bool ?? true
+  var liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? false
+  var liveCaptionsAvailable = false
+  @ObservationIgnored private var captionClient: ServiceClient?
+  @ObservationIgnored private let captionClientID = UUID()
+  @ObservationIgnored private var captionSequence = 0
   @ObservationIgnored private var identity: WorkspaceIdentity?
   @ObservationIgnored private let storage = AudioDraftStore()
   @ObservationIgnored private var engine: AVAudioEngine?
   @ObservationIgnored private var sink: VoiceAudioSink?
-  @ObservationIgnored private var speechTask: SFSpeechRecognitionTask?
-  @ObservationIgnored private var speechStartTask: Task<Void, Never>?
-  @ObservationIgnored private var speechAttempt: UUID?
-  @ObservationIgnored private var finishingSpeech = false
-  @ObservationIgnored private var speechCompleted = false
-  @ObservationIgnored private var finishAttempt: UUID?
+  @ObservationIgnored private var captionTask: Task<Void, Never>?
+  @ObservationIgnored private var captionSession: LiveCaptionSession?
+  @ObservationIgnored private var captionAttempt: UUID?
   @ObservationIgnored private var interruption: NSObjectProtocol?
   @ObservationIgnored private var startAttempt: UUID?
   @ObservationIgnored private var microphoneLease: UUID?
@@ -41,7 +41,7 @@ import Speech
     guard let identity, let selected else { return nil }
     return try? storage.audioURL(identity: identity, draft: selected)
   }
-  func bind(identity next: WorkspaceIdentity?) {
+  func bind(identity next: WorkspaceIdentity?, client: ServiceClient? = nil, liveCaptionsAvailable available: Bool = false) {
     if identity != next {
       stop()
       identity = next
@@ -50,6 +50,8 @@ import Speech
       error = nil
       liveTranscript = ""; speechNotice = nil
     }
+    captionClient = client; liveCaptionsAvailable = available
+    if !available { stopLiveCaptions() }
     reload()
   }
   func reload() {
@@ -69,12 +71,14 @@ import Speech
     guard !recording, drafts.contains(where: { $0.id == id }) else { return }
     selectedID = id
     liveTranscript = selected?.transcript ?? ""
+    duration = 0
     error = nil
   }
   func start() async {
-    guard !recording, !starting, !finishing, !Task.isCancelled else { return }
+    guard !recording, !starting, !Task.isCancelled else { return }
     error = nil
     liveTranscript = ""; speechNotice = nil
+    duration = 0
     guard let owner = identity else {
       error = "Sign in before recording so the original stays with your account."
       return
@@ -100,6 +104,7 @@ import Speech
     do {
       let draft = try storage.begin(identity: owner)
       let url = try storage.audioURL(identity: owner, draft: draft)
+      NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)
       try AVAudioSession.sharedInstance().setActive(true)
       let next = AVAudioEngine()
@@ -119,28 +124,24 @@ import Speech
       startedAt = Date()
       recording = true
       drafts.insert(draft, at: 0)
-      if liveCaptions { startLiveCaptions() }
+      if liveCaptions, liveCaptionsAvailable { startLiveCaptions() }
     } catch {
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       self.error = "Recording did not start. Existing originals remain available below."
       reload()
     }
   }
-  func stop(finishingSpeech: Bool = false) {
+  func stop() {
     if let lease = microphoneLease { CaptureMicrophoneGate.release(lease); microphoneLease = nil }
     startAttempt = nil
     starting = false
-    speechStartTask?.cancel(); speechStartTask = nil
-    if !finishingSpeech { finishAttempt = nil; finishing = false }
-    self.finishingSpeech = finishingSpeech
-    sink?.endSpeech()
-    if finishingSpeech { speechTask?.finish() }
-    else { speechAttempt = nil; speechTask?.cancel(); speechTask = nil }
+    stopLiveCaptions()
     guard let engine else { return }
     engine.stop(); engine.inputNode.removeTap(onBus: 0)
     self.engine = nil
     let writeFailed = sink?.failed == true
     sink?.close(); sink = nil
+    duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0
     recording = false
     startedAt = nil
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -157,23 +158,10 @@ import Speech
     }
   }
   func finish() async {
-    guard recording, !finishing else { return }
-    let finalization = UUID(); finishAttempt = finalization; finishing = true
-    defer { if finishAttempt == finalization { finishAttempt = nil; finishing = false } }
-    let attempt = speechAttempt, owner = identity, id = selectedID
-    stop(finishingSpeech: true)
-    // Give the recognizer a bounded chance to finalize the last spoken words.
-    // The original is already closed and durable during this short handoff.
-    for _ in 0..<25 {
-      guard attempt != nil, !speechCompleted, !Task.isCancelled, speechAttempt == attempt else { break }
-      try? await Task.sleep(for: .milliseconds(20))
-    }
-    guard identity == owner, selectedID == id, finishAttempt == finalization, !Task.isCancelled else { return }
-    finishingSpeech = false; speechAttempt = nil; speechTask?.cancel(); speechTask = nil
-    if let owner, let id, !liveTranscript.isEmpty {
-      try? storage.keepTranscript(identity: owner, id: id, text: liveTranscript)
-      reload()
-    }
+    guard recording else { return }
+    // Live captions are an ephemeral preview. Finishing never waits for a
+    // recognizer; the selected provider processes the preserved original later.
+    stop()
   }
   func microphoneLevel() -> Double { recording ? (sink?.level ?? 0) : 0 }
   func cancel() {
@@ -190,39 +178,49 @@ import Speech
   }
   func setLiveCaptions(_ enabled: Bool) {
     liveCaptions = enabled
-    UserDefaults.standard.set(enabled, forKey: "tormie.voice.live-captions")
-    if enabled, recording { startLiveCaptions() }
-    else { speechStartTask?.cancel(); speechAttempt = nil; sink?.endSpeech(); speechTask?.cancel(); speechTask = nil; speechNotice = nil }
+    // Previous device-only caption consent does not authorize cloud streaming.
+    UserDefaults.standard.set(enabled, forKey: "tormie.voice.live-captions.doubao")
+    if enabled, recording, liveCaptionsAvailable { startLiveCaptions() }
+    else { stopLiveCaptions(); speechNotice = nil }
+  }
+  private func stopLiveCaptions() {
+    captionAttempt = nil; captionTask?.cancel(); captionTask = nil
+    captionSession?.cancel(); captionSession = nil; sink?.endCaptions()
   }
   private func startLiveCaptions() {
-    speechStartTask?.cancel()
-    let attempt = UUID(), owner = identity
-    speechAttempt = attempt
-    speechCompleted = false; finishingSpeech = false
-    speechNotice = "Live captions · on device"
-    speechStartTask = Task {
-      // The original is already recording; a Speech prompt never delays capture.
-      let permission = await withCheckedContinuation { continuation in
-        SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-      }
-      guard !Task.isCancelled, speechAttempt == attempt, recording, identity == owner else { return }
-      guard permission == .authorized else { speechNotice = "Live captions are off. Original audio is recording."; return }
-      guard let recognizer = SFSpeechRecognizer(locale: Locale.current), recognizer.supportsOnDeviceRecognition,
-        recognizer.isAvailable else { speechNotice = "Live captions aren’t available in this language. Original audio is recording."; return }
-      let request = SFSpeechAudioBufferRecognitionRequest()
-      request.requiresOnDeviceRecognition = true
-      request.shouldReportPartialResults = true
-      sink?.setSpeech(request)
-      speechTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-        let words = result?.bestTranscription.formattedString
-        let final = result?.isFinal == true
-        Task { @MainActor in
-          guard let self, self.speechAttempt == attempt, self.identity == owner, (self.recording || self.finishingSpeech) else { return }
-          if let words { self.liveTranscript = words }
-          if final || error != nil { self.speechCompleted = true }
-          if error != nil { self.speechNotice = "Live captions paused. Original audio is still recording."; self.sink?.endSpeech() }
+    stopLiveCaptions()
+    guard liveCaptionsAvailable, let client = captionClient, let owner = identity,
+      let engine, let sink, let recordingID = selectedID else { return }
+    let attempt = UUID(), buffer = LivePCMQueue()
+    captionSequence += 1
+    captionAttempt = attempt; speechNotice = nil
+    guard sink.setCaptions(buffer, format: engine.inputNode.outputFormat(forBus: 0)) else {
+      speechNotice = "Live captions are unavailable. Audio is still recording."; return
+    }
+    do {
+      let session = LiveCaptionSession(socket: try client.liveCaptionSocket(owner: owner, clientID: captionClientID, attempt: captionSequence), buffer: buffer)
+      captionSession = session
+      captionTask = Task { [weak self] in
+        do {
+          try await session.run { [weak self] words in
+            Task { @MainActor in
+              guard let self, self.captionAttempt == attempt, self.identity == owner,
+                self.selectedID == recordingID, self.recording else { return }
+              self.liveTranscript = words
+            }
+          }
+        } catch {
+          guard let self, !Task.isCancelled, self.captionAttempt == attempt,
+            self.identity == owner, self.selectedID == recordingID, self.recording else { return }
+          if self.sink?.failed == true {
+            self.error = "Recording couldn’t be saved fully. Stop to review the audio kept on this device."
+            self.speechNotice = self.error
+          } else { self.speechNotice = "Live captions paused. Audio is still recording." }
+          self.sink?.endCaptions(); session.cancel()
         }
       }
+    } catch {
+      sink.endCaptions(); speechNotice = "Live captions are unavailable. Audio is still recording."
     }
   }
   func keepPending(_ capture: QueuedCapture, for draft: AudioDraft) throws {
@@ -235,33 +233,4 @@ import Speech
     try storage.confirmLinked(identity: draft.identity, id: draft.id, recordID: recordID)
     reload()
   }
-}
-
-// One microphone stream feeds the preserved original and optional device-only
-// recognition. The audio callback never performs UI work or waits for a network.
-private final class VoiceAudioSink: @unchecked Sendable {
-  private let lock = NSLock()
-  private var file: AVAudioFile?
-  private var speech: SFSpeechAudioBufferRecognitionRequest?
-  private var writeFailed = false
-  private var measuredLevel = 0.0
-  var level: Double { lock.withLock { measuredLevel } }
-  var failed: Bool { lock.withLock { writeFailed } }
-  init(file: AVAudioFile) { self.file = file }
-  func append(_ buffer: AVAudioPCMBuffer) {
-    lock.withLock {
-      if let samples = buffer.floatChannelData?.pointee, buffer.frameLength > 0 {
-        let stride = buffer.format.isInterleaved ? Int(buffer.format.channelCount) : 1
-        var energy = 0.0
-        for index in 0..<Int(buffer.frameLength) { let sample = Double(samples[index * stride]); energy += sample * sample }
-        let decibels = 20 * log10(max(0.0000001, sqrt(energy / Double(buffer.frameLength))))
-        measuredLevel = decibels.isFinite ? min(1, max(0, (decibels + 55) / 55)) : 0
-      }
-      do { try file?.write(from: buffer) } catch { writeFailed = true }
-      speech?.append(buffer)
-    }
-  }
-  func setSpeech(_ request: SFSpeechAudioBufferRecognitionRequest) { lock.withLock { speech = request } }
-  func endSpeech() { lock.withLock { speech?.endAudio(); speech = nil } }
-  func close() { lock.withLock { file = nil } }
 }

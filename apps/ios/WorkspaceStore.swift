@@ -7,7 +7,9 @@ import Observation
     ProcessInfo.processInfo.environment["TORMIE_SERVICE_URL"] ?? UserDefaults.standard.string(
       forKey: "tormie.live.server") ?? "https://smile-m4-minimac-mini.tail25e61f.ts.net:18443"
   var config: ServiceConfig?
+  private(set) var discoveringConfiguration = false
   var session: ServiceSession?
+  private(set) var restoringSession = true
   var state: CachedWorkspace?
   private(set) var recordFeed = RecordFeedSnapshot.empty
   var error: String?
@@ -19,6 +21,10 @@ import Observation
   var refreshing = false
   var hasLoadedWorkspace = false
   var syncing = false
+  private(set) var deliveryActivity: VoiceDeliveryActivity?
+  func deliveryStatus(_ id: UUID) -> String {
+    deliveryActivity?.id == id ? deliveryActivity!.stage.label : "Saved here · waiting to send"
+  }
   var nextRecordCursor: String?
   var nextMessageCursor: String?
   var totalRecords = 0
@@ -42,6 +48,9 @@ import Observation
   @ObservationIgnored private var chatDraftTaskOwner: WorkspaceIdentity?
   var aiAfterCapture =
     UserDefaults.standard.object(forKey: "tormie.live.capture-ai") as? Bool ?? true
+  var transcribeNewVoice = UserDefaults.standard.object(forKey: "tormie.voice.transcribe") as? Bool ?? true
+  var voiceCaptionContextKey: String { (state?.identity.storageKey ?? "") + "|" + String(config?.voice?.liveCaptions == true) }
+  var canTranscribeVoice: Bool { config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
   var activeRuns: Set<String> = []
   var runDrafts: [String: String] = [:]
   var replyRevision = 0
@@ -63,6 +72,7 @@ import Observation
   @ObservationIgnored private var diskRevision = 0
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var activation: UUID?
+  @ObservationIgnored private var configuring = false
   @ObservationIgnored private var detailRequestID = UUID()
   @ObservationIgnored private var syncTask: Task<Void, Never>?
   @ObservationIgnored private var pollingGeneration: UUID?
@@ -94,7 +104,29 @@ import Observation
       })
   }
   var userID: String { session?.user.id.uuidString.lowercased() ?? "" }
+  func discoverConfiguration() async {
+    guard config == nil, !discoveringConfiguration else { return }
+    let address = serverAddress
+    guard let url = URL(string: address), let service = try? ServiceClient(baseURL: url) else {
+      error = WorkspaceError.invalidServer.localizedDescription
+      return
+    }
+    discoveringConfiguration = true
+    defer { discoveringConfiguration = false }
+    do {
+      let loaded = try await service.config()
+      // Configuration is public and origin-bound, independent of the account
+      // generation. Signing out during restoration must leave a usable entrance.
+      guard serverAddress == address else { return }
+      config = loaded
+    } catch {
+      if serverAddress == address, session == nil { self.error = friendly(error) }
+    }
+  }
   func configure() async {
+    guard !configuring else { return }
+    configuring = true
+    defer { configuring = false; restoringSession = false }
     guard let url = URL(string: serverAddress), let service = try? ServiceClient(baseURL: url)
     else {
       error = WorkspaceError.invalidServer.localizedDescription
@@ -103,41 +135,43 @@ import Observation
     error = nil
     busy = true
     defer { busy = false }
-    let stamp = generation
+    var stamp = generation
     let vault = SessionVault(origin: url.absoluteString)
     var saved: ServiceSession?
     let requiresSignIn = UserDefaults.standard.bool(forKey: offlineAccessKey(url))
     do {
       // Explicit sign-out gates online restoration too, even if Keychain deletion failed.
       if !requiresSignIn { saved = try vault.read() }
-      let loaded = try await service.config()
-      guard generation == stamp else { return }
-      config = loaded
       UserDefaults.standard.set(serverAddress, forKey: "tormie.live.server")
       if requiresSignIn {
         if session != nil { await logout(revoke: false) }
-        return
-      }
-      if var next = saved {
-        let proof = try await ServiceClient(baseURL: url, token: next.accessToken).session()
-        guard generation == stamp else { return }
-        guard next.matches(proof.user) else { throw WorkspaceError.notAuthenticated }
-        next.verifiedEmail = ServiceSession.normalizedEmail(next.user.email)
-        try vault.save(next)
+        stamp = generation
+      } else if var next = saved {
+        if !next.canRestoreOffline {
+          // Legacy/unverified identities still need an online proof before any
+          // cached original can appear. Verified owners can enter immediately.
+          let proof = try await ServiceClient(baseURL: url, token: next.accessToken, expectedUserID: next.user.id).session()
+          guard generation == stamp else { return }
+          guard next.matches(proof.user) else { throw WorkspaceError.notAuthenticated }
+          next.verifiedEmail = ServiceSession.normalizedEmail(next.user.email)
+          next.expiresAt = proof.effectiveExpiresAt ?? next.expiresAt
+          try vault.save(next)
+        }
         UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
         try await activate(next)
+        stamp = generation
+        restoringSession = false
+        await refresh()
+        return
       }
-      if session != nil { await refresh() }
+      restoringSession = false
+      await discoverConfiguration()
     } catch {
       guard generation == stamp else { return }
       if case WorkspaceError.notAuthenticated = error {
         UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
         try? vault.clear()
         if session != nil { await logout(revoke: false) }
-      } else if error is URLError, let saved, saved.canRestoreOffline,
-        !UserDefaults.standard.bool(forKey: offlineAccessKey(url)) {
-        // Only a previously verified UUID/email pair can reopen its own originals offline.
-        do { try await activate(saved) } catch { self.error = friendly(error); return }
       }
       self.error = friendly(error)
     }
@@ -151,23 +185,29 @@ import Observation
     error = nil
     notice = nil
     defer { busy = false }
+    let stamp = generation, address = serverAddress
     do {
       let result = try await client.signIn(email: email, password: password, register: register)
+      guard generation == stamp, serverAddress == address else { return }
       if result.confirmationRequired == true {
         notice = "Check your email to confirm your account, then sign in."
         return
       }
       try await accept(result)
       await refresh()
-    } catch { self.error = friendly(error) }
+    } catch { if generation == stamp { self.error = friendly(error) } }
   }
   func accept(_ response: AuthResponse) async throws {
     guard let user = response.user, let token = response.accessToken, !token.isEmpty,
       let url = URL(string: serverAddress)
     else { throw WorkspaceError.invalidResponse }
-    let next = ServiceSession(user: user, accessToken: token, expiresAt: response.expiresAt)
+    let next = ServiceSession(user: user, accessToken: token, expiresAt: response.effectiveExpiresAt,
+      verifiedEmail: ServiceSession.normalizedEmail(user.email))
     try SessionVault(origin: url.absoluteString).save(next)
     try await activate(next)
+    if session?.accessToken == token {
+      UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
+    }
   }
   func activate(_ next: ServiceSession) async throws {
     scheduleChatDraftSave(immediate: true)
@@ -218,10 +258,13 @@ import Observation
     guard let client else { return }
     busy = true
     defer { busy = false }
+    let stamp = generation, address = serverAddress
     do {
-      try await accept(try await client.exchange(code: code))
+      let result = try await client.exchange(code: code)
+      guard generation == stamp, serverAddress == address else { return }
+      try await accept(result)
       await refresh()
-    } catch { self.error = friendly(error) }
+    } catch { if generation == stamp { self.error = friendly(error) } }
   }
   private func offlineAccessKey(_ url: URL) -> String {
     "tormie.session.requires-sign-in:" + ((try? WorkspaceIdentity(baseURL: url, userID: UUID()).origin) ?? url.absoluteString)
@@ -286,6 +329,7 @@ import Observation
         return
       }
       verified.verifiedEmail = ServiceSession.normalizedEmail(verified.user.email)
+      verified.expiresAt = proof.effectiveExpiresAt ?? verified.expiresAt
       if let url = URL(string: serverAddress) {
         let vault = SessionVault(origin: url.absoluteString)
         if let persisted = try? vault.read(), persisted.accessToken == verified.accessToken {
@@ -295,9 +339,8 @@ import Observation
       }
       session = verified
       if config == nil {
-        let loaded = try await client.config()
+        await discoverConfiguration()
         guard stamp == generation else { return }
-        config = loaded
       }
       async let notes = client.records(query: query)
       async let chat = client.messages()
@@ -375,10 +418,11 @@ import Observation
     await flush()
     return true
   }
-  /// Copy and journal before returning to the reading surface. Nothing leaves
-  /// the device until the durable five-second not-before deadline has passed.
+  /// Copy and journal before returning. Network work belongs to the serial
+  /// outbox drain, independent of the recording control and next capture.
   func queueMediaCapture(_ url: URL, owner expectedOwner: WorkspaceIdentity, mime: String, id: UUID, createdAt: String, timezone: String,
-    text: String = "", transcriptProvider: String? = nil, recordingID: UUID? = nil, videoDiaryID: UUID? = nil) async -> Bool {
+    text: String = "", transcriptProvider: String? = nil, recordingID: UUID? = nil, videoDiaryID: UUID? = nil,
+    transcribe: Bool = false, duration: Double? = nil, undoWindow: TimeInterval? = nil) async -> Bool {
     guard let owner = state?.identity, owner == expectedOwner else { return false }
     if pending.contains(where: { $0.id == id }) || records.contains(where: { $0.id == id.uuidString.lowercased() }) { return true }
     if let draft = captureDrafts.first(where: { $0.id == id }) { return await resendCapture(draft, text: draft.text) }
@@ -393,9 +437,11 @@ import Observation
       }
       media.recordingID = recordingID
       media.videoDiaryID = videoDiaryID
+      media.transcribeOnSend = transcribe
+      media.durationSeconds = duration
       let capture = QueuedCapture(id: id, text: text, createdAt: createdAt,
         kind: mime.hasPrefix("video/") ? "video" : "audio", transcriptProvider: transcriptProvider,
-        timezone: timezone, localMedia: media, notBefore: .distantFuture)
+        timezone: timezone, localMedia: media, notBefore: undoWindow.map { _ in .distantFuture })
       state?.pending.enqueue(capture)
       do { try await persist() } catch {
         if stamp == generation { state?.pending.acknowledge(id) }
@@ -403,7 +449,8 @@ import Observation
         throw error
       }
       guard stamp == generation else { return false }
-      armCaptureWindow(id, generation: stamp)
+      if let undoWindow { armCaptureWindow(id, generation: stamp, duration: undoWindow) }
+      else { committingCaptures.remove(id); Task { await flush() } }
       return true
     } catch {
       committingCaptures.remove(id)
@@ -437,7 +484,7 @@ import Observation
     var capture = saved
     capture.text = text
     if text != draft.text, let provider = capture.transcriptProvider, !provider.hasSuffix("-edited") { capture.transcriptProvider = provider + "-edited" }
-    capture.notBefore = .distantFuture
+    capture.notBefore = nil
     committingCaptures.insert(draft.id)
     capture.frozenBody = nil
     state?.pending.enqueue(capture)
@@ -453,7 +500,8 @@ import Observation
       return false
     }
     guard stamp == generation else { return false }
-    armCaptureWindow(draft.id, generation: stamp)
+    committingCaptures.remove(draft.id)
+    Task { await flush() }
     return true
   }
   func updateUnsentCapture(_ id: UUID, text: String, immediate: Bool = false) {
@@ -479,9 +527,9 @@ import Observation
     let draftText = state?.messageDrafts?[index].text ?? ""
     updateUnsentCapture(id, text: draftText)
   }
-  private func armCaptureWindow(_ id: UUID, generation stamp: UUID) {
+  private func armCaptureWindow(_ id: UUID, generation stamp: UUID, duration: TimeInterval = 5) {
     guard let index = state?.pending.items.firstIndex(where: { $0.id == id }) else { committingCaptures.remove(id); return }
-    state?.pending.items[index].notBefore = Date().addingTimeInterval(5)
+    state?.pending.items[index].notBefore = Date().addingTimeInterval(duration)
     Task {
       do { try await persist() } catch { if stamp == generation { self.error = "The original is saved here. Delivery will retry when storage is available." } }
       guard stamp == generation else { return }
@@ -569,7 +617,7 @@ import Observation
     notice = "Saved on this device. Waiting to sync."
     await flush()
   }
-  func sendMessage(undoWindow: TimeInterval? = nil) async {
+  func sendMessage(undoWindow: TimeInterval? = nil, deliveryInBackground: Bool = false) async {
     guard !savingMessage, !preparingChatMedia, canSendChat, state != nil else { return }
     let text = messageDraft
     let selectedMedia = chatMedia
@@ -579,7 +627,7 @@ import Observation
     let selectedRevision = referenceSelectionRevision
     let selectedAssets = selectedReference.map { referenceAssets(for: $0) } ?? []
     let shareImages = analyzeChatImages && config?.capabilities.vision == true && selectedMedia.contains( where: { $0.supportsPhotoUnderstanding })
-    let wantsReply = shareImages || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedMedia.contains { !($0.transcript?.text ?? "").isEmpty }
+    let wantsReply = shareImages || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedMedia.contains { !($0.transcript?.text ?? "").isEmpty || $0.transcribeOnSend == true }
     let item = QueuedMessage(
       text: text, sources: selectedReference.map { [$0] } ?? [], requestAI: wantsReply && config?.capabilities.ai == true,
       createdAt: Self.timestamp(), attachments: selectedMedia.isEmpty ? nil : selectedMedia, analyzeImages: shareImages,
@@ -613,7 +661,8 @@ import Observation
     }
     notice = nil
     scheduleChatDraftSave(immediate: true)
-    await flush()
+    if deliveryInBackground { Task { await flush() } }
+    else { await flush() }
   }
   func undoMessage(_ id: UUID, at now: Date = Date()) async -> QueuedMessage? {
     guard let message = pendingMessages.first(where: { $0.id == id }), message.canUndo(at: now) else { return nil }
@@ -662,7 +711,7 @@ import Observation
       await releaseUnreferencedCopies(stagedCopies, owner: owner)
       return false
     }
-    message.text = text; message.wireBody = nil; message.notBefore = .distantFuture
+    message.text = text; message.wireBody = nil; message.notBefore = nil
     let wantsReply = message.analyzeImages == true || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (message.attachments ?? []).contains { !($0.transcript?.text ?? "").isEmpty }
     message.requestAI = wantsReply && config?.capabilities.ai == true
     committingMessages.insert(draft.id)
@@ -680,7 +729,8 @@ import Observation
       return false
     }
     guard stamp == generation else { return false }
-    armMessageWindow(draft.id, generation: stamp)
+    committingMessages.remove(draft.id)
+    Task { await flush() }
     return true
   }
   private func releaseUnreferencedCopies(_ copies: [ChatMediaDraft], owner: WorkspaceIdentity) async {
@@ -702,14 +752,14 @@ import Observation
     syncing = true
     let stamp = generation
     // A crash between the original journal and receipt activation leaves an
-    // unarmed sentinel. Give that recovered item a fresh visible Undo window.
+    // unarmed legacy sentinel. Recover its original delivery deadline.
     for capture in pending where capture.notBefore == .distantFuture && !committingCaptures.contains(capture.id) {
       committingCaptures.insert(capture.id); armCaptureWindow(capture.id, generation: stamp)
     }
     for message in pendingMessages where message.notBefore == .distantFuture && !committingMessages.contains(message.id) {
       committingMessages.insert(message.id); armMessageWindow(message.id, generation: stamp)
     }
-    defer { if generation == stamp { syncing = false; scheduleCaptureDelivery() } }
+    defer { if generation == stamp { syncing = false; deliveryActivity = nil; scheduleCaptureDelivery() } }
     do {
       while var capture = state?.pending.items.first {
         guard stamp == generation else { return }
@@ -718,11 +768,25 @@ import Observation
         if var media = capture.localMedia {
           guard let owner = state?.identity, media.owner == owner else { throw ChatMediaError.wrongOwner }
           if capture.asset == nil {
+            deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .uploading)
             let bytes = try await chatFiles.bytes(media, owner: owner)
             guard stamp == generation else { return }
             let asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
             guard stamp == generation else { return }
             media.asset = asset; capture.asset = asset; capture.localMedia = media
+          }
+          if media.transcribeOnSend == true, capture.frozenBody == nil {
+            // Checkpoint the uploaded original before any provider request.
+            guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
+            state?.pending.items[index] = capture
+            try await persist()
+            guard stamp == generation else { return }
+            deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .transcribing)
+            media = try await prepareVoiceTranscript(media, client: client)
+            guard stamp == generation, state?.identity == owner else { return }
+            capture.localMedia = media
+            capture.text = media.transcript?.text ?? ""
+            capture.transcriptProvider = media.transcript?.provider
           }
           if capture.frozenBody == nil { capture.frozenBody = try client.captureBody(capture) }
           guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
@@ -730,6 +794,7 @@ import Observation
           try await persist()
           guard stamp == generation else { return }
         }
+        deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .sending)
         let response = try await client.create(capture, frozenBody: capture.frozenBody)
         guard stamp == generation else { return }
         try await applyRecords([response.record])
@@ -745,7 +810,8 @@ import Observation
           // it is never removed by a failed network or metadata checkpoint.
         }
         notice = "Saved and synced."
-        if aiAfterCapture, config?.capabilities.ai == true {
+        if aiAfterCapture, config?.capabilities.ai == true,
+          capture.kind != "audio" || !response.record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           do {
             let run = try await client.feedback(response.record)
             guard stamp == generation else { return }
@@ -765,6 +831,7 @@ import Observation
           var media = item.attachments![index]
           guard media.owner == owner else { throw ChatMediaError.wrongOwner }
           if media.asset == nil {
+            deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .uploading)
             let bytes = try await chatFiles.bytes(media, owner: owner)
             media.asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
             guard stamp == generation else { return }
@@ -772,6 +839,7 @@ import Observation
             try await checkpointChatMessage(item)
           }
           if media.kind == "image", media.viewingMime != nil, media.visionAsset == nil {
+            deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .uploading)
             let bytes = try await chatFiles.viewingBytes(media, owner: owner)
             media.visionAsset = try await client.upload(data: bytes,
               filename: media.id.uuidString.lowercased() + "-view." + (media.viewingMime == "image/png" ? "png" : "jpg"),
@@ -780,8 +848,15 @@ import Observation
             item.attachments![index] = media; try await checkpointChatMessage(item)
           }
           if media.source == nil {
+            if media.transcribeOnSend == true, media.recordBody == nil {
+              deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .transcribing)
+              media = try await prepareVoiceTranscript(media, client: client)
+              guard stamp == generation, state?.identity == owner else { return }
+              item.attachments![index] = media
+              try await checkpointChatMessage(item)
+            }
             let capture = QueuedCapture(id: media.id, text: media.transcript?.text ?? "", createdAt: media.createdAt,
-              kind: media.kind, asset: media.asset, transcriptProvider: media.transcript?.provider, timezone: media.timezone, viewingAsset: media.visionAsset)
+              kind: media.kind, asset: media.asset, transcriptProvider: media.transcript?.provider, timezone: media.timezone, viewingAsset: media.visionAsset, localMedia: media)
             if media.recordBody == nil {
               media.recordBody = try client.captureBody(capture)
               item.attachments![index] = media; try await checkpointChatMessage(item)
@@ -798,9 +873,13 @@ import Observation
         }
         let sources = item.sources + (item.attachments ?? []).compactMap(\.source)
         if item.wireBody == nil {
+          // Failed ASR never pretends that a model heard an empty original.
+          if item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, item.analyzeImages != true,
+            !(item.attachments ?? []).contains(where: { !($0.transcript?.text ?? "").isEmpty }) { item.requestAI = false }
           item.wireBody = try client.messageBody(text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, analyzeImages: item.analyzeImages == true)
           try await checkpointChatMessage(item)
         }
+        deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .sending)
         let response = try await client.send(
           text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody)
         guard stamp == generation else { return }
@@ -824,6 +903,47 @@ import Observation
         self.error = friendly(error)
         notice = "Pending items remain on this device. Tap Retry to sync."
       }
+    }
+  }
+  private func prepareVoiceTranscript(_ media: ChatMediaDraft, client: ServiceClient) async throws -> ChatMediaDraft {
+    let stamp = generation
+    if config == nil { await discoverConfiguration() }
+    guard stamp == generation else { throw CancellationError() }
+    // Unknown capabilities are a retryable startup state, not a provider
+    // rejection. Keep the explicit transcription intent in its durable queue.
+    guard config != nil else {
+      throw WorkspaceError.server("The recording is saved here. Try syncing again to finish transcription.")
+    }
+    var result = media
+    result.transcribeOnSend = false
+    // A provider failure sends the original and exposes explicit retry in its
+    // inspector. Sync retries never create a recognition storm or substitute
+    // device captions for a Doubao transcript.
+    do {
+      guard canTranscribeVoice, let asset = media.asset else { throw WorkspaceError.providerUnavailable }
+      let response = try await client.transcribe(asset: asset, id: media.id)
+      guard response.transcript.provider == "doubao", response.transcript.derived,
+        !response.transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WorkspaceError.invalidResponse }
+      result.transcript = ChatTranscript(text: response.transcript.text, provider: response.transcript.provider)
+      result.transcriptionFailed = false
+    } catch {
+      result.transcript = nil
+      result.transcriptionFailed = true
+    }
+    return result
+  }
+  func transcribeSavedVoice(_ record: ServiceRecord, requestID: UUID) async -> Bool {
+    guard let client, canTranscribeVoice, config?.voice?.recordTranscript == true else { return false }
+    let stamp = generation
+    do {
+      let result = try await client.transcribe(record: record, id: requestID)
+      guard generation == stamp else { return false }
+      try await applyRecords([result.record]); try await persist()
+      if selectedRecord?.id == record.id { await open(result.record) }
+      return true
+    } catch {
+      if generation == stamp { detailError = "The recording is saved. Transcription didn’t finish; try again." }
+      return false
     }
   }
   func referenceRecord(_ record: ServiceRecord) {
@@ -1188,7 +1308,7 @@ import Observation
       chatMedia = saved.media; analyzeChatImages = saved.media.contains(where: \.supportsPhotoUnderstanding) && (saved.analyzeImages ?? false)
     } catch { if stamp == generation { composerError = "Your draft couldn’t be reopened. Local originals remain on this device." } }
   }
-  func stageChatMedia(_ url: URL, mime: String, createdAt: String? = nil, timezone: String? = nil, recordingID: UUID? = nil, transcript: ChatTranscript? = nil) async -> Bool {
+  func stageChatMedia(_ url: URL, mime: String, createdAt: String? = nil, timezone: String? = nil, recordingID: UUID? = nil, transcript: ChatTranscript? = nil, transcribe: Bool = false, duration: Double? = nil) async -> Bool {
     guard let owner = state?.identity, !preparingChatMedia else { return false }
     guard chatMedia.count < ChatMediaStore.maximumItems else { composerError = "Attach up to four originals in one message."; return false }
     let stamp = generation
@@ -1198,6 +1318,8 @@ import Observation
     do {
       var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: createdAt, timezone: timezone)
       media.recordingID = recordingID; media.transcript = transcript; staged = media
+      media.transcribeOnSend = transcribe
+      media.durationSeconds = duration
       if media.kind == "image" {
         do {
           let bytes = try await chatFiles.bytes(media, owner: owner)

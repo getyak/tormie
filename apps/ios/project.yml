@@ -51,6 +51,8 @@ targets:
       - path: AudioDraftStore.swift
       - path: NativeOAuth.swift
       - path: VoiceCapture.swift
+      - path: LiveCaptionCore.swift
+      - path: LiveCaptionAudio.swift
       - path: MediaPreviewCore.swift
       - path: PhotoViewer.swift
       - path: NativeCaptureCore.swift

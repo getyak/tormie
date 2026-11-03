@@ -1,6 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPreviewServer } from '../../scripts/serve.mjs';
+import { createPreviewServer, closePreviewServer } from '../../scripts/serve.mjs';
+import WebSocket, { WebSocketServer } from 'ws';
 
 let server;
 let origin;
@@ -27,4 +28,22 @@ test('does not accept writes and scopes the service worker to this preview', asy
   const response = await fetch(origin + '/sw.js');
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('service-worker-allowed'), '/');
+});
+
+test('shutdown closes an active upgraded caption connection before waiting for HTTP drain', { timeout: 3000 }, async t => {
+  const sockets = new WebSocketServer({ noServer: true });
+  const application = {
+    upgrade(request, socket, head) { sockets.handleUpgrade(request, socket, head, () => {}); },
+    async close() { for (const client of sockets.clients) client.terminate(); await new Promise(resolve => sockets.close(resolve)); },
+  };
+  const listening = createPreviewServer({ application });
+  t.after(async () => { for (const client of sockets.clients) client.terminate(); if (listening.listening) await closePreviewServer(listening, application); });
+  await new Promise(resolve => listening.listen(0, '127.0.0.1', resolve));
+  const client = new WebSocket(`ws://127.0.0.1:${listening.address().port}/api/v1/voice/live`);
+  t.after(() => client.terminate());
+  await new Promise((resolve, reject) => { client.once('open', resolve); client.once('error', reject); });
+  const disconnected = new Promise(resolve => client.once('close', resolve));
+  await closePreviewServer(listening, application);
+  await disconnected;
+  assert.equal(listening.listening, false);
 });

@@ -9,6 +9,10 @@ import Foundation
     var reminder = try RecordReminder(context: context, recordID: recordID, version: 3, fireAt: date)
     precondition(reminder.recordID == recordID.lowercased() && reminder.version == 3)
     reminder.phase = .scheduled
+    precondition(RecordReminderReconciliation.apply([reminder], knownIDs: [], snapshotRevision: 7, currentRevision: 8, installing: false) == nil)
+    var preparing = reminder; preparing.phase = .preparing
+    precondition(RecordReminderReconciliation.apply([preparing], knownIDs: [reminder.id], snapshotRevision: 7, currentRevision: 7, installing: true) == nil)
+    precondition(RecordReminderReconciliation.apply([preparing], knownIDs: [reminder.id], snapshotRevision: 8, currentRevision: 8, installing: false)?.first?.phase == .scheduled)
     precondition(reminder.canAct(in: context))
     precondition(!reminder.canAct(in: SystemCaptureContext(account: b, generation: context.generation, expiresAt: context.expiresAt)))
     precondition(!reminder.canAct(in: SystemCaptureContext(account: a, generation: UUID(), expiresAt: context.expiresAt)))

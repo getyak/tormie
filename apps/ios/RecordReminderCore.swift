@@ -57,3 +57,15 @@ struct RecordReminderStore: Sendable {
     #endif
   }
 }
+enum RecordReminderReconciliation {
+  static func apply(_ items: [RecordReminder], knownIDs: Set<UUID>, snapshotRevision: Int,
+    currentRevision: Int, installing: Bool, at now: Date = Date()) -> [RecordReminder]? {
+    guard snapshotRevision == currentRevision, !installing else { return nil }
+    var next = items
+    for index in next.indices {
+      if next[index].phase == .preparing, knownIDs.contains(next[index].id) { next[index].phase = .scheduled }
+      else if next[index].phase == .scheduled, next[index].fireAt > now, !knownIDs.contains(next[index].id) { next[index].phase = .paused }
+    }
+    return next
+  }
+}

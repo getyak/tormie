@@ -14,6 +14,7 @@ import UserNotifications
   @ObservationIgnored private var context: SystemCaptureContext?
   @ObservationIgnored private var openQueue: [RecordReminder] = []
   @ObservationIgnored private var installs: Set<UUID> = []
+  @ObservationIgnored private var mutationRevision = 0
   @ObservationIgnored private let storage = RecordReminderStore()
   @ObservationIgnored private let center = UNUserNotificationCenter.current()
   func register() {
@@ -31,6 +32,7 @@ import UserNotifications
     context = next
     do { reminders = try storage.load(account: next.account) }
     catch { self.error = "Reminders could not be read. Original records are unchanged." }
+    let snapshotRevision = mutationRevision
     let settings = await center.notificationSettings()
     guard context == next else { return }
     switch settings.authorizationStatus {
@@ -43,16 +45,19 @@ import UserNotifications
     let delivered = await center.deliveredNotifications()
     guard context == next, (try? current()) == next else { return }
     do {
-      var all = try storage.load(account: next.account)
+      let all = try storage.load(account: next.account)
       let known = pending + delivered.map(\.request)
-      for index in all.indices {
-        let matches = known.contains { $0.identifier == all[index].notificationID
-          && $0.content.userInfo["account_key"] as? String == next.account.key
-          && $0.content.userInfo["generation"] as? String == all[index].generation.uuidString }
-        if all[index].phase == .preparing, matches { all[index].phase = .scheduled }
-        else if all[index].phase == .scheduled, all[index].fireAt > Date(), !matches { all[index].phase = .paused }
+      let knownIDs = Set(known.compactMap { request -> UUID? in
+        guard request.content.userInfo["account_key"] as? String == next.account.key,
+          request.content.userInfo["generation"] as? String == next.generation.uuidString,
+          let raw = request.content.userInfo["reminder_id"] as? String else { return nil }
+        return UUID(uuidString: raw)
+      })
+      if let updated = RecordReminderReconciliation.apply(all, knownIDs: knownIDs, snapshotRevision: snapshotRevision,
+        currentRevision: mutationRevision, installing: !installs.isEmpty) {
+        mutationRevision &+= 1
+        try storage.save(updated, account: next.account); reminders = updated
       }
-      try storage.save(all, account: next.account); reminders = all
     } catch { self.error = "Reminder status could not be refreshed. Original records are unchanged." }
   }
   private func current() throws -> SystemCaptureContext {
@@ -74,7 +79,8 @@ import UserNotifications
   }
   private func install(_ reminder: RecordReminder, expected: SystemCaptureContext) async throws {
     guard installs.insert(reminder.id).inserted else { throw SystemCaptureError.busy }
-    defer { installs.remove(reminder.id) }
+    mutationRevision &+= 1
+    defer { installs.remove(reminder.id); mutationRevision &+= 1 }
     var all = try storage.load(account: expected.account)
     guard all.filter({ ($0.phase == .scheduled || $0.phase == .preparing) && $0.id != reminder.id }).count < 50 else { throw RecordReminderError.limit }
     all.removeAll { $0.id == reminder.id }; all.append(reminder)
@@ -103,6 +109,7 @@ import UserNotifications
     }
   }
   func complete(_ reminder: RecordReminder) throws {
+    mutationRevision &+= 1
     let expected = try current()
     var all = try storage.load(account: expected.account)
     guard reminder.account == expected.account else { throw RecordReminderError.stale }
@@ -114,6 +121,7 @@ import UserNotifications
     reminders = all; foregroundReminder = nil; notice = "Reminder completed."
   }
   func cancelRecords(_ ids: Set<String>) {
+    mutationRevision &+= 1
     guard let expected = context, let current = try? current(), current == expected else { return }
     do {
       var all = try storage.load(account: expected.account)
@@ -126,6 +134,7 @@ import UserNotifications
     } catch { self.error = "The record was removed, but reminder cleanup needs another try." }
   }
   func invalidate() {
+    mutationRevision &+= 1
     // This center is scoped to Tormie. Clear even orphaned requests whose local
     // journal was interrupted or unreadable; no other app is affected.
     center.removeAllPendingNotificationRequests()

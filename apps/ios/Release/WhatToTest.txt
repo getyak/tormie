@@ -1,16 +1,14 @@
 Tormie — Private Preview
 
-New in 0.1.10:
-• Browse more than one screen away from your latest record or message, then use the floating arrow to return. Reading older messages should keep your place until you choose to return.
-• Move between Records and Chat in both directions. Try short cancelled drags, rapid reversals, keyboard dismissal and returning to a long conversation. Both pages retain their reading position and draft.
-• Finish a voice recording or video diary to queue its original directly. For five seconds, tap Undo to open a separate editable draft. Close and reopen the app to recover an undone capture from Unsent captures without replacing a newer message draft.
-• Live captions are generated on device when the selected language and Speech permission support it. Finish sends the original and transcript. Edit a transcript through Undo; the original audio remains unchanged. Unavailable captions must leave audio capture usable.
-• Chat + opens Photos, Files and Text. Recent photos appear only after explicit library permission and respect limited access. Selecting a photo stages it locally; Send remains explicit. Cancelling preparation must not attach a late photo to a newer message.
+New in 0.1.11:
+• Hold to record, slide left to cancel, or slide up for hands-free recording. Sliding back restores the send gesture. Watch the compact waveform and recording time.
+• Finish queues the original immediately. Upload and optional transcription continue in the background so you can keep writing. Normal creation no longer shows an Undo countdown; failed originals remain available on this device.
+• Optional Live captions · Doubao recognizes Chinese, English and mixed speech automatically. No language picker is needed. Enabling it sends this recording’s temporary audio stream to Doubao; it starts off. A preview failure must leave original audio capture usable. Final transcription remains a separate choice.
+• Play original audio from a saved voice card or pending capture. Try pause, replay, seeking before playback, switching between cards and cancelling a loading download. Expand the transcript when needed; the original stays intact.
+• Check slow/offline sending and account changes. Retries must keep the original and avoid duplicate transcription. Sensitive actions and deletion retain their confirmation paths.
 
-Retained recording controls include hold to record, upward hands-free lock and reversible left-slide cancellation. Hold a collapsed card to expand it; repeated holds should keep it readable. A hidden reading header must not intercept taps, including after recording closes.
+Using synthetic content, check interrupted microphone permission, rapid hold/release, dismissal while starting, larger text and headphone/audio interruptions. A dismissed or released recording must never start later.
 
-Using synthetic content, check slow/offline sending, repeated Undo/edit/resend, account changes, larger text and interrupted microphone permission. A recording must never start after the held control has been released. Originals and pending drafts retain their account ownership.
-
-Please check physical microphone/speaker quality, language availability, Photos permission flows, haptics, VoiceOver, frame pacing and native OAuth on your device. Simulator checks use synthetic content and do not establish hitch-free rendering.
+Please check microphone/speaker quality, real bilingual ASR, VoiceOver, haptics and frame pacing on your device. Simulator checks use synthetic content and do not establish physical-device performance.
 
 This preview is limited to the existing Private Preview internal group and approved private-network service. Connect to that network before signing in. No new tester, public link, external beta review or App Store submission is included.

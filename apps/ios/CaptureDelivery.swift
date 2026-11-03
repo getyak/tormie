@@ -9,40 +9,6 @@ enum CaptureEditSelection: Identifiable {
   var text: String { switch self { case .record(let item): item.text; case .message(let item): item.text } }
 }
 
-struct CaptureDeliveryShelf: View {
-  @Bindable var store: WorkspaceStore
-  var onEdit: (CaptureEditSelection) -> Void
-  var body: some View {
-    TimelineView(.periodic(from: .now, by: 0.2)) { context in
-      VStack(spacing: 6) {
-        ForEach(store.pending.filter { $0.canUndo(at: context.date) }) { capture in
-          receipt(title: capture.kind == "video" ? "Video queued" : "Voice queued", deadline: capture.notBefore!, now: context.date) {
-            Task { if let draft = await store.undoCapture(capture.id) { onEdit(.record(draft)) } }
-          }
-        }
-        ForEach(store.pendingMessages.filter { $0.canUndo(at: context.date) }) { message in
-          receipt(title: "Message queued", deadline: message.notBefore!, now: context.date) {
-            Task { if let draft = await store.undoMessage(message.id) { onEdit(.message(draft)) } }
-          }
-        }
-      }
-    }.frame(maxWidth: 340).padding(.horizontal, 20)
-  }
-  private func receipt(title: String, deadline: Date, now: Date, undo: @escaping () -> Void) -> some View {
-    HStack(spacing: 10) {
-      ZStack {
-        Circle().stroke(liveGreen.opacity(0.12), lineWidth: 2)
-        Circle().trim(from: 0, to: min(1, max(0, deadline.timeIntervalSince(now) / 5)))
-          .stroke(liveGreen, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
-      }.frame(width: 18, height: 18).accessibilityHidden(true)
-      Text(title).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
-      Button("Undo", action: undo).font(.subheadline.weight(.semibold)).frame(minWidth: 52, minHeight: 44)
-        .accessibilityIdentifier("capture-undo-" + title.lowercased().replacingOccurrences(of: " ", with: "-"))
-    }.padding(.leading, 16).padding(.trailing, 8).foregroundStyle(liveInk)
-      .glassEffect(.regular, in: .capsule).accessibilityElement(children: .contain)
-  }
-}
-
 struct CaptureDraftLibrary: View {
   @Environment(\.dismiss) private var dismiss
   @Bindable var store: WorkspaceStore
@@ -62,16 +28,14 @@ struct CaptureDraftLibrary: View {
           }
         }
       }.navigationTitle("Unsent captures")
-        .overlay { if store.captureDrafts.isEmpty && store.unsentMessageDrafts.isEmpty { Text("Your undone captures will stay here.").foregroundStyle(.secondary) } }
+        .overlay { if store.captureDrafts.isEmpty && store.unsentMessageDrafts.isEmpty { Text("Unsent recordings stay here.").foregroundStyle(.secondary) } }
     }.sheet(item: $selected, onDismiss: {
       if store.captureDrafts.isEmpty && store.unsentMessageDrafts.isEmpty { dismiss() }
     }) { CaptureDraftEditor(store: store, selection: $0) }
       .onChange(of: store.captureDrafts.count + store.unsentMessageDrafts.count) { old, new in
         if old > 0, new == 0, selected == nil { dismiss() }
       }
-      .overlay(alignment: .bottom) {
-        CaptureDeliveryShelf(store: store) { selected = $0 }.padding(.bottom, 12)
-      }
+
   }
 }
 
