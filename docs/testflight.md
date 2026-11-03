@@ -134,3 +134,38 @@ local checks are the publication basis; no hosted status or repository
 protection is changed. A compatible Tormie profile uses an existing distribution
 certificate with the previous entitlements. Signed upload, Apple processing and
 internal-group availability will be recorded from their actual receipts.
+
+## 0.1.10 verified Private Preview publication — November 3, 2026
+
+[PR #18](https://github.com/getyak/tormie/pull/18) merged normally at
+`fccf481c191d0d6c4941680a2f05face4586a827`. Immutable tag `v0.1.10` identifies
+that source. Its iOS, release-tooling, service and Web trees match the locally
+verified source `a0670ca5dfb4c124d957981d34952e686d58f60d`; the final difference
+is verification documentation.
+
+The local Release archive, signature validation, App Store Connect export and
+upload succeeded for **0.1.10 / build 1011**. The IPA is 11,457,770 bytes with
+SHA-256 `56b8ad5a3dccbfc0e18d88aa884ffb4ff06f73c459eedec0eeff484f95467b35`.
+Bundle/version checks and excluded-prototype checks passed. The first signing
+attempt was cancelled at a login-keychain prompt. The successful attempt reused
+the exact existing team distribution identity in its CI signing keychain; the
+original search list and locked state were restored without changing login ACLs.
+
+Apple readback confirmed **VALID**, **INTERNAL_ONLY**, membership in the existing
+automatic **Private Preview** group, and **IN_BETA_TESTING**. The committed English
+testing notes match Apple's stored text. The post-upload distribution poll first
+timed out on an Apple API request; independent readback and the resumed existing-
+build verification then passed. This was not an additional upload. No tester,
+public link, external beta review or App Store submission was added.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41657444145)
+allocated sequence 11/build 1011 and was queued without execution at publication
+readback. Other hosted checks were rejected before runner allocation for billing.
+This release used the owner's explicitly approved serial local acceptance basis;
+no hosted success status, protection setting, billing configuration or old tag
+was changed. The full local results and first failures remain in
+[the capture verification record](native-capture-2026-11-03.md).
+
+Installation and connected behavior still use the approved private network.
+Physical microphone/ASR/Photos permission flows, VoiceOver speech, haptics and
+device frame pacing remain separate acceptance under GET-367.
