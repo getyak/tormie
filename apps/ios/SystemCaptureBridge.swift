@@ -91,19 +91,7 @@ import Observation
         try journal.checkpoint(receipt, context: expected)
       }
       if receipt.frozenBody == nil {
-        var provenance: [String: Any] = ["channel": receipt.channel, "source_urls": receipt.sourceURLs]
-        if let text = receipt.suppliedText { provenance["supplied_text"] = text }
-        let assets: [Any] = try receipt.files.map { file in
-          guard let data = receipt.uploadedAssets[file.id] else { throw SystemCaptureError.damaged }
-          return try JSONSerialization.jsonObject(with: data)
-        }
-        let mime = receipt.files.first?.mime ?? ""
-        let kind = receipt.files.isEmpty ? "text" : mime.hasPrefix("audio/") ? "audio" : mime.hasPrefix("image/") ? "image" : mime.hasPrefix("video/") ? "video" : "file"
-        receipt.frozenBody = try JSONSerialization.data(withJSONObject: [
-          "id": receipt.id.uuidString.lowercased(), "text": receipt.text, "kind": kind,
-          "captured_at": ISO8601DateFormatter().string(from: receipt.createdAt), "assets": assets,
-          "meta": ["source": "ios", "timezone": receipt.timezone, "text_layer": "original_text", "system_capture": provenance],
-        ], options: [.sortedKeys])
+        receipt.frozenBody = try receipt.recordBody()
         try journal.checkpoint(receipt, context: expected)
       }
       guard accepts(expected) else { return }

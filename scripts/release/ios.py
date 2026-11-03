@@ -65,7 +65,8 @@ with tempfile.TemporaryDirectory(prefix='tormie-signing-', dir=env.get('RUNNER_T
             profile = signing_profile(pathlib.Path(env['TORMIE_PROFILE_PATH']))
         profiles = {'com.tormie.app': profile}
         build_profiles = ['TORMIE_APP_PROFILE=' + profile['Name']]
-        for bundle_id, prefix, setting in [('com.tormie.app.widgets', 'TORMIE_WIDGET', 'TORMIE_WIDGET_PROFILE')]:
+        for bundle_id, prefix, setting in [('com.tormie.app.widgets', 'TORMIE_WIDGET', 'TORMIE_WIDGET_PROFILE'),
+                                           ('com.tormie.app.share', 'TORMIE_SHARE', 'TORMIE_SHARE_PROFILE')]:
             encoded, supplied_path = env.get(prefix + '_PROFILE_BASE64'), env.get(prefix + '_PROFILE_PATH')
             if encoded:
                 source = temp / (prefix + '.mobileprovision')

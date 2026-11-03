@@ -34,6 +34,20 @@ import Foundation
     check(try journal.bytes(media.files[0], receipt: media) == Data([0, 1, 2, 255]))
     do { _ = try journal.stage(context: restored, text: String(repeating: "x", count: 256_001)); fatalError("Oversize text accepted") } catch SystemCaptureError.tooLarge {}
     do { _ = try journal.stage(context: restored, text: "", files: Array(repeating: .init(url: file, filename: "x", mime: "text/plain"), count: 21)); fatalError("Too many files accepted") } catch SystemCaptureError.tooLarge {}
+    let oversized = root.appendingPathComponent("large.bin")
+    FileManager.default.createFile(atPath: oversized.path, contents: nil)
+    let handle = try FileHandle(forWritingTo: oversized)
+    try handle.truncate(atOffset: 26 * 1024 * 1024); try handle.close()
+    do { _ = try journal.stage(context: restored, text: "", files: [.init(url: oversized, filename: "large.bin", mime: "application/octet-stream")]); fatalError("Oversize file accepted") } catch SystemCaptureError.tooLarge {}
+    let shared = try journal.stage(context: restored, text: "Human edit", suppliedText: "Original selection", sourceURLs: ["https://example.com/path"], channel: "share")
+    check(shared.suppliedText == "Original selection" && shared.text == "Human edit")
+    let body = try JSONSerialization.jsonObject(with: shared.recordBody()) as! [String: Any]
+    check(body["text"] as? String == "Human edit" && body["id"] as? String == shared.id.uuidString.lowercased())
+    let meta = body["meta"] as! [String: Any], provenance = meta["system_capture"] as! [String: Any]
+    check(provenance["supplied_text"] as? String == "Original selection")
+    check(provenance["source_urls"] as? [String] == ["https://example.com/path"])
+    check(meta["text_layer"] as? String == "original_text")
+    do { _ = try journal.stage(context: restored, text: "unsafe", sourceURLs: ["javascript:alert(1)"]); fatalError("Unsafe source accepted") } catch SystemCaptureError.unsupported {}
     let symlink = root.appendingPathComponent("alias.txt")
     try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: file)
     do { _ = try journal.stage(context: restored, text: "", files: [.init(url: symlink, filename: "x", mime: "text/plain")]); fatalError("Symlink accepted") } catch SystemCaptureError.unsupported {}

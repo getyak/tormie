@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+TORMIE_SYSTEM_TEST_OUT="${1:-build/system-capture-tests}"
+mkdir -p "$(dirname "$TORMIE_SYSTEM_TEST_OUT")"
+xcrun swiftc SystemCaptureCore.swift Tests/SystemCaptureTests.swift -o "$TORMIE_SYSTEM_TEST_OUT"
+"$TORMIE_SYSTEM_TEST_OUT"

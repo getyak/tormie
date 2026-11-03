@@ -80,6 +80,23 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
   let files: [SystemCaptureFile]
   var uploadedAssets: [UUID: Data] = [:]
   var frozenBody: Data?
+  func recordBody() throws -> Data {
+    var provenance: [String: Any] = ["channel": channel, "source_urls": sourceURLs]
+    if let suppliedText { provenance["supplied_text"] = suppliedText }
+    let assets: [Any] = try files.map { file in
+      guard let data = uploadedAssets[file.id], let asset = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let assetID = asset["id"] as? String, UUID(uuidString: assetID) != nil,
+        asset["sha256"] as? String == file.sha256, asset["size_bytes"] as? Int == file.size else { throw SystemCaptureError.damaged }
+      return asset
+    }
+    let mime = files.first?.mime ?? ""
+    let kind = files.isEmpty ? "text" : mime.hasPrefix("audio/") ? "audio" : mime.hasPrefix("image/") ? "image" : mime.hasPrefix("video/") ? "video" : "file"
+    return try JSONSerialization.data(withJSONObject: [
+      "id": id.uuidString.lowercased(), "text": text, "kind": kind,
+      "captured_at": ISO8601DateFormatter().string(from: createdAt), "assets": assets,
+      "meta": ["source": "ios", "timezone": timezone, "text_layer": "original_text", "system_capture": provenance],
+    ], options: [.sortedKeys])
+  }
 }
 
 /// Credential-free, cross-process staging. All identifiers become paths only
