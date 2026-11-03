@@ -86,7 +86,9 @@ test('only one recognition runs at a time and provider failure releases capacity
   const input = { asset_id: f.asset.id };
   const first = f.request('/voice/transcribe', input, f.token, 'first');
   await Promise.race([started, first.then(() => { throw new Error('Recognition never started'); })]);
-  assert.equal((await f.request('/voice/transcribe', input, f.token, 'second')).status, 429);
+  const busy = await f.request('/voice/transcribe', input, f.token, 'second');
+  assert.equal(busy.status, 429);
+  assert.equal(busy.body.error.retryable, true);
   finish();
   assert.equal((await first).status, 502);
   assert.equal((await f.request('/voice/transcribe', input, f.token, 'retry')).status, 502);

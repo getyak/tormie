@@ -50,7 +50,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   const rates = new Map(); const metrics = [];
   let voiceActive = false;
   async function recognize(user, asset) {
-    if (voiceActive) fail(429, 'voice_busy', 'Another recording is being transcribed. Try again shortly.');
+    if (voiceActive) fail(429, 'voice_busy', 'Another recording is being transcribed. Try again shortly.', true);
     voiceActive = true;
     try {
       const original = store.asset(user, asset.id);
