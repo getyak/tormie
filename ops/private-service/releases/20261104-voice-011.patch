@@ -1,0 +1,739 @@
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -10,6 +10,7 @@
+       "dependencies": {
+         "@modelcontextprotocol/sdk": "1.32.2",
+         "jose": "6.2.14",
++        "ws": "8.22.1",
+         "zod": "3.25.76"
+       },
+       "bin": {
+@@ -1242,6 +1243,27 @@
+       "integrity": "sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==",
+       "license": "ISC"
+     },
++    "node_modules/ws": {
++      "version": "8.22.1",
++      "resolved": "https://registry.npmjs.org/ws/-/ws-8.22.1.tgz",
++      "integrity": "sha512-oyL6OPYme/CmiFvNuGzeoxCJ4nOrZE2O1FwM9MWM1AsGri6nLXB2pg+lNA8aLeXMSav0J6eIVS1j6vUPzUtK9g==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=10.0.0"
++      },
++      "peerDependencies": {
++        "bufferutil": "^4.0.1",
++        "utf-8-validate": ">=5.0.2"
++      },
++      "peerDependenciesMeta": {
++        "bufferutil": {
++          "optional": true
++        },
++        "utf-8-validate": {
++          "optional": true
++        }
++      }
++    },
+     "node_modules/zod": {
+       "version": "3.25.76",
+       "resolved": "https://registry.npmjs.org/zod/-/zod-3.25.76.tgz",
+--- a/package.json
++++ b/package.json
+@@ -26,6 +26,7 @@
+   "dependencies": {
+     "@modelcontextprotocol/sdk": "1.32.2",
+     "jose": "6.2.14",
++    "ws": "8.22.1",
+     "zod": "3.25.76"
+   }
+ }
+--- a/scripts/serve.mjs
++++ b/scripts/serve.mjs
+@@ -22,7 +22,7 @@
+ 
+ // A fixed route table prevents serving repository files or following URL paths on disk.
+ export function createPreviewServer({ application = null } = {}) {
+-  return createServer(async (request, response) => {
++  const server = createServer(async (request, response) => {
+     response.setHeader('Cache-Control', 'no-store');
+     response.setHeader('X-Content-Type-Options', 'nosniff');
+     response.setHeader('Referrer-Policy', 'no-referrer');
+@@ -54,6 +54,17 @@
+       }
+     }
+   });
++  if (application?.upgrade) server.on('upgrade', application.upgrade);
++  return server;
++}
++
++// Stop accepting HTTP work and close upgraded voice sockets together. Waiting
++// for HTTP drain before closing the application can strand an active caption.
++export async function closePreviewServer(server, application) {
++  await Promise.all([
++    new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
++    application.close(),
++  ]);
+ }
+ 
+ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+@@ -64,6 +75,6 @@
+   const server = createPreviewServer({ application });
+   server.on('error', async error => { console.error(error.message); await application.close(); process.exitCode = 1; });
+   server.listen(port, '127.0.0.1', () => console.log(`Tormie shared service: http://127.0.0.1:${port}\nBrand specimen: http://127.0.0.1:${port}/brand/`));
+-  const shutdown = () => server.close(async () => { await application.close(); process.exit(0); });
++  const shutdown = () => closePreviewServer(server, application).then(() => process.exit(0), () => process.exit(1));
+   process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
+ }
+--- a/server/config.mjs
++++ b/server/config.mjs
+@@ -40,7 +40,7 @@
+     port: number('TORMIE_PORT', 4173, 1, 65535), host: values.TORMIE_HOST || '127.0.0.1',
+     ai: { ...ai, enabled: !!ai.key, provider, vision: !!ai.key && provider === 'deepseek' && ['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp'].includes(ai.model) && new URL(ai.base_url).origin === 'https://api.deepseek.com', timeout_ms: number('TORMIE_AI_TIMEOUT_MS', 45000, 100, 120000), input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 36000, 2000, 200000), output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 768, 64, 4096), concurrency: number('TORMIE_AI_CONCURRENCY', 2, 1, 8), max_pending_per_user: number('TORMIE_AI_QUEUE_PER_USER', 16, 1, 100) },
+     voice: { provider: values.TORMIE_TRANSCRIPTION_PROVIDER || values.VOICE_ASR_PROVIDER || 'whisper', ffmpeg_path: values.TORMIE_FFMPEG_PATH || '', key: values.OPENAI_WHISPER_API_KEY || values.OPENAI_API_KEY || '', base_url: values.TORMIE_TRANSCRIPTION_BASE_URL || 'https://api.openai.com/v1', model: values.TORMIE_TRANSCRIPTION_MODEL || 'whisper-1', timeout_ms: 60000,
+-      doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo' } },
++      doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo', streaming_resource_id: values.DOUBAO_ASR_STREAMING_RESOURCE_ID ?? 'volc.bigasr.sauc.duration' } },
+     google: { client_id: values.TORMIE_GOOGLE_CLIENT_ID || '', client_secret: values.TORMIE_GOOGLE_CLIENT_SECRET || '' },
+     apple: { client_id: values.TORMIE_APPLE_CLIENT_ID || '', team_id: values.TORMIE_APPLE_TEAM_ID || '', key_id: values.TORMIE_APPLE_KEY_ID || '', private_key: (values.TORMIE_APPLE_PRIVATE_KEY || '').replace(/\\n/g, '\n') },
+     feedback: { timeout_ms: number('TORMIE_FEEDBACK_TIMEOUT_MS', 30000, 1000, 60000), project: 'tormie', version: values.TORMIE_RELEASE_SHA || '0.1.0', key: values.TORMIE_FEEDBACK_LINEAR_API_KEY || '', team_id: values.TORMIE_FEEDBACK_LINEAR_TEAM_ID || '', project_id: values.TORMIE_FEEDBACK_LINEAR_PROJECT_ID || '', workspace_id: values.TORMIE_FEEDBACK_LINEAR_WORKSPACE_ID || '', threshold: number('TORMIE_FEEDBACK_THRESHOLD', 1, 1, 100), human_subjects: (values.TORMIE_FEEDBACK_HUMAN_SUBJECTS || '').split(',').map(x => x.trim()).filter(Boolean) },
+--- a/server/http.mjs
++++ b/server/http.mjs
+@@ -7,6 +7,7 @@
+ import { OAuthBroker } from './oauth.mjs';
+ import { RunService } from './runs.mjs';
+ import { transcribeAudio } from './voice.mjs';
++import { createVoiceBridge } from './voice-stream.mjs';
+ import { acquireInstance } from './instance.mjs';
+ import { sharedSignIn } from './shared-sign-in.mjs';
+ import { AgentSpaceStore } from './agent-space.mjs';
+@@ -39,7 +40,7 @@
+ const bearer = request => request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : cookies(request)[cookieName];
+ const key = request => request.headers['idempotency-key'] || null;
+ 
+-export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
++export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
+   const releaseInstance = acquireInstance(config.directory);
+   try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
+   const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
+@@ -54,6 +55,21 @@
+   // Warm only the public configuration while the local preview starts.
+   if (discoverSharedSignIn) void discoverSharedSignIn();
+   const rates = new Map(); const metrics = [];
++  const voiceActive = new Set();
++  function acquireVoice(kind = 'file') {
++    if (voiceActive.has(kind)) return null;
++    voiceActive.add(kind);
++    let released = false;
++    return () => { if (!released) { released = true; voiceActive.delete(kind); } };
++  }
++  async function recognize(user, asset) {
++    const release = acquireVoice();
++    if (!release) fail(429, 'voice_busy', 'Another recording is being transcribed. Try again shortly.', true);
++    try {
++      const original = store.asset(user, asset.id);
++      return await transcribeAudio({ bytes: await readFile(original.path), filename: asset.filename, mime: asset.mime_type, userId: user }, config.voice, fetchImpl);
++    } finally { release(); }
++  }
+   try { runs.start(); tasks.start(); } catch (error) { store.close(); releaseInstance(); throw error; }
+   const originOf = request => {
+     if (config.public_url) return new URL(config.public_url).origin;
+@@ -63,6 +79,17 @@
+   };
+   const scope = (session, required) => { if (session.kind === 'api' && !session.scopes.includes(required)) fail(403, 'scope_denied', 'This token does not allow that action.'); };
+   const sessionOnly = session => { if (session.kind !== 'session') fail(403, 'session_required', 'Use an interactive sign-in for account administration.'); };
++  const voiceBridge = createVoiceBridge({ voice: config.voice, acquire: () => acquireVoice('live'), Provider: voiceProvider,
++    authenticate: request => {
++      const origin = originOf(request);
++      if (request.headers.origin && request.headers.origin !== origin) fail(403, 'invalid_origin', 'Use the signed-in service.');
++      if (!request.headers.authorization?.startsWith('Bearer ')) fail(401, 'unauthorized', 'Use a signed-in native client.');
++      const session = store.authenticate(request.headers.authorization.slice(7));
++      if (request.headers['x-tormie-user-id'] !== session.user_id) fail(409, 'user_context_mismatch', 'Sign in again before recording.');
++      scope(session, 'records:write'); scope(session, 'agent:run');
++      return session.user_id;
++    },
++  });
+   const provenanceView=(session,value)=>{
+     if(session.kind!=='api'||!value?.memory_sources?.length||(session.scopes.includes('space:read')&&session.scopes.includes('records:read')))return value;
+     return {...value,memory_sources:[],memory_sources_redacted:true};
+@@ -110,7 +137,7 @@
+     const start = performance.now();
+     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
+     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
+-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { identity_context: true, chat_tools: true, onboarding: true, mcp_connections: true, agent_space: true, agent_module: true, scheduled_tasks: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
++    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { identity_context: true, chat_tools: true, onboarding: true, mcp_connections: true, agent_space: true, agent_module: true, scheduled_tasks: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
+     // Connection OAuth is bound to its own state, flow cookie and initiating session.
+     // A stale unrelated browser login must not override a valid native flow.
+     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
+@@ -211,6 +238,19 @@
+     if (path === '/records' && method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.listRecords(user, Object.fromEntries(url.searchParams))); }
+     if (path === '/records' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); const record = store.createRecord(user, input, key(request)); return json(response, 201, { record, feedback: { status: 'not_requested', text: null } }); }
+     if (path === '/records/import' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); return json(response, 200, store.importRecords(user, input.records, key(request) || input.batch_id)); }
++    const transcriptPath = path.match(/^\/records\/([0-9a-f-]+)\/transcript$/i);
++    if (transcriptPath && method === 'POST') {
++      scope(session, 'records:read'); scope(session, 'records:write'); scope(session, 'agent:run');
++      const id = validateID(transcriptPath[1]), input = await data(request);
++      const payload = { expected_version: input.expected_version };
++      const prior = store.lookupReceipt(user, 'records:transcript:' + id, key(request), payload);
++      if (prior) return json(response, 200, { record: prior });
++      const record = store.voiceRecord(user, id, input.expected_version);
++      const asset = record.assets.find(item => item.mime_type?.startsWith('audio/'));
++      if (!asset) fail(422, 'voice_required', 'Choose an original audio recording.');
++      const transcript = await recognize(user, asset);
++      return json(response, 200, { record: store.saveRecordTranscript(user, id, input.expected_version, transcript, asset.id, key(request)) });
++    }
+     const recordPath = path.match(/^\/records\/([0-9a-f-]+)(\/feedback)?$/i);
+     if (recordPath) {
+       const id = validateID(recordPath[1]);
+@@ -276,11 +316,21 @@
+       if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: runs.cancel(user, id) });
+     }
+     if (path === '/voice/transcribe' && method === 'POST') {
+-      scope(session, 'records:write'); scope(session, 'agent:run'); const asset = await putAsset(user, request);
+-      const original = store.asset(user, asset.id);
++      scope(session, 'records:write'); scope(session, 'agent:run');
++      let asset;
++      if ((request.headers['content-type'] || '').startsWith('application/json')) {
++        scope(session, 'records:read');
++        const input = await data(request);
++        asset = store.asset(user, validateID(input.asset_id)); delete asset.path;
++      } else { asset = await putAsset(user, request); }
++      const payload = { asset_id: asset.id };
++      // Legacy binary callers without a key retain their existing behavior.
++      const prior = key(request) ? store.lookupReceipt(user, 'voice:transcribe', key(request), payload) : null;
++      if (prior) return json(response, 200, prior);
+       try {
+-        const transcript = await transcribeAudio({ bytes: await readFile(original.path), filename: asset.filename, mime: asset.mime_type, userId: user }, config.voice, fetchImpl);
+-        return json(response, 200, { asset, transcript });
++        const transcript = await recognize(user, asset);
++        const result = { asset, transcript };
++        return json(response, 200, key(request) ? store.receipt(user, 'voice:transcribe', key(request), payload, () => result) : result);
+       } catch (error) {
+         const known = error instanceof Fault;
+         return json(response, known ? error.status : 502, { error: { code: known ? error.code : 'transcription_failed', message: known ? error.message : 'The original audio is saved. Transcription did not complete; retry later.', retryable: known ? error.retryable : true }, asset });
+@@ -319,5 +369,5 @@
+     }
+   };
+   let closed = false;
+-  return { handle, store, config, agents, runs, tasks, onboarding, async close() { if (closed) return; closed = true; tasks.close(); try { await connections.close?.(); await runs.close(); } finally { store.close(); releaseInstance(); } } };
++  return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, async close() { if (closed) return; closed = true; voiceBridge.close(); tasks.close(); try { await connections.close?.(); await runs.close(); } finally { store.close(); releaseInstance(); } } };
+ }
+--- a/server/store.mjs
++++ b/server/store.mjs
+@@ -57,6 +57,14 @@
+   close() { this.db.close(); }
+   transaction(work) { this.db.exec('BEGIN IMMEDIATE'); try { const result = work(); this.db.exec('COMMIT'); return result; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
+   event(user, entity, id, data, operation = 'upsert') { this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()); }
++  lookupReceipt(user, route, key, payload) {
++    if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
++    const prior = this.db.prepare('SELECT * FROM receipts WHERE user_id=? AND route=? AND key=?').get(user, route, key);
++    if (!prior) return undefined;
++    const serialized = json(payload);
++    if (prior.payload_hash !== sha(json(orderedJSON(JSON.parse(serialized)))) && prior.payload_hash !== sha(serialized)) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.');
++    return parsed(prior.result);
++  }
+   receipt(user, route, key, payload, work) {
+     if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
+     const serialized = json(payload);
+@@ -201,6 +209,26 @@
+       const result = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
+       this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(result), sha(json(result)));
+       this.event(user, 'record', id, result); return result;
++    });
++  }
++  voiceRecord(user, id, expectedVersion) {
++    const { record } = this.getRecord(user, id);
++    if (record.version !== expectedVersion) fail(409, 'version_conflict', 'This recording has a newer version. Open it before transcribing.');
++    if (record.kind !== 'audio' || !record.assets?.length) fail(422, 'voice_required', 'Choose an original audio recording.');
++    if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
++    return record;
++  }
++  saveRecordTranscript(user, id, expectedVersion, transcript, assetID, key) {
++    return this.receipt(user, 'records:transcript:' + id, key, { expected_version: expectedVersion }, () => {
++      const record = this.voiceRecord(user, id, expectedVersion);
++      if (!record.assets.some(asset => asset.id === assetID)) fail(422, 'invalid_asset', 'The transcript must belong to this recording.');
++      if (transcript?.derived !== true || typeof transcript.text !== 'string' || !transcript.text.trim() || !['doubao', 'whisper'].includes(transcript.provider)) fail(422, 'voice_no_speech', 'No speech was found. The original recording is saved.');
++      const meta = { ...record.meta, text_layer: 'derived_transcript', transcription_failed: false, transcript: { provider: transcript.provider, derived: true, original_asset_id: assetID }, text_sha256: sha(transcript.text), parent_version: record.version };
++      const result = { ...record, text: transcript.text, meta, version: record.version + 1, updated_at: now() };
++      this.db.prepare('UPDATE records SET text=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(result.text, json(meta), result.version, result.updated_at, id, user);
++      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, result.version, json(result), sha(json(result)));
++      this.event(user, 'record', id, result);
++      return result;
+     });
+   }
+   asset(user, id) { const row = this.db.prepare('SELECT * FROM assets WHERE id=? AND user_id=?').get(id, user); if (!row) fail(404, 'not_found', 'Asset not found.'); return { ...row, url: '/api/v1/assets/' + row.id }; }
+--- /dev/null
++++ b/server/voice-stream.mjs
+@@ -0,0 +1,157 @@
++import { createHash, randomUUID } from 'node:crypto';
++import { gunzipSync } from 'node:zlib';
++import WebSocket, { WebSocketServer } from 'ws';
++
++// Official bilingual streaming protocol; no locale, history or rewriting:
++// https://www.volcengine.com/docs/6561/1354869
++const endpoint = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async';
++const resources = new Set(['volc.bigasr.sauc.duration', 'volc.bigasr.sauc.concurrent', 'volc.seedasr.sauc.duration', 'volc.seedasr.sauc.concurrent']);
++const maximumResponse = 64 * 1024;
++const fault = () => new Error('Live captions could not be verified.');
++const credential = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !/[\r\n\0]/.test(value);
++
++export function liveConfigured(voice = {}) {
++  return voice.provider === 'doubao' && credential(voice.doubao?.app_id) && credential(voice.doubao?.access_token) && resources.has(voice.doubao?.streaming_resource_id);
++}
++function packet(type, flags, serialization, bytes) {
++  const size = Buffer.alloc(4); size.writeUInt32BE(bytes.length);
++  return Buffer.concat([Buffer.from([0x11, (type << 4) | flags, serialization << 4, 0]), size, bytes]);
++}
++export function liveRequest(user) {
++  return packet(1, 0, 1, Buffer.from(JSON.stringify({
++    user: { uid: 'tormie-' + createHash('sha256').update(user).digest('hex').slice(0, 32) },
++    audio: { format: 'pcm', codec: 'raw', rate: 16000, bits: 16, channel: 1 },
++    request: { model_name: 'bigmodel', enable_lid: true, enable_itn: true, enable_punc: true, enable_ddc: false, result_type: 'full' },
++  })));
++}
++export function audioPacket(bytes, final = false) { return packet(2, final ? 2 : 0, 0, bytes); }
++export function readLiveResult(input) {
++  const bytes = Buffer.from(input);
++  if (bytes.length < 8 || bytes.length > maximumResponse || bytes[0] !== 0x11) throw fault();
++  const type = bytes[1] >> 4, flags = bytes[1] & 15, compression = bytes[2] & 15;
++  if (type !== 9 || (bytes[2] >> 4) !== 1 || ![0, 1].includes(compression) || flags > 3) throw fault();
++  const offset = 4 + ((flags & 1) ? 4 : 0);
++  if (bytes.length < offset + 4 || bytes.readUInt32BE(offset) !== bytes.length - offset - 4) throw fault();
++  try {
++    const raw = bytes.subarray(offset + 4);
++    const value = JSON.parse((compression ? gunzipSync(raw, { maxOutputLength: maximumResponse }) : raw).toString('utf8'));
++    const result = Array.isArray(value.result) ? value.result[0] : value.result;
++    const text = result?.text ?? '';
++    if (typeof text !== 'string' || Buffer.byteLength(text) > 48 * 1024) throw fault();
++    return { text, final: (flags & 2) !== 0 };
++  } catch { throw fault(); }
++}
++
++// The service owns credentials and the provider socket. The client streams only
++// this recording's transient PCM; it cannot select an endpoint or add context.
++export function createVoiceBridge({ voice, authenticate, acquire, Provider = WebSocket }) {
++  const server = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 12800 });
++  const sessions = new Set();
++  const replacements = new Map();
++  const attempts = new Map();
++  let closed = false;
++  function reject(socket, status) {
++    socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
++  }
++  function upgrade(request, socket, head) {
++    try {
++      if (closed || request.url !== '/api/v1/voice/live') { reject(socket, 404); return; }
++      const user = authenticate(request);
++      if (!liveConfigured(voice)) { reject(socket, 503); return; }
++      const clientID = request.headers['x-tormie-caption-client'];
++      const key = typeof clientID === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientID) ? user + '|' + clientID.toLowerCase() : null;
++      const sequence = Number(request.headers['x-tormie-caption-attempt']);
++      if (key && (!Number.isSafeInteger(sequence) || sequence < 1)) { reject(socket, 400); return; }
++      const now = performance.now();
++      for (const [id, value] of attempts) if (value.until < now && !replacements.has(id)) attempts.delete(id);
++      if (key && sequence <= (attempts.get(key)?.sequence ?? 0)) { reject(socket, 409); return; }
++      if (key && !attempts.has(key) && attempts.size >= 128) { reject(socket, 429); return; }
++      if (sessions.size && !(key && replacements.has(key))) { reject(socket, 429); return; }
++      server.handleUpgrade(request, socket, head, client => {
++        if (key && sequence <= (attempts.get(key)?.sequence ?? 0)) { client.terminate(); return; }
++        // Only the same authenticated owner AND capture-controller instance
++        // may hand over. Another device/account cannot evict an active stream.
++        if (key) replacements.get(key)?.();
++        const release = acquire();
++        if (!release) { client.terminate(); return; }
++        if (key) attempts.set(key, { sequence, until: performance.now() + 60000 });
++        connect(client, user, release, () => authenticate(request) === user, key);
++      });
++    } catch (error) { reject(socket, Number.isInteger(error.status) ? error.status : 401); }
++  }
++  function connect(client, user, release, valid, key) {
++    let upstream, stopped = false, released = false, closeTimer, ready = false, finished = false, total = 0;
++    const started = performance.now();
++    let activity = started;
++    const send = value => {
++      if (client.readyState !== WebSocket.OPEN) return;
++      if (client.bufferedAmount > maximumResponse) { end(); return; }
++      client.send(JSON.stringify(value));
++    };
++    const cleanup = () => {
++      if (released) return;
++      released = true; clearTimeout(closeTimer); sessions.delete(end); release();
++      if (key && replacements.get(key) === force) replacements.delete(key);
++    };
++    const end = (message = null, immediate = false) => {
++      if (!stopped) {
++        stopped = true; clearTimeout(timeout); clearInterval(watchdog);
++        if (message) send({ type: 'error', message });
++        upstream?.terminate();
++      }
++      if (immediate || client.readyState === WebSocket.CLOSED) { client.terminate(); cleanup(); return; }
++      if (!closeTimer) {
++        client.close();
++        closeTimer = setTimeout(() => { client.terminate(); cleanup(); }, 500); closeTimer.unref();
++      }
++    };
++    const force = () => end(null, true);
++    const timeout = setTimeout(() => end('Live captions could not connect. Your recording is safe.'), 5000);
++    const watchdog = setInterval(() => {
++      const now = performance.now();
++      try {
++        if (!valid() || now - activity > 8000 || now - started > 600000) end('Live captions paused. Your recording is safe.');
++      } catch { end(); }
++    }, 2000);
++    timeout.unref(); watchdog.unref(); sessions.add(end);
++    if (key) replacements.set(key, force);
++    client.on('error', () => force()); client.on('close', () => force());
++    client.on('message', (bytes, binary) => {
++      try {
++        if (!ready || finished) throw fault();
++        if (!binary) {
++          if (bytes.length > 128 || JSON.parse(bytes.toString()).type !== 'finish') throw fault();
++          finished = true; upstream.send(audioPacket(Buffer.alloc(0), true)); return;
++        }
++        if (bytes.length < 2 || bytes.length > 12800 || bytes.length % 2) throw fault();
++        activity = performance.now(); total += bytes.length;
++        // At most three seconds of startup/jitter credit; never buffer a slow
++        // network indefinitely or let a client upload a historical long file.
++        if (total > 32000 * ((activity - started) / 1000 + 3) || total > 32000 * 600 || upstream.bufferedAmount > 96000) throw fault();
++        upstream.send(audioPacket(bytes));
++      } catch { end('Live captions paused. Your recording is safe.'); }
++    });
++    try {
++      upstream = new Provider(endpoint, { headers: {
++        'X-Api-App-Key': voice.doubao.app_id, 'X-Api-Access-Key': voice.doubao.access_token,
++        'X-Api-Resource-Id': voice.doubao.streaming_resource_id, 'X-Api-Connect-Id': randomUUID(),
++      }, perMessageDeflate: false, maxPayload: maximumResponse, handshakeTimeout: 4000, followRedirects: false });
++      upstream.on('open', () => {
++        if (stopped) { upstream.terminate(); return; }
++        upstream.send(liveRequest(user)); ready = true; clearTimeout(timeout);
++        send({ type: 'ready', provider: 'doubao' });
++      });
++      upstream.on('message', bytes => {
++        try {
++          const result = readLiveResult(bytes);
++          if (result.text) send({ type: 'caption', ...result, provider: 'doubao' });
++          if (result.final) end();
++        } catch { end('Live captions paused. Your recording is safe.'); }
++      });
++      upstream.on('unexpected-response', (_, response) => { response.resume(); end('Live captions are unavailable. Your recording is safe.'); });
++      upstream.on('error', () => end('Live captions are unavailable. Your recording is safe.'));
++      upstream.on('close', () => end());
++    } catch { end('Live captions are unavailable. Your recording is safe.'); }
++  }
++  return { upgrade, enabled: liveConfigured(voice), close() { closed = true; for (const end of [...sessions]) end(null, true); for (const client of server.clients) client.terminate(); server.close(); } };
++}
+--- a/server/voice.mjs
++++ b/server/voice.mjs
+@@ -42,7 +42,7 @@
+       if (error) { child?.kill('SIGKILL'); reject(error); } else resolve(result);
+     };
+     try {
+-      child = spawnImpl(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-protocol_whitelist', 'pipe', '-i', 'pipe:0', '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1'], { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
++      child = spawnImpl(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '1', '-filter_threads', '1', '-protocol_whitelist', 'pipe', '-i', 'pipe:0', '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-threads', '1', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1'], { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+       timer = setTimeout(() => settle(voiceFault(504, 'voice_conversion_timeout', 'Audio conversion timed out. The original is retained.', true)), timeoutMs);
+       child.once('error', () => settle(voiceFault(503, 'voice_conversion_unavailable', 'Local audio conversion is unavailable. The original is retained.')));
+       child.stderr.resume();
+--- /dev/null
++++ b/tests/server/voice-flow.test.mjs
+@@ -0,0 +1,97 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { createServer } from 'node:http';
++import { mkdtempSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { createApplication } from '../../server/http.mjs';
++import { configuration } from '../../server/config.mjs';
++
++async function fixture(t, fetchImpl) {
++  const directory = mkdtempSync(join(tmpdir(), 'tormie-synthetic-voice-'));
++  const config = configuration({ TORMIE_DATA_DIR: directory, TORMIE_TRANSCRIPTION_PROVIDER: 'doubao', DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic' });
++  const app = createApplication({ config, fetchImpl });
++  const server = createServer(app.handle);
++  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
++  const origin = 'http://127.0.0.1:' + server.address().port;
++  t.after(async () => { await new Promise(resolve => server.close(resolve)); await app.close(); rmSync(directory, { recursive: true, force: true }); });
++  async function request(path, input, token, key = 'synthetic-key') {
++    const binary = Buffer.isBuffer(input);
++    const response = await fetch(origin + '/api/v1' + path, { method: input ? 'POST' : 'GET', headers: {
++      ...(token ? { Authorization: 'Bearer ' + token } : {}),
++      ...(input ? { 'Content-Type': binary ? 'audio/wav' : 'application/json', 'Idempotency-Key': key } : {}),
++    }, ...(input ? { body: binary ? input : JSON.stringify(input) } : {}) });
++    return { status: response.status, body: await response.json() };
++  }
++  const { body: login } = await request('/auth/email/register', { email: 'synthetic@example.invalid', password: 'synthetic-password', client: 'cli' });
++  const wave = Buffer.alloc(64); wave.write('RIFF'); wave.write('WAVE', 8);
++  const { body: uploaded } = await request('/assets', wave, login.access_token);
++  return { app, request, token: login.access_token, asset: uploaded.asset, wave };
++}
++const recognized = () => Response.json({ result: { text: '今天下雨，记得带伞。' } }, { headers: { 'X-Api-Status-Code': '20000000' } });
++
++test('uploaded voice uses Doubao once, with Chinese output, owned-asset scopes and replay', async t => {
++  let calls = 0;
++  const f = await fixture(t, async () => { calls++; return recognized(); });
++  const config = await f.request('/config');
++  assert.equal(config.body.voice?.provider, 'doubao');
++  const input = { asset_id: f.asset.id };
++  const first = await f.request('/voice/transcribe', input, f.token);
++  assert.equal(first.status, 200);
++  assert.equal(first.body.transcript.text, '今天下雨，记得带伞。');
++  assert.equal(first.body.transcript.provider, 'doubao');
++  assert.equal(first.body.asset.id, f.asset.id);
++  assert.deepEqual((await f.request('/voice/transcribe', input, f.token)).body, first.body);
++  assert.equal(calls, 1, 'Retrying an acknowledged request must not spend another provider call');
++  const { body: issued } = await f.request('/tokens', { scopes: ['records:write', 'agent:run'] }, f.token, 'scope-token');
++  assert.equal((await f.request('/voice/transcribe', input, issued.token)).status, 403);
++  assert.equal(calls, 1, 'Missing source read scope cannot dispatch a model');
++  const { body: other } = await f.request('/auth/email/register', { email: 'other@example.invalid', password: 'synthetic-password', client: 'cli' });
++  assert.equal((await f.request('/voice/transcribe', input, other.access_token)).status, 404);
++  assert.equal(calls, 1, 'Another account cannot transcribe the original');
++});
++
++test('saved voice transcription preserves version one and refuses stale or caption-replacing writes', async t => {
++  let calls = 0;
++  const f = await fixture(t, async () => { calls++; return recognized(); });
++  const { body: saved } = await f.request('/records', { kind: 'audio', text: '', assets: [f.asset] }, f.token, 'record');
++  const path = '/records/' + saved.record.id + '/transcript';
++  const input = { expected_version: 1 };
++  const result = await f.request(path, input, f.token, 'transcript-record');
++  assert.equal(result.status, 200);
++  assert.equal(result.body.record.version, 2);
++  assert.equal(result.body.record.text, '今天下雨，记得带伞。');
++  assert.equal(result.body.record.meta.text_layer, 'derived_transcript');
++  assert.equal(result.body.record.meta.transcript.original_asset_id, f.asset.id);
++  assert.equal(result.body.record.meta.transcript.provider, 'doubao');
++  assert.deepEqual((await f.request(path, input, f.token, 'transcript-record')).body, result.body);
++  assert.equal(calls, 1);
++  assert.equal((await f.request(path, input, f.token, 'stale-transcript')).status, 409);
++  assert.equal(calls, 1, 'A stale version cannot trigger recognition');
++  const original = await f.request('/records/' + saved.record.id, null, f.token);
++  assert.equal(original.body.versions[0].text, '');
++  const caption = await f.request('/records', { kind: 'audio', text: 'Original typed caption', assets: [f.asset] }, f.token, 'caption');
++  assert.equal((await f.request('/records/' + caption.body.record.id + '/transcript', input, f.token, 'caption-transcript')).status, 409);
++  assert.equal(calls, 1);
++});
++
++test('only one recognition runs at a time and provider failure releases capacity without changing the original', { timeout: 3000 }, async t => {
++  let finish;
++  let entered;
++  const started = new Promise(resolve => { entered = resolve; });
++  const gate = new Promise(resolve => { finish = resolve; });
++  t.after(() => finish());
++  let calls = 0;
++  const f = await fixture(t, async () => { calls++; entered(); await gate; return new Response('', { status: 503 }); });
++  const input = { asset_id: f.asset.id };
++  const first = f.request('/voice/transcribe', input, f.token, 'first');
++  await Promise.race([started, first.then(() => { throw new Error('Recognition never started'); })]);
++  const busy = await f.request('/voice/transcribe', input, f.token, 'second');
++  assert.equal(busy.status, 429);
++  assert.equal(busy.body.error.retryable, true);
++  finish();
++  assert.equal((await first).status, 502);
++  assert.equal((await f.request('/voice/transcribe', input, f.token, 'retry')).status, 502);
++  assert.equal(calls, 2);
++  assert.equal(f.app.store.asset(f.app.store.authenticate(f.token).user_id, f.asset.id).sha256, f.asset.sha256);
++});
+--- /dev/null
++++ b/tests/server/voice-stream.test.mjs
+@@ -0,0 +1,171 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { gzipSync } from 'node:zlib';
++import { EventEmitter, once } from 'node:events';
++import { createServer } from 'node:http';
++import { mkdtempSync, rmSync } from 'node:fs';
++import { join } from 'node:path';
++import { tmpdir } from 'node:os';
++import WebSocket from 'ws';
++import { liveRequest, audioPacket, readLiveResult, createVoiceBridge } from '../../server/voice-stream.mjs';
++import { createApplication } from '../../server/http.mjs';
++import { createPreviewServer } from '../../scripts/serve.mjs';
++import { configuration } from '../../server/config.mjs';
++
++function response(text, flags = 1, compression = 0) {
++  const bytes = Buffer.from(JSON.stringify({ result: { text } }));
++  const payload = compression ? gzipSync(bytes) : bytes;
++  const header = Buffer.from([0x11, 0x90 | flags, 0x10 | compression, 0]);
++  const sequence = Buffer.alloc(4); sequence.writeInt32BE(flags === 3 ? -1 : 1);
++  const size = Buffer.alloc(4); size.writeUInt32BE(payload.length);
++  return Buffer.concat([header, sequence, size, payload]);
++}
++
++test('bilingual requests leave language to Doubao and never include history or owner identifiers', () => {
++  const packet = liveRequest('private-owner-id');
++  assert.deepEqual([...packet.subarray(0, 4)], [0x11, 0x10, 0x10, 0]);
++  const input = JSON.parse(packet.subarray(8).toString());
++  assert.equal(input.audio.language, undefined);
++  assert.equal(input.request.enable_lid, true);
++  assert.equal(input.request.enable_ddc, false, 'Recognition cannot rewrite disfluencies out of the original words');
++  assert.equal(input.request.corpus, undefined);
++  assert.deepEqual(input.audio, { format: 'pcm', codec: 'raw', rate: 16000, bits: 16, channel: 1 });
++  assert.ok(!packet.includes(Buffer.from('private-owner-id')));
++  const pcm = Buffer.alloc(6400, 0x32);
++  const audio = audioPacket(pcm);
++  assert.deepEqual(audio.subarray(8), pcm);
++  assert.equal(audioPacket(Buffer.alloc(0), true)[1], 0x22);
++});
++
++test('full mixed-language revisions replace earlier text and protocol limits fail closed', () => {
++  assert.deepEqual(readLiveResult(response('明天 review the PR。')), { text: '明天 review the PR。', final: false });
++  assert.deepEqual(readLiveResult(response('明天 review the pull request。', 3, 1)), { text: '明天 review the pull request。', final: true });
++  for (const bytes of [Buffer.alloc(0), response('text').subarray(0, 10), Buffer.from([0x21, 0x91, 0x10, 0])]) {
++    assert.throws(() => readLiveResult(bytes));
++  }
++  const error = Buffer.alloc(12); error.set([0x11, 0xf0, 0, 0]); error.writeUInt32BE(45000001, 4);
++  assert.throws(() => readLiveResult(error), error => !error.message.includes('45000001'));
++  assert.throws(() => readLiveResult(response('x'.repeat(100000), 1, 1)));
++});
++
++async function fixture(t) {
++  const calls = [];
++  const leaseEvents = new EventEmitter();
++  class Provider extends EventEmitter {
++    readyState = 0;
++    bufferedAmount = 0;
++    sent = [];
++    constructor(url, options) { super(); calls.push({ url, options, socket: this }); queueMicrotask(() => { this.readyState = 1; this.emit('open'); }); }
++    send(bytes) { this.sent.push(bytes); if ((bytes[1] >> 4) === 2) queueMicrotask(() => this.emit('message', response('中文 and English。'))); }
++    terminate() { this.readyState = 3; this.emit('close'); }
++  }
++  let occupied = false;
++  const bridge = createVoiceBridge({
++    voice: { provider: 'doubao', doubao: { app_id: 'synthetic-app', access_token: 'synthetic-token', streaming_resource_id: 'volc.bigasr.sauc.duration' } },
++    authenticate: request => {
++      if (request.headers.authorization !== 'Bearer synthetic') throw new Error('denied');
++      if (request.headers['x-tormie-user-id'] !== 'synthetic-owner') throw new Error('wrong owner');
++      return 'synthetic-owner';
++    },
++    acquire: () => { if (occupied) return null; occupied = true; return () => { occupied = false; leaseEvents.emit('released'); }; },
++    Provider,
++  });
++  const server = createServer(); server.on('upgrade', bridge.upgrade);
++  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
++  const url = `ws://127.0.0.1:${server.address().port}/api/v1/voice/live`;
++  const clients = [];
++  t.after(async () => { clients.forEach(client => client.terminate()); bridge.close(); await new Promise(resolve => server.close(resolve)); });
++  function connect(headers = { Authorization: 'Bearer synthetic', 'X-Tormie-User-ID': 'synthetic-owner' }) {
++    const client = new WebSocket(url, { headers }); clients.push(client); return client;
++  }
++  return { calls, connect, leaseEvents, get occupied() { return occupied; } };
++}
++
++test('one authenticated live session streams bounded PCM, sends mixed captions and releases capacity', { timeout: 2000 }, async t => {
++  const f = await fixture(t);
++  const denied = f.connect({});
++  await once(denied, 'error');
++  assert.equal(f.calls.length, 0, 'Failed ownership never contacts Doubao');
++  const client = f.connect();
++  const [ready] = await once(client, 'message');
++  assert.equal(JSON.parse(ready).type, 'ready');
++  assert.equal(f.calls.length, 1);
++  assert.equal(f.calls[0].options.headers['X-Api-Access-Key'], 'synthetic-token');
++  assert.equal(f.calls[0].options.perMessageDeflate, false);
++  const blocked = f.connect(); await once(blocked, 'error');
++  assert.equal(f.calls.length, 1, 'Parallel live captions cannot allocate a second provider');
++  client.send(Buffer.alloc(6400));
++  const [caption] = await once(client, 'message');
++  assert.equal(JSON.parse(caption).text, '中文 and English。');
++  const closed = once(client, 'close'), released = once(f.leaseEvents, 'released'); client.close(); await closed; await released;
++  assert.equal(f.occupied, false);
++  assert.equal(f.calls[0].socket.readyState, 3);
++});
++
++test('oversized or non-PCM messages stop the live session without leaking provider errors', { timeout: 2000 }, async t => {
++  const f = await fixture(t);
++  const client = f.connect(); await once(client, 'message');
++  const closed = once(client, 'close'), released = once(f.leaseEvents, 'released');
++  client.send(Buffer.alloc(12801));
++  await closed; await released;
++  assert.equal(f.occupied, false);
++});
++
++test('the same capture controller can hand over immediately without evicting another device', async t => {
++  const f = await fixture(t);
++  const headers = { Authorization: 'Bearer synthetic', 'X-Tormie-User-ID': 'synthetic-owner', 'X-Tormie-Caption-Client': '12345678-1234-4234-8234-123456789012', 'X-Tormie-Caption-Attempt': '1' };
++  const first = f.connect(headers); await once(first, 'message');
++  const firstClosed = once(first, 'close');
++  const next = f.connect({ ...headers, 'X-Tormie-Caption-Attempt': '3' }); await once(next, 'message'); await firstClosed;
++  assert.equal(f.calls.length, 2);
++  assert.equal(f.calls[0].socket.readyState, 3);
++  assert.equal(f.occupied, true, 'Old close callbacks cannot release the replacement session');
++  const late = f.connect({ ...headers, 'X-Tormie-Caption-Attempt': '2' }); await once(late, 'error');
++  assert.equal(f.calls.length, 2, 'A delayed older handshake cannot start another provider');
++  assert.equal(next.readyState, WebSocket.OPEN, 'A delayed older handshake cannot evict the current preview');
++  const other = f.connect({ ...headers, 'X-Tormie-Caption-Client': '22345678-1234-4234-8234-123456789012' });
++  await once(other, 'error');
++  assert.equal(f.calls.length, 2);
++  assert.equal(next.readyState, WebSocket.OPEN);
++});
++
++test('application upgrade enforces owner, scopes and origin before exposing live capability', async t => {
++  const directory = mkdtempSync(join(tmpdir(), 'synthetic-live-voice-'));
++  let providerCalls = 0;
++  class Provider extends EventEmitter {
++    readyState = 0; bufferedAmount = 0;
++    constructor() { super(); providerCalls++; queueMicrotask(() => { this.readyState = 1; this.emit('open'); }); }
++    send() {}
++    terminate() { this.readyState = 3; this.emit('close'); }
++  }
++  const config = configuration({ TORMIE_DATA_DIR: directory, VOICE_ASR_PROVIDER: 'doubao', DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic', DOUBAO_ASR_STREAMING_RESOURCE_ID: 'volc.bigasr.sauc.duration' });
++  const app = createApplication({ config, voiceProvider: Provider });
++  const server = createPreviewServer({ application: app });
++  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
++  const origin = `http://127.0.0.1:${server.address().port}`;
++  const clients = [];
++  t.after(async () => { clients.forEach(client => client.terminate()); await app.close(); await new Promise(resolve => server.close(resolve)); rmSync(directory, { recursive: true, force: true }); });
++  const user = app.store.createUser('synthetic-live@example.invalid', 'synthetic-password');
++  const auth = app.store.issueSession(user.id);
++  const limited = app.store.issueSession(user.id, { kind: 'api', scopes: ['records:write'] });
++  const headers = { Authorization: 'Bearer ' + auth.token, 'X-Tormie-User-ID': user.id };
++  async function rejected(overrides) {
++    return new Promise(resolve => {
++      const client = new WebSocket(origin.replace('http:', 'ws:') + '/api/v1/voice/live', { headers: { ...headers, ...overrides } }); clients.push(client);
++      client.on('error', () => {});
++      client.on('unexpected-response', (_, response) => { response.resume(); resolve(response.statusCode); client.terminate(); });
++    });
++  }
++  const discovery = await (await fetch(origin + '/api/v1/config')).json();
++  assert.equal(discovery.voice.live_captions, true);
++  assert.equal(await rejected({ Authorization: 'Bearer ' + limited.token }), 403);
++  assert.equal(await rejected({ 'X-Tormie-User-ID': 'another-owner' }), 409);
++  assert.equal(await rejected({ Origin: 'https://cross-origin.invalid' }), 403);
++  assert.equal(providerCalls, 0);
++  const client = new WebSocket(origin.replace('http:', 'ws:') + '/api/v1/voice/live', { headers }); clients.push(client);
++  await once(client, 'message');
++  assert.equal(providerCalls, 1);
++  app.store.revoke(auth.token);
++  await once(client, 'close');
++  assert.equal(client.readyState, WebSocket.CLOSED, 'A revoked identity cannot keep a microphone stream alive');
++});
+--- a/tests/tooling/serve.test.mjs
++++ b/tests/tooling/serve.test.mjs
+@@ -1,6 +1,7 @@
+ import { after, before, test } from 'node:test';
+ import assert from 'node:assert/strict';
+-import { createPreviewServer } from '../../scripts/serve.mjs';
++import { createPreviewServer, closePreviewServer } from '../../scripts/serve.mjs';
++import WebSocket, { WebSocketServer } from 'ws';
+ 
+ let server;
+ let origin;
+@@ -28,3 +29,21 @@
+   assert.equal(response.headers.get('cache-control'), 'no-store');
+   assert.equal(response.headers.get('service-worker-allowed'), '/');
+ });
++
++test('shutdown closes an active upgraded caption connection before waiting for HTTP drain', { timeout: 3000 }, async t => {
++  const sockets = new WebSocketServer({ noServer: true });
++  const application = {
++    upgrade(request, socket, head) { sockets.handleUpgrade(request, socket, head, () => {}); },
++    async close() { for (const client of sockets.clients) client.terminate(); await new Promise(resolve => sockets.close(resolve)); },
++  };
++  const listening = createPreviewServer({ application });
++  t.after(async () => { for (const client of sockets.clients) client.terminate(); if (listening.listening) await closePreviewServer(listening, application); });
++  await new Promise(resolve => listening.listen(0, '127.0.0.1', resolve));
++  const client = new WebSocket(`ws://127.0.0.1:${listening.address().port}/api/v1/voice/live`);
++  t.after(() => client.terminate());
++  await new Promise((resolve, reject) => { client.once('open', resolve); client.once('error', reject); });
++  const disconnected = new Promise(resolve => client.once('close', resolve));
++  await closePreviewServer(listening, application);
++  await disconnected;
++  assert.equal(listening.listening, false);
++});

@@ -57,6 +57,14 @@ export class Store {
   close() { this.db.close(); }
   transaction(work) { this.db.exec('BEGIN IMMEDIATE'); try { const result = work(); this.db.exec('COMMIT'); return result; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
   event(user, entity, id, data, operation = 'upsert') { this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()); }
+  lookupReceipt(user, route, key, payload) {
+    if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
+    const prior = this.db.prepare('SELECT * FROM receipts WHERE user_id=? AND route=? AND key=?').get(user, route, key);
+    if (!prior) return undefined;
+    const serialized = json(payload);
+    if (prior.payload_hash !== sha(json(orderedJSON(JSON.parse(serialized)))) && prior.payload_hash !== sha(serialized)) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.');
+    return parsed(prior.result);
+  }
   receipt(user, route, key, payload, work) {
     if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
     const serialized = json(payload);
@@ -201,6 +209,26 @@ export class Store {
       const result = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
       this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(result), sha(json(result)));
       this.event(user, 'record', id, result); return result;
+    });
+  }
+  voiceRecord(user, id, expectedVersion) {
+    const { record } = this.getRecord(user, id);
+    if (record.version !== expectedVersion) fail(409, 'version_conflict', 'This recording has a newer version. Open it before transcribing.');
+    if (record.kind !== 'audio' || !record.assets?.length) fail(422, 'voice_required', 'Choose an original audio recording.');
+    if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
+    return record;
+  }
+  saveRecordTranscript(user, id, expectedVersion, transcript, assetID, key) {
+    return this.receipt(user, 'records:transcript:' + id, key, { expected_version: expectedVersion }, () => {
+      const record = this.voiceRecord(user, id, expectedVersion);
+      if (!record.assets.some(asset => asset.id === assetID)) fail(422, 'invalid_asset', 'The transcript must belong to this recording.');
+      if (transcript?.derived !== true || typeof transcript.text !== 'string' || !transcript.text.trim() || !['doubao', 'whisper'].includes(transcript.provider)) fail(422, 'voice_no_speech', 'No speech was found. The original recording is saved.');
+      const meta = { ...record.meta, text_layer: 'derived_transcript', transcription_failed: false, transcript: { provider: transcript.provider, derived: true, original_asset_id: assetID }, text_sha256: sha(transcript.text), parent_version: record.version };
+      const result = { ...record, text: transcript.text, meta, version: record.version + 1, updated_at: now() };
+      this.db.prepare('UPDATE records SET text=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(result.text, json(meta), result.version, result.updated_at, id, user);
+      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, result.version, json(result), sha(json(result)));
+      this.event(user, 'record', id, result);
+      return result;
     });
   }
   asset(user, id) { const row = this.db.prepare('SELECT * FROM assets WHERE id=? AND user_id=?').get(id, user); if (!row) fail(404, 'not_found', 'Asset not found.'); return { ...row, url: '/api/v1/assets/' + row.id }; }

@@ -1,0 +1,31 @@
+import Foundation
+
+@main struct LiveCaptionTests {
+  static func main() throws {
+    var checks = 0
+    func check(_ value: Bool, _ label: String) { checks += 1; if !value { fatalError(label) } }
+    let queue = LivePCMQueue()
+    queue.append(Data(repeating: 1, count: 3200))
+    check(queue.take() == nil, "Short microphone frames are batched instead of flooding the network")
+    queue.append(Data(repeating: 2, count: 3200))
+    let packet = queue.take()!
+    check(packet.count == 6400 && packet.prefix(3200) == Data(repeating: 1, count: 3200) && packet.suffix(3200) == Data(repeating: 2, count: 3200), "PCM order and full 200 ms packets are preserved")
+    check(queue.take() == nil, "A consumed packet is never retransmitted")
+    queue.append(Data(repeating: 0, count: 96002))
+    check(queue.isClosed && queue.overflowed && queue.take() == nil, "Slow networks close preview rather than growing memory")
+    let closed = LivePCMQueue(); closed.append(Data(repeating: 0, count: 6400)); closed.close()
+    check(closed.take() == nil, "Disabling captions discards unsent microphone preview")
+    let text = try LiveCaptionMessage.read(Data(#"{"type":"caption","provider":"doubao","text":"明天 review the PR。"}"#.utf8))
+    check(text.text == "明天 review the PR。", "Mixed language belongs to one model result without locale selection")
+    let longPreview = LiveCaptionWindow.preview(String(repeating: "早先的话。", count: 100) + "最后一句 review 👨‍👩‍👧‍👦")
+    check(longPreview.hasPrefix("…") && longPreview.hasSuffix("最后一句 review 👨‍👩‍👧‍👦"), "Long live captions retain the newest words and complete graphemes")
+    check(LiveCaptionWindow.preview("原话不变。") == "原话不变。", "Short live captions are not rewritten")
+    for input in [#"{"type":"caption","provider":"apple","text":"incorrect fallback"}"#, #"{"type":"caption","provider":"doubao"}"#, #"{"type":"unknown","provider":"doubao"}"#] {
+      do { _ = try LiveCaptionMessage.read(Data(input.utf8)); check(false, "Invalid captions cannot masquerade as Doubao") }
+      catch { check(true, "Invalid captions are rejected") }
+    }
+    do { _ = try LiveCaptionMessage.read(Data(repeating: 0, count: 65537)); check(false, "Caption response is bounded") }
+    catch { check(true, "Oversized captions are rejected") }
+    print("\(checks) live caption checks, 0 failures")
+  }
+}
