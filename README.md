@@ -29,6 +29,8 @@ The public domain **tormie.com** remains registered without a public application
 
 Start with the [product baseline](docs/product.md), [decision record](docs/decisions.md), [design system](DESIGN.md) and [repository map](docs/structure.md). [AGENTS.md](AGENTS.md) is the shared working guidance; [CLAUDE.md](CLAUDE.md) is the Claude entry point.
 
+The [iOS system-capture research](docs/research/2026-11-04-ios-system-capture.md) and [proposed experience](docs/superpowers/specs/2026-11-04-ios-system-capture-design.md) explore faster capture, quiet notifications and recording Live Activities. They are design proposals, not shipped integrations.
+
 ## Development
 
 Use Node.js 22 or later:
