@@ -11,6 +11,6 @@ Retained recording controls include hold to record, upward hands-free lock and r
 
 Using synthetic content, check slow/offline sending, repeated Undo/edit/resend, account changes, larger text and interrupted microphone permission. A recording must never start after the held control has been released. Originals and pending drafts retain their account ownership.
 
-Final candidate acceptance is still pending. Physical microphone/speaker quality, language availability, Photos permission flows, haptics, VoiceOver, frame pacing and native OAuth require device checks. Simulator results do not establish hitch-free rendering.
+Please check physical microphone/speaker quality, language availability, Photos permission flows, haptics, VoiceOver, frame pacing and native OAuth on your device. Simulator checks use synthetic content and do not establish hitch-free rendering.
 
 This preview is limited to the existing Private Preview internal group and approved private-network service. Connect to that network before signing in. No new tester, public link, external beta review or App Store submission is included.
