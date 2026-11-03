@@ -304,6 +304,7 @@ async function boot() {
         state.config = outcome.value;
         const label = $('#aiAvailability');
         if (label) label.hidden = !!state.config.capabilities?.ai;
+        composerControls?.update();
       });
       await opening;
     }

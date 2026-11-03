@@ -50,3 +50,22 @@ test('a long-open Web workspace renews through an account-bound session check', 
   assert.equal((await renewed).headers()['x-tormie-user-id'], user.id);
   assert.equal(await page.locator('#authForm').count(), 0);
 });
+
+test('sign-out during deferred configuration rediscovers usable provider entrances', async t => {
+  const { page } = await workspace(t);
+  let release, calls = 0;
+  const held = new Promise(resolve => { release = resolve; });
+  t.after(() => release());
+  await page.route('**/api/v1/config', async route => {
+    if (++calls === 1) await held;
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { providers: { email: false, google: true, apple: true } }, capabilities: {} }) }).catch(() => {});
+  });
+  await page.reload();
+  await page.locator('[data-record]').first().waitFor();
+  await page.getByRole('button', { name: 'Open account', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue with Google', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Continue with Apple', exact: true }).isVisible(), true);
+  assert.equal(await page.locator('#authForm').count(), 0);
+  release();
+});
