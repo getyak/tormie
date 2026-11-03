@@ -117,7 +117,7 @@ final class ShareViewController: UIViewController {
           guard size <= SystemCaptureJournal.maximumBytes else { throw SystemCaptureError.tooLarge }
           // Provider URLs expire when this callback returns; copy while valid.
           let target = folder.appendingPathComponent(UUID().uuidString)
-          try FileManager.default.copyItem(at: url, to: target)
+          try SystemCaptureJournal.copyOriginal(url, to: target, maximumBytes: SystemCaptureJournal.maximumBytes)
           continuation.resume(returning: SystemCaptureFileInput(url: target, filename: url.lastPathComponent,
             mime: UTType(type)?.preferredMIMEType ?? "application/octet-stream"))
         } catch { continuation.resume(throwing: error) }

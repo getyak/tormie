@@ -9,6 +9,21 @@ import Foundation
     let a = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
     let b = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
     let context = try journal.activate(a)
+    let privateContext = root.appendingPathComponent("active.json")
+    let inaccessible = root.appendingPathComponent("locked-account.json")
+    try FileManager.default.moveItem(at: privateContext, to: inaccessible)
+    check(journal.generationIsActive(context))
+    do { _ = try journal.currentContext(); fatalError("Missing protected account file was readable") } catch SystemCaptureError.signIn {}
+    try FileManager.default.moveItem(at: inaccessible, to: privateContext)
+    var navigation = SystemCaptureRouteBuffer()
+    let cold = SystemCaptureRoute(mode: .write, context: context)
+    try navigation.enqueue(cold)
+    // No receiver is ready during restoration; only the verified context drains it.
+    check(navigation.count == 1)
+    check(navigation.next(context: context)?.id == cold.id)
+    try navigation.enqueue(cold)
+    let foreign = SystemCaptureContext(account: b, generation: context.generation, expiresAt: context.expiresAt)
+    check(navigation.next(context: foreign) == nil)
     let id = UUID()
     let saved = try journal.stage(id: id, context: context, text: "  Original\nwords  ")
     precondition(saved.text == "  Original\nwords  ")
@@ -18,6 +33,7 @@ import Foundation
     do { _ = try journal.stage(id: id, context: context, text: "changed"); fatalError("Retry overwrote an original") } catch SystemCaptureError.conflict {}
     do { _ = try journal.stage(context: context, text: " \n"); fatalError("Blank capture acknowledged") } catch SystemCaptureError.empty {}
     try journal.deactivate()
+    check(!journal.generationIsActive(context))
     do { _ = try journal.stage(context: context, text: "late"); fatalError("Logout did not revoke capture") } catch SystemCaptureError.signIn {}
     _ = try journal.activate(b)
     do { _ = try journal.stage(context: context, text: "wrong account"); fatalError("Stale owner accepted") } catch SystemCaptureError.signIn {}

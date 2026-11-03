@@ -433,6 +433,7 @@ struct LiveSettings: View {
         }
         CaptureShortcutSettings()
         SystemCaptureSettings()
+        RecordReminderSettings(store: store)
         Section("Capture") {
           Toggle("Brief AI response after saving", isOn: $store.aiAfterCapture).onChange(
             of: store.aiAfterCapture
@@ -572,6 +573,8 @@ struct LiveRecordDetail: View {
   @State private var editing = false
   @State private var draft = ""
   @State private var saving = false
+  @State private var detailOwner: WorkspaceIdentity?
+  @State private var reminderTarget: ReminderEditorTarget?
   var current: ServiceRecord { store.inspectedRecord?.record ?? record }
   var body: some View {
     NavigationStack {
@@ -653,6 +656,13 @@ struct LiveRecordDetail: View {
             WorkspaceStateView(kind: .loading, title: "Saving this version…", compact: true)
           }
           if !editing {
+            if let owner = detailOwner, owner == store.state?.identity {
+              Button("Remind Me", systemImage: "bell") {
+                if let account = try? SystemCaptureAccount(origin: owner.origin, userID: owner.userID) {
+                  reminderTarget = ReminderEditorTarget(account: account, recordID: current.id, version: current.version)
+                }
+              }.frame(minHeight: 44).accessibilityIdentifier("record-remind-me")
+            }
             Button("Reference in conversation") {
               store.referenceRecord(current)
               dismiss()
@@ -664,7 +674,10 @@ struct LiveRecordDetail: View {
             }
           }
         }.padding(24)
-      }.navigationTitle("Original record").navigationBarTitleDisplayMode(.inline).toolbar {
+      }.navigationTitle("Original record").navigationBarTitleDisplayMode(.inline)
+        .task { detailOwner = store.state?.identity }
+        .sheet(item: $reminderTarget) { RecordReminderEditor(target: $0) }
+        .toolbar {
         ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() }.disabled(saving) }
         ToolbarItem(placement: .topBarTrailing) {
           if editing {

@@ -152,3 +152,6 @@ build/system-capture-tests
 
 xcrun swiftc SystemCaptureCore.swift SystemRecordingCore.swift Tests/SystemRecordingTests.swift -o build/system-recording-tests
 build/system-recording-tests
+
+xcrun swiftc SystemCaptureCore.swift RecordReminderCore.swift Tests/RecordReminderTests.swift -o build/record-reminder-tests
+build/record-reminder-tests

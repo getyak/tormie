@@ -113,11 +113,13 @@ struct LiveWorkspace: View {
     .sensoryFeedback(.success, trigger: store.session != nil) { _, signedIn in signedIn }
     .tint(liveGreen).preferredColorScheme(.light)
     .task {
+      RecordReminders.shared.register()
       store.onIdentityChange = { expected in
         let current = try? SystemCaptureJournal.live().currentContext().account.key
         if expected == nil || current != expected?.storageKey { SystemCaptureBridge.shared.invalidate() }
       }
-      await store.configure(); await SystemCaptureBridge.shared.resume(store)
+      store.onRecordDeletion = { RecordReminders.shared.cancelRecords($0) }
+      await store.configure(); await SystemCaptureBridge.shared.resume(store); await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
     }
     .onChange(of: store.state?.identity.storageKey) { _, _ in SystemCaptureBridge.shared.bind(store) }
     .onOpenURL { url in
@@ -129,7 +131,7 @@ struct LiveWorkspace: View {
     }
     .onChange(of: phase) { _, next in
       if next == .active, store.session != nil {
-        Task { await store.resume(); await SystemCaptureBridge.shared.resume(store) }
+        Task { await store.resume(); await SystemCaptureBridge.shared.resume(store); await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account) }
       } else if next == .background {
         store.pause()
       }
@@ -342,8 +344,9 @@ struct AccountWorkspace: View {
   @State private var systemCaptureSheet: SystemCaptureRoute?
   @State private var showSystemRecording = false
   @State private var systemVoiceFallback = false
-  @State private var systemRecordingAutoStart = false
   @State private var systemRecordingID: UUID?
+  @State private var reminders = RecordReminders.shared
+  @State private var remindedRecord: RecordReminder?
   @State private var tab = 0
   @State private var sheet: WorkspaceSheet?
   @State private var editingRecord: ServiceRecord?
@@ -406,11 +409,17 @@ struct AccountWorkspace: View {
           CaptureDeliveryShelf(store: store) { editingCapture = $0 }.padding(.top, 62)
         }
         .overlay(alignment: .bottom) {
-          SystemRecordingBanner { systemRecordingAutoStart = false; systemRecordingID = nil; showSystemRecording = true }.padding(.bottom, 72)
+          SystemRecordingBanner { systemRecordingID = nil; showSystemRecording = true }.padding(.bottom, 72)
+        }
+        .overlay(alignment: .top) {
+          if let due = reminders.foregroundReminder {
+            Button("Your Reminder Is Ready") { reminders.open(due) }
+              .font(.subheadline).padding(12).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 62)
+          }
         }
     }.tint(liveInk)
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
-    .sheet(item: $sheet) { item in
+    .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { item in
       switch item {
       case .capture:
         LiveCaptureSheet(store: store).presentationDetents([.medium, .large])
@@ -430,27 +439,29 @@ struct AccountWorkspace: View {
         })
       }
     }
-    .sheet(item: $editingRecord) { record in
+    .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
-    .sheet(item: $editingCapture) { CaptureDraftEditor(store: store, selection: $0) }
-    .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute() }) { request in SystemCaptureEditor(request: request) }
+    .sheet(item: $editingCapture, onDismiss: { consumePendingEntry() }) { CaptureDraftEditor(store: store, selection: $0) }
+    .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute(); consumePendingEntry() }) { request in SystemCaptureEditor(request: request) }
+    .sheet(item: $remindedRecord, onDismiss: { reminders.finishOpen(); consumePendingEntry() }) { reminder in
+      ReminderOriginalView(store: store, reminder: reminder) { LiveAssetView(client: store.client, asset: $0, identity: store.state?.identity) }
+    }
     .sheet(isPresented: $showSystemRecording, onDismiss: {
-      if systemVoiceFallback { systemVoiceFallback = false; sheet = .voice } else { consumeSystemRoute() }
-    }) { SystemRecordingView(autoStart: systemRecordingAutoStart, requestedID: systemRecordingID, foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
-    .sheet(item: $store.selectedRecord) { record in LiveRecordDetail(store: store, record: record) }
+      if systemVoiceFallback { systemVoiceFallback = false; sheet = .voice } else { consumePendingEntry() }
+    }) { SystemRecordingView(requestedID: systemRecordingID, foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
+    .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
     .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
       attachmentActions
     }
-    .sheet(isPresented: $reviewVoice) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
+    .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
     .task(id: store.state?.identity.storageKey) { voiceCapture.bind(identity: store.state?.identity) }
     .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
-    .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } else { consumeSystemRoute() } }
-    .onChange(of: systemCapture.route?.id) { _, _ in consumeSystemRoute() }
+    .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
+    .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
     .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onChange(of: editingRecord?.id) { _, next in if next == nil { consumeSystemRoute() } }
-    .onChange(of: store.selectedRecord?.id) { _, next in if next == nil { consumeSystemRoute() } }
-    .onAppear { consumeSystemRoute() }
+    .onAppear { consumePendingEntry() }
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: voiceActive) { _, active in
@@ -471,6 +482,7 @@ struct AccountWorkspace: View {
           attachmentActions
           Button("Write a record", systemImage: "keyboard") { sheet = .capture }
           Button("Voice recording", systemImage: "mic") { sheet = .voice }
+          Button("Record With Screen Locked", systemImage: "mic.circle") { systemRecordingID = nil; showSystemRecording = true }
           if !store.captureDrafts.isEmpty || !store.unsentMessageDrafts.isEmpty {
             Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
           }
@@ -500,15 +512,22 @@ struct AccountWorkspace: View {
   }
   private func consumeSystemRoute() {
     guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
-      editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, !showSystemRecording, !reviewVoice else { return }
+      editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
     restoreControls()
     switch route.mode {
     case .write, .attachment: systemCaptureSheet = route
     case .voice:
-      if !voiceActive { systemRecordingAutoStart = route.recordingID == nil; systemRecordingID = route.recordingID; showSystemRecording = true }
+      if !voiceActive { systemRecordingID = route.recordingID; showSystemRecording = true }
       systemCapture.finishRoute()
     case .search: sheet = .search; systemCapture.finishRoute()
     }
+  }
+  private func consumePendingEntry() { consumeReminder(); consumeSystemRoute() }
+  private func consumeReminder() {
+    guard let next = reminders.pendingOpen, store.state?.identity.storageKey == next.account.key,
+      sheet == nil, editingRecord == nil, editingCapture == nil, store.selectedRecord == nil,
+      systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
+    stopVoiceForNavigation(); remindedRecord = next
   }
   private func headerSymbol(_ symbol: String) -> some View {
     Image(systemName: symbol).font(.system(size: 16, weight: .medium))

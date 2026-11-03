@@ -53,6 +53,7 @@ import Observation
   var detailError: String?
   @ObservationIgnored private let cache: WorkspaceDisk
   @ObservationIgnored var onIdentityChange: ((WorkspaceIdentity?) -> Void)?
+  @ObservationIgnored var onRecordDeletion: ((Set<String>) -> Void)?
   @ObservationIgnored private let recordFeedBuilder = RecordFeedBuilder()
   @ObservationIgnored private var recordCalendar = Calendar.current
   @ObservationIgnored private var publishedRecordCalendar: Calendar?
@@ -1110,6 +1111,7 @@ import Observation
       if records != prepared.records { state?.records = prepared.records }
       if recordFeed != prepared.snapshot { recordFeed = prepared.snapshot }
       publishedRecordCalendar = calendar
+      if !deleting.isEmpty { onRecordDeletion?(deleting) }
       return
     }
   }

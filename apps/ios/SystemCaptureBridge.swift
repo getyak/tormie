@@ -10,21 +10,24 @@ import Observation
   private(set) var pendingCount = 0
   @ObservationIgnored private weak var store: WorkspaceStore?
   @ObservationIgnored private var draining = false
-  @ObservationIgnored private var routeQueue: [SystemCaptureRoute] = []
+  @ObservationIgnored private var routeQueue = SystemCaptureRouteBuffer()
 
   func bind(_ store: WorkspaceStore) {
     self.store = store
+    if store.busy, store.session == nil, store.state == nil { return }
     guard let identity = store.state?.identity, store.session != nil else { invalidate(); return }
     do {
       let account = try SystemCaptureAccount(origin: identity.origin, userID: identity.userID)
       let next = try SystemCaptureJournal.live().activate(account)
-      if context?.account != next.account { route = nil; routeQueue = []; notice = nil; error = nil }
+      if let previous = context?.account, previous != next.account { route = nil; routeQueue.clear(); notice = nil; error = nil }
+      routeQueue.retain(context: next)
       context = next
-    } catch { context = nil; route = nil; routeQueue = []; self.error = error.localizedDescription }
+    } catch { context = nil; route = nil; routeQueue.clear(); self.error = error.localizedDescription }
   }
   func invalidate() {
     SystemRecordingCoordinator.shared.accountWillChange()
-    context = nil; route = nil; routeQueue = []; pendingCount = 0; notice = nil
+    RecordReminders.shared.invalidate()
+    context = nil; route = nil; routeQueue.clear(); pendingCount = 0; notice = nil
     do { try SystemCaptureJournal.live().deactivate() }
     catch SystemCaptureError.unavailable { /* Historical prototype has no group entitlement. */ }
     catch { self.error = "Quick capture could not be closed. Open Tormie again before using system capture." }
@@ -39,7 +42,7 @@ import Observation
     guard let context, accepts(context) else { return }
     do {
       let journal = try SystemCaptureJournal.live()
-      routeQueue += try journal.takeRoutes(context: context)
+      for next in try journal.takeRoutes(context: context) { try routeQueue.enqueue(next) }
       nextRoute()
       try await drain(journal, context: context)
     } catch {
@@ -47,20 +50,20 @@ import Observation
     }
   }
   func open(_ mode: SystemCaptureMode) {
-    guard let context, accepts(context) else { error = SystemCaptureError.signIn.localizedDescription; return }
-    routeQueue.append(SystemCaptureRoute(mode: mode, context: context)); nextRoute()
+    guard let expected = context ?? (try? SystemCaptureJournal.live().currentContext()) else { error = SystemCaptureError.signIn.localizedDescription; return }
+    do { try routeQueue.enqueue(SystemCaptureRoute(mode: mode, context: expected)) } catch { self.error = error.localizedDescription }
+    if accepts(expected) { nextRoute() }
   }
   func openRecording(_ id: UUID) {
-    guard let context, accepts(context) else { error = SystemCaptureError.signIn.localizedDescription; return }
-    var next = SystemCaptureRoute(mode: .voice, context: context)
-    next.recordingID = id; routeQueue.append(next); nextRoute()
+    guard let expected = context ?? (try? SystemCaptureJournal.live().currentContext()) else { error = SystemCaptureError.signIn.localizedDescription; return }
+    var next = SystemCaptureRoute(mode: .voice, context: expected)
+    next.recordingID = id
+    do { try routeQueue.enqueue(next) } catch { self.error = error.localizedDescription }
+    if accepts(expected) { nextRoute() }
   }
   func nextRoute() {
-    guard route == nil else { return }
-    while !routeQueue.isEmpty {
-      let next = routeQueue.removeFirst()
-      if accepts(next.context), Date().timeIntervalSince(next.createdAt) < 60 { route = next; return }
-    }
+    guard route == nil, let context, accepts(context) else { return }
+    route = routeQueue.next(context: context)
   }
   func finishRoute() { route = nil; nextRoute() }
   func save(id: UUID, text: String, files: [SystemCaptureFileInput] = []) async throws {

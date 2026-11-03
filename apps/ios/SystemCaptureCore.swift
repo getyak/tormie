@@ -57,6 +57,24 @@ struct SystemCaptureRoute: Codable, Identifiable, Sendable {
   var createdAt = Date()
   var recordingID: UUID? = nil
 }
+struct SystemCaptureRouteBuffer {
+  static let lifetime: TimeInterval = 300
+  private var items: [SystemCaptureRoute] = []
+  var count: Int { items.count }
+  mutating func enqueue(_ route: SystemCaptureRoute) throws {
+    guard items.count < 8 else { throw SystemCaptureError.busy }
+    items.append(route)
+  }
+  mutating func clear() { items = [] }
+  mutating func retain(context: SystemCaptureContext) { items = items.filter { $0.context == context } }
+  mutating func next(context: SystemCaptureContext, at now: Date = Date()) -> SystemCaptureRoute? {
+    while !items.isEmpty {
+      let next = items.removeFirst(), age = now.timeIntervalSince(next.createdAt)
+      if next.context == context, age >= 0, age < Self.lifetime { return next }
+    }
+    return nil
+  }
+}
 struct SystemCaptureFileInput: Sendable {
   let url: URL
   let filename: String
@@ -111,8 +129,12 @@ struct SystemCaptureJournal: Sendable {
     return Self(root: url.appendingPathComponent("SystemCapture", isDirectory: true))
   }
   private var contextURL: URL { root.appendingPathComponent("active.json") }
+  private var generationURL: URL { root.appendingPathComponent("generation.json") }
   private func locked<T>(_ body: () throws -> T) throws -> T {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    #if os(iOS)
+    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: root.path)
+    #endif
     let fd = open(root.appendingPathComponent("journal.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
     guard fd >= 0 else { throw SystemCaptureError.unavailable }
     defer { close(fd) }
@@ -135,9 +157,16 @@ struct SystemCaptureJournal: Sendable {
   }
   func currentContext(at now: Date = Date()) throws -> SystemCaptureContext {
     guard let context = try? read(SystemCaptureContext.self, at: contextURL), context.expiresAt > now,
-      (try? SystemCaptureAccount(origin: context.account.origin, userID: context.account.userID)) == context.account
+      (try? SystemCaptureAccount(origin: context.account.origin, userID: context.account.userID)) == context.account,
+      generationIsActive(context, at: now)
     else { throw SystemCaptureError.signIn }
     return context
+  }
+  /// This opaque revocation marker remains readable while locked; account
+  /// identity and content keep Complete protection. Never read active.json in
+  /// a background recording heartbeat on a locked device.
+  func generationIsActive(_ context: SystemCaptureContext, at now: Date = Date()) -> Bool {
+    context.expiresAt > now && (try? read(UUID.self, at: generationURL)) == context.generation
   }
   private func validate(_ context: SystemCaptureContext) throws {
     guard try currentContext() == context else { throw SystemCaptureError.signIn }
@@ -145,14 +174,24 @@ struct SystemCaptureJournal: Sendable {
   func activate(_ account: SystemCaptureAccount) throws -> SystemCaptureContext {
     try locked {
       if let old = try? currentContext(), old.account == account { return old }
-      let next = SystemCaptureContext(account: account, generation: UUID(), expiresAt: Date().addingTimeInterval(24 * 3600))
+      // This is a local owner publication, not a credential or server session.
+      // It survives time away from the app; logout, account/origin changes and
+      // observed authentication revocation remove its generation marker.
+      let next = SystemCaptureContext(account: account, generation: UUID(), expiresAt: .distantFuture)
       try write(next, to: contextURL)
+      let marker = try JSONEncoder().encode(next.generation)
+      #if os(iOS)
+      try marker.write(to: generationURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      #else
+      try marker.write(to: generationURL, options: .atomic)
+      #endif
       return next
     }
   }
   func deactivate() throws {
     // Revocation cannot wait behind an extension copying files. Its final
     // generation check observes this atomic unlink and rejects the save.
+    if FileManager.default.fileExists(atPath: generationURL.path) { try FileManager.default.removeItem(at: generationURL) }
     if FileManager.default.fileExists(atPath: contextURL.path) { try FileManager.default.removeItem(at: contextURL) }
     let routes = root.appendingPathComponent("routes.json")
     if FileManager.default.fileExists(atPath: routes.path) { try FileManager.default.removeItem(at: routes) }
@@ -201,7 +240,7 @@ struct SystemCaptureJournal: Sendable {
         guard fingerprint.size == size else { throw SystemCaptureError.damaged }
         let file = SystemCaptureFile(filename: String(input.filename.prefix(200)), mime: input.mime, size: size, sha256: fingerprint.sha)
         let copy = temporary.appendingPathComponent(file.id.uuidString.lowercased())
-        try FileManager.default.copyItem(at: input.url, to: copy)
+        try Self.copyOriginal(input.url, to: copy, maximumBytes: Self.maximumBytes)
         guard try hash(copy).sha == file.sha256 else { throw SystemCaptureError.damaged }
         #if os(iOS)
         try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copy.path)
@@ -262,7 +301,7 @@ struct SystemCaptureJournal: Sendable {
       let context = try currentContext()
       let target = root.appendingPathComponent("routes.json")
       var routes = (try? read([SystemCaptureRoute].self, at: target)) ?? []
-      routes = routes.filter { $0.context == context && Date().timeIntervalSince($0.createdAt) < 60 }
+      routes = routes.filter { $0.context == context && Date().timeIntervalSince($0.createdAt) < SystemCaptureRouteBuffer.lifetime }
       guard routes.count < 8 else { throw SystemCaptureError.busy }
       routes.append(SystemCaptureRoute(mode: mode, context: context))
       try write(routes, to: target)
@@ -274,7 +313,7 @@ struct SystemCaptureJournal: Sendable {
       let target = root.appendingPathComponent("routes.json")
       let routes = (try? read([SystemCaptureRoute].self, at: target)) ?? []
       if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
-      return routes.filter { $0.context == context && Date().timeIntervalSince($0.createdAt) < 60 }
+      return routes.filter { $0.context == context && Date().timeIntervalSince($0.createdAt) < SystemCaptureRouteBuffer.lifetime }
     }
   }
   private func hash(_ url: URL) throws -> (sha: String, size: Int) {
@@ -287,6 +326,27 @@ struct SystemCaptureJournal: Sendable {
       digest.update(data: chunk)
     }
     return (digest.finalize().map { String(format: "%02x", $0) }.joined(), size)
+  }
+  static func copyOriginal(_ source: URL, to target: URL, maximumBytes: Int) throws {
+    let values = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+    guard values.isRegularFile == true, values.isSymbolicLink != true, let expected = values.fileSize, expected > 0 else { throw SystemCaptureError.unsupported }
+    guard expected <= maximumBytes else { throw SystemCaptureError.tooLarge }
+    let inputFD = open(source.path, O_RDONLY | O_NOFOLLOW)
+    guard inputFD >= 0 else { throw SystemCaptureError.unsupported }
+    let input = FileHandle(fileDescriptor: inputFD, closeOnDealloc: true)
+    defer { try? input.close() }
+    let outputFD = open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+    guard outputFD >= 0 else { throw SystemCaptureError.unavailable }
+    let output = FileHandle(fileDescriptor: outputFD, closeOnDealloc: true)
+    var complete = false
+    defer { try? output.close(); if !complete { try? FileManager.default.removeItem(at: target) } }
+    var total = 0
+    while let chunk = try input.read(upToCount: 64 * 1024), !chunk.isEmpty {
+      total += chunk.count; guard total <= maximumBytes else { throw SystemCaptureError.tooLarge }
+      try output.write(contentsOf: chunk)
+    }
+    guard total == expected else { throw SystemCaptureError.damaged }
+    try output.synchronize(); complete = true
   }
 }
 

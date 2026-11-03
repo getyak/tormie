@@ -1,10 +1,12 @@
 import SwiftUI
+import QuickLook
 
 struct SystemRecordingView: View {
-  var autoStart = false
   var requestedID: UUID?
   var foreground: (() -> Void)?
   @State private var showingActive = false
+  @State private var startTask: Task<Void, Never>?
+  @State private var preview: URL?
   @State private var recording = SystemRecordingCoordinator.shared
   @Environment(\.dismiss) private var dismiss
   var body: some View {
@@ -21,7 +23,7 @@ struct SystemRecordingView: View {
             Text("Recording continues when you leave. Use the Live Activity to finish.").font(.footnote).foregroundStyle(.secondary)
           } else if recording.isActive { ProgressView("Preparing original…") }
           else {
-            Button(requestedID == nil ? "Start Recording" : "Start New Recording", systemImage: "mic") { showingActive = true; Task { await start() } }
+            Button(requestedID == nil ? "Start Recording" : "Start New Recording", systemImage: "mic") { showingActive = true; startTask = Task { await start() } }
               .disabled(recording.savingDraft).frame(minHeight: 44).accessibilityIdentifier("system-recording-start")
           }
           Text("Original audio only. No AI or transcription request. A recording stops at one hour and stays available here.")
@@ -37,6 +39,11 @@ struct SystemRecordingView: View {
             ForEach(recording.drafts.filter { requestedID == nil || showingActive || $0.id == requestedID }) { draft in
               VStack(alignment: .leading, spacing: 8) {
                 Text(draft.createdAt, format: .dateTime.year().month().day().hour().minute())
+                Button("Listen to Original") {
+                  if (try? SystemCaptureJournal.live().currentContext().account) == draft.account {
+                    preview = SystemRecordingDraftStore().audioURL(draft)
+                  }
+                }.disabled(recording.isActive).frame(minHeight: 44)
                 Button("Save Original") { Task { await recording.saveOriginal(draft) } }
                   .disabled(recording.savingDraft || recording.isActive).frame(minHeight: 44)
               }
@@ -45,7 +52,11 @@ struct SystemRecordingView: View {
         }
       }.navigationTitle("Voice Recording").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-        .task { recording.reloadDrafts(); if autoStart, !recording.isActive { await start() } }
+        .task { recording.reloadDrafts() }
+        .quickLookPreview($preview)
+        .onDisappear {
+          if recording.state.phase == .preparing { startTask?.cancel(); recording.cancelPendingStart() }
+        }
     }
   }
   private func start() async {

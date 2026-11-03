@@ -31,6 +31,8 @@ Start with the [product baseline](docs/product.md), [decision record](docs/decis
 
 The [iOS system-capture research](docs/research/2026-11-04-ios-system-capture.md) and [proposed experience](docs/superpowers/specs/2026-11-04-ios-system-capture-design.md) explore faster capture, quiet notifications and recording Live Activities. They are design proposals, not shipped integrations.
 
+The [system-capture implementation record](docs/ios-system-capture-2026-11-04.md) describes the later branch implementation, extension packaging and bounded verification. System/device acceptance and distribution are recorded separately.
+
 ## Development
 
 Use Node.js 22 or later:

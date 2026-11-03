@@ -82,6 +82,7 @@ enum SystemRecordingError: LocalizedError {
       guard state.started(id: draft.id) else { next.stop(); throw SystemRecordingError.inactive }
       startedAt = .now
       await nextActivity.update(ActivityContent(state: .init(phase: "recording", startedAt: startedAt!), staleDate: Date().addingTimeInterval(90)))
+      try Task.checkCancellation()
       guard state.id == draft.id, isRecording, try journal.currentContext() == expected else { throw SystemRecordingError.inactive }
       observe(nextActivity, id: draft.id)
       return draft.id
@@ -104,12 +105,13 @@ enum SystemRecordingError: LocalizedError {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
         guard state.id == id, isRecording, let startedAt else { return }
-        guard (try? SystemCaptureJournal.live().currentContext()) == context else { interrupt("Open Tormie to continue under your current account. The original is kept on this device."); return }
+        guard let context, (try? SystemCaptureJournal.live().generationIsActive(context)) == true else { interrupt("Open Tormie to continue under your current account. The original is kept on this device."); return }
         await observed.update(ActivityContent(state: .init(phase: "recording", startedAt: startedAt), staleDate: Date().addingTimeInterval(90)))
       }
     }
   }
   func finish(id: UUID) async throws {
+    if state.id == id, state.phase == .finishing { return }
     guard let expected = context, let draft = activeDraft,
       try SystemCaptureJournal.live().currentContext() == expected,
       state.claimFinish(id: id, account: expected.account) else { throw SystemRecordingError.inactive }
@@ -159,6 +161,7 @@ enum SystemRecordingError: LocalizedError {
     interrupt(nil)
     drafts = []; error = nil; notice = nil
   }
+  func cancelPendingStart() { if state.phase == .preparing { interrupt(nil) } }
   private func interrupt(_ message: String?) {
     guard isActive else { return }
     let id = state.id, draft = activeDraft
@@ -173,7 +176,7 @@ enum SystemRecordingError: LocalizedError {
     activityTask?.cancel(); heartbeatTask?.cancel(); activityTask = nil; heartbeatTask = nil
     let ending = activity; activity = nil
     let start = startedAt ?? .now; startedAt = nil
-    Task { await ending?.end(ActivityContent(state: .init(phase: phase, startedAt: start, endedAt: .now)), dismissalPolicy: .after(Date().addingTimeInterval(15))) }
+    Task { await ending?.end(ActivityContent(state: .init(phase: phase, startedAt: start, endedAt: .now), staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(15))) }
   }
   nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
     Task { @MainActor in

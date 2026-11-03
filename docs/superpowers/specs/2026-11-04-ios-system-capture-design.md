@@ -18,7 +18,7 @@ The first goal is a target, not a measured claim. OS authentication, cold launch
 
 ## Approaches
 
-The research compares an island-first layer, shared capture actions followed by system entry points, and an all-channel expansion. This proposal recommends the second. It offers the broadest useful reuse while preserving the existing capture and account model. The owner has not selected among these approaches in this chat; implementation and release remain later work.
+The research compares an island-first layer, shared capture actions followed by system entry points, and an all-channel expansion. The owner's continuation authorizes implementation of the recommended shared-action approach. It offers the broadest useful reuse while preserving the existing capture and account model. Runtime acceptance and release remain separate from that authorization.
 
 ## Experience architecture
 

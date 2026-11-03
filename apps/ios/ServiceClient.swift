@@ -135,6 +135,7 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var version: Int
   var text: String
   var createdAt: String?
+  var assets: [ServiceAsset]? = nil
   var id: Int { version }
 }
 struct ServiceMessage: Codable, Identifiable, Sendable {

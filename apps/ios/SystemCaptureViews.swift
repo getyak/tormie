@@ -16,7 +16,7 @@ actor SystemCaptureFileLoader {
         guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize, size > 0 else { throw SystemCaptureError.unsupported }
         total += size; guard total <= SystemCaptureJournal.maximumBytes else { throw SystemCaptureError.tooLarge }
         let target = root.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.copyItem(at: url, to: target)
+        try SystemCaptureJournal.copyOriginal(url, to: target, maximumBytes: SystemCaptureJournal.maximumBytes - (total - size))
         result.append(.init(url: target, filename: url.lastPathComponent, mime: info.contentType?.preferredMIMEType ?? "application/octet-stream"))
       }
       return result
@@ -35,6 +35,7 @@ struct SystemCaptureEditor: View {
   @State private var saving = false
   @State private var preparing = false
   @State private var choosingFiles = false
+  @State private var confirmClose = false
   @State private var error: String?
   @State private var loader = SystemCaptureFileLoader()
   @State private var importTask: Task<Void, Never>?
@@ -54,7 +55,9 @@ struct SystemCaptureEditor: View {
         if let error { Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("system-capture-error") } }
       }.navigationTitle("New Record").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(saving) }
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Close") { if !text.isEmpty || !files.isEmpty { confirmClose = true } else { dismiss() } }.disabled(saving)
+          }
           ToolbarItem(placement: .confirmationAction) {
             Button("Save") {
               saving = true; error = nil
@@ -69,7 +72,11 @@ struct SystemCaptureEditor: View {
             }.disabled(saving || preparing || (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty))
               .keyboardShortcut(.return, modifiers: .command).accessibilityIdentifier("system-capture-save")
           }
-        }.interactiveDismissDisabled(saving)
+        }.interactiveDismissDisabled(saving || !text.isEmpty || !files.isEmpty)
+        .confirmationDialog("Discard Unsaved Capture?", isPresented: $confirmClose, titleVisibility: .visible) {
+          Button("Discard", role: .destructive) { dismiss() }
+          Button("Keep Editing", role: .cancel) {}
+        }
         .task { if request.mode == .attachment { choosingFiles = true } else { focused = true } }
         .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
           guard case .success(let urls) = result else { return }
@@ -91,7 +98,8 @@ struct SystemCaptureSettings: View {
   @State private var bridge = SystemCaptureBridge.shared
   var body: some View {
     Section("Quick Capture") {
-      NavigationLink("System Shortcuts", systemImage: "square.stack.3d.up") {
+      NavigationLink { SystemRecordingView() } label: { Label("Record With Screen Locked", systemImage: "mic.circle") }
+      NavigationLink {
         List {
           Section("Start where you are") {
             Text("Add Tormie to Control Center or your Lock Screen. Choose Write a Record or Record Voice.")
@@ -101,7 +109,7 @@ struct SystemCaptureSettings: View {
           }
           Section("Originals first") { Text("System capture keeps your originals on this device before syncing. AI replies and transcription are separate actions.") }
         }.navigationTitle("System Shortcuts")
-      }
+      } label: { Label("System Shortcuts", systemImage: "square.stack.3d.up") }
       if bridge.pendingCount > 0 { LabeledContent("Waiting to sync", value: String(bridge.pendingCount)) }
       if let notice = bridge.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
       if let error = bridge.error { Text(error).font(.footnote).foregroundStyle(.secondary) }

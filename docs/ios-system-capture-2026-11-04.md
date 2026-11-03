@@ -1,0 +1,64 @@
+# iOS system capture implementation
+
+Date: November 4, 2026, Asia/Shanghai. Implementation issues: GET-380, GET-381, GET-382 and GET-383; research/design: GET-379. This record describes branch source and bounded verification, not a merged release or TestFlight availability.
+
+## Implemented source
+
+| Surface | Behavior |
+| --- | --- |
+| App Shortcuts / Siri | Capture Text saves a durable original locally; Open Capture navigates; Start Voice Recording is the dedicated authenticated microphone action. |
+| Home/Lock Screen widgets and controls | Static, private-content-free capture entrances. Voice control can invoke the recording action; ordinary voice links open its screen without starting audio. |
+| Home Screen quick actions | Write, voice and search enter the authenticated router. Original editor state remains separate from an existing Records or Conversation composer. |
+| Quick editor | Text and selected originals, truthful local receipt and deferred authenticated delivery. An unsaved capture requires deliberate discard before closing. |
+| Share extension | Preview/edit incoming text, source URLs and original files; preserve supplied text separately; acknowledge only after the complete local journal is readable. No crawling, upload or model/ASR work occurs in the extension. |
+| Continuous recording | Available through the dedicated system action and Record With Screen Locked in the app menu/settings. Actual original AAC audio, screen-lock/background capability, one-hour initial limit, session-specific finish, Live Activity, interruption recovery and local original preview. |
+| Local reminders | Remind Me on an original chooses an exact version and instant; contextual notification permission, generic previews, authenticated Snooze/Mark Reviewed, a reminder list and exact-version reopening. |
+
+The ordinary in-app hold/composer recorder remains the GET-376 voice flow. This change does not replace that active branch's bilingual provider integration or migrate its media history. A shared microphone gate prevents the system recorder, in-app voice and video camera from intentionally starting over each other. Continuous system capture is original-only and has no automatic recognition/provider call. It has no routine creation Undo delay under the owner's newer GET-376 instruction.
+
+## Data and lifecycle
+
+`SystemCaptureCore.swift` owns a credential-free App Group journal. The active context contains the canonical account/service identity and generation, not a bearer token. Account data and staged originals use Complete file protection; an opaque generation marker uses protection available after the first device unlock so background recording can observe revocation without reading private account data while locked. The owner publication persists until sign-out, an account/origin change or observed authentication revocation; it is not an expiring server session. Main-app authentication still owns upload access.
+
+Capture writes are atomic and coordinated across processes. Original file copying is streamed and bounded, with byte/hash checks. The initial budget is 20 files, 25 MiB total and 256 KB text. A receipt retains supplied text/URLs separately, stable record identity, per-file upload checkpoints and the frozen original request. Service acknowledgement precedes reclamation of the staging copy. The private recording journal retains original audio after staging and interruptions.
+
+Cold navigation stores only the intended mode/session and the existing account generation until authenticated restoration. It never contains note text, credentials or a write/model request. Generic voice URLs and Open Capture remain open-only; stale recording URLs never restart a microphone. Account invalidation clears pending routing and notification access. Existing unsaved composers are not overwritten by a new entrance.
+
+Live Activity data contains only an opaque recording ID, phase and timing. It has compact, minimal, expanded and Lock Screen layouts. Actual audio readiness precedes Recording; one Finish & Save action ends audio and preserves the original. A bounded heartbeat marks old projections stale after process failure. Calls, audio reset, route loss and a dismissed required activity stop audio and keep a recoverable draft. The recording interface can close without ending an already-active session; closing while permission/startup is pending cancels that start.
+
+Reminders store an account/version pointer, not a quote. Notification payloads contain only routing IDs and generation metadata; title/body remain generic. UTC calendar components preserve a one-time reminder's instant across timezone changes. Foreground delivery uses a quiet in-app entrance. Completion removes only the reminder. Logout cancels its pending/delivered notifications and pauses unresolved reminders; editing/deleting original records never creates or sends a conversation message.
+
+## Packaging and distribution
+
+The XcodeGen project embeds `com.tormie.app.widgets` and `com.tormie.app.share` with the `group.com.tormie.capture` App Group. The app declares background audio and Live Activities. No APNs entitlement/key, public deployment, provider credential or Apple account setting was changed.
+
+The release script now validates a matching App Store profile for each bundle, the capture group and common distribution certificate. It exports per-target profile mappings and checks the expected embedded extensions. Existing installed profiles are preserved. Local release inputs are `TORMIE_PROFILE_PATH`, `TORMIE_WIDGET_PROFILE_PATH` and `TORMIE_SHARE_PROFILE_PATH`; CI uses their corresponding `*_BASE64` secrets. The old app-only profile does not establish new extension signing readiness. The App Group, identifiers and matching profiles must be provisioned/verified before a new signed release.
+
+`apps/ios/verify-extensions.sh` performs the complete extension-aware unsigned Simulator build. Native CI includes this gate. No release tag, signing operation, upload or distribution was performed here.
+
+## Verification
+
+The focused commands are:
+
+```sh
+dev-ios-session run -- bash apps/ios/test-system-capture.sh <registered-artifact-path>/system-tests
+dev-ios-session run -- bash apps/ios/check-system-types.sh
+python3 scripts/release/test_ios_signing.py
+npm run check
+git diff --check
+```
+
+Three focused native host suites cover journal revocation, account/generation isolation, retry identity, frozen replay, original bytes and budgets, source provenance, cold-route buffering, recording finish identity/recovery, and reminder pointers/time. Their file-protection test makes the private account file unavailable while leaving the opaque marker readable; it does not simulate real-device encryption. Two release-host tests cover profile ownership/group rejection and export mappings.
+
+The iOS source-type check covers the new app services/forms against the real domain models, widget/Live Activity extension and Share extension. It is not a complete application build, signing check, app launch, notification delivery or physical microphone test. Initial runs found and corrected a missing ActivityContent argument and unsupported NavigationLink initializer usage.
+
+Independent review found three source-level P1s: lock-screen heartbeat reading Complete-protected account metadata, dropped cold-start URLs, and generic voice navigation starting audio. The changes use the opaque marker, generation-bound deferred navigation and exclusively explicit recording actions respectively. Final follow-up review and exact-head CI results belong in the PR handoff.
+
+The incident-owned host pause and already-booted shared iPhone were preserved. No Simulator was booted, erased, installed into, launched or shut down by these focused checks. The full native suite, full app/extension build, synthetic interaction suite, full service/Web suite and physical/system-surface acceptance remain required gates. No private record, real account login, original archive, model or ASR call was used.
+
+## Follow-ups and limits
+
+- Validate hardware/OS discovery, Action button/Siri cold invocation, actual background recording and file protection, repeated interruptions, activity dismissal, accessibility speech, notification actions and Focus/Summary on devices.
+- Integrate the final GET-376 and GET-378 heads through normal conflict review and latest-head testing; no result here transfers to those unmerged revisions.
+- Broader AppEntity/private Spotlight indexing, independent Watch capture, camera extensions, remote result/APNs notifications and optional ambient prompts remain later slices. No inactive reminder campaign is enabled.
+- The implementation is delivered as one integration PR with small feature commits because routing, microphone ownership and embedded signing share one acceptance boundary. Each of the four implementation issues links that PR and retains its own acceptance state.

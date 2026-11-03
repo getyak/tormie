@@ -79,3 +79,8 @@
 - Ruling: supersede the spec's five-second creation Undo and device-only caption assumptions using current GET-376 owner instructions; system-original capture does no recognition/provider call.
 - Ruling: native execution is serial in this session under existing authorization; no extra plan-approval question. Independent review remains required.
 - Resources: incident pause retained; 39+ GiB free, high Node count/swap. Full builds and runtime acceptance deferred to valid resource/CI gates, not marked passed.
+- Source delivered for all four tasks; focused filesystem/state/reminder host suites and extension profile checks passed. New app services/forms and both extensions passed iOS type checking. Full app/build/runtime and latest-head CI remain gates, so task completion checkboxes are not used as release acceptance.
+- Ruling: use one integration PR with four small feature commits and four linked issues. Account routing, microphone ownership and multi-target signing need the same final review/acceptance; intermediate commits are not separately shipped.
+- Ruling: continuous original-only recording is a deliberate system/menu mode. Leave the active GET-376 in-app voice/provider workflow in its own branch; share the microphone gate and review integration after that head is ready.
+- Review corrections: use a locked-device-readable opaque revocation marker; buffer cold navigation until identity restoration; navigation never starts a microphone. Focused tests exercise marker independence and the shared navigation buffer.
+- Full evidence and distribution prerequisites: [implementation record](../../ios-system-capture-2026-11-04.md).
