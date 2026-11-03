@@ -22,6 +22,8 @@ The first full AccountWorkspace regression after flattening evaluated about four
 
 Independent review identified unsafe native section/count assumptions around pending/status/footer transitions. Idle outbox/connection probes did not reproduce a jump in that earlier helper, so those green observations are retained as limited results. The review concern was addressed with stable-ID/current-section restoration and coherent list publication. Host regressions for pending/status deferral were observed missing before the presentation policy was added and pass afterward. Final combined acknowledgement, footer-removal and thirty-one-record prepend checks pass at all three library sizes. The copied host and all instrumented source hashes were checked against the final source tree.
 
+The cancellation fixture initially logged a BrokenPipeError after the native client correctly cancelled its delayed response. That expected synthetic-route close is now handled explicitly; the earlier log is retained and the complete native suite was rerun.
+
 All fixtures are generated in isolated app/cache namespaces. No private account, supplied archive, remote model/ASR or live-service mutation is used. Temporary optimized apps are removed after evidence capture. The standard Simulator app is built separately, without replacing the installed product or publishing an update.
 
 ## Acceptance record

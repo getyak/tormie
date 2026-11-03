@@ -167,7 +167,14 @@ class Handler(BaseHTTPRequestHandler):
                 if query.get("limit") != ["30"]:
                     return self.reply(422, {"error": {"code": "invalid", "message": "Expected thirty records."}})
                 records = [dict(RECORD, id=f"prefetch-{i}", text=f"Synthetic prefetched {i}") for i in range(60, 90)]
-                return self.reply(200, {"records": records, "total": 120, "next_cursor": "prefetch-done"})
+                try:
+                    return self.reply(200, {"records": records, "total": 120, "next_cursor": "prefetch-done"})
+                except (BrokenPipeError, ConnectionResetError):
+                    # Only this delayed synthetic route deliberately exercises
+                    # a client that cancels before the response is written.
+                    if cursor != "prefetch-slow":
+                        raise
+                    return
             if query.get("q") == ["synthetic-page-size"]:
                 return self.reply(200, {"records": [dict(RECORD, text=query.get("limit", ["missing"])[0])], "total": 61, "next_cursor": None})
             if query.get("q") == ["空 白 & ?"] and query.get("cursor") == ["next+cursor"]:
