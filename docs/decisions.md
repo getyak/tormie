@@ -1,5 +1,13 @@
 # Decisions
 
+## 2026-11-03 — Fluid native workspace and restored Agent configuration
+
+The owner requested current remote source, smoother reading-chrome collapse and interactive horizontal paging, restoration of the previously selected Soul/Skills/link configuration, deep testing through the dedicated isolated test workspace, and final remote submission/merge. The owner explicitly selected simulator acceptance instead of physical-device testing for this task.
+
+Implementation keeps the existing SwiftUI/UIKit and shared Node/SQLite service. Native chrome state is isolated from the record/page tree; row gestures yield leftward paging to UIKit; the general client reuses a cookie/cache/credential-free connection pool. The top Tormie identity opens its own versioned Agent space, while account settings remain in the left menu. This restores the owner's October 31 direction using one owned Agent module; it does not select a new hosting platform or silently enable tools, tasks or historical model processing.
+
+Other Agents retain separate conversations during account-wide synchronization. Curated Memory provenance is inspectable separately from user-selected sources, with scoped redaction. Original records and immutable versions remain unchanged. The [delivery record](native-fluidity-2026-11-03.md) distinguishes live read-only latency measurements, synthetic regressions, simulator evidence and distribution limits. Merge is authorized; private deployment and TestFlight publication are separate operations.
+
 ## 2026-11-02 — Unified confirmed product feedback
 
 The owner selected Tormie as the first project for one feedback tool/API with local draft, user-confirmed filing and on-demand status checks. Four kinds remain: broken behavior, missing capability, missing integration and positive feedback; improvements use missing-capability and Feature. The owner explicitly selected a threshold of one for execution routing. Local context never goes to Linear; subject dedupe and persistent limits apply to both agents and direct user submission. Runtime destination, actual Linear writes and Symphony pickup remain separate acceptance gates, documented in [feedback.md](feedback.md).

@@ -1,6 +1,9 @@
 """Host-only evidence/identity regressions; no service, Xcode or Simulator."""
 import importlib.util
 import pathlib
+import json
+import plistlib
+import subprocess
 import tempfile
 import types
 import unittest
@@ -57,6 +60,45 @@ class RunnerBoundaryTests(unittest.TestCase):
                 audit.reserve_phase(root, 'retry')
             self.assertEqual(marker.read_bytes(), reserved)
             self.assertEqual(old.read_bytes(), b'previous revision\n')
+
+    def test_preparation_uses_revision_sources_and_keeps_phase_sources_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            repo = root / 'synthetic-repo'
+            ios = repo / 'apps/ios'
+            (ios / 'Release').mkdir(parents=True)
+            (ios / 'Nested').mkdir()
+            (ios / 'Core.swift').write_text('struct HistoricalCore {}\n')
+            (ios / 'HistoricalOnly.swift').write_text('struct HistoricalOnly {}\n')
+            (ios / 'Tormie.swift').write_text('struct ExcludedEntry {}\n')
+            (ios / 'TormieReleaseApp.swift').write_text('struct ExcludedReleaseEntry {}\n')
+            (ios / 'Nested/Ignored.swift').write_text('struct NestedFile {}\n')
+            (ios / 'Release/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': 'synthetic.invalid'}))
+            assets = repo / 'design/assets/tormie'
+            assets.mkdir(parents=True)
+            for name in ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']:
+                (assets / (name + '.png')).write_bytes(b'synthetic-copy-only-asset')
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            subprocess.run(['git', 'add', '.'], cwd=repo, check=True)
+            subprocess.run(['git', '-c', 'user.name=Synthetic test', '-c', 'user.email=synthetic@example.invalid', 'commit', '-qm', 'Synthetic historical sources'], cwd=repo, check=True)
+            revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
+            (ios / 'Core.swift').write_text('struct CurrentCore {}\n')
+            (ios / 'HistoricalOnly.swift').unlink()
+            (ios / 'AgentSpaceCore.swift').write_text('struct CurrentAgent {}\n')
+            artifact = root / 'artifact'
+            artifact.mkdir()
+            with mock.patch.object(audit, 'REPO', repo), mock.patch.object(audit, 'command') as generate:
+                audit.prepare(artifact, None, 'current')
+                current_path = artifact / json.loads((artifact / 'project.yml').read_text())['targets']['InteractionQA']['sources'][0]
+                self.assertEqual({path.name for path in current_path.glob('*.swift')}, {'Core.swift', 'AgentSpaceCore.swift'})
+                audit.prepare(artifact, revision, 'baseline')
+                historical_path = artifact / json.loads((artifact / 'project.yml').read_text())['targets']['InteractionQA']['sources'][0]
+                self.assertEqual(generate.call_count, 2)
+            self.assertEqual({path.name for path in historical_path.glob('*.swift')}, {'Core.swift', 'HistoricalOnly.swift'})
+            self.assertEqual((historical_path / 'Core.swift').read_text(), 'struct HistoricalCore {}\n')
+            self.assertNotEqual(current_path, historical_path)
+            self.assertEqual((current_path / 'Core.swift').read_text(), 'struct CurrentCore {}\n')
+            self.assertTrue((current_path / 'AgentSpaceCore.swift').exists())
 
     def test_pid_requires_exact_own_executable_path(self):
         own = pathlib.Path('/tmp/installed/InteractionQA.app/InteractionQA')

@@ -26,6 +26,11 @@ targets:
       - path: ChatMarkdown.swift
       - path: AssistantMarkdown.swift
       - path: RecordSwipePriority.swift
+      - path: AgentSpaceCore.swift
+      - path: AgentSpaceModel.swift
+      - path: AgentSpaceViews.swift
+      - path: AgentSpaceEditors.swift
+      - path: AgentSpaceActivity.swift
       - path: ServiceClient.swift
       - path: SecureSession.swift
       - path: WorkspaceStore.swift

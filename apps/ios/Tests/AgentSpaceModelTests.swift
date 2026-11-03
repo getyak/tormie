@@ -1,0 +1,78 @@
+import Foundation
+
+@main struct AgentSpaceModelTests {
+ @MainActor static func main()async throws {
+  var checks=0
+  func check(_ value:Bool,_ text:String){checks+=1;if !value{print("FAIL \(text)");exit(1)}}
+  let base=URL(string:CommandLine.arguments[1])!
+  let ownerClient=try ServiceClient(baseURL:base,token:"tms_synthetic-space-session")
+  let peerClient=try ServiceClient(baseURL:base,token:"tms_synthetic-peer-session")
+  let slow=try ServiceClient(baseURL:base,token:"tms_synthetic-slow-session")
+  let a:AuthResponse=try await ownerClient.request("auth/session"),b:AuthResponse=try await peerClient.request("auth/session")
+  guard let firstUser=a.user,let secondUser=b.user else{throw WorkspaceError.notAuthenticated}
+  let owner=try WorkspaceIdentity(baseURL:base,userID:firstUser.id),peer=try WorkspaceIdentity(baseURL:base,userID:secondUser.id)
+  let root=FileManager.default.temporaryDirectory.appendingPathComponent("agent-model-"+UUID().uuidString)
+  defer{try? FileManager.default.removeItem(at:root)}
+  let model=AgentSpaceModel(disk:AgentSpaceDisk(root:root))
+  let old=Task{await model.activate(owner:owner,client:slow)}
+  try await Task.sleep(for:.milliseconds(30))
+  await model.activate(owner:peer,client:peerClient)
+  await old.value
+  check(model.document.soul=="PEER_ONLY_SOUL","A former account’s delayed load cannot replace the active space")
+  await model.activate(owner:owner,client:ownerClient)
+  check(model.agents.count==2&&model.document.memory.count==1,"The shared Agent module returns owned agents and curated Memory")
+  let before=model.document.version
+  var edited=model.document;edited.prompt="A synthetic native edit."
+  check(await model.commit(edited),"Native edits save through the real local module")
+  check(model.document.version==before+1 && !model.dirty,"The acknowledged version becomes the clean baseline")
+  let custom=model.agents.first{$0.id != "tormie"}!
+  await model.activate(owner:owner,client:ownerClient,agentID:custom.id)
+  check(model.document.memory.isEmpty&&model.document.prompt.isEmpty,"Switching agents cannot inherit another agent’s instructions or Memory")
+  var task=AgentTaskDraft();task.agentID=custom.id;task.title="A custom agent’s task";task.prompt="A synthetic task prompt."
+  check(await model.saveTask(task),"A non-default agent can create a paused task")
+  check(model.tasks.first?.draft.agentID==custom.id,"Task decoding preserves its Agent identity")
+  var taskEdit=model.tasks.first!.draft;taskEdit.enabled=true
+  check(await model.saveTask(taskEdit),"A non-default agent can enable its own task")
+  taskEdit=model.tasks.first!.draft;taskEdit.enabled=false
+  check(await model.saveTask(taskEdit),"A non-default agent can pause its own task")
+  await model.activate(owner:owner,client:ownerClient)
+  check(model.document.prompt=="A synthetic native edit.","Returning to an agent restores its own saved configuration")
+  let transitioning=Task{await model.activate(owner:peer,client:slow)}
+  await Task.yield()
+  check(model.agents.isEmpty&&model.document.memory.isEmpty,"Switching account clears the former account’s visible agents and Memory before loading")
+  transitioning.cancel();await transitioning.value
+  await model.activate(owner:owner,client:ownerClient)
+  let cached=model.document
+  var remote=(try await ownerClient.agentSpace()).space;remote.soul="A changed synthetic service version."
+  _=try await ownerClient.saveAgentSpace(remote)
+  var stale=cached;stale.soul="A retained native draft."
+  check(!(await model.commit(stale))&&model.incoming != nil,"Concurrent saves retain the draft and expose a reviewable newer version")
+  await model.rebaseDraft()
+  check(await model.save(),"An explicit rebase can save as a new version")
+  struct Counts:Decodable,Sendable{var providerCalls:Int}
+  let count:Counts=try await ownerClient.request("__fixture_counts")
+  check(count.providerCalls==0,"Opening and editing spaces never call a model")
+  let delayed=AgentSpaceModel(disk:DelayedSpaceDisk(root:root.appendingPathComponent("delayed")))
+  await delayed.activate(owner:owner,client:ownerClient)
+  let peerBefore=try await peerClient.agentSpace().space.version
+  var pending=delayed.document;pending.prompt="An old screen’s in-flight local draft."
+  let commit=Task{await delayed.commit(pending)}
+  try await Task.sleep(for:.milliseconds(20))
+  await delayed.activate(owner:peer,client:peerClient)
+  _=await commit.value
+  let peerAfter=try await peerClient.agentSpace().space.version
+  check(peerBefore==peerAfter,"An old commit cannot start a write in the next account after awaiting disk")
+  print("\(checks) agent space model checks, 0 failures")
+ }
+}
+
+actor DelayedSpaceDisk:AgentSpacePersistence {
+ let inner:AgentSpaceDisk
+ init(root:URL){inner=AgentSpaceDisk(root:root)}
+ func begin(owner:WorkspaceIdentity,agentID:String)async->UUID{await inner.begin(owner:owner,agentID:agentID)}
+ func load(owner:WorkspaceIdentity,agentID:String)async throws->AgentSpaceCached?{try await inner.load(owner:owner,agentID:agentID)}
+ func save(owner:WorkspaceIdentity,draft:AgentSpaceDocument,baseline:AgentSpaceDocument,revision:Int,agentID:String,session:UUID?)async throws{
+  try await Task.sleep(for:.milliseconds(150))
+  try await inner.save(owner:owner,draft:draft,baseline:baseline,revision:revision,agentID:agentID,session:session)
+ }
+}

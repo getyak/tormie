@@ -5,6 +5,8 @@ mkdir -p build
 python3 Tests/fixture_server_tests.py
 xcrun swiftc InteractionCore.swift Tests/CoreTests.swift -o build/core-tests
 build/core-tests
+xcrun swiftc InteractionCore.swift Tests/ReadingChromeTests.swift -o build/reading-chrome-tests
+build/reading-chrome-tests
 
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/LiveCoreTests.swift -o build/live-core-tests
 build/live-core-tests
@@ -108,3 +110,22 @@ xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AudioDraftStore.
 build/video-diary-tests
 xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/VideoDiarySendTests.swift -o build/video-diary-send-tests
 build/video-diary-send-tests "http://127.0.0.1:$(cat "$TORMIE_CHAT_PORT")"
+
+# Account/agent-scoped space drafts and deterministic write replay.
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentSpaceCore.swift Tests/AgentSpaceTests.swift -o build/agent-space-tests
+build/agent-space-tests
+
+# Native Agent model against the actual disposable local service; synthetic only.
+TORMIE_AGENT_PORT="$TORMIE_TEST_TMP/agent-port"
+node Tests/agent-space-fixture.mjs "$TORMIE_AGENT_PORT" > "$TORMIE_TEST_TMP/agent-fixture.log" 2>&1 &
+TORMIE_AGENT_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" "$TORMIE_AGENT_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_AGENT_WAIT=0
+while [ ! -s "$TORMIE_AGENT_PORT" ]; do
+ if ! kill -0 "$TORMIE_AGENT_PID" 2>/dev/null; then echo 'Agent fixture stopped before readiness.' >&2; exit 1; fi
+ TORMIE_AGENT_WAIT=$((TORMIE_AGENT_WAIT+1))
+ if [ "$TORMIE_AGENT_WAIT" -gt 150 ]; then echo 'Agent fixture readiness timed out.' >&2; exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentSpaceCore.swift AgentSpaceModel.swift Tests/AgentSpaceModelTests.swift -o build/agent-space-model-tests
+build/agent-space-model-tests "http://127.0.0.1:$(cat "$TORMIE_AGENT_PORT")"

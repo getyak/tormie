@@ -121,10 +121,20 @@ def source_text(name, revision):
     return (REPO / 'apps/ios' / name).read_text()
 
 
+def source_names(revision):
+    if revision:
+        names = subprocess.check_output(['git', 'ls-tree', '-z', '--name-only', f'{revision}:apps/ios'], cwd=REPO).decode().split('\0')
+    else:
+        names = [path.name for path in (REPO / 'apps/ios').glob('*.swift')]
+    return sorted(name for name in names if name.endswith('.swift') and name not in ['Tormie.swift', 'TormieReleaseApp.swift'])
+
+
 def prepare(root, revision, phase):
-    sources = root / 'qa-src'
+    # Keep baseline/current generated sources separate, including files removed
+    # from a later revision. Earlier phase evidence must remain inspectable.
+    sources = root / f'qa-src-{phase}'
     sources.mkdir(exist_ok=True)
-    names = [p.name for p in (REPO / 'apps/ios').glob('*.swift') if p.name not in ['Tormie.swift', 'TormieReleaseApp.swift']]
+    names = source_names(revision)
     for name in names:
         text = source_text(name, revision)
         text = text.replace('@Environment(\\.accessibilityReduceMotion) private var reduceMotion', 'private var reduceMotion: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_MOTION"] == "1" || UIAccessibility.isReduceMotionEnabled }')
@@ -162,7 +172,7 @@ def prepare(root, revision, phase):
         'name': 'InteractionQA', 'options': {'deploymentTarget': {'iOS': '26.0'}},
         'settings': {'base': {'SWIFT_VERSION': '5.0', 'CODE_SIGNING_ALLOWED': 'NO', 'SWIFT_OPTIMIZATION_LEVEL': '-O', 'SWIFT_COMPILATION_MODE': 'wholemodule'}},
         'targets': {
-            'InteractionQA': {'type': 'application', 'platform': 'iOS', 'sources': ['qa-src', 'QAHost.swift', {'path': 'TormieAssets', 'type': 'folder', 'buildPhase': 'resources'}], 'settings': {'base': {
+            'InteractionQA': {'type': 'application', 'platform': 'iOS', 'sources': [sources.name, 'QAHost.swift', {'path': 'TormieAssets', 'type': 'folder', 'buildPhase': 'resources'}], 'settings': {'base': {
                 'PRODUCT_BUNDLE_IDENTIFIER': 'com.tormie.qa.get366', 'INFOPLIST_FILE': 'Info.plist', 'GENERATE_INFOPLIST_FILE': 'NO', 'TARGETED_DEVICE_FAMILY': '1', 'MARKETING_VERSION': '0.1.0', 'CURRENT_PROJECT_VERSION': '1',
                 'OTHER_LDFLAGS': f'$(inherited) -Wl,-sectcreate,__TEXT,__entitlements,{root}/qa-entitlements.plist'}}},
             'InteractionQATests': {'type': 'bundle.ui-testing', 'platform': 'iOS', 'sources': ['UITests.swift'], 'dependencies': [{'target': 'InteractionQA'}], 'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': 'com.tormie.qa.get366.tests', 'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'InteractionQA'}}},

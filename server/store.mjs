@@ -49,6 +49,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT,kind TEXT NOT NULL,input TEXT NOT NULL,status TEXT NOT NULL,attempt INTEGER NOT NULL DEFAULT 0,lease TEXT,error TEXT,message_id TEXT,partial_text TEXT DEFAULT '',metrics TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS pending_runs ON runs(status,created_at);
       CREATE TABLE IF NOT EXISTS summaries(conversation_id TEXT PRIMARY KEY,user_id TEXT NOT NULL,body TEXT NOT NULL,message_ids TEXT NOT NULL,created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS runs_message_owner ON runs(user_id,message_id);
       CREATE TABLE IF NOT EXISTS oauth_flows(hash TEXT PRIMARY KEY,data TEXT NOT NULL,expires_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS exchange_codes(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS email_tokens(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at TEXT NOT NULL);`);
@@ -231,7 +232,15 @@ export class Store {
         kind: original.kind, purpose, ...(original.assets?.length ? { assets: original.assets.map(({path, ...asset}) => asset) } : {}) };
     });
   }
-  message(row) { return row ? { ...row, sources: parsed(row.sources) } : null; }
+  message(row) {
+    if (!row) return null;
+    const message = { ...row, sources: typeof row.sources === 'string' ? parsed(row.sources) : row.sources };
+    if (row.role !== 'assistant') return message;
+    const run = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND message_id=? AND status='complete' ORDER BY rowid DESC LIMIT 1").get(row.user_id,row.id);
+    if (!run) return message;
+    const input = parsed(run.input);
+    return {...message,agent_id:input.agent_id || 'tormie',space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+  }
   insertMessage(user, input, role = 'user') {
     const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
     const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources);
@@ -247,7 +256,7 @@ export class Store {
     if (cursor) { let p; try { p = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid message cursor.'); } if (!Array.isArray(p) || p.length !== 2) fail(400, 'invalid_cursor', 'Invalid message cursor.'); where.push('(created_at < ? OR (created_at = ? AND id < ?))'); args.push(p[0], p[0], p[1]); }
     const rows = this.db.prepare(`SELECT * FROM messages WHERE ${where.join(' AND ')} ORDER BY created_at DESC,id DESC LIMIT ?`).all(...args, limit + 1);
     const list = rows.slice(0, limit); const last = list.at(-1);
-    return { messages: list.reverse().map(row => this.message(row)), next_cursor: rows.length > limit ? Buffer.from(json([last.created_at, last.id])).toString('base64url') : null };
+    return { conversation_id: conversation.id, messages: list.reverse().map(row => this.message(row)), next_cursor: rows.length > limit ? Buffer.from(json([last.created_at, last.id])).toString('base64url') : null };
   }
   sync(user, cursor = '0', limit = 100) {
     if (!/^\d+$/.test(String(cursor)) || !Number.isSafeInteger(Number(cursor))) fail(400, 'invalid_cursor', 'Invalid sync cursor.');

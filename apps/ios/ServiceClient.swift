@@ -136,27 +136,40 @@ struct ServiceMessage: Codable, Identifiable, Sendable {
   var role: String
   var text: String
   var sources: [SourceReference]?
+  var memorySources: [SourceReference]? = nil
+  var agentID: String? = nil
+  var spaceVersion: Int? = nil
   var createdAt: String
   var status: String?
   enum CodingKeys: String, CodingKey {
     case id
     case conversationID = "conversationId"
-    case role, text, sources, createdAt, status
+    case agentID = "agentId"
+    case role, text, sources, memorySources, spaceVersion, createdAt, status
   }
 }
 struct MessagePage: Decodable, Sendable {
   var messages: [ServiceMessage]
   var nextCursor: String?
+  var conversationID: String? = nil
+  enum CodingKeys: String, CodingKey {
+    case messages, nextCursor
+    case conversationID = "conversationId"
+  }
 }
 struct ServiceRun: Decodable, Sendable {
   var id: String?
   var status: String
   var messageID: String?
   var partialText: String?
+  var memorySources: [SourceReference]? = nil
+  var agentID: String? = nil
+  var spaceVersion: Int? = nil
   var error: RunError?
   enum CodingKeys: String, CodingKey {
-    case id, status, partialText
+    case id, status, partialText, memorySources, spaceVersion
     case messageID = "messageId"
+    case agentID = "agentId"
     case error
   }
 }
@@ -220,6 +233,17 @@ private struct FailureResponse: Decodable {
 }
 
 struct ServiceClient: Sendable {
+  // Authentication belongs to each URLRequest. This pool retains connections,
+  // never credentials, cookies, cached responses or account-owned client state.
+  private static let transport: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpShouldSetCookies = false
+    config.httpCookieStorage = nil
+    config.urlCredentialStorage = nil
+    config.urlCache = nil
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
+    return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+  }()
   let baseURL: URL
   var token: String? = nil
   private let expectedUserID: UUID?
@@ -274,11 +298,7 @@ struct ServiceClient: Sendable {
         forHTTPHeaderField: "X-Filename")
     }
     if let sha256 { req.setValue(sha256, forHTTPHeaderField: "X-Content-SHA256") }
-    let config = URLSessionConfiguration.ephemeral
-    config.httpShouldSetCookies = false
-    let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
-    defer { session.finishTasksAndInvalidate() }
-    let (data, response) = try await session.data(for: req)
+    let (data, response) = try await Self.transport.data(for: req)
     guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
     try await checkAuthentication(status: http.statusCode, data: data)
     guard (200...299).contains(http.statusCode) else {
@@ -412,11 +432,7 @@ struct ServiceClient: Sendable {
     var request = URLRequest(url: url)
     if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     if let expectedUserID { request.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.httpShouldSetCookies = false
-    let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
-    defer { session.finishTasksAndInvalidate() }
-    let (data, response) = try await session.data(for: request)
+    let (data, response) = try await Self.transport.data(for: request)
     guard let status = (response as? HTTPURLResponse)?.statusCode else { throw WorkspaceError.invalidResponse }
     try await checkAuthentication(status: status, data: data)
     guard (200...299).contains(status) else { throw WorkspaceError.invalidResponse }

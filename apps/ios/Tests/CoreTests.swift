@@ -99,14 +99,6 @@ import Foundation
   let closed = cardSwipe.begin(x: -120, y: 5)
   check(opened && closed && !cardSwipe.begin(x: -120, y: 5),
     "A closing swipe consumes reveal priority even when UIKit cancels the observer pan")
-  check(RecordSwipeDirection.opensConversation(x: -90, y: 4, closing: false),
-    "A completed deliberate left pan can enter the adjacent conversation")
-  check(!RecordSwipeDirection.opensConversation(x: -90, y: 4, closing: true),
-    "Closing a revealed action never becomes a conversation navigation")
-  check(!RecordSwipeDirection.opensConversation(x: -20, y: 4, closing: false),
-    "A short horizontal adjustment cannot switch pages")
-  check(!RecordSwipeDirection.opensConversation(x: -90, y: 120, closing: false),
-    "A diagonal reading movement cannot switch pages")
   var editIntent = RecordEditIntent()
   check(editIntent.mayEdit(at: 10), "A resting card accepts deliberate double tap")
   editIntent.scrollActivity(true, at: 10)

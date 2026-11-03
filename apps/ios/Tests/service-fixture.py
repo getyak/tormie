@@ -23,6 +23,42 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
+        if self.headers.get("Authorization") in ["Bearer synthetic-agent-sync", "Bearer synthetic-agent-sync-legacy"]:
+            legacy = self.headers.get("Authorization").endswith("legacy")
+            primary = dict(MESSAGE, id="primary-chat", conversation_id="primary-conversation", text="Synthetic primary reply.")
+            foreign = dict(MESSAGE, id="custom-agent-reply", conversation_id="custom-conversation", text="Synthetic other-agent task reply.")
+            if path == "/api/v1/messages":
+                return self.reply(200, {"messages": [], "next_cursor": None} if legacy else {
+                    "conversation_id": "primary-conversation", "messages": [primary], "next_cursor": None})
+            if path == "/api/v1/sync":
+                cursor = parse_qs(parsed.query).get("cursor", ["0"])[0]
+                return self.reply(200, {"changes": [] if cursor != "0" else [
+                    {"seq": 1, "entity": "message", "id": foreign["id"], "operation": "upsert", "data": foreign}],
+                    "cursor": "1", "has_more": False})
+        if path.startswith("/api/v1/transport/"):
+            # Only this route uses keep-alive. Existing preview fixtures retain
+            # their deliberate HTTP/1.0 EOF framing.
+            self.protocol_version = "HTTP/1.1"
+            self.close_connection = False
+            if path.endswith("slow"):
+                time.sleep(0.3)
+            data = json.dumps({"connection": self.client_address[1],
+                "authorization": self.headers.get("Authorization", ""),
+                "owner": self.headers.get("X-Tormie-User-ID", ""),
+                "cookie": self.headers.get("Cookie", "")}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Set-Cookie", "tormie_session=synthetic-cookie-must-not-replay; Path=/")
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+        self.protocol_version = "HTTP/1.0"
+        self.close_connection = True
         if path == "/api/v1/config":
             return self.reply(200, {"auth": {"mode": "server", "providers": {"email": True, "google": False, "apple": False}}, "capabilities": {"ai": False, "voice": False, "sync": True}})
         if path == "/api/v1/sync" and self.headers.get("Authorization") == "Bearer synthetic-ordering":

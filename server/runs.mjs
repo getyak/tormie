@@ -1,3 +1,4 @@
+import { AgentModule } from './agents.mjs';
 import {selectedImageParts} from './vision.mjs';
 import { randomUUID } from 'node:crypto';
 import { compileContext } from './context.mjs';
@@ -8,7 +9,7 @@ const json = JSON.stringify;
 const MAX_ATTEMPTS = 2;
 const MAX_WIRE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 256000;
-const SUMMARY_FORMAT = 'tormie-context-summary-v2';
+const SUMMARY_FORMAT = 'tormie-context-summary-v3';
 const messageKey = row => [Number(row.causal_sequence), Number(row.role_rank), Number(row.sequence)];
 const compareKeys = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const excerpt = value => { let text = String(value); while (Buffer.byteLength(text) > 240) text = text.slice(0, Math.floor(text.length * 0.85)); return text; };
@@ -17,7 +18,8 @@ class RunFailure extends Error {
 }
 const failure = (code, message, retryable = false) => new RunFailure(code, message, retryable);
 function publicRun(row) {
-  return { id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  const input=JSON.parse(row.input);
+  return { memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 function abortable(promise, signal) {
   if (signal.aborted) return Promise.reject(failure('aborted', 'The run was interrupted.'));
@@ -29,8 +31,10 @@ function abortable(promise, signal) {
 }
 
 export class RunService {
-  constructor({ store, config, fetchImpl = fetch }) {
+  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null }) {
     this.store = store;
+    this.agents = agents || new AgentModule(store,spaces);
+    this.spaces = this.agents.spaces;
     this.config = config;
     this.fetch = fetchImpl;
     this.active = new Map();
@@ -48,23 +52,33 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, sources = [], record_id, analyze_images = false } = {}) {
-    if (!['conversation', 'feedback'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
+  insert(user, { kind, conversation_id, message_id, sources = [], record_id, analyze_images = false, include_space = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false } = {}) {
+    if (!['conversation', 'feedback', 'scheduled'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
+    this.agents.resolve(user,agent_id);
     let input; let conversation;
-    if (kind === 'feedback') {
+    if (kind === 'scheduled') {
+      validateID(task_id);
+      if (typeof task_prompt !== 'string' || !task_prompt.trim() || Buffer.byteLength(task_prompt) > 8000) fail(400, 'invalid_task', 'Use a bounded task prompt.');
+      conversation = this.agents.conversation(user, agent_id, conversation_id);
+      const latest = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
+      input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:[]};
+    } else if (kind === 'feedback') {
       const { record } = this.store.getRecord(user, record_id);
-      conversation = this.store.conversation(user, conversation_id);
+      conversation = this.agents.conversation(user, agent_id, conversation_id);
       const contextSequence = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
       input = { record_id: record.id, context_sequence: Number(contextSequence), sources: this.store.validateSources(user, [{ record_id: record.id, version: record.version }]) };
     } else {
       validateID(message_id);
       const message = this.store.db.prepare("SELECT rowid AS sequence,* FROM messages WHERE id=? AND user_id=? AND role='user'").get(message_id, user);
       if (!message) fail(404, 'not_found', 'The original user message is unavailable.');
-      conversation = this.store.conversation(user, conversation_id || message.conversation_id);
+      conversation = this.agents.conversation(user, agent_id, conversation_id || message.conversation_id);
       if (conversation.id !== message.conversation_id) fail(400, 'conversation_mismatch', 'The message belongs to another conversation.');
       input = { analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
     }
+    input.agent_id = agent_id;
+    input.space_sources_authorized = space_sources_authorized === true;
+    if (include_space) Object.assign(input,this.agents.snapshot(user,agent_id));
     const id = randomUUID(); const date = now();
     const configured = Boolean(this.config.ai?.enabled && this.config.ai?.key && this.config.ai?.base_url && this.config.ai?.model);
     const pending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE user_id=? AND status IN ('pending','running')").get(user).n;
@@ -139,6 +153,7 @@ export class RunService {
       const validated = this.store.validateSources(row.user_id, input.sources);
       if (validated.some((source, index) => source.source_hash !== input.sources[index].source_hash || source.version !== input.sources[index].version || source.quote !== input.sources[index].quote)) throw new Error('Source changed.');
       if (!this.validReferences(row.user_id, input.context_sources || [])) throw new Error('Historical source changed.');
+      if (!this.validReferences(row.user_id, input.space_references || [])) throw new Error('Memory source changed.');
       return validated;
     } catch {
       throw failure('source_unavailable', 'A selected original source is unavailable. Review its reference before requesting another reply.');
@@ -158,7 +173,8 @@ export class RunService {
     return sources.map(ref => ({ record_id: ref.record_id, version: ref.version, source_hash: ref.source_hash }));
   }
   historyReferences(message) {
-    const inherited = message.context_references ? JSON.parse(message.context_references) : [];
+    const inherited = [...(message.context_references ? JSON.parse(message.context_references) : []),
+      ...(message.space_references ? JSON.parse(message.space_references) : [])];
     const refs = this.references([...JSON.parse(message.sources), ...inherited]);
     return [...new Map(refs.map(ref => [`${ref.record_id}:${ref.version}:${ref.source_hash}`, ref])).values()];
   }
@@ -170,8 +186,9 @@ export class RunService {
     return {
       sql: `WITH eligible AS (
         SELECT m.rowid AS sequence,m.*,json_extract(r.input,'$.context_sources') AS context_references,
+          json_extract(r.input,'$.space_references') AS space_references,
           CASE WHEN m.role='assistant' AND r.kind='conversation' THEN CAST(json_extract(r.input,'$.message_sequence') AS INTEGER)
-               WHEN m.role='assistant' AND r.kind='feedback' THEN COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)
+               WHEN m.role='assistant' AND r.kind IN ('feedback','scheduled') THEN COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)
                ELSE m.rowid END AS causal_sequence,
           CASE WHEN m.role='assistant' AND r.id IS NOT NULL THEN 1 ELSE 0 END AS role_rank
         FROM messages m LEFT JOIN runs r ON r.message_id=m.id AND r.user_id=m.user_id AND r.status='complete'
@@ -179,7 +196,7 @@ export class RunService {
           (m.role='user' AND m.rowid<=?) OR
           (m.role='assistant' AND ((r.id IS NULL AND m.rowid<=?) OR (r.rowid<? AND (
             (r.kind='conversation' AND CAST(json_extract(r.input,'$.message_sequence') AS INTEGER)<=?) OR
-            (r.kind='feedback' AND COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)<=?))))))) `,
+            (r.kind IN ('feedback','scheduled') AND COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)<=?))))))) `,
       args: [row.user_id, row.conversation_id, input.message_sequence, input.message_sequence, Number(sequence), input.message_sequence, input.message_sequence],
     };
   }
@@ -239,9 +256,12 @@ export class RunService {
     // Recompile eligibility on retries/restart rather than trusting a stale
     // previous attempt's historical-source set.
     input.context_sources = [];
+    input.space_references = [];
+    input.memory_sources = [];
     const sources = this.sources(row, input);
     let history; let summary = { priorSummary: null, references: [], reused: false, coverage: 0 };
-    if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
+    if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
+    else if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
     else {
       const scope = this.historyScope(row, input);
       const recent = this.store.db.prepare(scope.sql + 'SELECT * FROM eligible ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC LIMIT 20').all(...scope.args).reverse();
@@ -254,8 +274,11 @@ export class RunService {
       }).map(value => this.store.message(value));
     }
     input.context_sources = [...new Map(summary.references.map(ref => [`${ref.record_id}:${ref.version}:${ref.source_hash}`, ref])).values()];
+    const agentSpace = this.agents.context(row.user_id,input);
+    const compiled = compileContext({ messages: history, sources, budget: this.config.ai.input_budget || 36000, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace });
+    input.memory_sources = compiled.memory_sources;
+    input.space_references = this.references(input.memory_sources);
     this.store.db.prepare("UPDATE runs SET input=? WHERE id=? AND user_id=? AND status='running' AND lease=?").run(json(input), row.id, row.user_id, row.lease);
-    const compiled = compileContext({ messages: history, sources, budget: this.config.ai.input_budget || 36000, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs });
     return { ...compiled, history_messages: history.length, summary_reused: summary.reused, historical_coverage: summary.coverage };
   }
   progress(row, input, text, metrics) {
@@ -270,8 +293,12 @@ export class RunService {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       const sources = this.sources(row, input);
-      const message = this.store.insertMessage(row.user_id, { conversation_id: row.conversation_id, text, sources }, 'assistant');
+      const output = row.kind === 'scheduled' ? 'Scheduled task · ' + input.task_title + '\n\n' + text : text;
+      const message = this.store.insertMessage(row.user_id, { conversation_id: row.conversation_id, text:output, sources }, 'assistant');
       this.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,message_id=?,partial_text=?,metrics=?,error=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?").run(message.id, text, json(metrics), now(), row.id, row.lease);
+      // The completed run now supplies separately labeled Memory provenance.
+      // Publish an upsert after binding it so sync readers receive those exact refs.
+      this.store.event(row.user_id, 'message', message.id, this.store.message(message));
       this.store.event(row.user_id, 'run', row.id, this.get(row.user_id, row.id));
     });
   }

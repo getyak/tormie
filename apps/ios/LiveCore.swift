@@ -83,6 +83,7 @@ struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
   var records: [ServiceRecord] = []
   var messages: [ServiceMessage] = []
+  var primaryConversationID: String? = nil
   var pending = CaptureOutbox()
   var pendingMessages: [QueuedMessage] = []
   var syncCursor = "0"

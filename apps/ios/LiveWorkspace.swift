@@ -271,15 +271,55 @@ private struct SignInEntrance: ViewModifier {
   }
 }
 private enum WorkspaceSheet: String, Identifiable {
-  case capture, attachment, photos, voice, video, settings, search
+  case capture, attachment, photos, voice, video, settings, search, agentSpace
   var id: String { rawValue }
 }
 // Gesture accumulation is deliberately unobserved. Only visible state changes
 // invalidate the workspace, not every point of a reading gesture.
 @MainActor private final class ReadingControlsTracker {
+  let appearance = ReadingChromeState()
   var dock = DockPolicy()
   var header = DockPolicy()
   var editIntent = RecordEditIntent()
+  var reading = false
+  var atStart = true
+  var restoreDock: Task<Void, Never>?
+}
+
+private struct WorkspaceHeaderChrome<Content: View>: View {
+  let appearance: ReadingChromeState
+  let isRecords: Bool
+  @ViewBuilder var content: () -> Content
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  private var hidden: Bool { isRecords && appearance.headerCollapsed && !voiceOver && !reduceMotion }
+  var body: some View {
+    content().opacity(hidden ? 0 : 1).offset(y: hidden ? -12 : 0)
+      .allowsHitTesting(!hidden).accessibilityHidden(hidden)
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hidden)
+  }
+}
+
+private struct WorkspaceCaptureChrome<Shortcut: View>: View {
+  let appearance: ReadingChromeState
+  let actions: [CaptureShortcut]
+  @ViewBuilder var shortcut: (CaptureShortcut) -> Shortcut
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  private var collapsed: Bool { appearance.dockCollapsed && !voiceOver }
+  var body: some View {
+    ZStack {
+      shortcut(actions[0]).offset(x: collapsed ? 0 : -48)
+        .opacity(collapsed ? 0 : 1).allowsHitTesting(!collapsed).accessibilityHidden(collapsed)
+      shortcut(actions[2]).offset(x: collapsed ? 0 : 48)
+        .opacity(collapsed ? 0 : 1).allowsHitTesting(!collapsed).accessibilityHidden(collapsed)
+      shortcut(actions[1]).background(liveInk.opacity(0.055), in: Circle())
+    }.frame(width: collapsed ? 52 : 164, height: 52)
+      .glassEffect(.regular.interactive(), in: .capsule)
+      // A stable outer footprint keeps collapse out of page/list geometry.
+      .frame(width: 164, height: 52).frame(maxWidth: .infinity)
+      .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: collapsed)
+  }
 }
 struct AccountWorkspace: View {
   @Bindable var store: WorkspaceStore
@@ -294,20 +334,12 @@ struct AccountWorkspace: View {
   @State private var voiceNotice: String?
   @Environment(\.scenePhase) private var scenePhase
   @State private var controls = ReadingControlsTracker()
-  @State private var dockCollapsed = false
-  @State private var headerCollapsed = false
   @AppStorage(CaptureShortcuts.key) private var storedShortcuts = ""
   @Namespace private var captureGlass
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-  @State private var reading = false
-  @State private var atStart = true
-  @State private var restoreDock: Task<Void, Never>?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-  private var captureCollapsed: Bool { dockCollapsed && !voiceOver }
-  private var compactVoice: Bool { captureCollapsed || typeSize >= .xxxLarge }
-  private var navigationHidden: Bool { tab == 0 && headerCollapsed && !voiceOver && !reduceMotion }
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   var body: some View {
     NavigationStack {
@@ -333,10 +365,7 @@ struct AccountWorkspace: View {
         // The header floats above content. Hiding it never resizes the List.
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .top) {
-          workspaceHeader.opacity(navigationHidden ? 0 : 1)
-            .offset(y: navigationHidden ? -12 : 0)
-            .allowsHitTesting(!navigationHidden).accessibilityHidden(navigationHidden)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: navigationHidden)
+          WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0) { workspaceHeader }
         }
     }.tint(liveInk)
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
@@ -351,6 +380,7 @@ struct AccountWorkspace: View {
       case .video: VideoDiarySheet(store: store)
       case .voice: LiveVoiceSheet(store: store)
       case .settings: LiveSettings(store: store)
+      case .agentSpace: TormieAgentSpace(store: store)
       case .search:
         LiveSearch(store: store, onSelect: { record in
           sheet = nil
@@ -364,7 +394,7 @@ struct AccountWorkspace: View {
     .sheet(item: $store.selectedRecord) { record in LiveRecordDetail(store: store, record: record) }
     .sheet(isPresented: $reviewVoice) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
     .task(id: store.state?.identity.storageKey) { voiceCapture.bind(identity: store.state?.identity) }
-    .onChange(of: tab) { _, _ in stopVoiceForNavigation(); restoreDock?.cancel(); restoreControls() }
+    .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
@@ -374,7 +404,7 @@ struct AccountWorkspace: View {
     .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation() } }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: voiceOver) { _, _ in restoreControls() }
-    .onDisappear { restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop() }
+    .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop() }
   }
   private var workspaceHeader: some View {
     GlassEffectContainer(spacing: 12) {
@@ -393,7 +423,7 @@ struct AccountWorkspace: View {
           .buttonStyle(.plain).frame(width: 44, height: 44)
           .accessibilityLabel("Open menu").accessibilityIdentifier("workspace-menu")
         Spacer(minLength: 0)
-        Button { sheet = .settings } label: {
+        Button { sheet = .agentSpace } label: {
           HStack(spacing: 6) {
             TormieMark(size: 22)
             Text("Tormie").font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -401,7 +431,7 @@ struct AccountWorkspace: View {
           }.foregroundStyle(liveInk).padding(.horizontal, 12).frame(height: 34)
             .glassEffect(.regular.interactive(), in: .capsule)
         }.frame(minHeight: 44).buttonStyle(TormiePressStyle())
-          .accessibilityLabel("Tormie, open account settings").accessibilityIdentifier("tormie-account-settings")
+          .accessibilityLabel("Tormie, open agent space").accessibilityIdentifier("tormie-agent-space")
           .accessibilityValue(tab == 0 ? "Records" : "Conversation")
         Spacer(minLength: 0)
         Button { sheet = .search } label: { headerSymbol("magnifyingglass") }
@@ -422,18 +452,7 @@ struct AccountWorkspace: View {
   }
   private var captureDock: some View {
     let shortcuts = CaptureShortcuts.decode(storedShortcuts)
-    return ZStack {
-      shortcut(shortcuts[0]).offset(x: captureCollapsed ? 0 : -48)
-        .opacity(captureCollapsed ? 0 : 1)
-        .allowsHitTesting(!captureCollapsed).accessibilityHidden(captureCollapsed)
-      shortcut(shortcuts[2]).offset(x: captureCollapsed ? 0 : 48)
-        .opacity(captureCollapsed ? 0 : 1)
-        .allowsHitTesting(!captureCollapsed).accessibilityHidden(captureCollapsed)
-      shortcut(shortcuts[1]).background(liveInk.opacity(0.055), in: Circle())
-    }.frame(width: captureCollapsed ? 52 : 164, height: 52)
-      .glassEffect(.regular.interactive(), in: .capsule)
-      .frame(maxWidth: .infinity)
-      .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: captureCollapsed)
+    return WorkspaceCaptureChrome(appearance: controls.appearance, actions: shortcuts, shortcut: shortcut)
       .accessibilityIdentifier("capture-toolbar")
       .sensoryFeedback(.impact(weight: .light), trigger: voiceCapture.recording) { _, recording in recording }
       .task(id: voiceNotice) {
@@ -486,7 +505,7 @@ struct AccountWorkspace: View {
     switch action {
     case .start:
       voiceNotice = nil
-      restoreDock?.cancel()
+      controls.restoreDock?.cancel()
       controls.dock.holdsPosition = true
       voiceStartTask = Task {
         await voiceCapture.start()
@@ -519,8 +538,7 @@ struct AccountWorkspace: View {
       .foregroundStyle(liveInk).frame(width: 44, height: 44).contentShape(Circle())
   }
   private func applyControls() {
-    if dockCollapsed != controls.dock.collapsed { dockCollapsed = controls.dock.collapsed }
-    if headerCollapsed != controls.header.collapsed { headerCollapsed = controls.header.collapsed }
+    controls.appearance.update(dock: controls.dock.collapsed, header: controls.header.collapsed)
   }
   private func restoreControls() {
     controls.dock.restore()
@@ -528,8 +546,8 @@ struct AccountWorkspace: View {
     applyControls()
   }
   private func scrollGeometry(_ old: ReadingScrollMetrics, _ new: ReadingScrollMetrics) {
-    if new.offset.isFinite, atStart != (new.offset < 20) { atStart = new.offset < 20 }
-    guard reading, tab == 0, !voiceOver else { return }
+    if new.offset.isFinite { controls.atStart = new.offset < 20 }
+    guard controls.reading, tab == 0, !voiceOver else { return }
     guard let movement = new.movement(since: old) else {
       controls.dock.resetTravel()
       controls.header.resetTravel()
@@ -550,14 +568,14 @@ struct AccountWorkspace: View {
   }
   private func scrollActivity(_ active: Bool) {
     controls.editIntent.scrollActivity(active, at: ProcessInfo.processInfo.systemUptime)
-    reading = active
-    restoreDock?.cancel()
+    controls.reading = active
+    controls.restoreDock?.cancel()
     guard !active else { return }
-    restoreDock = Task {
+    controls.restoreDock = Task {
       do { try await Task.sleep(for: .milliseconds(1100)) } catch { return }
-      guard !Task.isCancelled, !reading else { return }
+      guard !Task.isCancelled, !controls.reading else { return }
       controls.dock.restore()
-      if atStart { controls.header.restore() }
+      if controls.atStart { controls.header.restore() }
       applyControls()
     }
   }
@@ -942,6 +960,11 @@ struct LiveMessageBubble: View {
   let sourceZoom: Namespace.ID
   var onSource: (SourceReference) -> Void
   private var fromUser: Bool { message.role == "user" }
+  private var replySources: [SourceReference] {
+    let sources = message.sources ?? []
+    return !fromUser || sources.contains(where: { $0.purpose == "attachment" }) ? sources : []
+  }
+  private var memorySources: [SourceReference] { fromUser ? [] : message.memorySources ?? [] }
   var body: some View {
     HStack(alignment: .bottom, spacing: 8) {
       if fromUser { Spacer(minLength: 38) }
@@ -979,11 +1002,23 @@ struct LiveMessageBubble: View {
             if let date = RecordTimestamp.date(message.createdAt) { Text(date, style: .time) }
             else { Text("Time unavailable") }
           }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-          if let sources = message.sources, !sources.isEmpty,
-            !fromUser || sources.contains(where: { $0.purpose == "attachment" }) {
+          if !replySources.isEmpty || !memorySources.isEmpty {
             Menu {
-              ForEach(sources) { reference in
-                Button("Open original · version \(reference.version)") { onSource(reference) }
+              if !replySources.isEmpty {
+                Section("Referenced originals") {
+                  ForEach(Array(replySources.enumerated()), id: \.offset) { entry in
+                    let reference = entry.element
+                    Button("Open original · version \(reference.version)") { onSource(reference) }
+                  }
+                }
+              }
+              if !memorySources.isEmpty {
+                Section("Curated Memory sources") {
+                  ForEach(Array(memorySources.enumerated()), id: \.offset) { entry in
+                    let reference = entry.element
+                    Button("Open original · version \(reference.version)") { onSource(reference) }
+                  }
+                }
               }
             } label: {
               Image(systemName: "ellipsis").font(.caption).frame(width: 44, height: 44)

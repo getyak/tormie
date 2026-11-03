@@ -8,6 +8,7 @@ import XCTest
   var config: [String: Any] { (try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-config.json")))) as! [String: Any] }
   var firstID: String { ((config["fixtures"] as! [[String: Any]]).first { $0["index"] as? Int == 0 }!["id"] as! String) }
   var firstCard: XCUIElement { app.descendants(matching: .any)["record-card-" + firstID].firstMatch }
+  var workspaceIdentity: XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "tormie-agent-space", "tormie-account-settings")).firstMatch }
   override func setUpWithError() throws { continueAfterFailure = false }
   override func tearDownWithError() throws { app.terminate() }
   func launch(reduced: Bool = false, large: Bool = false) {
@@ -26,7 +27,7 @@ import XCTest
     XCTAssertEqual(XCTWaiter.wait(for: [condition], timeout: 4), .completed)
   }
   func waitPage(_ page: String, target: XCUIElement) {
-    let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", page), object: app.buttons["tormie-account-settings"])
+    let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", page), object: workspaceIdentity)
     XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 8), .completed, "Expected settled \(page) page")
     let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: target)
     XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 8), .completed, "\(page) controls must be reachable")
@@ -130,7 +131,7 @@ import XCTest
   func test05ReducedMotionAndInterruptedControls() {
     launch(reduced: true)
     for _ in 0..<3 {
-      app.buttons["tormie-account-settings"].tap()
+      workspaceIdentity.tap()
       XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 8))
       snapshot("baseline-reduced-settings")
       if app.buttons["Done"].exists { app.buttons["Done"].tap() }
@@ -195,7 +196,7 @@ import XCTest
     drag(from: CGVector(dx: 0.3, dy: 0.28), to: CGVector(dx: 0.34, dy: 0.28), duration: 0.6, velocity: 30)
     snapshot("baseline-canceled-reveal")
     drag(from: CGVector(dx: 0.8, dy: 0.35), to: CGVector(dx: 0.2, dy: 0.35))
-    let header = app.buttons["tormie-account-settings"]
+    let header = workspaceIdentity
     let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Conversation"), object: header)
     XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 6), .completed)
   }

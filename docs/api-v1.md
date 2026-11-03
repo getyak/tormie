@@ -73,3 +73,13 @@ Raw originals with no caption or transcript can be sent without an AI run. Audio
 ## Product feedback
 
 `POST /feedback` accepts `action: feedback_draft|feedback_file|feedback_check` through the same account/identity protections. This product feedback pipeline is separate from `/records/:id/feedback`, which requests a brief AI response to a record. See [the complete feedback contract](feedback.md) for exact confirmation, public-summary validation, local context, dedupe, rate limits, configuration and execution boundaries. API token scopes are `feedback:read` and `feedback:write`; source-linked operations additionally need `records:read`.
+
+## Agent spaces and task provenance
+
+`GET/POST /agents`, `GET /agents/:id`, `GET /agents/:id/conversation`, `GET/PUT /agents/:id/space`, immutable `/space/versions/:version`, and `/agents/:id/tasks` use the same owned Agent module. Existing `/agent-space` and task aliases resolve to Tormie. Identity, space and task administration require interactive sessions. Space writes use expected versions and durable request identities; task creation remains paused even if an input requests `enabled: true`. Enable, manual Run now and cancellation are explicit actions. Schedules retain bounded execution, per-task active-run exclusion, explicit time zones and missed-occurrence skipping.
+
+Including saved Agent context requires `space:read`; source-bearing context also requires `records:read`. Task output and run-result access require `messages:read`, including when the frozen space is unsaved version zero. Skills are instruction text; adding them does not grant external tool or messaging authority.
+
+Assistant messages and runs may contain `agent_id`, `space_version` and `memory_sources`. The last is an array of exact immutable `SourceReference` snapshots for curated Memory actually admitted to that run's model context. It remains distinct from user-selected `sources`. Readers without the required space/source scopes receive `memory_sources: []` and `memory_sources_redacted: true`. Message provenance is preserved in persistence, pagination and synchronization; source deletion invalidates dependent future context.
+
+`GET /messages` now includes its resolved top-level `conversation_id`, including empty pages. Omitting a conversation always selects the existing primary conversation. Account-wide `/sync` still includes other owned Agents' conversations: a client displaying only Tormie's default chat must filter messages by that primary ID while advancing the shared cursor. Clients interoperating with older responses can infer it from a populated primary page; they must not infer it from an arbitrary sync event.

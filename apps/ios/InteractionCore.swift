@@ -1,4 +1,16 @@
 import Foundation
+import Observation
+
+/// Only the two floating chrome views read this state. The record list and page
+/// controller receive the reference without observing collapse transitions.
+@MainActor @Observable final class ReadingChromeState {
+ private(set) var dockCollapsed = false
+ private(set) var headerCollapsed = false
+ func update(dock: Bool, header: Bool) {
+  if dockCollapsed != dock { dockCollapsed = dock }
+  if headerCollapsed != header { headerCollapsed = header }
+ }
+}
 
 struct ReplyJob: Codable, Equatable {
  var parts:[String]
@@ -105,9 +117,6 @@ struct RecordSwipeDirection {
  static func prioritizesRow(x:Double,y:Double,revealed:Bool)->Bool {
   guard x.isFinite,y.isFinite,abs(x)>abs(y)*1.5 else{return false}
   return revealed || x>0
- }
- static func opensConversation(x:Double,y:Double,closing:Bool)->Bool {
-  !closing && x.isFinite && y.isFinite && x < -60 && abs(x)>abs(y)*1.5
  }
 }
 
