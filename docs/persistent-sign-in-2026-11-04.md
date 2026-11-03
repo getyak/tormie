@@ -1,6 +1,6 @@
 # Persistent sign-in
 
-Status: implemented for GET-378; required CI is blocked by GitHub billing. Independent review corrections are awaiting re-review. Distribution is separate.
+Status: implemented and independently reviewed for GET-378; required CI is blocked by GitHub billing. Distribution is separate.
 
 The owner requested long-lived Web/iOS sign-in and quick return to the workspace. Keep the current Node/SQLite service, HTTP-only browser cookie and device-only Keychain. Interactive sessions receive a 400-day sliding lifetime, renewed at most daily through authenticated use. Expired/revoked credentials remain invalid, scoped API tokens keep fixed expiry, and explicit logout still revokes access. Existing unexpired sessions upgrade on their next verified request.
 
@@ -15,9 +15,9 @@ Review focus: revoked credentials must not renew; expected-account mismatch must
 
 ## Verification
 
-Local: the new 400-day regression failed on the baseline's 14-day session, then passed after implementation. All 19 HTTP/identity-context tests passed, including a partial-body old-account response finishing after sign-out and replacement login. `npm run check`, Python fixture syntax, shell syntax and `git diff --check` passed. Only lightweight checks ran on the shared host because its resource pause is active.
+Local: the new 400-day regression failed on the baseline's 14-day session, then passed after implementation. All 19 HTTP/identity-context tests passed, including a partial-body old-account response finishing after sign-out and replacement login. Another 27 Store/OAuth regressions passed (46 total). `npm run check`, Python fixture syntax, shell syntax and `git diff --check` passed. Only lightweight checks ran on the shared host because its resource pause is active.
 
-The independent review found two P2 races: asynchronous data responses could overwrite a newer cookie, and native sign-out during early restoration could leave no configured entrance. The corrections restrict cookie reissue to synchronous session discovery, add daily expected-owner checks for long-open Web tabs, and independently discover public sign-in configuration. Web also enters a verified session before configuration finishes. The new synthetic regressions cover these paths; re-review and unrun browser/native checks remain distinct.
+The independent review found two P2 races: asynchronous data responses could overwrite a newer cookie, and native sign-out during early restoration could leave no configured entrance. The corrections restrict cookie reissue to synchronous session discovery, add daily expected-owner checks for long-open Web tabs, and independently discover public sign-in configuration. Web also enters a verified session before configuration finishes. A follow-up Web sign-out/configuration finding was corrected by rediscovering public configuration before showing sign-in choices. Final review of code at `9af158c` found no outstanding P0/P1/P2. The new synthetic regressions cover these paths; code review does not replace the unrun browser/native checks.
 
 The first service/Web CI run did not start any step: GitHub reported failed account payments or a spending limit. The native job was still queued at the last check. Required CI has not passed; merge and issue completion remain gated. The shared host pause was not removed to bypass this restriction.
 
