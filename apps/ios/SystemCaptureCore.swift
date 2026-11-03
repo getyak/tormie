@@ -1,0 +1,277 @@
+import CryptoKit
+import Foundation
+import Darwin
+
+enum SystemCaptureError: LocalizedError {
+  case unavailable, signIn, busy, empty, tooLarge, unsupported, conflict, damaged
+  var errorDescription: String? {
+    switch self {
+    case .unavailable: "Quick capture is unavailable in this build. Open Tormie to record."
+    case .signIn: "Open Tormie and sign in before using quick capture. Your existing originals remain saved."
+    case .busy: "Another capture is being saved. Try again in a moment."
+    case .empty: "Write something or choose an original before saving."
+    case .tooLarge: "Choose up to 20 items, 25 MB in total, and text shorter than 256 KB."
+    case .unsupported: "This original cannot be opened. Keep it in the source app and try another format."
+    case .conflict: "This capture already has a saved original. Start a new capture for your changes."
+    case .damaged: "A saved capture could not be read. Its original files have not been removed."
+    }
+  }
+}
+
+struct SystemCaptureAccount: Codable, Equatable, Sendable {
+  let origin: String
+  let userID: UUID
+  init(origin: String, userID: UUID) throws {
+    guard var parts = URLComponents(string: origin), let host = parts.host?.lowercased(),
+      parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+      parts.path.isEmpty || parts.path == "/",
+      parts.scheme == "https" || (parts.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(host))
+    else { throw SystemCaptureError.signIn }
+    parts.host = host; parts.path = ""
+    guard let normalized = parts.url?.absoluteString else { throw SystemCaptureError.signIn }
+    self.origin = normalized; self.userID = userID
+  }
+  var key: String { SHA256.hash(data: Data((origin + "|" + userID.uuidString.lowercased()).utf8)).map { String(format: "%02x", $0) }.joined() }
+}
+struct SystemCaptureContext: Codable, Equatable, Sendable {
+  let account: SystemCaptureAccount
+  let generation: UUID
+  let expiresAt: Date
+}
+enum SystemCaptureMode: String, Codable, CaseIterable, Sendable {
+  case write, voice, attachment, search
+  var url: URL { URL(string: "tormie://capture?mode=" + rawValue)! }
+  init?(url: URL) {
+    guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      parts.scheme == "tormie", parts.host == "capture", parts.user == nil, parts.password == nil,
+      parts.port == nil, parts.path.isEmpty, parts.fragment == nil,
+      let items = parts.queryItems, items.count == 1, items[0].name == "mode",
+      let raw = items[0].value, let mode = Self(rawValue: raw) else { return nil }
+    self = mode
+  }
+}
+struct SystemCaptureRoute: Codable, Identifiable, Sendable {
+  var id = UUID()
+  let mode: SystemCaptureMode
+  let context: SystemCaptureContext
+  var createdAt = Date()
+}
+struct SystemCaptureFileInput: Sendable {
+  let url: URL
+  let filename: String
+  let mime: String
+}
+struct SystemCaptureFile: Codable, Identifiable, Equatable, Sendable {
+  var id = UUID()
+  let filename: String
+  let mime: String
+  let size: Int
+  let sha256: String
+}
+struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
+  let id: UUID
+  let account: SystemCaptureAccount
+  let text: String
+  let suppliedText: String?
+  let sourceURLs: [String]
+  let channel: String
+  let createdAt: Date
+  let timezone: String
+  let files: [SystemCaptureFile]
+  var uploadedAssets: [UUID: Data] = [:]
+  var frozenBody: Data?
+}
+
+/// Credential-free, cross-process staging. All identifiers become paths only
+/// after decoding as UUIDs; the original manifest is the commit point.
+struct SystemCaptureJournal: Sendable {
+  static let appGroup = "group.com.tormie.capture"
+  static let maximumBytes = 25 * 1024 * 1024
+  let root: URL
+  static func live() throws -> Self {
+    guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else { throw SystemCaptureError.unavailable }
+    return Self(root: url.appendingPathComponent("SystemCapture", isDirectory: true))
+  }
+  private var contextURL: URL { root.appendingPathComponent("active.json") }
+  private func locked<T>(_ body: () throws -> T) throws -> T {
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let fd = open(root.appendingPathComponent("journal.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
+    guard fd >= 0 else { throw SystemCaptureError.unavailable }
+    defer { close(fd) }
+    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw SystemCaptureError.busy }
+    defer { flock(fd, LOCK_UN) }
+    return try body()
+  }
+  private func write<T: Encodable>(_ item: T, to url: URL) throws {
+    let data = try JSONEncoder().encode(item)
+    #if os(iOS)
+    try data.write(to: url, options: [.atomic, .completeFileProtection])
+    #else
+    try data.write(to: url, options: .atomic)
+    #endif
+  }
+  private func read<T: Decodable>(_ type: T.Type, at url: URL) throws -> T {
+    let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+    guard info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? Int.max) <= 2 * 1024 * 1024 else { throw SystemCaptureError.damaged }
+    return try JSONDecoder().decode(type, from: Data(contentsOf: url))
+  }
+  func currentContext(at now: Date = Date()) throws -> SystemCaptureContext {
+    guard let context = try? read(SystemCaptureContext.self, at: contextURL), context.expiresAt > now,
+      (try? SystemCaptureAccount(origin: context.account.origin, userID: context.account.userID)) == context.account
+    else { throw SystemCaptureError.signIn }
+    return context
+  }
+  private func validate(_ context: SystemCaptureContext) throws {
+    guard try currentContext() == context else { throw SystemCaptureError.signIn }
+  }
+  func activate(_ account: SystemCaptureAccount) throws -> SystemCaptureContext {
+    try locked {
+      if let old = try? currentContext(), old.account == account, old.expiresAt.timeIntervalSinceNow > 3600 { return old }
+      let next = SystemCaptureContext(account: account, generation: UUID(), expiresAt: Date().addingTimeInterval(24 * 3600))
+      try write(next, to: contextURL)
+      return next
+    }
+  }
+  func deactivate() throws {
+    // Revocation cannot wait behind an extension copying files. Its final
+    // generation check observes this atomic unlink and rejects the save.
+    if FileManager.default.fileExists(atPath: contextURL.path) { try FileManager.default.removeItem(at: contextURL) }
+    let routes = root.appendingPathComponent("routes.json")
+    if FileManager.default.fileExists(atPath: routes.path) { try FileManager.default.removeItem(at: routes) }
+  }
+  private func folder(_ account: SystemCaptureAccount, id: UUID) -> URL {
+    root.appendingPathComponent(account.key, isDirectory: true).appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
+  }
+  private func manifest(_ receipt: SystemCaptureReceipt) -> URL { folder(receipt.account, id: receipt.id).appendingPathComponent("receipt.json") }
+
+  func stage(id: UUID = UUID(), context: SystemCaptureContext, text: String,
+    suppliedText: String? = nil, sourceURLs: [String] = [], channel: String = "shortcut",
+    files: [SystemCaptureFileInput] = []) throws -> SystemCaptureReceipt {
+    guard text.utf8.count <= 256_000, (suppliedText?.utf8.count ?? 0) <= 256_000,
+      files.count <= 20, sourceURLs.count <= 20 else { throw SystemCaptureError.tooLarge }
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { throw SystemCaptureError.empty }
+    guard ["shortcut", "share", "voice", "quick-editor"].contains(channel), sourceURLs.allSatisfy({ raw in
+      guard raw.utf8.count <= 8192, let p = URLComponents(string: raw) else { return false }
+      return ["https", "http"].contains(p.scheme ?? "") && p.host != nil && p.user == nil && p.password == nil
+    }) else { throw SystemCaptureError.unsupported }
+    return try locked {
+      try validate(context)
+      let destination = folder(context.account, id: id)
+      let finalManifest = destination.appendingPathComponent("receipt.json")
+      if FileManager.default.fileExists(atPath: finalManifest.path) {
+        let existing = try read(SystemCaptureReceipt.self, at: finalManifest)
+        guard existing.account == context.account, existing.id == id, existing.text == text,
+          existing.suppliedText == suppliedText, existing.sourceURLs == sourceURLs,
+          existing.channel == channel, existing.files.count == files.count else { throw SystemCaptureError.conflict }
+        // Retry must not silently accept changed incoming bytes.
+        for (saved, input) in zip(existing.files, files) {
+          guard saved.filename == String(input.filename.prefix(200)), saved.mime == input.mime,
+            try hash(input.url).sha == saved.sha256 else { throw SystemCaptureError.conflict }
+        }
+        return existing
+      }
+      let temporary = root.appendingPathComponent("staging-" + UUID().uuidString, isDirectory: true)
+      try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: temporary) }
+      var originals: [SystemCaptureFile] = []; var total = 0
+      for input in files {
+        guard !input.mime.isEmpty, input.mime.utf8.count <= 120 else { throw SystemCaptureError.unsupported }
+        let info = try input.url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize, size > 0 else { throw SystemCaptureError.unsupported }
+        total += size; guard total <= Self.maximumBytes else { throw SystemCaptureError.tooLarge }
+        let fingerprint = try hash(input.url)
+        guard fingerprint.size == size else { throw SystemCaptureError.damaged }
+        let file = SystemCaptureFile(filename: String(input.filename.prefix(200)), mime: input.mime, size: size, sha256: fingerprint.sha)
+        let copy = temporary.appendingPathComponent(file.id.uuidString.lowercased())
+        try FileManager.default.copyItem(at: input.url, to: copy)
+        guard try hash(copy).sha == file.sha256 else { throw SystemCaptureError.damaged }
+        #if os(iOS)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copy.path)
+        #endif
+        originals.append(file)
+      }
+      try validate(context)
+      let receipt = SystemCaptureReceipt(id: id, account: context.account, text: text, suppliedText: suppliedText,
+        sourceURLs: sourceURLs, channel: channel, createdAt: Date(), timezone: TimeZone.current.identifier, files: originals)
+      try write(receipt, to: temporary.appendingPathComponent("receipt.json"))
+      try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try FileManager.default.moveItem(at: temporary, to: destination)
+      let confirmed = try read(SystemCaptureReceipt.self, at: finalManifest)
+      guard confirmed.id == id, confirmed.account == context.account else { throw SystemCaptureError.damaged }
+      return confirmed
+    }
+  }
+  func pending(account: SystemCaptureAccount) throws -> [SystemCaptureReceipt] {
+    try locked {
+      let parent = root.appendingPathComponent(account.key)
+      guard FileManager.default.fileExists(atPath: parent.path) else { return [] }
+      return try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil).compactMap { directory in
+        guard UUID(uuidString: directory.lastPathComponent) != nil else { return nil }
+        let value = try read(SystemCaptureReceipt.self, at: directory.appendingPathComponent("receipt.json"))
+        guard value.account == account, directory.lastPathComponent == value.id.uuidString.lowercased() else { throw SystemCaptureError.damaged }
+        return value
+      }.sorted { $0.createdAt < $1.createdAt }
+    }
+  }
+  func checkpoint(_ receipt: SystemCaptureReceipt, context: SystemCaptureContext) throws {
+    try locked {
+      try validate(context)
+      guard context.account == receipt.account else { throw SystemCaptureError.signIn }
+      let original = try read(SystemCaptureReceipt.self, at: manifest(receipt))
+      guard original.id == receipt.id, original.account == receipt.account, original.createdAt == receipt.createdAt,
+        original.timezone == receipt.timezone, original.text == receipt.text, original.files == receipt.files, original.sourceURLs == receipt.sourceURLs,
+        original.suppliedText == receipt.suppliedText, original.channel == receipt.channel,
+        original.frozenBody == nil || original.frozenBody == receipt.frozenBody else { throw SystemCaptureError.conflict }
+      try write(receipt, to: manifest(receipt))
+    }
+  }
+  func bytes(_ file: SystemCaptureFile, receipt: SystemCaptureReceipt) throws -> Data {
+    guard receipt.files.contains(file) else { throw SystemCaptureError.damaged }
+    let url = folder(receipt.account, id: receipt.id).appendingPathComponent(file.id.uuidString.lowercased())
+    let fingerprint = try hash(url)
+    guard fingerprint.size == file.size, fingerprint.sha == file.sha256 else { throw SystemCaptureError.damaged }
+    return try Data(contentsOf: url, options: .mappedIfSafe)
+  }
+  func acknowledge(_ receipt: SystemCaptureReceipt, context: SystemCaptureContext) throws {
+    try locked {
+      try validate(context)
+      guard context.account == receipt.account else { throw SystemCaptureError.signIn }
+      try FileManager.default.removeItem(at: folder(receipt.account, id: receipt.id))
+    }
+  }
+  func enqueueRoute(_ mode: SystemCaptureMode) throws {
+    try locked {
+      let context = try currentContext()
+      let target = root.appendingPathComponent("routes.json")
+      var routes = (try? read([SystemCaptureRoute].self, at: target)) ?? []
+      routes = routes.filter { $0.context == context && Date().timeIntervalSince($0.createdAt) < 60 }
+      guard routes.count < 8 else { throw SystemCaptureError.busy }
+      routes.append(SystemCaptureRoute(mode: mode, context: context))
+      try write(routes, to: target)
+    }
+  }
+  func takeRoutes(context: SystemCaptureContext) throws -> [SystemCaptureRoute] {
+    try locked {
+      try validate(context)
+      let target = root.appendingPathComponent("routes.json")
+      let routes = (try? read([SystemCaptureRoute].self, at: target)) ?? []
+      if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+      return routes.filter { $0.context == context && Date().timeIntervalSince($0.createdAt) < 60 }
+    }
+  }
+  private func hash(_ url: URL) throws -> (sha: String, size: Int) {
+    let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+    guard info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? Int.max) <= Self.maximumBytes else { throw SystemCaptureError.unsupported }
+    let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
+    var digest = SHA256(); var size = 0
+    while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+      size += chunk.count; guard size <= Self.maximumBytes else { throw SystemCaptureError.tooLarge }
+      digest.update(data: chunk)
+    }
+    return (digest.finalize().map { String(format: "%02x", $0) }.joined(), size)
+  }
+}
+
+extension Notification.Name {
+  static let tormieSystemCapture = Notification.Name("tormie.system-capture.route")
+}

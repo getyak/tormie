@@ -145,3 +145,7 @@ while [ ! -s "$TORMIE_AGENT_PORT" ]; do
 done
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentSpaceCore.swift AgentSpaceModel.swift Tests/AgentSpaceModelTests.swift -o build/agent-space-model-tests
 build/agent-space-model-tests "http://127.0.0.1:$(cat "$TORMIE_AGENT_PORT")"
+
+# Credential-free system capture, real filesystem boundaries.
+xcrun swiftc SystemCaptureCore.swift Tests/SystemCaptureTests.swift -o build/system-capture-tests
+build/system-capture-tests

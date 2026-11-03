@@ -39,6 +39,7 @@ jobs:
         run: |
           bash apps/ios/test.sh
           bash apps/ios/build.sh
+          bash apps/ios/verify-extensions.sh
       - name: Exercise the synthetic workspace
         run: |
           mkdir -p "$RUNNER_TEMP/tormie-native-ui"

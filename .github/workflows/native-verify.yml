@@ -22,4 +22,6 @@ jobs:
       - name: Verify native behavior without signing or uploading
         run: |
           bash apps/ios/test.sh
+          command -v xcodegen >/dev/null || brew install xcodegen
+          bash apps/ios/verify-extensions.sh
           node --test scripts/release/internal-distribution.test.mjs

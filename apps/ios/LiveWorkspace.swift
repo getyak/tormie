@@ -112,10 +112,17 @@ struct LiveWorkspace: View {
                value: store.session != nil)
     .sensoryFeedback(.success, trigger: store.session != nil) { _, signedIn in signedIn }
     .tint(liveGreen).preferredColorScheme(.light)
-    .task { await store.configure() }
+    .task { await store.configure(); await SystemCaptureBridge.shared.resume(store) }
+    .onChange(of: store.state?.identity.storageKey) { _, _ in SystemCaptureBridge.shared.bind(store) }
+    .onOpenURL { url in
+      if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .tormieSystemCapture)) { _ in
+      Task { await SystemCaptureBridge.shared.resume(store) }
+    }
     .onChange(of: phase) { _, next in
       if next == .active, store.session != nil {
-        Task { await store.resume() }
+        Task { await store.resume(); await SystemCaptureBridge.shared.resume(store) }
       } else if next == .background {
         store.pause()
       }
@@ -324,6 +331,8 @@ private struct WorkspaceCaptureChrome<Shortcut: View>: View {
 }
 struct AccountWorkspace: View {
   @Bindable var store: WorkspaceStore
+  @State private var systemCapture = SystemCaptureBridge.shared
+  @State private var systemCaptureSheet: SystemCaptureRoute?
   @State private var tab = 0
   @State private var sheet: WorkspaceSheet?
   @State private var editingRecord: ServiceRecord?
@@ -411,6 +420,7 @@ struct AccountWorkspace: View {
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
     .sheet(item: $editingCapture) { CaptureDraftEditor(store: store, selection: $0) }
+    .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute() }) { request in SystemCaptureEditor(request: request) }
     .sheet(item: $store.selectedRecord) { record in LiveRecordDetail(store: store, record: record) }
     .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
       attachmentActions
@@ -418,7 +428,11 @@ struct AccountWorkspace: View {
     .sheet(isPresented: $reviewVoice) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
     .task(id: store.state?.identity.storageKey) { voiceCapture.bind(identity: store.state?.identity) }
     .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
-    .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } else { consumeSystemRoute() } }
+    .onChange(of: systemCapture.route?.id) { _, _ in consumeSystemRoute() }
+    .onChange(of: editingRecord?.id) { _, next in if next == nil { consumeSystemRoute() } }
+    .onChange(of: store.selectedRecord?.id) { _, next in if next == nil { consumeSystemRoute() } }
+    .onAppear { consumeSystemRoute() }
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: voiceActive) { _, active in
@@ -464,6 +478,16 @@ struct AccountWorkspace: View {
           .buttonStyle(.plain).frame(width: 44, height: 44)
           .accessibilityLabel("Search records").accessibilityIdentifier("workspace-search")
       }.padding(.horizontal, 16).frame(height: 56)
+    }
+  }
+  private func consumeSystemRoute() {
+    guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
+      editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, !reviewVoice else { return }
+    restoreControls()
+    switch route.mode {
+    case .write, .attachment: systemCaptureSheet = route
+    case .voice: sheet = .voice; systemCapture.finishRoute()
+    case .search: sheet = .search; systemCapture.finishRoute()
     }
   }
   private func headerSymbol(_ symbol: String) -> some View {

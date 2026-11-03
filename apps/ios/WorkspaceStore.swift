@@ -168,6 +168,9 @@ import Observation
     try await activate(next)
   }
   func activate(_ next: ServiceSession) async throws {
+    #if os(iOS)
+    if session?.user.id != next.user.id { SystemCaptureBridge.shared.invalidate() }
+    #endif
     scheduleChatDraftSave(immediate: true)
     guard let url = URL(string: serverAddress) else { throw WorkspaceError.invalidServer }
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
@@ -230,6 +233,9 @@ import Observation
     if session == nil { error = WorkspaceError.notAuthenticated.localizedDescription }
   }
   func logout(revoke: Bool = true) async {
+    #if os(iOS)
+    SystemCaptureBridge.shared.invalidate()
+    #endif
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()

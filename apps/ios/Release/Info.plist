@@ -57,5 +57,32 @@
 	<string>Show live captions on this device while you record. Original audio is kept separately.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Show recent photos in the attachment tray. Only photos you select are attached.</string>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.tormie.capture.write</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Write a Record</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>square.and.pencil</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.tormie.capture.voice</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Record Voice</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>mic</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.tormie.capture.search</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Search Records</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>magnifyingglass</string>
+		</dict>
+	</array>
 </dict>
 </plist>

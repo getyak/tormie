@@ -56,6 +56,7 @@ struct ServiceConfig: Decodable, Sendable {
   var capabilities: Capabilities
 }
 struct RecordMetadata: Codable, Equatable, Sendable {
+  var systemCapture: SystemCaptureProvenance? = nil
   var source: String?
   var sourceID: String?
   var timezone: String?
@@ -66,11 +67,17 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var transcript: TranscriptProvenance?
   var textLayer: String?
   enum CodingKeys: String, CodingKey {
-    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer
+    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture
     case sourceID = "sourceId"
     case timezone
     case originalHTML = "originalHtml"
   }
+}
+struct SystemCaptureProvenance: Codable, Equatable, Sendable {
+  var channel: String
+  var sourceURLs: [String]
+  var suppliedText: String?
+  enum CodingKeys: String, CodingKey { case channel, suppliedText; case sourceURLs = "sourceUrls" }
 }
 struct TranscriptProvenance: Codable, Equatable, Sendable {
   var provider: String

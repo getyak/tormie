@@ -1,0 +1,46 @@
+import Foundation
+
+@main struct SystemCaptureTests {
+  static func check(_ value: Bool) { precondition(value) }
+  static func main() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let journal = SystemCaptureJournal(root: root)
+    let a = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
+    let b = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
+    let context = try journal.activate(a)
+    let id = UUID()
+    let saved = try journal.stage(id: id, context: context, text: "  Original\nwords  ")
+    precondition(saved.text == "  Original\nwords  ")
+    check(try journal.pending(account: a).count == 1)
+    _ = try journal.stage(id: id, context: context, text: "  Original\nwords  ")
+    check(try journal.pending(account: a).count == 1)
+    do { _ = try journal.stage(id: id, context: context, text: "changed"); fatalError("Retry overwrote an original") } catch SystemCaptureError.conflict {}
+    do { _ = try journal.stage(context: context, text: " \n"); fatalError("Blank capture acknowledged") } catch SystemCaptureError.empty {}
+    try journal.deactivate()
+    do { _ = try journal.stage(context: context, text: "late"); fatalError("Logout did not revoke capture") } catch SystemCaptureError.signIn {}
+    _ = try journal.activate(b)
+    do { _ = try journal.stage(context: context, text: "wrong account"); fatalError("Stale owner accepted") } catch SystemCaptureError.signIn {}
+    check(try journal.pending(account: b).isEmpty)
+    let restored = try journal.activate(a)
+    precondition(restored.generation != context.generation)
+    check(try journal.pending(account: a).first?.id == id)
+    var frozen = saved; frozen.frozenBody = Data("frozen-original".utf8)
+    try journal.checkpoint(frozen, context: restored)
+    check(try SystemCaptureJournal(root: root).pending(account: a).first?.frozenBody == Data("frozen-original".utf8))
+    let file = root.appendingPathComponent("input.txt")
+    try Data([0, 1, 2, 255]).write(to: file)
+    let media = try journal.stage(context: restored, text: "", files: [.init(url: file, filename: "original.txt", mime: "application/octet-stream")])
+    check(try journal.bytes(media.files[0], receipt: media) == Data([0, 1, 2, 255]))
+    do { _ = try journal.stage(context: restored, text: String(repeating: "x", count: 256_001)); fatalError("Oversize text accepted") } catch SystemCaptureError.tooLarge {}
+    do { _ = try journal.stage(context: restored, text: "", files: Array(repeating: .init(url: file, filename: "x", mime: "text/plain"), count: 21)); fatalError("Too many files accepted") } catch SystemCaptureError.tooLarge {}
+    let symlink = root.appendingPathComponent("alias.txt")
+    try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: file)
+    do { _ = try journal.stage(context: restored, text: "", files: [.init(url: symlink, filename: "x", mime: "text/plain")]); fatalError("Symlink accepted") } catch SystemCaptureError.unsupported {}
+    precondition(SystemCaptureMode(url: URL(string: "tormie://capture?mode=write")!) == .write)
+    for raw in ["tormie://auth-callback?mode=voice", "tormie://capture?mode=voice&text=private", "tormie://capture?mode=voice&mode=write", "https://capture?mode=write"] {
+      precondition(SystemCaptureMode(url: URL(string: raw)!) == nil)
+    }
+    print("System capture: owner revocation, durable originals, retry/frozen replay, byte retention, limits and safe routes passed.")
+  }
+}

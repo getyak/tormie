@@ -432,6 +432,7 @@ struct LiveSettings: View {
           }
         }
         CaptureShortcutSettings()
+        SystemCaptureSettings()
         Section("Capture") {
           Toggle("Brief AI response after saving", isOn: $store.aiAfterCapture).onChange(
             of: store.aiAfterCapture
@@ -598,6 +599,17 @@ struct LiveRecordDetail: View {
           if let meta = current.meta {
             VStack(alignment: .leading, spacing: 8) {
               Text("Source").font(.headline)
+              if let capture = meta.systemCapture {
+                Text(capture.channel == "share" ? "Shared original" : "Quick capture")
+                ForEach(capture.sourceURLs, id: \.self) { raw in
+                  if let url = URL(string: raw), ["https", "http"].contains(url.scheme ?? "") {
+                    Link(raw, destination: url).font(.footnote)
+                  }
+                }
+                if let supplied = capture.suppliedText, supplied != current.text {
+                  DisclosureGroup("Originally supplied text") { Text(supplied).textSelection(.enabled) }
+                }
+              }
               Text(meta.source ?? "Unknown source")
               if let id = meta.sourceID { Text(id).font(.caption).textSelection(.enabled) }
               if let hash = meta.sourceHash {

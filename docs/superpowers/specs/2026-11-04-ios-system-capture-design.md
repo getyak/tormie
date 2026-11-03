@@ -2,7 +2,7 @@
 
 Date: November 4, 2026, Asia/Shanghai. Issue: [GET-379](https://linear.app/getyak/issue/GET-379/design-faster-ios-capture-quiet-notifications-and-live-activities).
 
-Status: proposed design selected by the agent for review; not owner-approved product policy, implemented functionality or release evidence. Publishing or merging this document accepts a research deliverable, not the proposed behavior. See the [source audit and platform research](../../research/2026-11-04-ios-system-capture.md).
+Status: the owner requested implementation of this design on November 4. Implementation follows the [execution plan](../plans/2026-11-04-ios-system-capture.md); shipping and acceptance remain separate. Newer GET-376 instructions supersede the five-second routine-creation Undo and device-only captions below: new system routes save originals without a creation delay or automatic recognition/provider request. See the [source audit and platform research](../../research/2026-11-04-ios-system-capture.md).
 
 ## Intended outcome
 
