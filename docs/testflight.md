@@ -170,3 +170,9 @@ was changed. The full local results and first failures remain in
 Installation and connected behavior still use the approved private network.
 Physical microphone/ASR/Photos permission flows, VoiceOver speech, haptics and
 device frame pacing remain separate acceptance under GET-367.
+
+## 0.1.11 voice release gate — November 4, 2026
+
+The owner requested merge and publication of GET-376. One serial local run retained the global pause and existing Simulator. Local verification passed 315 service/Web/tooling tests with one optional FFmpeg discovery-path skip, 432 Swift checks, three fixture checks, five audit-runner checks, three distribution checks, the complete Simulator build and all 14 optimized synthetic UI cases. First failures and corrections are retained in [the voice verification record](native-voice-refinement-2026-11-04.md). Independent review found no remaining actionable P0/P1/P2.
+
+GitHub account billing/spending restrictions still prevent hosted checks from executing. These actual passing local checks and the owner's publication request are the release basis; no hosted success, protection/billing change or old-tag move is used. Version 0.1.11 targets only the existing Private Preview internal group. Signing/upload, Apple processing, group availability and the private-service activation will be recorded from their actual receipts.
