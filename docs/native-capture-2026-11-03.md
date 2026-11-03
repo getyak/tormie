@@ -1,6 +1,6 @@
 # Native fluid navigation and capture
 
-Issue: GET-372. Baseline: `39ff98c` (Tormie 0.1.8 source), then integrated upstream `74f2e13` (recording module and card hold). Status: implemented and locally verified in PR #18; signed publication is tracked separately.
+Issue: GET-372. Baseline: `39ff98c` (Tormie 0.1.8 source), then integrated upstream `74f2e13` (recording module and card hold). Status: implemented in merged PR #18, locally verified and published as 0.1.10 (1011) to the existing Private Preview group.
 
 ## Behavior
 
@@ -112,3 +112,10 @@ existing distribution certificate with entitlements identical to the previous
 profile. No certificate/key, role, account or tester audience was expanded.
 Physical microphone/ASR/Photos permissions, VoiceOver speech and touch/frame
 pacing remain device acceptance work under GET-367.
+
+Publication readback confirmed 0.1.10 (1011), Apple VALID/INTERNAL_ONLY and
+Private Preview IN_BETA_TESTING. The initial signing prompt and post-upload API
+readback timeout are retained as separate attempts; recovery used the existing
+matching signing identity and resumed the existing build without another upload.
+See [the verified publication record](testflight.md). Device acceptance remains
+separate from these source, Simulator and distribution results.
