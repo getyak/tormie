@@ -1,5 +1,15 @@
 # Tormie API v1 implementation contract
 
+## November 4 voice additions (source implementation; deployment pending)
+
+- `GET /config` adds `voice: { provider, record_transcript: true }`, identifying the configured service rather than a provider fallback.
+- `POST /voice/transcribe` also accepts JSON `{ asset_id }` for an already uploaded owned asset. This form requires `records:read`, `records:write` and `agent:run`; the existing binary-upload form retains its prior scopes. With an `Idempotency-Key`, a completed response is replayed for the same asset without another ASR request; reuse for another asset returns a conflict. Failures preserve the uploaded asset.
+- `POST /records/:id/transcript` accepts `{ expected_version }` and a bounded `Idempotency-Key`. It requires all three scopes above, an owned audio record and the current version. It refuses to replace original written captions. A successful provider result creates a new immutable version with `text_layer: derived_transcript` and transcript provider/original-asset provenance. Previous versions and original bytes remain unchanged. A completed keyed request is replayed without recognition; stale versions are rejected before dispatch.
+- Only one ASR/conversion request runs at once. Additional requests receive retryable `429 voice_busy`. Provider failure never selects a different provider or substitutes local preview captions.
+- Native captures may include `meta.audio_duration_seconds` and `meta.transcription_failed`; these describe playback duration and recoverable failure, not original speech or model success.
+
+These are additive source contracts. [The refinement record](native-voice-refinement-2026-11-04.md) separates local, provider, CI, deployment and device evidence.
+
 Status: active implementation contract. The October 30 baseline runs on the owner-private shared service, with actual acceptance recorded in [the delivery record](delivery-2026-10-30.md). The October 31 conversation-media additions and retry-order correction are deployed as `20261031-composer-0.1.3`; [operations](operations.md) records real HTTPS/provider checks. Native publication remains separate; see [the release record](testflight.md).
 
 Base path: `/api/v1`. All timestamps are ISO 8601 with offsets; user IDs are stable Tormie UUIDs. The backend origin plus user ID defines a realm. New provider identities never merge existing accounts by email, including verified matches. Google/Apple identities link only after authenticating the existing account and matching its verified email. Different emails, including Apple private-relay addresses, use separate accounts; historical cross-email bindings are rejected.

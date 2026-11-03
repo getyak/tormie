@@ -762,7 +762,8 @@ import Observation
           // it is never removed by a failed network or metadata checkpoint.
         }
         notice = "Saved and synced."
-        if aiAfterCapture, config?.capabilities.ai == true {
+        if aiAfterCapture, config?.capabilities.ai == true,
+          capture.kind != "audio" || !response.record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           do {
             let run = try await client.feedback(response.record)
             guard stamp == generation else { return }

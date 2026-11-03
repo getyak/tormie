@@ -551,8 +551,12 @@ struct AccountWorkspace: View {
     guard voiceCapture.recording else { stopVoiceForNavigation(); return }
     voiceStartTask?.cancel(); voiceCancelArmed = false; voiceHolding = false; voiceLocked = false
     controls.dock.holdsPosition = false
+    let finishedID = voiceCapture.selectedID
     voiceCapture.stop()
-    guard let url = voiceCapture.savedURL, let draft = voiceCapture.selected else { return }
+    guard voiceCapture.selectedID == finishedID, let url = voiceCapture.savedURL, let draft = voiceCapture.selected else {
+      voiceCapture.error = "This recording couldn’t be prepared. Check saved recordings before sending again."
+      return
+    }
     let transcribe = store.canTranscribeVoice && store.transcribeNewVoice
     let duration = voiceCapture.duration
     // A new recording or navigation may cancel microphone startup. It must not

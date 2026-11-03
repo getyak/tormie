@@ -38,10 +38,10 @@ extension WorkspaceDisk {
     store.messageDraft = "Newer composer stays here"
     check(await store.resendCapture(undone, text: "An edited derived caption"), "Edited original can be sent again")
     check(store.messageDraft == "Newer composer stays here" && store.captureDrafts.isEmpty, "Resend leaves a newer composer unchanged")
-    while try await disk.load(identity: owner)?.pending.items.first?.notBefore == .distantFuture { await Task.yield() }
-    await Task.yield()
     check(store.pending[0].notBefore == nil, "Resending a recovered capture does not introduce another Undo delay")
-    await store.flush() // fixture commits then loses its acknowledgement
+    await Task.yield()
+    while store.syncing { try await Task.sleep(for: .milliseconds(10)) }
+    if store.pending.first?.frozenBody == nil { await store.flush() } // fixture commits then loses its acknowledgement
     check(store.pending.first?.frozenBody != nil, "Lost acknowledgement retains frozen media body")
     await store.flush()
     check(store.pending.isEmpty && store.records.count == 1, "Retry acknowledges one original without duplication")
@@ -61,9 +61,9 @@ extension WorkspaceDisk {
     store.updateUnsentTranscript(message.id, mediaID: audioID, text: "Corrected synthetic words")
     check(await store.resendMessage(message, text: "Edited direct voice message"), "Message resend keeps its identity")
     check(store.pendingMessages[0].requestAI && store.pendingMessages[0].attachments?.first?.transcript?.text == "Corrected synthetic words", "Resend recomputes reply intent and uses corrected transcript")
-    while try await disk.load(identity: owner)?.pendingMessages.first?.notBefore == .distantFuture { await Task.yield() }
-    await Task.yield()
     check(store.pendingMessages[0].notBefore == nil, "Resending a recovered message sends directly")
+    await Task.yield()
+    while store.syncing { try await Task.sleep(for: .milliseconds(10)) }
     await store.flush(); await store.flush(); await store.flush()
     check(store.pendingMessages.isEmpty && store.messages.count == 1, "Direct message retries exactly once")
     let originalVoice = message.attachments!.first!

@@ -71,6 +71,7 @@ import UIKit
     guard !recording, drafts.contains(where: { $0.id == id }) else { return }
     selectedID = id
     liveTranscript = selected?.transcript ?? ""
+    duration = 0
     error = nil
   }
   func start() async {

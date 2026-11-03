@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-11-04 — Quiet voice sending and Doubao transcription
+
+The owner requested compact gesture-driven voice input, responsive background sending, Chinese recognition through Doubao, playable voice cards and removal of ordinary creation Undo and technical transcript copy. The native implementation now journals originals before a serial background upload/transcription flow, with a visible new-recording transcription choice. Local captions are previews with keyboard/Chinese/English selection; recovered originals only go to a provider after an explicit transcription action. Playback and transcript disclosure stay together, with source/version details inspectable separately.
+
+This supersedes the November 3 five-second creation Undo window and normal review-before-send presentation. Historical drafts and originals remain recoverable. Implementation, one fresh synthetic Chinese Doubao call, local host checks, blocked CI, and unverified Simulator/device/distribution gates are recorded in [the refinement record](native-voice-refinement-2026-11-04.md).
+
 ## 2026-11-03 — Direct native capture and continuous navigation
 
 The owner requested viewport-distance return controls, smooth reversible card/chat transitions, direct audio/video sending with a short Undo window, live speech-to-text, and quick chat photo access. Implementation uses a five-second durable local send window, independent recoverable Undo drafts, pre-mounted UIKit pages and optional device-only Speech captions. Generated captions remain derived; Finish sends the original and transcript. Recent Photos access is explicit and limited-library aware; system selection remains available separately. No new provider credential or account linking is introduced. See [the implementation and evidence](native-capture-2026-11-03.md) for local failures, subsequent checks, CI and physical-device limits.

@@ -33,7 +33,7 @@ import Foundation
     let saved = store.records.first!
     check(saved.text == "今天下雨，记得带伞。" && saved.meta?.transcript?.provider == "doubao", "Saved Chinese text comes from Doubao")
     check(saved.bodyIsDerivedTranscript && saved.assets?.first != nil, "Transcript provenance and original remain distinct")
-    struct Counts: Decodable, Sendable { var transcriptions: Int }
+    struct Counts: Decodable, Sendable { var transcriptions: Int; var feedback: Int }
     let counts: Counts = try await store.client!.request("qa-counts")
     check(counts.transcriptions == 1, "Lost record/message acknowledgements cannot repeat ASR")
     let playback = try await store.client!.audioPlaybackFile(asset: saved.assets!.first!, owner: owner)
@@ -48,6 +48,8 @@ import Foundation
     let failedInput = root.appendingPathComponent("synthetic-fail.wav")
     try Data("Second explicit synthetic transport fixture".utf8).write(to: failedInput)
     let id = UUID()
+    store.aiAfterCapture = true
+    store.config?.capabilities.ai = true
     check(await store.queueMediaCapture(failedInput, owner: owner, mime: "audio/wav", id: id,
       createdAt: "2026-11-04T00:00:00Z", timezone: "UTC", transcribe: true), "Original is journaled before background ASR")
     check(store.pending.first?.canUndo(at: .now) != true, "Ordinary capture never advertises Undo")
@@ -61,6 +63,7 @@ import Foundation
     await store.flush(); await store.flush()
     let finalCounts: Counts = try await store.client!.request("qa-counts")
     check(finalCounts.transcriptions == 2, "Ordinary sync never automatically retries a failed recognition")
+    check(finalCounts.feedback == 0, "An unreadable voice original cannot trigger a content-free AI reply")
     check(!(await store.queueMediaCapture(input, owner: other, mime: "audio/wav", id: UUID(), createdAt: "2026-11-04T00:00:00Z", timezone: "UTC", transcribe: true)), "A stale send cannot assign another account's original")
     print("\(checks) voice flow checks, 0 failures")
   }
