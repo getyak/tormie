@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-04 — Persistent sign-in and faster return
+
+The owner requested long-lived Web/iOS sign-in and minimal login detours. Interactive sessions now use a 400-day sliding lifetime with daily-bounded renewal and stable credentials. Returning native users can reopen their previously verified, unexpired owner-bound cache before network checks; legacy identities still need online proof. Web discovery runs configuration and session requests concurrently, and temporary network recovery is separate from confirmed sign-out. Explicit logout, revocation, expected-account checks and fixed scoped-token expiry remain enforced. See [the plan and evidence](persistent-sign-in-2026-11-04.md). Merge, private-service deployment, TestFlight publication and physical-device evidence remain separate.
+
 ## 2026-11-03 — Direct native capture and continuous navigation
 
 The owner requested viewport-distance return controls, smooth reversible card/chat transitions, direct audio/video sending with a short Undo window, live speech-to-text, and quick chat photo access. Implementation uses a five-second durable local send window, independent recoverable Undo drafts, pre-mounted UIKit pages and optional device-only Speech captions. Generated captions remain derived; Finish sends the original and transcript. Recent Photos access is explicit and limited-library aware; system selection remains available separately. No new provider credential or account linking is introduced. See [the implementation and evidence](native-capture-2026-11-03.md) for local failures, subsequent checks, CI and physical-device limits.

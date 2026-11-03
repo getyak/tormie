@@ -104,6 +104,7 @@ function bindProviders(root = document, link = false) {
   });
 }
 let pendingAuthAttempt = null;
+let bootNeedsRetry = false;
 function beginAuthAttempt() {
   pendingAuthAttempt?.stop('superseded');
   pendingAuthAttempt?.finish();
@@ -131,6 +132,7 @@ function beginAuthAttempt() {
   return attempt;
 }
 function authGate(message = '', unavailable = false) {
+  bootNeedsRetry = false;
   state.epoch++;
   state.saving = false; state.sending = false;
   api.bindUser(null);
@@ -259,6 +261,7 @@ function authGate(message = '', unavailable = false) {
 }
 async function boot() {
   const attempt = beginAuthAttempt(), application = $('#application');
+  bootNeedsRetry = false;
   if (application.classList.contains('app-loading')) {
     application.removeAttribute('role');
     application.innerHTML = '<span role="status">Opening Tormie…</span><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>';
@@ -268,11 +271,14 @@ async function boot() {
   if (retry) { retry.disabled = true; retry.textContent = 'Connecting…'; retry.parentElement.setAttribute('aria-busy', 'true'); }
   if (cancel) { cancel.hidden = false; cancel.onclick = () => attempt.stop('cancelled'); }
   try {
-    const config = await attempt.request('/config');
+    // Discovery is independent: returning users should not pay two round trips.
+    const [configuration, session] = await Promise.allSettled([attempt.request('/config'), attempt.request('/auth/session')]);
+    if (!attempt.current()) throw new DOMException('Opening Tormie was stopped.', 'AbortError');
+    if (session.status === 'rejected') throw session.reason;
+    const result = session.value;
+    if (configuration.status === 'rejected' && !(result.user || result.account)) throw configuration.reason;
     if (!attempt.current()) return;
-    const result = await attempt.request('/auth/session');
-    if (!attempt.current()) return;
-    state.config = config;
+    state.config = configuration.status === 'fulfilled' ? configuration.value : {};
     application.removeAttribute('aria-busy');
     attempt.finish();
     if (result.user || result.account) await openSession(result);
@@ -282,12 +288,20 @@ async function boot() {
     application.removeAttribute('aria-busy');
     attempt.finish();
     if (error.name === 'AbortError') {
-      authGate(attempt.reason === 'timeout' ? 'Tormie did not respond in time. Opening your session was not confirmed. Try again.' : 'Opening Tormie was stopped. Try again when you’re ready.', true);
+      bootRecovery(attempt.reason === 'timeout' ? 'Tormie did not respond in time. Opening your session was not confirmed. Try again.' : 'Opening Tormie was stopped. Try again when you’re ready.');
       return;
     }
     if (error.status === 401) authGate();
-    else authGate(navigator.onLine ? 'Tormie could not be reached. Try again when you’re ready.' : 'You are offline. Queued notes and messages remain on this device. Reconnect, then sign in to sync them.', true);
+    else bootRecovery(navigator.onLine ? 'Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.' : 'You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.');
   } finally { attempt.finish(); }
+}
+function bootRecovery(message) {
+  bootNeedsRetry = true;
+  const application = $('#application');
+  application.className = 'app-loading';
+  application.removeAttribute('aria-busy');
+  application.innerHTML = `<main><p role="alert">${esc(message)}</p><button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button></main>`;
+  $('#retryBoot').onclick = boot;
 }
 async function openSession(result) {
   state.outboxFlushing?.controller?.abort();
@@ -980,8 +994,8 @@ function diagnostics() {
   dialog('Connection details', `<div class="dialog-row"><span>Storage</span><span class="muted">Tormie account service</span></div><div class="dialog-row"><span>Account record cache</span><span class="muted">Not used</span></div><div class="dialog-row"><span>Explicitly saved offline notes, messages and media</span><span class="muted">Device outbox · pending account sync</span></div><div class="dialog-row"><span>Unsaved drafts and unqueued originals</span><span class="muted">Open tab only</span></div><p class="dialog-note">An account save is confirmed only after the service acknowledges it. Queued items use separate device storage until then. Cross-device updates need a connection. Timing measurements contain operation names and durations only.</p>${timings.map(item => `<div class="dialog-row"><span>${esc(item.operation)}</span><span class="muted">${item.durationMs} ms</span></div>`).join('')}`);
 }
 window.addEventListener('offline', () => { startPolling(); setStatus(); });
-window.addEventListener('online', () => { startPolling(); setStatus(); refresh({ silent: true }); });
-document.addEventListener('visibilitychange', () => { startPolling(); if (document.visibilityState === 'visible') refresh({ silent: true }); });
+window.addEventListener('online', () => { if (bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } startPolling(); setStatus(); refresh({ silent: true }); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } startPolling(); if (document.visibilityState === 'visible') refresh({ silent: true }); });
 window.addEventListener('beforeunload', event => {
   if ($('#captureInput')?.value || $('#chatInput')?.value || selectedMedia.length || voiceBlob || mediaRecorder?.state === 'recording' || state.saving || state.sending) { event.preventDefault(); event.returnValue = ''; }
 });

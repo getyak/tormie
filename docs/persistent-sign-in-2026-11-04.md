@@ -1,0 +1,20 @@
+# Persistent sign-in
+
+Status: implemented for GET-378; CI and independent review are pending. Distribution is separate.
+
+The owner requested long-lived Web/iOS sign-in and quick return to the workspace. Keep the current Node/SQLite service, HTTP-only browser cookie and device-only Keychain. Interactive sessions receive a 400-day sliding lifetime, renewed at most daily through authenticated use. Expired/revoked credentials remain invalid, scoped API tokens keep fixed expiry, and explicit logout still revokes access. Existing unexpired sessions upgrade on their next verified request.
+
+Extending the fixed lifetime alone would still eventually interrupt active users. Rotating credentials on every launch adds concurrent-tab and lost-response failure modes. Use the same opaque, hashed-at-rest session credential for sliding renewal; no browser token storage or new provider flow is needed. Chrome's [400-day cookie limit](https://developer.chrome.com/blog/cookie-max-age-expires/) bounds the browser default. Browser eviction, user clearing and explicit revocation can end a session earlier.
+
+1. Add regressions for long lifetime, legacy renewal, concurrent renewal, fixed API expiry, account boundaries and revocation; implement store/HTTP renewal.
+2. Open Web configuration and session discovery concurrently. Keep network recovery separate from confirmed signed-out state; never cache private records or trust browser metadata as identity proof.
+3. Hide native sign-in until restoration is resolved. Restore only a previously verified, unexpired UUID/email pair before network work; verify legacy sessions online. Persist renewed expiry from session responses, retain credentials on transient failures, and suppress overlapping startup work. Expose the email form directly when it is the only configured method.
+4. Exercise native cold start, renewal, offline/temporary-service failure, identity drift, logout and late responses with synthetic fixtures. Run required Web/service checks, native checks and Simulator build in CI while the shared host pause is active. Obtain an independent review before merging.
+
+Review focus: revoked credentials must not renew; expected-account mismatch must not extend a session; an old native startup must not overwrite a replacement account; transient failures must preserve Keychain state; successful renewal must update the native offline expiry. No private account, model request, deployment, DNS change or TestFlight publication is part of these checks.
+
+## Verification
+
+Local: the new 400-day regression failed on the baseline's 14-day session, then passed after implementation. All 18 HTTP/identity-context tests passed. `npm run check`, Python fixture syntax, shell syntax and `git diff --check` passed. Only lightweight checks ran on the shared host because its resource pause is active.
+
+CI must run the full service/Web suite, native logic tests, Simulator build, real Simulator Keychain restoration tests and existing synthetic native interaction acceptance. Provider consent, physical-device behavior, the deployed private service and TestFlight are not established by these checks.

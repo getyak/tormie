@@ -13,6 +13,8 @@ const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedJSON(value[key])])) : value;
 const parsed = value => JSON.parse(value);
 const now = () => new Date().toISOString();
+const SESSION_DAYS = 400;
+const DAY_MS = 86400000;
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 export const validateID = value => { if (!uuid(value)) fail(400, 'invalid_id', 'A UUID is required.'); return value; };
 export const emailAddress = value => {
@@ -119,7 +121,7 @@ export class Store {
       return this.publicUser(user.id);
     });
   }
-  issueSession(user, { kind = 'session', scopes = ['*'], days = 14, name = '' } = {}) {
+  issueSession(user, { kind = 'session', scopes = ['*'], days = kind === 'api' ? 30 : SESSION_DAYS, name = '' } = {}) {
     const token = (kind === 'api' ? 'tmk_' : 'tms_') + randomBytes(32).toString('base64url');
     const expires_at = new Date(Date.now() + days * 86400000).toISOString();
     this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(sha(token), user, kind, json(scopes), expires_at, name, now());
@@ -130,6 +132,17 @@ export class Store {
     const row = this.db.prepare('SELECT * FROM sessions WHERE hash=? AND expires_at>?').get(sha(token), now());
     if (!row) fail(401, 'session_expired', 'Your session has expired. Sign in again.');
     return { ...row, scopes: parsed(row.scopes), user: this.publicUser(row.user_id) };
+  }
+  renewSession(session) {
+    // Keep a stable credential: simultaneous tabs and lost acknowledgements must
+    // not revoke each other's session. API tokens always retain fixed expiry.
+    const current = Date.now();
+    if (session.kind !== 'session' || Date.parse(session.expires_at) >= current + (SESSION_DAYS - 1) * DAY_MS) return false;
+    const expires = new Date(current + SESSION_DAYS * DAY_MS).toISOString();
+    const renewed = this.db.prepare("UPDATE sessions SET expires_at=? WHERE hash=? AND kind='session' AND expires_at>? RETURNING expires_at").get(expires, session.hash, new Date(current).toISOString());
+    if (!renewed) fail(401, 'session_expired', 'Your session has expired. Sign in again.');
+    session.expires_at = renewed.expires_at;
+    return true;
   }
   revoke(token) { this.db.prepare('DELETE FROM sessions WHERE hash=?').run(sha(token)); }
   record(row) { if (!row) return null; return { ...row, tags: parsed(row.tags), assets: parsed(row.assets), meta: parsed(row.meta) }; }
