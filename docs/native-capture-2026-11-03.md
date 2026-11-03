@@ -1,6 +1,6 @@
 # Native fluid navigation and capture
 
-Issue: GET-372. Baseline: `39ff98c` (Tormie 0.1.8 source). Status: implemented; final CI/UI acceptance pending.
+Issue: GET-372. Baseline: `39ff98c` (Tormie 0.1.8 source), then integrated upstream `74f2e13` (recording module and card hold). Status: implemented in PR #18; blocked before final CI/UI acceptance and merge.
 
 ## Behavior
 
@@ -22,7 +22,18 @@ Local evidence is in the registered `GET-372` artifact directory. Verification s
 - Initial Simulator compile failed on two error-property shadowing diagnostics; corrected. The subsequent compile passed. A later compile detected source mutation during the build; that attempt is retained as failed. The next frozen-source Simulator build passed.
 - Initial native regression run reproduced a Swift exclusivity crash while Undo assigned a value derived from the same observable state. Snapshotting the right-hand value fixed it. Subsequent full runs passed; the last completed local run includes 30 capture-delivery checks, including slow persistence, account changes, original-byte retention, frozen retries, corrected transcripts, rollback and invalid-size handling.
 - `npm run check` passed. Full service/Web CI and the exact final native source checks remain separate.
-- Local synthetic UI launch was refused because the Mac mini's incident-owned `.agent-pause` was active. The marker and shared Simulator are preserved. The PR adds a native UI workflow on an isolated macOS GitHub worker, reusing its existing iOS 26 Simulator. Its same-source host tests/build and 14 synthetic UI cases provide final CI evidence when completed.
+- Local synthetic UI launch was refused because the Mac mini's incident-owned `.agent-pause` was active. The marker and shared Simulator are preserved. The PR adds a native UI workflow on an isolated macOS GitHub worker, reusing its existing iOS 26 Simulator. Its same-source host tests/build and 14 synthetic UI cases remain unrun: GitHub refused both this macOS job and the service/Web job before runner allocation. Annotations explicitly report recent account payment failures or a spending limit that needs to be increased. Run IDs: `41603891056` and `41603890993`; both have `runner_id=0` and no steps. No retry, self-hosted bypass or merge substitutes for this gate.
 - Microphone capture, speech language/model availability, real Photos permissions/limited library behavior, physical touch/frame pacing and accessibility speech are not proven by host tests or synthetic Simulator cases. GET-367 remains the physical-device follow-up.
 
 The synthetic Undo UI case extends only its initial receipt to 30 seconds to avoid XCTest launch consuming the window; resend uses the real five-second window. It never opens a microphone, photo library, external ASR or model. CI artifacts exclude sign-in credentials and private records. No physical-device FPS or latency score is claimed.
+
+
+Final integration readback: incoming hold-to-record, hands-free lock, left-cancel,
+recording panel and card-hold expansion are preserved. The shared audio stream
+provides actual PCM RMS metering. Releasing while microphone startup is pending
+cancels that start, and repeated Finish during speech finalization is ignored.
+A second independent review found no unresolved P0/P1. Final integrated source
+received syntax/static checks only; the last local build and full test results
+precede the upstream integration and final copy-cleanup changes. They do not
+prove the final PR head. The issue remains In Progress with `need human` until
+GitHub Actions billing/allowance is restored and final checks actually run.

@@ -546,7 +546,10 @@ struct AccountWorkspace: View {
     }
   }
   private func finishVoice() {
-    guard voiceCapture.recording else { return }
+    guard !voiceCapture.finishing else { return }
+    // Release can precede microphone permission or engine startup. Cancel the
+    // pending start so a microphone never begins after the finger has lifted.
+    guard voiceCapture.recording else { stopVoiceForNavigation(); return }
     voiceStartTask?.cancel(); voiceCancelArmed = false; voiceHolding = false; voiceLocked = false
     controls.dock.holdsPosition = false
     let finishedID = voiceCapture.selectedID
