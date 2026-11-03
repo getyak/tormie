@@ -34,10 +34,13 @@ struct ServiceSession: Codable, Sendable {
   }
 }
 struct AuthResponse: Decodable, Sendable {
+  struct Session: Decodable, Sendable { var expiresAt: String? }
   var user: ServiceUser?
   var accessToken: String?
   var expiresAt: String?
   var confirmationRequired: Bool?
+  var session: Session?
+  var effectiveExpiresAt: String? { session?.expiresAt ?? expiresAt }
 }
 struct ServiceConfig: Decodable, Sendable {
   struct Auth: Decodable, Sendable {
@@ -275,7 +278,7 @@ struct ServiceClient: Sendable {
   func request<T: Decodable & Sendable>(
     _ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
     contentType: String = "application/json", idempotency: String? = nil, filename: String? = nil,
-    sha256: String? = nil
+    sha256: String? = nil, timeout: TimeInterval = 60
   ) async throws -> T {
     let url = baseURL.appendingPathComponent("api/v1").appendingPathComponent(path)
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -290,7 +293,7 @@ struct ServiceClient: Sendable {
     var req = URLRequest(url: target)
     req.httpMethod = method
     req.httpBody = body
-    req.timeoutInterval = 60
+    req.timeoutInterval = timeout
     req.setValue("application/json", forHTTPHeaderField: "Accept")
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
     if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
@@ -318,7 +321,7 @@ struct ServiceClient: Sendable {
   func json(_ value: [String: Any]) throws -> Data {
     try JSONSerialization.data(withJSONObject: value)
   }
-  func config() async throws -> ServiceConfig { try await request("config") }
+  func config() async throws -> ServiceConfig { try await request("config", timeout: 12) }
   func signIn(email: String, password: String, register: Bool = false) async throws -> AuthResponse
   {
     try await request(
@@ -332,7 +335,7 @@ struct ServiceClient: Sendable {
     try await request(
       "auth/exchange", method: "POST", body: json(["code": code, "client": "native"]))
   }
-  func session() async throws -> AuthResponse { try await request("auth/session") }
+  func session() async throws -> AuthResponse { try await request("auth/session", timeout: 12) }
   func setPassword(_ password: String) async throws {
     let _: EmptyResponse = try await request(
       "auth/email/password", method: "POST", body: json(["password": password]))

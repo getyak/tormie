@@ -104,6 +104,8 @@ struct LiveWorkspace: View {
     ZStack {
       if store.session != nil {
         AccountWorkspace(store: store).id(store.state?.identity.storageKey).transition(handoff)
+      } else if store.restoringSession {
+        WorkspaceStateView(kind: .loading, title: "Opening Tormie…")
       } else {
         AccountSignIn(store: store).transition(handoff)
       }
@@ -114,8 +116,11 @@ struct LiveWorkspace: View {
     .tint(liveGreen).preferredColorScheme(.light)
     .task { await store.configure() }
     .onChange(of: phase) { _, next in
-      if next == .active, store.session != nil {
-        Task { await store.resume() }
+      if next == .active {
+        Task {
+          if store.session != nil { await store.resume() }
+          else if store.config == nil { await store.configure() }
+        }
       } else if next == .background {
         store.pause()
       }
@@ -134,7 +139,7 @@ struct AccountSignIn: View {
   @FocusState private var focus: Field?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private enum Field { case email, password }
-  private var busy: Bool { store.busy || authenticating }
+  private var busy: Bool { store.busy || store.discoveringConfiguration || authenticating }
   private var providers: [String: Bool] { store.config?.auth.providers ?? [:] }
   var body: some View {
     NavigationStack {
@@ -160,11 +165,15 @@ struct AccountSignIn: View {
                   .buttonStyle(TormiePressStyle()).disabled(busy).accessibilityIdentifier("auth-google")
               }
               if providers["email"] == true {
-                DisclosureGroup(isExpanded: $showEmail) {
-                  emailForm.padding(.top, 16)
-                } label: {
-                  Text("Continue with email").font(.body.weight(.medium)).frame(minHeight: 44)
-                }.tint(liveGreen).disabled(busy)
+                if providers["apple"] != true && providers["google"] != true {
+                  emailForm
+                } else {
+                  DisclosureGroup(isExpanded: $showEmail) {
+                    emailForm.padding(.top, 16)
+                  } label: {
+                    Text("Continue with email").font(.body.weight(.medium)).frame(minHeight: 44)
+                  }.tint(liveGreen).disabled(busy)
+                }
               }
               if authenticating {
                 WorkspaceStateView(kind: .loading, title: "Signing in…", compact: true)
@@ -174,7 +183,7 @@ struct AccountSignIn: View {
                   message: "Please try again in a little while.", compact: true,
                   actionTitle: "Try again", action: { Task { await store.configure() } })
               }
-            } else if store.busy {
+            } else if store.busy || store.discoveringConfiguration {
               WorkspaceStateView(kind: .loading, title: "Getting ready…", compact: true)
             }
             if let error = store.error {
@@ -192,7 +201,7 @@ struct AccountSignIn: View {
         }.padding(.horizontal, 24).padding(.top, 48).padding(.bottom, 32)
           .frame(maxWidth: 440).frame(maxWidth: .infinity)
       }.scrollDismissesKeyboard(.interactively).background(.white)
-        .task { appeared = true }
+        .task { appeared = true; await store.discoverConfiguration() }
     }
   }
   private var emailForm: some View {

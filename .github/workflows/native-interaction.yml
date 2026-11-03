@@ -39,6 +39,8 @@ jobs:
         run: |
           bash apps/ios/test.sh
           bash apps/ios/build.sh
+      - name: Verify persistent Keychain restoration and session recovery
+        run: bash apps/ios/test-keychain.sh "$TORMIE_CI_DEVICE"
       - name: Exercise the synthetic workspace
         run: |
           mkdir -p "$RUNNER_TEMP/tormie-native-ui"

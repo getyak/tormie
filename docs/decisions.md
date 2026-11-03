@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-04 — Persistent sign-in and faster return
+
+The owner requested long-lived Web/iOS sign-in and minimal login detours. Interactive sessions now use a 400-day sliding lifetime with daily-bounded renewal and stable credentials. Returning native users can reopen their previously verified, unexpired owner-bound cache before network checks; legacy identities still need online proof. Web discovery runs configuration and session requests concurrently, and temporary network recovery is separate from confirmed sign-out. Explicit logout, revocation, expected-account checks and fixed scoped-token expiry remain enforced. See [the plan and evidence](persistent-sign-in-2026-11-04.md). Merge, private-service deployment, TestFlight publication and physical-device evidence remain separate.
+
 ## 2026-11-04 — Model-owned caption language
 
 The owner explicitly rejected manual Chinese/English caption selection. Use the Doubao bilingual streaming model without a language override, rather than presenting keyboard locale selection as audio-language identification. Remove the extra selector, persisted override and Apple Speech permission. Live cloud preview remains visibly distinct from original recording and final file transcription; the former local-caption preference does not authorize streaming. Same-controller replacement and cancellation must honor the latest recording attempt. See [the follow-up evidence and remaining delivery gates](native-voice-refinement-2026-11-04.md).

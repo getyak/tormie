@@ -7,7 +7,9 @@ import Observation
     ProcessInfo.processInfo.environment["TORMIE_SERVICE_URL"] ?? UserDefaults.standard.string(
       forKey: "tormie.live.server") ?? "https://smile-m4-minimac-mini.tail25e61f.ts.net:18443"
   var config: ServiceConfig?
+  private(set) var discoveringConfiguration = false
   var session: ServiceSession?
+  private(set) var restoringSession = true
   var state: CachedWorkspace?
   private(set) var recordFeed = RecordFeedSnapshot.empty
   var error: String?
@@ -68,6 +70,7 @@ import Observation
   @ObservationIgnored private var diskRevision = 0
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var activation: UUID?
+  @ObservationIgnored private var configuring = false
   @ObservationIgnored private var detailRequestID = UUID()
   @ObservationIgnored private var syncTask: Task<Void, Never>?
   @ObservationIgnored private var pollingGeneration: UUID?
@@ -99,7 +102,29 @@ import Observation
       })
   }
   var userID: String { session?.user.id.uuidString.lowercased() ?? "" }
+  func discoverConfiguration() async {
+    guard config == nil, !discoveringConfiguration else { return }
+    let address = serverAddress
+    guard let url = URL(string: address), let service = try? ServiceClient(baseURL: url) else {
+      error = WorkspaceError.invalidServer.localizedDescription
+      return
+    }
+    discoveringConfiguration = true
+    defer { discoveringConfiguration = false }
+    do {
+      let loaded = try await service.config()
+      // Configuration is public and origin-bound, independent of the account
+      // generation. Signing out during restoration must leave a usable entrance.
+      guard serverAddress == address else { return }
+      config = loaded
+    } catch {
+      if serverAddress == address, session == nil { self.error = friendly(error) }
+    }
+  }
   func configure() async {
+    guard !configuring else { return }
+    configuring = true
+    defer { configuring = false; restoringSession = false }
     guard let url = URL(string: serverAddress), let service = try? ServiceClient(baseURL: url)
     else {
       error = WorkspaceError.invalidServer.localizedDescription
@@ -108,41 +133,43 @@ import Observation
     error = nil
     busy = true
     defer { busy = false }
-    let stamp = generation
+    var stamp = generation
     let vault = SessionVault(origin: url.absoluteString)
     var saved: ServiceSession?
     let requiresSignIn = UserDefaults.standard.bool(forKey: offlineAccessKey(url))
     do {
       // Explicit sign-out gates online restoration too, even if Keychain deletion failed.
       if !requiresSignIn { saved = try vault.read() }
-      let loaded = try await service.config()
-      guard generation == stamp else { return }
-      config = loaded
       UserDefaults.standard.set(serverAddress, forKey: "tormie.live.server")
       if requiresSignIn {
         if session != nil { await logout(revoke: false) }
-        return
-      }
-      if var next = saved {
-        let proof = try await ServiceClient(baseURL: url, token: next.accessToken).session()
-        guard generation == stamp else { return }
-        guard next.matches(proof.user) else { throw WorkspaceError.notAuthenticated }
-        next.verifiedEmail = ServiceSession.normalizedEmail(next.user.email)
-        try vault.save(next)
+        stamp = generation
+      } else if var next = saved {
+        if !next.canRestoreOffline {
+          // Legacy/unverified identities still need an online proof before any
+          // cached original can appear. Verified owners can enter immediately.
+          let proof = try await ServiceClient(baseURL: url, token: next.accessToken, expectedUserID: next.user.id).session()
+          guard generation == stamp else { return }
+          guard next.matches(proof.user) else { throw WorkspaceError.notAuthenticated }
+          next.verifiedEmail = ServiceSession.normalizedEmail(next.user.email)
+          next.expiresAt = proof.effectiveExpiresAt ?? next.expiresAt
+          try vault.save(next)
+        }
         UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
         try await activate(next)
+        stamp = generation
+        restoringSession = false
+        await refresh()
+        return
       }
-      if session != nil { await refresh() }
+      restoringSession = false
+      await discoverConfiguration()
     } catch {
       guard generation == stamp else { return }
       if case WorkspaceError.notAuthenticated = error {
         UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
         try? vault.clear()
         if session != nil { await logout(revoke: false) }
-      } else if error is URLError, let saved, saved.canRestoreOffline,
-        !UserDefaults.standard.bool(forKey: offlineAccessKey(url)) {
-        // Only a previously verified UUID/email pair can reopen its own originals offline.
-        do { try await activate(saved) } catch { self.error = friendly(error); return }
       }
       self.error = friendly(error)
     }
@@ -156,23 +183,29 @@ import Observation
     error = nil
     notice = nil
     defer { busy = false }
+    let stamp = generation, address = serverAddress
     do {
       let result = try await client.signIn(email: email, password: password, register: register)
+      guard generation == stamp, serverAddress == address else { return }
       if result.confirmationRequired == true {
         notice = "Check your email to confirm your account, then sign in."
         return
       }
       try await accept(result)
       await refresh()
-    } catch { self.error = friendly(error) }
+    } catch { if generation == stamp { self.error = friendly(error) } }
   }
   func accept(_ response: AuthResponse) async throws {
     guard let user = response.user, let token = response.accessToken, !token.isEmpty,
       let url = URL(string: serverAddress)
     else { throw WorkspaceError.invalidResponse }
-    let next = ServiceSession(user: user, accessToken: token, expiresAt: response.expiresAt)
+    let next = ServiceSession(user: user, accessToken: token, expiresAt: response.effectiveExpiresAt,
+      verifiedEmail: ServiceSession.normalizedEmail(user.email))
     try SessionVault(origin: url.absoluteString).save(next)
     try await activate(next)
+    if session?.accessToken == token {
+      UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
+    }
   }
   func activate(_ next: ServiceSession) async throws {
     scheduleChatDraftSave(immediate: true)
@@ -222,10 +255,13 @@ import Observation
     guard let client else { return }
     busy = true
     defer { busy = false }
+    let stamp = generation, address = serverAddress
     do {
-      try await accept(try await client.exchange(code: code))
+      let result = try await client.exchange(code: code)
+      guard generation == stamp, serverAddress == address else { return }
+      try await accept(result)
       await refresh()
-    } catch { self.error = friendly(error) }
+    } catch { if generation == stamp { self.error = friendly(error) } }
   }
   private func offlineAccessKey(_ url: URL) -> String {
     "tormie.session.requires-sign-in:" + ((try? WorkspaceIdentity(baseURL: url, userID: UUID()).origin) ?? url.absoluteString)
@@ -289,6 +325,7 @@ import Observation
         return
       }
       verified.verifiedEmail = ServiceSession.normalizedEmail(verified.user.email)
+      verified.expiresAt = proof.effectiveExpiresAt ?? verified.expiresAt
       if let url = URL(string: serverAddress) {
         let vault = SessionVault(origin: url.absoluteString)
         if let persisted = try? vault.read(), persisted.accessToken == verified.accessToken {
@@ -298,9 +335,8 @@ import Observation
       }
       session = verified
       if config == nil {
-        let loaded = try await client.config()
+        await discoverConfiguration()
         guard stamp == generation else { return }
-        config = loaded
       }
       async let notes = client.records(query: query)
       async let chat = client.messages()
@@ -742,7 +778,7 @@ import Observation
             try await persist()
             guard stamp == generation else { return }
             deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .transcribing)
-            media = await prepareVoiceTranscript(media, client: client)
+            media = try await prepareVoiceTranscript(media, client: client)
             guard stamp == generation, state?.identity == owner else { return }
             capture.localMedia = media
             capture.text = media.transcript?.text ?? ""
@@ -810,7 +846,7 @@ import Observation
           if media.source == nil {
             if media.transcribeOnSend == true, media.recordBody == nil {
               deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .transcribing)
-              media = await prepareVoiceTranscript(media, client: client)
+              media = try await prepareVoiceTranscript(media, client: client)
               guard stamp == generation, state?.identity == owner else { return }
               item.attachments![index] = media
               try await checkpointChatMessage(item)
@@ -865,7 +901,15 @@ import Observation
       }
     }
   }
-  private func prepareVoiceTranscript(_ media: ChatMediaDraft, client: ServiceClient) async -> ChatMediaDraft {
+  private func prepareVoiceTranscript(_ media: ChatMediaDraft, client: ServiceClient) async throws -> ChatMediaDraft {
+    let stamp = generation
+    if config == nil { await discoverConfiguration() }
+    guard stamp == generation else { throw CancellationError() }
+    // Unknown capabilities are a retryable startup state, not a provider
+    // rejection. Keep the explicit transcription intent in its durable queue.
+    guard config != nil else {
+      throw WorkspaceError.server("The recording is saved here. Try syncing again to finish transcription.")
+    }
     var result = media
     result.transcribeOnSend = false
     // A provider failure sends the original and exposes explicit retry in its

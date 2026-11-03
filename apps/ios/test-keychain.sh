@@ -6,7 +6,15 @@ if [ "$#" -ne 1 ]; then
   exit 1
 fi
 TORMIE_KEYCHAIN_TMP="$(mktemp -d)"
-trap 'rm -rf "$TORMIE_KEYCHAIN_TMP"' EXIT INT TERM
+python3 Tests/session-boundary-fixture.py "$TORMIE_KEYCHAIN_TMP/port" &
+TORMIE_KEYCHAIN_FIXTURE_PID=$!
+trap 'kill "$TORMIE_KEYCHAIN_FIXTURE_PID" 2>/dev/null || true; rm -rf "$TORMIE_KEYCHAIN_TMP"' EXIT INT TERM
+TORMIE_KEYCHAIN_WAIT=0
+while [ ! -s "$TORMIE_KEYCHAIN_TMP/port" ]; do
+  TORMIE_KEYCHAIN_WAIT=$((TORMIE_KEYCHAIN_WAIT+1))
+  if [ "$TORMIE_KEYCHAIN_WAIT" -gt 100 ]; then echo 'Keychain fixture readiness timed out.' >&2; exit 1; fi
+  sleep 0.1
+done
 cat > "$TORMIE_KEYCHAIN_TMP/entitlements.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -21,7 +29,7 @@ xcrun --sdk iphonesimulator swiftc -parse-as-library \
   -target "$TORMIE_TEST_ARCH-apple-ios26.0-simulator" \
   -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$TORMIE_KEYCHAIN_TMP/entitlements.plist" \
-  InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/KeychainTests.swift \
+  InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/KeychainTests.swift \
   -o "$TORMIE_KEYCHAIN_TMP/keychain-tests"
 codesign --force --sign - "$TORMIE_KEYCHAIN_TMP/keychain-tests"
-xcrun simctl spawn "$1" "$TORMIE_KEYCHAIN_TMP/keychain-tests"
+xcrun simctl spawn "$1" "$TORMIE_KEYCHAIN_TMP/keychain-tests" "http://127.0.0.1:$(cat "$TORMIE_KEYCHAIN_TMP/port")"

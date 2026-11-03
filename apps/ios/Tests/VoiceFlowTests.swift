@@ -18,6 +18,30 @@ import Foundation
     let input = root.appendingPathComponent("synthetic.wav")
     let original = Data("Explicit synthetic transport fixture, not playable audio".utf8)
     try original.write(to: input)
+    let waitingFiles = ChatMediaStore(root: root.appendingPathComponent("waiting-files"))
+    let waiting = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("waiting-cache"))), chatFiles: waitingFiles)
+    waiting.serverAddress = url.absoluteString; waiting.session = ServiceSession(user: user, accessToken: "synthetic-session")
+    waiting.state = CachedWorkspace(identity: owner); waiting.aiAfterCapture = false
+    // This fixture's /config lacks capabilities. A temporary discovery failure
+    // must retain both capture and conversation transcription obligations.
+    check(await waiting.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A queued conversation preserves its explicit voice intent")
+    await waiting.sendMessage()
+    check(waiting.pendingMessages.first?.attachments?.first?.transcribeOnSend == true
+      && waiting.pendingMessages.first?.attachments?.first?.transcriptionFailed != true
+      && waiting.pendingMessages.first?.attachments?.first?.recordBody == nil,
+      "Unknown startup capabilities cannot consume a conversation transcription request")
+    check(await waiting.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: UUID(),
+      createdAt: "2026-11-04T00:00:00Z", timezone: "UTC", transcribe: true), "A capture stays durable while service capabilities are unavailable")
+    await waiting.flush()
+    for _ in 0..<100 {
+      if !waiting.syncing { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    check(waiting.pending.first?.localMedia?.transcribeOnSend == true
+      && waiting.pending.first?.localMedia?.transcriptionFailed != true
+      && waiting.pending.first?.frozenBody == nil,
+      "Unknown startup capabilities cannot consume a capture transcription request")
+    waiting.pause()
     check(await store.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A new voice draft can request Doubao")
     let start = Date()
     await store.sendMessage(deliveryInBackground: true)
