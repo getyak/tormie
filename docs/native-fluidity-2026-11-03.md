@@ -1,10 +1,10 @@
 # Native workspace fluidity and Agent space
 
-Date: November 3, 2026, Asia/Singapore. Source baseline: remote main `f4890ad` (internal 0.1.7). This change restores the owner's selected Agent configuration design and addresses reading/paging/network costs. Code, simulator checks, live-service observations and distribution remain separate evidence.
+Date: November 3, 2026, Asia/Singapore. Initial source baseline: remote main `f4890ad` (internal 0.1.7). Final verification also incorporated `ae1da29` / PR #12, retaining its newer card-button and actual row-swipe-state fixes. This change restores the owner's selected Agent configuration design and addresses reading/paging/network costs. Code, simulator checks, live-service observations and distribution remain separate evidence.
 
 ## Interaction changes
 
-The record-row pan recognizer previously accepted an unrevealed left drag, blocked the native page recognizer and changed pages only after release. It now yields that drag immediately. UIKit owns interactive movement, cancellation and settling; native right-swipe record actions retain their own opening and closing gesture.
+The initially inspected record-row pan recognizer accepted an unrevealed left drag, blocked native paging and changed pages only after release. Final integration retains main's corrected immediate handoff and UIKit's actual swiped-state observation. UIKit owns interactive movement, cancellation and settling; native right-swipe record actions retain their own opening and closing gesture. See [the overlapping interaction audit](ios-interaction-audit-2026-11-03.md) for its direct-button, close-then-page and in-drag evidence.
 
 Chrome state is observed by the floating header and capture dock only. Scroll-phase and offset bookkeeping stays unobserved. Collapsing either surface cannot subscribe the containing workspace or rebuild its list/page tree through that state. The dock has a stable outer footprint, and the header remains an overlay. VoiceOver keeps the controls available; reduced motion avoids animated collapse, and navigation retains recording recovery.
 
@@ -43,7 +43,11 @@ All tested record/search/concurrent-read routes returned expected successful sta
 
 The UIKit recognizer regression fails on the original source and passes after the fix. Observation tests verify that chrome publication invalidates only the changed leaf and that 1,000 unchanged updates publish nothing. Real HTTP regressions check connection reuse, account-local headers, cookie suppression, cache isolation and cancellation alongside the existing original/media/auth boundaries.
 
-Optional XCTest acceptance uses a separate loopback service and 5,000 synthetic mixed-length records. It exercises hide/restore, short drag cancellation, bidirectional page settling and rapid reading reversals. Apple scrolling signposts report simulator gesture durations; they do not establish physical-device frame rate or zero dropped frames. Simulator UI screenshots, when used, contain synthetic records only.
+Final integrated checks passed 306 Node tests, 358 Swift assertions, three Python fixture helpers, six UIKit delegate checks, four audit-runner host tests, three distribution checks and the standard arm64 Simulator build. Two expanded XCTest cases passed against a separate loopback service with 5,000 synthetic mixed-length records and AI disabled. They verify Soul save/reopen, instruction Skill and safe-link creation, paused tasks, persistent space reopening, separate App settings, chrome hide/restore, slow short-drag cancellation, bidirectional settling and rapid reading reversals.
+
+The final merged-source scrolling samples were 3.042794, 0.850880, 0.850991, 0.850022 and 0.849242 s. The first/cold iteration remained an outlier; four later samples were close to 0.85 s. Apple scrolling signposts report animation intervals and do not establish physical-device frame rate, zero dropped frames or the cause of every cold delay. Earlier warm-only samples do not erase this final variation. UI screenshots contain synthetic records only.
+
+Reproduce functional acceptance with `bash apps/ios/test-ui.sh <booted-simulator-UDID>` and scrolling sampling with the additional `--performance` flag. The inherited optimized audit's source-selection and artifact-boundary host regressions also passed. Its external coordinator utilities were unavailable on this host, so its full runtime suite was not re-executed here; no guard was bypassed.
 
 Final repository/native/build/UI checks and merge evidence are recorded in the accompanying implementation plan. No public deployment, DNS/email change, TestFlight upload or physical-device acceptance is implied by merging this source change. The owner explicitly selected simulator acceptance for this task.
 

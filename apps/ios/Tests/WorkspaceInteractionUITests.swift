@@ -70,6 +70,69 @@ final class WorkspaceInteractionUITests: XCTestCase {
       NSPredicate(format: "label BEGINSWITH %@", "Skills")).firstMatch.exists)
     XCTAssertTrue(app.buttons["Connections"].exists)
     XCTAssertTrue(app.buttons["Activity"].exists)
+
+    let soul = "Synthetic calm character with explicit source boundaries."
+    let soulCard = app.buttons["agent-soul"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: soulCard)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+    soulCard.tap()
+    let soulEditor = app.textViews["agent-instruction-editor"]
+    XCTAssertTrue(soulEditor.waitForExistence(timeout: 4))
+    soulEditor.tap(); soulEditor.typeText(soul)
+    app.buttons["agent-editor-save"].tap()
+    XCTAssertTrue(space.waitForExistence(timeout: 5))
+    app.buttons["agent-soul"].tap()
+    XCTAssertTrue(soulEditor.waitForExistence(timeout: 4))
+    XCTAssertEqual(soulEditor.value as? String, soul)
+    app.navigationBars["Soul"].buttons["Cancel"].tap()
+
+    let skills = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Skills")).firstMatch
+    if !skills.isHittable { app.swipeUp() }
+    skills.tap()
+    XCTAssertTrue(app.navigationBars["Skills"].waitForExistence(timeout: 4))
+    app.buttons["Add skill"].tap()
+    app.textFields["Skill name"].tap(); app.textFields["Skill name"].typeText("Synthetic clarity")
+    app.textViews["Skill instructions"].tap()
+    app.textViews["Skill instructions"].typeText("Use concise synthetic examples and retain source references.")
+    app.buttons["agent-editor-save"].tap()
+    XCTAssertTrue(app.navigationBars["Skills"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Synthetic clarity")).firstMatch.exists)
+    app.navigationBars["Skills"].buttons.element(boundBy: 0).tap()
+
+    if !app.buttons["Connections"].isHittable { app.swipeDown() }
+    app.buttons["Connections"].tap()
+    app.buttons["agent-add-link"].tap()
+    app.textFields["Name"].tap(); app.textFields["Name"].typeText("Synthetic reference")
+    app.textFields["https://"].tap(); app.textFields["https://"].typeText("https://example.com/")
+    app.buttons["agent-editor-save"].tap()
+    XCTAssertTrue(space.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Synthetic reference")).firstMatch.exists)
+
+    if !app.buttons["Activity"].isHittable { app.swipeDown() }
+    app.buttons["Activity"].tap()
+    app.buttons["agent-add-task"].tap()
+    app.textFields["Task name"].tap(); app.textFields["Task name"].typeText("Synthetic paused task")
+    app.textViews["Task prompt"].tap(); app.textViews["Task prompt"].typeText("A synthetic task that must remain paused.")
+    app.buttons["agent-task-save"].tap()
+    XCTAssertTrue(space.waitForExistence(timeout: 5))
+    let task = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Synthetic paused task")).firstMatch
+    XCTAssertTrue(task.waitForExistence(timeout: 5))
+    XCTAssertTrue(task.label.contains("Paused"))
+
+    app.navigationBars["Agent space"].buttons["Done"].tap()
+    app.buttons["tormie-agent-space"].tap()
+    XCTAssertTrue(space.waitForExistence(timeout: 5))
+    app.buttons["agent-soul"].tap()
+    XCTAssertTrue(soulEditor.waitForExistence(timeout: 4))
+    XCTAssertEqual(soulEditor.value as? String, soul)
+    app.navigationBars["Soul"].buttons["Cancel"].tap()
+    app.navigationBars["Agent space"].buttons["Done"].tap()
+    app.buttons["workspace-menu"].tap()
+    app.buttons["App settings"].tap()
+    XCTAssertTrue(app.navigationBars["App settings"].waitForExistence(timeout: 5))
+    app.navigationBars["App settings"].buttons["Done"].tap()
+    expectPage(app, "Records")
   }
   func testScrollingPerformance() {
     let app = workspace()
