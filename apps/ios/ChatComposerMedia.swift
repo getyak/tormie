@@ -166,7 +166,7 @@ extension Notification.Name {
         if let temporary { try? FileManager.default.removeItem(at: temporary) }
         guard requestID == request else { return }
         loading = false
-        if !Task.isCancelled { error = "Audio couldn’t load. Tap Play to try again." }
+        if !Task.isCancelled { self.error = "Audio couldn’t load. Tap Play to try again." }
       }
     }
   }
@@ -202,7 +202,7 @@ extension Notification.Name {
       try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
       try AVAudioSession.sharedInstance().setActive(true)
       player.play(); playing = true; error = nil
-    } catch { error = "Audio output is unavailable. Tap Play to retry."; playing = false }
+    } catch { self.error = "Audio output is unavailable. Tap Play to retry."; playing = false }
   }
 }
 
