@@ -84,3 +84,5 @@
 - Ruling: continuous original-only recording is a deliberate system/menu mode. Leave the active GET-376 in-app voice/provider workflow in its own branch; share the microphone gate and review integration after that head is ready.
 - Review corrections: use a locked-device-readable opaque revocation marker; buffer cold navigation until identity restoration; navigation never starts a microphone. Focused tests exercise marker independence and the shared navigation buffer.
 - Full evidence and distribution prerequisites: [implementation record](../../ios-system-capture-2026-11-04.md).
+- Upstream integration: merged `426a632` (GET-376, the 0.1.11 publication record and GET-378). Conflict resolution retains cloud captions, no creation shelf, session restoration, the Keychain CI gate, system entries and both extension targets. Full native acceptance of those earlier changes is not transferred to this head.
+- Review follow-up: guard reminder reconciliation with mutation revisions and in-flight install state; old snapshots cannot pause a newly installed request or prematurely activate a preparing one.

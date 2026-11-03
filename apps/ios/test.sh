@@ -192,3 +192,6 @@ build/system-recording-tests
 
 xcrun swiftc SystemCaptureCore.swift RecordReminderCore.swift Tests/RecordReminderTests.swift -o build/record-reminder-tests
 build/record-reminder-tests
+
+xcrun swiftc NativeCaptureCore.swift LiveCaptionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/SystemCaptureServiceTests.swift -o build/system-capture-service-tests
+build/system-capture-service-tests

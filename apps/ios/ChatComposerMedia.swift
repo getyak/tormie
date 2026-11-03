@@ -65,9 +65,6 @@ struct ChatLocalImage: View {
   }
 }
 
-extension Notification.Name {
-  static let tormiePauseChatAudio = Notification.Name("tormie.pause-chat-audio")
-}
 @MainActor @Observable private final class VoicePlayback {
   var player: AVPlayer?
   var loading = false

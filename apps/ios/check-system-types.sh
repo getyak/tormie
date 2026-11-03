@@ -10,7 +10,7 @@ xcrun --sdk iphonesimulator swiftc -typecheck -parse-as-library \
   NativeCaptureCore.swift LiveCaptionCore.swift LiveCaptionAudio.swift InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift \
   MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift \
   SystemCaptureCore.swift SystemCaptureBridge.swift SystemCaptureIntents.swift SystemCaptureViews.swift \
-  SystemRecordingCore.swift RecordingActivity.swift SystemRecording.swift SystemRecordingIntents.swift SystemRecordingViews.swift \
+  VoiceCapture.swift SystemRecordingCore.swift RecordingActivity.swift SystemRecording.swift SystemRecordingIntents.swift SystemRecordingViews.swift \
   RecordReminderCore.swift RecordReminders.swift RecordReminderViews.swift SystemAppDelegate.swift
 xcrun --sdk iphonesimulator swiftc -typecheck -parse-as-library -application-extension \
   -target "$TORMIE_SYSTEM_ARCH-apple-ios26.0-simulator" -sdk "$TORMIE_SYSTEM_SDK" -D TORMIE_WIDGET_EXTENSION \

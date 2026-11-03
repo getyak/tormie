@@ -14,7 +14,7 @@ Date: November 4, 2026, Asia/Shanghai. Implementation issues: GET-380, GET-381, 
 | Continuous recording | Available through the dedicated system action and Record With Screen Locked in the app menu/settings. Actual original AAC audio, screen-lock/background capability, one-hour initial limit, session-specific finish, Live Activity, interruption recovery and local original preview. |
 | Local reminders | Remind Me on an original chooses an exact version and instant; contextual notification permission, generic previews, authenticated Snooze/Mark Reviewed, a reminder list and exact-version reopening. |
 
-The ordinary in-app hold/composer recorder remains the GET-376 voice flow. This change does not replace that active branch's bilingual provider integration or migrate its media history. A shared microphone gate prevents the system recorder, in-app voice and video camera from intentionally starting over each other. Continuous system capture is original-only and has no automatic recognition/provider call. It has no routine creation Undo delay under the owner's newer GET-376 instruction.
+The ordinary in-app hold/composer recorder retains the GET-376 voice flow. Latest main `426a632` was integrated, including GET-376 bilingual captions/no creation wait, the separate 0.1.11 publication record and GET-378 persistent sessions. This change does not replace that provider integration or migrate its media history. A shared microphone gate prevents the system recorder, in-app voice and video camera from intentionally starting over each other. Continuous system capture is original-only and has no automatic recognition/provider call.
 
 ## Data and lifecycle
 
@@ -48,17 +48,17 @@ npm run check
 git diff --check
 ```
 
-Three focused native host suites cover journal revocation, account/generation isolation, retry identity, frozen replay, original bytes and budgets, source provenance, cold-route buffering, recording finish identity/recovery, and reminder pointers/time. Their file-protection test makes the private account file unavailable while leaving the opaque marker readable; it does not simulate real-device encryption. Two release-host tests cover profile ownership/group rejection and export mappings.
+Four focused native host suites cover journal revocation, account/generation isolation, retry identity, frozen replay, original bytes and budgets, source provenance, cold-route buffering, recording finish identity/recovery, reminder pointers/time and service DTO compatibility for exact-version assets. Their file-protection test makes the private account file unavailable while leaving the opaque marker readable; it does not simulate real-device encryption. Two release-host tests cover profile ownership/group rejection and export mappings.
 
 The iOS source-type check covers the new app services/forms against the real domain models, widget/Live Activity extension and Share extension. It is not a complete application build, signing check, app launch, notification delivery or physical microphone test. Initial runs found and corrected a missing ActivityContent argument and unsupported NavigationLink initializer usage.
 
-Independent review found three source-level P1s: lock-screen heartbeat reading Complete-protected account metadata, dropped cold-start URLs, and generic voice navigation starting audio. The changes use the opaque marker, generation-bound deferred navigation and exclusively explicit recording actions respectively. Final follow-up review and exact-head CI results belong in the PR handoff.
+Independent review found three source-level P1s: lock-screen heartbeat reading Complete-protected account metadata, dropped cold-start URLs, and generic voice navigation starting audio. The changes use the opaque marker, generation-bound deferred navigation and exclusively explicit recording actions respectively. A follow-up found stale notification snapshots racing installation. Reconciliation now checks a mutation revision before applying snapshots and refuses to change an in-flight install; both interleavings have focused host cases. Final follow-up review and exact-head CI results belong in the PR handoff.
 
 The incident-owned host pause and already-booted shared iPhone were preserved. No Simulator was booted, erased, installed into, launched or shut down by these focused checks. The full native suite, full app/extension build, synthetic interaction suite, full service/Web suite and physical/system-surface acceptance remain required gates. No private record, real account login, original archive, model or ASR call was used.
 
 ## Follow-ups and limits
 
 - Validate hardware/OS discovery, Action button/Siri cold invocation, actual background recording and file protection, repeated interruptions, activity dismissal, accessibility speech, notification actions and Focus/Summary on devices.
-- Integrate the final GET-376 and GET-378 heads through normal conflict review and latest-head testing; no result here transfers to those unmerged revisions.
+- Integration preserved the merged GET-376 and GET-378 behavior. Their existing publication/service/device evidence does not establish acceptance of these new integrations.
 - Broader AppEntity/private Spotlight indexing, independent Watch capture, camera extensions, remote result/APNs notifications and optional ambient prompts remain later slices. No inactive reminder campaign is enabled.
 - The implementation is delivered as one integration PR with small feature commits because routing, microphone ownership and embedded signing share one acceptance boundary. Each of the four implementation issues links that PR and retains its own acceptance state.

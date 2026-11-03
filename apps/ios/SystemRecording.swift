@@ -68,6 +68,7 @@ enum SystemRecordingError: LocalizedError {
       let nextActivity = try Activity.request(attributes: RecordingActivityAttributes(sessionID: draft.id.uuidString),
         content: ActivityContent(state: .init(phase: "preparing", startedAt: now), staleDate: now.addingTimeInterval(90)), pushType: nil)
       activity = nextActivity
+      NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .default)
       try AVAudioSession.sharedInstance().setActive(true)
       let next = try AVAudioRecorder(url: storage.audioURL(draft), settings: [

@@ -127,7 +127,7 @@ import Observation
     guard !configuring else { return }
     configuring = true
     defer { configuring = false; restoringSession = false }
-    guard let url = URL(string: serverAddress), let service = try? ServiceClient(baseURL: url)
+    guard let url = URL(string: serverAddress), (try? ServiceClient(baseURL: url)) != nil
     else {
       error = WorkspaceError.invalidServer.localizedDescription
       return
