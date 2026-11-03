@@ -234,6 +234,10 @@ import XCTest
     waitPage("Conversation", target: app.textFields["Message Tormie"])
   }
   func test12ReturnToLatestAndAttachmentTray() {
+    // Earlier cases intentionally append replies. Name this case's actual
+    // latest message rather than assuming the seed's message 99 is still last.
+    let newestText = "Return-to-latest sentinel " + phase
+    control("message", ["text": newestText])
     launch()
     XCTAssertFalse(app.buttons["records-latest"].isHittable)
     app.collectionViews.firstMatch.swipeUp()
@@ -260,7 +264,7 @@ import XCTest
     app.buttons["chat-latest"].tap()
     let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: app.buttons["chat-latest"])
     XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed)
-    let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC GET-366 MESSAGE 99.")).firstMatch
+    let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", newestText)).firstMatch
     XCTAssertTrue(newest.isHittable)
   }
   func test13RapidPageReversal() {

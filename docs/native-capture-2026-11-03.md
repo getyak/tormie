@@ -76,3 +76,10 @@ Focused diagnosis and subsequent corrections are retained separately:
 The complete final-source UI run, service/Web suite and signed release are the
 remaining delivery gates. Earlier preparation-only statements above describe
 their original evidence states, not the current authorization.
+
+The first final-source full run passed 13 of 14 cases. The added latest-message
+assertion incorrectly assumed seed message 99 was still newest after earlier
+cases appended replies. The corrected check appends a uniquely named synthetic
+latest message before launch and asserts that exact message is reachable after
+return; it retains the arrow, history, keyboard and attachment assertions. No
+product source changed for this fixture correction.
