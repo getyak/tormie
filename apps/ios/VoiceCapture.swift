@@ -76,6 +76,7 @@ import Observation
           AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1,
           AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
         ])
+      next.isMeteringEnabled = true
       guard next.prepareToRecord(), next.record() else { throw WorkspaceError.storage }
       recorder = next
       selectedID = draft.id
@@ -106,6 +107,13 @@ import Observation
         "Recording stopped, but its recovery state could not be updated. Existing audio has not been removed."
       reload()
     }
+  }
+  func microphoneLevel() -> Double {
+    guard recording, let recorder else { return 0 }
+    recorder.updateMeters()
+    let decibels = Double(recorder.averagePower(forChannel: 0))
+    guard decibels.isFinite else { return 0 }
+    return min(1, max(0, (decibels + 55) / 55))
   }
   func cancel() {
     // Capture the active ID before stop/reload can select another old draft.

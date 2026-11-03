@@ -289,13 +289,14 @@ private enum WorkspaceSheet: String, Identifiable {
 private struct WorkspaceHeaderChrome<Content: View>: View {
   let appearance: ReadingChromeState
   let isRecords: Bool
+  var recording = false
   @ViewBuilder var content: () -> Content
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private var hidden: Bool { isRecords && appearance.headerCollapsed && !voiceOver && !reduceMotion }
   var body: some View {
     content().opacity(hidden ? 0 : 1).offset(y: hidden ? -12 : 0)
-      .allowsHitTesting(!hidden).accessibilityHidden(hidden)
+      .allowsHitTesting(!hidden && !recording).accessibilityHidden(hidden || recording)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hidden)
   }
 }
@@ -331,6 +332,9 @@ struct AccountWorkspace: View {
   @State private var reviewVoice = false
   @State private var voiceCancelArmed = false
   @State private var voiceHolding = false
+  @State private var voiceLocked = false
+  @State private var showCaptureAttachments = false
+  @State private var voicePanelHeight: CGFloat = 620
   @State private var voiceNotice: String?
   @Environment(\.scenePhase) private var scenePhase
   @State private var controls = ReadingControlsTracker()
@@ -352,6 +356,13 @@ struct AccountWorkspace: View {
           },
           onScrollGeometry: scrollGeometry,
           onScrollActivity: scrollActivity)
+          .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voicePanelHeight = max(140, $0 - 80) }
+          .overlay {
+            if voiceActive {
+              Color.black.opacity(0.12).ignoresSafeArea().contentShape(Rectangle()).onTapGesture {}
+                .accessibilityHidden(true)
+            }
+          }
           .overlay(alignment: .bottom) { captureDock.padding(.bottom, 8) }
           .tag(0).accessibilityIdentifier("workspace-records")
         LiveConversation(store: store, isActive: tab == 1)
@@ -365,7 +376,7 @@ struct AccountWorkspace: View {
         // The header floats above content. Hiding it never resizes the List.
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .top) {
-          WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0) { workspaceHeader }
+          WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0, recording: voiceActive) { workspaceHeader }
         }
     }.tint(liveInk)
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
@@ -392,6 +403,9 @@ struct AccountWorkspace: View {
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
     .sheet(item: $store.selectedRecord) { record in LiveRecordDetail(store: store, record: record) }
+    .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
+      attachmentActions
+    }
     .sheet(isPresented: $reviewVoice) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
     .task(id: store.state?.identity.storageKey) { voiceCapture.bind(identity: store.state?.identity) }
     .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
@@ -399,7 +413,7 @@ struct AccountWorkspace: View {
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: voiceActive) { _, active in
-      if !active { controls.dock.holdsPosition = false; voiceHolding = false }
+      if !active { controls.dock.holdsPosition = false; voiceHolding = false; voiceLocked = false }
     }
     .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation() } }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
@@ -462,9 +476,10 @@ struct AccountWorkspace: View {
       }
       .overlay(alignment: .bottom) {
         if voiceActive {
-          InlineRecordingStatus(capture: voiceCapture, cancelArmed: voiceCancelArmed,
-            holding: voiceHolding, finish: finishVoice)
-            .frame(maxWidth: 320).padding(.horizontal, 16).offset(y: -64)
+          VoiceRecordingModule(capture: voiceCapture, cancelArmed: voiceCancelArmed,
+            holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, finish: finishVoice, cancel: { handleVoice(.cancel) })
+            .frame(maxWidth: 440).padding(.horizontal, 16).padding(.bottom, 64)
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         } else if let error = voiceCapture.error {
           VStack(spacing: 4) {
             Text(error).font(.footnote).fixedSize(horizontal: false, vertical: true)
@@ -477,34 +492,30 @@ struct AccountWorkspace: View {
             .accessibilityIdentifier("capture-voice-notice")
         }
       }
+      .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: voiceActive)
   }
-  @ViewBuilder private func shortcut(_ action: CaptureShortcut) -> some View {
-    if action == .voice {
-      DirectVoiceControl(active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
-        cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 })
-        .frame(width: 44, height: 44)
-    } else if action == .add {
-      Menu { attachmentActions } label: { shortcutSymbol(action) }
-        .buttonStyle(.plain).accessibilityLabel(action.title).disabled(voiceActive)
-    } else {
-      Button {
-        restoreControls()
-        switch action {
-        case .write: sheet = .capture
-        case .voice: sheet = .voice
-        case .video: sheet = .video
-        case .conversation: changePage(1)
-        case .search: sheet = .search
-        case .add: break
-        }
-      } label: { shortcutSymbol(action) }
-        .buttonStyle(TormiePressStyle()).accessibilityLabel(action.title).disabled(voiceActive)
+  private func shortcut(_ action: CaptureShortcut) -> some View {
+    DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
+      cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 }, tap: { openShortcut(action) })
+      .frame(width: 52, height: 52)
+  }
+  private func openShortcut(_ action: CaptureShortcut) {
+    guard !voiceActive else { return }
+    restoreControls()
+    switch action {
+    case .write: sheet = .capture
+    case .voice: handleVoice(.start); handleVoice(.lock)
+    case .add: showCaptureAttachments = true
+    case .video: sheet = .video
+    case .conversation: changePage(1)
+    case .search: sheet = .search
     }
   }
   private func handleVoice(_ action: VoicePressIntent.Action) {
     switch action {
     case .start:
-      voiceNotice = nil
+      guard !voiceActive else { return }
+      voiceNotice = nil; voiceLocked = false
       controls.restoreDock?.cancel()
       controls.dock.holdsPosition = true
       voiceStartTask = Task {
@@ -515,27 +526,24 @@ struct AccountWorkspace: View {
       }
     case .cancel:
       voiceStartTask?.cancel(); voiceCapture.cancel(); voiceCancelArmed = false
-      voiceHolding = false; voiceNotice = "Recording canceled"
+      voiceHolding = false; voiceLocked = false; voiceNotice = "Recording canceled"
       controls.dock.holdsPosition = false
     case .finish: finishVoice()
-    case .none: break
+    case .lock: voiceLocked = true; voiceCancelArmed = false
+    case .none, .shortcut: break
     }
   }
   private func finishVoice() {
     let hadRecording = voiceCapture.recording
     voiceStartTask?.cancel(); voiceCapture.stop(); voiceCancelArmed = false
-    voiceHolding = false
+    voiceHolding = false; voiceLocked = false
     controls.dock.holdsPosition = false
     if hadRecording { reviewVoice = true }
   }
   private func stopVoiceForNavigation() {
     voiceStartTask?.cancel(); voiceCapture.stop(); voiceCancelArmed = false
-    voiceHolding = false; voiceNotice = nil
+    voiceHolding = false; voiceLocked = false; voiceNotice = nil
     controls.dock.holdsPosition = false
-  }
-  private func shortcutSymbol(_ action: CaptureShortcut) -> some View {
-    Image(systemName: action.symbol).font(.system(size: 19))
-      .foregroundStyle(liveInk).frame(width: 44, height: 44).contentShape(Circle())
   }
   private func applyControls() {
     controls.appearance.update(dock: controls.dock.collapsed, header: controls.header.collapsed)
