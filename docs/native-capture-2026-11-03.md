@@ -83,3 +83,11 @@ cases appended replies. The corrected check appends a uniquely named synthetic
 latest message before launch and asserts that exact message is reachable after
 return; it retains the arrow, history, keyboard and attachment assertions. No
 product source changed for this fixture correction.
+
+The next full run exposed an intermittent history-arrival precondition: two
+fixed swipes could leave the only historical text outside the test's central
+reading region while the streamed reply grew. The audit now performs at most
+six real swipes to establish an actually visible historical anchor, then keeps
+the same delayed-update position assertion and timeout. Failure to reach history
+still fails the case. This is a bounded fixture/navigation correction; the native
+product source remains unchanged from 9234174.

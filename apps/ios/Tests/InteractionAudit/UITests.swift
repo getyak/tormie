@@ -182,9 +182,18 @@ import XCTest
     app.buttons["Send message"].tap()
     let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "# Synthetic reply")).firstMatch
     XCTAssertTrue(reply.waitForExistence(timeout: 8))
-    app.swipeDown(velocity: .slow); app.swipeDown(velocity: .slow)
-    let visible = app.staticTexts.allElementsBoundByIndex.filter { $0.label.hasPrefix("SYNTHETIC GET-366 MESSAGE") && $0.isHittable && $0.frame.minY > 100 && $0.frame.minY < 550 }
-    XCTAssertFalse(visible.isEmpty)
+    // The live reply can grow between delivered gestures. Establish an actual
+    // visible history anchor before checking that later updates preserve it.
+    var visible: [XCUIElement] = []
+    for _ in 0..<6 {
+      app.swipeDown(velocity: .slow)
+      visible = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SYNTHETIC GET-366 MESSAGE")).allElementsBoundByIndex.filter {
+        $0.isHittable && $0.frame.minY > 100 && $0.frame.minY < 550
+      }
+      if !visible.isEmpty { break }
+    }
+    snapshot("history-arrival")
+    XCTAssertFalse(visible.isEmpty, "A real historical message must be visible before the delayed-update check")
     let anchor = visible[0]; let before = anchor.frame.minY
     control("delay", ["milliseconds": 1500])
     control("message", ["text": "This generated update must preserve historical reading."])
