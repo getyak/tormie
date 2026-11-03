@@ -98,6 +98,12 @@ actor VideoDiaryStore {
     current.recordID = recordID
     try write(current)
   }
+  func confirmQueued(_ id: UUID, recordID: String, owner: WorkspaceIdentity) throws {
+    let url = folder(owner).appendingPathComponent(id.uuidString.lowercased() + ".json")
+    let draft = try JSONDecoder().decode(VideoDiaryDraft.self, from: Data(contentsOf: url))
+    guard draft.owner == owner, draft.id == id else { throw ChatMediaError.wrongOwner }
+    try confirm(draft, recordID: recordID, owner: owner)
+  }
   private func load(_ draft: VideoDiaryDraft, owner: WorkspaceIdentity) throws -> VideoDiaryDraft {
     _ = try file(draft, owner: owner)
     let current = try JSONDecoder().decode(VideoDiaryDraft.self, from: Data(contentsOf: manifest(draft)))

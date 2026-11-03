@@ -11,9 +11,9 @@ import XCTest
   var workspaceIdentity: XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "tormie-agent-space", "tormie-account-settings")).firstMatch }
   override func setUpWithError() throws { continueAfterFailure = false }
   override func tearDownWithError() throws { app.terminate() }
-  func launch(reduced: Bool = false, large: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false) {
     print("Audit harness phase: \(phase)")
-    app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0"]
+    app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0"]
     app.launch()
     XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
     XCTAssertTrue(firstCard.waitForExistence(timeout: 40))
@@ -72,6 +72,11 @@ import XCTest
     let expand = app.buttons["record-expand-" + firstID]
     XCTAssertTrue(expand.exists)
     for _ in 0..<3 { expand.tap(); waitLabel(expand, "Collapse"); expand.tap(); waitLabel(expand, "Show More") }
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).press(forDuration: 0.65)
+    waitLabel(expand, "Collapse")
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).press(forDuration: 0.65)
+    waitLabel(expand, "Collapse")
+    expand.tap(); waitLabel(expand, "Show More")
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).tap()
     waitLabel(expand, "Collapse")
     expand.tap()
@@ -177,9 +182,18 @@ import XCTest
     app.buttons["Send message"].tap()
     let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "# Synthetic reply")).firstMatch
     XCTAssertTrue(reply.waitForExistence(timeout: 8))
-    app.swipeDown(velocity: .slow); app.swipeDown(velocity: .slow)
-    let visible = app.staticTexts.allElementsBoundByIndex.filter { $0.label.hasPrefix("SYNTHETIC GET-366 MESSAGE") && $0.isHittable && $0.frame.minY > 100 && $0.frame.minY < 550 }
-    XCTAssertFalse(visible.isEmpty)
+    // The live reply can grow between delivered gestures. Establish an actual
+    // visible history anchor before checking that later updates preserve it.
+    var visible: [XCUIElement] = []
+    for _ in 0..<6 {
+      app.swipeDown(velocity: .slow)
+      visible = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SYNTHETIC GET-366 MESSAGE")).allElementsBoundByIndex.filter {
+        $0.isHittable && $0.frame.minY > 100 && $0.frame.minY < 550
+      }
+      if !visible.isEmpty { break }
+    }
+    snapshot("history-arrival")
+    XCTAssertFalse(visible.isEmpty, "A real historical message must be visible before the delayed-update check")
     let anchor = visible[0]; let before = anchor.frame.minY
     control("delay", ["milliseconds": 1500])
     control("message", ["text": "This generated update must preserve historical reading."])
@@ -228,4 +242,73 @@ import XCTest
     drag(from: CGVector(dx: 0.8, dy: 0.28), to: CGVector(dx: 0.2, dy: 0.28))
     waitPage("Conversation", target: app.textFields["Message Tormie"])
   }
+  func test12ReturnToLatestAndAttachmentTray() {
+    // Earlier cases intentionally append replies. Name this case's actual
+    // latest message rather than assuming the seed's message 99 is still last.
+    let newestText = "Return-to-latest sentinel " + phase
+    control("message", ["text": newestText])
+    launch()
+    XCTAssertFalse(app.buttons["records-latest"].isHittable)
+    app.collectionViews.firstMatch.swipeUp()
+    app.collectionViews.firstMatch.swipeUp()
+    XCTAssertTrue(app.buttons["records-latest"].waitForExistence(timeout: 8))
+    snapshot("records-return-arrow")
+    app.buttons["records-latest"].tap()
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    XCTAssertTrue(firstCard.isHittable)
+    XCTAssertFalse(app.buttons["records-latest"].exists)
+    conversation()
+    let attach = app.buttons["chat-attach"]
+    attach.tap()
+    XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Files"].exists)
+    XCTAssertTrue(app.buttons["Text"].exists)
+    snapshot("attachment-tray")
+    app.buttons["Text"].tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+    app.swipeDown()
+    app.swipeDown()
+    XCTAssertTrue(app.buttons["chat-latest"].waitForExistence(timeout: 8))
+    snapshot("chat-return-arrow")
+    app.buttons["chat-latest"].tap()
+    let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: app.buttons["chat-latest"])
+    XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed)
+    let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", newestText)).firstMatch
+    XCTAssertTrue(newest.isHittable)
+  }
+  func test13RapidPageReversal() {
+    launch()
+    for _ in 0..<3 {
+      app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+      // Intervene in the 360 ms settlement with a real touch and reverse drag.
+      drag(from: CGVector(dx: 0.15, dy: 0.45), to: CGVector(dx: 0.9, dy: 0.45), duration: 0.05, velocity: 700)
+      if workspaceIdentity.value as? String == "Conversation" { records() }
+      waitPage("Records", target: firstCard)
+    }
+    snapshot("rapid-reversal")
+  }
+
+  func test14UndoDraftSurvivesRestart() {
+    launch(undo: true)
+    let undo = app.buttons["capture-undo-voice-queued"]
+    XCTAssertTrue(undo.waitForExistence(timeout: 8))
+    undo.tap()
+    let editor = app.textViews["capture-edit-text"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    editor.tap(); editor.typeText("Synthetic editable caption retained after restart")
+    app.buttons["Done"].tap()
+    app.terminate()
+    launch(undo: true)
+    app.buttons["workspace-menu"].tap(); app.buttons["Unsent captures"].tap()
+    app.buttons.containing(.staticText, identifier: "Synthetic editable caption retained after restart").firstMatch.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    XCTAssertEqual(editor.value as? String, "Synthetic editable caption retained after restart")
+    snapshot("undo-restored-editor")
+    app.buttons["capture-edit-send"].tap()
+    XCTAssertTrue(undo.waitForExistence(timeout: 4))
+    undo.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    XCTAssertEqual(editor.value as? String, "Synthetic editable caption retained after restart")
+  }
+
 }

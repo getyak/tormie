@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-03 — Direct native capture and continuous navigation
+
+The owner requested viewport-distance return controls, smooth reversible card/chat transitions, direct audio/video sending with a short Undo window, live speech-to-text, and quick chat photo access. Implementation uses a five-second durable local send window, independent recoverable Undo drafts, pre-mounted UIKit pages and optional device-only Speech captions. Generated captions remain derived; Finish sends the original and transcript. Recent Photos access is explicit and limited-library aware; system selection remains available separately. No new provider credential or account linking is introduced. See [the implementation and evidence](native-capture-2026-11-03.md) for local failures, subsequent checks, CI and physical-device limits.
+
 ## 2026-11-03 — Fluid native workspace and restored Agent configuration
 
 The owner requested current remote source, smoother reading-chrome collapse and interactive horizontal paging, restoration of the previously selected Soul/Skills/link configuration, deep testing through the dedicated isolated test workspace, and final remote submission/merge. The owner explicitly selected simulator acceptance instead of physical-device testing for this task.

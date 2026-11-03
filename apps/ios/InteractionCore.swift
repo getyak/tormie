@@ -1,6 +1,19 @@
 import Foundation
 import Observation
 
+enum LatestScrollThreshold {
+ static func showsArrow(distance: Double, viewport: Double) -> Bool {
+  distance.isFinite && viewport.isFinite && viewport > 0 && distance > viewport
+ }
+}
+@MainActor @Observable final class LatestScrollState {
+ private(set) var visible = false
+ func update(distance: Double, viewport: Double) {
+  let next = LatestScrollThreshold.showsArrow(distance: distance, viewport: viewport)
+  if visible != next { visible = next }
+ }
+}
+
 /// Only the two floating chrome views read this state. The record list and page
 /// controller receive the reference without observing collapse transitions.
 @MainActor @Observable final class ReadingChromeState {

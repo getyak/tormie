@@ -307,12 +307,13 @@ struct ChatVoiceSheet: View {
             else { Text("A voice message").font(.title2.weight(.medium)) }
           }.padding(.top, 12)
           Button {
-            if capture.recording { capture.stop() }
+            if capture.recording { work = Task { await finishAndSend() } }
             else { attachedID = nil; NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil); Task { await capture.start() } }
           } label: {
-            Label(capture.recording ? "Stop recording" : "Start recording", systemImage: capture.recording ? "stop.fill" : "mic.fill")
+            Label(capture.recording ? "Finish and send" : "Start recording", systemImage: capture.recording ? "stop.fill" : "mic.fill")
               .frame(maxWidth: .infinity, minHeight: 52)
           }.buttonStyle(.borderedProminent).disabled(busy)
+          LiveCaptionPreview(capture: capture)
           if !capture.recording, let url = capture.savedURL {
             ChatAudioPlayer(localURL: url).id(url)
             Button("Attach original recording") { work = Task { await attach(transcribe: false) } }
@@ -325,7 +326,7 @@ struct ChatVoiceSheet: View {
           if let error = capture.error ?? store.composerError {
             Text(error).font(.footnote).foregroundStyle(.red)
           }
-          Text("Your recording stays on this device. Nothing is sent or transcribed until you choose.")
+          Text("Captions are generated on device. Finish sends the original and transcript, with five seconds to Undo.")
             .font(.footnote).foregroundStyle(.secondary)
           if !capture.drafts.isEmpty, !capture.recording {
             DisclosureGroup("Recordings on this device") {
@@ -346,8 +347,25 @@ struct ChatVoiceSheet: View {
         }.padding(20)
       }.navigationTitle("Voice message").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { work?.cancel(); capture.stop(); dismiss() } } }
-    }.task(id: store.state?.identity.storageKey) { capture.bind(identity: store.state?.identity) }
+    }.task(id: store.state?.identity.storageKey) {
+      capture.bind(identity: store.state?.identity)
+      NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
+      await capture.start()
+    }
       .onDisappear { capture.stop() }
+  }
+  private func finishAndSend() async {
+    guard !busy else { return }
+    busy = true
+    defer { busy = false }
+    let id = capture.selectedID
+    await capture.finish()
+    guard !Task.isCancelled, capture.selectedID == id, let url = capture.savedURL, let draft = capture.selected, draft.identity == store.state?.identity else { return }
+    let transcript = capture.liveTranscript
+    guard await store.stageChatMedia(url, mime: "audio/mp4", createdAt: draft.createdAt, timezone: draft.timezone,
+      recordingID: draft.id, transcript: transcript.isEmpty ? nil : ChatTranscript(text: transcript, provider: "apple-on-device")) else { return }
+    await store.sendMessage(undoWindow: 5)
+    if store.chatMedia.isEmpty { dismiss() }
   }
   private func attach(transcribe: Bool) async {
     guard let url = capture.savedURL, let draft = capture.selected, draft.identity == store.state?.identity else { return }

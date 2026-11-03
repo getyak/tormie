@@ -19,8 +19,8 @@ struct DirectVoiceControl: UIViewRepresentable {
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 19)), for: .normal)
     view.tintColor = UIColor(liveInk)
     view.accessibilityLabel = active ? "Finish recording" : shortcut.title
-    view.accessibilityHint = active ? "Opens the original recording for review."
-      : (shortcut == .voice ? "Tap to record hands-free. Hold and release to review. Slide up to lock; left to cancel."
+    view.accessibilityHint = active ? "Queues the original with five seconds to Undo."
+      : (shortcut == .voice ? "Tap to record hands-free. Hold and release to send. Slide up to lock; left to cancel."
         : "Tap for this shortcut. Hold to record audio; slide up to lock or left to cancel.")
     view.accessibilityValue = recording ? "Recording" : (active ? "Starting" : "Ready")
     view.accessibilityIdentifier = shortcut == .voice ? "capture-direct-voice" : "capture-shortcut-" + shortcut.rawValue
@@ -121,8 +121,9 @@ struct VoiceRecordingModule: View {
         HStack(spacing: 10) { status; Spacer(minLength: 0); timer }
       }
       VoiceInputLevel(capture: capture, cancelArmed: cancelArmed)
+      LiveCaptionPreview(capture: capture)
       Text(cancelArmed ? "Slide back to keep recording" : (locked ? "Hands-free · finish when you’re ready"
-        : "Release to review · slide up to lock · left to cancel"))
+        : "Release to send · slide up to lock · left to cancel"))
         .font(.subheadline).foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
       if typeSize.isAccessibilitySize {
@@ -201,6 +202,21 @@ struct CaptureShortcutSettings: View {
       Button("Restore default shortcuts") { stored = CaptureShortcuts.encode(CaptureShortcuts.defaults) }
       Text("The middle shortcut stays visible while reading. All capture options are also in the menu.")
         .font(.footnote).foregroundStyle(.secondary)
+    }
+  }
+}
+
+struct LiveCaptionPreview: View {
+  @Bindable var capture: VoiceCapture
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Toggle("Live captions · on device", isOn: Binding(get: { capture.liveCaptions }, set: { capture.setLiveCaptions($0) }))
+        .font(.subheadline).tint(liveGreen)
+      if !capture.liveTranscript.isEmpty {
+        Text(capture.liveTranscript).font(.body).lineSpacing(4).textSelection(.enabled)
+          .accessibilityIdentifier("voice-live-transcript")
+      }
+      if let notice = capture.speechNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
     }
   }
 }

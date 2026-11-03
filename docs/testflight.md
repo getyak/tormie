@@ -109,3 +109,28 @@ The [tag workflow](https://github.com/getyak/tormie/actions/runs/41560401788) al
 Repository checks, 358 Swift assertions, three Python fixture helper checks and three internal-distribution tests passed again before the local archive. The earlier simulator/functional UI evidence and cold timing outlier remain in [the fluidity report](native-fluidity-2026-11-03.md). Before the native upload, the private service was updated and the actual account-bound native transport decoded its live Agent/task/message responses; [the operation record](operations.md) documents the exact source overlay and existing test-suite limitations.
 
 The build is installable in the existing internal group. Physical installation, finger feel, microphone/speaker, haptics, VoiceOver and native OAuth completion remain unverified. Connect to the approved private network before signing in.
+
+## 0.1.10 publication preparation — November 3, 2026
+
+The owner explicitly requested publishing the GET-372 navigation/capture work in PR #18. Remote tag `v0.1.9` already exists for the separate recording-panel candidate, so this work prepares **0.1.10** without moving or reusing that tag. The release notes describe return controls, continuous paging, direct capture with Undo, derived live captions and quick photo selection. The reading-header modifier-order correction from the 0.1.9 candidate is also preserved.
+
+This entry records preparation only. The latest implementation's prior native tests/build and final static review do not establish final-candidate acceptance or publication. On the owner's renewed request, both final-head GitHub jobs were retried once; both were rejected before runner allocation again because of recent account payment failures or insufficient spending allowance. The incident-owned local heavy-work pause remains active; the safe-cache dry run found no candidates, and routine/deep maintenance remained in its existing cooldown. No billing/protection setting, pause marker, tester audience or released tag was changed.
+
+Signed archive/export, upload, Apple processing and Private Preview installability remain unperformed for 0.1.10. The existing local publication tooling and internal group remain the intended path once the final candidate can be verified. No App Store publication is claimed.
+
+## 0.1.10 local release gate — November 3, 2026
+
+After the preparation checkpoint above, the owner explicitly approved one serial
+local acceptance and publication run while preserving the global host pause.
+The frozen native source `a0670ca5dfb4c124d957981d34952e686d58f60d` passed all 14 optimized synthetic UI cases,
+392 Swift checks, three fixture checks, five runner checks and three distribution
+checks. The service/Web suite passed 305 tests, failed zero and skipped one
+optional FFmpeg path-discovery check; repository static checks passed. First
+failures, corrections, browser selection and device limits are recorded in
+[the capture verification record](native-capture-2026-11-03.md).
+
+GitHub billing still prevents hosted CI execution. The owner-approved passing
+local checks are the publication basis; no hosted status or repository
+protection is changed. A compatible Tormie profile uses an existing distribution
+certificate with the previous entitlements. Signed upload, Apple processing and
+internal-group availability will be recorded from their actual receipts.
