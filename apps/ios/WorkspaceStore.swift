@@ -19,6 +19,10 @@ import Observation
   var refreshing = false
   var hasLoadedWorkspace = false
   var syncing = false
+  private(set) var deliveryActivity: VoiceDeliveryActivity?
+  func deliveryStatus(_ id: UUID) -> String {
+    deliveryActivity?.id == id ? deliveryActivity!.stage.label : "Saved here · waiting to send"
+  }
   var nextRecordCursor: String?
   var nextMessageCursor: String?
   var totalRecords = 0
@@ -43,6 +47,7 @@ import Observation
   var aiAfterCapture =
     UserDefaults.standard.object(forKey: "tormie.live.capture-ai") as? Bool ?? true
   var transcribeNewVoice = UserDefaults.standard.object(forKey: "tormie.voice.transcribe") as? Bool ?? true
+  var voiceCaptionContextKey: String { (state?.identity.storageKey ?? "") + "|" + String(config?.voice?.liveCaptions == true) }
   var canTranscribeVoice: Bool { config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
   var activeRuns: Set<String> = []
   var runDrafts: [String: String] = [:]
@@ -714,7 +719,7 @@ import Observation
     for message in pendingMessages where message.notBefore == .distantFuture && !committingMessages.contains(message.id) {
       committingMessages.insert(message.id); armMessageWindow(message.id, generation: stamp)
     }
-    defer { if generation == stamp { syncing = false; scheduleCaptureDelivery() } }
+    defer { if generation == stamp { syncing = false; deliveryActivity = nil; scheduleCaptureDelivery() } }
     do {
       while var capture = state?.pending.items.first {
         guard stamp == generation else { return }
@@ -723,6 +728,7 @@ import Observation
         if var media = capture.localMedia {
           guard let owner = state?.identity, media.owner == owner else { throw ChatMediaError.wrongOwner }
           if capture.asset == nil {
+            deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .uploading)
             let bytes = try await chatFiles.bytes(media, owner: owner)
             guard stamp == generation else { return }
             let asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
@@ -735,6 +741,7 @@ import Observation
             state?.pending.items[index] = capture
             try await persist()
             guard stamp == generation else { return }
+            deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .transcribing)
             media = await prepareVoiceTranscript(media, client: client)
             guard stamp == generation, state?.identity == owner else { return }
             capture.localMedia = media
@@ -747,6 +754,7 @@ import Observation
           try await persist()
           guard stamp == generation else { return }
         }
+        deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .sending)
         let response = try await client.create(capture, frozenBody: capture.frozenBody)
         guard stamp == generation else { return }
         try await applyRecords([response.record])
@@ -783,6 +791,7 @@ import Observation
           var media = item.attachments![index]
           guard media.owner == owner else { throw ChatMediaError.wrongOwner }
           if media.asset == nil {
+            deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .uploading)
             let bytes = try await chatFiles.bytes(media, owner: owner)
             media.asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
             guard stamp == generation else { return }
@@ -790,6 +799,7 @@ import Observation
             try await checkpointChatMessage(item)
           }
           if media.kind == "image", media.viewingMime != nil, media.visionAsset == nil {
+            deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .uploading)
             let bytes = try await chatFiles.viewingBytes(media, owner: owner)
             media.visionAsset = try await client.upload(data: bytes,
               filename: media.id.uuidString.lowercased() + "-view." + (media.viewingMime == "image/png" ? "png" : "jpg"),
@@ -799,6 +809,7 @@ import Observation
           }
           if media.source == nil {
             if media.transcribeOnSend == true, media.recordBody == nil {
+              deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .transcribing)
               media = await prepareVoiceTranscript(media, client: client)
               guard stamp == generation, state?.identity == owner else { return }
               item.attachments![index] = media
@@ -828,6 +839,7 @@ import Observation
           item.wireBody = try client.messageBody(text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, analyzeImages: item.analyzeImages == true)
           try await checkpointChatMessage(item)
         }
+        deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .sending)
         let response = try await client.send(
           text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody)
         guard stamp == generation else { return }

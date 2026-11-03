@@ -24,12 +24,21 @@ import Foundation
     check(Date().timeIntervalSince(start) < 0.3, "Voice handoff cannot wait for the deliberately slow provider")
     check(store.chatMedia.isEmpty && !store.savingMessage, "The next composer is available before ASR finishes")
     check(store.pendingMessages.first?.notBefore == nil, "New content has no Undo delay")
+    var observedTranscription = false
+    for _ in 0..<100 {
+      if store.deliveryActivity?.stage == .transcribing { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
     for _ in 0..<100 {
       if !store.syncing { await store.flush() }
+      if store.deliveryActivity?.stage == .transcribing {
+        observedTranscription = store.deliveryActivity?.id == store.pendingMessages.first?.id
+      }
       if store.pendingMessages.isEmpty { break }
       try await Task.sleep(for: .milliseconds(20))
     }
     check(store.pendingMessages.isEmpty && store.messages.count == 1, "Voice delivery survives lost acknowledgements")
+    check(observedTranscription, "The actual active message reports transcription while the provider is working")
     let saved = store.records.first!
     check(saved.text == "今天下雨，记得带伞。" && saved.meta?.transcript?.provider == "doubao", "Saved Chinese text comes from Doubao")
     check(saved.bodyIsDerivedTranscript && saved.assets?.first != nil, "Transcript provenance and original remain distinct")

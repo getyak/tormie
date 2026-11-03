@@ -54,7 +54,7 @@ struct ServiceConfig: Decodable, Sendable {
   }
   var auth: Auth
   var capabilities: Capabilities
-  struct Voice: Decodable, Sendable { var provider: String; var recordTranscript: Bool? }
+  struct Voice: Decodable, Sendable { var provider: String; var recordTranscript: Bool?; var liveCaptions: Bool? = nil }
   var voice: Voice? = nil
 }
 struct RecordMetadata: Codable, Equatable, Sendable {
@@ -430,6 +430,20 @@ struct ServiceClient: Sendable {
   }
   func transcribe(asset: ServiceAsset, id: UUID) async throws -> VoiceResponse {
     try await request("voice/transcribe", method: "POST", body: json(["asset_id": asset.id]), idempotency: id.uuidString)
+  }
+  func liveCaptionSocket(owner: WorkspaceIdentity, clientID: UUID = UUID(), attempt: Int = 1) throws -> URLSessionWebSocketTask {
+    guard expectedUserID == owner.userID, token != nil,
+      (try? WorkspaceIdentity(baseURL: baseURL, userID: owner.userID).origin) == owner.origin,
+      var parts = URLComponents(url: baseURL.appendingPathComponent("api/v1/voice/live"), resolvingAgainstBaseURL: false)
+    else { throw WorkspaceError.notAuthenticated }
+    parts.scheme = parts.scheme == "https" ? "wss" : "ws"
+    guard let url = parts.url else { throw WorkspaceError.invalidServer }
+    var request = URLRequest(url: url); request.timeoutInterval = 5
+    request.setValue("Bearer " + token!, forHTTPHeaderField: "Authorization")
+    request.setValue(owner.userID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID")
+    request.setValue(clientID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-Caption-Client")
+    request.setValue(String(attempt), forHTTPHeaderField: "X-Tormie-Caption-Attempt")
+    return Self.transport.webSocketTask(with: request)
   }
   func transcribe(record: ServiceRecord, id: UUID) async throws -> RecordResponse {
     try await request("records/" + record.id + "/transcript", method: "POST",

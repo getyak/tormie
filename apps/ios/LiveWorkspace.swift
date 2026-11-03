@@ -346,7 +346,7 @@ struct AccountWorkspace: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-  private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording || voiceCapture.finishing }
+  private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   var body: some View {
     NavigationStack {
       WorkspacePager(selection: $tab, reduceMotion: reduceMotion) {
@@ -414,7 +414,7 @@ struct AccountWorkspace: View {
       attachmentActions
     }
     .sheet(isPresented: $reviewVoice) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
-    .task(id: store.state?.identity.storageKey) { voiceCapture.bind(identity: store.state?.identity) }
+    .task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
     .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
@@ -545,7 +545,6 @@ struct AccountWorkspace: View {
     }
   }
   private func finishVoice() {
-    guard !voiceCapture.finishing else { return }
     // Release can precede microphone permission or engine startup. Cancel the
     // pending start so a microphone never begins after the finger has lifted.
     guard voiceCapture.recording else { stopVoiceForNavigation(); return }
@@ -738,7 +737,7 @@ private struct PendingRecordSection: View {
               Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
                 .foregroundStyle(liveInk).textSelection(.enabled)
             }
-            Label(store.syncing && store.pending.first?.id == capture.id ? (capture.localMedia?.transcribeOnSend == true && capture.asset != nil ? "Transcribing…" : "Sending…") : "Saved here · waiting to sync", systemImage: "clock")
+            Label(store.deliveryStatus(capture.id), systemImage: "clock")
               .font(.caption).foregroundStyle(.secondary)
           }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
@@ -843,7 +842,7 @@ struct LiveConversation: View {
                 .accessibilityLabel("Open pending message source, version \(ref.version). " + ref.quote)
             }
             Text(store.savingMessage && store.pendingMessages.last?.id == message.id
-              ? "Saving on this device…" : "Saved here · waiting to send")
+              ? "Saving on this device…" : store.deliveryStatus(message.id))
               .font(.caption).foregroundStyle(.secondary)
             if store.error != nil {
               Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)

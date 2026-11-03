@@ -79,6 +79,7 @@ extension Notification.Name {
   private var resumeAfterSeek = false
   private let playbackID = UUID()
   private var requestID = UUID()
+  private var seekID = UUID()
   private var task: Task<Void, Never>?
   private var downloadedFile: URL?
   private var timeObserver: Any?
@@ -86,7 +87,7 @@ extension Notification.Name {
   private var itemObserver: NSKeyValueObservation?
   private var endObserver: NSObjectProtocol?
   func stop() {
-    requestID = UUID(); task?.cancel(); task = nil
+    requestID = UUID(); seekID = UUID(); task?.cancel(); task = nil
     player?.pause(); playing = false; loading = false; resumeAfterSeek = false; seeking = false
   }
   func release() {
@@ -106,6 +107,7 @@ extension Notification.Name {
     duration = seconds
   }
   func toggle(localURL: URL?, client: ServiceClient?, asset: ServiceAsset?, owner: WorkspaceIdentity?) {
+    if loading { stop(); return }
     if let player {
       if playing { player.pause(); playing = false }
       else {
@@ -168,17 +170,21 @@ extension Notification.Name {
       }
     }
   }
-  func beginSeek() { seeking = true; resumeAfterSeek = playing; player?.pause() }
+  func beginSeek() {
+    let resume = playing || (seeking && resumeAfterSeek)
+    seekID = UUID(); seeking = true; resumeAfterSeek = resume; player?.pause()
+  }
   func seek(to seconds: Double) {
     guard duration > 0, seconds.isFinite else { seeking = false; return }
     position = min(duration, max(0, seconds))
     // Pre-play scrubbing is useful in local review and on duration-bearing
     // cards; preserve the target until the lazy player is actually created.
     guard let player else { seeking = false; return }
-    let resume = resumeAfterSeek, request = requestID
+    let resume = resumeAfterSeek, request = requestID, attempt = UUID()
+    seekID = attempt
     player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] completed in
       Task { @MainActor in
-        guard let self, let player, self.player === player, self.requestID == request else { return }
+        guard let self, let player, self.player === player, self.requestID == request, self.seekID == attempt else { return }
         self.seeking = false
         if completed, resume { self.play(player) }
       }
@@ -217,12 +223,12 @@ struct ChatAudioPlayer: View {
       HStack(spacing: 12) {
         Button { playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner) } label: {
           Group {
-            if playback.loading { ProgressView().tint(liveGreen) }
+            if playback.loading { Image(systemName: "xmark").font(.body.weight(.medium)) }
             else { Image(systemName: playback.playing ? "pause.fill" : "play.fill").font(.body.weight(.semibold)) }
           }.frame(width: 44, height: 44).foregroundStyle(liveGreen)
             .background(liveGreen.opacity(0.09), in: Circle())
-        }.buttonStyle(.plain).disabled(playback.loading || (localURL == nil && asset == nil))
-          .accessibilityLabel((playback.playing ? "Pause " : "Play ") + title.lowercased())
+        }.buttonStyle(.plain).disabled(localURL == nil && asset == nil)
+          .accessibilityLabel(playback.loading ? "Cancel loading recording" : (playback.playing ? "Pause " : "Play ") + title.lowercased())
           .accessibilityIdentifier("voice-play")
         VStack(alignment: .leading, spacing: 2) {
           if playback.duration > 0 {
@@ -235,7 +241,10 @@ struct ChatAudioPlayer: View {
               Text(clock(playback.position)); Spacer(minLength: 8); Text(clock(playback.duration))
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
           } else {
-            Text(playback.loading ? "Loading…" : title).font(.subheadline).foregroundStyle(liveInk)
+            HStack(spacing: 8) {
+              if playback.loading { ProgressView().controlSize(.small) }
+              Text(playback.loading ? "Loading…" : title).font(.subheadline).foregroundStyle(liveInk)
+            }
           }
         }
       }
@@ -387,6 +396,8 @@ struct ChatVoiceSheet: View {
   @Bindable var store: WorkspaceStore
   @State private var capture = VoiceCapture()
   @State private var busy = false
+  @State private var recordingTask: Task<Void, Never>?
+  @State private var attemptedAutomaticStart = false
   @State private var work: Task<Void, Never>?
   @State private var attachedID: UUID?
   @Environment(\.dismiss) private var dismiss
@@ -401,7 +412,7 @@ struct ChatVoiceSheet: View {
           }.padding(.top, 12)
           Button {
             if capture.recording { work = Task { await finishAndSend() } }
-            else { attachedID = nil; NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil); Task { await capture.start() } }
+            else { attachedID = nil; recordingTask?.cancel(); recordingTask = Task { await capture.start() } }
           } label: {
             Label(capture.recording ? "Finish and send" : "Start recording", systemImage: capture.recording ? "stop.fill" : "mic.fill")
               .frame(maxWidth: .infinity, minHeight: 52)
@@ -438,13 +449,18 @@ struct ChatVoiceSheet: View {
           }
         }.padding(20)
       }.navigationTitle("Voice message").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { work?.cancel(); capture.stop(); dismiss() } } }
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { recordingTask?.cancel(); work?.cancel(); capture.stop(); dismiss() } } }
     }.task(id: store.state?.identity.storageKey) {
-      capture.bind(identity: store.state?.identity)
+      capture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true)
+      guard !attemptedAutomaticStart else { return }
+      attemptedAutomaticStart = true
       NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
       await capture.start()
     }
-      .onDisappear { capture.stop() }
+      .onChange(of: store.config?.voice?.liveCaptions) { _, _ in
+        capture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true)
+      }
+      .onDisappear { recordingTask?.cancel(); capture.stop() }
   }
   private func finishAndSend() async {
     guard !busy else { return }

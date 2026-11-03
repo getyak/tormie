@@ -1,20 +1,5 @@
 import Foundation
 
-enum VoiceCaptionLanguage: String, CaseIterable, Identifiable {
-  case automatic, chinese, english
-  var id: String { rawValue }
-  var title: String { switch self { case .automatic: "Keyboard language"; case .chinese: "中文"; case .english: "English" } }
-  func localeIdentifier(preferred: [String], keyboards: [String]) -> String {
-    switch self {
-    case .chinese: return "zh-CN"
-    case .english: return "en-US"
-    case .automatic:
-      let language = (keyboards + preferred).first { $0 != "emoji" && !$0.isEmpty } ?? "en-US"
-      return language.lowercased().hasPrefix("zh") ? "zh-CN" : language
-    }
-  }
-}
-
 struct VoiceGestureProgress: Equatable {
   var cancel = 0.0
   var lock = 0.0

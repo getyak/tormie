@@ -142,6 +142,7 @@ struct LiveVoiceSheet: View {
   @Bindable var store: WorkspaceStore
   @State var capture = VoiceCapture()
   var compactReview = false
+  @State private var recordingTask: Task<Void, Never>?
   @State private var showAllRecordings = false
   @State private var saving = false
   @State private var error: String?
@@ -156,18 +157,18 @@ struct LiveVoiceSheet: View {
         } else {
         VStack(alignment: .leading, spacing: 24) {
           TormieCompanion(
-            state: capture.recording ? .listening : .idle, size: 88, animated: capture.recording
+            state: capture.recording ? .listening : .idle, size: 44, animated: capture.recording
           ).frame(maxWidth: .infinity).padding(.top, 24)
           Text(capture.recording ? "Recording your original audio" : "A voice record").font(
             .title2.weight(.medium))
           Text(
-            "Recordings stay with this account on this device. Return here to share or retry them. Only the audio you choose is sent for transcription."
+            "Your original stays on this device."
           ).font(.body).foregroundStyle(.secondary)
           if capture.recording, let start = capture.startedAt {
             Text(start, style: .timer).font(.title.monospacedDigit()).frame(maxWidth: .infinity)
           }
           Button {
-            Task { if capture.recording { saving = true; let id = capture.selectedID; await capture.finish(); saving = false; if capture.selectedID == id { await queueCompleted(transcribe: store.canTranscribeVoice && store.transcribeNewVoice) } } else { await capture.start() } }
+            recordingTask?.cancel(); recordingTask = Task { if capture.recording { saving = true; let id = capture.selectedID; await capture.finish(); saving = false; if capture.selectedID == id { await queueCompleted(transcribe: store.canTranscribeVoice && store.transcribeNewVoice) } } else { await capture.start() } }
           } label: {
             Label(
               capture.recording ? "Finish and send" : "Start recording",
@@ -254,15 +255,15 @@ struct LiveVoiceSheet: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Close") {
-            capture.stop()
+            recordingTask?.cancel(); capture.stop()
             dismiss()
           }.disabled(saving)
         }
       }
-    }.task(id: store.state?.identity.storageKey) { capture.bind(identity: store.state?.identity) }
-      .onDisappear { capture.stop() }
+    }.task(id: store.voiceCaptionContextKey) { capture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
+      .onDisappear { recordingTask?.cancel(); capture.stop() }
       .interactiveDismissDisabled(saving)
-      .presentationDetents(showingReview && typeSize <= .xxLarge ? [.height(340), .large] : [.large])
+      .presentationDetents(typeSize.isAccessibilitySize ? [.large] : (showingReview ? [.height(340), .large] : [.medium, .large]))
       .presentationDragIndicator(.visible)
   }
   private var completedRecording: some View {

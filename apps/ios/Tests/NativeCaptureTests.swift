@@ -8,9 +8,6 @@ import Foundation
       guard value else { print("FAIL \(label)"); exit(1) }
     }
     check(CaptureShortcuts.decode("") == [.write, .voice, .add], "New installs retain voice-first defaults")
-    check(VoiceCaptionLanguage.automatic.localeIdentifier(preferred: ["en-US"], keyboards: ["zh-Hans-CN"]) == "zh-CN", "Chinese keyboard overrides an English system locale for live preview")
-    check(VoiceCaptionLanguage.chinese.localeIdentifier(preferred: ["en-US"], keyboards: []) == "zh-CN", "Explicit Chinese works without an active keyboard")
-    check(VoiceCaptionLanguage.english.localeIdentifier(preferred: ["zh-CN"], keyboards: ["zh-CN"]) == "en-US", "An explicit preview language is respected")
     check(CaptureShortcuts.decode("video,voice,search") == [.video, .voice, .search], "Three chosen shortcuts restore in order")
     check(CaptureShortcuts.decode("voice,voice,add") == CaptureShortcuts.defaults, "Duplicate shortcuts recover usable defaults")
     check(CaptureShortcuts.decode("write,unknown,add") == CaptureShortcuts.defaults, "Unknown values cannot remove an entrance")

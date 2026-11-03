@@ -130,7 +130,7 @@ struct VoiceRecordingModule: View {
       }
       VoiceInputLevel(capture: capture, cancelArmed: cancelArmed)
       if !capture.liveTranscript.isEmpty {
-        Text(capture.liveTranscript).font(.body).lineSpacing(3).lineLimit(3)
+        Text(LiveCaptionWindow.preview(capture.liveTranscript)).font(.body).lineSpacing(3).lineLimit(3).truncationMode(.head)
           .frame(maxWidth: .infinity, alignment: .leading)
           .accessibilityIdentifier("voice-live-transcript")
       }
@@ -138,10 +138,7 @@ struct VoiceRecordingModule: View {
         Text(notice).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
       }
       HStack {
-        Menu { CaptionOptions(capture: capture) } label: {
-          Label("Captions", systemImage: "captions.bubble").font(.caption)
-            .frame(minHeight: 44)
-        }.accessibilityIdentifier("voice-caption-options")
+        LiveCaptionControl(capture: capture)
         Spacer(minLength: 8)
         VoiceTranscriptionChoice(store: store)
       }
@@ -177,9 +174,10 @@ struct VoiceRecordingModule: View {
     }
   }
   private var cancelButton: some View {
-    Button("Cancel", role: .cancel, action: cancel)
-      .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
-      .frame(maxWidth: .infinity, minHeight: 44).background(.quaternary, in: Capsule())
+    Button(role: .cancel, action: cancel) {
+      Text("Cancel").fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Capsule())
+    }.background(.quaternary, in: Capsule())
       .accessibilityIdentifier("capture-voice-cancel")
   }
   private var finishButton: some View {
@@ -241,12 +239,7 @@ struct LiveCaptionPreview: View {
   @Bindable var capture: VoiceCapture
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Toggle("Live captions", isOn: Binding(get: { capture.liveCaptions }, set: { capture.setLiveCaptions($0) }))
-          .font(.subheadline).tint(liveGreen)
-        Menu { CaptionOptions(capture: capture) } label: { Image(systemName: "globe").frame(width: 44, height: 44) }
-          .accessibilityLabel("Caption language")
-      }
+      LiveCaptionControl(capture: capture)
       if !capture.liveTranscript.isEmpty {
         Text(capture.liveTranscript).font(.body).lineSpacing(4).textSelection(.enabled)
           .accessibilityIdentifier("voice-live-transcript")
@@ -256,14 +249,16 @@ struct LiveCaptionPreview: View {
   }
 }
 
-private struct CaptionOptions: View {
+private struct LiveCaptionControl: View {
   @Bindable var capture: VoiceCapture
   var body: some View {
-    Toggle("Live captions", isOn: Binding(get: { capture.liveCaptions }, set: { capture.setLiveCaptions($0) }))
-    Picker("Caption language", selection: Binding(get: { capture.captionLanguage }, set: { capture.setCaptionLanguage($0) })) {
-      ForEach(VoiceCaptionLanguage.allCases) { language in Text(language.title).tag(language) }
+    if capture.liveCaptionsAvailable {
+      Toggle(isOn: Binding(get: { capture.liveCaptions }, set: { capture.setLiveCaptions($0) })) {
+        Label("Live captions · Doubao", systemImage: "captions.bubble").frame(minHeight: 44)
+      }.font(.caption).toggleStyle(.button).tint(liveGreen)
+        .accessibilityHint("Streams this recording to Doubao while you speak. Language is recognized automatically.")
+        .accessibilityIdentifier("voice-live-captions")
     }
-    Text("Live captions stay on this device.")
   }
 }
 
@@ -272,8 +267,8 @@ struct VoiceTranscriptionChoice: View {
   var body: some View {
     if store.canTranscribeVoice {
       Toggle(isOn: $store.transcribeNewVoice) {
-        Label("Transcribe · Doubao", systemImage: "text.bubble")
-      }.font(.caption).toggleStyle(.button).tint(liveGreen).frame(minHeight: 44)
+        Label("Transcribe · Doubao", systemImage: "text.bubble").frame(minHeight: 44)
+      }.font(.caption).toggleStyle(.button).tint(liveGreen)
         .accessibilityHint("Sends this new recording to Doubao after it is saved on this device.")
         .accessibilityIdentifier("voice-transcribe-choice")
         .onChange(of: store.transcribeNewVoice) { _, value in UserDefaults.standard.set(value, forKey: "tormie.voice.transcribe") }

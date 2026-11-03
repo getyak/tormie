@@ -1,8 +1,12 @@
 # Decisions
 
+## 2026-11-04 — Model-owned caption language
+
+The owner explicitly rejected manual Chinese/English caption selection. Use the Doubao bilingual streaming model without a language override, rather than presenting keyboard locale selection as audio-language identification. Remove the extra selector, persisted override and Apple Speech permission. Live cloud preview remains visibly distinct from original recording and final file transcription; the former local-caption preference does not authorize streaming. Same-controller replacement and cancellation must honor the latest recording attempt. See [the follow-up evidence and remaining delivery gates](native-voice-refinement-2026-11-04.md).
+
 ## 2026-11-04 — Quiet voice sending and Doubao transcription
 
-The owner requested compact gesture-driven voice input, responsive background sending, Chinese recognition through Doubao, playable voice cards and removal of ordinary creation Undo and technical transcript copy. The native implementation now journals originals before a serial background upload/transcription flow, with a visible new-recording transcription choice. Local captions are previews with keyboard/Chinese/English selection; recovered originals only go to a provider after an explicit transcription action. Playback and transcript disclosure stay together, with source/version details inspectable separately.
+The owner requested compact gesture-driven voice input, responsive background sending, Chinese recognition through Doubao, playable voice cards and removal of ordinary creation Undo and technical transcript copy. The native implementation now journals originals before a serial background upload/transcription flow, with a visible new-recording transcription choice. Live captions are derived previews with model-owned language identification; recovered originals only go to a provider after an explicit transcription action. Playback and transcript disclosure stay together, with source/version details inspectable separately.
 
 This supersedes the November 3 five-second creation Undo window and normal review-before-send presentation. Historical drafts and originals remain recoverable. Implementation, one fresh synthetic Chinese Doubao call, local host checks, blocked CI, and unverified Simulator/device/distribution gates are recorded in [the refinement record](native-voice-refinement-2026-11-04.md).
 

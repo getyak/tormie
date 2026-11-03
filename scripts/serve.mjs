@@ -22,7 +22,7 @@ const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript',
 
 // A fixed route table prevents serving repository files or following URL paths on disk.
 export function createPreviewServer({ application = null } = {}) {
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -54,6 +54,8 @@ export function createPreviewServer({ application = null } = {}) {
       }
     }
   });
+  if (application?.upgrade) server.on('upgrade', application.upgrade);
+  return server;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

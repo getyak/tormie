@@ -134,6 +134,28 @@ done
 xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatBoundaryTests.swift -o build/chat-boundary-tests
 build/chat-boundary-tests "http://127.0.0.1:$(cat "$TORMIE_BOUNDARY_DIR/port")" "$TORMIE_BOUNDARY_DIR"
 
+# Bounded PCM and mixed-language preview, without microphone or provider calls.
+xcrun swiftc LiveCaptionCore.swift Tests/LiveCaptionTests.swift -o build/live-caption-tests
+build/live-caption-tests
+xcrun swiftc LiveCaptionCore.swift LiveCaptionAudio.swift Tests/LiveCaptionAudioTests.swift -o build/live-caption-audio-tests
+build/live-caption-audio-tests
+TORMIE_LIVE_DIR="$(mktemp -d "$TORMIE_TEST_TMP/live-caption.XXXXXX")"
+TORMIE_LIVE_AUTH="$TORMIE_LIVE_DIR/auth.json"
+node Tests/live-caption-fixture.mjs "$TORMIE_LIVE_AUTH" > "$TORMIE_LIVE_DIR/fixture.log" 2>&1 &
+TORMIE_LIVE_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" "${TORMIE_LIVE_PID:-}" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_LIVE_WAIT=0
+while [ ! -s "$TORMIE_LIVE_AUTH" ]; do
+ TORMIE_LIVE_WAIT=$((TORMIE_LIVE_WAIT+1))
+ if ! kill -0 "$TORMIE_LIVE_PID" 2>/dev/null || [ "$TORMIE_LIVE_WAIT" -gt 100 ]; then echo 'Live caption fixture readiness failed.' >&2; exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift LiveCaptionCore.swift Tests/LiveCaptionIntegrationTests.swift -o build/live-caption-integration-tests
+build/live-caption-integration-tests "$TORMIE_LIVE_AUTH"
+kill "$TORMIE_LIVE_PID"
+wait "$TORMIE_LIVE_PID" || true
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+
 # Direct capture gestures, fitted media and recoverable native video dependencies.
 xcrun swiftc NativeCaptureCore.swift Tests/NativeCaptureTests.swift -o build/native-capture-tests
 build/native-capture-tests

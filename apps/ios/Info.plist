@@ -52,8 +52,6 @@
 	<string>Tormie</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Record a video diary. Finished videos are queued with a five-second Undo.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Show live captions on this device while you record. Original audio is kept separately.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Show recent photos in the attachment tray. Only photos you select are attached.</string>
 </dict>
