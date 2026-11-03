@@ -86,7 +86,7 @@ extension UIApplication {
   var body: some Scene {
     WindowGroup {
       Group {
-        if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureUndoScene() }
+        if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
         else { LiveWorkspace() }
       }
         .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large)
@@ -96,7 +96,7 @@ extension UIApplication {
 
 // Explicit synthetic injection exercises delivery controls without a microphone,
 // real media library, provider, or private account. Only this QA host can seed it.
-private struct QACaptureUndoScene: View {
+private struct QACaptureRecoveryScene: View {
   @State private var store = WorkspaceStore()
   var body: some View {
     Group {
@@ -108,14 +108,18 @@ private struct QACaptureUndoScene: View {
       let id = UUID(uuidString: "deead372-0000-4000-8000-000000000001")!
       guard !store.captureDrafts.contains(where: { $0.id == id }), !store.pending.contains(where: { $0.id == id }),
         !store.records.contains(where: { $0.id == id.uuidString.lowercased() }) else { return }
-      let file = URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("SYNTHETIC-undo.m4a")
-      try? Data("Explicit synthetic audio-shaped fixture. No microphone or ASR.".utf8).write(to: file)
-      _ = await store.queueMediaCapture(file, owner: owner, mime: "audio/mp4", id: id,
-        createdAt: "2026-11-03T00:00:00Z", timezone: "UTC")
-      if let index = store.state?.pending.items.firstIndex(where: { $0.id == id }) {
-        // QA extends only the first receipt so XCTest startup cannot consume it.
-        store.state?.pending.items[index].notBefore = Date().addingTimeInterval(30)
-      }
+      let file = URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("SYNTHETIC-recovery.wav")
+      // Generated 1.6 s silence: actual decodable media, never private audio.
+      var wave = Data()
+      func word<T: FixedWidthInteger>(_ value: T) { var little = value.littleEndian; withUnsafeBytes(of: &little) { wave.append(contentsOf: $0) } }
+      wave.append(Data("RIFF".utf8)); word(UInt32(51_236)); wave.append(Data("WAVEfmt ".utf8))
+      word(UInt32(16)); word(UInt16(1)); word(UInt16(1)); word(UInt32(16_000)); word(UInt32(32_000)); word(UInt16(2)); word(UInt16(16))
+      wave.append(Data("data".utf8)); word(UInt32(51_200)); wave.append(Data(repeating: 0, count: 51_200))
+      try? wave.write(to: file)
+      _ = await store.queueMediaCapture(file, owner: owner, mime: "audio/wav", id: id,
+        createdAt: "2026-11-04T00:00:00Z", timezone: "UTC", undoWindow: 30)
+      _ = await store.undoCapture(id)
+
     }
   }
 }

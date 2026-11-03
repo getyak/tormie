@@ -1,6 +1,11 @@
 import CryptoKit
 import Foundation
 
+enum VoiceDeliveryStage { case uploading, transcribing, sending
+  var label: String { switch self { case .uploading: "Uploading…"; case .transcribing: "Transcribing…"; case .sending: "Sending…" } }
+}
+struct VoiceDeliveryActivity { let id: UUID; let stage: VoiceDeliveryStage }
+
 // A cache and its outbox belong to both the server origin and canonical user UUID.
 struct WorkspaceIdentity: Codable, Equatable, Sendable {
   let origin: String

@@ -343,6 +343,7 @@ struct AccountWorkspace: View {
   @State private var voiceCancelArmed = false
   @State private var voiceHolding = false
   @State private var voiceLocked = false
+  @State private var voiceGesture = VoiceGestureProgress()
   @State private var showCaptureAttachments = false
   @State private var voicePanelHeight: CGFloat = 620
   @State private var voiceNotice: String?
@@ -354,7 +355,7 @@ struct AccountWorkspace: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-  private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording || voiceCapture.finishing }
+  private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   var body: some View {
     NavigationStack {
       WorkspacePager(selection: $tab, reduceMotion: reduceMotion) {
@@ -391,9 +392,6 @@ struct AccountWorkspace: View {
         .overlay(alignment: .top) {
           WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0, recording: voiceActive) { workspaceHeader }
         }
-        .overlay(alignment: .top) {
-          CaptureDeliveryShelf(store: store) { editingCapture = $0 }.padding(.top, 62)
-        }
     }.tint(liveInk)
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
     .sheet(item: $sheet) { item in
@@ -425,7 +423,7 @@ struct AccountWorkspace: View {
       attachmentActions
     }
     .sheet(isPresented: $reviewVoice) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
-    .task(id: store.state?.identity.storageKey) { voiceCapture.bind(identity: store.state?.identity) }
+    .task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
     .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
@@ -497,8 +495,9 @@ struct AccountWorkspace: View {
       }
       .overlay(alignment: .bottom) {
         if voiceActive {
-          VoiceRecordingModule(capture: voiceCapture, cancelArmed: voiceCancelArmed,
-            holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, finish: finishVoice, cancel: { handleVoice(.cancel) })
+          VoiceRecordingModule(capture: voiceCapture, store: store, cancelArmed: voiceCancelArmed,
+            holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, progress: voiceGesture,
+            finish: finishVoice, cancel: { handleVoice(.cancel) })
             .frame(maxWidth: 440).padding(.horizontal, 16).padding(.bottom, 64)
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         } else if let error = voiceCapture.error {
@@ -517,7 +516,7 @@ struct AccountWorkspace: View {
   }
   private func shortcut(_ action: CaptureShortcut) -> some View {
     DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
-      cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 }, tap: { openShortcut(action) })
+      cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 }, progress: { voiceGesture = $0 }, tap: { openShortcut(action) })
       .frame(width: 52, height: 52)
   }
   private func openShortcut(_ action: CaptureShortcut) {
@@ -555,21 +554,25 @@ struct AccountWorkspace: View {
     }
   }
   private func finishVoice() {
-    guard !voiceCapture.finishing else { return }
     // Release can precede microphone permission or engine startup. Cancel the
     // pending start so a microphone never begins after the finger has lifted.
     guard voiceCapture.recording else { stopVoiceForNavigation(); return }
     voiceStartTask?.cancel(); voiceCancelArmed = false; voiceHolding = false; voiceLocked = false
     controls.dock.holdsPosition = false
     let finishedID = voiceCapture.selectedID
-    voiceStartTask = Task {
-      await voiceCapture.finish()
-      guard !Task.isCancelled, voiceCapture.selectedID == finishedID, let url = voiceCapture.savedURL, let draft = voiceCapture.selected else { return }
-      let transcript = voiceCapture.liveTranscript
+    voiceCapture.stop()
+    guard voiceCapture.selectedID == finishedID, let url = voiceCapture.savedURL, let draft = voiceCapture.selected else {
+      voiceCapture.error = "This recording couldn’t be prepared. Check saved recordings before sending again."
+      return
+    }
+    let transcribe = store.canTranscribeVoice && store.transcribeNewVoice
+    let duration = voiceCapture.duration
+    // A new recording or navigation may cancel microphone startup. It must not
+    // cancel the independent handoff of an original that was already sent.
+    Task {
       let queued = await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id,
-        createdAt: draft.createdAt, timezone: draft.timezone, text: transcript,
-        transcriptProvider: transcript.isEmpty ? nil : "apple-on-device", recordingID: draft.id)
-      if !queued, !Task.isCancelled { reviewVoice = true }
+        createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id, transcribe: transcribe, duration: duration)
+      if !queued, voiceCapture.selectedID == draft.id, !voiceActive { reviewVoice = true }
     }
   }
   private func stopVoiceForNavigation() {
@@ -737,9 +740,13 @@ private struct PendingRecordSection: View {
       Section {
         ForEach(store.pending) { capture in
           VStack(alignment: .leading, spacing: 8) {
-            Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
-              .foregroundStyle(liveInk).textSelection(.enabled)
-            Label("Saved on this device · waiting to sync", systemImage: "clock")
+            if capture.kind == "audio", let media = capture.localMedia {
+              LocalVoicePlayer(store: store, media: media)
+            } else {
+              Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
+                .foregroundStyle(liveInk).textSelection(.enabled)
+            }
+            Label(store.deliveryStatus(capture.id), systemImage: "clock")
               .font(.caption).foregroundStyle(.secondary)
           }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
@@ -826,6 +833,7 @@ struct LiveConversation: View {
             ForEach(message.attachments ?? []) { media in
               HStack(spacing: 10) {
                 if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
+                else if media.kind == "audio" { LocalVoicePlayer(store: store, media: media) }
                 else { Label(media.kind == "audio" ? "Voice message" : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
                 Image(systemName: media.source != nil ? "checkmark.circle" : "clock").foregroundStyle(.secondary)
               }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
@@ -843,7 +851,7 @@ struct LiveConversation: View {
                 .accessibilityLabel("Open pending message source, version \(ref.version). " + ref.quote)
             }
             Text(store.savingMessage && store.pendingMessages.last?.id == message.id
-              ? "Saving on this device…" : "Saved here · waiting to send")
+              ? "Saving on this device…" : store.deliveryStatus(message.id))
               .font(.caption).foregroundStyle(.secondary)
             if store.error != nil {
               Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)

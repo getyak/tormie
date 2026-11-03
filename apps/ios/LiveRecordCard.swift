@@ -21,6 +21,7 @@ struct LiveRecordRow: View {
   private var imageAsset: ServiceAsset? {
     record.assets?.first { $0.mimeType?.lowercased().hasPrefix("image/") == true }
   }
+  private var audioAsset: ServiceAsset? { record.assets?.first { $0.mimeType?.lowercased().hasPrefix("audio/") == true } }
   private var attachmentName: String {
     if let assets = record.assets, let first = assets.first {
       let name = first.filename ?? "Original attachment"
@@ -50,7 +51,6 @@ struct LiveRecordRow: View {
               .monospacedDigit().fixedSize(horizontal: false, vertical: true)
               .accessibilityLabel(Text(date, format: .dateTime.year().month(.wide).day().hour().minute()))
           } else { Text("Time unavailable") }
-          if record.bodyIsDerivedTranscript { Text("Derived transcript") }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
         Menu {
@@ -65,12 +65,6 @@ struct LiveRecordRow: View {
           .padding(.trailing, -10)
       }.font(.caption2).foregroundStyle(recordMetadataInk)
       recordContent
-        .contentShape(Rectangle())
-        .highPriorityGesture(LongPressGesture(minimumDuration: 0.35, maximumDistance: 12).onEnded { _ in
-          guard isActive else { return }
-          longPressedAt = ProcessInfo.processInfo.systemUptime
-          setExpansion(true)
-        })
       if canExpand || expanded {
         Button(expanded ? "Collapse" : "Show More") { setExpansion(!expanded) }
           .font(.subheadline).foregroundStyle(liveGreen)
@@ -99,7 +93,16 @@ struct LiveRecordRow: View {
   // own native tracking even when a delivered tap lasts past the hold threshold.
   private var recordContent: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if !record.text.isEmpty {
+      if let audioAsset {
+        ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds)
+        if !record.text.isEmpty, record.bodyIsDerivedTranscript {
+          DisclosureGroup("Transcript") { originalText.padding(.top, 6) }
+            .font(.subheadline).tint(liveGreen)
+        } else if !record.text.isEmpty { originalText }
+        if record.meta?.transcriptionFailed == true {
+          Button("Transcript unavailable · try again") { onOpen() }.font(.caption).foregroundStyle(.secondary).frame(minHeight: 44)
+        }
+      } else if !record.text.isEmpty {
         if let imageAsset {
           HStack(alignment: .top, spacing: 12) {
             originalText
@@ -111,7 +114,7 @@ struct LiveRecordRow: View {
       if let imageAsset, record.text.isEmpty {
         LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 340, adaptive: true, opensViewer: true)
       }
-      if imageAsset == nil, record.kind != "text" || !(record.assets ?? []).isEmpty {
+      if audioAsset == nil && imageAsset == nil && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
         Label(attachmentName, systemImage: attachmentSymbol)
           .font(record.text.isEmpty ? .body : .caption).foregroundStyle(.secondary)
           .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
@@ -129,6 +132,11 @@ struct LiveRecordRow: View {
       }.exclusively(before: TapGesture(count: 1).onEnded {
           if canExpand || expanded { toggleExpansion() }
         }))
+      .highPriorityGesture(LongPressGesture(minimumDuration: 0.35, maximumDistance: 12).onEnded { _ in
+        guard isActive else { return }
+        longPressedAt = ProcessInfo.processInfo.systemUptime
+        setExpansion(true)
+      })
   }
   private func toggleExpansion() {
     guard ProcessInfo.processInfo.systemUptime - longPressedAt > 0.6 else { return }

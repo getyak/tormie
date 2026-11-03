@@ -1,6 +1,6 @@
 # Persistent sign-in
 
-Status: implemented and independently reviewed for GET-378; required CI is blocked by GitHub billing. Distribution is separate.
+Status: implemented and independently reviewed for GET-378. The owner subsequently requested source merge with the disclosed GitHub billing blocker. Distribution is separate.
 
 The owner requested long-lived Web/iOS sign-in and quick return to the workspace. Keep the current Node/SQLite service, HTTP-only browser cookie and device-only Keychain. Interactive sessions receive a 400-day sliding lifetime, renewed at most daily through authenticated use. Expired/revoked credentials remain invalid, scoped API tokens keep fixed expiry, and explicit logout still revokes access. Existing unexpired sessions upgrade on their next verified request.
 
@@ -19,6 +19,12 @@ Local: the new 400-day regression failed on the baseline's 14-day session, then 
 
 The independent review found two P2 races: asynchronous data responses could overwrite a newer cookie, and native sign-out during early restoration could leave no configured entrance. The corrections restrict cookie reissue to synchronous session discovery, add daily expected-owner checks for long-open Web tabs, and independently discover public sign-in configuration. Web also enters a verified session before configuration finishes. A follow-up Web sign-out/configuration finding was corrected by rediscovering public configuration before showing sign-in choices. Final review of code at `9af158c` found no outstanding P0/P1/P2. The new synthetic regressions cover these paths; code review does not replace the unrun browser/native checks.
 
-The first service/Web CI run did not start any step: GitHub reported failed account payments or a spending limit. The native job was still queued at the last check. Required CI has not passed; merge and issue completion remain gated. The shared host pause was not removed to bypass this restriction.
+The first service/Web CI run did not start any step: GitHub reported failed account payments or a spending limit. The native job was still queued at that checkpoint. Merge was initially held; the owner's subsequent source-merge instruction is recorded below. CI and runtime acceptance have not passed, so issue completion remains open. The shared host pause was not removed to bypass this restriction.
 
 CI must run the full service/Web suite, native logic tests, Simulator build, real Simulator Keychain restoration tests and existing synthetic native interaction acceptance. Provider consent, physical-device behavior, the deployed private service and TestFlight are not established by these checks.
+
+## Owner-requested merge — November 4, 2026
+
+After disclosure of the remaining verification gates, the owner explicitly requested merging PR #21. Integrating voice PR #20 preserves both decision records. Integration review found that a temporary configuration failure could consume queued voice transcription intent; unknown capabilities now leave that intent durable and retryable, with capture/conversation regressions added. No CI status or branch protection is changed, and the incident-owned pause remains intact. Source merge does not complete browser/native runtime acceptance, deploy the private service or publish TestFlight.
+
+After integration, all 46 HTTP/identity-context/Store/OAuth checks and `npm run check` passed again. The first integration attempt lacked the newly added `ws` dependency; its log is retained, and the rerun reused the voice worktree's matching dependencies. Independent integration re-review found no outstanding P0/P1/P2. The new native integration regressions remain unexecuted; no native build or runtime evidence is inferred from the server results.
