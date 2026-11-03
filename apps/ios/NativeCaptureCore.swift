@@ -69,37 +69,59 @@ struct MediaDisplaySize: Equatable {
 }
 
 struct VoicePressIntent {
-  enum Action { case none, start, finish, cancel }
+  enum Action { case none, start, finish, cancel, lock, shortcut }
+  enum Activation { case touchDown, hold }
   private(set) var cancelArmed = false
   private var beganAt: Double?
-  mutating func begin(active: Bool, at time: Double) -> Action {
-    beganAt = nil; cancelArmed = false
+  private var started = false
+  private var locked = false
+  private var abandoned = false
+  mutating func begin(active: Bool, at time: Double, activation: Activation = .touchDown) -> Action {
+    reset()
     guard time.isFinite else { return .none }
-    if active { return .cancel }
+    if active { return .finish }
     beganAt = time
-    return .start
+    started = activation == .touchDown
+    return started ? .start : .none
   }
   func isHeld(at time: Double) -> Bool {
-    guard let beganAt, time.isFinite else { return false }
+    guard let beganAt, time.isFinite, !abandoned else { return false }
     return time - beganAt >= 0.28
   }
-  mutating func move(x: Double, y: Double) {
-    guard beganAt != nil else { return }
-    guard x.isFinite, y.isFinite else { cancelArmed = true; return }
-    // A deliberate return, rather than finger tremor at the threshold, changes
-    // the outcome and its haptic cue back to keeping the original.
-    if cancelArmed { cancelArmed = y <= -32 || abs(x) >= 84 }
-    else { cancelArmed = y <= -48 || abs(x) > 100 }
+  mutating func recognizeHold(at time: Double) -> Action {
+    guard !started, isHeld(at: time) else { return .none }
+    started = true
+    return .start
+  }
+  mutating func move(x: Double, y: Double) -> Action {
+    guard beganAt != nil, !locked else { return .none }
+    guard x.isFinite, y.isFinite else { cancelArmed = true; abandoned = true; return .none }
+    guard started else {
+      if abs(x) > 12 || abs(y) > 12 { abandoned = true }
+      return .none
+    }
+    if cancelArmed { cancelArmed = x <= -64 }
+    else { cancelArmed = x <= -88 }
+    if !cancelArmed, y <= -72, abs(y) > abs(x) {
+      locked = true
+      return .lock
+    }
+    return .none
   }
   mutating func end(at time: Double) -> Action {
     guard let beganAt else { return .none }
-    defer { self.beganAt = nil; cancelArmed = false }
-    guard time.isFinite, time >= beganAt, !cancelArmed else { return .cancel }
-    return time - beganAt >= 0.28 ? .finish : .none
+    defer { reset() }
+    guard started else { return abandoned ? .none : .shortcut }
+    if locked { return .none }
+    guard time.isFinite, time >= beganAt, !cancelArmed, !abandoned else { return .cancel }
+    return time - beganAt >= 0.28 ? .finish : .lock
   }
   mutating func interrupt() -> Action {
-    let active = beganAt != nil
-    beganAt = nil; cancelArmed = false
-    return active ? .cancel : .none
+    let shouldCancel = started && !locked
+    reset()
+    return shouldCancel ? .cancel : .none
+  }
+  private mutating func reset() {
+    beganAt = nil; started = false; locked = false; abandoned = false; cancelArmed = false
   }
 }

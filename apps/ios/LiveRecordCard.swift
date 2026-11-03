@@ -13,6 +13,7 @@ struct LiveRecordRow: View {
   var onEdit: () -> Void = {}
   @State private var expanded = false
   @State private var overflows = false
+  @State private var longPressedAt = -Double.infinity
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.timeZone) private var timeZone
   private var record: ServiceRecord { item.record }
@@ -81,7 +82,7 @@ struct LiveRecordRow: View {
           .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
       }
       if canExpand || expanded {
-        Button(expanded ? "Collapse" : "Show More", action: toggleExpansion)
+        Button(expanded ? "Collapse" : "Show More") { setExpansion(!expanded) }
           .font(.subheadline).foregroundStyle(liveGreen)
           .frame(minHeight: 44, alignment: .leading)
           .buttonStyle(TormiePressStyle())
@@ -95,9 +96,14 @@ struct LiveRecordRow: View {
           .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
       }.contentShape(RoundedRectangle(cornerRadius: 16))
       .background(RecordSwipePriority(recordID: record.id, isActive: isActive))
-      .contextMenu { RecordActions(record: record, onReference: onReference, onOpen: onOpen, onEdit: onEdit) }
+      .highPriorityGesture(LongPressGesture(minimumDuration: 0.35, maximumDistance: 12).onEnded { _ in
+        guard isActive else { return }
+        longPressedAt = ProcessInfo.processInfo.systemUptime
+        setExpansion(true)
+      })
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("record-card-" + record.id)
+      .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
       .accessibilityAction(named: Text("Edit record"), onEdit)
       .accessibilityAction(named: Text("View original and versions"), onOpen)
       .accessibilityAction(named: Text("Reference in conversation"), onReference)
@@ -110,22 +116,27 @@ struct LiveRecordRow: View {
       // Only reading text waits for double-tap recognition. Sibling buttons,
       // menus and image previews retain their own native press/tap handling.
       .contentShape(Rectangle())
-      .gesture(TapGesture(count: 2).onEnded { onEdit() }
-        .exclusively(before: TapGesture(count: 1).onEnded {
+      .gesture(TapGesture(count: 2).onEnded {
+        if ProcessInfo.processInfo.systemUptime - longPressedAt > 0.6 { onEdit() }
+      }.exclusively(before: TapGesture(count: 1).onEnded {
           if canExpand || expanded { toggleExpansion() }
         }))
   }
   private func toggleExpansion() {
-    guard canExpand || expanded else { return }
+    guard ProcessInfo.processInfo.systemUptime - longPressedAt > 0.6 else { return }
+    setExpansion(!expanded)
+  }
+  private func setExpansion(_ next: Bool) {
+    guard canExpand || expanded, expanded != next else { return }
     // List performs one measured height update. Interpolating a full Unicode
     // paragraph at every spring frame causes repeated text layout and cell work.
     var transaction = Transaction(animation: nil)
     transaction.disablesAnimations = true
-    withTransaction(transaction) { expanded.toggle() }
+    withTransaction(transaction) { expanded = next }
   }
 }
 
-/// Both entrances deliberately offer the same existing operations. Referencing
+/// The explicit menu retains the existing operations. Referencing
 /// is explicit and creates an unsent exact-version context, never a message.
 private struct RecordActions: View {
   let record: ServiceRecord
