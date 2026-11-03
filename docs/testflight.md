@@ -87,3 +87,12 @@ The owner requested merging every open Tormie PR and publishing a new internal T
 The full capture date/time belongs inside each card, in the viewer's current time zone, without separate day headings. Original timestamps, ordering and exact-version references retain their existing behavior. The unified feedback pipeline from [PR #9](https://github.com/getyak/tormie/pull/9) and slow-sync responsiveness from [PR #10](https://github.com/getyak/tormie/pull/10) are Web/service source changes; this native publication does not claim new native feedback controls or a service deployment.
 
 This entry records preparation only. Native verification, the simulator build, signed upload, Apple processing and Private Preview installability must be recorded from their actual results. Publication reuses the existing private service and internal audience, without adding testers, a public link, external beta review or an App Store submission. Physical installation and device acceptance remain separate.
+
+
+## 0.1.8 local publication candidate — November 3, 2026
+
+The owner authorized a local signed publication and an update of the existing private Mac mini service through its remote repository. The native candidate starts from merged main `7319ad66fa9dc6ca8e41a8086bb96efdec873458` (PR #13), including PR #12's native touch behavior. It delivers reading-chrome isolation, native paging/settling, reused account-bound API transport, the owned Agent configuration space and primary-conversation isolation. Updated English testing notes describe the scope and remaining device checks.
+
+The existing App Store Connect account reports 0.1.7/build 1008 as its newest upload. The next tag-workflow sequence is 9, so this candidate reserves 0.1.8/build 1009 for the same internal-only pipeline. Existing local signing/profile and keychain-backed upload credentials are used without committing them. GitHub-hosted checks could not start because of the account's billing/spending restriction; the native source has completed local acceptance as recorded in [the fluidity report](native-fluidity-2026-11-03.md). Release verification and the signed archive/export run again locally before upload.
+
+Publication remains limited to the existing Private Preview internal group and private-network service. Apple processing and installability must be recorded from their actual results. No public App Store submission, new tester, public link, DNS or email change is included. Physical-device acceptance remains open.
