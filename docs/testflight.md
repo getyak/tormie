@@ -109,3 +109,9 @@ The [tag workflow](https://github.com/getyak/tormie/actions/runs/41560401788) al
 Repository checks, 358 Swift assertions, three Python fixture helper checks and three internal-distribution tests passed again before the local archive. The earlier simulator/functional UI evidence and cold timing outlier remain in [the fluidity report](native-fluidity-2026-11-03.md). Before the native upload, the private service was updated and the actual account-bound native transport decoded its live Agent/task/message responses; [the operation record](operations.md) documents the exact source overlay and existing test-suite limitations.
 
 The build is installable in the existing internal group. Physical installation, finger feel, microphone/speaker, haptics, VoiceOver and native OAuth completion remain unverified. Connect to the approved private network before signing in.
+
+## 0.1.9 recording update candidate — November 3, 2026
+
+The owner requested another TestFlight update. The candidate starts from 0.1.8/main and includes the native recording panel, shared toolbar hold gesture, upward hands-free lock, reversible left-slide cancellation and expand-only card hold. Existing reading, Agent and account boundaries are preserved; unrelated work in the older checkout is excluded. English testing notes identify the new gestures. See [the scoped release record](native-recording-0.1.9.md).
+
+Fresh local verification passed 362 Swift checks, three Python fixture helper checks, all 306 repository tests, three internal-distribution checks, repository checks, the simulator build and three functional simulator UI tests. A failing reading-header check caught and verified the correction of a modifier-order integration regression before publication. The final signed Release archive and internal-only IPA export for 0.1.9/build 1010 passed. This candidate entry does not claim upload, Apple processing or Private Preview availability.

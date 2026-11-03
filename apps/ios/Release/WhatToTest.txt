@@ -1,15 +1,16 @@
 Tormie — Private Preview
 
-New in 0.1.8:
-• Reading controls collapse and return with less work in the record list. Swipe between Records and Chat, including short cancelled drags and quick direction changes.
-• Tap the Tormie title to configure its Soul, Prompt, curated Memory, instruction Skills and safe links. Create additional Agents and review their activity. New schedules start paused; instructions and links do not grant permission to use external tools.
-• Reused API connections reduce repeat-request overhead. Account-bound requests and caches keep their ownership checks, and other Agents’ messages stay out of the primary conversation.
-• Keep original records separate from curated Memory and assistant interpretations. Replies and task results show their exact source versions when available.
+New in 0.1.9:
+• Recording opens a dedicated bottom panel with microphone status, elapsed time, measured input levels and visible Finish and Cancel controls.
+• Tap the microphone for hands-free recording, or hold any capture shortcut to record and release to review. Short taps on other shortcuts keep their configured action.
+• Slide left while holding to arm cancellation; move back to keep recording. Slide up to lock hands-free recording, then choose Finish when ready. Tapping a capture shortcut during recording also finishes for review.
+• Hold a collapsed record card to read the full original in place. Holding an expanded card keeps it open. Show More, Collapse, double-tap editing and the ellipsis menu remain available.
+• Larger accessibility text stacks the recording controls, with scrolling when needed. Existing reading controls, Agent spaces and account isolation are retained.
 
-Using synthetic content, check long feeds, hide/show controls, repeated left/right swipes and short drags that should return to the current page. Open the Agent space, save and reopen a Soul edit, Skill or safe link, then create a paused schedule. Confirm that App settings still opens from the left menu. Larger text, offline reopening and pending saves should retain their original account.
+Try microphone tap/finish, side-shortcut tap versus hold, hold/release, left-slide cancellation and upward lock. Check Cancel, interrupted recordings, local playback and recovery after reopening. Saving the original and requesting transcription remain separate actions.
 
-Also repeat recording recovery: tap/cancel, hold/release, slide up to cancel, local playback and interrupted original saves. Transcription remains a separate action. Existing record timestamps remain inside their cards.
+Try long-press expansion on long records, another hold on an expanded card, double-tap editing and the ellipsis menu. Repeat scrolling and left/right page swipes, including short cancelled drags. Test larger text and Reduce Motion.
 
-Simulator acceptance passed; physical-device finger feel, microphone/speaker, haptics, VoiceOver and native OAuth still need device testing. Simulator timing contains a cold outlier and does not establish hitch-free rendering.
+Physical-device microphone/speaker quality, finger feel, haptics, VoiceOver speech and native OAuth still need device testing.
 
 This internal preview uses the existing Private Preview group and approved private-network service. Connect to that network before signing in. No public link or external beta review is included.
