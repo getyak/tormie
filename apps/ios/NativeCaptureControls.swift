@@ -1,47 +1,57 @@
 import SwiftUI
 import UIKit
 
-/// Keep the same native tracking view under the finger while recording state
-/// changes. A SwiftUI long-press recognizer would delay the first audio sample.
+/// Stable UIKit tracking survives the recording module appearing above the finger.
+/// Side shortcuts keep their tap action and share the same hold-to-record gesture.
 struct DirectVoiceControl: UIViewRepresentable {
+  var shortcut: CaptureShortcut = .voice
   var active: Bool
   var recording: Bool
   var action: (VoicePressIntent.Action) -> Void
   var cancelArmed: (Bool) -> Void
   var holding: (Bool) -> Void
+  var tap: () -> Void = {}
   func makeUIView(context: Context) -> VoiceTrackingButton { VoiceTrackingButton() }
   func updateUIView(_ view: VoiceTrackingButton, context: Context) {
-    view.active = active; view.action = action; view.cancelArmed = cancelArmed; view.holding = holding
-    view.setImage(UIImage(systemName: active ? "xmark" : "mic",
+    view.shortcut = shortcut; view.active = active; view.action = action
+    view.cancelArmed = cancelArmed; view.holding = holding; view.tap = tap
+    view.setImage(UIImage(systemName: active && shortcut == .voice ? "stop.fill" : shortcut.symbol,
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 19)), for: .normal)
     view.tintColor = UIColor(liveInk)
-    view.accessibilityLabel = active ? "Cancel recording" : "Record audio"
-    view.accessibilityHint = active ? "Or choose Finish recording to keep it."
-      : "Tap to start. Tap again to cancel. Hold and release to finish; slide up to cancel."
+    view.accessibilityLabel = active ? "Finish recording" : shortcut.title
+    view.accessibilityHint = active ? "Queues the original with five seconds to Undo."
+      : (shortcut == .voice ? "Tap to record hands-free. Hold and release to send. Slide up to lock; left to cancel."
+        : "Tap for this shortcut. Hold to record audio; slide up to lock or left to cancel.")
     view.accessibilityValue = recording ? "Recording" : (active ? "Starting" : "Ready")
-    view.accessibilityIdentifier = "capture-direct-voice"
+    view.accessibilityIdentifier = shortcut == .voice ? "capture-direct-voice" : "capture-shortcut-" + shortcut.rawValue
   }
   static func dismantleUIView(_ view: VoiceTrackingButton, coordinator: ()) { view.interrupt() }
 }
 
 final class VoiceTrackingButton: UIButton {
+  var shortcut: CaptureShortcut = .voice
   var active = false
   var action: ((VoicePressIntent.Action) -> Void)?
   var cancelArmed: ((Bool) -> Void)?
   var holding: ((Bool) -> Void)?
+  var tap: (() -> Void)?
   private var holdTask: Task<Void, Never>?
   private var intent = VoicePressIntent()
   private var origin = CGPoint.zero
+  private var didStart = false
   override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
     origin = touch.location(in: self)
-    let next = intent.begin(active: active, at: ProcessInfo.processInfo.systemUptime)
+    let beganAt = ProcessInfo.processInfo.systemUptime
+    didStart = false
+    let next = intent.begin(active: active, at: beganAt, activation: shortcut == .voice ? .touchDown : .hold)
     holdTask?.cancel(); holding?(false)
-    if next == .start {
+    if !active {
       holdTask = Task { [weak self] in
         do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
-        guard let self, self.active, !Task.isCancelled,
+        guard let self, !Task.isCancelled,
           self.intent.isHeld(at: ProcessInfo.processInfo.systemUptime) else { return }
-        self.holding?(true)
+        self.send(self.intent.recognizeHold(at: ProcessInfo.processInfo.systemUptime))
+        if self.didStart { self.holding?(true) }
       }
     }
     send(next)
@@ -49,8 +59,9 @@ final class VoiceTrackingButton: UIButton {
   }
   override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
     let point = touch.location(in: self)
+    let x = point.x - origin.x, y = point.y - origin.y
     let previous = intent.cancelArmed
-    intent.move(x: point.x - origin.x, y: point.y - origin.y)
+    send(intent.move(x: x, y: y))
     if previous != intent.cancelArmed { cancelArmed?(intent.cancelArmed) }
     return true
   }
@@ -62,50 +73,114 @@ final class VoiceTrackingButton: UIButton {
   }
   override func cancelTracking(with event: UIEvent?) { interrupt() }
   override func accessibilityActivate() -> Bool {
-    send(active ? .cancel : .start)
+    if active { send(.finish) }
+    else if shortcut == .voice { send(.start); send(.lock) }
+    else { tap?() }
     return true
   }
   func interrupt() {
     holdTask?.cancel(); holding?(false)
     send(intent.interrupt()); cancelArmed?(false)
   }
-  private func send(_ next: VoicePressIntent.Action) { if next != .none { action?(next) } }
+  private func send(_ next: VoicePressIntent.Action) {
+    if next == .shortcut { tap?(); return }
+    if next == .start { didStart = true }
+    if next != .none { action?(next) }
+  }
 }
 
-struct InlineRecordingStatus: View {
+struct VoiceRecordingModule: View {
   @Bindable var capture: VoiceCapture
   var cancelArmed: Bool
   var holding: Bool
+  var locked: Bool
+  var maximumHeight: CGFloat
   var finish: () -> Void
+  var cancel: () -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var contentHeight: CGFloat = 240
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if !capture.liveTranscript.isEmpty {
-        Text(capture.liveTranscript).font(.subheadline).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityIdentifier("voice-live-transcript")
-      }
-    HStack(spacing: 12) {
-      Image(systemName: cancelArmed ? "xmark" : "record.circle")
-        .foregroundStyle(cancelArmed ? .red : liveGreen).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 2) {
-        if let startedAt = capture.startedAt {
-          Text(startedAt, style: .timer).font(.body.monospacedDigit())
-        } else { Text("Starting…").font(.body) }
-        Text(cancelArmed ? "Release to cancel" : (holding ? "Release to finish · slide up to cancel" : "Tap × to cancel"))
-          .font(.caption).foregroundStyle(.secondary)
-      }.frame(maxWidth: .infinity, alignment: .leading)
-      Button { capture.setLiveCaptions(!capture.liveCaptions) } label: {
-        Image(systemName: capture.liveCaptions ? "captions.bubble.fill" : "captions.bubble").frame(width: 44, height: 44)
-      }.buttonStyle(.plain).accessibilityLabel(capture.liveCaptions ? "Turn off live captions" : "Turn on live captions")
-      Button(action: finish) {
-        Image(systemName: "checkmark").font(.body.weight(.semibold)).frame(width: 44, height: 44)
-      }.buttonStyle(TormiePressStyle()).disabled(!capture.recording)
-        .accessibilityLabel("Finish recording").accessibilityIdentifier("capture-voice-finish")
-    }
-      if let notice = capture.speechNotice { Text(notice).font(.caption2).foregroundStyle(.secondary) }
-    }.padding(.horizontal, 12).padding(.vertical, 8)
-      .glassEffect(.regular, in: .rect(cornerRadius: 22))
-      .accessibilityElement(children: .contain)
+    ScrollView {
+      content.padding(20)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
+    }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
+      .frame(height: min(contentHeight, maximumHeight))
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26))
+      .clipShape(RoundedRectangle(cornerRadius: 26))
+      .overlay { RoundedRectangle(cornerRadius: 26).stroke(.primary.opacity(0.08), lineWidth: 0.5) }
+      .accessibilityElement(children: .contain).accessibilityIdentifier("capture-voice-module")
       .sensoryFeedback(.selection, trigger: cancelArmed)
+      .sensoryFeedback(.impact(weight: .light), trigger: locked) { _, next in next }
+  }
+  private var content: some View {
+    VStack(spacing: 16) {
+      if typeSize.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: 8) { status; timer }
+          .frame(maxWidth: .infinity, alignment: .leading)
+      } else {
+        HStack(spacing: 10) { status; Spacer(minLength: 0); timer }
+      }
+      VoiceInputLevel(capture: capture, cancelArmed: cancelArmed)
+      LiveCaptionPreview(capture: capture)
+      Text(cancelArmed ? "Slide back to keep recording" : (locked ? "Hands-free · finish when you’re ready"
+        : "Release to send · slide up to lock · left to cancel"))
+        .font(.subheadline).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+      if typeSize.isAccessibilitySize {
+        VStack(spacing: 12) { finishButton; cancelButton }
+      } else { HStack(spacing: 12) { cancelButton; finishButton } }
+    }.buttonStyle(TormiePressStyle())
+  }
+  private var status: some View {
+    HStack(spacing: 10) {
+      Image(systemName: cancelArmed ? "trash" : (locked ? "lock.fill" : "mic.fill"))
+        .foregroundStyle(cancelArmed ? .red : liveGreen).accessibilityHidden(true)
+      Text(cancelArmed ? "Release to cancel" : (capture.recording ? "Recording" : "Starting microphone…"))
+        .font(.headline).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+  @ViewBuilder private var timer: some View {
+    if let startedAt = capture.startedAt {
+      Text(startedAt, style: .timer).font(.title3.monospacedDigit()).contentTransition(.identity)
+        .fixedSize()
+    }
+  }
+  private var cancelButton: some View {
+    Button("Cancel", role: .cancel, action: cancel)
+      .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+      .frame(maxWidth: .infinity, minHeight: 44).background(.quaternary, in: Capsule())
+      .accessibilityIdentifier("capture-voice-cancel")
+  }
+  private var finishButton: some View {
+    Button(action: finish) {
+      Label("Finish", systemImage: "checkmark").fontWeight(.semibold)
+        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 44)
+    }.foregroundStyle(.white).background(liveGreen, in: Capsule()).disabled(!capture.recording)
+      .accessibilityLabel("Finish recording").accessibilityIdentifier("capture-voice-finish")
+  }
+}
+
+/// Only this small view refreshes for metering; every bar is measured microphone
+/// power. Silence stays flat, and no decorative waveform claims to be audio.
+private struct VoiceInputLevel: View {
+  var capture: VoiceCapture
+  var cancelArmed: Bool
+  @State private var levels = Array(repeating: 0.0, count: 28)
+  var body: some View {
+    HStack(alignment: .center, spacing: 4) {
+      ForEach(levels.indices, id: \.self) { index in
+        Capsule().fill(cancelArmed ? Color.red : liveGreen)
+          .frame(maxWidth: .infinity).frame(height: 3 + levels[index] * 41)
+      }
+    }.frame(height: 48).accessibilityLabel("Microphone input level")
+      .task(id: capture.recording) {
+        levels = Array(repeating: 0, count: 28)
+        while capture.recording && !Task.isCancelled {
+          levels.removeFirst(); levels.append(capture.microphoneLevel())
+          do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+        }
+      }
   }
 }
 

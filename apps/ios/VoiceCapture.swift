@@ -165,6 +165,7 @@ import Speech
       reload()
     }
   }
+  func microphoneLevel() -> Double { recording ? (sink?.level ?? 0) : 0 }
   func cancel() {
     // Capture the active ID before stop/reload can select another old draft.
     let id = recording ? selectedID : nil
@@ -233,10 +234,19 @@ private final class VoiceAudioSink: @unchecked Sendable {
   private var file: AVAudioFile?
   private var speech: SFSpeechAudioBufferRecognitionRequest?
   private var writeFailed = false
+  private var measuredLevel = 0.0
+  var level: Double { lock.withLock { measuredLevel } }
   var failed: Bool { lock.withLock { writeFailed } }
   init(file: AVAudioFile) { self.file = file }
   func append(_ buffer: AVAudioPCMBuffer) {
     lock.withLock {
+      if let samples = buffer.floatChannelData?.pointee, buffer.frameLength > 0 {
+        let stride = buffer.format.isInterleaved ? Int(buffer.format.channelCount) : 1
+        var energy = 0.0
+        for index in 0..<Int(buffer.frameLength) { let sample = Double(samples[index * stride]); energy += sample * sample }
+        let decibels = 20 * log10(max(0.0000001, sqrt(energy / Double(buffer.frameLength))))
+        measuredLevel = decibels.isFinite ? min(1, max(0, (decibels + 55) / 55)) : 0
+      }
       do { try file?.write(from: buffer) } catch { writeFailed = true }
       speech?.append(buffer)
     }
