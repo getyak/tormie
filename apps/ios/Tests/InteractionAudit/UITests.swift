@@ -72,6 +72,11 @@ import XCTest
     let expand = app.buttons["record-expand-" + firstID]
     XCTAssertTrue(expand.exists)
     for _ in 0..<3 { expand.tap(); waitLabel(expand, "Collapse"); expand.tap(); waitLabel(expand, "Show More") }
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).press(forDuration: 0.65)
+    waitLabel(expand, "Collapse")
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).press(forDuration: 0.65)
+    waitLabel(expand, "Collapse")
+    expand.tap(); waitLabel(expand, "Show More")
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).tap()
     waitLabel(expand, "Collapse")
     expand.tap()
@@ -237,6 +242,8 @@ import XCTest
     snapshot("records-return-arrow")
     app.buttons["records-latest"].tap()
     XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    XCTAssertTrue(firstCard.isHittable)
+    XCTAssertFalse(app.buttons["records-latest"].exists)
     conversation()
     let attach = app.buttons["chat-attach"]
     attach.tap()
@@ -253,6 +260,8 @@ import XCTest
     app.buttons["chat-latest"].tap()
     let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: app.buttons["chat-latest"])
     XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed)
+    let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC GET-366 MESSAGE 99.")).firstMatch
+    XCTAssertTrue(newest.isHittable)
   }
   func test13RapidPageReversal() {
     launch()

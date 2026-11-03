@@ -185,7 +185,7 @@ if let reference = store.reference {
   }
   private func icon(_ name: String, size: CGFloat) -> some View {
     Image(systemName: name).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-      .foregroundStyle(liveInk).frame(width: size, height: size)
+      .foregroundStyle(liveInk).frame(width: size, height: size).contentShape(Rectangle())
   }
   private func send() { guard !busy, store.canSendChat else { return }; Task { await store.sendMessage() } }
 }

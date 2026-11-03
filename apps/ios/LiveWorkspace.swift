@@ -356,7 +356,7 @@ struct AccountWorkspace: View {
             if controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) { editingRecord = record }
           },
           onScrollGeometry: scrollGeometry,
-          onScrollActivity: scrollActivity)
+          onScrollActivity: scrollActivity, onReturnLatest: restoreControls)
           .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voicePanelHeight = max(140, $0 - 80) }
           .overlay {
             if voiceActive {
@@ -365,13 +365,13 @@ struct AccountWorkspace: View {
             }
           }
           .overlay(alignment: .bottom) { captureDock.padding(.bottom, 8) }
-          .accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
+          .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
       } conversation: {
         LiveConversation(store: store, isActive: tab == 1)
           .safeAreaInset(edge: .bottom, spacing: 0) {
             LiveMessageComposer(store: store).padding(.vertical, 8)
-          }.accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
+          }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
       }
         // A sheet's keyboard must not resize the background List and pager.
@@ -638,10 +638,10 @@ struct LiveRecords: View {
   var onEdit: (ServiceRecord) -> Void = { _ in }
   var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
+  var onReturnLatest: () -> Void = {}
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var position = ScrollPosition(edge: .top)
   @State private var latest = LatestScrollState()
 
   private var readingCalendar: Calendar {
@@ -650,7 +650,10 @@ struct LiveRecords: View {
     return localCalendar
   }
   var body: some View {
+    ScrollViewReader { proxy in
     List {
+        Color.clear.frame(height: 64).id("records-start").accessibilityHidden(true)
+          .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         RecordListStatus(store: store)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         PendingRecordSection(store: store)
@@ -682,8 +685,6 @@ struct LiveRecords: View {
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
-      .scrollPosition($position)
-      .contentMargins(.top, 64, for: .scrollContent)
       .contentMargins(.bottom, 88, for: .scrollContent)
       .task(id: readingCalendar) {
         await store.updateRecordCalendar(calendar, timeZone: timeZone)
@@ -703,10 +704,12 @@ struct LiveRecords: View {
       .background(Color(.systemBackground))
       .overlay(alignment: .bottomTrailing) {
         ReturnToLatestButton(state: latest, symbol: "arrow.up", identifier: "records-latest") {
-          if reduceMotion { position.scrollTo(edge: .top) }
-          else { withAnimation(.smooth(duration: 0.32)) { position.scrollTo(edge: .top) } }
+          onReturnLatest()
+          if reduceMotion { proxy.scrollTo("records-start", anchor: .top) }
+          else { withAnimation(.smooth(duration: 0.32)) { proxy.scrollTo("records-start", anchor: .top) } }
         }.padding(.trailing, 20).padding(.bottom, 88)
       }
+    }
   }
 }
 // Queue and status reads remain in small child views. An outbox/cursor change
@@ -969,14 +972,17 @@ private struct ReturnToLatestButton: View {
   let action: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
-    Button(action: action) {
-      Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(liveGreen)
-        .frame(width: 48, height: 48).glassEffect(.regular.interactive(), in: .circle)
-    }.buttonStyle(TormiePressStyle()).accessibilityLabel("Return to latest")
-      .accessibilityIdentifier(identifier)
-      .opacity(state.visible ? 1 : 0).offset(y: state.visible || reduceMotion ? 0 : 8)
-      .allowsHitTesting(state.visible).accessibilityHidden(!state.visible)
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: state.visible)
+    Group {
+      if state.visible {
+        Button(action: action) {
+          Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(liveGreen)
+            .frame(width: 48, height: 48).contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: .circle)
+        }.buttonStyle(TormiePressStyle()).accessibilityLabel("Return to latest")
+          .accessibilityIdentifier(identifier)
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
+      }
+    }.animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: state.visible)
   }
 }
 extension SourceReference: Identifiable { var id: String { contextKey } }

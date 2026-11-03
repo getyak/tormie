@@ -61,11 +61,11 @@ struct ChatAttachmentPicker: View {
     }.padding(12).background(liveSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 20))
       .task { refresh() }.onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
       .onDisappear { activeRequest = nil; work?.cancel(); onPreparing(false) }
-      .accessibilityIdentifier("chat-attachment-tray")
+      .accessibilityElement(children: .contain).accessibilityIdentifier("chat-attachment-tray")
   }
   private func action(_ title: String, symbol: String, perform: @escaping () -> Void) -> some View {
     Button(action: perform) {
-      Label(title, systemImage: symbol).font(.subheadline).frame(maxWidth: .infinity, minHeight: 44)
+      Label(title, systemImage: symbol).font(.subheadline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         .background(.background.opacity(0.85), in: RoundedRectangle(cornerRadius: 14))
     }.buttonStyle(TormiePressStyle()).disabled(disabled || loading)
   }

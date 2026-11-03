@@ -44,6 +44,7 @@ struct CaptureDeliveryShelf: View {
 }
 
 struct CaptureDraftLibrary: View {
+  @Environment(\.dismiss) private var dismiss
   @Bindable var store: WorkspaceStore
   @State private var selected: CaptureEditSelection?
   var body: some View {
@@ -62,7 +63,15 @@ struct CaptureDraftLibrary: View {
         }
       }.navigationTitle("Unsent captures")
         .overlay { if store.captureDrafts.isEmpty && store.unsentMessageDrafts.isEmpty { Text("Your undone captures will stay here.").foregroundStyle(.secondary) } }
-    }.sheet(item: $selected) { CaptureDraftEditor(store: store, selection: $0) }
+    }.sheet(item: $selected, onDismiss: {
+      if store.captureDrafts.isEmpty && store.unsentMessageDrafts.isEmpty { dismiss() }
+    }) { CaptureDraftEditor(store: store, selection: $0) }
+      .onChange(of: store.captureDrafts.count + store.unsentMessageDrafts.count) { old, new in
+        if old > 0, new == 0, selected == nil { dismiss() }
+      }
+      .overlay(alignment: .bottom) {
+        CaptureDeliveryShelf(store: store) { selected = $0 }.padding(.bottom, 12)
+      }
   }
 }
 

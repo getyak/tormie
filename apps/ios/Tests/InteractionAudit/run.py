@@ -139,10 +139,14 @@ def prepare(root, revision, phase):
         text = source_text(name, revision)
         text = text.replace('@Environment(\\.accessibilityReduceMotion) private var reduceMotion', 'private var reduceMotion: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_MOTION"] == "1" || UIAccessibility.isReduceMotionEnabled }')
         if name == 'LiveRecordCard.swift':
+            text = text.replace('private func setExpansion(_ next: Bool) {', 'private func setExpansion(_ next: Bool) {\n    QAMetrics.mark("set-expansion", ["id": record.id, "old": expanded, "next": next])')
+            text = text.replace('longPressedAt = ProcessInfo.processInfo.systemUptime', 'QAMetrics.mark("card-long-press", ["id": record.id]); longPressedAt = ProcessInfo.processInfo.systemUptime')
             text = text.replace('private func toggleExpansion() {', 'private func toggleExpansion() {\n    QAMetrics.mark("expansion-request", ["id": record.id, "expanded": !expanded])')
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap")')
         if name == 'LiveWorkspace.swift':
+            text = text.replace('Button(action: action) {', 'Button { QAMetrics.mark("return-latest"); action() } label: {')
+            text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.mark("records-scroll", ["offset": new.offset, "height": new.viewportHeight, "top": new.topInset, "bottom": new.bottomInset, "visible": latest.visible])')
             text = text.replace('private func changePage(_ next: Int) {', 'private func changePage(_ next: Int) {\n    QAMetrics.mark("page-request", ["next": next])')
             text = text.replace('.onChange(of: tab) { _, _ in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)', '.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)\n      .onChange(of: configuration.isPressed) { _, next in QAMetrics.mark("press-state", ["pressed": next]) }')

@@ -64,6 +64,41 @@ struct LiveRecordRow: View {
           .accessibilityIdentifier("record-more-" + record.id)
           .padding(.trailing, -10)
       }.font(.caption2).foregroundStyle(recordMetadataInk)
+      recordContent
+        .contentShape(Rectangle())
+        .highPriorityGesture(LongPressGesture(minimumDuration: 0.35, maximumDistance: 12).onEnded { _ in
+          guard isActive else { return }
+          longPressedAt = ProcessInfo.processInfo.systemUptime
+          setExpansion(true)
+        })
+      if canExpand || expanded {
+        Button(expanded ? "Collapse" : "Show More") { setExpansion(!expanded) }
+          .font(.subheadline).foregroundStyle(liveGreen)
+          .frame(minHeight: 44, alignment: .leading)
+          .buttonStyle(TormiePressStyle())
+          .accessibilityIdentifier("record-expand-" + record.id)
+      }
+    }.foregroundStyle(liveInk).padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 12)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .background(Color(red: 0.969, green: 0.969, blue: 0.961), in: RoundedRectangle(cornerRadius: 16))
+      .overlay {
+        RoundedRectangle(cornerRadius: 16)
+          .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
+      }.contentShape(RoundedRectangle(cornerRadius: 16))
+      .background(RecordSwipePriority(recordID: record.id, isActive: isActive))
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("record-card-" + record.id)
+      .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
+      .accessibilityAction(named: Text("Edit record"), onEdit)
+      .accessibilityAction(named: Text("View original and versions"), onOpen)
+      .accessibilityAction(named: Text("Reference in conversation"), onReference)
+      .accessibilityAction(named: Text("Copy original")) { UIPasteboard.general.string = record.text }
+      .onChange(of: record.version) { _, _ in expanded = false }
+  }
+  // A hold belongs to reading content. Explicit buttons and menus keep their
+  // own native tracking even when a delivered tap lasts past the hold threshold.
+  private var recordContent: some View {
+    VStack(alignment: .leading, spacing: 6) {
       if !record.text.isEmpty {
         if let imageAsset {
           HStack(alignment: .top, spacing: 12) {
@@ -81,34 +116,7 @@ struct LiveRecordRow: View {
           .font(record.text.isEmpty ? .body : .caption).foregroundStyle(.secondary)
           .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
       }
-      if canExpand || expanded {
-        Button(expanded ? "Collapse" : "Show More") { setExpansion(!expanded) }
-          .font(.subheadline).foregroundStyle(liveGreen)
-          .frame(minHeight: 44, alignment: .leading)
-          .buttonStyle(TormiePressStyle())
-          .accessibilityIdentifier("record-expand-" + record.id)
-      }
-    }.foregroundStyle(liveInk).padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 12)
-      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-      .background(Color(red: 0.969, green: 0.969, blue: 0.961), in: RoundedRectangle(cornerRadius: 16))
-      .overlay {
-        RoundedRectangle(cornerRadius: 16)
-          .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
-      }.contentShape(RoundedRectangle(cornerRadius: 16))
-      .background(RecordSwipePriority(recordID: record.id, isActive: isActive))
-      .highPriorityGesture(LongPressGesture(minimumDuration: 0.35, maximumDistance: 12).onEnded { _ in
-        guard isActive else { return }
-        longPressedAt = ProcessInfo.processInfo.systemUptime
-        setExpansion(true)
-      })
-      .accessibilityElement(children: .contain)
-      .accessibilityIdentifier("record-card-" + record.id)
-      .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
-      .accessibilityAction(named: Text("Edit record"), onEdit)
-      .accessibilityAction(named: Text("View original and versions"), onOpen)
-      .accessibilityAction(named: Text("Reference in conversation"), onReference)
-      .accessibilityAction(named: Text("Copy original")) { UIPasteboard.general.string = record.text }
-      .onChange(of: record.version) { _, _ in expanded = false }
+    }
   }
   private var originalText: some View {
     ExpandableRecordText(original: item.displayText, preview: item.preview, expanded: expanded,

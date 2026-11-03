@@ -48,3 +48,31 @@ notes are prepared because the remote 0.1.9 tag already exists. This is release
 preparation, not a successful merge, signed build, upload or installability claim.
 The known reading-header modifier-order correction from the 0.1.9 candidate is
 carried forward so recording state cannot expose a hidden header to hit testing.
+
+## Owner-approved local acceptance
+
+The owner explicitly approved one serial local acceptance/publication run on
+November 3, preserving the incident-owned global pause and shared services.
+Integrated native host suites (392 reported Swift checks), the Simulator build,
+three distribution checks and five audit-runner regressions passed locally.
+GitHub billing remains a hosted-CI failure; no success status is fabricated.
+
+The first full synthetic UI run completed 14 cases with three failures.
+Focused diagnosis and subsequent corrections are retained separately:
+
+- Scope card holds to reading content, preserving explicit Collapse/menu touch
+  tracking. Repeated hold, explicit expand/collapse and double-tap editing pass.
+- Give floating/composer icons explicit touch shapes, isolate page/tray
+  accessibility containers and remove hidden return buttons from the tree.
+- Records use a fixed top anchor with ScrollViewReader; ScrollPosition edge
+  requests did not move the native List. Return restores the reading controls
+  and original header spacing. Both return arrows and the Photos/Files/Text
+  tray pass the focused interaction check.
+- The last-draft library closes only after its editor closes successfully; a
+  transient zero count during persistence cannot dismiss the sending editor.
+  Libraries with other drafts retain their own Undo shelf. Restart/edit/resend/
+  Undo passes using the actual five-second resend window.
+
+The complete final-source UI run, service/Web suite and signed release are the
+remaining delivery gates. Earlier preparation-only statements above describe
+their original evidence states, not the current authorization.

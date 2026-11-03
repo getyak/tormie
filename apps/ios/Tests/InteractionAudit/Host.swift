@@ -58,7 +58,12 @@ extension UIApplication {
     if event.type == .touches {
       for touch in event.allTouches ?? [] {
         if touch.phase == .began || touch.phase == .ended || touch.phase == .cancelled {
-          QAMetrics.mark("touch", ["phase": touch.phase.rawValue, "eventTime": touch.timestamp])
+          var ancestors: [String] = []
+          var view = touch.view
+          while let current = view { ancestors.append(String(describing: type(of: current))); view = current.superview }
+          let point = touch.location(in: touch.window)
+          QAMetrics.mark("touch", ["phase": touch.phase.rawValue, "eventTime": touch.timestamp,
+            "x": point.x, "y": point.y, "views": ancestors])
         }
       }
     }
