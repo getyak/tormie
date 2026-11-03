@@ -7,6 +7,7 @@ import Observation
     ProcessInfo.processInfo.environment["TORMIE_SERVICE_URL"] ?? UserDefaults.standard.string(
       forKey: "tormie.live.server") ?? "https://smile-m4-minimac-mini.tail25e61f.ts.net:18443"
   var config: ServiceConfig?
+  private(set) var discoveringConfiguration = false
   var session: ServiceSession?
   private(set) var restoringSession = true
   var state: CachedWorkspace?
@@ -94,6 +95,25 @@ import Observation
       })
   }
   var userID: String { session?.user.id.uuidString.lowercased() ?? "" }
+  func discoverConfiguration() async {
+    guard config == nil, !discoveringConfiguration else { return }
+    let address = serverAddress
+    guard let url = URL(string: address), let service = try? ServiceClient(baseURL: url) else {
+      error = WorkspaceError.invalidServer.localizedDescription
+      return
+    }
+    discoveringConfiguration = true
+    defer { discoveringConfiguration = false }
+    do {
+      let loaded = try await service.config()
+      // Configuration is public and origin-bound, independent of the account
+      // generation. Signing out during restoration must leave a usable entrance.
+      guard serverAddress == address else { return }
+      config = loaded
+    } catch {
+      if serverAddress == address, session == nil { self.error = friendly(error) }
+    }
+  }
   func configure() async {
     guard !configuring else { return }
     configuring = true
@@ -136,9 +156,7 @@ import Observation
         return
       }
       restoringSession = false
-      let loaded = try await service.config()
-      guard generation == stamp else { return }
-      config = loaded
+      await discoverConfiguration()
     } catch {
       guard generation == stamp else { return }
       if case WorkspaceError.notAuthenticated = error {
@@ -310,9 +328,8 @@ import Observation
       }
       session = verified
       if config == nil {
-        let loaded = try await client.config()
+        await discoverConfiguration()
         guard stamp == generation else { return }
-        config = loaded
       }
       async let notes = client.records(query: query)
       async let chat = client.messages()

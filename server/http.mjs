@@ -109,8 +109,12 @@ export function createApplication({ config = configuration(), store = null, fetc
     const publicAuth = ['/auth/session', '/auth/email/login', '/auth/email/register', '/auth/exchange', '/auth/callback'].includes(path)
       || (/^\/auth\/(google|apple)\/start$/.test(path) && url.searchParams.get('link') !== 'true');
     if (supplied) { try { session = store.authenticate(supplied); } catch (error) { if (error.status !== 401 || !publicAuth) throw error; } }
-    const renew = () => {
-      if (session && store.renewSession(session) && !request.headers.authorization?.startsWith('Bearer ')) setCookie(response, origin, supplied, session.expires_at);
+    const renew = (browser = false) => {
+      if (!session) return;
+      store.renewSession(session);
+      // Slow uploads/provider work must never reissue an old browser identity
+      // after another tab has signed out or selected a replacement account.
+      if (browser && session.kind === 'session' && !request.headers.authorization?.startsWith('Bearer ')) setCookie(response, origin, supplied, session.expires_at);
     };
     if (path === '/auth/callback' && ['GET', 'POST'].includes(method)) {
       const callback = method === 'POST' ? new URLSearchParams((await body(request, 65536)).toString('utf8')) : url.searchParams;
@@ -135,7 +139,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (!['GET', 'HEAD'].includes(method) && request.headers.origin && request.headers.origin !== origin) fail(403, 'origin_denied', 'This request came from another origin.');
     if (method === 'GET' && path === '/auth/session') {
       if (session && request.headers['x-tormie-user-id'] !== undefined) requireIdentityContext(request, session, path, url);
-      renew();
+      renew(true);
       return json(response, 200, session ? { user: session.user, session: { expires_at: session.expires_at, realm: origin }, ...(session.kind === 'api' ? { token: { kind: 'api', scopes: session.scopes, expires_at: session.expires_at } } : {}) } : { user: null });
     }
     if (method === 'POST' && ['/auth/email/login', '/auth/email/register'].includes(path)) {

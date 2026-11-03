@@ -139,7 +139,7 @@ struct AccountSignIn: View {
   @FocusState private var focus: Field?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private enum Field { case email, password }
-  private var busy: Bool { store.busy || authenticating }
+  private var busy: Bool { store.busy || store.discoveringConfiguration || authenticating }
   private var providers: [String: Bool] { store.config?.auth.providers ?? [:] }
   var body: some View {
     NavigationStack {
@@ -183,7 +183,7 @@ struct AccountSignIn: View {
                   message: "Please try again in a little while.", compact: true,
                   actionTitle: "Try again", action: { Task { await store.configure() } })
               }
-            } else if store.busy {
+            } else if store.busy || store.discoveringConfiguration {
               WorkspaceStateView(kind: .loading, title: "Getting ready…", compact: true)
             }
             if let error = store.error {
@@ -201,7 +201,7 @@ struct AccountSignIn: View {
         }.padding(.horizontal, 24).padding(.top, 48).padding(.bottom, 32)
           .frame(maxWidth: 440).frame(maxWidth: .infinity)
       }.scrollDismissesKeyboard(.interactively).background(.white)
-        .task { appeared = true }
+        .task { appeared = true; await store.discoverConfiguration() }
     }
   }
   private var emailForm: some View {

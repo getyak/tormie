@@ -153,12 +153,14 @@ import Foundation
           try await Task.sleep(for: .milliseconds(5))
         }
         await cancelled.logout(revoke: false)
+        await cancelled.discoverConfiguration()
         await restoring.value
-        guard cancelled.session == nil, cancelled.state == nil, try onlineVault.read() == nil else {
+        guard cancelled.session == nil, cancelled.state == nil, cancelled.config?.auth.providers["email"] == true,
+          try onlineVault.read() == nil else {
           print("FAIL A late startup response undid explicit sign-out")
           exit(1)
         }
-        print("PASS A late startup response cannot restore a deliberately signed-out workspace")
+        print("PASS Sign-out during restoration keeps a usable entrance; late proof cannot undo sign-out")
         // Leave a residual credential to verify that the sign-out marker wins.
         try onlineVault.save(ServiceSession(user: onlineUser, accessToken: "synthetic-valid"))
         UserDefaults.standard.set(true, forKey: requiresSignIn)

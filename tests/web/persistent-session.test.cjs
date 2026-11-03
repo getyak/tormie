@@ -14,8 +14,8 @@ test('returning Web users discover their session while configuration is still pe
   await page.reload({ waitUntil: 'domcontentloaded' });
   await discovered;
   assert.equal(await page.locator('#authForm').count(), 0);
-  release();
   await page.locator('[data-record]').first().waitFor();
+  release();
   assert.equal(await page.locator('#authForm').count(), 0);
 });
 
@@ -36,5 +36,17 @@ test('verified Web sessions can open through a configuration failure without a l
   await page.route('**/api/v1/config', route => route.abort('failed'), { times: 1 });
   await page.reload();
   await page.locator('[data-record]').first().waitFor();
+  assert.equal(await page.locator('#authForm').count(), 0);
+});
+
+test('a long-open Web workspace renews through an account-bound session check', async t => {
+  const { page, user } = await workspace(t);
+  const renewed = page.waitForRequest(request => request.url().endsWith('/api/v1/auth/session'));
+  await page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() + 86400001;
+    window.dispatchEvent(new Event('online'));
+  });
+  assert.equal((await renewed).headers()['x-tormie-user-id'], user.id);
   assert.equal(await page.locator('#authForm').count(), 0);
 });

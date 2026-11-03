@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
 import { Fault, sha } from '../../server/store.mjs';
@@ -85,6 +85,33 @@ test('an expired browser cookie cannot trap email sign-in or a provider entrance
   assert.match(response.headers.get('set-cookie'), /tormie_session=tms_/);
   const provider = await fetch(origin + '/api/v1/auth/google/start', { headers: { Cookie: 'tormie_session=' + token }, redirect: 'manual' });
   assert.equal(provider.status, 503, 'Reach provider configuration rather than rejecting an old cookie');
+});
+
+test('a slow old-account response cannot replace the cookie after sign-out and account switching', async t => {
+  const { app, origin, request, token, user } = await fixture(t);
+  app.store.db.prepare('UPDATE sessions SET expires_at=? WHERE hash=?').run(new Date(Date.now() + 86400000).toISOString(), sha(token));
+  let reached;
+  const renewing = new Promise(resolve => { reached = resolve; });
+  const renew = app.store.renewSession.bind(app.store);
+  app.store.renewSession = session => { const result = renew(session); reached(); return result; };
+  const input = JSON.stringify({ text: 'Synthetic delayed request.' });
+  let upload;
+  const completed = new Promise((resolve, reject) => {
+    upload = httpRequest(origin + '/api/v1/records', { method: 'POST', headers: { Cookie: 'tormie_session=' + token, 'X-Tormie-User-ID': user.id, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(input), 'Idempotency-Key': 'synthetic-slow' } }, response => {
+      response.resume(); response.on('end', () => resolve(response));
+    });
+    upload.on('error', reject);
+    upload.write(input.slice(0, 1));
+  });
+  t.after(() => upload.destroy());
+  await renewing;
+  await request('/auth/logout', {}, token);
+  const replacement = await request('/auth/email/register', { email: 'synthetic-peer@example.invalid', password: 'synthetic-pass' });
+  const cookie = replacement.response.headers.get('set-cookie').split(';')[0];
+  upload.end(input.slice(1));
+  assert.equal((await completed).headers['set-cookie'], undefined);
+  const proof = await fetch(origin + '/api/v1/auth/session', { headers: { Cookie: cookie } });
+  assert.equal((await proof.json()).user.id, replacement.data.user.id);
 });
 
 test('scoped Agent tokens cannot manage sessions or read another account', async t => {

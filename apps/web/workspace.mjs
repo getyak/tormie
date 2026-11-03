@@ -113,9 +113,11 @@ function beginAuthAttempt() {
   const interrupted = new Promise((_, reject) => { rejectStopped = reject; });
   const attempt = {
     reason: '',
+    signal: controller.signal,
     owns: () => pendingAuthAttempt === attempt && state.epoch === epoch,
     current: () => attempt.owns() && !controller.signal.aborted,
     request: (path, options = {}) => Promise.race([api.request(path, { ...options, signal: controller.signal }), interrupted]),
+    wait: promise => Promise.race([promise, interrupted]),
     stop(reason) {
       if (finished || attempt.reason) return;
       attempt.reason = reason;
@@ -150,6 +152,11 @@ function authGate(message = '', unavailable = false) {
   if ($('#accountDialog').open) $('#accountDialog').close();
   $('#dialogBody').replaceChildren();
   document.body.classList.remove('conversation-open');
+  if (!state.config.auth && !state.config.providers) {
+    bootRecovery('Connecting to sign-in…');
+    boot();
+    return;
+  }
   const providers = providersMarkup();
   const emailAvailable = authProviderEnabled('email');
   const sharedProviders = sharedSignInMarkup(emailAvailable);
@@ -271,17 +278,35 @@ async function boot() {
   if (retry) { retry.disabled = true; retry.textContent = 'Connecting…'; retry.parentElement.setAttribute('aria-busy', 'true'); }
   if (cancel) { cancel.hidden = false; cancel.onclick = () => attempt.stop('cancelled'); }
   try {
-    // Discovery is independent: returning users should not pay two round trips.
-    const [configuration, session] = await Promise.allSettled([attempt.request('/config'), attempt.request('/auth/session')]);
-    if (!attempt.current()) throw new DOMException('Opening Tormie was stopped.', 'AbortError');
-    if (session.status === 'rejected') throw session.reason;
-    const result = session.value;
-    if (configuration.status === 'rejected' && !(result.user || result.account)) throw configuration.reason;
+    // Public capabilities have their own bounded transport. They may finish
+    // after account binding changes and never gate a verified returning user.
+    const configController = new AbortController();
+    const cancelConfig = () => configController.abort();
+    attempt.signal.addEventListener('abort', cancelConfig, { once: true });
+    const configDeadline = setTimeout(cancelConfig, 20_000);
+    let loadedConfig;
+    const configuration = new TormieAPI().request('/config', { signal: configController.signal })
+      .then(value => { loadedConfig = value; return { value }; }, error => ({ error }))
+      .finally(() => { clearTimeout(configDeadline); attempt.signal.removeEventListener('abort', cancelConfig); });
+    const result = await attempt.request('/auth/session');
+    if (!(result.user || result.account)) {
+      const outcome = await attempt.wait(configuration);
+      if (outcome.error) throw outcome.error;
+    }
     if (!attempt.current()) return;
-    state.config = configuration.status === 'fulfilled' ? configuration.value : {};
+    state.config = loadedConfig || {};
     application.removeAttribute('aria-busy');
     attempt.finish();
-    if (result.user || result.account) await openSession(result);
+    if (result.user || result.account) {
+      const opening = openSession(result), epoch = state.epoch;
+      configuration.then(outcome => {
+        if (!outcome.value || state.epoch !== epoch || !state.user) return;
+        state.config = outcome.value;
+        const label = $('#aiAvailability');
+        if (label) label.hidden = !!state.config.capabilities?.ai;
+      });
+      await opening;
+    }
     else authGate();
   } catch (error) {
     if (!attempt.owns()) return;
@@ -308,6 +333,7 @@ async function openSession(result) {
   state.epoch++;
   state.saving = false; state.sending = false;
   state.user = result.user || result.account;
+  state.sessionVerifiedAt = Date.now();
   if (!state.user) { await boot(); return; }
   api.bindUser(state.user.id);
   clearSelectedFiles(); discardVoice();
@@ -371,7 +397,7 @@ function shell() {
       <section class="capture" aria-label="Capture a record"><form id="captureForm"><label class="visually-hidden" for="captureInput">Record text</label><textarea id="captureInput" placeholder="Leave a thought…" rows="1" maxlength="100000"></textarea><div id="voicePreview" hidden></div><div id="attachmentPreview" class="attachment-preview" hidden></div><input id="attachmentInput" type="file" multiple hidden><div class="capture-controls"><tormie-companion id="liveCaptureCompanion" state="idle"></tormie-companion><button id="voiceButton" class="quiet-button" type="button">Record voice</button><button id="addFiles" class="quiet-button" type="button">Add files</button><label class="ask-option"><input id="askAfterSave" type="checkbox" checked> Brief response to text</label><button id="saveCapture" class="solid-button" type="submit">Save</button></div><div id="captureStatus" class="capture-note" role="status"></div></form></section>
     </section>
     <div id="splitter" class="connected-divider" role="separator" tabindex="0" aria-label="Resize records and conversation" aria-orientation="vertical" aria-controls="recordsPane conversationPane" aria-valuemin="40" aria-valuemax="76" aria-valuenow="61" hidden></div>
-    <aside id="conversationPane" class="companion-pane" aria-label="Conversation" hidden><div class="companion-heading"><div class="companion-identity"><div><h2>With Tormie</h2>${state.config.capabilities?.ai ? '' : '<span class="secondary">AI replies unavailable · messages still save</span>'}</div></div><button id="closeConversation" class="quiet-button" aria-label="Close conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <aside id="conversationPane" class="companion-pane" aria-label="Conversation" hidden><div class="companion-heading"><div class="companion-identity"><div><h2>With Tormie</h2><span id="aiAvailability" class="secondary" ${state.config.capabilities?.ai ? 'hidden' : ''}>AI replies unavailable · messages still save</span></div></div><button id="closeConversation" class="quiet-button" aria-label="Close conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       <div id="messageScroller" class="message-scroller"><div id="messagePageControls" class="page-controls"></div><div id="messagesError" class="inline-error" role="alert" hidden></div><div id="messageList"></div></div>
       <form id="messageForm" class="chat-input-wrap"><div id="contextTray" class="context-tray" hidden></div><div class="chat-input"><label class="visually-hidden" for="chatInput">Conversation input</label><textarea id="chatInput" placeholder="Talk with Tormie…" rows="1" maxlength="30000"></textarea><div class="chat-input-bottom"><div class="companion-input-cue"><tormie-companion id="liveConversationCompanion" state="idle"></tormie-companion><div id="chatStatus" role="status"></div></div><button id="sendButton" class="solid-button" type="submit">Send</button></div></div></form>
     </aside>
@@ -396,7 +422,12 @@ function shell() {
 function toggleConversation(open) { workspaceLayout?.openConversation(open); quietWorkspace?.update(); cardWorkspace?.update(); }
 async function request(path, options) {
   const epoch = state.epoch;
-  try { const result = await api.request(path, options); if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.'); return result; }
+  try {
+    const result = await api.request(path, options);
+    if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.');
+    if (path === '/auth/session' && state.user && result.user?.id !== state.user.id) throw new APIError('Your session ended. Sign in to continue.', 401);
+    return result;
+  }
   catch (error) {
     if ((error.status === 401 || (error.status === 409 && ['user_context_required', 'user_context_mismatch'].includes(error.code))) && state.user && epoch === state.epoch) {
       clearInterval(refreshTimer);
@@ -759,7 +790,15 @@ function startPolling() {
 async function refresh({ silent = false } = {}) {
   if (!state.user || !navigator.onLine || document.visibilityState !== 'visible' || state.busy || state.messageLoading || state.refreshing || state.saving || state.sending || state.transcribing || cardWorkspace?.menuOpen || $('#accountDialog').open) return;
   state.refreshing = true;
-  try { await flushOutbox(); if (state.user) await Promise.all([loadRecords(state.cursor, { silent }), loadMessages()]); }
+  try {
+    if (Date.now() - state.sessionVerifiedAt >= 86400000) {
+      // Renew only on the short session path; data/upload responses cannot
+      // overwrite a newer tab's sign-in cookie.
+      await request('/auth/session', { headers: { 'X-Tormie-User-ID': state.user.id } });
+      state.sessionVerifiedAt = Date.now();
+    }
+    await flushOutbox(); if (state.user) await Promise.all([loadRecords(state.cursor, { silent }), loadMessages()]);
+  } catch (error) { if (state.user) setStatus(error.message); }
   finally { state.refreshing = false; }
 }
 async function refreshOutbox() {
