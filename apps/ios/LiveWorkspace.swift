@@ -920,12 +920,14 @@ struct LiveConversation: View {
   @Bindable var store: WorkspaceStore
   var isActive = true
   @State private var tracker = ConversationScrollTracker()
-  @State private var position = ScrollPosition(edge: .bottom)
   @State private var source: SourcePresentation?
   @State private var latest = LatestScrollState()
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
+    ScrollViewReader { proxy in conversationContent(proxy) }
+  }
+  private func conversationContent(_ proxy: ScrollViewProxy) -> some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
         WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.pendingMessages.isEmpty)
@@ -941,7 +943,7 @@ struct LiveConversation: View {
                 store.state?.identity == owner, let anchor,
                 store.messages.first?.id != anchor,
                 store.messages.contains(where: { $0.id == anchor }) else { return }
-              position.scrollTo(id: anchor, anchor: .top)
+              proxy.scrollTo(anchor, anchor: .top)
             }
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
@@ -1002,9 +1004,8 @@ struct LiveConversation: View {
             .font(.footnote).foregroundStyle(.secondary)
         }
         Color.clear.frame(height: 1).id("bottom")
-      }.scrollTargetLayout().padding(.horizontal, 20).padding(.top, 76).padding(.bottom, 16)
+      }.padding(.horizontal, 20).padding(.top, 76).padding(.bottom, 16)
     }
-    .scrollPosition($position)
     .defaultScrollAnchor(.bottom, for: .initialOffset)
     .defaultScrollAnchor(.bottom, for: .alignment)
     .defaultScrollAnchor(nil, for: .sizeChanges)
@@ -1031,7 +1032,7 @@ struct LiveConversation: View {
       latest.update(distance: new.bottomDistance, viewport: new.height)
       tracker.policy.geometry(distance: new.bottomDistance)
       if tracker.policy.shouldSettleViewport(from: old.height, to: new.height) {
-        settleViewport()
+        settleViewport(proxy)
       }
     }
     .onScrollPhaseChange { old, phase in
@@ -1042,10 +1043,10 @@ struct LiveConversation: View {
       if phase == .interacting || phase == .decelerating { tracker.policy.userPhase(scrolling: true) }
       else if phase == .idle { tracker.policy.userPhase(scrolling: false) }
     }
-    .onAppear { tracker.active = isActive; settleViewport() }
+    .onAppear { tracker.active = isActive; settleViewport(proxy) }
     .onChange(of: isActive) { _, active in
       tracker.active = active
-      if active { followTail() }
+      if active { followTail(proxy) }
       if !active {
         cancelViewportSettlement()
         tracker.policy.userPhase(scrolling: false)
@@ -1058,21 +1059,20 @@ struct LiveConversation: View {
       tracker.active = false
       tracker.interactionRevision &+= 1
     }
-    .onChange(of: store.replyRevision) { _, _ in followTail() }
-    .onChange(of: store.messages.last?.id) { _, _ in followTail() }
+    .onChange(of: store.replyRevision) { _, _ in followTail(proxy) }
+    .onChange(of: store.messages.last?.id) { _, _ in followTail(proxy) }
     .onChange(of: store.pendingMessages.count) { old, new in
       if new > old, tracker.active {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
-        position.scrollTo(edge: .bottom)
+        scrollToBottom(proxy)
       }
     }
     .overlay(alignment: .bottomTrailing) {
       ReturnToLatestButton(state: latest, symbol: "arrow.down", identifier: "chat-latest") {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
-        if reduceMotion { position.scrollTo(edge: .bottom) }
-        else { withAnimation(.smooth(duration: 0.32)) { position.scrollTo(edge: .bottom) } }
+        scrollToBottom(proxy)
       }.padding(.trailing, 20).padding(.bottom, 12)
     }
     .sheet(item: $source) { selected in
@@ -1086,7 +1086,7 @@ struct LiveConversation: View {
       }
     }
   }
-  private func settleViewport() {
+  private func settleViewport(_ proxy: ScrollViewProxy) {
     cancelViewportSettlement()
     guard tracker.active, tracker.policy.mayFollow, tracker.policy.distance > 1 else { return }
     let revision = tracker.interactionRevision
@@ -1098,7 +1098,7 @@ struct LiveConversation: View {
         tracker.settlementRevision == settlement, tracker.policy.mayFollow, tracker.policy.distance > 1 else { return }
       // Historical reading keeps the native content offset. Re-anchoring a
       // visible message to its top loses the reader's position within it.
-      position.scrollTo(edge: .bottom)
+      scrollToBottom(proxy)
     }
   }
   private func cancelViewportSettlement() {
@@ -1106,8 +1106,15 @@ struct LiveConversation: View {
     tracker.settlement?.cancel()
     tracker.settlement = nil
   }
-  private func followTail() {
-    if tracker.active, tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
+  private func followTail(_ proxy: ScrollViewProxy) {
+    if tracker.active, tracker.policy.mayFollow { scrollToBottom(proxy) }
+  }
+  private func scrollToBottom(_ proxy: ScrollViewProxy) {
+    // A one-shot sentinel jump avoids retaining a bottom-position constraint
+    // while the lazy stack relayouts during keyboard or reading gestures.
+    var transaction = Transaction(animation: nil)
+    transaction.disablesAnimations = true
+    withTransaction(transaction) { proxy.scrollTo("bottom", anchor: .bottom) }
   }
 }
 
