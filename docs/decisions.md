@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-05 — Share words as composed image cards
+
+The owner requested artistic, meaningful sharing for records and chat, with more visual styles instead of file-first output. The implementation uses a local preview studio for notes, individual messages and explicitly selected conversations. Six styles and three image formats share full-text pagination, optional dates/signatures and secondary exact-text copying. Source notes, Memory, attachments and filenames are excluded from automatic card composition; explicit original-file recovery remains in inspection. No public hosting or model processing is introduced. See [the design](superpowers/specs/2026-11-05-sharing-design.md) and [delivery evidence](sharing-2026-11-05.md) for actual verification boundaries.
+
 ## 2026-11-05 — Quiet everyday chat and explicit reactions
 
 The owner requested smoother populated entry, minimal bubbles, grouped and swipe-revealed times, richer held-message actions, emoji feedback, native attachment selection and visible writing. The [implementation and review record](everyday-chat-2026-11-04.md) keeps source-design scores distinct from runtime acceptance. Reactions are typed metadata, never rewritten user text or authorization for external actions. A bounded App reaction tool and scoped MCP action are separate capabilities; original records, exact source inspection and owner-bound drafts remain preserved. Heavy local acceptance remains behind the existing host pause.

@@ -537,9 +537,10 @@ import XCTest
     app.buttons["record-focus-copy"].tap()
     XCTAssertTrue(app.staticTexts["Copied"].exists)
     app.buttons["record-focus-share"].tap()
-    XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 5) || app.buttons["Copy"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.navigationBars["Share a moment"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.images["share-card-preview"].waitForExistence(timeout: 5) || app.otherElements["share-card-preview"].waitForExistence(timeout: 5))
     snapshot("focused-record-share")
-    let closeShare = app.buttons["Close"].firstMatch
+    let closeShare = app.navigationBars["Share a moment"].buttons["Done"]
     XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
     closeShare.tap()
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["record-focus-edit"])
@@ -663,7 +664,7 @@ import XCTest
     XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-actions-")).firstMatch.exists)
     target.press(forDuration: 0.65)
     XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4))
-    XCTAssertTrue(app.buttons["Share text"].exists)
+    XCTAssertTrue(app.buttons["Share card"].exists)
     XCTAssertTrue(app.buttons["Select messages"].exists)
     app.buttons["React"].tap()
     XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
