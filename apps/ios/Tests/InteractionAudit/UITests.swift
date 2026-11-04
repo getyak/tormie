@@ -432,5 +432,26 @@ import XCTest
       XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed)
     }
   }
+  func test21NewRepliesKeepFollowing() {
+    launch(); conversation()
+    let input = app.textFields["Message Tormie"]
+    input.tap(); input.typeText("\nSYNTHETIC GET-386 tail-follow check")
+    app.buttons["Send message"].tap()
+    let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Generated reply section 30")).firstMatch
+    XCTAssertTrue(reply.waitForExistence(timeout: 25))
+    let path = root + "/events-" + runName + ".jsonl"
+    let atBottom = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return false }
+      for line in text.split(separator: "\n").reversed() {
+        guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+          row["event"] as? String == "chat-geometry" else { continue }
+        return (row["distance"] as? Double ?? .infinity) <= 2
+      }
+      return false
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [atBottom], timeout: 8), .completed)
+    XCTAssertFalse(app.buttons["chat-latest"].isHittable)
+    snapshot("new-reply-follow")
+  }
 
 }
