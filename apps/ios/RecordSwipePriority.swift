@@ -129,6 +129,6 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     if gestureRecognizer === hold || other === hold { return false }
     // Swipe-action recognizers may be installed above the collection view. The
     // row observer cooperates with them, while the page pan keeps its priority rule.
-    other !== pagingPan
+    return other !== pagingPan
   }
 }
