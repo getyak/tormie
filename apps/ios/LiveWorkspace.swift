@@ -775,6 +775,7 @@ struct LiveRecords: View {
   var onReference: (ServiceRecord) -> Void
   var onOpen: (ServiceRecord) -> Void
   var onEdit: (ServiceRecord) -> Void = { _ in }
+  var onFocus: (RecordCardItem) -> Void = { _ in }
   var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
   var onReturnLatest: () -> Void = {}
@@ -801,7 +802,9 @@ struct LiveRecords: View {
             LiveRecordRow(
               item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
-              onEdit: { onEdit(item.record) })
+              onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
+              onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
+              transcriptionState: store.voiceTextState(for: item.record))
               .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
               .listRowSeparator(.hidden).listRowBackground(Color.clear)
               .swipeActions(edge: .leading, allowsFullSwipe: false) {
