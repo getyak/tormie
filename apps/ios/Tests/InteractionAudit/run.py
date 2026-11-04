@@ -148,8 +148,8 @@ def prepare(root, revision, phase):
             text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in followTail(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); followTail(proxy) }')
             text = text.replace('private func followTail(_ proxy: ScrollViewProxy) {', 'private func followTail(_ proxy: ScrollViewProxy) {\n    QAMetrics.mark("chat-follow-request", ["active": tracker.active, "following": tracker.policy.mayFollow, "distance": tracker.policy.distance])')
             text = text.replace('latest.update(distance: new.bottomDistance, viewport: new.height)', 'QAMetrics.chatGeometry(distance: new.bottomDistance, height: new.height)\n      latest.update(distance: new.bottomDistance, viewport: new.height)')
-            text = text.replace('private func settleViewport(_ proxy: ScrollViewProxy) {', 'private func settleViewport(_ proxy: ScrollViewProxy) {\n    QAMetrics.mark("chat-settlement-request")')
-            start = text.find('private func settleViewport(_ proxy: ScrollViewProxy) {')
+            text = text.replace('private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {', 'private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {\n    QAMetrics.mark("chat-settlement-request", ["afterContent": afterContent])')
+            start = text.find('private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {')
             end = text.find('private func followTail(_ proxy: ScrollViewProxy) {', start)
             if start >= 0 and end > start:
                 section = text[start:end].replace('scrollToBottom(proxy)', 'QAMetrics.mark("chat-settlement-execute"); scrollToBottom(proxy)')

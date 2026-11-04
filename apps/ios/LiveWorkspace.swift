@@ -911,6 +911,7 @@ struct SourcePresentation: Identifiable {
   var active = false
   var settlementRevision = 0
   var settlement: Task<Void, Never>?
+  var settlementRequiresGap = true
 }
 private struct ConversationViewport: Equatable {
   let bottomDistance: Double
@@ -1078,14 +1079,14 @@ struct LiveConversation: View {
       if new > old, tracker.active {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
-        scrollToBottom(proxy)
+        followTail(proxy)
       }
     }
     .overlay(alignment: .bottomTrailing) {
       ReturnToLatestButton(state: latest, symbol: "arrow.down", identifier: "chat-latest") {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
-        scrollToBottom(proxy)
+        followTail(proxy)
       }.padding(.trailing, 20).padding(.bottom, 12)
     }
     .sheet(item: $source) { selected in
@@ -1099,16 +1100,22 @@ struct LiveConversation: View {
       }
     }
   }
-  private func settleViewport(_ proxy: ScrollViewProxy) {
+  private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {
+    guard tracker.active, tracker.policy.mayFollow,
+      afterContent || tracker.policy.distance > 1 else { return }
+    // A viewport change can coalesce a pending content correction, but must
+    // retain its obligation even while geometry still describes the old rows.
+    let requiresGap = !afterContent && (tracker.settlement == nil || tracker.settlementRequiresGap)
     cancelViewportSettlement()
-    guard tracker.active, tracker.policy.mayFollow, tracker.policy.distance > 1 else { return }
+    tracker.settlementRequiresGap = requiresGap
     let revision = tracker.interactionRevision
     let settlement = tracker.settlementRevision
     tracker.settlement = Task { @MainActor in
       defer { if tracker.settlementRevision == settlement { tracker.settlement = nil } }
-      do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+      do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
       guard !Task.isCancelled, tracker.active, tracker.interactionRevision == revision,
-        tracker.settlementRevision == settlement, tracker.policy.mayFollow, tracker.policy.distance > 1 else { return }
+        tracker.settlementRevision == settlement, tracker.policy.mayFollow,
+        !requiresGap || tracker.policy.distance > 1 else { return }
       // Historical reading keeps the native content offset. Re-anchoring a
       // visible message to its top loses the reader's position within it.
       scrollToBottom(proxy)
@@ -1118,9 +1125,13 @@ struct LiveConversation: View {
     tracker.settlementRevision &+= 1
     tracker.settlement?.cancel()
     tracker.settlement = nil
+    tracker.settlementRequiresGap = true
   }
   private func followTail(_ proxy: ScrollViewProxy) {
-    if tracker.active, tracker.policy.mayFollow { scrollToBottom(proxy) }
+    if tracker.active, tracker.policy.mayFollow {
+      scrollToBottom(proxy)
+      settleViewport(proxy, afterContent: true)
+    }
   }
   private func scrollToBottom(_ proxy: ScrollViewProxy) {
     // Target the final native row without a persistent position constraint
