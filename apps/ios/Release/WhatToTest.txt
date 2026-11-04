@@ -1,15 +1,16 @@
 Tormie — Private Preview
 
-New in 0.1.13:
-• Chat separates sent messages and Tormie replies into clear bubbles. Open and dismiss the keyboard, return from another page, and read older messages while a reply arrives. Check for jumps, blank space or flicker.
-• Ask for a small Markdown example with headings, bold/italic, inline and fenced code, nested and numbered lists, checked tasks, quotes, a rule and a wide table. Scroll sideways to the rightmost columns; try Copy code and larger text.
-• Quote a Tormie reply from its actions. Add text, remove the quote without losing your draft, expand the editor and send. Tap a saved quote to return to its original; an unloaded original shows the retained excerpt.
-• Try the focused voice recorder with Auto text and Live words. Both choices show their on/off state. Original audio remains available if transcription fails; retry only when you choose.
-• Hold a saved card or open its actions for focused reading, Copy, Share, Edit, Reference and Original. Check long text, voice playback, transcription retry, dismissal and returning from system sharing.
+New in 0.1.14:
+• Open a populated workspace, browse down and reverse direction. Records open independently from hidden-chat preparation; earlier pages load near the end. Check first-return responsiveness and preservation of your reading position.
+• Conversation bubbles keep identity and time quiet. A centered date/time groups nearby messages. Swipe a bubble left to reveal its time, then release; rightward paging and vertical reading should still work. Show time remains available in message actions.
+• Hold a message for Reply, Copy, Share text, Select messages and exact source inspection. Multi-selection replaces the input area and shares in conversation order. Sharing a reply must not append hidden original-source text. Quote either your own message or Tormie while keeping your unsent words.
+• Tap plus for a native bottom panel with Photos, Files and Message/Write. Recent Photos is optional; denied or limited access should keep the system picker usable. Choosing a record attachment keeps a local draft before Save; edit its caption, close and recover it.
+• The writing entry remains available when the capture dock collapses. Try text, voice, larger text, long drafts, keyboard dismissal and moving between Records and Conversation.
+• Reaction controls and the limited AI reaction tool require the matching service capability. They stay unavailable on an older service; this native publication does not deploy that service update. Where enabled, change or remove your own reaction, check persistence, and verify that Tormie’s reaction remains separate.
 
 Retained capture and account checks:
 • Hold to record, slide left to cancel, or slide up for hands-free recording. Finish queues the original while upload and optional transcription continue. Check interrupted startup, rapid release, slow/offline sending and recovered drafts. A dismissed recording must never start later.
-• Live words uses Doubao for Chinese, English and mixed speech automatically. It starts off; enabling it sends this recording's temporary audio stream to Doubao. Preview failure must leave original capture usable. Final transcription is a separate choice.
+• Live words uses Doubao for Chinese, English and mixed speech automatically. It follows your saved preference; enabling it sends this recording's temporary audio stream to Doubao. Preview failure must leave original capture usable. Final transcription is a separate choice.
 • Play original audio from saved or pending voice cards. Try pause, replay, seeking before playback, switching cards and cancelling a download. Failed originals remain available without automatic repeated transcription.
 • Open capture from App Shortcuts, widgets, controls or the app icon. A generic voice shortcut only opens the recorder; the explicit recording action starts it. Existing drafts stay intact.
 • Share text, links and original files into Tormie. Check the preview before saving. The local receipt waits for main-app sync; sharing does not request AI or transcription.
