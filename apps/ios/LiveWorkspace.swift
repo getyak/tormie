@@ -848,7 +848,6 @@ struct SourcePresentation: Identifiable {
   var policy = ChatFollowPolicy()
   var interactionRevision = 0
   var active = false
-  var firstVisibleMessage: String?
 }
 private struct ConversationViewport: Equatable {
   let bottomDistance: Double
@@ -974,13 +973,6 @@ struct LiveConversation: View {
         settleViewport()
       }
     }
-    .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { identifiers in
-      let visible = Set(identifiers)
-      if let first = store.messages.first(where: { visible.contains($0.id) })?.id
-        ?? store.pendingMessages.first(where: { visible.contains($0.id.uuidString) })?.id.uuidString {
-        tracker.firstVisibleMessage = first
-      }
-    }
     .onScrollPhaseChange { old, phase in
       let touching = phase == .tracking || phase == .interacting
       let wasTouching = old == .tracking || old == .interacting
@@ -1036,10 +1028,9 @@ struct LiveConversation: View {
     Task { @MainActor in
       await Task.yield()
       guard tracker.active, tracker.interactionRevision == revision else { return }
+      // Historical reading keeps the native content offset. Re-anchoring a
+      // visible message to its top loses the reader's position within it.
       if tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
-      else if !tracker.policy.userScrolling, let anchor = tracker.firstVisibleMessage {
-        position.scrollTo(id: anchor, anchor: .top)
-      }
     }
   }
   private func followTail() {
