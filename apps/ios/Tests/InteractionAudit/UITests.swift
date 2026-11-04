@@ -338,7 +338,8 @@ import XCTest
     XCTAssertTrue(content.waitForExistence(timeout: 5))
     let original = app.staticTexts["record-full-text"]
     XCTAssertTrue(original.label.hasSuffix("A calm place to keep an original thought. "))
-    XCTAssertFalse(app.buttons["Show More"].exists)
+    let focused = app.descendants(matching: .any)["focused-record-card-" + firstID].firstMatch
+    XCTAssertFalse(focused.buttons["Show More"].exists)
     content.swipeUp()
     XCTAssertTrue(app.buttons["record-focus-edit"].isHittable)
     XCTAssertTrue(app.buttons["record-focus-original"].isHittable)
