@@ -1003,10 +1003,9 @@ struct LiveConversation: View {
           Text("Tormie can’t reply right now. Your messages are still saved.")
             .font(.footnote).foregroundStyle(.secondary)
         }
-        Color.clear.frame(height: 1).id("bottom")
-      }.padding(.horizontal, 20).padding(.top, 76).padding(.bottom, 16)
+        Color.clear.frame(height: 17).id("bottom")
+      }.padding(.horizontal, 20).padding(.top, 76)
     }
-    .defaultScrollAnchor(.bottom, for: .initialOffset)
     .defaultScrollAnchor(.bottom, for: .alignment)
     .defaultScrollAnchor(nil, for: .sizeChanges)
     .scrollDismissesKeyboard(.immediately)
@@ -1043,7 +1042,7 @@ struct LiveConversation: View {
       if phase == .interacting || phase == .decelerating { tracker.policy.userPhase(scrolling: true) }
       else if phase == .idle { tracker.policy.userPhase(scrolling: false) }
     }
-    .onAppear { tracker.active = isActive; settleViewport(proxy) }
+    .onAppear { tracker.active = isActive; followTail(proxy) }
     .onChange(of: isActive) { _, active in
       tracker.active = active
       if active { followTail(proxy) }
