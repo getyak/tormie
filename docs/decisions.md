@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-04 — Contained native conversation and explicit reply quotes
+
+The owner requested distinct chat bubbles, quotable assistant replies, smoother input/keyboard transitions and stable Markdown replies, with real synthetic sending evidence and an independent experience score above 96. The implementation keeps the existing native and service architecture, preserves quoted excerpts as ordinary unsent message Markdown, and reconciles partial/completed reply identities before display. The [refinement record](fluid-chat-2026-11-04.md) separates local native rendering, real provider calls and independent scoring from hosted CI, distribution and physical-device acceptance. A numerical target is not an accepted result without the required evidence.
+
 ## 2026-11-04 — Immersive voice and focused record actions
 
 The owner requested a more refined waveform, Liquid Glass voice capture, live speech-to-text before send, visible recognized text above compact saved audio, no Transcript label/disclosure, quiet retry and whole-card long-press actions. Long text must be fully readable in the held-card preview without Show more. These choices supersede earlier disclosure and hold-to-expand defaults.

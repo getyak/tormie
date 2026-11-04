@@ -9,11 +9,37 @@ struct ChatMarkdownBlock: Identifiable, Sendable {
   var quoteDepth = 0
   var codeLanguage: String? = nil
   var isCode = false
+  var isRule = false
+  var taskChecked: Bool? = nil
   var cells: [AttributedString] = []
   var tableHeader = false
   var tableID: Int? = nil
 }
 enum ChatMarkdown {
+  private final class Document: NSObject {
+    let blocks: [ChatMarkdownBlock]
+    init(_ blocks: [ChatMarkdownBlock]) { self.blocks = blocks }
+  }
+  // NSCache is thread-safe. Documents are immutable and eviction is harmless;
+  // recreating a message view must not parse its unchanged text on every update.
+  private static let documents: NSCache<NSString, Document> = {
+    let cache = NSCache<NSString, Document>()
+    cache.countLimit = 128
+    cache.totalCostLimit = 8 * 1024 * 1024
+    return cache
+  }()
+  static func document(_ source: String) -> [ChatMarkdownBlock] {
+    let key = source as NSString
+    if let saved = documents.object(forKey: key) { return saved.blocks }
+    let blocks = parse(source)
+    documents.setObject(Document(blocks), forKey: key, cost: max(1, source.utf8.count * 4))
+    return blocks
+  }
+  static func previewText(_ source: String) -> String {
+    document(source).filter { !$0.isRule }.map {
+      $0.cells.isEmpty ? String($0.text.characters) : $0.cells.map { String($0.characters) }.joined(separator: " · ")
+    }.filter { !$0.isEmpty }.joined(separator: "\n")
+  }
   /// Foundation owns Markdown syntax. This adapter retains its block structure;
   /// SwiftUI Text alone renders inline styling but drops headings/lists/tables.
   static func parse(_ source: String) -> [ChatMarkdownBlock] {
@@ -31,6 +57,7 @@ enum ChatMarkdown {
         switch component.kind {
         case .header(let level): block.heading = level
         case .codeBlock(let language): block.isCode = true; block.codeLanguage = language
+        case .thematicBreak: block.isRule = true
         case .blockQuote: block.quoteDepth += 1
         case .listItem(let value): if ordinal == nil { ordinal = value }
         case .orderedList: if block.indentation == 0 { ordered = true }; block.indentation += 1
@@ -54,6 +81,49 @@ enum ChatMarkdown {
         blocks[last].cells[cellIndex].append(part)
       } else { blocks[last].text.append(part) }
     }
+    for index in blocks.indices where blocks[index].marker != nil {
+      let prefix = String(blocks[index].text.characters.prefix(4))
+      if ["[x] ", "[X] ", "[ ] "].contains(prefix) {
+        blocks[index].taskChecked = prefix.lowercased() == "[x] "
+        let end = blocks[index].text.characters.index(blocks[index].text.startIndex, offsetBy: 4)
+        blocks[index].text.removeSubrange(blocks[index].text.startIndex..<end)
+      }
+    }
     return blocks.isEmpty ? [ChatMarkdownBlock(id: 0, text: AttributedString(source))] : blocks
+  }
+}
+
+/// Reply quotes are ordinary visible Markdown, persisted by the existing draft
+/// and message paths. Selection never sends or changes the original reply.
+struct ChatReplyText: Equatable, Identifiable {
+  var id: String { messageID }
+  let messageID: String
+  let quote: String
+  let body: String
+  private var prefix: String {
+    "> [Tormie](tormie://message/\(messageID))\n"
+      + quote.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") + "\n\n"
+  }
+  func replacingBody(_ text: String) -> String { prefix + text }
+  static func quoting(id: String, text: String, draft: String) -> String {
+    guard let uuid = UUID(uuidString: id) else { return draft }
+    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return draft }
+    let excerpt = String(clean.prefix(600)) + (clean.count > 600 ? "…" : "")
+    return Self(messageID: uuid.uuidString.lowercased(), quote: excerpt,
+      body: split(draft)?.body ?? draft).replacingBody(split(draft)?.body ?? draft)
+  }
+  static func split(_ text: String) -> Self? {
+    let opening = "> [Tormie](tormie://message/"
+    guard text.hasPrefix(opening), let end = text.range(of: ")\n"),
+      let uuid = UUID(uuidString: String(text[ text.index(text.startIndex, offsetBy: opening.count)..<end.lowerBound ]))
+    else { return nil }
+    let rest = text[end.upperBound...]
+    guard let divider = rest.range(of: "\n\n") else { return nil }
+    let lines = rest[..<divider.lowerBound].components(separatedBy: "\n")
+    guard !lines.isEmpty, lines.allSatisfy({ $0.hasPrefix("> ") }) else { return nil }
+    return Self(messageID: uuid.uuidString.lowercased(),
+      quote: lines.map { String($0.dropFirst(2)) }.joined(separator: "\n"),
+      body: String(rest[divider.upperBound...]))
   }
 }

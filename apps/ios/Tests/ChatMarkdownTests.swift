@@ -19,6 +19,29 @@ import Foundation
     check(nested.first?.marker == "1." && nested.first?.indentation == 1, "outer ordered marker stays ordered")
     check(nested.first { String($0.text.characters) == "Inner" }?.marker == "•", "nested unordered marker does not inherit ordered parent")
     check(nested.first { String($0.text.characters) == "Inner" }?.indentation == 2, "nested level counts list containers")
+    let id = "73B65158-3C89-46EB-8A04-56F3C9EE3AE8"
+    let original = "## A reply\n\nKeep **these words**. 中文 👨‍👩‍👧‍👦"
+    let draft = "  My own words\nnext line  "
+    let quoted = ChatReplyText.quoting(id: id, text: original, draft: draft)
+    let reply = ChatReplyText.split(quoted)
+    check(reply?.messageID == id.lowercased() && reply?.quote == original, "quote retains exact reply text and normalized original identity")
+    check(reply?.body == draft, "quoting preserves typed whitespace and newlines")
+    check(ChatReplyText.split(reply!.replacingBody("New body"))?.body == "New body", "editing the body retains the unsent quote")
+    check(ChatReplyText.split(ChatReplyText.quoting(id: id, text: "Replacement", draft: quoted))?.body == draft,
+      "replacing a quote preserves the typed body without stacking old quotes")
+    check(ChatReplyText.quoting(id: "invalid", text: original, draft: draft) == draft, "invalid original identity cannot fabricate a reply link")
+    check(ChatReplyText.split("> [Tormie](tormie://message/not-an-id)\n> text\n\nbody") == nil, "malformed reply link remains ordinary text")
+    check(ChatReplyText.split("> [Tormie](tormie://message/\(id))\nnot a quote\n\nbody") == nil, "malformed quote cannot hide user text")
+    let longReply = String(repeating: "👨‍👩‍👧‍👦中", count: 350)
+    let shortened = ChatReplyText.split(ChatReplyText.quoting(id: id, text: longReply, draft: ""))!
+    check(shortened.quote == String(longReply.prefix(600)) + "…", "excerpt is bounded by Unicode characters without altering the original")
+    let cached = ChatMarkdown.document(original), reused = ChatMarkdown.document(original)
+    check(cached.map(\.id) == reused.map(\.id) && cached.map(\.text) == reused.map(\.text), "cached Markdown retains block identity and attributed content")
+    let tasks = ChatMarkdown.parse("- [x] Done\n- [ ] Next")
+    check(tasks.first?.taskChecked == true && tasks.last?.taskChecked == false, "task states retain checked and unchecked distinctions")
+    check(String(tasks.first!.text.characters) == "Done", "task markers do not duplicate their visual checkboxes")
+    check(ChatMarkdown.parse("Before\n\n---\n\nAfter").contains { $0.isRule }, "horizontal rules retain their section boundary")
+    check(ChatMarkdown.previewText("# Heading\n\n**Strong** and `code`") == "Heading\nStrong and code", "quote previews omit Markdown control characters while preserving words")
     print("\(checks) Markdown checks, 0 failures")
   }
 }

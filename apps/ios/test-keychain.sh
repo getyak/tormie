@@ -29,7 +29,7 @@ xcrun --sdk iphonesimulator swiftc -parse-as-library \
   -target "$TORMIE_TEST_ARCH-apple-ios26.0-simulator" \
   -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$TORMIE_KEYCHAIN_TMP/entitlements.plist" \
-  InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/KeychainTests.swift \
+  InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/KeychainTests.swift \
   -o "$TORMIE_KEYCHAIN_TMP/keychain-tests"
 codesign --force --sign - "$TORMIE_KEYCHAIN_TMP/keychain-tests"
 xcrun simctl spawn "$1" "$TORMIE_KEYCHAIN_TMP/keychain-tests" "http://127.0.0.1:$(cat "$TORMIE_KEYCHAIN_TMP/port")"

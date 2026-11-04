@@ -21,7 +21,9 @@ import binascii
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 GUARD = pathlib.Path.home() / '.local/bin/dev-ios-session'
-QA_BUNDLE = 'com.tormie.qa.get366'
+QA_BUNDLE = os.environ.get('TORMIE_QA_BUNDLE', 'com.tormie.qa.get366')
+if not QA_BUNDLE.startswith('com.tormie.qa.') or not QA_BUNDLE.replace('.', '').isalnum():
+    raise SystemExit('Use an isolated com.tormie.qa.* bundle identifier.')
 
 
 def phase_evidence(root, phase):
@@ -168,16 +170,29 @@ def prepare(root, revision, phase):
             text = text.replace('@objc private func clearReveal() {', '@objc private func clearReveal() {\n    QAMetrics.mark("row-tap-reset", ["id": recordID ?? ""])')
             text = text.replace('let velocity = pan.velocity(in: pan.view)', 'let velocity = pan.velocity(in: pan.view)\n    QAMetrics.mark("row-gate-begin", ["id": recordID ?? "", "x": velocity.x, "y": velocity.y, "nativeSwiped": cell?.configurationState.isSwiped ?? false])')
             text = text.replace('direction.revealed = cell != nil && revealOwner?.cell === cell', 'direction.revealed = cell != nil && revealOwner?.cell === cell\n      QAMetrics.mark("row-touch", ["id": recordID ?? "", "revealed": direction.revealed])')
+        if name == 'ServiceClient.swift':
+            # QA-only conversation routing keeps real test-account sends in an
+            # explicitly isolated conversation. Release clients are unchanged.
+            text = text.replace('var items = [URLQueryItem(name: "limit", value: "60")]',
+                'var items = [URLQueryItem(name: "limit", value: "60")]\n    if let id = ProcessInfo.processInfo.environment["TORMIE_QA_CONVERSATION"], UUID(uuidString: id) != nil { items.append(URLQueryItem(name: "conversation_id", value: id)) }')
+            text = text.replace('if analyzeImages { value["analyze_images"] = true }',
+                'if let id = ProcessInfo.processInfo.environment["TORMIE_QA_CONVERSATION"], UUID(uuidString: id) != nil { value["conversation_id"] = id }\n    if analyzeImages { value["analyze_images"] = true }')
         write_changed(sources / name, text)
     for name, output in [('Host.swift', 'QAHost.swift'), ('UITests.swift', 'UITests.swift')]:
-        text = (HERE / name).read_text().replace('__AUDIT_ROOT__', str(root)).replace('__AUDIT_PHASE__', phase)
+        text = (HERE / name).read_text().replace('__AUDIT_ROOT__', str(root)).replace('__AUDIT_PHASE__', phase).replace('__AUDIT_BUNDLE__', QA_BUNDLE)
         write_changed(root / output, text)
+    evidence_sources = root / f'evidence-source-{phase}'
+    evidence_sources.mkdir(exist_ok=True)
+    for generated in ['QAHost.swift', 'UITests.swift']:
+        shutil.copy2(root / generated, evidence_sources / generated)
+    for harness in ['run.py', 'service.mjs']:
+        shutil.copy2(HERE / harness, evidence_sources / harness)
     info = plistlib.loads((REPO / 'apps/ios/Release/Info.plist').read_bytes())
-    info['CFBundleDisplayName'] = 'Tormie QA GET-366'
+    info['CFBundleDisplayName'] = 'Tormie QA ' + QA_BUNDLE.rsplit('.', 1)[-1].upper()
     info['CFBundleURLTypes'] = []
     info['NSAppTransportSecurity'] = {'NSAllowsLocalNetworking': True}
     write_changed(root / 'Info.plist', plistlib.dumps(info))
-    entitlements = {'application-identifier': 'TORMIETEST.com.tormie.qa.get366', 'com.apple.developer.team-identifier': 'TORMIETEST', 'keychain-access-groups': ['TORMIETEST.com.tormie.qa.get366']}
+    entitlements = {'application-identifier': 'TORMIETEST.' + QA_BUNDLE, 'com.apple.developer.team-identifier': 'TORMIETEST', 'keychain-access-groups': ['TORMIETEST.' + QA_BUNDLE]}
     write_changed(root / 'qa-entitlements.plist', plistlib.dumps(entitlements))
     assets = root / 'TormieAssets'
     assets.mkdir(exist_ok=True)
@@ -188,9 +203,9 @@ def prepare(root, revision, phase):
         'settings': {'base': {'SWIFT_VERSION': '5.0', 'CODE_SIGNING_ALLOWED': 'NO', 'SWIFT_OPTIMIZATION_LEVEL': '-O', 'SWIFT_COMPILATION_MODE': 'wholemodule'}},
         'targets': {
             'InteractionQA': {'type': 'application', 'platform': 'iOS', 'sources': [sources.name, 'QAHost.swift', {'path': 'TormieAssets', 'type': 'folder', 'buildPhase': 'resources'}], 'settings': {'base': {
-                'PRODUCT_BUNDLE_IDENTIFIER': 'com.tormie.qa.get366', 'INFOPLIST_FILE': 'Info.plist', 'GENERATE_INFOPLIST_FILE': 'NO', 'TARGETED_DEVICE_FAMILY': '1', 'MARKETING_VERSION': '0.1.0', 'CURRENT_PROJECT_VERSION': '1',
+                'PRODUCT_BUNDLE_IDENTIFIER': QA_BUNDLE, 'INFOPLIST_FILE': 'Info.plist', 'GENERATE_INFOPLIST_FILE': 'NO', 'TARGETED_DEVICE_FAMILY': '1', 'MARKETING_VERSION': '0.1.0', 'CURRENT_PROJECT_VERSION': '1',
                 'OTHER_LDFLAGS': f'$(inherited) -Wl,-sectcreate,__TEXT,__entitlements,{root}/qa-entitlements.plist'}}},
-            'InteractionQATests': {'type': 'bundle.ui-testing', 'platform': 'iOS', 'sources': ['UITests.swift'], 'dependencies': [{'target': 'InteractionQA'}], 'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': 'com.tormie.qa.get366.tests', 'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'InteractionQA'}}},
+            'InteractionQATests': {'type': 'bundle.ui-testing', 'platform': 'iOS', 'sources': ['UITests.swift'], 'dependencies': [{'target': 'InteractionQA'}], 'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': QA_BUNDLE + '.tests', 'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'InteractionQA'}}},
         },
         'schemes': {'InteractionQA': {'build': {'targets': {'InteractionQA': 'all', 'InteractionQATests': ['test']}}, 'test': {'config': 'Release', 'targets': ['InteractionQATests']}}},
     }
@@ -246,16 +261,30 @@ def run(args):
         config = json.loads(config_path.read_text()); seed_image(root, config)
         metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps, weak pager sampling, bounded post-reply native viewport probes; reduced-motion branch injected locally; deterministic meter only in the synthetic recorder scene'}
         metadata['owner_approved_pause_exception'] = exception
+        metadata['qa_bundle'] = QA_BUNDLE
+        metadata['working_tree_diff_sha256'] = hashlib.sha256(subprocess.check_output(['git', 'diff', 'HEAD'], cwd=REPO)).hexdigest()
+        if (root / 'live-chat-config.json').exists():
+            metadata['live_chat_demo'] = {'real_service': True, 'real_provider': True, 'synthetic_content': True,
+                'routing': 'QA-only explicit isolated conversation; product views unchanged',
+                'cases': ['test15RealMarkdownReplyAndQuote', 'test16RealChatKeyboardCycles', 'test17RealMarkdownAccessibilityAndReducedMotion']}
         with (root / f'metadata-{args.phase}.json').open('x') as metadata_file:
             json.dump(metadata, metadata_file, indent=2)
         base = ['-project', root / 'InteractionQA.xcodeproj', '-scheme', 'InteractionQA', '-configuration', 'Release', '-destination', 'id=' + args.device, '-derivedDataPath', root / 'DerivedData', 'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=YES']
         with open(root / f'build-{args.phase}.log', 'x') as log:
             command(['/usr/bin/xcodebuild', 'build-for-testing', *base, '-jobs', '2'], stdout=log, stderr=subprocess.STDOUT)
         command(['codesign', '--force', '--sign', '-', root / 'DerivedData/Build/Products/Release-iphonesimulator/InteractionQA.app'])
+        if getattr(args, 'fresh_app', False):
+            # This exact invocation's isolated QA app only; never erase a device.
+            subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, QA_BUNDLE], check=True)
         # Replace only this harness's runner so XCTest cannot reuse a loaded
         # test bundle from an earlier source/phase. The QA app/cache is retained.
-        subprocess.run(['xcrun', 'simctl', 'terminate', args.device, 'com.tormie.qa.get366.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, 'com.tormie.qa.get366.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(['xcrun', 'simctl', 'terminate', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        video = None
+        if getattr(args, 'record_video', False):
+            video_log = cleanup.enter_context(open(root / f'video-{args.phase}.log', 'x'))
+            video = subprocess.Popen(['xcrun', 'simctl', 'io', args.device, 'recordVideo', '--codec=h264', str(root / f'video-{args.phase}.mp4')], stdout=video_log, stderr=subprocess.STDOUT)
+            cleanup.callback(finish_process, video, timeout=10, interrupt=True)
         diagnostics = args.trace or args.cpu_sample
         previous_pid = current_qa_pid(args.device) if diagnostics else None
         selected = ['-only-testing:InteractionQATests/InteractionQATests/' + name for name in args.only]
@@ -295,6 +324,8 @@ if __name__ == '__main__':
     parser.add_argument('--only', action='append', default=[])
     parser.add_argument('--trace', action='store_true')
     parser.add_argument('--trace-template', default='SwiftUI', choices=['SwiftUI', 'Time Profiler'])
+    parser.add_argument('--record-video', action='store_true', help='Record this isolated QA session; stop only its owned recorder at closeout.')
+    parser.add_argument('--fresh-app', action='store_true', help='Reset only this exact isolated QA app before the first test, preserving prior phase evidence.')
     parser.add_argument('--cpu-sample', action='store_true', help='Capture only the running QA app process with the macOS CPU sampler')
     parser.add_argument('--inside-session', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--pause-exception-reason', help='Only after explicit owner approval: record the one-run exception without changing the global pause marker.')

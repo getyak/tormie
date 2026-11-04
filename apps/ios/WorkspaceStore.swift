@@ -62,6 +62,25 @@ private struct SavedVoiceTextKey: Hashable {
   var activeRuns: Set<String> = []
   var runDrafts: [String: String] = [:]
   var replyRevision = 0
+  // A run and its completed message share a presentation identity. This map is
+  // transient and owner-bound, just like the active polling tasks.
+  var replyMessageIDs: [String: String] = [:]
+  var replySelectionRevision = 0
+  var replyOrder: [String] = []
+  var replyAnchors: [String: String] = [:]
+  var replyErrors: [String: String] = [:]
+  func failedReplyMessage(_ runID: String) -> ServiceMessage? {
+    guard let id = replyAnchors[runID] else { return nil }
+    return messages.first { $0.id.lowercased() == id.lowercased() && $0.role == "user" && !$0.text.isEmpty }
+  }
+  func editFailedReply(_ runID: String) {
+    guard let message = failedReplyMessage(runID) else { return }
+    messageDraft = messageDraft.isEmpty ? message.text : messageDraft + "\n\n" + message.text
+    replySelectionRevision &+= 1
+  }
+  func chatRowID(_ messageID: String) -> String {
+    replyMessageIDs[messageID.lowercased()].map { "run:" + $0 } ?? messageID.lowercased()
+  }
   var query = ""
   var searching = false
   var selectedRecord: ServiceRecord?
@@ -242,6 +261,12 @@ private struct SavedVoiceTextKey: Hashable {
     pollTasks.values.forEach { $0.cancel() }
     pollTasks = [:]
     let local = try await cache.load(identity: identity) ?? CachedWorkspace(identity: identity)
+    // The opening viewport reads recent cached replies before any network
+    // refresh. Prepare those documents off the UI actor as well.
+    await Self.warmMarkdown(local.messages.filter {
+      $0.role == "assistant" && (local.primaryConversationID == nil
+        || $0.conversationID == local.primaryConversationID || $0.conversationID == nil)
+    }.suffix(60).map(\.text))
     guard generation == stamp, activation == stamp,
       let currentURL = URL(string: serverAddress),
       (try? WorkspaceIdentity(baseURL: currentURL, userID: next.user.id)) == identity
@@ -251,6 +276,9 @@ private struct SavedVoiceTextKey: Hashable {
     resetRecordDetail()
     activeRuns = []
     runDrafts = [:]
+    replyMessageIDs = [:]
+    replyOrder = []; replyAnchors = [:]
+    replyErrors = [:]
     recordFeed = .empty
     publishedRecordCalendar = nil
     clearReference()
@@ -308,6 +336,9 @@ private struct SavedVoiceTextKey: Hashable {
     pollTasks.values.forEach { $0.cancel() }
     activeRuns = []
     runDrafts = [:]
+    replyMessageIDs = [:]
+    replyOrder = []; replyAnchors = [:]
+    replyErrors = [:]
     do {
       if let url = URL(string: serverAddress) {
         UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
@@ -369,6 +400,8 @@ private struct SavedVoiceTextKey: Hashable {
       guard stamp == generation else { return }
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
+      try await prepareMessagePresentation(conversation.messages, client: client, generation: stamp)
+      guard stamp == generation else { return }
       applyPrimaryMessages(conversation)
       nextMessageCursor = conversation.nextCursor
       hasLoadedWorkspace = true
@@ -403,6 +436,8 @@ private struct SavedVoiceTextKey: Hashable {
     let stamp = generation
     do {
       let page = try await client.messages(cursor: cursor)
+      guard stamp == generation else { return }
+      try await self.prepareMessagePresentation(page.messages, client: client, generation: stamp)
       guard stamp == generation else { return }
       applyPrimaryMessages(page)
       nextMessageCursor = page.nextCursor
@@ -905,9 +940,11 @@ private struct SavedVoiceTextKey: Hashable {
         applyPrimaryMessages(MessagePage(messages: [response.message], nextCursor: nil,
           conversationID: response.message.conversationID))
         state?.pendingMessages.removeAll { $0.id == item.id }
+        // Register the run before yielding to disk: a concurrent sync/refresh
+        // can already contain its completed assistant message.
+        if let run = response.run { watch(run, after: response.message.id) }
         try await persist()
         guard stamp == generation else { return }
-        if let run = response.run { watch(run) }
         for media in item.attachments ?? [] {
           if !retainsLocalMedia(media.id) {
             try? await chatFiles.remove(media, owner: owner)
@@ -1090,17 +1127,23 @@ private struct SavedVoiceTextKey: Hashable {
     guard let client else { return }
     do { watch(try await client.feedback(record)) } catch { self.error = friendly(error) }
   }
-  private func watch(_ run: ServiceRun) {
+  private func watch(_ run: ServiceRun, after messageID: String? = nil) {
     guard run.status == "pending" || run.status == "running", let client, let runID = run.id else {
       return
+    }
+    guard pollTasks[runID] == nil else { return }
+    if !replyOrder.contains(runID) {
+      replyOrder.append(runID)
+      replyAnchors[runID] = messageID ?? messages.last?.id
     }
     activeRuns.insert(runID)
     let stamp = generation
     pollTasks[runID] = Task { @MainActor [weak self] in
       defer {
-        self?.pollTasks[runID] = nil
-        self?.activeRuns.remove(runID)
-        self?.runDrafts[runID] = nil
+        if self?.generation == stamp {
+          self?.pollTasks[runID] = nil
+          self?.activeRuns.remove(runID)
+        }
       }
       do {
         for _ in 0..<90 {
@@ -1108,7 +1151,10 @@ private struct SavedVoiceTextKey: Hashable {
           guard let self, self.generation == stamp, !Task.isCancelled else { return }
           let result = try await client.run(runID)
           guard self.generation == stamp else { return }
-          if let partial = result.partialText, !partial.isEmpty, partial != self.runDrafts[runID] {
+          if self.activeRuns.contains(runID), let partial = result.partialText,
+            !partial.isEmpty, partial != self.runDrafts[runID] {
+            _ = await Task.detached(priority: .userInitiated) { ChatMarkdown.document(partial) }.value
+            guard self.generation == stamp, self.activeRuns.contains(runID), !Task.isCancelled else { return }
             self.runDrafts[runID] = partial
             self.replyRevision += 1
           }
@@ -1116,19 +1162,33 @@ private struct SavedVoiceTextKey: Hashable {
             self.error =
               result.error?.message
               ?? "AI could not finish. Your original and message are retained."
+            self.replyErrors[runID] = self.error
+            self.runDrafts[runID] = self.runDrafts[runID] ?? ""
             return
           }
           if result.status == "complete" || result.status == "cancelled" {
             let page = try await client.messages()
+            try await self.prepareMessagePresentation(page.messages, client: client, generation: stamp)
             guard self.generation == stamp else { return }
+            if result.status == "complete", let messageID = result.messageID,
+              page.messages.contains(where: { $0.id == messageID && $0.role == "assistant" }) {
+              self.replyMessageIDs[messageID.lowercased()] = runID
+            }
             self.applyPrimaryMessages(page)
+            self.activeRuns.remove(runID)
+            self.runDrafts[runID] = nil
+            self.replyErrors[runID] = nil
             try await self.persist()
             return
           }
         }
         self?.error = "The reply is taking longer than expected. Refresh to check it again."
+        self?.runDrafts[runID] = self?.runDrafts[runID] ?? ""
       } catch {
-        if !Task.isCancelled, self?.generation == stamp { self?.error = self?.friendly(error) }
+        if !Task.isCancelled, self?.generation == stamp {
+          self?.error = self?.friendly(error)
+          self?.runDrafts[runID] = self?.runDrafts[runID] ?? ""
+        }
       }
     }
   }
@@ -1216,15 +1276,39 @@ private struct SavedVoiceTextKey: Hashable {
       // Older services may omit the primary ID, so resolve it through the
       // authoritative /messages page before admitting any sync message.
       let needsPrimary = state?.primaryConversationID == nil && !messageChanges.isEmpty
-      if !needsPrimary { applyMessages(messageChanges.values.compactMap(\.message)) }
-      for run in page.changes.compactMap(\.run)
-      where ["complete", "failed", "cancelled"].contains(run.status) {
-        if let id = run.id { runDrafts[id] = nil }
+      let incomingMessages = messageChanges.values.compactMap(\.message)
+      try await prepareMessagePresentation(incomingMessages, client: client, generation: stamp)
+      guard generation == stamp, !syncPaused else { throw CancellationError() }
+      for run in page.changes.compactMap(\.run) {
+        if run.status == "complete", let id = run.id, let messageID = run.messageID, activeRuns.contains(id) {
+          replyMessageIDs[messageID.lowercased()] = id
+        }
       }
+      if !needsPrimary { applyMessages(messageChanges.values.compactMap(\.message)) }
       if needsPrimary || page.changes.contains(where: { $0.entity == "run" }) {
         let messages = try await client.messages()
+        try await prepareMessagePresentation(messages.messages, client: client, generation: stamp)
         guard generation == stamp, !syncPaused else { throw CancellationError() }
         try Task.checkCancellation()
+        // Keep the visible partial until the authoritative message fetch has
+        // succeeded. Replace both states in one actor turn, before disk awaits.
+        for run in page.changes.compactMap(\.run)
+        where ["complete", "failed", "cancelled"].contains(run.status) {
+          if let id = run.id {
+            if (activeRuns.contains(id) || runDrafts[id] != nil), run.status == "complete", let messageID = run.messageID,
+              messages.messages.contains(where: { $0.id == messageID && $0.role == "assistant" }) {
+              replyMessageIDs[messageID.lowercased()] = id
+            }
+            activeRuns.remove(id)
+            if run.status == "failed", replyOrder.contains(id) {
+              replyErrors[id] = run.error?.message ?? "Tormie couldn’t finish this reply."
+              runDrafts[id] = runDrafts[id] ?? ""
+            } else {
+              runDrafts[id] = nil
+              replyErrors[id] = nil
+            }
+          }
+        }
         applyPrimaryMessages(messages)
       }
     }
@@ -1281,6 +1365,33 @@ private struct SavedVoiceTextKey: Hashable {
       state?.messages = []
     }
     applyMessages(page.messages)
+  }
+  private func prepareMessagePresentation(_ values: [ServiceMessage], client: ServiceClient, generation stamp: UUID) async throws {
+    guard generation == stamp else { throw CancellationError() }
+    try Task.checkCancellation()
+    let primary = state?.primaryConversationID
+    let known = Set(messages.map { $0.id.lowercased() })
+    let incoming = values.filter { $0.role == "assistant"
+      && (primary == nil || $0.conversationID == primary || $0.conversationID == nil) }
+    // Runs and their messages can cross sync pages or arrive through Refresh.
+    // Include interrupted partials, whose polling task has already stopped.
+    if incoming.contains(where: { !known.contains($0.id.lowercased()) && replyMessageIDs[$0.id.lowercased()] == nil }) {
+      for id in activeRuns.union(runDrafts.keys).subtracting(replyErrors.keys).sorted() {
+        let run = try await client.run(id)
+        guard generation == stamp else { throw CancellationError() }
+        if run.status == "complete", let messageID = run.messageID,
+          incoming.contains(where: { $0.id.lowercased() == messageID.lowercased() }) {
+          replyMessageIDs[messageID.lowercased()] = id
+        }
+      }
+    }
+    await Self.warmMarkdown(incoming.map(\.text))
+    guard generation == stamp else { throw CancellationError() }
+  }
+  private static func warmMarkdown(_ texts: [String]) async {
+    await Task.detached(priority: .userInitiated) {
+      for text in texts { _ = ChatMarkdown.document(text) }
+    }.value
   }
   private func applyMessages(_ values: [ServiceMessage]) {
     let primary = state?.primaryConversationID

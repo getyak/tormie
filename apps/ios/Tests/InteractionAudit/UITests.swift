@@ -1,7 +1,7 @@
 import XCTest
 
 @MainActor final class InteractionQATests: XCTestCase {
-  let app = XCUIApplication(bundleIdentifier: "com.tormie.qa.get366")
+  let app = XCUIApplication(bundleIdentifier: "__AUDIT_BUNDLE__")
   let root = "__AUDIT_ROOT__"
   let phase = "__AUDIT_PHASE__"
   var runName: String { phase + "-" + name.replacingOccurrences(of: " ", with: "_") }
@@ -26,8 +26,9 @@ import XCTest
     }
   }
   func snapshot(_ label: String) {
-    let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = phase + "-" + label; attachment.lifetime = .keepAlways; add(attachment)
-    try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: root + "/" + phase + "-" + label.replacingOccurrences(of: "baseline-", with: "") + ".png"))
+    let screen = XCUIScreen.main.screenshot()
+    let attachment = XCTAttachment(screenshot: screen); attachment.name = phase + "-" + label; attachment.lifetime = .keepAlways; add(attachment)
+    try? screen.pngRepresentation.write(to: URL(fileURLWithPath: root + "/" + phase + "-" + label.replacingOccurrences(of: "baseline-", with: "") + ".png"))
   }
   func waitLabel(_ element: XCUIElement, _ label: String) {
     let condition = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
@@ -194,13 +195,13 @@ import XCTest
     let input = app.textFields["Message Tormie"]
     input.tap(); input.typeText("SYNTHETIC GET-366 streaming viewport check")
     app.buttons["Send message"].tap()
-    let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "# Synthetic reply")).firstMatch
+    let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic reply")).firstMatch
     XCTAssertTrue(reply.waitForExistence(timeout: 8))
     // The live reply can grow between delivered gestures. Establish an actual
     // visible history anchor before checking that later updates preserve it.
     var visible: [XCUIElement] = []
     for _ in 0..<6 {
-      app.swipeDown(velocity: .slow)
+      drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
       visible = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SYNTHETIC GET-366 MESSAGE")).allElementsBoundByIndex.filter {
         $0.isHittable && $0.frame.minY > 100 && $0.frame.minY < 550
       }
@@ -331,6 +332,182 @@ import XCTest
     snapshot("voice-saved-card")
   }
 
+  // Explicitly opt-in: files are prepared only after confirming the dedicated
+  // assistant account. The generated QA client routes this test's messages to
+  // its isolated conversation; release sources and provider settings are used.
+  func launchLiveChat(accessibility: Bool = false, reduced: Bool = false) throws -> [String: Any] {
+    let file = URL(fileURLWithPath: root + "/live-chat-config.json")
+    guard FileManager.default.fileExists(atPath: file.path) else { throw XCTSkip("Real synthetic chat demo was not configured") }
+    let live = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+    app.launchEnvironment = ["TORMIE_SERVICE_URL": live["origin"] as! String,
+      "TORMIE_QA_AUTH": root + "/live-chat-auth.json", "TORMIE_QA_RUN": runName,
+      "TORMIE_QA_CONVERSATION": live["conversation_id"] as! String,
+      "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0",
+      "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0"]
+    app.launch()
+    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
+    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
+    return live
+  }
+
+  func liveMessages(_ live: [String: Any]) async throws -> [[String: Any]] {
+    let auth = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/live-chat-auth.json"))) as! [String: Any]
+    var url = URLComponents(string: (live["origin"] as! String) + "/api/v1/messages")!
+    url.queryItems = [URLQueryItem(name: "conversation_id", value: live["conversation_id"] as? String)]
+    var request = URLRequest(url: url.url!)
+    request.setValue("Bearer " + (auth["access_token"] as! String), forHTTPHeaderField: "Authorization")
+    request.setValue((auth["user"] as! [String: Any])["id"] as? String, forHTTPHeaderField: "X-Tormie-User-ID")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    return (try JSONSerialization.jsonObject(with: data) as! [String: Any])["messages"] as! [[String: Any]]
+  }
+  func waitLiveReplies(_ live: [String: Any], count: Int) async throws -> [[String: Any]] {
+    for _ in 0..<180 {
+      let messages = try await liveMessages(live)
+      if messages.filter({ $0["role"] as? String == "assistant" }).count >= count { return messages }
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    throw NSError(domain: "NativeChatDemo", code: 1, userInfo: [NSLocalizedDescriptionKey: "This real provider turn did not complete"])
+  }
+  func showReplyActions(_ actions: XCUIElement) {
+    for _ in 0..<8 {
+      if actions.isHittable { return }
+      let latest = app.buttons["chat-latest"]
+      if latest.isHittable { latest.tap() }
+      else { drag(from: CGVector(dx: 0.5, dy: 0.4), to: CGVector(dx: 0.5, dy: 0.22), duration: 0.1) }
+    }
+    XCTAssertTrue(actions.isHittable, "The reply menu must be reachable after returning through real scroll gestures")
+  }
+  func test15RealMarkdownReplyAndQuote() async throws {
+    let live = try launchLiveChat()
+    let initial = try await liveMessages(live)
+    XCTAssertTrue(initial.isEmpty, "This send demo requires a fresh isolated conversation")
+    let input = app.textFields["Message Tormie"]
+    if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
+    if let existing = input.value as? String, !existing.isEmpty, existing != "Message Tormie" {
+      input.tap(); input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+    }
+    input.tap(); input.typeText(live["prompt"] as! String)
+    snapshot("real-markdown-before-send")
+    app.buttons["message-send"].tap()
+    snapshot("real-markdown-replying")
+    let firstMessages = try await waitLiveReplies(live, count: 1)
+    let firstReply = firstMessages.first { $0["role"] as? String == "assistant" }!
+    let replyID = firstReply["id"] as! String
+    let actions = app.buttons["reply-actions-" + replyID]
+    XCTAssertTrue(actions.waitForExistence(timeout: 20), "The native UI must display this exact newly completed real reply")
+    try (firstReply["text"] as! String).write(toFile: root + "/" + phase + "-real-ui-markdown-reply.md", atomically: true, encoding: .utf8)
+    snapshot("real-markdown-bottom-keyboard")
+    let headers = (firstReply["text"] as! String).components(separatedBy: "\n")
+      .first { $0.trimmingCharacters(in: .whitespaces).hasPrefix("|") }?
+      .split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) } ?? []
+    let table = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "markdown-table-")).firstMatch
+    if headers.count >= 3, table.exists {
+      for _ in 0..<4 {
+        if table.isHittable { break }
+        drag(from: CGVector(dx: 0.5, dy: 0.4), to: CGVector(dx: 0.5, dy: 0.22), duration: 0.1)
+      }
+      table.swipeLeft(velocity: .slow)
+      let third = app.staticTexts[headers[2]].firstMatch
+      XCTAssertTrue(third.isHittable, "The real reply's third column must be horizontally reachable")
+      XCTAssertLessThanOrEqual(third.frame.midX, table.frame.maxX)
+      XCTAssertEqual(workspaceIdentity.value as? String, "Conversation")
+      snapshot("real-markdown-third-column")
+    } else { XCTFail("The requested real three-column table is missing") }
+    drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+    snapshot("real-markdown-table-code")
+    drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+    snapshot("real-markdown-lists")
+    drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+    snapshot("real-markdown-heading")
+    showReplyActions(actions)
+    actions.tap(); app.buttons["Quote reply"].tap()
+    XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
+    input.tap(); input.typeText("Synthetic follow-up.\nPlease summarize the quoted example in one sentence.")
+    let typed = input.value as? String ?? ""
+    snapshot("real-quote-composer")
+    app.buttons["chat-remove-quote"].tap()
+    XCTAssertEqual(input.value as? String, typed, "Removing a quote must preserve the typed reply")
+    showReplyActions(actions)
+    actions.tap(); app.buttons["Quote reply"].tap()
+    app.buttons["Expand draft"].tap()
+    let editor = app.textViews["Complete message draft"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertFalse((editor.value as? String ?? "").contains("tormie://"))
+    snapshot("real-quote-expanded")
+    app.buttons["Done"].tap()
+    app.buttons["message-send"].tap()
+    let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["chat-remove-quote"])
+    XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 10), .completed)
+    let final = try await waitLiveReplies(live, count: 2)
+    XCTAssertEqual(final.filter { $0["role"] as? String == "user" }.count, 2)
+    let quoted = final.last { $0["role"] as? String == "user" }!["text"] as! String
+    XCTAssertTrue(quoted.contains("tormie://message/" + replyID), "The real sent quote must retain the original reply identity")
+    let lastReply = final.last { $0["role"] as? String == "assistant" }!["id"] as! String
+    XCTAssertTrue(app.buttons["reply-actions-" + lastReply].waitForExistence(timeout: 20))
+    let receipt: [String: Any] = ["synthetic_content": true, "real_service": true, "real_provider": true,
+      "conversation_id": live["conversation_id"]!, "messages": final.map { ["id": $0["id"]!, "role": $0["role"]!, "text": $0["text"]!] }]
+    try JSONSerialization.data(withJSONObject: receipt, options: .prettyPrinted).write(to: URL(fileURLWithPath: root + "/" + phase + "-real-ui-message-receipt.json"))
+    snapshot("real-quote-sent")
+  }
+
+  func test16RealChatKeyboardCycles() throws {
+    _ = try launchLiveChat()
+    let input = app.textFields["Message Tormie"]
+    for index in 0..<5 {
+      input.tap()
+      input.typeText("x")
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+      let keyboard = app.keyboards.firstMatch
+      XCTAssertGreaterThan(keyboard.frame.intersection(app.frame).height, 160)
+      XCTAssertLessThanOrEqual(keyboard.frame.maxY, app.frame.maxY + 2)
+      XCTAssertTrue(app.keyboards.buttons["Return"].firstMatch.isHittable)
+      XCTAssertTrue(app.buttons["message-send"].exists)
+      snapshot("keyboard-focus-\(index)")
+      input.typeText(XCUIKeyboardKey.delete.rawValue)
+      drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+      let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+      XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed, "Each cycle must actually dismiss its keyboard")
+      snapshot("keyboard-dismiss-\(index)")
+    }
+  }
+
+  func test17RealMarkdownAccessibilityAndReducedMotion() throws {
+    _ = try launchLiveChat(accessibility: true, reduced: true)
+    snapshot("real-accessibility-bottom")
+    let input = app.textFields["Message Tormie"]
+    input.tap()
+    input.typeText("x")
+    XCTAssertTrue(app.buttons["Send message"].exists)
+    snapshot("real-accessibility-keyboard")
+    input.typeText(XCUIKeyboardKey.delete.rawValue)
+    app.swipeDown(velocity: .slow)
+    app.swipeDown(velocity: .slow)
+    snapshot("real-accessibility-markdown")
+  }
+
+  func test18OpenSavedQuoteAndReadCode() async throws {
+    let live = try launchLiveChat()
+    let messages = try await liveMessages(live)
+    let id = try XCTUnwrap(messages.first { $0["role"] as? String == "assistant" }?["id"] as? String)
+    let quote = app.buttons["quoted-reply-" + id]
+    for _ in 0..<6 {
+      if quote.isHittable { break }
+      drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+    }
+    XCTAssertTrue(quote.isHittable)
+    quote.tap()
+    XCTAssertTrue(app.staticTexts["Native Markdown specimen"].waitForExistence(timeout: 8))
+    snapshot("saved-quote-original")
+    let copy = app.buttons["Copy code"].firstMatch
+    for _ in 0..<6 {
+      if copy.isHittable { break }
+      drag(from: CGVector(dx: 0.5, dy: 0.4), to: CGVector(dx: 0.5, dy: 0.22), duration: 0.1)
+    }
+    XCTAssertTrue(copy.isHittable)
+    snapshot("saved-quote-code-and-markers")
+=======
   func test15FocusedRecordReadingAndActions() {
     launch()
     app.buttons["record-more-" + firstID].tap()
@@ -456,6 +633,7 @@ import XCTest
     XCTAssertEqual(XCTWaiter.wait(for: [atBottom], timeout: 8), .completed)
     XCTAssertFalse(app.buttons["chat-latest"].isHittable)
     snapshot("new-reply-follow")
+>>>>>>> origin/main
   }
 
 }

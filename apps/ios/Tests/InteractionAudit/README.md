@@ -1,6 +1,14 @@
 # Native interaction audit
 
-This optional macOS/Xcode harness runs the live native components in an isolated optimized Simulator app (`com.tormie.qa.get366`). It creates 5,001 explicitly synthetic records, 100 synthetic messages and a generated 3840×2160 PNG. A loopback-only synthetic provider streams generated text; no model, ASR or private account is used. Authentication exists only in the registered artifact directory and the QA app's separate Keychain namespace.
+By default, this optional macOS/Xcode harness runs the live native components in an isolated optimized Simulator app (`com.tormie.qa.get366`). It creates 5,001 explicitly synthetic records, 100 synthetic messages and a generated 3840×2160 PNG. Its default loopback provider streams generated text; no real model, ASR or private account is used in that mode. Authentication exists only in the registered artifact directory and the QA app's separate Keychain namespace.
+
+For separate concurrent tasks, set `TORMIE_QA_BUNDLE=com.tormie.qa.get387` (or another isolated `com.tormie.qa.*` identifier). Each task must still acquire the shared iOS session; different bundles do not authorize parallel device control. `--record-video` retains a recording and stops only that invocation's recorder.
+
+### Opt-in real synthetic chat demo
+
+Tests 15–18 require a privately prepared `live-chat-config.json` and `live-chat-auth.json` in the registered artifact directory; otherwise they skip. Confirm the dedicated assistant test account before creating an isolated labeled conversation. The config contains its `origin`, `conversation_id` and explicitly synthetic `prompt`; the auth file is a normal native `AuthResponse`, mode 0600, never Git or logs. A generated QA-only ServiceClient routes message listing/sending to that conversation; product views and release client routing are unchanged.
+
+This mode sends through the real shared service and its existing configured model. It is not the loopback provider. Test 15 requires a fresh conversation, identifies the exact new completed replies through the real API, sends a quote through the native composer and preserves synthetic-only receipts. Tests 16–17 type a temporary character to show the actual software keyboard, check its visible frame and Return key, then delete the character and dismiss it by dragging. They also cover larger accessibility text and reduced motion. Test 18 reopens the saved quote and reads the original code/list treatment without another provider call. Metadata records the source revision, working-tree diff hash and this mode's boundaries separately from the default 5,001-record fixture. Revoke the temporary real session after evidence collection; retain synthetic examples and unique evidence without credentials.
 
 The six-dimension [test plan](../../../../docs/superpowers/plans/2026-11-02-ios-interaction-audit.md) defines acceptance and evidence limits. The main agent runs and evaluates these checks; implementation agents do not control the Simulator.
 

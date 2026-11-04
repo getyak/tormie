@@ -327,7 +327,15 @@ private struct WorkspaceHeaderChrome<Content: View>: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private var hidden: Bool { isRecords && appearance.headerCollapsed && !voiceOver && !reduceMotion }
   var body: some View {
-    content().opacity(hidden ? 0 : 1).offset(y: hidden ? -12 : 0)
+    content().background {
+      if !isRecords {
+        Color(white: 0.975).ignoresSafeArea(edges: .top)
+          .overlay(alignment: .bottom) {
+            LinearGradient(colors: [Color(white: 0.975), Color(white: 0.975).opacity(0)], startPoint: .top, endPoint: .bottom)
+              .frame(height: 20).offset(y: 20)
+          }.allowsHitTesting(false)
+      }
+    }.opacity(hidden ? 0 : 1).offset(y: hidden ? -12 : 0)
       .allowsHitTesting(!hidden && !recording).accessibilityHidden(hidden || recording)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hidden)
   }
@@ -390,37 +398,63 @@ struct AccountWorkspace: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   var body: some View {
-    workspaceLifecycle
-      .onChange(of: store.state?.identity) { _, _ in focusedRecord = nil; focusedIdentity = nil; recordShare = nil }
-      .onChange(of: tab) { _, _ in focusedRecord = nil }
-      .onChange(of: scenePhase) { _, next in if next != .active { focusedRecord = nil } }
-  }
-  private var workspaceLifecycle: some View {
-    workspacePresentations
-    .task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
-    .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
-    .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
-    .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
-    .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onAppear { consumePendingEntry() }
-    .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onChange(of: voiceActive) { _, active in
-      if !active { controls.dock.holdsPosition = false; voiceHolding = false; voiceLocked = false }
-    }
-    .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation() } }
-    .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
-    .onChange(of: voiceOver) { _, _ in restoreControls() }
-    .onDisappear(perform: releaseWorkspaceResources)
-  }
-  private func releaseWorkspaceResources() {
-    controls.restoreDock?.cancel()
-    voiceStartTask?.cancel()
-    voiceCapture.stop()
-  }
-  private var workspacePresentations: some View {
-    workspaceNavigation
+    NavigationStack {
+      WorkspacePager(selection: $tab, reduceMotion: reduceMotion) {
+        LiveRecords(store: store, isActive: tab == 0,
+          onReference: reference,
+          onOpen: { record in Task { await store.open(record) } },
+          onEdit: { record in
+            if controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) { editingRecord = record }
+          },
+          onFocus: { item in
+            stopVoiceForNavigation()
+            focusedIdentity = store.state?.identity
+            withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.24)) { focusedRecord = item }
+          },
+          onScrollGeometry: scrollGeometry,
+          onScrollActivity: scrollActivity, onReturnLatest: restoreControls)
+          .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voicePanelHeight = max(140, $0 - 80) }
+          .overlay {
+            if voiceActive {
+              Color.black.opacity(0.12).ignoresSafeArea().contentShape(Rectangle()).onTapGesture {}
+                .accessibilityHidden(true)
+            }
+          }
+          .overlay(alignment: .bottom) { captureDock.padding(.bottom, 8) }
+          .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
+          .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+      } conversation: {
+        LiveConversation(store: store, isActive: tab == 1)
+          .safeAreaInset(edge: .bottom, spacing: 0) {
+            LiveMessageComposer(store: store).padding(.vertical, 8)
+              .background {
+                Color(white: 0.975).ignoresSafeArea(edges: .bottom)
+                  .overlay(alignment: .top) {
+                    LinearGradient(colors: [Color(white: 0.975).opacity(0), Color(white: 0.975)], startPoint: .top, endPoint: .bottom)
+                      .frame(height: 20).offset(y: -20)
+                  }.allowsHitTesting(false)
+              }
+          }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
+          .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+      }
+        // A sheet's keyboard must not resize the background List and pager.
+        // Chat still avoids the keyboard when it is the active workspace page.
+        .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
+        // The header floats above content. Hiding it never resizes the List.
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) {
+          WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0, recording: voiceActive) { workspaceHeader }
+        }
+        .overlay(alignment: .bottom) {
+          SystemRecordingBanner { systemRecordingID = nil; showSystemRecording = true }.padding(.bottom, 72)
+        }
+        .overlay(alignment: .top) {
+          if let due = reminders.foregroundReminder {
+            Button("Your Reminder Is Ready") { reminders.open(due) }
+              .font(.subheadline).padding(12).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 62)
+          }
+        }
+    }.tint(liveInk)
     .allowsHitTesting(focusedRecord == nil).accessibilityHidden(focusedRecord != nil)
     .overlay { recordFocusOverlay }
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
@@ -461,58 +495,24 @@ struct AccountWorkspace: View {
       attachmentActions
     }
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
-  }
-  private var workspaceNavigation: some View {
-    NavigationStack {
-      WorkspacePager(selection: $tab, reduceMotion: reduceMotion) {
-        LiveRecords(store: store, isActive: tab == 0,
-          onReference: reference,
-          onOpen: { record in Task { await store.open(record) } },
-          onEdit: { record in
-            if controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) { editingRecord = record }
-          },
-          onFocus: { item in
-            stopVoiceForNavigation()
-            focusedIdentity = store.state?.identity
-            withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.24)) { focusedRecord = item }
-          },
-          onScrollGeometry: scrollGeometry,
-          onScrollActivity: scrollActivity, onReturnLatest: restoreControls)
-          .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voicePanelHeight = max(140, $0 - 80) }
-          .overlay {
-            if voiceActive {
-              Color.black.opacity(0.12).ignoresSafeArea().contentShape(Rectangle()).onTapGesture {}
-                .accessibilityHidden(true)
-            }
-          }
-          .overlay(alignment: .bottom) { captureDock.padding(.bottom, 8) }
-          .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
-          .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
-      } conversation: {
-        LiveConversation(store: store, isActive: tab == 1)
-          .safeAreaInset(edge: .bottom, spacing: 0) {
-            LiveMessageComposer(store: store).padding(.vertical, 8)
-          }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
-          .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
-      }
-        // A sheet's keyboard must not resize the background List and pager.
-        // Chat still avoids the keyboard when it is the active workspace page.
-        .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
-        // The header floats above content. Hiding it never resizes the List.
-        .toolbar(.hidden, for: .navigationBar)
-        .overlay(alignment: .top) {
-          WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0, recording: voiceActive) { workspaceHeader }
-        }
-        .overlay(alignment: .bottom) {
-          SystemRecordingBanner { systemRecordingID = nil; showSystemRecording = true }.padding(.bottom, 72)
-        }
-        .overlay(alignment: .top) {
-          if let due = reminders.foregroundReminder {
-            Button("Your Reminder Is Ready") { reminders.open(due) }
-              .font(.subheadline).padding(12).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 62)
-          }
-        }
-    }.tint(liveInk)
+    .task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
+    .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
+    .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
+    .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
+    .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onAppear { consumePendingEntry() }
+    .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: voiceActive) { _, active in
+      if !active { controls.dock.holdsPosition = false; voiceHolding = false; voiceLocked = false }
+    }
+    .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation(); focusedRecord = nil } }
+    .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
+    .onChange(of: voiceOver) { _, _ in restoreControls() }
+    .onChange(of: store.state?.identity) { _, _ in focusedRecord = nil; focusedIdentity = nil; recordShare = nil }
+    .onChange(of: tab) { old, new in if old != new { focusedRecord = nil } }
+    .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop() }
   }
   @ViewBuilder private var recordFocusOverlay: some View {
       if let item = focusedRecord, let owner = focusedIdentity, owner == store.state?.identity {
@@ -534,6 +534,9 @@ struct AccountWorkspace: View {
           }
           .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
       }
+  }
+  private func closeFocusedRecord() {
+    withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.22)) { focusedRecord = nil }
   }
   private var workspaceHeader: some View {
     GlassEffectContainer(spacing: 12) {
@@ -699,9 +702,6 @@ struct AccountWorkspace: View {
     voiceHolding = false; voiceLocked = false; voiceNotice = nil
     controls.dock.holdsPosition = false
   }
-  private func closeFocusedRecord() {
-    withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.22)) { focusedRecord = nil }
-  }
   private func applyControls() {
     controls.appearance.update(dock: controls.dock.collapsed, header: controls.header.collapsed)
   }
@@ -770,7 +770,6 @@ struct LiveRecords: View {
   var onReference: (ServiceRecord) -> Void
   var onOpen: (ServiceRecord) -> Void
   var onEdit: (ServiceRecord) -> Void = { _ in }
-  var onFocus: (RecordCardItem) -> Void = { _ in }
   var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
   var onReturnLatest: () -> Void = {}
@@ -797,9 +796,7 @@ struct LiveRecords: View {
             LiveRecordRow(
               item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
-              onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
-              onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
-              transcriptionState: store.voiceTextState(for: item.record))
+              onEdit: { onEdit(item.record) })
               .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
               .listRowSeparator(.hidden).listRowBackground(Color.clear)
               .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -866,7 +863,6 @@ private struct PendingRecordSection: View {
         ForEach(store.pending) { capture in
           VStack(alignment: .leading, spacing: 8) {
             if capture.kind == "audio", let media = capture.localMedia {
-              if let text = media.transcript?.text, !text.isEmpty { Text(text).font(.body).lineSpacing(3) }
               LocalVoicePlayer(store: store, media: media)
             } else {
               Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
@@ -909,13 +905,8 @@ struct SourcePresentation: Identifiable {
   var policy = ChatFollowPolicy()
   var interactionRevision = 0
   var active = false
-  var settlementRevision = 0
   var settlement: Task<Void, Never>?
-  var settlementRequiresGap = true
-}
-private struct ConversationViewport: Equatable {
-  let bottomDistance: Double
-  let height: Double
+  var viewport: ConversationScrollMetrics?
 }
 struct LiveConversation: View {
   @Bindable var store: WorkspaceStore
@@ -923,14 +914,18 @@ struct LiveConversation: View {
   @State private var tracker = ConversationScrollTracker()
   @State private var source: SourcePresentation?
   @State private var latest = LatestScrollState()
+  @State private var quotedExcerpt: ChatReplyText?
+  @State private var following = true
+  @State private var nativeScroll = ConversationScrollControl()
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  var body: some View {
-    ScrollViewReader { proxy in conversationContent(proxy) }
+  private var rows: [ChatTimelineRow] {
+    ChatTimeline.rows(messages: store.messages, pending: store.pendingMessages, active: store.activeRuns,
+      drafts: store.runDrafts, replyIDs: store.replyMessageIDs, order: store.replyOrder, anchors: store.replyAnchors)
   }
+  var body: some View { ScrollViewReader { proxy in conversationContent(proxy) } }
   private func conversationContent(_ proxy: ScrollViewProxy) -> some View {
-    let newestMessageID = store.messages.last?.id
-    return List {
+    List {
       Group {
         WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.pendingMessages.isEmpty)
         if store.nextMessageCursor != nil {
@@ -939,34 +934,44 @@ struct LiveConversation: View {
             let owner = store.state?.identity
             let interaction = tracker.interactionRevision
             tracker.policy.pause()
+            following = false
             Task {
               await store.loadOlderMessages()
               guard tracker.active, tracker.interactionRevision == interaction,
                 store.state?.identity == owner, let anchor,
                 store.messages.first?.id != anchor,
                 store.messages.contains(where: { $0.id == anchor }) else { return }
-              proxy.scrollTo(anchor, anchor: .top)
+              proxy.scrollTo(store.chatRowID(anchor), anchor: .top)
             }
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
-        ForEach(store.messages) { message in
+        ForEach(rows) { row in
+          Group {
+          if !row.fromUser {
+            LiveAssistantBubble(store: store, message: row.message,
+              runID: String(row.id.dropFirst(row.id.hasPrefix("run:") ? 4 : 0)),
+              onSource: { reference in
+                source = SourcePresentation(reference: reference,
+                  originID: "message:" + (row.message?.id ?? row.id) + ":" + reference.contextKey)
+              }, onQuote: {
+                guard let message = row.message else { return }
+                store.messageDraft = ChatReplyText.quoting(id: message.id, text: message.text, draft: store.messageDraft)
+                store.replySelectionRevision &+= 1
+              })
+          } else {
+          switch row.content {
+          case .message(let message):
           LiveMessageBubble(store: store, message: message, sourceZoom: sourceZoom,
             onSource: { reference in
               source = SourcePresentation(reference: reference,
                 originID: "message:" + message.id + ":" + reference.contextKey)
-            }).id(message.id)
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { old, new in
-              // Native rows can obtain their actual height after the message
-              // update hook. Follow that measurement, rather than an estimate.
-              if message.id == newestMessageID, abs(new - old) > 0.5 {
-                settleViewport(proxy, afterContent: true)
-              }
-            }
-        }
-        ForEach(store.pendingMessages) { message in
-          VStack(alignment: .trailing, spacing: 6) {
-            if !message.text.isEmpty { Text(message.text).font(.body).lineSpacing(4).padding(14).background(
-              liveSurface, in: RoundedRectangle(cornerRadius: 17)) }
+            }, onQuote: {
+              store.messageDraft = ChatReplyText.quoting(id: message.id, text: message.text, draft: store.messageDraft)
+              store.replySelectionRevision &+= 1
+            }, onOpenQuote: { openQuote($0, proxy: proxy) })
+          case .pending(let message):
+          ChatMessageSurface(fromUser: true) {
+            ChatSentText(text: message.text, onOpenQuote: { openQuote($0, proxy: proxy) })
             ForEach(message.attachments ?? []) { media in
               HStack(spacing: 10) {
                 if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
@@ -993,37 +998,34 @@ struct LiveConversation: View {
             if store.error != nil {
               Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)
             }
-          }.frame(maxWidth: .infinity, alignment: .trailing).id(message.id.uuidString)
-        }
-        ForEach(store.runDrafts.keys.sorted(), id: \.self) { id in
-          VStack(alignment: .leading, spacing: 8) {
-            Text("Tormie · replying").font(.caption).foregroundStyle(.secondary)
-            Text(store.runDrafts[id] ?? "").font(.body).lineSpacing(4).textSelection(.enabled)
-          }.padding(14).background(Color(white: 0.97), in: RoundedRectangle(cornerRadius: 17))
-            .padding(.trailing, 38)
-        }
-        if !store.activeRuns.isEmpty {
-          HStack(spacing: 9) {
-            ProgressView().tint(liveGreen)
-            Text("Tormie is replying…").font(.footnote).foregroundStyle(.secondary)
-          }.padding(.vertical, 8)
+          }
+          case .replying: EmptyView()
+          }
+          }
+          }.id(row.id)
         }
         if store.config?.capabilities.ai != true, !store.messages.isEmpty {
           Text("Tormie can’t reply right now. Your messages are still saved.")
             .font(.footnote).foregroundStyle(.secondary)
         }
-      }
-      .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 14, trailing: 20))
-      .listRowSeparator(.hidden)
-      .listRowBackground(Color.clear)
-      Color.clear.frame(height: 17).id("bottom")
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
+      }.listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 14, trailing: 16))
+        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+      Color.clear.frame(height: 16).id("bottom")
+        .background(ConversationScrollBridge(control: nativeScroll,
+          onGeometry: { metrics in
+            let old = tracker.viewport
+            tracker.viewport = metrics
+            latest.update(distance: metrics.distance, viewport: metrics.height)
+            tracker.policy.geometry(distance: metrics.distance)
+            if old?.height != metrics.height || old?.contentHeight != metrics.contentHeight { settleViewport(proxy) }
+          }, onInteraction: { active in
+            if active { tracker.interactionRevision &+= 1; cancelSettlement() }
+            tracker.policy.userPhase(scrolling: active)
+            following = tracker.policy.mayFollow
+          }).frame(width: 0, height: 0))
+        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
-    .listStyle(.plain)
-    .listRowSpacing(0)
-    .buttonStyle(.plain)
+    .listStyle(.plain).listRowSpacing(0).buttonStyle(.plain)
     .environment(\.defaultMinListRowHeight, 0)
     .scrollContentBackground(.hidden)
     .contentMargins(.horizontal, 0, for: .scrollContent)
@@ -1032,6 +1034,7 @@ struct LiveConversation: View {
     .defaultScrollAnchor(.bottom, for: .alignment)
     .defaultScrollAnchor(nil, for: .sizeChanges)
     .scrollDismissesKeyboard(.immediately)
+    .background(Color(white: 0.975))
     .overlay {
       if store.messages.isEmpty && store.pendingMessages.isEmpty && store.activeRuns.isEmpty {
         if store.refreshing || (!store.hasLoadedWorkspace && store.error == nil) {
@@ -1039,63 +1042,62 @@ struct LiveConversation: View {
         } else if let error = store.error {
           WorkspaceStateView(kind: .error, title: "Couldn’t open your conversation", message: error,
             actionTitle: "Try again", action: { Task { await store.refresh() } })
-        } else {
-          WorkspaceStateView(kind: .empty, title: "A conversation to return to",
-            message: store.config?.capabilities.ai == true
-              ? "Send a message when you want to talk. A referenced record stays unsent until you choose."
+        } else if store.messageDraft.isEmpty {
+          VStack(spacing: 12) {
+            TormieMark(size: 48)
+            Text("Message Tormie").font(.title3.weight(.semibold)).foregroundStyle(liveInk)
+            Text(store.config?.capabilities.ai == true ? "Write a thought or ask a question."
               : "Your messages are saved here. Tormie can’t reply right now.")
+              .font(.subheadline).foregroundStyle(liveGreen).multilineTextAlignment(.center)
+          }.padding(24).allowsHitTesting(false)
         }
       }
     }
-    .onScrollGeometryChange(for: ConversationViewport.self, of: {
-      ConversationViewport(bottomDistance: max(0, Double($0.contentSize.height - $0.contentOffset.y
-        - $0.containerSize.height + $0.contentInsets.bottom)), height: Double($0.containerSize.height))
-    }) { old, new in
-      latest.update(distance: new.bottomDistance, viewport: new.height)
-      tracker.policy.geometry(distance: new.bottomDistance)
-      if tracker.policy.shouldSettleViewport(from: old.height, to: new.height) {
-        settleViewport(proxy)
-      }
-    }
-    .onScrollPhaseChange { old, phase in
-      let touching = phase == .tracking || phase == .interacting
-      let wasTouching = old == .tracking || old == .interacting
-      if touching && !wasTouching { tracker.interactionRevision &+= 1; cancelViewportSettlement() }
-      // A tap on an input tool is contact, not a decision to browse history.
-      if phase == .interacting || phase == .decelerating { tracker.policy.userPhase(scrolling: true) }
-      else if phase == .idle { tracker.policy.userPhase(scrolling: false) }
-    }
-    .onAppear { tracker.active = isActive; followTail(proxy) }
+    .onAppear { tracker.active = isActive; settleViewport(proxy) }
     .onChange(of: isActive) { _, active in
       tracker.active = active
-      if active { followTail(proxy) }
+      if active { settleViewport(proxy) }
       if !active {
-        cancelViewportSettlement()
+        cancelSettlement()
         tracker.policy.userPhase(scrolling: false)
+        following = tracker.policy.mayFollow
         tracker.interactionRevision &+= 1
       }
     }
     .onDisappear {
-      cancelViewportSettlement()
+      cancelSettlement()
+      nativeScroll.disconnect()
       tracker.policy.userPhase(scrolling: false)
       tracker.active = false
       tracker.interactionRevision &+= 1
     }
-    .onChange(of: store.replyRevision) { _, _ in followTail(proxy) }
-    .onChange(of: store.messages.last?.id) { _, _ in followTail(proxy) }
+    .onChange(of: store.replyRevision) { _, _ in settleViewport(proxy) }
+    .onChange(of: store.messages.last?.id) { _, _ in settleViewport(proxy) }
     .onChange(of: store.pendingMessages.count) { old, new in
       if new > old, tracker.active {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
-        followTail(proxy)
+        following = true
+        settleViewport(proxy)
       }
     }
-    .overlay(alignment: .bottomTrailing) {
-      ReturnToLatestButton(state: latest, symbol: "arrow.down", identifier: "chat-latest") {
-        tracker.interactionRevision &+= 1
-        tracker.policy.resume()
-        followTail(proxy)
-      }.padding(.trailing, 20).padding(.bottom, 12)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if latest.visible && !rows.isEmpty && !following {
+        HStack {
+          Spacer()
+          Button {
+            tracker.interactionRevision &+= 1
+            tracker.policy.resume()
+            following = true
+            settleViewport(proxy)
+          } label: {
+            Label("Latest", systemImage: "arrow.down").font(.footnote.weight(.semibold))
+              .padding(.horizontal, 14).padding(.vertical, 8)
+              .background(.white, in: Capsule()).overlay { Capsule().strokeBorder(liveGreen.opacity(0.12), lineWidth: 0.5) }
+          }.buttonStyle(TormiePressStyle()).frame(minHeight: 44)
+            .accessibilityLabel("Return to latest").accessibilityIdentifier("chat-latest")
+        }.padding(.horizontal, 16).background(Color(white: 0.975))
+      }
     }
     .sheet(item: $source) { selected in
       if reduceMotion {
@@ -1107,46 +1109,50 @@ struct LiveConversation: View {
           .navigationTransition(.zoom(sourceID: selected.originID, in: sourceZoom))
       }
     }
-  }
-  private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {
-    guard tracker.active, tracker.policy.mayFollow,
-      afterContent || tracker.policy.distance > 1 else { return }
-    // A viewport change can coalesce a pending content correction, but must
-    // retain its obligation even while geometry still describes the old rows.
-    let requiresGap = !afterContent && (tracker.settlement == nil || tracker.settlementRequiresGap)
-    cancelViewportSettlement()
-    tracker.settlementRequiresGap = requiresGap
-    let revision = tracker.interactionRevision
-    let settlement = tracker.settlementRevision
-    tracker.settlement = Task { @MainActor in
-      defer { if tracker.settlementRevision == settlement { tracker.settlement = nil } }
-      do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-      guard !Task.isCancelled, tracker.active, tracker.interactionRevision == revision,
-        tracker.settlementRevision == settlement, tracker.policy.mayFollow,
-        !requiresGap || tracker.policy.distance > 1 else { return }
-      // Historical reading keeps the native content offset. Re-anchoring a
-      // visible message to its top loses the reader's position within it.
-      scrollToBottom(proxy)
+    .sheet(item: $quotedExcerpt) { reply in
+      NavigationStack {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 16) {
+            Text("The earlier reply isn’t loaded here. This excerpt was saved with your message.")
+              .font(.footnote).foregroundStyle(.secondary)
+            AssistantMarkdown(text: reply.quote)
+          }.padding(20)
+        }.navigationTitle("Quoted reply").navigationBarTitleDisplayMode(.inline)
+          .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { quotedExcerpt = nil } } }
+      }.presentationDetents([.medium, .large])
     }
   }
-  private func cancelViewportSettlement() {
-    tracker.settlementRevision &+= 1
+  private func openQuote(_ reply: ChatReplyText, proxy: ScrollViewProxy) {
+    let id = reply.messageID
+    guard store.messages.contains(where: { $0.id.lowercased() == id.lowercased() }) else {
+      quotedExcerpt = reply
+      return
+    }
+    tracker.policy.pause()
+    following = false
+    cancelSettlement()
+    tracker.interactionRevision &+= 1
+    if reduceMotion { proxy.scrollTo(store.chatRowID(id), anchor: .top) }
+    else { withAnimation(.smooth(duration: 0.28)) { proxy.scrollTo(store.chatRowID(id), anchor: .top) } }
+  }
+  private func cancelSettlement() {
     tracker.settlement?.cancel()
     tracker.settlement = nil
-    tracker.settlementRequiresGap = true
   }
-  private func followTail(_ proxy: ScrollViewProxy) {
-    if tracker.active, tracker.policy.mayFollow {
-      scrollToBottom(proxy)
-      settleViewport(proxy, afterContent: true)
+  private func settleViewport(_ proxy: ScrollViewProxy) {
+    guard tracker.active, tracker.policy.mayFollow, !rows.isEmpty else { return }
+    cancelSettlement()
+    let revision = tracker.interactionRevision
+    tracker.settlement = Task { @MainActor in
+      await Task.yield()
+      guard !Task.isCancelled, tracker.active, tracker.policy.mayFollow,
+        tracker.interactionRevision == revision else { return }
+      var transaction = Transaction(animation: nil)
+      transaction.disablesAnimations = true
+      withTransaction(transaction) {
+        if !nativeScroll.bottom() { proxy.scrollTo("bottom", anchor: .bottom) }
+      }
     }
-  }
-  private func scrollToBottom(_ proxy: ScrollViewProxy) {
-    // Target the final native row without a persistent position constraint
-    // during keyboard or reading gestures.
-    var transaction = Transaction(animation: nil)
-    transaction.disablesAnimations = true
-    withTransaction(transaction) { proxy.scrollTo("bottom", anchor: .bottom) }
   }
 }
 
@@ -1215,32 +1221,80 @@ struct ReferencePreviewContent: View {
       .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)
   }
 }
+struct ChatMessageSurface<Content: View>: View {
+  let fromUser: Bool
+  @ViewBuilder var content: () -> Content
+  var body: some View {
+    HStack(alignment: .bottom, spacing: 0) {
+      if fromUser { Spacer(minLength: 38) }
+      VStack(alignment: .leading, spacing: 10, content: content)
+        .padding(14)
+        .foregroundStyle(liveInk)
+        .background(fromUser ? Color(red: 0.91, green: 0.94, blue: 0.92) : Color.white,
+          in: RoundedRectangle(cornerRadius: 20))
+        .overlay {
+          RoundedRectangle(cornerRadius: 20).strokeBorder(liveGreen.opacity(fromUser ? 0.1 : 0.12), lineWidth: 0.5)
+        }
+      if !fromUser { Spacer(minLength: 22) }
+    }.accessibilityElement(children: .contain)
+  }
+}
+private struct ChatAssistantIdentity: View {
+  var body: some View {
+    HStack(spacing: 7) {
+      TormieMark(size: 24)
+      Text("Tormie").font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+    }.accessibilityElement(children: .ignore).accessibilityLabel("Tormie")
+  }
+}
+struct ChatReplyPreview: View {
+  let quote: String
+  var caption = "Tormie · quoted reply"
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(caption).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+      Text(ChatMarkdown.previewText(quote)).font(.subheadline).foregroundStyle(liveInk.opacity(0.85)).lineLimit(3)
+        .multilineTextAlignment(.leading)
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
+      .overlay(alignment: .leading) { Capsule().fill(liveGreen.opacity(0.45)).frame(width: 3) }
+      .fixedSize(horizontal: false, vertical: true)
+  }
+}
+private struct ChatSentText: View {
+  let text: String
+  var onOpenQuote: ((ChatReplyText) -> Void)?
+  var body: some View {
+    let reply = ChatReplyText.split(text)
+    VStack(alignment: .leading, spacing: 12) {
+      if let reply {
+        if let onOpenQuote {
+          Button { onOpenQuote(reply) } label: { ChatReplyPreview(quote: reply.quote).frame(minHeight: 44) }
+            .buttonStyle(.plain).accessibilityLabel("Open quoted Tormie reply. " + ChatMarkdown.previewText(reply.quote))
+            .accessibilityIdentifier("quoted-reply-" + reply.messageID)
+        } else { ChatReplyPreview(quote: reply.quote) }
+      }
+      if !(reply?.body ?? text).isEmpty {
+        Text(reply?.body ?? text).font(.body).lineSpacing(4).textSelection(.enabled)
+          .accessibilityLabel("You: " + (reply?.body ?? text))
+      }
+    }
+  }
+}
 struct LiveMessageBubble: View {
   @Bindable var store: WorkspaceStore
   let message: ServiceMessage
   let sourceZoom: Namespace.ID
   var onSource: (SourceReference) -> Void
+  var onQuote: (() -> Void)? = nil
+  var onOpenQuote: ((ChatReplyText) -> Void)? = nil
   private var fromUser: Bool { message.role == "user" }
-  private var replySources: [SourceReference] {
-    let sources = message.sources ?? []
-    return !fromUser || sources.contains(where: { $0.purpose == "attachment" }) ? sources : []
-  }
-  private var memorySources: [SourceReference] { fromUser ? [] : message.memorySources ?? [] }
   var body: some View {
-    HStack(alignment: .bottom, spacing: 8) {
-      if fromUser { Spacer(minLength: 38) }
-      VStack(alignment: .leading, spacing: 8) {
+    ChatMessageSurface(fromUser: fromUser) {
         if !fromUser {
-          HStack(spacing: 6) {
-            TormieMark(size: 26)
-            Text("Tormie").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-          }
+          ChatAssistantIdentity()
         }
         if fromUser {
-          if !message.text.isEmpty {
-            Text(message.text).font(.body).lineSpacing(4).textSelection(.enabled)
-              .accessibilityLabel("You: " + message.text)
-          }
+          ChatSentText(text: message.text, onOpenQuote: onOpenQuote)
         } else {
           AssistantMarkdown(text: message.text)
         }
@@ -1258,13 +1312,33 @@ struct LiveMessageBubble: View {
             }
           }
         }
+        LiveMessageMetadata(message: message, onSource: onSource, onQuote: onQuote)
+    }
+  }
+}
+
+private struct LiveMessageMetadata: View {
+  let message: ServiceMessage
+  var onSource: (SourceReference) -> Void
+  var onQuote: (() -> Void)?
+  private var fromUser: Bool { message.role == "user" }
+  private var replySources: [SourceReference] {
+    let sources = message.sources ?? []
+    return !fromUser || sources.contains(where: { $0.purpose == "attachment" }) ? sources : []
+  }
+  private var memorySources: [SourceReference] { fromUser ? [] : message.memorySources ?? [] }
+  var body: some View {
         HStack(spacing: 12) {
           Group {
             if let date = RecordTimestamp.date(message.createdAt) { Text(date, style: .time) }
             else { Text("Time unavailable") }
-          }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-          if !replySources.isEmpty || !memorySources.isEmpty {
+          }.font(.caption2.monospacedDigit()).foregroundStyle(Color(red: 0.35, green: 0.40, blue: 0.37))
+          if !fromUser || !replySources.isEmpty || !memorySources.isEmpty {
             Menu {
+              if !fromUser {
+                if let onQuote { Button("Quote reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
+                Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+              }
               if !replySources.isEmpty {
                 Section("Referenced originals") {
                   ForEach(Array(replySources.enumerated()), id: \.offset) { entry in
@@ -1283,12 +1357,43 @@ struct LiveMessageBubble: View {
               }
             } label: {
               Image(systemName: "ellipsis").font(.caption).frame(width: 44, height: 44)
-            }.accessibilityLabel("Reply actions and sources")
+            }.accessibilityLabel("Reply actions and sources").accessibilityIdentifier("reply-actions-" + message.id)
           }
         }
-      }.padding(fromUser ? 14 : 0).padding(.vertical, fromUser ? 0 : 8)
-        .background(fromUser ? liveSurface : Color.clear, in: RoundedRectangle(cornerRadius: 20))
-      if !fromUser { Spacer(minLength: 8) }
-    }.accessibilityElement(children: .contain)
+  }
+}
+private struct LiveAssistantBubble: View {
+  @Bindable var store: WorkspaceStore
+  var message: ServiceMessage?
+  let runID: String
+  var onSource: (SourceReference) -> Void
+  var onQuote: (() -> Void)?
+  var body: some View {
+    ChatMessageSurface(fromUser: false) {
+      ChatAssistantIdentity()
+      // Keep this exact renderer path from the empty run through completion.
+      AssistantMarkdown(text: message?.text ?? store.runDrafts[runID] ?? "")
+      if let message {
+        LiveMessageMetadata(message: message, onSource: onSource, onQuote: onQuote)
+      } else {
+        if let error = store.replyErrors[runID] {
+          Text(error).font(.footnote).foregroundStyle(Color(red: 0.55, green: 0.25, blue: 0.23))
+            .fixedSize(horizontal: false, vertical: true)
+          if store.failedReplyMessage(runID) != nil {
+            Button("Edit message text") { store.editFailedReply(runID) }.font(.footnote).frame(minHeight: 44)
+          }
+        } else {
+        HStack(spacing: 8) {
+          if store.activeRuns.contains(runID) {
+            ProgressView().controlSize(.mini).tint(liveGreen)
+            Text("Replying…").font(.caption).foregroundStyle(.secondary)
+          } else {
+            Text("Reply interrupted").font(.caption).foregroundStyle(.secondary)
+            Button("Check reply") { Task { await store.refresh() } }.font(.caption).frame(minHeight: 44)
+          }
+        }.frame(minHeight: 44)
+        }
+      }
+    }
   }
 }
