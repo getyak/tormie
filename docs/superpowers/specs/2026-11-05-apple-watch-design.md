@@ -4,6 +4,8 @@ Date: November 5, 2026, Asia/Shanghai. [GET-390](https://linear.app/getyak/issue
 
 Status: completed design proposal for owner review. No watchOS product code, Watch target, distribution or notification infrastructure is implemented by this change. The owner requested a voice-first Watch experience, receiving notifications, a minimal efficient interface and very low input friction. Defaults below are the agent's recommendations, not additional owner-approved decisions.
 
+November 5 implementation continuation: the owner approved this design and requested a real Watch implementation, complete testing and publication to the existing Private Preview TestFlight group. They additionally selected live text during recording and requested native typography/screenshot and transcription-state polish. This supersedes the deferred-live-text portion below: new recordings may explicitly opt into a bounded iPhone/Doubao relay; offline originals remain independent, captions remain derived, and historical/recovered recordings never automatically enter a model request. The [implementation plan](../plans/2026-11-05-apple-watch.md) records current scope and acceptance gates. Proposal and implementation evidence remain distinct.
+
 The [interactive design](../../../design/watch/preview.html) is a self-contained, synthetic review artifact. Open it directly in a browser; it makes no network requests and never accesses a microphone. The eight overview screens remain static; the larger Watch below them is clickable. `?view=board` provides a compact presentation. Do not infer native performance, saving or notification delivery from this simulation.
 
 ## Product intent
