@@ -25,7 +25,19 @@ import Foundation
     try FileManager.default.removeItem(at: incoming)
     check(try Data(contentsOf: phone.audioURL(received)) == Data([10, 20, 30, 40]))
     let restarted = WatchPhoneStore(root: phone.root)
+    var interruptedReceive = received; interruptedReceive.phase = .receiving
+    let obligation = phone.root.appendingPathComponent(capture.id.uuidString.lowercased()).appendingPathComponent("obligation.json")
+    try JSONEncoder().encode(interruptedReceive).write(to: obligation, options: .atomic)
+    try restarted.reconcile(context: context)
+    check(try restarted.originals(context: context).first?.phase == .received)
     check(try restarted.originals(context: context).count == 1)
+    let orphan = restarted.root.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
+    let retained = orphan.appendingPathComponent("original.m4a")
+    try Data([4, 3, 2, 1]).write(to: retained)
+    check(try restarted.recoveryIssueCount() == 1)
+    check(try restarted.originals(context: context).count == 1)
+    check(try Data(contentsOf: retained) == Data([4, 3, 2, 1]))
     check(try restarted.originals(context: context).first?.capture.id == capture.id)
     rejects { _ = try restarted.receipt(id: capture.id, context: context) }
     let staged = try outbox.stage(id: capture.id, context: context, text: "", channel: "watch",
@@ -70,6 +82,11 @@ import Foundation
     check(action.fireAt != nil && !action.completed)
     let persisted = try WatchPhoneStore(root: phone.root).reminderAction(request, context: returning)
     check(persisted.fireAt == action.fireAt)
+    check(persisted.authorizedRecordID == nil)
+    try restarted.authorizeReminderAction(request.id, context: returning, recordID: capture.id.uuidString.lowercased(), version: 2)
+    let authorized = try WatchPhoneStore(root: phone.root).reminderAction(request, context: returning)
+    check(authorized.authorizedRecordID == capture.id.uuidString.lowercased() && authorized.authorizedVersion == 2)
+    rejects { try restarted.authorizeReminderAction(request.id, context: returning, recordID: UUID().uuidString, version: 2) }
     try restarted.completeReminderAction(request.id, context: returning)
     check(try restarted.reminderAction(request, context: returning).completed)
     let wrongPointer = WatchReminderPointer(id: pointer.id, accountKey: account.key, generation: context.generation)

@@ -20,6 +20,7 @@ enum WatchRoute: Hashable, Identifiable {
   private(set) var reachable = false
   var route: WatchRoute?
   var pendingReminder: WatchReminderPointer?
+  private(set) var selectedReminder: WatchReminderPointer?
   var reminder: WatchReminderSnapshot?
   var reminderBusy = false
   var reminderNotice: String?
@@ -32,6 +33,7 @@ enum WatchRoute: Hashable, Identifiable {
   @ObservationIgnored private var lastTransfers: [UUID: Date] = [:]
   @ObservationIgnored private var backgroundTasks: [WKWatchConnectivityRefreshBackgroundTask] = []
   @ObservationIgnored private var contextEpoch = 0
+  @ObservationIgnored private var contentObserver: NSKeyValueObservation?
   init(journal: WatchJournal = .live()) {
     self.journal = journal; recorder = WatchRecorder(journal: journal)
     super.init()
@@ -46,7 +48,11 @@ enum WatchRoute: Hashable, Identifiable {
   }
   func activate() {
     guard WCSession.isSupported() else { return }
-    let session = WCSession.default; session.delegate = self; session.activate()
+    let session = WCSession.default; session.delegate = self
+    contentObserver = session.observe(\.hasContentPending, options: [.new]) { [weak self] _, _ in
+      Task { @MainActor in self?.completeBackgroundTasks() }
+    }
+    session.activate()
     let center = UNUserNotificationCenter.current(); center.delegate = self
     center.setNotificationCategories([UNNotificationCategory(identifier: "TORMIE_RECORD_REMINDER", actions: [
       UNNotificationAction(identifier: "SNOOZE", title: "Snooze 1 Hour", options: [.authenticationRequired]),
@@ -95,10 +101,10 @@ enum WatchRoute: Hashable, Identifiable {
     contextEpoch += 1
     guard let next = envelope.binding, next.isValid() else {
       recorder.accountWillChange(); stopPreview(); binding = nil; recordings = []
-      route = nil; reminder = nil; pendingReminder = nil; try? journal.deactivate(); return
+      route = nil; reminder = nil; pendingReminder = nil; selectedReminder = nil; try? journal.deactivate(); return
     }
     if let old = binding, old.account != next.account || old.generation != next.generation {
-      recorder.accountWillChange(); stopPreview(); route = nil; reminder = nil; pendingReminder = nil
+      recorder.accountWillChange(); stopPreview(); route = nil; reminder = nil; pendingReminder = nil; selectedReminder = nil
     }
     do {
       try journal.activate(next); binding = next; error = nil
@@ -237,28 +243,31 @@ enum WatchRoute: Hashable, Identifiable {
   func reviewPendingReminder() { if let pendingReminder { Task { await review(pendingReminder) } } }
   func review(_ pointer: WatchReminderPointer) async {
     guard let binding, pointer.belongs(to: binding) else { return }
-    pendingReminder = pointer
-    guard recorder.policy.canNavigate else { return }
+    guard recorder.policy.canNavigate else { pendingReminder = pointer; return }
+    selectedReminder = pointer
+    if pendingReminder == pointer { pendingReminder = nil }
     route = .reminder(pointer.id); reminder = nil; reminderNotice = nil; reminderBusy = true
     defer { reminderBusy = false }
     do {
       let response = try await request(.init(kind: .review, binding: binding, reminder: pointer))
-      guard self.binding == binding, pendingReminder == pointer,
+      guard self.binding == binding, selectedReminder == pointer,
         let snapshot = response.reminder, snapshot.valid(for: pointer, binding: binding) else { throw WatchCaptureError.unavailable }
       reminder = snapshot
     } catch { if self.binding == binding { reminderNotice = "Connect iPhone to view this record. The exact saved version is needed." } }
   }
-  func reminderAction(_ kind: WatchRequest.Kind) async {
-    guard [.snooze, .reviewed].contains(kind), let binding, let pointer = pendingReminder,
+  func reminderAction(_ kind: WatchRequest.Kind, target: WatchReminderPointer? = nil) async {
+    guard [.snooze, .reviewed].contains(kind), let binding, let pointer = target ?? selectedReminder,
       pointer.belongs(to: binding), !reminderBusy else { return }
     reminderBusy = true; defer { reminderBusy = false }
     do {
       let commands = WatchReminderCommands(url: journal.root.appendingPathComponent("reminder-command.json"))
       let command = try commands.command(kind, pointer: pointer, binding: binding)
       _ = try await request(command)
-      guard self.binding == binding, pendingReminder == pointer else { return }
+      guard self.binding == binding else { return }
       try commands.complete(command.id)
-      reminder = nil; pendingReminder = nil
+      if pendingReminder == pointer { pendingReminder = nil }
+      guard selectedReminder == pointer || selectedReminder == nil else { return }
+      reminder = nil; selectedReminder = nil
       reminderNotice = kind == .snooze ? "Snoozed for one hour." : "Reminder done. Your record is unchanged."
       WKInterfaceDevice.current().play(.success)
     } catch { reminderNotice = "Connect iPhone to update this reminder." }
@@ -280,8 +289,8 @@ enum WatchRoute: Hashable, Identifiable {
     pendingReminder = pointer
     switch response.actionIdentifier {
     case UNNotificationDefaultActionIdentifier: await review(pointer)
-    case "SNOOZE": await reminderAction(.snooze)
-    case "REVIEWED": await reminderAction(.reviewed)
+    case "SNOOZE": await reminderAction(.snooze, target: pointer)
+    case "REVIEWED": await reminderAction(.reviewed, target: pointer)
     default: break
     }
   }

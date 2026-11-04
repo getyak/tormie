@@ -300,3 +300,14 @@ Upload succeeded once with no errors. Independent Apple readback at **17:51:36 U
 The [tag workflow](https://github.com/getyak/tormie/actions/runs/41878795846) reserved sequence 15/build 1015. Cancellation was requested while queued; aggregate API status lagged the completed release job. Final readback confirms **cancelled**, no allocated runner and zero executed steps. Publication used the owner's documented serial local acceptance/signing/upload path, without claiming hosted success or changing billing, protections or existing tags. The incident-owned pause and borrowed Primary iPhone were preserved.
 
 This establishes internal TestFlight availability for the quieter conversation, time reveal, held-message actions, native attachment panel, durable captions and writing entry. The private service was not deployed and still does not advertise `message_reactions`; native reaction controls remain capability-gated until the matching service is rolled out separately. Synthetic Simulator and source acceptance do not establish physical installation, hardware frame pacing, Photos-library permission behavior, VoiceOver speech or real-provider response quality. Connect to the approved private network before signing in.
+
+
+## Apple Watch candidate — November 5, 2026
+
+GET-390 adds a single-target native Watch app (`com.tormie.app.watchkitapp`) to the iPhone release scheme. The modern application target is embedded in `PlugIns/TormieWatch.app` with a matching version/build and the exact iPhone companion identifier. The archive validator requires that bundle in addition to Widget and Share; final archive/export validation is still required.
+
+The Watch target uses its own App Store profile: `TORMIE_WATCH_PROFILE_PATH` locally or encrypted `TORMIE_WATCH_PROFILE_BASE64` in CI. The profile must match the existing team's exact distribution certificate. Unlike the iPhone capture extensions, Watch does not use the iPhone App Group or receive authentication credentials. Provisioning setup is complete locally; the new hosted secret still needs synchronization before hosted publishing can work. No secret/profile belongs in Git.
+
+Run `sh apps/watch/test.sh` and `sh apps/watch/check-types.sh` alongside the existing native verification. `sh apps/watch/render-gallery.sh <artifact>` produces explicitly labeled synthetic macOS layout previews; it is not Watch Simulator or device evidence. A real paired Watch/iPhone remains necessary for WatchConnectivity file/user-info acceptance.
+
+This checkpoint does not claim an upload or choose a reserved release version/build. See [the Watch implementation record](apple-watch-2026-11-05.md). The incident-owned pause remains in place; the existing Private Preview audience and private service remain unchanged.

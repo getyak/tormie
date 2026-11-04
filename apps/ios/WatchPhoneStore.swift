@@ -21,11 +21,14 @@ struct WatchReminderAction: Codable, Sendable {
   let createdAt: Date
   let fireAt: Date?
   var completed = false
+  var authorizedRecordID: String?
+  var authorizedVersion: Int?
 }
 
 /// The receive obligation and original are secured synchronously inside the
 /// WCSession callback. Main-actor/network work happens only after it returns.
 struct WatchPhoneStore: Sendable {
+  private static let originalLock = NSRecursiveLock()
   var root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Tormie-Watch-Inbox", isDirectory: true)
   private var approvalsURL: URL { root.appendingPathComponent("approvals.json") }
@@ -109,6 +112,14 @@ struct WatchPhoneStore: Sendable {
     guard item.pointer.belongs(to: binding) else { throw WatchCaptureError.connect }
     item.completed = true; try write(item, to: url)
   }
+  func authorizeReminderAction(_ id: UUID, context: SystemCaptureContext, recordID: String, version: Int) throws {
+    let binding = try current(context), url = actionURL(id)
+    var item = try read(WatchReminderAction.self, at: url)
+    guard item.pointer.belongs(to: binding), UUID(uuidString: recordID) != nil, version > 0,
+      item.authorizedRecordID == nil || (item.authorizedRecordID == recordID && item.authorizedVersion == version) else { throw WatchCaptureError.conflict }
+    item.authorizedRecordID = recordID; item.authorizedVersion = version
+    try write(item, to: url)
+  }
   /// Only the explicit phone Connect action creates an initial owner approval.
   /// A verified existing approval may renew its lease without changing owners.
   func approve(context: SystemCaptureContext, liveTextAllowed: Bool, at now: Date = Date()) throws -> WatchBinding {
@@ -137,12 +148,20 @@ struct WatchPhoneStore: Sendable {
     guard FileManager.default.fileExists(atPath: root.path) else { return [] }
     return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).compactMap { url in
       guard let id = UUID(uuidString: url.lastPathComponent) else { return nil }
-      let item = try original(id)
+      guard let item = try? original(id) else { return nil }
       return item.capture.binding.account == context.account ? item : nil
     }.sorted { $0.capture.createdAt < $1.capture.createdAt }
   }
+  func recoveryIssueCount() throws -> Int {
+    guard FileManager.default.fileExists(atPath: root.path) else { return 0 }
+    return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).filter { url in
+      guard let id = UUID(uuidString: url.lastPathComponent) else { return false }
+      return (try? original(id)) == nil
+    }.count
+  }
   @discardableResult func receive(file: URL, envelope: WatchAudioEnvelope, context: SystemCaptureContext,
     isCurrent: () -> Bool) throws -> WatchPhoneOriginal {
+    try Self.originalLock.withLock {
     try envelope.validate(); _ = try current(context)
     let capture = envelope.capture, known = try approvals().known
     guard isCurrent(), capture.binding.account == context.account,
@@ -159,7 +178,10 @@ struct WatchPhoneStore: Sendable {
     } else {
       item = WatchPhoneOriginal(capture: capture)
       // The intent retains the owner even if termination occurs during copy.
-      try write(item, to: manifest)
+      let staging = root.appendingPathComponent(".receiving-" + capture.id.uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: staging) }
+      try write(item, to: staging.appendingPathComponent("obligation.json"))
+      try FileManager.default.moveItem(at: staging, to: folder(capture.id))
     }
     let destination = audioURL(item)
     if FileManager.default.fileExists(atPath: destination.path) {
@@ -176,11 +198,23 @@ struct WatchPhoneStore: Sendable {
     if item.phase == .receiving { item.phase = .received; try write(item, to: manifest) }
     guard isCurrent(), (try? current(context)) != nil else { throw WatchCaptureError.connect }
     return item
+    }
+  }
+  func reconcile(context: SystemCaptureContext) throws {
+    try Self.originalLock.withLock {
+      for var item in try originals(context: context) where item.phase == .receiving {
+        guard let actual = try? WatchJournal.fingerprint(audioURL(item)),
+          actual.sha256 == item.capture.sha256, actual.bytes == item.capture.bytes else { continue }
+        item.phase = .received; try write(item, to: manifestURL(item.id))
+      }
+    }
   }
   private func mutate(_ id: UUID, context: SystemCaptureContext, update: (inout WatchPhoneOriginal) throws -> Void) throws {
+    try Self.originalLock.withLock {
     _ = try current(context); var item = try original(id)
     guard item.capture.binding.account == context.account else { throw WatchCaptureError.connect }
     try update(&item); try write(item, to: manifestURL(id))
+    }
   }
   func markStaged(id: UUID, context: SystemCaptureContext) throws {
     try mutate(id, context: context) { item in

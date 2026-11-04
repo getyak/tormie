@@ -24,8 +24,11 @@ import WatchKit
       guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
       Task { @MainActor in await self?.finish(interrupted: true) }
     })
-    observers.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
-      Task { @MainActor in if self?.policy.phase == .recording { await self?.finish(interrupted: true) } }
+    observers.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] event in
+      guard let changed = event.object as? AVAudioEngine else { return }
+      Task { @MainActor in
+        if let self, self.engine === changed, !changed.isRunning, self.policy.phase == .recording { await self.finish(interrupted: true) }
+      }
     })
     observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in await self?.finish(interrupted: true) }
@@ -50,6 +53,7 @@ import WatchKit
       let draft = try journal.begin(id: id, liveText: expected.liveTextAllowed)
       active = draft
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)
+      try AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
       try AVAudioSession.sharedInstance().setActive(true)
       let next = AVAudioEngine(), input = next.inputNode
       let format = input.outputFormat(forBus: 0)
@@ -92,7 +96,7 @@ import WatchKit
   func finish(interrupted: Bool = false) async {
     guard let draft = active, policy.finish(draft.id) else { return }
     let writeFailed = sink?.failed == true
-    self.interrupted = interrupted || writeFailed
+    self.interrupted = self.interrupted || interrupted || writeFailed
     stopAudio(); onStopping?()
     do {
       let file = journal.audioURL(draft), audio = try AVAudioFile(forReading: file)
@@ -117,6 +121,11 @@ import WatchKit
     saved = nil; error = nil; onStopping?()
     if policy.phase == .preparing { policy.reset(); return }
     if policy.phase == .recording { Task { await finish(interrupted: true) } }
+  }
+  func backgrounded() {
+    // Leaving during the permission prompt cancels preparation. An explicit,
+    // already-running audio session retains its original recording lifecycle.
+    if policy.phase == .preparing { policy.reset() }
   }
   func resetReceipt() {
     guard policy.canNavigate else { return }; policy.reset(); saved = nil; error = nil

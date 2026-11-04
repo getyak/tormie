@@ -11,6 +11,7 @@ struct WatchFaceState {
   var elapsed: Double = 0
   var level: Double = 0
   var liveText = false
+  var canRetryText = true
   var caption = ""
   var captionPhase: WatchCaptionUpdate.Phase = .connecting
   var savedScope = "Saved on Watch"
@@ -40,6 +41,19 @@ struct WatchCaptureFace: View {
     }.padding(.horizontal, 10).padding(.bottom, 4)
       .background(.black).foregroundStyle(.white)
   }
+  #if os(macOS)
+  // ImageRenderer cannot capture the AppKit-backed ScrollView. Render its same
+  // production content and footer directly for the labeled offline gallery.
+  var nativeSnapshot: some View {
+    GeometryReader { geometry in
+      VStack(spacing: 8) {
+        VStack(spacing: 9) { content }
+          .frame(maxWidth: .infinity).frame(height: max(0, geometry.size.height - 56), alignment: .top).clipped()
+        footer.frame(height: 44)
+      }.padding(.horizontal, 10).padding(.bottom, 4)
+    }.background(.black).foregroundStyle(.white)
+  }
+  #endif
   @ViewBuilder private var content: some View {
     switch state.mode {
     case .ready:
@@ -67,8 +81,10 @@ struct WatchCaptureFace: View {
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .topLeading)
             .transaction { $0.animation = nil }
           if state.captionPhase == .paused {
-            Button("Retry live text", action: retryText).font(.caption).foregroundStyle(WatchPalette.sage)
-              .buttonStyle(.plain).frame(minHeight: 44).accessibilityIdentifier("watch-retry-text")
+            if state.canRetryText {
+              Button("Retry live text", action: retryText).font(.caption).foregroundStyle(WatchPalette.sage)
+                .buttonStyle(.plain).frame(minHeight: 44).accessibilityIdentifier("watch-retry-text")
+            } else { Text("Live text is off on iPhone.").font(.caption2).foregroundStyle(WatchPalette.secondary) }
             Text("Audio is still recording.").font(.caption2).foregroundStyle(WatchPalette.secondary)
           } else if !state.caption.isEmpty {
             Text("Live text").font(.caption2).foregroundStyle(WatchPalette.secondary)

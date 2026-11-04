@@ -103,6 +103,7 @@ import WatchConnectivity
       if drainAgain { drainAgain = false; Task { await resume() } }
     }
     do {
+      try inbox.reconcile(context: expected)
       let entries = try inbox.originals(context: expected)
       pendingCount = entries.filter { $0.phase != .synced }.count
       for item in entries {
@@ -164,7 +165,7 @@ import WatchConnectivity
       }
       if accepts(expected) {
         pendingCount = try inbox.originals(context: expected).filter { $0.phase != .synced }.count
-        error = nil
+        error = try inbox.recoveryIssueCount() > 0 ? "Some older Watch originals need recovery. Other recordings can still sync." : nil
         retryCount = 0
       }
     } catch {
@@ -284,7 +285,13 @@ import WatchConnectivity
     }
     let action = try inbox.reminderAction(request, context: expected)
     if action.completed { return nil }
-    guard let target = try reminders.watchTarget(pointer, context: expected) else { throw WatchCaptureError.unavailable }
+    guard let target = try reminders.watchTarget(pointer, context: expected) else {
+      // A verified write-ahead intent plus the absent reminder proves the
+      // requested removal survived termination before its receipt was saved.
+      guard request.kind == .reviewed, action.authorizedRecordID != nil else { throw WatchCaptureError.unavailable }
+      try inbox.completeReminderAction(request.id, context: expected); return nil
+    }
+    try inbox.authorizeReminderAction(request.id, context: expected, recordID: target.recordID, version: target.version)
       if request.kind == .reviewed { try reminders.complete(target) }
       else if request.kind == .snooze, let instant = action.fireAt {
         // The first request fixes this instant durably. A lost reply/restart

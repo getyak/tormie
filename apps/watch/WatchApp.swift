@@ -5,8 +5,8 @@ import WatchKit
   @WKApplicationDelegateAdaptor(WatchAppDelegate.self) private var delegate
   var body: some Scene { WindowGroup { WatchRootView() } }
 }
-final class WatchAppDelegate: NSObject, WKApplicationDelegate {
-  func applicationDidFinishLaunching() { Task { @MainActor in WatchSession.shared.activate() } }
+@MainActor final class WatchAppDelegate: NSObject, WKApplicationDelegate {
+  func applicationDidFinishLaunching() { WatchSession.shared.activate() }
   func handle(_ backgroundTasks: Set<WKRefreshBackgroundTask>) {
     for task in backgroundTasks {
       if let connectivity = task as? WKWatchConnectivityRefreshBackgroundTask {

@@ -9,7 +9,8 @@ struct WatchRootView: View {
     NavigationStack {
       TimelineView(.animation(minimumInterval: 0.2, paused: session.recorder.policy.phase != .recording)) { _ in
         WatchCaptureFace(state: face, primary: {
-          if session.binding == nil { Task { await session.refreshConnection() } }
+          if [.recording, .recovery].contains(session.recorder.policy.phase) { session.primary() }
+          else if session.binding == nil { Task { await session.refreshConnection() } }
           else { session.primary() }
         }, recents: session.openRecents, retryText: session.retryPreview)
       }
@@ -36,7 +37,10 @@ struct WatchRootView: View {
         }
       }
     }.tint(WatchPalette.sage)
-      .onChange(of: scenePhase) { _, next in if next == .active { session.foreground() } }
+      .onChange(of: scenePhase) { _, next in
+        if next == .active { session.foreground() }
+        else if next == .background { session.recorder.backgrounded() }
+      }
       .task { session.foreground() }
   }
   private var face: WatchFaceState {
@@ -53,6 +57,7 @@ struct WatchRootView: View {
     let latest = session.recordings.first { $0.id == recorder.saved?.id } ?? recorder.saved
     return WatchFaceState(mode: mode, elapsed: recorder.elapsed, level: recorder.level,
       liveText: recorder.active?.liveText ?? session.binding?.liveTextAllowed ?? false,
+      canRetryText: session.binding?.liveTextAllowed == true,
       caption: session.captionText, captionPhase: session.captionPhase,
       savedScope: latest.map { $0.phase == .onWatch ? "Saved on Watch" : $0.phase.label } ?? "Saved on Watch",
       note: recorder.error ?? session.error ?? (mode == .ready && !session.reachable ? "Works offline. Syncs with iPhone later." : nil))
@@ -153,16 +158,18 @@ struct WatchReminderView: View {
       VStack(alignment: .leading, spacing: 12) {
         if session.reminderBusy { ProgressView() }
         if let snapshot = session.reminder, let binding = session.binding,
-          snapshot.valid(for: snapshot.pointer, binding: binding) {
+          let selected = session.selectedReminder, snapshot.valid(for: selected, binding: binding) {
           Text("Saved version \(snapshot.version)").font(.caption).foregroundStyle(WatchPalette.secondary)
           Text(snapshot.text.isEmpty ? "This version has no text. Open its original on iPhone." : snapshot.text).font(.body)
           if snapshot.derived { Text("Transcript · original audio kept").font(.caption2).foregroundStyle(WatchPalette.secondary) }
         }
         if let notice = session.reminderNotice { Text(notice).font(.caption).foregroundStyle(WatchPalette.secondary) }
-        if session.pendingReminder != nil {
+        if session.selectedReminder != nil {
           WatchPill("Snooze 1 hour") { Task { await session.reminderAction(.snooze) } }.disabled(session.reminderBusy)
           WatchPill("Mark reviewed", style: .primary) { Task { await session.reminderAction(.reviewed) } }.disabled(session.reminderBusy)
-          if session.reminder == nil { WatchPill("Try viewing again", action: session.reviewPendingReminder).disabled(session.reminderBusy) }
+          if session.reminder == nil {
+            WatchPill("Try viewing again") { if let pointer = session.selectedReminder { Task { await session.review(pointer) } } }.disabled(session.reminderBusy)
+          }
         }
       }.padding(.horizontal, 8)
     }.navigationTitle("Reminder").privacySensitive()

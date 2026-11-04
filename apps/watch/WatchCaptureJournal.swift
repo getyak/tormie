@@ -121,7 +121,10 @@ struct WatchJournal: Sendable {
       let actual = try Self.fingerprint(audioURL(value))
       if let saved = value.sha256 {
         guard saved == actual.sha256, value.bytes == actual.bytes else { throw WatchCaptureError.conflict }
-        if recovered, value.wasRecovered, value.duration == 0 { value.duration = duration; try write(value, to: manifestURL(id)) }
+        if value.phase.rank == 0 {
+          value.phase = .recovered; value.wasRecovered = true; value.textPhase = .off; value.duration = duration
+          try write(value, to: manifestURL(id))
+        } else if recovered, value.wasRecovered, value.duration == 0 { value.duration = duration; try write(value, to: manifestURL(id)) }
         return value
       }
       value.bytes = actual.bytes; value.sha256 = actual.sha256; value.duration = duration

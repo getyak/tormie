@@ -111,6 +111,10 @@ import Foundation
     try bytes.write(to: interruptedJournal.audioURL(interrupted))
     let stopped = try interruptedJournal.finish(id: interrupted.id, duration: 3, recovered: true)
     check(stopped.wasRecovered && stopped.textPhase == .off, "Interrupted audio must not grant later provider dispatch")
+    try interruptedJournal.needsRecovery(stopped.id)
+    let retriedSave = try interruptedJournal.finish(id: stopped.id, duration: 3)
+    check(retriedSave.phase == .recovered && retriedSave.wasRecovered && retriedSave.textPhase == .off,
+      "A verified save retry must leave recovery and become transferable")
     let unicode = String(repeating: family, count: 2000)
     let bounded = WatchCaptionPreview.bounded(unicode)
     check(bounded.utf8.count <= WatchWire.maximumTextBytes && bounded.hasSuffix("…"))
