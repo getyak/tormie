@@ -348,8 +348,11 @@ import XCTest
     app.buttons["record-focus-share"].tap()
     XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 5) || app.buttons["Copy"].waitForExistence(timeout: 5))
     snapshot("focused-record-share")
-    app.swipeDown()
-    XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
+    let closeShare = app.buttons["Close"].firstMatch
+    XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
+    closeShare.tap()
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["record-focus-edit"])
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
     app.buttons["record-focus-edit"].tap()
     XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 8))
     app.buttons["Cancel"].tap()
