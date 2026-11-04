@@ -2,7 +2,7 @@ import UIKit
 
 final class TormieSystemDelegate: NSObject, UIApplicationDelegate {
   func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-    RecordReminders.shared.register(); return true
+    RecordReminders.shared.register(); WatchPhoneBridge.shared.activate(); return true
   }
   func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions) -> UISceneConfiguration {

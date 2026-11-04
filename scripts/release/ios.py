@@ -66,7 +66,8 @@ with tempfile.TemporaryDirectory(prefix='tormie-signing-', dir=env.get('RUNNER_T
         profiles = {'com.tormie.app': profile}
         build_profiles = ['TORMIE_APP_PROFILE=' + profile['Name']]
         for bundle_id, prefix, setting in [('com.tormie.app.widgets', 'TORMIE_WIDGET', 'TORMIE_WIDGET_PROFILE'),
-                                           ('com.tormie.app.share', 'TORMIE_SHARE', 'TORMIE_SHARE_PROFILE')]:
+                                      ('com.tormie.app.share', 'TORMIE_SHARE', 'TORMIE_SHARE_PROFILE'),
+                                      ('com.tormie.app.watchkitapp', 'TORMIE_WATCH', 'TORMIE_WATCH_PROFILE')]:
             encoded, supplied_path = env.get(prefix + '_PROFILE_BASE64'), env.get(prefix + '_PROFILE_PATH')
             if encoded:
                 source = temp / (prefix + '.mobileprovision')
@@ -104,8 +105,16 @@ with tempfile.TemporaryDirectory(prefix='tormie-signing-', dir=env.get('RUNNER_T
         forbidden = {'bookshop.png', 'window.mp4', 'photobook-notes.txt'}
         if any(p.name in forbidden for p in app.rglob('*')): raise RuntimeError('A synthetic prototype fixture entered the archive.')
         embedded = {plistlib.loads((item / 'Info.plist').read_bytes())['CFBundleIdentifier'] for item in (app / 'PlugIns').glob('*.appex')}
-        if embedded != set(profiles) - {'com.tormie.app'}:
+        if embedded != {'com.tormie.app.widgets', 'com.tormie.app.share'}:
             raise RuntimeError('The archive does not contain the expected capture extensions.')
+        watch = app / 'PlugIns/TormieWatch.app'
+        watch_info = plistlib.loads((watch / 'Info.plist').read_bytes())
+        if (watch_info.get('CFBundleIdentifier') != 'com.tormie.app.watchkitapp'
+                or watch_info.get('WKCompanionAppBundleIdentifier') != 'com.tormie.app'
+                or watch_info.get('WKApplication') is not True
+                or watch_info.get('CFBundleShortVersionString') != version
+                or watch_info.get('CFBundleVersion') != number):
+            raise RuntimeError('The embedded Watch app identity/version is incorrect.')
         run(['codesign', '--verify', '--deep', '--strict', str(app)])
         options = {'method': 'app-store-connect', 'destination': 'export', 'teamID': '6RG2F8YY59', 'signingStyle': 'manual', 'signingCertificate': certificate, 'provisioningProfiles': profile_settings(profiles), 'uploadSymbols': True, 'manageAppVersionAndBuildNumber': False, 'testFlightInternalTestingOnly': True}
         options_file = temp / 'ExportOptions.plist'; options_file.write_bytes(plistlib.dumps(options))

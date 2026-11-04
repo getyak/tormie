@@ -62,7 +62,7 @@ actor LiveCaptionSession {
   private var ready = false
   init(socket: URLSessionWebSocketTask, buffer: LivePCMQueue) { self.socket = socket; self.buffer = buffer }
   nonisolated func cancel() { buffer.close(); socket.cancel(with: .goingAway, reason: nil) }
-  func run(onCaption: @escaping @Sendable (String) -> Void) async throws {
+  func run(onReady: (@Sendable () -> Void)? = nil, onCaption: @escaping @Sendable (String) -> Void) async throws {
     socket.maximumMessageSize = 65536
     socket.resume()
     let sender = Task { try await sendAudio() }
@@ -77,7 +77,7 @@ actor LiveCaptionSession {
         @unknown default: throw LiveCaptionError.invalidResponse
         }
         let value = try LiveCaptionMessage.read(bytes)
-        if value.type == "ready" { ready = true }
+        if value.type == "ready" { ready = true; onReady?() }
         else if value.type == "caption", ready, let text = value.text { onCaption(text) }
         else { throw LiveCaptionError.unavailable }
       }

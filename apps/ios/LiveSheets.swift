@@ -444,6 +444,7 @@ struct LiveSettings: View {
         CaptureShortcutSettings()
         SystemCaptureSettings()
         RecordReminderSettings(store: store)
+        WatchSettings(store: store)
         Section("Capture") {
           Toggle("Brief AI response after saving", isOn: $store.aiAfterCapture).onChange(
             of: store.aiAfterCapture

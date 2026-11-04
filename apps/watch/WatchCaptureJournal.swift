@@ -56,37 +56,48 @@ struct WatchJournal: Sendable {
   func deactivate() throws {
     try locked { if FileManager.default.fileExists(atPath: activeURL.path) { try FileManager.default.removeItem(at: activeURL) } }
   }
-  private func all() throws -> [WatchCaptureManifest] {
-    guard FileManager.default.fileExists(atPath: root.path) else { return [] }
+  private func scan() throws -> (items: [WatchCaptureManifest], damaged: Int) {
+    guard FileManager.default.fileExists(atPath: root.path) else { return ([], 0) }
     let urls = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
     var result: [WatchCaptureManifest] = []
+    var damaged = 0
     for url in urls {
       guard let id = UUID(uuidString: url.lastPathComponent) else { continue }
-      let folder = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-      guard folder.isDirectory == true, folder.isSymbolicLink != true else { throw WatchCaptureError.damaged }
-      let capture = try read(WatchCaptureManifest.self, at: manifestURL(id))
-      try capture.validate(); guard capture.id == id else { throw WatchCaptureError.damaged }
-      result.append(capture)
+      do {
+        let folder = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard folder.isDirectory == true, folder.isSymbolicLink != true else { throw WatchCaptureError.damaged }
+        let capture = try read(WatchCaptureManifest.self, at: manifestURL(id))
+        try capture.validate(); guard capture.id == id else { throw WatchCaptureError.damaged }
+        result.append(capture)
+      } catch { damaged += 1 } // Retain unreadable originals without blocking healthy captures.
     }
-    return result.sorted { $0.createdAt > $1.createdAt }
+    return (result.sorted { $0.createdAt > $1.createdAt }, damaged)
   }
+  private func all() throws -> [WatchCaptureManifest] { try scan().items }
+  func recoveryIssueCount() throws -> Int { try locked { try scan().damaged } }
   func records(binding: WatchBinding) throws -> [WatchCaptureManifest] {
     try locked { try all().filter { $0.binding.account == binding.account } }
   }
   func pending(binding: WatchBinding) throws -> [WatchCaptureManifest] {
-    try records(binding: binding).filter { $0.hasOriginal && $0.phase != .synced }
+    try records(binding: binding).filter { $0.hasOriginal && $0.phase.rank >= 1 && $0.phase != .synced }
   }
-  func begin(liveText: Bool, at now: Date = Date()) throws -> WatchCaptureManifest {
+  func begin(id: UUID = UUID(), liveText: Bool, at now: Date = Date()) throws -> WatchCaptureManifest {
     try locked {
       let approved = try binding(at: now)
       let entries = try all()
+      guard !FileManager.default.fileExists(atPath: captureFolder(id).path) else { throw WatchCaptureError.conflict }
       guard !entries.contains(where: { $0.phase == .recording }) else { throw WatchCaptureError.busy }
       guard entries.filter({ $0.phase != .synced }).count < 200 else { throw WatchCaptureError.tooLarge }
       let capacity = try FileManager.default.attributesOfFileSystem(forPath: root.path)[.systemFreeSize] as? NSNumber
       guard let capacity, capacity.int64Value >= minimumFreeBytes else { throw WatchCaptureError.tooLarge }
-      let value = WatchCaptureManifest(id: UUID(), binding: approved, createdAt: now,
+      let value = WatchCaptureManifest(id: id, binding: approved, createdAt: now,
         timezone: TimeZone.current.identifier, liveText: liveText && approved.liveTextAllowed)
-      try secureFolder(captureFolder(value.id)); try write(value, to: manifestURL(value.id)); return value
+      let staging = root.appendingPathComponent(".preparing-" + value.id.uuidString, isDirectory: true)
+      try secureFolder(staging)
+      defer { try? FileManager.default.removeItem(at: staging) }
+      try write(value, to: staging.appendingPathComponent("original.json"))
+      try FileManager.default.moveItem(at: staging, to: captureFolder(value.id))
+      return value
     }
   }
   static func fingerprint(_ url: URL) throws -> (bytes: Int, sha256: String) {
@@ -109,11 +120,23 @@ struct WatchJournal: Sendable {
       guard value.id == id, duration.isFinite, duration >= 0, duration <= 305 else { throw WatchCaptureError.damaged }
       let actual = try Self.fingerprint(audioURL(value))
       if let saved = value.sha256 {
-        guard saved == actual.sha256, value.bytes == actual.bytes else { throw WatchCaptureError.conflict }; return value
+        guard saved == actual.sha256, value.bytes == actual.bytes else { throw WatchCaptureError.conflict }
+        if recovered, value.wasRecovered, value.duration == 0 { value.duration = duration; try write(value, to: manifestURL(id)) }
+        return value
       }
       value.bytes = actual.bytes; value.sha256 = actual.sha256; value.duration = duration
-      value.phase = recovered ? .recovered : .onWatch; value.textPhase = value.liveText ? .queued : .off
+      value.wasRecovered = value.wasRecovered || recovered
+      value.phase = value.wasRecovered ? .recovered : .onWatch
+      value.textPhase = value.liveText && !value.wasRecovered ? .queued : .off
       try write(value, to: manifestURL(id)); return value
+    }
+  }
+  func needsRecovery(_ id: UUID) throws {
+    try locked {
+      var value = try read(WatchCaptureManifest.self, at: manifestURL(id))
+      guard value.phase != .synced else { return }
+      value.phase = .recovery; value.wasRecovered = true; value.textPhase = .off
+      try write(value, to: manifestURL(id))
     }
   }
   @discardableResult func recover() throws -> [WatchCaptureManifest] {
@@ -140,9 +163,10 @@ struct WatchJournal: Sendable {
       let next: WatchSavedPhase = receipt.scope == .phone ? .onPhone : .synced
       if next.rank > value.phase.rank { value.phase = next }
       if next == .synced, value.syncedAt == nil { value.syncedAt = now }
-      if value.liveText, let phase = receipt.textPhase {
-        if value.textPhase != .ready || phase == .ready { value.textPhase = phase }
-        if phase == .ready, let transcript = receipt.transcript { value.transcript = transcript; value.recordVersion = receipt.recordVersion }
+      if value.liveText, !value.wasRecovered, let phase = receipt.textPhase, receipt.textRevision > value.textRevision {
+        guard phase != .ready || (receipt.transcript != nil && receipt.recordVersion != nil) else { throw WatchCaptureError.damaged }
+        value.textPhase = phase; value.textRevision = receipt.textRevision
+        if phase == .ready { value.transcript = receipt.transcript; value.recordVersion = receipt.recordVersion }
       }
       try write(value, to: manifestURL(value.id))
     }

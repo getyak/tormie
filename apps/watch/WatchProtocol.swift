@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-enum WatchCaptureError: LocalizedError {
+enum WatchCaptureError: LocalizedError, Equatable {
   case connect, busy, damaged, tooLarge, empty, conflict, expired, unavailable
   var errorDescription: String? {
     switch self {
@@ -64,6 +64,7 @@ struct WatchCaptureManifest: Codable, Equatable, Identifiable, Sendable {
   var sha256: String?
   var syncedAt: Date?
   var textPhase: WatchTextPhase = .off
+  var textRevision = 0
   var transcript: String?
   var recordVersion: Int?
   var wasRecovered = false
@@ -94,6 +95,7 @@ struct WatchReceipt: Codable, Sendable {
   let sha256: String
   let scope: Scope
   var textPhase: WatchTextPhase? = nil
+  var textRevision = 0
   var transcript: String? = nil
   var recordVersion: Int? = nil
   init(captureID: UUID, bindingID: UUID, accountKey: String, sha256: String, scope: Scope) {
@@ -157,5 +159,14 @@ struct WatchCaptionPreview: Sendable {
   static func tail(_ text: String) -> String {
     let tail = text.suffix(160)
     return (tail.startIndex == text.startIndex ? "" : "…") + tail
+  }
+  static func bounded(_ text: String) -> String {
+    var result = "", count = 0
+    for character in text {
+      let bytes = String(character).utf8.count
+      if count + bytes > WatchWire.maximumTextBytes - 3 { return result + "…" }
+      result.append(character); count += bytes
+    }
+    return result
   }
 }

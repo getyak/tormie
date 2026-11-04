@@ -8,7 +8,7 @@ def validate_profile(profile, bundle_id):
         raise RuntimeError('The provisioning profile belongs to a different app or team: ' + bundle_id)
     if entitlements.get('get-task-allow') or 'ProvisionedDevices' in profile or profile.get('ProvisionsAllDevices'):
         raise RuntimeError('An App Store distribution profile is required: ' + bundle_id)
-    if GROUP not in entitlements.get('com.apple.security.application-groups', []):
+    if bundle_id != 'com.tormie.app.watchkitapp' and GROUP not in entitlements.get('com.apple.security.application-groups', []):
         raise RuntimeError('The profile must enable the Tormie capture App Group: ' + bundle_id)
     if not profile.get('Name') or not profile.get('UUID') or not profile.get('DeveloperCertificates'):
         raise RuntimeError('The provisioning profile is incomplete: ' + bundle_id)

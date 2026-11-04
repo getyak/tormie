@@ -38,6 +38,13 @@ import Foundation
     try reopened.apply(WatchReceipt(capture: ready, scope: .service))
     try reopened.apply(phone)
     check(try reopened.records(binding: binding).first?.phase == .synced)
+    var finalText = WatchReceipt(capture: ready, scope: .service)
+    finalText.textPhase = .ready; finalText.textRevision = 3; finalText.transcript = "Exact derived text"; finalText.recordVersion = 2
+    try reopened.apply(finalText)
+    var lateText = finalText; lateText.textRevision = 2; lateText.textPhase = .transcribing; lateText.transcript = nil
+    try reopened.apply(lateText)
+    check(try reopened.records(binding: binding).first?.textPhase == .ready)
+    check(try reopened.records(binding: binding).first?.transcript == "Exact derived text")
     try reopened.cleanup(at: now.addingTimeInterval(86401))
     check(!FileManager.default.fileExists(atPath: reopened.audioURL(ready).path))
     check(try reopened.records(binding: binding).first?.phase == .synced)
@@ -54,6 +61,7 @@ import Foundation
     let other = WatchBinding(id: UUID(), account: try SystemCaptureAccount(origin: "https://example.com", userID: UUID()), generation: UUID(), approvedAt: now)
     try reopened.activate(other)
     check(try reopened.records(binding: other).isEmpty)
+    rejects { _ = try reopened.begin(id: first.id, liveText: false) }
     rejects { try reopened.apply(WatchReceipt(captureID: next.id, bindingID: other.id, accountKey: other.account.key, sha256: partial!.sha256!, scope: .service)) }
     check(try Data(contentsOf: reopened.audioURL(next)) == Data([7, 8]))
     // A source under the expected name cannot be replaced by a symlink.
@@ -97,6 +105,24 @@ import Foundation
     try full.activate(binding)
     rejects { _ = try full.begin(liveText: false) }
     check(try full.records(binding: binding).isEmpty)
+    let interruptedJournal = WatchJournal(root: root.appendingPathComponent("interrupted"))
+    try interruptedJournal.activate(binding)
+    let interrupted = try interruptedJournal.begin(liveText: true)
+    try bytes.write(to: interruptedJournal.audioURL(interrupted))
+    let stopped = try interruptedJournal.finish(id: interrupted.id, duration: 3, recovered: true)
+    check(stopped.wasRecovered && stopped.textPhase == .off, "Interrupted audio must not grant later provider dispatch")
+    let unicode = String(repeating: family, count: 2000)
+    let bounded = WatchCaptionPreview.bounded(unicode)
+    check(bounded.utf8.count <= WatchWire.maximumTextBytes && bounded.hasSuffix("…"))
+    check(bounded.dropLast().allSatisfy { String($0) == family }, "A byte budget must never split a grapheme")
+    let orphan = interruptedJournal.root.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
+    let opaqueOriginal = orphan.appendingPathComponent("original.m4a")
+    try bytes.write(to: opaqueOriginal)
+    check(try interruptedJournal.recoveryIssueCount() == 1)
+    check(try interruptedJournal.pending(binding: binding).contains { $0.id == interrupted.id })
+    _ = try interruptedJournal.begin(liveText: false)
+    check(try Data(contentsOf: opaqueOriginal) == bytes, "An unreadable neighbor must be preserved and must not disable capture")
     print("Watch core: \(checks) assertions passed")
   }
 }

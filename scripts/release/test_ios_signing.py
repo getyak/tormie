@@ -30,6 +30,14 @@ class ExtensionSigningTests(unittest.TestCase):
         self.assertEqual(result['com.tormie.app.widgets'], 'Synthetic')
         self.assertEqual(result['com.tormie.app'], 'Synthetic')
 
+    def test_watch_has_its_own_profile_without_iphone_app_group(self):
+        bundle = 'com.tormie.app.watchkitapp'
+        profile = self.profile(bundle)
+        del profile['Entitlements']['com.apple.security.application-groups']
+        self.assertEqual(self.module().profile_settings({bundle: profile}), {bundle: 'Synthetic'})
+        with self.assertRaises(RuntimeError):
+            self.module().validate_profile(profile, 'com.tormie.app.widgets')
+
 
 if __name__ == '__main__':
     unittest.main()
