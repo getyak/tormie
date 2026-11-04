@@ -417,5 +417,20 @@ import XCTest
       app.buttons["record-focus-close"].tap()
     }
   }
+  func test20RepeatedKeyboardDismissal() {
+    launch(); conversation()
+    for round in 0..<3 {
+      app.buttons["chat-attach"].tap()
+      XCTAssertTrue(app.buttons["Text"].waitForExistence(timeout: 4))
+      app.buttons["Text"].tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+      app.swipeDown(); app.swipeDown()
+      XCTAssertTrue(app.buttons["chat-latest"].waitForExistence(timeout: 8))
+      snapshot("repeated-keyboard-\(round)")
+      app.buttons["chat-latest"].tap()
+      let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: app.buttons["chat-latest"])
+      XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed)
+    }
+  }
 
 }

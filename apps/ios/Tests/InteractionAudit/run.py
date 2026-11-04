@@ -145,6 +145,13 @@ def prepare(root, revision, phase):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap")')
         if name == 'LiveWorkspace.swift':
+            text = text.replace('latest.update(distance: new.bottomDistance, viewport: new.height)', 'QAMetrics.chatGeometry(distance: new.bottomDistance, height: new.height)\n      latest.update(distance: new.bottomDistance, viewport: new.height)')
+            text = text.replace('private func settleViewport() {', 'private func settleViewport() {\n    QAMetrics.mark("chat-settlement-request")')
+            start = text.find('private func settleViewport() {')
+            end = text.find('private func followTail() {', start)
+            if start >= 0 and end > start:
+                section = text[start:end].replace('position.scrollTo(edge: .bottom)', 'QAMetrics.mark("chat-settlement-execute"); position.scrollTo(edge: .bottom)')
+                text = text[:start] + section + text[end:]
             text = text.replace('Button(action: action) {', 'Button { QAMetrics.mark("return-latest"); action() } label: {')
             text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.mark("records-scroll", ["offset": new.offset, "height": new.viewportHeight, "top": new.topInset, "bottom": new.bottomInset, "visible": latest.visible])')
             text = text.replace('private func changePage(_ next: Int) {', 'private func changePage(_ next: Int) {\n    QAMetrics.mark("page-request", ["next": next])')

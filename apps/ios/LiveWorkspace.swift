@@ -909,11 +909,12 @@ struct SourcePresentation: Identifiable {
   var policy = ChatFollowPolicy()
   var interactionRevision = 0
   var active = false
+  var settlementRevision = 0
+  var settlement: Task<Void, Never>?
 }
 private struct ConversationViewport: Equatable {
   let bottomDistance: Double
   let height: Double
-  let contentHeight: Double
 }
 struct LiveConversation: View {
   @Bindable var store: WorkspaceStore
@@ -1025,19 +1026,18 @@ struct LiveConversation: View {
     }
     .onScrollGeometryChange(for: ConversationViewport.self, of: {
       ConversationViewport(bottomDistance: max(0, Double($0.contentSize.height - $0.contentOffset.y
-        - $0.containerSize.height + $0.contentInsets.bottom)), height: Double($0.containerSize.height),
-        contentHeight: Double($0.contentSize.height))
+        - $0.containerSize.height + $0.contentInsets.bottom)), height: Double($0.containerSize.height))
     }) { old, new in
       latest.update(distance: new.bottomDistance, viewport: new.height)
       tracker.policy.geometry(distance: new.bottomDistance)
-      if old.height != new.height || old.contentHeight != new.contentHeight {
+      if tracker.policy.shouldSettleViewport(from: old.height, to: new.height) {
         settleViewport()
       }
     }
     .onScrollPhaseChange { old, phase in
       let touching = phase == .tracking || phase == .interacting
       let wasTouching = old == .tracking || old == .interacting
-      if touching && !wasTouching { tracker.interactionRevision &+= 1 }
+      if touching && !wasTouching { tracker.interactionRevision &+= 1; cancelViewportSettlement() }
       // A tap on an input tool is contact, not a decision to browse history.
       if phase == .interacting || phase == .decelerating { tracker.policy.userPhase(scrolling: true) }
       else if phase == .idle { tracker.policy.userPhase(scrolling: false) }
@@ -1047,11 +1047,13 @@ struct LiveConversation: View {
       tracker.active = active
       if active { followTail() }
       if !active {
+        cancelViewportSettlement()
         tracker.policy.userPhase(scrolling: false)
         tracker.interactionRevision &+= 1
       }
     }
     .onDisappear {
+      cancelViewportSettlement()
       tracker.policy.userPhase(scrolling: false)
       tracker.active = false
       tracker.interactionRevision &+= 1
@@ -1085,14 +1087,24 @@ struct LiveConversation: View {
     }
   }
   private func settleViewport() {
+    cancelViewportSettlement()
+    guard tracker.active, tracker.policy.mayFollow, tracker.policy.distance > 1 else { return }
     let revision = tracker.interactionRevision
-    Task { @MainActor in
-      await Task.yield()
-      guard tracker.active, tracker.interactionRevision == revision else { return }
+    let settlement = tracker.settlementRevision
+    tracker.settlement = Task { @MainActor in
+      defer { if tracker.settlementRevision == settlement { tracker.settlement = nil } }
+      do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+      guard !Task.isCancelled, tracker.active, tracker.interactionRevision == revision,
+        tracker.settlementRevision == settlement, tracker.policy.mayFollow, tracker.policy.distance > 1 else { return }
       // Historical reading keeps the native content offset. Re-anchoring a
       // visible message to its top loses the reader's position within it.
-      if tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
+      position.scrollTo(edge: .bottom)
     }
+  }
+  private func cancelViewportSettlement() {
+    tracker.settlementRevision &+= 1
+    tracker.settlement?.cancel()
+    tracker.settlement = nil
   }
   private func followTail() {
     if tracker.active, tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }

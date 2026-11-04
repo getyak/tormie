@@ -8,6 +8,7 @@ import ObjectiveC
   static var timer: Timer?
   static weak var pager: UIScrollView?
   static var previous: CFTimeInterval = 0
+  static var lastChatGeometry: CFTimeInterval = 0
   static let root = "__AUDIT_ROOT__"
   static var run: String { ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] ?? "manual" }
   static func mark(_ name: String, _ fields: [String: Any] = [:]) {
@@ -20,6 +21,12 @@ import ObjectiveC
     // All ordinary recording scenes retain the actual microphone measurement.
     let time = CACurrentMediaTime()
     return max(0, min(1, 0.45 + 0.30 * sin(time * 7) + 0.18 * sin(time * 13)))
+  }
+  static func chatGeometry(distance: Double, height: Double) {
+    let now = CACurrentMediaTime()
+    guard now - lastChatGeometry >= 0.1 else { return }
+    lastChatGeometry = now
+    mark("chat-geometry", ["distance": distance, "height": height])
   }
   static func start() {
     guard link == nil else { return }
