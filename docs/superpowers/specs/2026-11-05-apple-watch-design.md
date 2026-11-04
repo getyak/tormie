@@ -122,7 +122,7 @@ Full conversational voice replies are a later, separate design slice: **Reply by
 
 ## Notifications: quiet, private and actionable
 
-The notification-category question was offered during this task. Until the owner narrows it, this design recommends user-created reminders first, with requested AI-result completion as a separately controlled later phase. This is a declared assumption, not a confirmed preference.
+The owner explicitly selected **user-created reminders first** during this task. Requested AI-result completion remains a separately controlled later proposal, outside the first implementation scope.
 
 | Event | Default | Presentation and action |
 | --- | --- | --- |
