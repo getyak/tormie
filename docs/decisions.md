@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-04 — Contained native conversation and explicit reply quotes
+
+The owner requested distinct chat bubbles, quotable assistant replies, smoother input/keyboard transitions and stable Markdown replies, with real synthetic sending evidence and an independent experience score above 96. The implementation keeps the existing native and service architecture, preserves quoted excerpts as ordinary unsent message Markdown, and reconciles partial/completed reply identities before display. The [refinement record](fluid-chat-2026-11-04.md) separates passed host/provider checks from pending native rendering, scoring and distribution. A numerical target is not an accepted result without the required evidence.
+
 ## 2026-11-04 — Persistent sign-in and faster return
 
 The owner requested long-lived Web/iOS sign-in and minimal login detours. Interactive sessions now use a 400-day sliding lifetime with daily-bounded renewal and stable credentials. Returning native users can reopen their previously verified, unexpired owner-bound cache before network checks; legacy identities still need online proof. Web discovery runs configuration and session requests concurrently, and temporary network recovery is separate from confirmed sign-out. Explicit logout, revocation, expected-account checks and fixed scoped-token expiry remain enforced. See [the plan and evidence](persistent-sign-in-2026-11-04.md). Merge, private-service deployment, TestFlight publication and physical-device evidence remain separate.

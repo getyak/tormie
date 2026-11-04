@@ -861,8 +861,14 @@ struct LiveConversation: View {
   @State private var position = ScrollPosition(edge: .bottom)
   @State private var source: SourcePresentation?
   @State private var latest = LatestScrollState()
+  @State private var followsLatest = true
+  @State private var quotedExcerpt: ChatReplyText?
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  private var rows: [ChatTimelineRow] {
+    ChatTimeline.rows(messages: store.messages, pending: store.pendingMessages, active: store.activeRuns,
+      drafts: store.runDrafts, replyIDs: store.replyMessageIDs, order: store.replyOrder, anchors: store.replyAnchors)
+  }
   var body: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
@@ -873,27 +879,44 @@ struct LiveConversation: View {
             let owner = store.state?.identity
             let interaction = tracker.interactionRevision
             tracker.policy.pause()
+            followsLatest = false
             Task {
               await store.loadOlderMessages()
               guard tracker.active, tracker.interactionRevision == interaction,
                 store.state?.identity == owner, let anchor,
                 store.messages.first?.id != anchor,
                 store.messages.contains(where: { $0.id == anchor }) else { return }
-              position.scrollTo(id: anchor, anchor: .top)
+              position.scrollTo(id: store.chatRowID(anchor), anchor: .top)
             }
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
-        ForEach(store.messages) { message in
+        ForEach(rows) { row in
+          Group {
+          if !row.fromUser {
+            LiveAssistantBubble(store: store, message: row.message,
+              runID: String(row.id.dropFirst(row.id.hasPrefix("run:") ? 4 : 0)),
+              onSource: { reference in
+                source = SourcePresentation(reference: reference,
+                  originID: "message:" + (row.message?.id ?? row.id) + ":" + reference.contextKey)
+              }, onQuote: {
+                guard let message = row.message else { return }
+                store.messageDraft = ChatReplyText.quoting(id: message.id, text: message.text, draft: store.messageDraft)
+                store.replySelectionRevision &+= 1
+              })
+          } else {
+          switch row.content {
+          case .message(let message):
           LiveMessageBubble(store: store, message: message, sourceZoom: sourceZoom,
             onSource: { reference in
               source = SourcePresentation(reference: reference,
                 originID: "message:" + message.id + ":" + reference.contextKey)
-            }).id(message.id)
-        }
-        ForEach(store.pendingMessages) { message in
-          VStack(alignment: .trailing, spacing: 6) {
-            if !message.text.isEmpty { Text(message.text).font(.body).lineSpacing(4).padding(14).background(
-              liveSurface, in: RoundedRectangle(cornerRadius: 17)) }
+            }, onQuote: {
+              store.messageDraft = ChatReplyText.quoting(id: message.id, text: message.text, draft: store.messageDraft)
+              store.replySelectionRevision &+= 1
+            }, onOpenQuote: openQuote)
+          case .pending(let message):
+          ChatMessageSurface(fromUser: true) {
+            ChatSentText(text: message.text, onOpenQuote: openQuote)
             ForEach(message.attachments ?? []) { media in
               HStack(spacing: 10) {
                 if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
@@ -920,20 +943,11 @@ struct LiveConversation: View {
             if store.error != nil {
               Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)
             }
-          }.frame(maxWidth: .infinity, alignment: .trailing).id(message.id.uuidString)
-        }
-        ForEach(store.runDrafts.keys.sorted(), id: \.self) { id in
-          VStack(alignment: .leading, spacing: 8) {
-            Text("Tormie · replying").font(.caption).foregroundStyle(.secondary)
-            Text(store.runDrafts[id] ?? "").font(.body).lineSpacing(4).textSelection(.enabled)
-          }.padding(14).background(Color(white: 0.97), in: RoundedRectangle(cornerRadius: 17))
-            .padding(.trailing, 38)
-        }
-        if !store.activeRuns.isEmpty {
-          HStack(spacing: 9) {
-            ProgressView().tint(liveGreen)
-            Text("Tormie is replying…").font(.footnote).foregroundStyle(.secondary)
-          }.padding(.vertical, 8)
+          }
+          case .replying: EmptyView()
+          }
+          }
+          }.id(row.id)
         }
         if store.config?.capabilities.ai != true, !store.messages.isEmpty {
           Text("Tormie can’t reply right now. Your messages are still saved.")
@@ -945,8 +959,9 @@ struct LiveConversation: View {
     .scrollPosition($position)
     .defaultScrollAnchor(.bottom, for: .initialOffset)
     .defaultScrollAnchor(.bottom, for: .alignment)
-    .defaultScrollAnchor(nil, for: .sizeChanges)
-    .scrollDismissesKeyboard(.immediately)
+    .defaultScrollAnchor(isActive && followsLatest ? .bottom : nil, for: .sizeChanges)
+    .scrollDismissesKeyboard(.interactively)
+    .background(Color(white: 0.975))
     .overlay {
       if store.messages.isEmpty && store.pendingMessages.isEmpty && store.activeRuns.isEmpty {
         if store.refreshing || (!store.hasLoadedWorkspace && store.error == nil) {
@@ -969,9 +984,6 @@ struct LiveConversation: View {
     }) { old, new in
       latest.update(distance: new.bottomDistance, viewport: new.height)
       tracker.policy.geometry(distance: new.bottomDistance)
-      if old.height != new.height || old.contentHeight != new.contentHeight {
-        settleViewport()
-      }
     }
     .onScrollPhaseChange { old, phase in
       let touching = phase == .tracking || phase == .interacting
@@ -980,8 +992,9 @@ struct LiveConversation: View {
       // A tap on an input tool is contact, not a decision to browse history.
       if phase == .interacting || phase == .decelerating { tracker.policy.userPhase(scrolling: true) }
       else if phase == .idle { tracker.policy.userPhase(scrolling: false) }
+      followsLatest = tracker.policy.mayFollow
     }
-    .onAppear { tracker.active = isActive; settleViewport() }
+    .onAppear { tracker.active = isActive }
     .onChange(of: isActive) { _, active in
       tracker.active = active
       if active { followTail() }
@@ -995,12 +1008,11 @@ struct LiveConversation: View {
       tracker.active = false
       tracker.interactionRevision &+= 1
     }
-    .onChange(of: store.replyRevision) { _, _ in followTail() }
-    .onChange(of: store.messages.last?.id) { _, _ in followTail() }
     .onChange(of: store.pendingMessages.count) { old, new in
       if new > old, tracker.active {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
+        followsLatest = true
         position.scrollTo(edge: .bottom)
       }
     }
@@ -1008,6 +1020,7 @@ struct LiveConversation: View {
       ReturnToLatestButton(state: latest, symbol: "arrow.down", identifier: "chat-latest") {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
+        followsLatest = true
         if reduceMotion { position.scrollTo(edge: .bottom) }
         else { withAnimation(.smooth(duration: 0.32)) { position.scrollTo(edge: .bottom) } }
       }.padding(.trailing, 20).padding(.bottom, 12)
@@ -1022,16 +1035,30 @@ struct LiveConversation: View {
           .navigationTransition(.zoom(sourceID: selected.originID, in: sourceZoom))
       }
     }
-  }
-  private func settleViewport() {
-    let revision = tracker.interactionRevision
-    Task { @MainActor in
-      await Task.yield()
-      guard tracker.active, tracker.interactionRevision == revision else { return }
-      // Historical reading keeps the native content offset. Re-anchoring a
-      // visible message to its top loses the reader's position within it.
-      if tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
+    .sheet(item: $quotedExcerpt) { reply in
+      NavigationStack {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 16) {
+            Text("The earlier reply isn’t loaded here. This excerpt was saved with your message.")
+              .font(.footnote).foregroundStyle(.secondary)
+            AssistantMarkdown(text: reply.quote)
+          }.padding(20)
+        }.navigationTitle("Quoted reply").navigationBarTitleDisplayMode(.inline)
+          .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { quotedExcerpt = nil } } }
+      }.presentationDetents([.medium, .large])
     }
+  }
+  private func openQuote(_ reply: ChatReplyText) {
+    let id = reply.messageID
+    guard store.messages.contains(where: { $0.id.lowercased() == id.lowercased() }) else {
+      quotedExcerpt = reply
+      return
+    }
+    tracker.policy.pause()
+    followsLatest = false
+    tracker.interactionRevision &+= 1
+    if reduceMotion { position.scrollTo(id: store.chatRowID(id), anchor: .top) }
+    else { withAnimation(.smooth(duration: 0.28)) { position.scrollTo(id: store.chatRowID(id), anchor: .top) } }
   }
   private func followTail() {
     if tracker.active, tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
@@ -1103,32 +1130,79 @@ struct ReferencePreviewContent: View {
       .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)
   }
 }
+struct ChatMessageSurface<Content: View>: View {
+  let fromUser: Bool
+  @ViewBuilder var content: () -> Content
+  var body: some View {
+    HStack(alignment: .bottom, spacing: 0) {
+      if fromUser { Spacer(minLength: 38) }
+      VStack(alignment: .leading, spacing: 10, content: content)
+        .padding(14)
+        .foregroundStyle(liveInk)
+        .background(fromUser ? Color(red: 0.91, green: 0.94, blue: 0.92) : Color.white,
+          in: RoundedRectangle(cornerRadius: 20))
+        .overlay {
+          RoundedRectangle(cornerRadius: 20).strokeBorder(liveGreen.opacity(fromUser ? 0.1 : 0.12), lineWidth: 0.5)
+        }
+      if !fromUser { Spacer(minLength: 22) }
+    }.accessibilityElement(children: .contain)
+  }
+}
+private struct ChatAssistantIdentity: View {
+  var body: some View {
+    HStack(spacing: 7) {
+      TormieMark(size: 24)
+      Text("Tormie").font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+    }.accessibilityElement(children: .ignore).accessibilityLabel("Tormie")
+  }
+}
+struct ChatReplyPreview: View {
+  let quote: String
+  var caption = "Tormie · quoted reply"
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(caption).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+      Text(quote).font(.subheadline).foregroundStyle(liveInk.opacity(0.8)).lineLimit(3)
+        .multilineTextAlignment(.leading)
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
+      .overlay(alignment: .leading) { Capsule().fill(liveGreen.opacity(0.45)).frame(width: 3) }
+      .fixedSize(horizontal: false, vertical: true)
+  }
+}
+private struct ChatSentText: View {
+  let text: String
+  var onOpenQuote: ((ChatReplyText) -> Void)?
+  var body: some View {
+    let reply = ChatReplyText.split(text)
+    VStack(alignment: .leading, spacing: 12) {
+      if let reply {
+        if let onOpenQuote {
+          Button { onOpenQuote(reply) } label: { ChatReplyPreview(quote: reply.quote).frame(minHeight: 44) }
+            .buttonStyle(.plain).accessibilityLabel("Open quoted Tormie reply. " + reply.quote)
+        } else { ChatReplyPreview(quote: reply.quote) }
+      }
+      if !(reply?.body ?? text).isEmpty {
+        Text(reply?.body ?? text).font(.body).lineSpacing(4).textSelection(.enabled)
+          .accessibilityLabel("You: " + (reply?.body ?? text))
+      }
+    }
+  }
+}
 struct LiveMessageBubble: View {
   @Bindable var store: WorkspaceStore
   let message: ServiceMessage
   let sourceZoom: Namespace.ID
   var onSource: (SourceReference) -> Void
+  var onQuote: (() -> Void)? = nil
+  var onOpenQuote: ((ChatReplyText) -> Void)? = nil
   private var fromUser: Bool { message.role == "user" }
-  private var replySources: [SourceReference] {
-    let sources = message.sources ?? []
-    return !fromUser || sources.contains(where: { $0.purpose == "attachment" }) ? sources : []
-  }
-  private var memorySources: [SourceReference] { fromUser ? [] : message.memorySources ?? [] }
   var body: some View {
-    HStack(alignment: .bottom, spacing: 8) {
-      if fromUser { Spacer(minLength: 38) }
-      VStack(alignment: .leading, spacing: 8) {
+    ChatMessageSurface(fromUser: fromUser) {
         if !fromUser {
-          HStack(spacing: 6) {
-            TormieMark(size: 26)
-            Text("Tormie").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-          }
+          ChatAssistantIdentity()
         }
         if fromUser {
-          if !message.text.isEmpty {
-            Text(message.text).font(.body).lineSpacing(4).textSelection(.enabled)
-              .accessibilityLabel("You: " + message.text)
-          }
+          ChatSentText(text: message.text, onOpenQuote: onOpenQuote)
         } else {
           AssistantMarkdown(text: message.text)
         }
@@ -1146,13 +1220,33 @@ struct LiveMessageBubble: View {
             }
           }
         }
+        LiveMessageMetadata(message: message, onSource: onSource, onQuote: onQuote)
+    }
+  }
+}
+
+private struct LiveMessageMetadata: View {
+  let message: ServiceMessage
+  var onSource: (SourceReference) -> Void
+  var onQuote: (() -> Void)?
+  private var fromUser: Bool { message.role == "user" }
+  private var replySources: [SourceReference] {
+    let sources = message.sources ?? []
+    return !fromUser || sources.contains(where: { $0.purpose == "attachment" }) ? sources : []
+  }
+  private var memorySources: [SourceReference] { fromUser ? [] : message.memorySources ?? [] }
+  var body: some View {
         HStack(spacing: 12) {
           Group {
             if let date = RecordTimestamp.date(message.createdAt) { Text(date, style: .time) }
             else { Text("Time unavailable") }
           }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-          if !replySources.isEmpty || !memorySources.isEmpty {
+          if !fromUser || !replySources.isEmpty || !memorySources.isEmpty {
             Menu {
+              if !fromUser {
+                if let onQuote { Button("Quote reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
+                Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+              }
               if !replySources.isEmpty {
                 Section("Referenced originals") {
                   ForEach(Array(replySources.enumerated()), id: \.offset) { entry in
@@ -1174,9 +1268,32 @@ struct LiveMessageBubble: View {
             }.accessibilityLabel("Reply actions and sources")
           }
         }
-      }.padding(fromUser ? 14 : 0).padding(.vertical, fromUser ? 0 : 8)
-        .background(fromUser ? liveSurface : Color.clear, in: RoundedRectangle(cornerRadius: 20))
-      if !fromUser { Spacer(minLength: 8) }
-    }.accessibilityElement(children: .contain)
+  }
+}
+private struct LiveAssistantBubble: View {
+  @Bindable var store: WorkspaceStore
+  var message: ServiceMessage?
+  let runID: String
+  var onSource: (SourceReference) -> Void
+  var onQuote: (() -> Void)?
+  var body: some View {
+    ChatMessageSurface(fromUser: false) {
+      ChatAssistantIdentity()
+      // Keep this exact renderer path from the empty run through completion.
+      AssistantMarkdown(text: message?.text ?? store.runDrafts[runID] ?? "")
+      if let message {
+        LiveMessageMetadata(message: message, onSource: onSource, onQuote: onQuote)
+      } else {
+        HStack(spacing: 8) {
+          if store.activeRuns.contains(runID) {
+            ProgressView().controlSize(.mini).tint(liveGreen)
+            Text("Replying…").font(.caption).foregroundStyle(.secondary)
+          } else {
+            Text("Reply interrupted").font(.caption).foregroundStyle(.secondary)
+            Button("Check reply") { Task { await store.refresh() } }.font(.caption).frame(minHeight: 44)
+          }
+        }.frame(minHeight: 44)
+      }
+    }
   }
 }

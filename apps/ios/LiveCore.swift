@@ -142,6 +142,44 @@ struct QueuedMessage: Codable, Identifiable, Sendable {
   func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
 }
 
+struct ChatTimelineRow: Identifiable {
+  enum Content { case message(ServiceMessage), pending(QueuedMessage), replying(String) }
+  let id: String
+  let content: Content
+  var fromUser: Bool {
+    switch content { case .message(let message): message.role == "user"; case .pending: true; case .replying: false }
+  }
+  var message: ServiceMessage? { if case .message(let message) = content { message } else { nil } }
+}
+enum ChatTimeline {
+  static func rows(messages: [ServiceMessage], pending: [QueuedMessage], active: Set<String>,
+    drafts: [String: String], replyIDs: [String: String], order: [String], anchors: [String: String]) -> [ChatTimelineRow] {
+    func key(_ id: String) -> String { replyIDs[id.lowercased()].map { "run:" + $0 } ?? id.lowercased() }
+    let acknowledged = Set(messages.map { $0.id.lowercased() })
+    let slots = Set(order)
+    var completed: [String: ServiceMessage] = [:]
+    for message in messages { if let id = replyIDs[message.id.lowercased()] { completed[id] = message } }
+    var rows = messages.filter { replyIDs[$0.id.lowercased()].map { !slots.contains($0) } ?? true }
+      .map { ChatTimelineRow(id: key($0.id), content: .message($0)) }
+      + pending.filter { !acknowledged.contains($0.id.uuidString.lowercased()) }
+        .map { ChatTimelineRow(id: $0.id.uuidString.lowercased(), content: .pending($0)) }
+    let runs = order + active.union(drafts.keys).subtracting(slots).sorted()
+    var lastSlot: [String: String] = [:]
+    for id in runs {
+      let row: ChatTimelineRow
+      if let message = completed[id] { row = ChatTimelineRow(id: "run:" + id, content: .message(message)) }
+      else if active.contains(id) || drafts[id] != nil { row = ChatTimelineRow(id: "run:" + id, content: .replying(id)) }
+      else { continue }
+      if let anchor = anchors[id]?.lowercased(),
+        let index = rows.firstIndex(where: { $0.id == (lastSlot[anchor] ?? key(anchor)) }) {
+        rows.insert(row, at: index + 1)
+        lastSlot[anchor] = row.id
+      } else { rows.append(row) }
+    }
+    return rows
+  }
+}
+
 // Disk I/O and JSON encoding stay off the UI actor. Revision checks prevent a
 // delayed snapshot from overwriting a newer queue or sync cursor.
 actor WorkspaceDisk {

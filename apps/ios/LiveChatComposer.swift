@@ -23,6 +23,14 @@ struct LiveMessageComposer: View {
   private var busy: Bool { importing || store.preparingChatMedia || store.savingMessage }
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
+      if let quote = ChatReplyText.split(store.messageDraft) {
+        HStack(alignment: .top, spacing: 8) {
+          ChatReplyPreview(quote: quote.quote, caption: "Replying to Tormie")
+          Button { store.messageDraft = quote.body } label: { icon("xmark", size: 44) }
+            .buttonStyle(.plain).accessibilityLabel("Remove reply quote")
+            .accessibilityIdentifier("chat-remove-quote")
+        }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 16))
+      }
       referenceTray
 
       mediaTray
@@ -51,7 +59,7 @@ struct LiveMessageComposer: View {
       }
       inputBar
 
-      if !typeSize.isAccessibilitySize && (store.messageDraft.utf8.count > 240 || store.messageDraft.contains("\n")) {
+      if !typeSize.isAccessibilitySize && (draftBody.utf8.count > 240 || draftBody.contains("\n")) {
         Button { focused = false; editor = true } label: { Label("Expand draft", systemImage: "arrow.up.left.and.arrow.down.right").font(.caption).frame(minHeight: 44) }
           .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityIdentifier("chat-expand-draft")
       }
@@ -63,6 +71,7 @@ struct LiveMessageComposer: View {
       .onChange(of: store.reference) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.chatMedia) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.analyzeChatImages) { _, _ in store.scheduleChatDraftSave() }
+      .onChange(of: store.replySelectionRevision) { _, _ in attachments = false; focused = true }
       .onDisappear { importTask?.cancel(); store.scheduleChatDraftSave(immediate: true) }
       .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: max(1, 4 - store.chatMedia.count), matching: .images, preferredItemEncoding: .current)
       .onChange(of: picked) { _, items in
@@ -145,7 +154,10 @@ if let reference = store.reference {
     }
   }
   private var messageField: some View {
-    TextField(typeSize.isAccessibilitySize ? "Message" : "Message Tormie", text: $store.messageDraft, axis: .vertical)
+    TextField(typeSize.isAccessibilitySize ? "Message" : "Message Tormie", text: Binding(
+      get: { draftBody }, set: { value in
+        store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
+      }), axis: .vertical)
       .font(.body).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
       .padding(.vertical, 11).focused($focused)
       .submitLabel(.return).textInputAutocapitalization(.sentences)
@@ -155,6 +167,7 @@ if let reference = store.reference {
         send(); return .handled
       }
   }
+  private var draftBody: String { ChatReplyText.split(store.messageDraft)?.body ?? store.messageDraft }
   @ViewBuilder private var attachmentMenu: some View {
     if canAttach {
       Button {
@@ -196,7 +209,18 @@ private struct ChatFullDraftEditor: View {
   @FocusState private var focused: Bool
   var body: some View {
     NavigationStack {
-      TextEditor(text: $store.messageDraft).font(.body).lineSpacing(4).padding(16).focused($focused)
+      VStack(spacing: 12) {
+        if let quote = ChatReplyText.split(store.messageDraft) {
+          HStack(alignment: .top) {
+            ChatReplyPreview(quote: quote.quote, caption: "Replying to Tormie")
+            Button { store.messageDraft = quote.body } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+              .accessibilityLabel("Remove reply quote")
+          }.padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 16)).padding(.horizontal, 16)
+        }
+        TextEditor(text: Binding(get: { ChatReplyText.split(store.messageDraft)?.body ?? store.messageDraft },
+          set: { store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody($0) ?? $0 }))
+          .font(.body).lineSpacing(4).padding(.horizontal, 16).focused($focused)
+      }
         .accessibilityLabel("Complete message draft").scrollDismissesKeyboard(.interactively)
         .navigationTitle("Message draft").navigationBarTitleDisplayMode(.inline)
         .toolbar {

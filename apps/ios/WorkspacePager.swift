@@ -66,8 +66,13 @@ final class WorkspacePagingController<Records: View, Conversation: View>: UIView
       scroll.contentOffset.x = CGFloat(page) * width
     }
     // Layout the neighboring surface now, rather than on its first visible frame.
-    records.view.layoutIfNeeded()
-    conversation.view.layoutIfNeeded()
+    // Prewarm both surfaces on first layout and width changes. Keyboard height
+    // frames only need the visible page; do not synchronously lay out a hidden
+    // record list on every keyboard tick.
+    if resized {
+      records.view.layoutIfNeeded()
+      conversation.view.layoutIfNeeded()
+    }
     updateAccessibility()
   }
   func select(_ next: Int, animated: Bool) {
