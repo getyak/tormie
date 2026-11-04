@@ -84,7 +84,7 @@ struct LiveRecordRow: View {
         RoundedRectangle(cornerRadius: 16)
           .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
       }.contentShape(RoundedRectangle(cornerRadius: 16))
-      .background(RecordSwipePriority(recordID: record.id, isActive: isActive))
+      .background(RecordSwipePriority(recordID: record.id, isActive: isActive, onHold: showsFullText ? nil : focus))
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier((showsFullText ? "focused-record-card-" : "record-card-") + record.id)
       .accessibilityAction(named: Text("Show record actions"), focus)
@@ -93,10 +93,6 @@ struct LiveRecordRow: View {
       .accessibilityAction(named: Text("View original and versions"), onOpen)
       .accessibilityAction(named: Text("Reference in conversation"), onReference)
       .accessibilityAction(named: Text("Copy original")) { UIPasteboard.general.string = record.text }
-      .highPriorityGesture(LongPressGesture(minimumDuration: 0.4, maximumDistance: 12).onEnded { _ in
-        guard isActive, !showsFullText else { return }
-        focus()
-      }, including: showsFullText ? .none : .all)
       .onChange(of: record.version) { _, _ in
         expanded = false
       }
