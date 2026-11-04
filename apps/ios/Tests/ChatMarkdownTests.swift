@@ -41,6 +41,7 @@ import Foundation
     check(tasks.first?.taskChecked == true && tasks.last?.taskChecked == false, "task states retain checked and unchecked distinctions")
     check(String(tasks.first!.text.characters) == "Done", "task markers do not duplicate their visual checkboxes")
     check(ChatMarkdown.parse("Before\n\n---\n\nAfter").contains { $0.isRule }, "horizontal rules retain their section boundary")
+    check(ChatMarkdown.previewText("# Heading\n\n**Strong** and `code`") == "Heading\nStrong and code", "quote previews omit Markdown control characters while preserving words")
     print("\(checks) Markdown checks, 0 failures")
   }
 }

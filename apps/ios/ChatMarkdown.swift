@@ -35,6 +35,11 @@ enum ChatMarkdown {
     documents.setObject(Document(blocks), forKey: key, cost: max(1, source.utf8.count * 4))
     return blocks
   }
+  static func previewText(_ source: String) -> String {
+    document(source).filter { !$0.isRule }.map {
+      $0.cells.isEmpty ? String($0.text.characters) : $0.cells.map { String($0.characters) }.joined(separator: " · ")
+    }.filter { !$0.isEmpty }.joined(separator: "\n")
+  }
   /// Foundation owns Markdown syntax. This adapter retains its block structure;
   /// SwiftUI Text alone renders inline styling but drops headings/lists/tables.
   static func parse(_ source: String) -> [ChatMarkdownBlock] {

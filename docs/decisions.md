@@ -2,7 +2,7 @@
 
 ## 2026-11-04 — Contained native conversation and explicit reply quotes
 
-The owner requested distinct chat bubbles, quotable assistant replies, smoother input/keyboard transitions and stable Markdown replies, with real synthetic sending evidence and an independent experience score above 96. The implementation keeps the existing native and service architecture, preserves quoted excerpts as ordinary unsent message Markdown, and reconciles partial/completed reply identities before display. The [refinement record](fluid-chat-2026-11-04.md) separates passed host/provider checks from pending native rendering, scoring and distribution. A numerical target is not an accepted result without the required evidence.
+The owner requested distinct chat bubbles, quotable assistant replies, smoother input/keyboard transitions and stable Markdown replies, with real synthetic sending evidence and an independent experience score above 96. The implementation keeps the existing native and service architecture, preserves quoted excerpts as ordinary unsent message Markdown, and reconciles partial/completed reply identities before display. The [refinement record](fluid-chat-2026-11-04.md) separates local native rendering, real provider calls and independent scoring from hosted CI, distribution and physical-device acceptance. A numerical target is not an accepted result without the required evidence.
 
 ## 2026-11-04 — Persistent sign-in and faster return
 

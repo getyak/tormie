@@ -63,7 +63,8 @@ struct LiveMessageComposer: View {
         Button { focused = false; editor = true } label: { Label("Expand draft", systemImage: "arrow.up.left.and.arrow.down.right").font(.caption).frame(minHeight: 44) }
           .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityIdentifier("chat-expand-draft")
       }
-    }.padding(10).glassEffect(.regular, in: .rect(cornerRadius: 26)).padding(.horizontal, 12)
+    }.padding(10).background(.white, in: RoundedRectangle(cornerRadius: 26))
+      .glassEffect(.regular, in: .rect(cornerRadius: 26)).padding(.horizontal, 12)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.reference?.contextKey)
       .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: attachments)
       .task(id: store.state?.identity.storageKey) { await store.prepareChatDraft() }
@@ -157,7 +158,8 @@ if let reference = store.reference {
     TextField(typeSize.isAccessibilitySize ? "Message" : "Message Tormie", text: Binding(
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
-      }), axis: .vertical)
+      }), prompt: Text(typeSize.isAccessibilitySize ? "Message" : "Message Tormie")
+        .foregroundColor(Color(red: 0.40, green: 0.45, blue: 0.42)), axis: .vertical)
       .font(.body).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
       .padding(.vertical, 11).focused($focused)
       .submitLabel(.return).textInputAutocapitalization(.sentences)

@@ -322,7 +322,15 @@ private struct WorkspaceHeaderChrome<Content: View>: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private var hidden: Bool { isRecords && appearance.headerCollapsed && !voiceOver && !reduceMotion }
   var body: some View {
-    content().opacity(hidden ? 0 : 1).offset(y: hidden ? -12 : 0)
+    content().background {
+      if !isRecords {
+        Color(white: 0.975).ignoresSafeArea(edges: .top)
+          .overlay(alignment: .bottom) {
+            LinearGradient(colors: [Color(white: 0.975), Color(white: 0.975).opacity(0)], startPoint: .top, endPoint: .bottom)
+              .frame(height: 20).offset(y: 20)
+          }.allowsHitTesting(false)
+      }
+    }.opacity(hidden ? 0 : 1).offset(y: hidden ? -12 : 0)
       .allowsHitTesting(!hidden && !recording).accessibilityHidden(hidden || recording)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hidden)
   }
@@ -406,6 +414,13 @@ struct AccountWorkspace: View {
         LiveConversation(store: store, isActive: tab == 1)
           .safeAreaInset(edge: .bottom, spacing: 0) {
             LiveMessageComposer(store: store).padding(.vertical, 8)
+              .background {
+                Color(white: 0.975).ignoresSafeArea(edges: .bottom)
+                  .overlay(alignment: .top) {
+                    LinearGradient(colors: [Color(white: 0.975).opacity(0), Color(white: 0.975)], startPoint: .top, endPoint: .bottom)
+                      .frame(height: 20).offset(y: -20)
+                  }.allowsHitTesting(false)
+              }
           }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
       }
@@ -848,30 +863,28 @@ struct SourcePresentation: Identifiable {
   var policy = ChatFollowPolicy()
   var interactionRevision = 0
   var active = false
-}
-private struct ConversationViewport: Equatable {
-  let bottomDistance: Double
-  let height: Double
-  let contentHeight: Double
+  var settlement: Task<Void, Never>?
+  var viewport: ConversationScrollMetrics?
 }
 struct LiveConversation: View {
   @Bindable var store: WorkspaceStore
   var isActive = true
   @State private var tracker = ConversationScrollTracker()
-  @State private var position = ScrollPosition(edge: .bottom)
   @State private var source: SourcePresentation?
   @State private var latest = LatestScrollState()
-  @State private var followsLatest = true
   @State private var quotedExcerpt: ChatReplyText?
+  @State private var following = true
+  @State private var nativeScroll = ConversationScrollControl()
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private var rows: [ChatTimelineRow] {
     ChatTimeline.rows(messages: store.messages, pending: store.pendingMessages, active: store.activeRuns,
       drafts: store.runDrafts, replyIDs: store.replyMessageIDs, order: store.replyOrder, anchors: store.replyAnchors)
   }
-  var body: some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 14) {
+  var body: some View { ScrollViewReader { proxy in conversationContent(proxy) } }
+  private func conversationContent(_ proxy: ScrollViewProxy) -> some View {
+    List {
+      Group {
         WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.pendingMessages.isEmpty)
         if store.nextMessageCursor != nil {
           Button("Load older messages") {
@@ -879,14 +892,14 @@ struct LiveConversation: View {
             let owner = store.state?.identity
             let interaction = tracker.interactionRevision
             tracker.policy.pause()
-            followsLatest = false
+            following = false
             Task {
               await store.loadOlderMessages()
               guard tracker.active, tracker.interactionRevision == interaction,
                 store.state?.identity == owner, let anchor,
                 store.messages.first?.id != anchor,
                 store.messages.contains(where: { $0.id == anchor }) else { return }
-              position.scrollTo(id: store.chatRowID(anchor), anchor: .top)
+              proxy.scrollTo(store.chatRowID(anchor), anchor: .top)
             }
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
@@ -913,10 +926,10 @@ struct LiveConversation: View {
             }, onQuote: {
               store.messageDraft = ChatReplyText.quoting(id: message.id, text: message.text, draft: store.messageDraft)
               store.replySelectionRevision &+= 1
-            }, onOpenQuote: openQuote)
+            }, onOpenQuote: { openQuote($0, proxy: proxy) })
           case .pending(let message):
           ChatMessageSurface(fromUser: true) {
-            ChatSentText(text: message.text, onOpenQuote: openQuote)
+            ChatSentText(text: message.text, onOpenQuote: { openQuote($0, proxy: proxy) })
             ForEach(message.attachments ?? []) { media in
               HStack(spacing: 10) {
                 if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
@@ -953,14 +966,32 @@ struct LiveConversation: View {
           Text("Tormie can’t reply right now. Your messages are still saved.")
             .font(.footnote).foregroundStyle(.secondary)
         }
-        Color.clear.frame(height: 1).id("bottom")
-      }.scrollTargetLayout().padding(.horizontal, 20).padding(.top, 76).padding(.bottom, 16)
+      }.listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 14, trailing: 16))
+        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+      Color.clear.frame(height: 16).id("bottom")
+        .background(ConversationScrollBridge(control: nativeScroll,
+          onGeometry: { metrics in
+            let old = tracker.viewport
+            tracker.viewport = metrics
+            latest.update(distance: metrics.distance, viewport: metrics.height)
+            tracker.policy.geometry(distance: metrics.distance)
+            if old?.height != metrics.height || old?.contentHeight != metrics.contentHeight { settleViewport(proxy) }
+          }, onInteraction: { active in
+            if active { tracker.interactionRevision &+= 1; cancelSettlement() }
+            tracker.policy.userPhase(scrolling: active)
+            following = tracker.policy.mayFollow
+          }).frame(width: 0, height: 0))
+        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
-    .scrollPosition($position)
-    .defaultScrollAnchor(.bottom, for: .initialOffset)
+    .listStyle(.plain).listRowSpacing(0).buttonStyle(.plain)
+    .environment(\.defaultMinListRowHeight, 0)
+    .scrollContentBackground(.hidden)
+    .contentMargins(.horizontal, 0, for: .scrollContent)
+    .contentMargins(.top, 76, for: .scrollContent)
+    .contentMargins(.bottom, 0, for: .scrollContent)
     .defaultScrollAnchor(.bottom, for: .alignment)
-    .defaultScrollAnchor(isActive && followsLatest ? .bottom : nil, for: .sizeChanges)
-    .scrollDismissesKeyboard(.interactively)
+    .defaultScrollAnchor(nil, for: .sizeChanges)
+    .scrollDismissesKeyboard(.immediately)
     .background(Color(white: 0.975))
     .overlay {
       if store.messages.isEmpty && store.pendingMessages.isEmpty && store.activeRuns.isEmpty {
@@ -969,61 +1000,62 @@ struct LiveConversation: View {
         } else if let error = store.error {
           WorkspaceStateView(kind: .error, title: "Couldn’t open your conversation", message: error,
             actionTitle: "Try again", action: { Task { await store.refresh() } })
-        } else {
-          WorkspaceStateView(kind: .empty, title: "A conversation to return to",
-            message: store.config?.capabilities.ai == true
-              ? "Send a message when you want to talk. A referenced record stays unsent until you choose."
+        } else if store.messageDraft.isEmpty {
+          VStack(spacing: 12) {
+            TormieMark(size: 48)
+            Text("Message Tormie").font(.title3.weight(.semibold)).foregroundStyle(liveInk)
+            Text(store.config?.capabilities.ai == true ? "Write a thought or ask a question."
               : "Your messages are saved here. Tormie can’t reply right now.")
+              .font(.subheadline).foregroundStyle(liveGreen).multilineTextAlignment(.center)
+          }.padding(24).allowsHitTesting(false)
         }
       }
     }
-    .onScrollGeometryChange(for: ConversationViewport.self, of: {
-      ConversationViewport(bottomDistance: max(0, Double($0.contentSize.height - $0.contentOffset.y
-        - $0.containerSize.height + $0.contentInsets.bottom)), height: Double($0.containerSize.height),
-        contentHeight: Double($0.contentSize.height))
-    }) { old, new in
-      latest.update(distance: new.bottomDistance, viewport: new.height)
-      tracker.policy.geometry(distance: new.bottomDistance)
-    }
-    .onScrollPhaseChange { old, phase in
-      let touching = phase == .tracking || phase == .interacting
-      let wasTouching = old == .tracking || old == .interacting
-      if touching && !wasTouching { tracker.interactionRevision &+= 1 }
-      // A tap on an input tool is contact, not a decision to browse history.
-      if phase == .interacting || phase == .decelerating { tracker.policy.userPhase(scrolling: true) }
-      else if phase == .idle { tracker.policy.userPhase(scrolling: false) }
-      followsLatest = tracker.policy.mayFollow
-    }
-    .onAppear { tracker.active = isActive }
+    .onAppear { tracker.active = isActive; settleViewport(proxy) }
     .onChange(of: isActive) { _, active in
       tracker.active = active
-      if active { followTail() }
+      if active { settleViewport(proxy) }
       if !active {
+        cancelSettlement()
         tracker.policy.userPhase(scrolling: false)
+        following = tracker.policy.mayFollow
         tracker.interactionRevision &+= 1
       }
     }
     .onDisappear {
+      cancelSettlement()
+      nativeScroll.disconnect()
       tracker.policy.userPhase(scrolling: false)
       tracker.active = false
       tracker.interactionRevision &+= 1
     }
+    .onChange(of: store.replyRevision) { _, _ in settleViewport(proxy) }
+    .onChange(of: store.messages.last?.id) { _, _ in settleViewport(proxy) }
     .onChange(of: store.pendingMessages.count) { old, new in
       if new > old, tracker.active {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
-        followsLatest = true
-        position.scrollTo(edge: .bottom)
+        following = true
+        settleViewport(proxy)
       }
     }
-    .overlay(alignment: .bottomTrailing) {
-      ReturnToLatestButton(state: latest, symbol: "arrow.down", identifier: "chat-latest") {
-        tracker.interactionRevision &+= 1
-        tracker.policy.resume()
-        followsLatest = true
-        if reduceMotion { position.scrollTo(edge: .bottom) }
-        else { withAnimation(.smooth(duration: 0.32)) { position.scrollTo(edge: .bottom) } }
-      }.padding(.trailing, 20).padding(.bottom, 12)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if latest.visible && !rows.isEmpty && !following {
+        HStack {
+          Spacer()
+          Button {
+            tracker.interactionRevision &+= 1
+            tracker.policy.resume()
+            following = true
+            settleViewport(proxy)
+          } label: {
+            Label("Latest", systemImage: "arrow.down").font(.footnote.weight(.semibold))
+              .padding(.horizontal, 14).padding(.vertical, 8)
+              .background(.white, in: Capsule()).overlay { Capsule().strokeBorder(liveGreen.opacity(0.12), lineWidth: 0.5) }
+          }.buttonStyle(TormiePressStyle()).frame(minHeight: 44)
+            .accessibilityLabel("Return to latest").accessibilityIdentifier("chat-latest")
+        }.padding(.horizontal, 16).background(Color(white: 0.975))
+      }
     }
     .sheet(item: $source) { selected in
       if reduceMotion {
@@ -1048,20 +1080,37 @@ struct LiveConversation: View {
       }.presentationDetents([.medium, .large])
     }
   }
-  private func openQuote(_ reply: ChatReplyText) {
+  private func openQuote(_ reply: ChatReplyText, proxy: ScrollViewProxy) {
     let id = reply.messageID
     guard store.messages.contains(where: { $0.id.lowercased() == id.lowercased() }) else {
       quotedExcerpt = reply
       return
     }
     tracker.policy.pause()
-    followsLatest = false
+    following = false
+    cancelSettlement()
     tracker.interactionRevision &+= 1
-    if reduceMotion { position.scrollTo(id: store.chatRowID(id), anchor: .top) }
-    else { withAnimation(.smooth(duration: 0.28)) { position.scrollTo(id: store.chatRowID(id), anchor: .top) } }
+    if reduceMotion { proxy.scrollTo(store.chatRowID(id), anchor: .top) }
+    else { withAnimation(.smooth(duration: 0.28)) { proxy.scrollTo(store.chatRowID(id), anchor: .top) } }
   }
-  private func followTail() {
-    if tracker.active, tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
+  private func cancelSettlement() {
+    tracker.settlement?.cancel()
+    tracker.settlement = nil
+  }
+  private func settleViewport(_ proxy: ScrollViewProxy) {
+    guard tracker.active, tracker.policy.mayFollow, !rows.isEmpty else { return }
+    cancelSettlement()
+    let revision = tracker.interactionRevision
+    tracker.settlement = Task { @MainActor in
+      await Task.yield()
+      guard !Task.isCancelled, tracker.active, tracker.policy.mayFollow,
+        tracker.interactionRevision == revision else { return }
+      var transaction = Transaction(animation: nil)
+      transaction.disablesAnimations = true
+      withTransaction(transaction) {
+        if !nativeScroll.bottom() { proxy.scrollTo("bottom", anchor: .bottom) }
+      }
+    }
   }
 }
 
@@ -1162,7 +1211,7 @@ struct ChatReplyPreview: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(caption).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
-      Text(quote).font(.subheadline).foregroundStyle(liveInk.opacity(0.8)).lineLimit(3)
+      Text(ChatMarkdown.previewText(quote)).font(.subheadline).foregroundStyle(liveInk.opacity(0.85)).lineLimit(3)
         .multilineTextAlignment(.leading)
     }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
       .overlay(alignment: .leading) { Capsule().fill(liveGreen.opacity(0.45)).frame(width: 3) }
@@ -1178,7 +1227,8 @@ private struct ChatSentText: View {
       if let reply {
         if let onOpenQuote {
           Button { onOpenQuote(reply) } label: { ChatReplyPreview(quote: reply.quote).frame(minHeight: 44) }
-            .buttonStyle(.plain).accessibilityLabel("Open quoted Tormie reply. " + reply.quote)
+            .buttonStyle(.plain).accessibilityLabel("Open quoted Tormie reply. " + ChatMarkdown.previewText(reply.quote))
+            .accessibilityIdentifier("quoted-reply-" + reply.messageID)
         } else { ChatReplyPreview(quote: reply.quote) }
       }
       if !(reply?.body ?? text).isEmpty {
@@ -1240,7 +1290,7 @@ private struct LiveMessageMetadata: View {
           Group {
             if let date = RecordTimestamp.date(message.createdAt) { Text(date, style: .time) }
             else { Text("Time unavailable") }
-          }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+          }.font(.caption2.monospacedDigit()).foregroundStyle(Color(red: 0.35, green: 0.40, blue: 0.37))
           if !fromUser || !replySources.isEmpty || !memorySources.isEmpty {
             Menu {
               if !fromUser {
@@ -1265,7 +1315,7 @@ private struct LiveMessageMetadata: View {
               }
             } label: {
               Image(systemName: "ellipsis").font(.caption).frame(width: 44, height: 44)
-            }.accessibilityLabel("Reply actions and sources")
+            }.accessibilityLabel("Reply actions and sources").accessibilityIdentifier("reply-actions-" + message.id)
           }
         }
   }
@@ -1284,6 +1334,13 @@ private struct LiveAssistantBubble: View {
       if let message {
         LiveMessageMetadata(message: message, onSource: onSource, onQuote: onQuote)
       } else {
+        if let error = store.replyErrors[runID] {
+          Text(error).font(.footnote).foregroundStyle(Color(red: 0.55, green: 0.25, blue: 0.23))
+            .fixedSize(horizontal: false, vertical: true)
+          if store.failedReplyMessage(runID) != nil {
+            Button("Edit message text") { store.editFailedReply(runID) }.font(.footnote).frame(minHeight: 44)
+          }
+        } else {
         HStack(spacing: 8) {
           if store.activeRuns.contains(runID) {
             ProgressView().controlSize(.mini).tint(liveGreen)
@@ -1293,6 +1350,7 @@ private struct LiveAssistantBubble: View {
             Button("Check reply") { Task { await store.refresh() } }.font(.caption).frame(minHeight: 44)
           }
         }.frame(minHeight: 44)
+        }
       }
     }
   }

@@ -118,6 +118,19 @@ extension WorkspaceDisk {
     release.signal(); await blocker.value; await flushing.value
     check(registeredBeforeDisk, "the acknowledged run is registered before a slow disk checkpoint yields to concurrent sync")
     await held.logout(revoke: false)
+    let modelFailed = store("synthetic-model-failed")
+    modelFailed.messageDraft = "Synthetic message retained after model failure"
+    await modelFailed.sendMessage()
+    for _ in 0..<160 {
+      if modelFailed.activeRuns.isEmpty { break }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    check(modelFailed.replyErrors[run] != nil && modelFailed.runDrafts[run] == "" && rows(modelFailed).count == 2,
+      "a model failure before any partial remains visible beside its saved message")
+    modelFailed.messageDraft = "A newer draft"
+    modelFailed.editFailedReply(run)
+    check(modelFailed.messageDraft == "A newer draft\n\nSynthetic message retained after model failure"
+      && modelFailed.messages.count == 1, "editing a failed turn preserves newer words and never automatically sends again")
     print("\(checks) reply handoff checks, 0 failures")
   }
 }

@@ -55,6 +55,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, dict(changes=[dict(seq=2, entity='run', id=RUN,
                 operation='upsert', data=run)], cursor='2', has_more=False))
         if '/runs/' in url.path:
+            if self.headers.get('Authorization') == 'Bearer synthetic-model-failed':
+                return self.reply(200, dict(run=dict(id=RUN, status='failed', partial_text='',
+                    error=dict(code='synthetic_incomplete', message='The synthetic model did not finish.'))))
             if switching and not url.path.endswith(RUN):
                 stale_run_lookups += 1
             return self.reply(200, dict(run=run))

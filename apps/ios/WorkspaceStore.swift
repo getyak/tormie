@@ -60,6 +60,16 @@ import Observation
   var replySelectionRevision = 0
   var replyOrder: [String] = []
   var replyAnchors: [String: String] = [:]
+  var replyErrors: [String: String] = [:]
+  func failedReplyMessage(_ runID: String) -> ServiceMessage? {
+    guard let id = replyAnchors[runID] else { return nil }
+    return messages.first { $0.id.lowercased() == id.lowercased() && $0.role == "user" && !$0.text.isEmpty }
+  }
+  func editFailedReply(_ runID: String) {
+    guard let message = failedReplyMessage(runID) else { return }
+    messageDraft = messageDraft.isEmpty ? message.text : messageDraft + "\n\n" + message.text
+    replySelectionRevision &+= 1
+  }
   func chatRowID(_ messageID: String) -> String {
     replyMessageIDs[messageID.lowercased()].map { "run:" + $0 } ?? messageID.lowercased()
   }
@@ -250,6 +260,7 @@ import Observation
     runDrafts = [:]
     replyMessageIDs = [:]
     replyOrder = []; replyAnchors = [:]
+    replyErrors = [:]
     recordFeed = .empty
     publishedRecordCalendar = nil
     clearReference()
@@ -308,6 +319,7 @@ import Observation
     runDrafts = [:]
     replyMessageIDs = [:]
     replyOrder = []; replyAnchors = [:]
+    replyErrors = [:]
     do {
       if let url = URL(string: serverAddress) {
         UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
@@ -1117,6 +1129,8 @@ import Observation
             self.error =
               result.error?.message
               ?? "AI could not finish. Your original and message are retained."
+            self.replyErrors[runID] = self.error
+            self.runDrafts[runID] = self.runDrafts[runID] ?? ""
             return
           }
           if result.status == "complete" || result.status == "cancelled" {
@@ -1130,13 +1144,18 @@ import Observation
             self.applyPrimaryMessages(page)
             self.activeRuns.remove(runID)
             self.runDrafts[runID] = nil
+            self.replyErrors[runID] = nil
             try await self.persist()
             return
           }
         }
         self?.error = "The reply is taking longer than expected. Refresh to check it again."
+        self?.runDrafts[runID] = self?.runDrafts[runID] ?? ""
       } catch {
-        if !Task.isCancelled, self?.generation == stamp { self?.error = self?.friendly(error) }
+        if !Task.isCancelled, self?.generation == stamp {
+          self?.error = self?.friendly(error)
+          self?.runDrafts[runID] = self?.runDrafts[runID] ?? ""
+        }
       }
     }
   }
@@ -1248,7 +1267,13 @@ import Observation
               replyMessageIDs[messageID.lowercased()] = id
             }
             activeRuns.remove(id)
-            runDrafts[id] = nil
+            if run.status == "failed", replyOrder.contains(id) {
+              replyErrors[id] = run.error?.message ?? "Tormie couldn’t finish this reply."
+              runDrafts[id] = runDrafts[id] ?? ""
+            } else {
+              runDrafts[id] = nil
+              replyErrors[id] = nil
+            }
           }
         }
         applyPrimaryMessages(messages)
@@ -1318,7 +1343,7 @@ import Observation
     // Runs and their messages can cross sync pages or arrive through Refresh.
     // Include interrupted partials, whose polling task has already stopped.
     if incoming.contains(where: { !known.contains($0.id.lowercased()) && replyMessageIDs[$0.id.lowercased()] == nil }) {
-      for id in activeRuns.union(runDrafts.keys).sorted() {
+      for id in activeRuns.union(runDrafts.keys).subtracting(replyErrors.keys).sorted() {
         let run = try await client.run(id)
         guard generation == stamp else { throw CancellationError() }
         if run.status == "complete", let messageID = run.messageID,
