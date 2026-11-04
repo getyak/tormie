@@ -928,8 +928,8 @@ struct LiveConversation: View {
     ScrollViewReader { proxy in conversationContent(proxy) }
   }
   private func conversationContent(_ proxy: ScrollViewProxy) -> some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 14) {
+    List {
+      Group {
         WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.pendingMessages.isEmpty)
         if store.nextMessageCursor != nil {
           Button("Load older messages") {
@@ -1003,9 +1003,23 @@ struct LiveConversation: View {
           Text("Tormie can’t reply right now. Your messages are still saved.")
             .font(.footnote).foregroundStyle(.secondary)
         }
-        Color.clear.frame(height: 17).id("bottom")
-      }.padding(.horizontal, 20).padding(.top, 76)
+      }
+      .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 14, trailing: 20))
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+      Color.clear.frame(height: 17).id("bottom")
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
+    .listStyle(.plain)
+    .listRowSpacing(0)
+    .buttonStyle(.plain)
+    .environment(\.defaultMinListRowHeight, 0)
+    .scrollContentBackground(.hidden)
+    .contentMargins(.horizontal, 0, for: .scrollContent)
+    .contentMargins(.top, 76, for: .scrollContent)
+    .contentMargins(.bottom, 0, for: .scrollContent)
     .defaultScrollAnchor(.bottom, for: .alignment)
     .defaultScrollAnchor(nil, for: .sizeChanges)
     .scrollDismissesKeyboard(.immediately)
@@ -1109,8 +1123,8 @@ struct LiveConversation: View {
     if tracker.active, tracker.policy.mayFollow { scrollToBottom(proxy) }
   }
   private func scrollToBottom(_ proxy: ScrollViewProxy) {
-    // A one-shot sentinel jump avoids retaining a bottom-position constraint
-    // while the lazy stack relayouts during keyboard or reading gestures.
+    // Target the final native row without a persistent position constraint
+    // during keyboard or reading gestures.
     var transaction = Transaction(animation: nil)
     transaction.disablesAnimations = true
     withTransaction(transaction) { proxy.scrollTo("bottom", anchor: .bottom) }
