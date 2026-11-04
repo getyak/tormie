@@ -929,7 +929,8 @@ struct LiveConversation: View {
     ScrollViewReader { proxy in conversationContent(proxy) }
   }
   private func conversationContent(_ proxy: ScrollViewProxy) -> some View {
-    List {
+    let newestMessageID = store.messages.last?.id
+    return List {
       Group {
         WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.pendingMessages.isEmpty)
         if store.nextMessageCursor != nil {
@@ -954,6 +955,13 @@ struct LiveConversation: View {
               source = SourcePresentation(reference: reference,
                 originID: "message:" + message.id + ":" + reference.contextKey)
             }).id(message.id)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { old, new in
+              // Native rows can obtain their actual height after the message
+              // update hook. Follow that measurement, rather than an estimate.
+              if message.id == newestMessageID, abs(new - old) > 0.5 {
+                settleViewport(proxy, afterContent: true)
+              }
+            }
         }
         ForEach(store.pendingMessages) { message in
           VStack(alignment: .trailing, spacing: 6) {

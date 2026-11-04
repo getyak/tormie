@@ -440,6 +440,7 @@ import XCTest
     app.buttons["Send message"].tap()
     let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC COMPLETE " + marker)).firstMatch
     XCTAssertTrue(reply.waitForExistence(timeout: 25))
+    snapshot("new-reply-before-settlement-assertion")
     let path = root + "/events-" + runName + ".jsonl"
     let atBottom = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return false }

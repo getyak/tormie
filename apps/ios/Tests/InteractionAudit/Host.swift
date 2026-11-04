@@ -43,7 +43,10 @@ import ObjectiveC
             if let scroll = visibleConversationScroll(window, window: window) {
               let distance = max(0, scroll.contentSize.height - scroll.contentOffset.y
                 - scroll.bounds.height + scroll.adjustedContentInset.bottom)
-              mark("chat-reply-viewport", ["marker": marker, "probe": probe, "distance": distance])
+              mark("chat-reply-viewport", ["marker": marker, "probe": probe, "distance": distance,
+                "class": String(describing: type(of: scroll)), "window": String(describing: type(of: window)),
+                "contentHeight": scroll.contentSize.height, "offset": scroll.contentOffset.y,
+                "height": scroll.bounds.height, "bottomInset": scroll.adjustedContentInset.bottom])
             }
           }
         }
