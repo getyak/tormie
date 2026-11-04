@@ -144,6 +144,7 @@ struct LiveVoiceSheet: View {
   var compactReview = false
   @State private var recordingTask: Task<Void, Never>?
   @State private var showAllRecordings = false
+  @State private var recordingViewport: CGFloat = 560
   @State private var saving = false
   @State private var error: String?
   @Environment(\.dismiss) private var dismiss
@@ -156,27 +157,23 @@ struct LiveVoiceSheet: View {
           completedRecording
         } else {
         VStack(alignment: .leading, spacing: 24) {
-          TormieCompanion(
-            state: capture.recording ? .listening : .idle, size: 44, animated: capture.recording
-          ).frame(maxWidth: .infinity).padding(.top, 24)
-          Text(capture.recording ? "Recording your original audio" : "A voice record").font(
-            .title2.weight(.medium))
-          Text(
-            "Your original stays on this device."
-          ).font(.body).foregroundStyle(.secondary)
-          if capture.recording, let start = capture.startedAt {
-            Text(start, style: .timer).font(.title.monospacedDigit()).frame(maxWidth: .infinity)
+          if capture.recording || capture.starting {
+            VoiceRecordingModule(capture: capture, store: store, cancelArmed: false, holding: false,
+              locked: true, maximumHeight: max(140, recordingViewport - 48),
+              finish: finishRecording, cancel: { recordingTask?.cancel(); capture.cancel(); dismiss() })
+          } else {
+            TormieCompanion(state: .idle, size: 44, animated: false)
+              .frame(maxWidth: .infinity).padding(.top, 24)
+            Text("A voice record").font(.title2.weight(.medium))
+            Text("Your original stays on this device.").font(.body).foregroundStyle(.secondary)
+            Button {
+              recordingTask?.cancel(); recordingTask = Task { await capture.start() }
+            } label: {
+              Label("Start recording", systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
+            }.buttonStyle(.borderedProminent).disabled(saving)
+            LiveCaptionPreview(capture: capture)
+            VoiceTranscriptionChoice(store: store)
           }
-          Button {
-            recordingTask?.cancel(); recordingTask = Task { if capture.recording { saving = true; let id = capture.selectedID; await capture.finish(); saving = false; if capture.selectedID == id { await queueCompleted(transcribe: store.canTranscribeVoice && store.transcribeNewVoice) } } else { await capture.start() } }
-          } label: {
-            Label(
-              capture.recording ? "Finish and send" : "Start recording",
-              systemImage: capture.recording ? "stop.fill" : "mic.fill"
-            ).frame(maxWidth: .infinity, minHeight: 52)
-          }.buttonStyle(.borderedProminent).disabled(saving || capture.starting)
-          LiveCaptionPreview(capture: capture)
-          VoiceTranscriptionChoice(store: store)
           if !capture.recording, !capture.drafts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
               Text("Recordings on this device").font(.headline)
@@ -240,7 +237,8 @@ struct LiveVoiceSheet: View {
           }
         }.padding(24)
         }
-      }.navigationTitle(showingReview ? "Recording ready" : "Voice").navigationBarTitleDisplayMode(.inline).toolbar {
+      }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { recordingViewport = $0 }
+        .navigationTitle(showingReview ? "Recording ready" : "Voice").navigationBarTitleDisplayMode(.inline).toolbar {
         if showingReview {
           ToolbarItem(placement: .topBarLeading) {
             Menu {
@@ -265,6 +263,16 @@ struct LiveVoiceSheet: View {
       .interactiveDismissDisabled(saving)
       .presentationDetents(typeSize.isAccessibilitySize ? [.large] : (showingReview ? [.height(340), .large] : [.medium, .large]))
       .presentationDragIndicator(.visible)
+  }
+  private func finishRecording() {
+    recordingTask?.cancel()
+    recordingTask = Task {
+      saving = true
+      let id = capture.selectedID
+      await capture.finish()
+      saving = false
+      if capture.selectedID == id { await queueCompleted(transcribe: store.canTranscribeVoice && store.transcribeNewVoice) }
+    }
   }
   private var completedRecording: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -585,14 +593,6 @@ struct LiveRecordDetail: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           Text(current.capturedAt).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-          if current.bodyIsDerivedTranscript {
-            Text("Transcript").font(.headline)
-            if let provider = current.meta?.transcript?.provider {
-              Text("Transcribed by " + provider).font(.caption).foregroundStyle(.secondary)
-            }
-          } else if current.kind == "audio", !current.text.isEmpty {
-            Text("Caption").font(.headline)
-          }
           if editing {
             TextEditor(text: $draft).font(.body).frame(minHeight: 230)
           } else {
@@ -618,6 +618,9 @@ struct LiveRecordDetail: View {
           if let meta = current.meta {
             VStack(alignment: .leading, spacing: 8) {
               Text("Source").font(.headline)
+              if current.bodyIsDerivedTranscript, let provider = meta.transcript?.provider {
+                Text("Speech to text · " + provider).font(.caption).foregroundStyle(.secondary)
+              }
               if let capture = meta.systemCapture {
                 Text(capture.channel == "share" ? "Shared original" : "Quick capture")
                 ForEach(capture.sourceURLs, id: \.self) { raw in

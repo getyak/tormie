@@ -71,6 +71,9 @@ struct ChatFollowPolicy {
  mutating func resume(){following=true;userScrolling=false}
  mutating func pause(){following=false}
  var mayFollow:Bool{following && !userScrolling}
+ func shouldSettleViewport(from old:Double,to new:Double)->Bool {
+  mayFollow && distance.isFinite && distance>1 && old.isFinite && new.isFinite && new>0 && abs(new-old)>0.5
+ }
 }
 struct ReadingScrollMetrics: Equatable, Sendable {
  var offset:Double

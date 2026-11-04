@@ -8,11 +8,62 @@ import ObjectiveC
   static var timer: Timer?
   static weak var pager: UIScrollView?
   static var previous: CFTimeInterval = 0
+  static var lastChatGeometry: CFTimeInterval = 0
+  static var completedReplies: Set<String> = []
   static let root = "__AUDIT_ROOT__"
   static var run: String { ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] ?? "manual" }
   static func mark(_ name: String, _ fields: [String: Any] = [:]) {
     var row = fields; row["event"] = name; row["time"] = CACurrentMediaTime(); events.append(row)
     if name != "frame" { flush() }
+  }
+  static func microphoneLevel(_ measured: Double) -> Double {
+    guard ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" else { return measured }
+    // Deterministic presentation data for the clearly labeled synthetic scene.
+    // All ordinary recording scenes retain the actual microphone measurement.
+    let time = CACurrentMediaTime()
+    return max(0, min(1, 0.45 + 0.30 * sin(time * 7) + 0.18 * sin(time * 13)))
+  }
+  static func chatGeometry(distance: Double, height: Double) {
+    let now = CACurrentMediaTime()
+    guard now - lastChatGeometry >= 0.1 else { return }
+    lastChatGeometry = now
+    mark("chat-geometry", ["distance": distance, "height": height])
+  }
+  static func completedReply(_ message: ServiceMessage?) {
+    guard let message, message.role == "assistant",
+      let range = message.text.range(of: "TAIL-[0-9A-Fa-f-]{36}", options: .regularExpression) else { return }
+    let marker = String(message.text[range])
+    guard completedReplies.insert(marker).inserted else { return }
+    mark("chat-reply-complete", ["marker": marker])
+    Task { @MainActor in
+      for probe in 1...3 {
+        try? await Task.sleep(for: .milliseconds(300))
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+          for window in scene.windows where !window.isHidden {
+            if let scroll = visibleConversationScroll(window, window: window) {
+              let distance = max(0, scroll.contentSize.height - scroll.contentOffset.y
+                - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+              mark("chat-reply-viewport", ["marker": marker, "probe": probe, "distance": distance,
+                "class": String(describing: type(of: scroll)), "window": String(describing: type(of: window)),
+                "contentHeight": scroll.contentSize.height, "offset": scroll.contentOffset.y,
+                "height": scroll.bounds.height, "bottomInset": scroll.adjustedContentInset.bottom])
+            }
+          }
+        }
+      }
+    }
+  }
+  static func visibleConversationScroll(_ view: UIView, window: UIWindow) -> UIScrollView? {
+    guard !view.isHidden, view.alpha > 0.01 else { return nil }
+    if let scroll = view as? UIScrollView, !scroll.isPagingEnabled,
+      scroll.bounds.height > 150, scroll.contentSize.height > scroll.bounds.height {
+      let visible = scroll.convert(scroll.bounds, to: window).intersection(window.bounds)
+      if visible.width > window.bounds.width / 2, visible.height > 150 { return scroll }
+    }
+    for child in view.subviews {
+      if let scroll = visibleConversationScroll(child, window: window) { return scroll }
+    }
+    return nil
   }
   static func start() {
     guard link == nil else { return }
@@ -86,10 +137,12 @@ extension UIApplication {
   var body: some Scene {
     WindowGroup {
       Group {
-        if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
+        if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
         else { LiveWorkspace() }
       }
-        .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large)
+        .preferredColorScheme(ProcessInfo.processInfo.environment["TORMIE_QA_DARK"] == "1" ? .dark : .light)
+        .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_ACCESSIBILITY_TEXT"] == "1" ? .accessibility3 : (ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large))
     }
   }
 }
@@ -123,5 +176,39 @@ private struct QACaptureRecoveryScene: View {
       _ = await store.undoCapture(id)
 
     }
+  }
+}
+
+// Pure presentation fixture: no engine, socket, account or provider is started.
+private struct QAVoiceFocusScene: View {
+  @State private var capture = VoiceCapture()
+  @State private var store = WorkspaceStore()
+  @State private var closed = false
+  var body: some View {
+    GeometryReader { geometry in
+      ZStack(alignment: .bottom) {
+        Color(.systemGroupedBackground).ignoresSafeArea()
+        VStack(alignment: .leading, spacing: 18) {
+          Text("SYNTHETIC · Voice design preview").font(.caption).foregroundStyle(.secondary)
+          Text("A place for a passing thought.").font(.title2)
+          Text("Generated text and meter. No microphone or speech recognition is active.").font(.body)
+          Spacer()
+        }.padding(24)
+        if closed { Text("Synthetic recording closed").padding(40) }
+        else {
+          VoiceRecordingModule(capture: capture, store: store, cancelArmed: false, holding: false,
+            locked: true, maximumHeight: geometry.size.height - 72,
+            finish: { closed = true; capture.recording = false }, cancel: { closed = true; capture.recording = false })
+            .padding(16).padding(.bottom, 20)
+        }
+      }
+    }.task {
+      store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+        capabilities: .init(ai: false, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
+      store.transcribeNewVoice = true
+      capture.recording = true; capture.startedAt = Date()
+      capture.liveCaptionsAvailable = true; capture.liveCaptions = true
+      capture.liveTranscript = "明天下午去图书馆，把今天的想法留下来。 Then review the design together."
+    }.onDisappear { capture.recording = false }
   }
 }

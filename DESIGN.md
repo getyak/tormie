@@ -1,6 +1,6 @@
 # Tormie design baseline
 
-Latest native voice direction: the [November 4 refinement](docs/native-voice-refinement-2026-11-04.md) supersedes ordinary review-before-send and five-second creation Undo. Keep compact gesture feedback, directly playable voice cards and a quiet Transcript disclosure; provenance remains in inspection. Caption language belongs to the model, with no language picker. Live cloud captions and final provider transcription are visible choices; their text remains separate from original audio.
+Latest native voice direction: [focused voice and card actions](docs/superpowers/specs/2026-11-04-voice-focus-design.md) supersedes the Transcript disclosure and long-press expansion. Show recognized text above compact original audio, keep live Doubao text visible during capture, and lift a held card into a full scrolling preview with separate actions. Glass belongs to the floating capture controls; records remain readable content surfaces. Provenance stays in inspection. See [implementation and verification](docs/native-voice-focus-2026-11-04.md) for actual delivery status.
 
 Status: agent-selected working defaults, October 30, 2026. These rules guide the migrated prototypes and future design work. They are not a separate owner approval, a finished brand identity or evidence of a released product.
 

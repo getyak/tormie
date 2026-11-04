@@ -145,11 +145,22 @@ def prepare(root, revision, phase):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap")')
         if name == 'LiveWorkspace.swift':
+            text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in followTail(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); followTail(proxy) }')
+            text = text.replace('private func followTail(_ proxy: ScrollViewProxy) {', 'private func followTail(_ proxy: ScrollViewProxy) {\n    QAMetrics.mark("chat-follow-request", ["active": tracker.active, "following": tracker.policy.mayFollow, "distance": tracker.policy.distance])')
+            text = text.replace('latest.update(distance: new.bottomDistance, viewport: new.height)', 'QAMetrics.chatGeometry(distance: new.bottomDistance, height: new.height)\n      latest.update(distance: new.bottomDistance, viewport: new.height)')
+            text = text.replace('private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {', 'private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {\n    QAMetrics.mark("chat-settlement-request", ["afterContent": afterContent])')
+            start = text.find('private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {')
+            end = text.find('private func followTail(_ proxy: ScrollViewProxy) {', start)
+            if start >= 0 and end > start:
+                section = text[start:end].replace('scrollToBottom(proxy)', 'QAMetrics.mark("chat-settlement-execute"); scrollToBottom(proxy)')
+                text = text[:start] + section + text[end:]
             text = text.replace('Button(action: action) {', 'Button { QAMetrics.mark("return-latest"); action() } label: {')
             text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.mark("records-scroll", ["offset": new.offset, "height": new.viewportHeight, "top": new.topInset, "bottom": new.bottomInset, "visible": latest.visible])')
             text = text.replace('private func changePage(_ next: Int) {', 'private func changePage(_ next: Int) {\n    QAMetrics.mark("page-request", ["next": next])')
             text = text.replace('.onChange(of: tab) { _, _ in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)', '.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)\n      .onChange(of: configuration.isPressed) { _, next in QAMetrics.mark("press-state", ["pressed": next]) }')
+        if name == 'NativeCaptureControls.swift':
+            text = text.replace('levels.append(capture.microphoneLevel())', 'levels.append(QAMetrics.microphoneLevel(capture.microphoneLevel()))')
         if name == 'RecordSwipePriority.swift':
             text = text.replace('guard let gate, gate.state == .ended else { return }', 'guard let gate, gate.state == .ended else { return }; QAMetrics.mark("row-pan-ended")')
             if 'revealOwner' in text:
@@ -233,7 +244,7 @@ def run(args):
             if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
             time.sleep(0.1)
         config = json.loads(config_path.read_text()); seed_image(root, config)
-        metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps and weak pager-offset sampling; reduced-motion branch injected locally'}
+        metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps, weak pager sampling, bounded post-reply native viewport probes; reduced-motion branch injected locally; deterministic meter only in the synthetic recorder scene'}
         metadata['owner_approved_pause_exception'] = exception
         with (root / f'metadata-{args.phase}.json').open('x') as metadata_file:
             json.dump(metadata, metadata_file, indent=2)

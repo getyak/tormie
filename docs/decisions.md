@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-11-04 — Immersive voice and focused record actions
+
+The owner requested a more refined waveform, Liquid Glass voice capture, live speech-to-text before send, visible recognized text above compact saved audio, no Transcript label/disclosure, quiet retry and whole-card long-press actions. Long text must be fully readable in the held-card preview without Show more. These choices supersede earlier disclosure and hold-to-expand defaults.
+
+Implementation choices: retain the current Doubao bilingual transport; enable live text when no explicit cloud-caption preference exists, preserving opt-out and naming the streaming provider in the control. A custom focused overlay keeps full text in one scroller and Share/Copy/Edit/Reference/Original actions separately reachable. Shared account/version-scoped retry state prevents overlapping actions, and each restarted live stream retains previously recognized text. Original audio and source/version inspection remain separate. See [the implementation and evidence](native-voice-focus-2026-11-04.md); source work does not imply Simulator, service or TestFlight acceptance.
+
 ## 2026-11-04 — Persistent sign-in and faster return
 
 The owner requested long-lived Web/iOS sign-in and minimal login detours. Interactive sessions now use a 400-day sliding lifetime with daily-bounded renewal and stable credentials. Returning native users can reopen their previously verified, unexpired owner-bound cache before network checks; legacy identities still need online proof. Web discovery runs configuration and session requests concurrently, and temporary network recovery is separate from confirmed sign-out. Explicit logout, revocation, expected-account checks and fixed scoped-token expiry remain enforced. See [the plan and evidence](persistent-sign-in-2026-11-04.md). Merge, private-service deployment, TestFlight publication and physical-device evidence remain separate.

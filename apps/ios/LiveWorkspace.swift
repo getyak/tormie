@@ -7,6 +7,11 @@ import UniformTypeIdentifiers
 
 let liveInk = Color(red: 0.145, green: 0.165, blue: 0.157)
 let liveGreen = Color(red: 0.216, green: 0.353, blue: 0.294)
+let liveVoiceTint = Color(uiColor: UIColor { traits in
+  traits.userInterfaceStyle == .dark
+    ? UIColor(red: 0.58, green: 0.76, blue: 0.65, alpha: 1)
+    : UIColor(red: 0.216, green: 0.353, blue: 0.294, alpha: 1)
+})
 let liveSurface = Color(red: 0.961, green: 0.969, blue: 0.961)
 
 // Authentication and reading chrome use finite motion; paging and scrolling stay native.
@@ -361,6 +366,9 @@ struct AccountWorkspace: View {
   @State private var tab = 0
   @State private var sheet: WorkspaceSheet?
   @State private var editingRecord: ServiceRecord?
+  @State private var focusedRecord: RecordCardItem?
+  @State private var focusedIdentity: WorkspaceIdentity?
+  @State private var recordShare: RecordSharePayload?
   @State private var editingCapture: CaptureEditSelection?
   @State private var voiceCapture = VoiceCapture()
   @State private var voiceStartTask: Task<Void, Never>?
@@ -382,6 +390,79 @@ struct AccountWorkspace: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   var body: some View {
+    workspaceLifecycle
+      .onChange(of: store.state?.identity) { _, _ in focusedRecord = nil; focusedIdentity = nil; recordShare = nil }
+      .onChange(of: tab) { _, _ in focusedRecord = nil }
+      .onChange(of: scenePhase) { _, next in if next != .active { focusedRecord = nil } }
+  }
+  private var workspaceLifecycle: some View {
+    workspacePresentations
+    .task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
+    .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
+    .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
+    .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
+    .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onAppear { consumePendingEntry() }
+    .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: voiceActive) { _, active in
+      if !active { controls.dock.holdsPosition = false; voiceHolding = false; voiceLocked = false }
+    }
+    .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation() } }
+    .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
+    .onChange(of: voiceOver) { _, _ in restoreControls() }
+    .onDisappear(perform: releaseWorkspaceResources)
+  }
+  private func releaseWorkspaceResources() {
+    controls.restoreDock?.cancel()
+    voiceStartTask?.cancel()
+    voiceCapture.stop()
+  }
+  private var workspacePresentations: some View {
+    workspaceNavigation
+    .allowsHitTesting(focusedRecord == nil).accessibilityHidden(focusedRecord != nil)
+    .overlay { recordFocusOverlay }
+    .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+    .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { item in
+      switch item {
+      case .capture:
+        LiveCaptureSheet(store: store).presentationDetents([.medium, .large])
+      case .attachment:
+        LiveCaptureSheet(store: store, startWithAttachment: true).presentationDetents([.medium, .large])
+      case .photos:
+        LiveCaptureSheet(store: store, startWithPhotos: true).presentationDetents([.medium, .large])
+      case .video: VideoDiarySheet(store: store)
+      case .voice: LiveVoiceSheet(store: store)
+      case .settings: LiveSettings(store: store)
+      case .agentSpace: TormieAgentSpace(store: store)
+      case .captureDrafts: CaptureDraftLibrary(store: store)
+      case .search:
+        LiveSearch(store: store, onSelect: { record in
+          sheet = nil
+          reference(record)
+        })
+      }
+    }
+    .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
+      LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
+    }
+    .sheet(item: $editingCapture, onDismiss: { consumePendingEntry() }) { CaptureDraftEditor(store: store, selection: $0) }
+    .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute(); consumePendingEntry() }) { request in SystemCaptureEditor(request: request) }
+    .sheet(item: $remindedRecord, onDismiss: { reminders.finishOpen(); consumePendingEntry() }) { reminder in
+      ReminderOriginalView(store: store, reminder: reminder) { LiveAssetView(client: store.client, asset: $0, identity: store.state?.identity) }
+    }
+    .sheet(isPresented: $showSystemRecording, onDismiss: {
+      if systemVoiceFallback { systemVoiceFallback = false; sheet = .voice } else { consumePendingEntry() }
+    }) { SystemRecordingView(requestedID: systemRecordingID, foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
+    .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
+    .sheet(item: $recordShare) { RecordShareSheet(payload: $0) }
+    .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
+      attachmentActions
+    }
+    .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
+  }
+  private var workspaceNavigation: some View {
     NavigationStack {
       WorkspacePager(selection: $tab, reduceMotion: reduceMotion) {
         LiveRecords(store: store, isActive: tab == 0,
@@ -389,6 +470,11 @@ struct AccountWorkspace: View {
           onOpen: { record in Task { await store.open(record) } },
           onEdit: { record in
             if controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) { editingRecord = record }
+          },
+          onFocus: { item in
+            stopVoiceForNavigation()
+            focusedIdentity = store.state?.identity
+            withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.24)) { focusedRecord = item }
           },
           onScrollGeometry: scrollGeometry,
           onScrollActivity: scrollActivity, onReturnLatest: restoreControls)
@@ -427,59 +513,27 @@ struct AccountWorkspace: View {
           }
         }
     }.tint(liveInk)
-    .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
-    .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { item in
-      switch item {
-      case .capture:
-        LiveCaptureSheet(store: store).presentationDetents([.medium, .large])
-      case .attachment:
-        LiveCaptureSheet(store: store, startWithAttachment: true).presentationDetents([.medium, .large])
-      case .photos:
-        LiveCaptureSheet(store: store, startWithPhotos: true).presentationDetents([.medium, .large])
-      case .video: VideoDiarySheet(store: store)
-      case .voice: LiveVoiceSheet(store: store)
-      case .settings: LiveSettings(store: store)
-      case .agentSpace: TormieAgentSpace(store: store)
-      case .captureDrafts: CaptureDraftLibrary(store: store)
-      case .search:
-        LiveSearch(store: store, onSelect: { record in
-          sheet = nil
-          reference(record)
-        })
+  }
+  @ViewBuilder private var recordFocusOverlay: some View {
+      if let item = focusedRecord, let owner = focusedIdentity, owner == store.state?.identity {
+        FocusedRecordView(item: item, client: store.client, identity: owner,
+          onClose: closeFocusedRecord,
+          onReference: { closeFocusedRecord(); reference(item.record) },
+          onOpen: { closeFocusedRecord(); Task { await store.open(item.record) } },
+          onEdit: { closeFocusedRecord(); editingRecord = item.record },
+          onRetryTranscription: { request in
+            guard store.state?.identity == owner else { return false }
+            return await store.transcribeSavedVoice(item.record, requestID: request)
+          }, transcriptionState: store.voiceTextState(for: item.record),
+          onShare: { payload in if store.state?.identity == owner { recordShare = payload } })
+          .onChange(of: store.voiceTextState(for: item.record)) { old, next in
+            if old == .inProgress, next == .idle, focusedRecord?.id == item.id,
+              let updated = store.records.first(where: { $0.id == item.id }), updated.version > item.record.version {
+              focusedRecord = RecordCardItem(updated)
+            }
+          }
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
       }
-    }
-    .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
-      LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
-    }
-    .sheet(item: $editingCapture, onDismiss: { consumePendingEntry() }) { CaptureDraftEditor(store: store, selection: $0) }
-    .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute(); consumePendingEntry() }) { request in SystemCaptureEditor(request: request) }
-    .sheet(item: $remindedRecord, onDismiss: { reminders.finishOpen(); consumePendingEntry() }) { reminder in
-      ReminderOriginalView(store: store, reminder: reminder) { LiveAssetView(client: store.client, asset: $0, identity: store.state?.identity) }
-    }
-    .sheet(isPresented: $showSystemRecording, onDismiss: {
-      if systemVoiceFallback { systemVoiceFallback = false; sheet = .voice } else { consumePendingEntry() }
-    }) { SystemRecordingView(requestedID: systemRecordingID, foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
-    .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
-    .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
-      attachmentActions
-    }
-    .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
-    .task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
-    .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
-    .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
-    .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
-    .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onAppear { consumePendingEntry() }
-    .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onChange(of: voiceActive) { _, active in
-      if !active { controls.dock.holdsPosition = false; voiceHolding = false; voiceLocked = false }
-    }
-    .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation() } }
-    .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
-    .onChange(of: voiceOver) { _, _ in restoreControls() }
-    .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop() }
   }
   private var workspaceHeader: some View {
     GlassEffectContainer(spacing: 12) {
@@ -645,6 +699,9 @@ struct AccountWorkspace: View {
     voiceHolding = false; voiceLocked = false; voiceNotice = nil
     controls.dock.holdsPosition = false
   }
+  private func closeFocusedRecord() {
+    withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.22)) { focusedRecord = nil }
+  }
   private func applyControls() {
     controls.appearance.update(dock: controls.dock.collapsed, header: controls.header.collapsed)
   }
@@ -713,6 +770,7 @@ struct LiveRecords: View {
   var onReference: (ServiceRecord) -> Void
   var onOpen: (ServiceRecord) -> Void
   var onEdit: (ServiceRecord) -> Void = { _ in }
+  var onFocus: (RecordCardItem) -> Void = { _ in }
   var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
   var onReturnLatest: () -> Void = {}
@@ -739,7 +797,9 @@ struct LiveRecords: View {
             LiveRecordRow(
               item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
-              onEdit: { onEdit(item.record) })
+              onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
+              onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
+              transcriptionState: store.voiceTextState(for: item.record))
               .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
               .listRowSeparator(.hidden).listRowBackground(Color.clear)
               .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -806,6 +866,7 @@ private struct PendingRecordSection: View {
         ForEach(store.pending) { capture in
           VStack(alignment: .leading, spacing: 8) {
             if capture.kind == "audio", let media = capture.localMedia {
+              if let text = media.transcript?.text, !text.isEmpty { Text(text).font(.body).lineSpacing(3) }
               LocalVoicePlayer(store: store, media: media)
             } else {
               Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
@@ -848,24 +909,29 @@ struct SourcePresentation: Identifiable {
   var policy = ChatFollowPolicy()
   var interactionRevision = 0
   var active = false
+  var settlementRevision = 0
+  var settlement: Task<Void, Never>?
+  var settlementRequiresGap = true
 }
 private struct ConversationViewport: Equatable {
   let bottomDistance: Double
   let height: Double
-  let contentHeight: Double
 }
 struct LiveConversation: View {
   @Bindable var store: WorkspaceStore
   var isActive = true
   @State private var tracker = ConversationScrollTracker()
-  @State private var position = ScrollPosition(edge: .bottom)
   @State private var source: SourcePresentation?
   @State private var latest = LatestScrollState()
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 14) {
+    ScrollViewReader { proxy in conversationContent(proxy) }
+  }
+  private func conversationContent(_ proxy: ScrollViewProxy) -> some View {
+    let newestMessageID = store.messages.last?.id
+    return List {
+      Group {
         WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.pendingMessages.isEmpty)
         if store.nextMessageCursor != nil {
           Button("Load older messages") {
@@ -879,7 +945,7 @@ struct LiveConversation: View {
                 store.state?.identity == owner, let anchor,
                 store.messages.first?.id != anchor,
                 store.messages.contains(where: { $0.id == anchor }) else { return }
-              position.scrollTo(id: anchor, anchor: .top)
+              proxy.scrollTo(anchor, anchor: .top)
             }
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
@@ -889,6 +955,13 @@ struct LiveConversation: View {
               source = SourcePresentation(reference: reference,
                 originID: "message:" + message.id + ":" + reference.contextKey)
             }).id(message.id)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { old, new in
+              // Native rows can obtain their actual height after the message
+              // update hook. Follow that measurement, rather than an estimate.
+              if message.id == newestMessageID, abs(new - old) > 0.5 {
+                settleViewport(proxy, afterContent: true)
+              }
+            }
         }
         ForEach(store.pendingMessages) { message in
           VStack(alignment: .trailing, spacing: 6) {
@@ -939,11 +1012,23 @@ struct LiveConversation: View {
           Text("Tormie can’t reply right now. Your messages are still saved.")
             .font(.footnote).foregroundStyle(.secondary)
         }
-        Color.clear.frame(height: 1).id("bottom")
-      }.scrollTargetLayout().padding(.horizontal, 20).padding(.top, 76).padding(.bottom, 16)
+      }
+      .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 14, trailing: 20))
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+      Color.clear.frame(height: 17).id("bottom")
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
-    .scrollPosition($position)
-    .defaultScrollAnchor(.bottom, for: .initialOffset)
+    .listStyle(.plain)
+    .listRowSpacing(0)
+    .buttonStyle(.plain)
+    .environment(\.defaultMinListRowHeight, 0)
+    .scrollContentBackground(.hidden)
+    .contentMargins(.horizontal, 0, for: .scrollContent)
+    .contentMargins(.top, 76, for: .scrollContent)
+    .contentMargins(.bottom, 0, for: .scrollContent)
     .defaultScrollAnchor(.bottom, for: .alignment)
     .defaultScrollAnchor(nil, for: .sizeChanges)
     .scrollDismissesKeyboard(.immediately)
@@ -964,52 +1049,52 @@ struct LiveConversation: View {
     }
     .onScrollGeometryChange(for: ConversationViewport.self, of: {
       ConversationViewport(bottomDistance: max(0, Double($0.contentSize.height - $0.contentOffset.y
-        - $0.containerSize.height + $0.contentInsets.bottom)), height: Double($0.containerSize.height),
-        contentHeight: Double($0.contentSize.height))
+        - $0.containerSize.height + $0.contentInsets.bottom)), height: Double($0.containerSize.height))
     }) { old, new in
       latest.update(distance: new.bottomDistance, viewport: new.height)
       tracker.policy.geometry(distance: new.bottomDistance)
-      if old.height != new.height || old.contentHeight != new.contentHeight {
-        settleViewport()
+      if tracker.policy.shouldSettleViewport(from: old.height, to: new.height) {
+        settleViewport(proxy)
       }
     }
     .onScrollPhaseChange { old, phase in
       let touching = phase == .tracking || phase == .interacting
       let wasTouching = old == .tracking || old == .interacting
-      if touching && !wasTouching { tracker.interactionRevision &+= 1 }
+      if touching && !wasTouching { tracker.interactionRevision &+= 1; cancelViewportSettlement() }
       // A tap on an input tool is contact, not a decision to browse history.
       if phase == .interacting || phase == .decelerating { tracker.policy.userPhase(scrolling: true) }
       else if phase == .idle { tracker.policy.userPhase(scrolling: false) }
     }
-    .onAppear { tracker.active = isActive; settleViewport() }
+    .onAppear { tracker.active = isActive; followTail(proxy) }
     .onChange(of: isActive) { _, active in
       tracker.active = active
-      if active { followTail() }
+      if active { followTail(proxy) }
       if !active {
+        cancelViewportSettlement()
         tracker.policy.userPhase(scrolling: false)
         tracker.interactionRevision &+= 1
       }
     }
     .onDisappear {
+      cancelViewportSettlement()
       tracker.policy.userPhase(scrolling: false)
       tracker.active = false
       tracker.interactionRevision &+= 1
     }
-    .onChange(of: store.replyRevision) { _, _ in followTail() }
-    .onChange(of: store.messages.last?.id) { _, _ in followTail() }
+    .onChange(of: store.replyRevision) { _, _ in followTail(proxy) }
+    .onChange(of: store.messages.last?.id) { _, _ in followTail(proxy) }
     .onChange(of: store.pendingMessages.count) { old, new in
       if new > old, tracker.active {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
-        position.scrollTo(edge: .bottom)
+        followTail(proxy)
       }
     }
     .overlay(alignment: .bottomTrailing) {
       ReturnToLatestButton(state: latest, symbol: "arrow.down", identifier: "chat-latest") {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
-        if reduceMotion { position.scrollTo(edge: .bottom) }
-        else { withAnimation(.smooth(duration: 0.32)) { position.scrollTo(edge: .bottom) } }
+        followTail(proxy)
       }.padding(.trailing, 20).padding(.bottom, 12)
     }
     .sheet(item: $source) { selected in
@@ -1023,18 +1108,45 @@ struct LiveConversation: View {
       }
     }
   }
-  private func settleViewport() {
+  private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {
+    guard tracker.active, tracker.policy.mayFollow,
+      afterContent || tracker.policy.distance > 1 else { return }
+    // A viewport change can coalesce a pending content correction, but must
+    // retain its obligation even while geometry still describes the old rows.
+    let requiresGap = !afterContent && (tracker.settlement == nil || tracker.settlementRequiresGap)
+    cancelViewportSettlement()
+    tracker.settlementRequiresGap = requiresGap
     let revision = tracker.interactionRevision
-    Task { @MainActor in
-      await Task.yield()
-      guard tracker.active, tracker.interactionRevision == revision else { return }
+    let settlement = tracker.settlementRevision
+    tracker.settlement = Task { @MainActor in
+      defer { if tracker.settlementRevision == settlement { tracker.settlement = nil } }
+      do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+      guard !Task.isCancelled, tracker.active, tracker.interactionRevision == revision,
+        tracker.settlementRevision == settlement, tracker.policy.mayFollow,
+        !requiresGap || tracker.policy.distance > 1 else { return }
       // Historical reading keeps the native content offset. Re-anchoring a
       // visible message to its top loses the reader's position within it.
-      if tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
+      scrollToBottom(proxy)
     }
   }
-  private func followTail() {
-    if tracker.active, tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
+  private func cancelViewportSettlement() {
+    tracker.settlementRevision &+= 1
+    tracker.settlement?.cancel()
+    tracker.settlement = nil
+    tracker.settlementRequiresGap = true
+  }
+  private func followTail(_ proxy: ScrollViewProxy) {
+    if tracker.active, tracker.policy.mayFollow {
+      scrollToBottom(proxy)
+      settleViewport(proxy, afterContent: true)
+    }
+  }
+  private func scrollToBottom(_ proxy: ScrollViewProxy) {
+    // Target the final native row without a persistent position constraint
+    // during keyboard or reading gestures.
+    var transaction = Transaction(animation: nil)
+    transaction.disablesAnimations = true
+    withTransaction(transaction) { proxy.scrollTo("bottom", anchor: .bottom) }
   }
 }
 

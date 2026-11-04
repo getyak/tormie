@@ -7,9 +7,10 @@ import UIKit
 struct RecordSwipePriority: UIViewRepresentable {
   let recordID: String
   let isActive: Bool
+  var onHold: (() -> Void)? = nil
   func makeUIView(context: Context) -> SwipePriorityView { SwipePriorityView() }
   func updateUIView(_ view: SwipePriorityView, context: Context) {
-    view.configure(recordID: recordID, isActive: isActive)
+    view.configure(recordID: recordID, isActive: isActive, onHold: onHold)
   }
   static func dismantleUIView(_ view: SwipePriorityView, coordinator: ()) { view.detach() }
 }
@@ -18,6 +19,8 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   private weak var listScroll: UIScrollView?
   private weak var pagingPan: UIGestureRecognizer?
   private var gate: UIPanGestureRecognizer?
+  private var hold: UILongPressGestureRecognizer?
+  private var onHold: (() -> Void)?
   private var swipeWasRevealed = false
   private var recordID: String?
   private var active = false
@@ -27,9 +30,10 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     isAccessibilityElement = false
   }
   required init?(coder: NSCoder) { nil }
-  func configure(recordID: String, isActive: Bool) {
+  func configure(recordID: String, isActive: Bool, onHold: (() -> Void)?) {
     if self.recordID != recordID { detach(); self.recordID = recordID }
     active = isActive
+    self.onHold = onHold
     if active { resolve() } else { detach() }
   }
   override func didMoveToWindow() {
@@ -66,13 +70,33 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     // hierarchy. Observe the List, then restrict each observer to its own row.
     scroll.addGestureRecognizer(gate)
     self.gate = gate
+    if onHold != nil {
+      let hold = UILongPressGestureRecognizer(target: self, action: #selector(didHold(_:)))
+      hold.minimumPressDuration = 0.5
+      hold.allowableMovement = 10
+      hold.delaysTouchesBegan = false
+      hold.delaysTouchesEnded = false
+      hold.cancelsTouchesInView = true
+      hold.delegate = self
+      row.addGestureRecognizer(hold)
+      self.hold = hold
+    }
+  }
+  @objc private func didHold(_ gesture: UILongPressGestureRecognizer) {
+    guard gesture.state == .began, active else { return }
+    onHold?()
   }
   func detach() {
     if let gate { gate.isEnabled = false; gate.view?.removeGestureRecognizer(gate) }
+    if let hold { hold.isEnabled = false; hold.view?.removeGestureRecognizer(hold) }
+    hold = nil
     gate = nil; cell = nil; listScroll = nil; pagingPan = nil
     swipeWasRevealed = false
   }
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    if gestureRecognizer === hold {
+      return active && listScroll?.isDragging != true && listScroll?.isDecelerating != true
+    }
     guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
     let velocity = pan.velocity(in: pan.view)
     // Failing here releases an unrevealed leftward drag to the native pager,
@@ -81,6 +105,10 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
       revealed: swipeWasRevealed)
   }
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    if gestureRecognizer === hold {
+      guard active, let cell, cell.window === window,
+        cell.bounds.contains(touch.location(in: cell)), !cell.configurationState.isSwiped else { return false }
+    }
     if gestureRecognizer === gate {
       guard active, let cell, let listScroll, cell.window === window,
         cell.convert(cell.bounds, to: listScroll).contains(touch.location(in: listScroll)) else { return false }
@@ -98,8 +126,9 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   }
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
     shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+    if gestureRecognizer === hold || other === hold { return false }
     // Swipe-action recognizers may be installed above the collection view. The
     // row observer cooperates with them, while the page pan keeps its priority rule.
-    other !== pagingPan
+    return other !== pagingPan
   }
 }
