@@ -1,37 +1,50 @@
 # Focused voice capture and record actions
 
-Status: GET-386 implementation is available in draft [PR #26](https://github.com/getyak/tormie/pull/26), source `72b6fdd`. No merge, Simulator build/UI acceptance, service activation or TestFlight publication is claimed.
+GET-386 is implemented in [PR #26](https://github.com/getyak/tormie/pull/26). Serial local acceptance passed on source `24f97804bc4cd699dced4508d383821a05714d05`. Hosted CI remains blocked by the GitHub account billing/spending gate. No merge, service activation or TestFlight publication is claimed.
 
 ## Behavior
 
-The bottom capture dock, standalone voice sheet and conversation voice sheet reuse one recording module. The recorder floats on native Liquid Glass with a solid reduced-transparency fallback. A tapered history of actual microphone power, restrained status/timer and visible live words give feedback. Send/Cancel live outside scrolling content; large accessibility text stacks them. Live Doubao speech-to-text defaults on when no explicit preference exists; an explicit opt-out remains respected. The visible control names Doubao and describes microphone streaming in its accessibility hint. Recognition remains bilingual and model-selected. A live-preview failure offers a small retry, preserving all words recognized before the restarted stream. Original audio remains independent of live text and final provider transcription.
+The bottom dock and both voice sheets share one native Liquid Glass recorder with an opaque reduced-transparency fallback. A tapered history of measured microphone power, a quiet timer and visible live words provide feedback. Send and Cancel stay outside scrolling content and stack at accessibility text sizes. New live-text preferences default on; explicit opt-out remains respected. The control identifies Doubao streaming. Recognition keeps the existing bilingual model. Retrying live text preserves words from the previous stream; original audio remains independent of live text and final transcription.
 
-Record cards and sent conversation attachments show recognized text first, followed by a compact player with real seeking/duration/loading/error states. There is no Transcript disclosure. Provenance remains in original/version inspection. A failed saved transcription uses quiet inline progress/retry. Retry ownership and request identity belong to the workspace's account and exact source version, so a second presentation cannot issue another request while the first is running. A reopened preview observes the same progress and successful new text version.
+Saved cards and conversation audio attachments show recognized text above a compact player with seeking, duration, loading and error states. There is no Transcript heading or disclosure. Original/version inspection retains provenance. Saved transcription retries share progress, failure and a stable request identity across row and focused views, scoped to the account and exact source version. Unavailable transcription also produces a visible retry state without issuing an HTTP request. Late replies after account changes are rejected.
 
-Holding anywhere on the card opens its focused reading/action surface. The explicit ellipsis opens the same surface. Full text has no Show more and scrolls separately from the actions. Share, Copy, Edit, Reference and Original remain reachable. The underlying feed/pager/chrome do not receive input or accessibility focus until it closes. Close, outside tap and accessibility escape dismiss it; account/navigation/scene changes release focus. System sharing is owned by the workspace rather than the focused view. An exported audio file is retained through the Activity controller's lifetime and cleaned afterward, including cancellation. Sharing opens system choices and does not itself send a message.
+Holding the card, including its timestamp or padding, lifts it over the workspace; the ellipsis opens the same surface. Full text scrolls independently of Share, Copy, Edit, Reference and Original actions, with no Show More inside the focused card. Background input and accessibility are suspended. Close, outside tap and accessibility escape dismiss it; identity, navigation and scene changes release focus. Workspace-owned system sharing retains an exported audio file until the activity controller finishes or cancels, then cleans it. Opening system choices does not send a message.
 
-## Design and implementation
+## Interaction fixes found during acceptance
+
+The original SwiftUI priority hold could interpret a short tap as a hold when touch-up delivery was delayed, and could cancel a page drag. A cell-owned UIKit long-press recognizer now coordinates with the existing row bridge, rejects list dragging/deceleration and revealed swipe actions, and detaches on reuse. Existing taps, double taps, row actions and direct controls retain their routing.
+
+Full acceptance also reproduced intermittent conversation layout stalls on keyboard changes and Return to latest. Same-case CPU samples showed SwiftUI transaction flushing and lazy-stack placement; removing repeated viewport requests alone did not resolve every case. Conversation messages now use independent native List rows with stable IDs, explicit button styles and the existing Reader-based history/follow policy. One-shot sentinel positioning replaces the persistent scroll target, and the hidden page no longer requests initial bottom convergence. Native rows retain virtualization.
+
+Bottom corrections coalesce after real content/viewport updates and cancel on contact, deactivation or changed interaction revision. Content corrections retain their obligation when cached geometry still describes old rows; viewport-only requests keep their gap check. A request-unique synthetic completion and subsequent native viewport probes verify the new reply, without confusing an older response or pre-send geometry. The latest row’s measured height also requests a guarded correction after native row measurement. Targeted history, repeated-keyboard and fresh-reply checks passed on `24f9780`.
+
+## Verification
+
+The owner explicitly authorized this serial local build/Simulator exception while retaining the incident-owned global pause. Its SHA-256 before and after each batch is recorded. The existing Primary iPhone was borrowed and is left running. All service data, media, live words and recorder meter presentation fixtures are synthetic. The recorder fixture opens no microphone or ASR connection.
+
+Final local source: `24f97804bc4cd699dced4508d383821a05714d05`.
+
+- `npm run check`: passed.
+- Full `bash apps/ios/test.sh`: passed, including 50 interaction-core, 16 live-caption, 7 caption-audio, 3 live-caption protocol and 15 saved-voice retry checks. The protocol/retry fixtures use loopback services, without a real provider.
+- `bash apps/ios/build.sh`: passed for the iOS Simulator application.
+- `bash apps/ios/verify-extensions.sh`: passed for the embedded application, Share extension and Widgets.
+- Optimized Release Simulator interaction suite, phase `acceptance-o`: **21 passed, 0 failures**, including long holds, metadata holds, full/Unicode/100,000+ character text, system sharing, independent actions, tap/double-tap/button routing, paging/swipe cancellation, accessibility size/reduced motion, synthetic light/dark recorder, recovered audio playback, repeated keyboard dismissal, paused historical reading and request-correlated reply following. The native conversation viewport is measured after that unique reply completes.
+- Audit-runner boundary tests: 5 passed. They cover preserving the pause, reserving failed evidence phases, source-revision isolation and exact process ownership.
+- Independent source review led to fixes for retry ownership, live-text continuation, exported-audio lifetime and test correlation. The latest reviewed production and QA changes have no confirmed P0/P1/P2 finding.
+
+Unique logs, screenshots, source snapshots, CPU samples, failed attempts and xcresults are retained in the task evidence archive. Early full-suite failures remain separate from later passing targeted checks; no failed phase is overwritten. The acceptance-b sample was taken after a later test launched and is not evidence of its original hang. The acceptance-e keyboard and acceptance-h repeated-keyboard samples target their actual failing cases. The unsuccessful scrolling-i/j and native-rows-l attempts are retained, including the measured post-reply gap before its correction; acceptance-k also retains the later intermittent gap that led to observing actual row height.
+
+Physical microphone/ASR quality, device touch feel, VoiceOver, haptics and frame pacing remain unverified. Simulator and loopback evidence do not establish those properties or service deployment readiness.
+
+## Hosted gate and delivery
+
+For source `24f9780`, [service/Web CI](https://github.com/getyak/tormie/actions/runs/41799417833) and [native interaction CI](https://github.com/getyak/tormie/actions/runs/41799418266) were rejected before executing their jobs. The annotations report failed recent account payments or a spending limit that needs increasing. Billing, branch protection and check status were not changed.
+
+GET-386 remains In Progress with need human for that external gate. Latest applicable hosted checks must pass before merging; local acceptance does not replace them. No private account, resident service, DNS, distribution or TestFlight action was performed.
+
+## Design references
 
 - [Design choices and boundaries](superpowers/specs/2026-11-04-voice-focus-design.md)
 - [Implementation plan](superpowers/plans/2026-11-04-voice-focus.md)
+- Apple API reference: [ScrollViewReader](https://developer.apple.com/documentation/swiftui/scrollviewreader), [List](https://developer.apple.com/documentation/swiftui/list).
 - Apple guidance: [custom Liquid Glass](https://developer.apple.com/documentation/SwiftUI/Applying-Liquid-Glass-to-custom-views), [context menus](https://developer.apple.com/design/human-interface-guidelines/context-menus).
-
-## Evidence and remaining gates
-
-Evidence is limited to the named source and host checks. The incident-owned `.agent-pause` remains intact. No local full app build, Simulator execution, private account access, actual microphone capture, new real provider call, service restart or distribution has been substituted for that gate.
-
-- Repository source/resource/document validation passed, including the final design/evidence links.
-- New live-text continuation regression was observed failing before implementation. All **16** live-caption host checks then passed, including partial replacement, Unicode and preservation across restarts.
-- New shared-retry regression was observed failing before implementation. All **11** host/loopback HTTP checks then passed: shared progress/failure, no duplicate request, stable identity across reopened presentations, successful new version and rejected late sign-out response. No provider is called.
-- Audit-runner unit checks: **5 passed**, with mocked pause/identity/preflight state. Their sample exception text is test data, not authorization for this work.
-- Initial incomplete-source SDK type checking failed on missing dependencies. Complete-source type checking then identified an oversized SwiftUI workspace expression; presentation/observer composition was split into bounded view expressions. The final complete production Swift source set and synthetic QA host passed type checking against the iOS 26 Simulator SDK. This is source type checking, with no app build, resource/signing validation or Simulator launch.
-- Independent source review found and led to fixes for retry ownership, lost words after live-text restart and short audio-share file lifetime. Review produced no build/device evidence.
-- Updated/new UI cases cover text/metadata holds, full text, sharing/editing, Unicode/huge records and synthetic recorder presentation. Dedicated accessibility-size injection reaches stacked controls, unlike the older `.xxxLarge` fixture. These cases are written and not yet executed. The recorder fixture starts no microphone, network socket, ASR or private account.
-
-Full native tests, optimized Simulator build/rendered UI, physical audio/VoiceOver/haptics/frame pacing, latest applicable hosted CI and native distribution remain distinct unverified gates. GET-386 stays open until its acceptance is actually complete.
-
-## Hosted gate and current handoff
-
-Both workflows for source `72b6fdd` completed without starting a job: [service/Web](https://github.com/getyak/tormie/actions/runs/41770666411) and [native interaction](https://github.com/getyak/tormie/actions/runs/41770666380). Their failure annotations state that recent account payments failed or the spending limit needs increasing. This is a platform gate, not a test failure or a hosted test success. No billing, branch protection or check status was altered.
-
-GET-386 remains In Progress with `need human`. The current chat has an explicit pending request for a one-run serialized local build/Simulator exception while retaining the shared incident pause. No exception has been assumed. The registered local evidence directory is `/private/tmp/ai-test-GET-386.D2redY`; it retains host logs, source type-check attempts, the synthetic retry cache and exact CI annotations. Keep this worktree and evidence while acceptance remains open.

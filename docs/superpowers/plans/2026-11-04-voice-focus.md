@@ -12,7 +12,7 @@
 - English-first copy; preserve exact original records and ownership.
 - Existing provider and journal; no new framework or dependency.
 - Preserve explicit live-text opt-out; visibly identify Doubao streaming.
-- Incident pause limits current execution to lightweight source checks.
+- Preserve the incident pause. The owner explicitly authorized this task’s serial local build and Simulator acceptance exception in the current chat.
 
 ## Review Focus
 
@@ -46,4 +46,6 @@
 - [x] Run repository checks and focused native source/logic checks within the resource pause.
 - [x] Obtain independent review and fix confirmed material findings.
 - [x] Record exact evidence and open Simulator/CI gates; create linked PR and read back Linear state.
-- [ ] Run serialized Simulator build/UI only if the pause is lifted or this chat grants a one-run exception; merge only after applicable gates pass.
+- [x] Run serial native tests and Simulator application build under the explicit owner exception; preserve the pause and all failed-attempt evidence.
+- [x] Complete the serial full native suite, application/extension builds and all 21 Simulator interaction cases on 24f9780; record the receipt and preserve the pause.
+- [ ] Merge only after the latest applicable hosted gates pass; GitHub account billing/spending currently prevents execution.
