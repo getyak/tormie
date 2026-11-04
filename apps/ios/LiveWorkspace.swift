@@ -397,7 +397,7 @@ struct AccountWorkspace: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
-  var body: some View {
+  private var workspaceNavigation: some View {
     NavigationStack {
       WorkspacePager(selection: $tab, reduceMotion: reduceMotion) {
         LiveRecords(store: store, isActive: tab == 0,
@@ -454,7 +454,10 @@ struct AccountWorkspace: View {
               .font(.subheadline).padding(12).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 62)
           }
         }
-    }.tint(liveInk)
+    }
+  }
+  private var workspacePresentation: some View {
+    workspaceNavigation.tint(liveInk)
     .allowsHitTesting(focusedRecord == nil).accessibilityHidden(focusedRecord != nil)
     .overlay { recordFocusOverlay }
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
@@ -495,7 +498,9 @@ struct AccountWorkspace: View {
       attachmentActions
     }
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
-    .task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
+  }
+  var body: some View {
+    workspacePresentation.task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
     .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
