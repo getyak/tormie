@@ -16,6 +16,12 @@ import Foundation
     store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: false, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
     let record = ServiceRecord(id: "11111111-1111-4111-8111-111111111111", text: "", kind: "audio", capturedAt: "2026-11-04T00:00:00Z", version: 1)
     store.state?.records = [record]
+    let advertisedVoice = store.config
+    store.config = nil
+    check(!(await store.transcribeSavedVoice(record, requestID: UUID())), "Unavailable startup configuration does not request ASR")
+    check(store.voiceTextState(for: record) == .failed, "Unavailable capability gives every Retry presentation a failure state")
+    check(!FileManager.default.fileExists(atPath: control.appendingPathComponent("request-1").path), "Unavailable capability cannot reach the service")
+    store.config = advertisedVoice
     func waitFor(_ name: String) async throws {
       for _ in 0..<300 {
         if FileManager.default.fileExists(atPath: control.appendingPathComponent(name).path) { return }
@@ -27,7 +33,10 @@ import Foundation
     let first = Task { await store.transcribeSavedVoice(record, requestID: UUID()) }
     try await waitFor("request-1")
     check(store.voiceTextState(for: record) == .inProgress, "All presentations see one in-progress transcription")
+    store.config = nil
     check(!(await store.transcribeSavedVoice(record, requestID: UUID())), "Another presentation cannot start overlapping ASR")
+    check(store.voiceTextState(for: record) == .inProgress, "A capability refresh cannot replace an active attempt with a failure")
+    store.config = advertisedVoice
     check(!FileManager.default.fileExists(atPath: control.appendingPathComponent("request-2").path), "Duplicate retry never reaches the service")
     try release(1)
     check(!(await first.value), "A failed provider response stays recoverable")

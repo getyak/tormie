@@ -169,7 +169,7 @@ struct LiveRecordRow: View {
         }
       }.font(.caption).frame(minHeight: 44)
       if transcriptionState == .failed {
-        Text("Couldn’t get the text. Your audio is safe; try again when connected.")
+        Text("Couldn’t get the text. Your audio is safe; try again later.")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
     }

@@ -952,9 +952,13 @@ private struct SavedVoiceTextKey: Hashable {
     return result
   }
   func transcribeSavedVoice(_ record: ServiceRecord, requestID: UUID) async -> Bool {
-    guard let client, let owner = state?.identity, canTranscribeVoice, config?.voice?.recordTranscript == true else { return false }
+    guard let owner = state?.identity else { return false }
     let key = voiceTextKey(record, owner: owner)
     guard savedVoiceTextStates[key] != .inProgress else { return false }
+    guard let client, canTranscribeVoice, config?.voice?.recordTranscript == true else {
+      savedVoiceTextStates[key] = .failed
+      return false
+    }
     let stableID = savedVoiceRequestIDs[key] ?? requestID
     savedVoiceRequestIDs[key] = stableID
     savedVoiceTextStates[key] = .inProgress

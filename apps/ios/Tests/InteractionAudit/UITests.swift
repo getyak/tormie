@@ -373,12 +373,15 @@ import XCTest
   func test17SyntheticGlassVoiceAndLiveText() {
     launch(voice: true)
     XCTAssertTrue(app.staticTexts["voice-live-transcript"].label.contains("明天"))
-    let liveText = app.buttons["voice-live-captions"]
-    XCTAssertEqual(liveText.value as? String, "On")
+    snapshot("synthetic-glass-voice-before-toggle")
+    try? app.debugDescription.write(toFile: root + "/" + phase + "-voice-hierarchy.txt", atomically: true, encoding: .utf8)
+    let liveText = app.descendants(matching: .any)["voice-live-captions"].firstMatch
+    XCTAssertTrue(liveText.waitForExistence(timeout: 5))
+    XCTAssertTrue(["on", "1"].contains((liveText.value as? String ?? "").lowercased()))
     liveText.tap()
-    XCTAssertEqual(liveText.value as? String, "Off")
+    XCTAssertTrue(["off", "0"].contains((liveText.value as? String ?? "").lowercased()))
     liveText.tap()
-    XCTAssertEqual(liveText.value as? String, "On")
+    XCTAssertTrue(["on", "1"].contains((liveText.value as? String ?? "").lowercased()))
     XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
     XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
     snapshot("synthetic-glass-voice-live-text")
