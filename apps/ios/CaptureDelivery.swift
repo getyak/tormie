@@ -17,9 +17,12 @@ struct CaptureDraftLibrary: View {
     NavigationStack {
       List {
         ForEach(store.captureDrafts) { draft in
+          let kind = draft.kind ?? draft.localMedia?.kind
+          let title = kind == "audio" ? "Voice draft" : (kind == "video" ? "Video draft" : (draft.localMedia?.filename ?? "Capture draft"))
+          let symbol = kind == "audio" ? "waveform" : (kind == "video" ? "video" : (kind == "image" ? "photo" : "doc"))
           Button { selected = .record(draft) } label: {
-            Label(draft.text.isEmpty ? (draft.kind == "video" ? "Video draft" : "Voice draft") : draft.text,
-              systemImage: draft.kind == "video" ? "video" : "waveform").lineLimit(2).frame(minHeight: 44)
+            Label(draft.text.isEmpty ? title : draft.text,
+              systemImage: symbol).lineLimit(2).frame(minHeight: 44)
           }
         }
         ForEach(store.unsentMessageDrafts) { draft in
@@ -58,7 +61,9 @@ struct CaptureDraftEditor: View {
           switch selection {
           case .record(let capture):
             if capture.kind == "video", let player { VideoPlayer(player: player).frame(height: 240) }
-            else if let file { ChatAudioPlayer(localURL: file, title: "Original recording") }
+            else if capture.kind == "image", let media = capture.localMedia { ChatLocalImage(store: store, media: media, height: 240, opensViewer: true) }
+            else if capture.kind == "audio", let file { ChatAudioPlayer(localURL: file, title: "Original recording") }
+            else if let media = capture.localMedia { Label(media.filename, systemImage: "doc") }
             Text(capture.transcriptProvider == nil ? "Caption" : "Transcript · editable").font(.caption).foregroundStyle(.secondary)
           case .message(let message):
             ForEach(message.attachments ?? []) { media in
@@ -81,7 +86,9 @@ struct CaptureDraftEditor: View {
               Task {
                 let saved: Bool
                 switch selection {
-                case .record(let item): saved = await store.resendCapture(item, text: text)
+                case .record(let item):
+                  saved = await store.resendCapture(item, text: text)
+                  if saved, store.recordDraft == item.text { store.recordDraft = "" }
                 case .message(let item): saved = await store.resendMessage(item, text: text)
                 }
                 sending = false

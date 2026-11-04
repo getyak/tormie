@@ -42,6 +42,8 @@ import Foundation
     check(String(tasks.first!.text.characters) == "Done", "task markers do not duplicate their visual checkboxes")
     check(ChatMarkdown.parse("Before\n\n---\n\nAfter").contains { $0.isRule }, "horizontal rules retain their section boundary")
     check(ChatMarkdown.previewText("# Heading\n\n**Strong** and `code`") == "Heading\nStrong and code", "quote previews omit Markdown control characters while preserving words")
+    let humanQuote = ChatReplyText.quoting(id: UUID().uuidString, text: "Synthetic human message", draft: "An unsent response", author: "You")
+    check(ChatReplyText.split(humanQuote)?.author == "You", "Quoting a human keeps authorship distinct from Tormie")
     print("\(checks) Markdown checks, 0 failures")
   }
 }

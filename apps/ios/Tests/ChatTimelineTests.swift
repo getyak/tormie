@@ -30,6 +30,19 @@ import Foundation
     let sameAnchor = ChatTimeline.rows(messages: [first], pending: [], active: ["z", "a"], drafts: [:],
       replyIDs: [:], order: ["z", "a"], anchors: ["z": first.id, "a": first.id])
     check(sameAnchor.map(\.id) == [first.id, "run:z", "run:a"], "multiple responses to the same anchor retain insertion order")
+    var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    var later = second; later.id = UUID().uuidString; later.createdAt = "2026-11-04T01:05:01Z"
+    var tomorrow = answer; tomorrow.createdAt = "2026-11-05T00:00:00Z"
+    let grouped = ChatTimeline.rows(messages: [first, second, later, tomorrow], pending: [], active: [], drafts: [:], replyIDs: [:], order: [], anchors: [:])
+    let groups = ChatTimeline.timeGroups(grouped, calendar: calendar)
+    check(groups[first.id] != nil && groups[tomorrow.id] != nil, "first message and day changes receive quiet centered times")
+    check(groups.count == 3, "five-minute gap starts a group without repeating times for every bubble")
+    let pendingGroups = ChatTimeline.timeGroups(pending, calendar: calendar)
+    let acknowledgedGroups = ChatTimeline.timeGroups(acknowledged, calendar: calendar)
+    check(pendingGroups == acknowledgedGroups, "acknowledging a pending message keeps its time group")
+    var sourcedReply = answer
+    sourcedReply.sources = [SourceReference(recordID: UUID().uuidString, version: 1, quote: "HIDDEN ORIGINAL MUST NOT BE SHARED")]
+    check(ChatMessageShare.text(sourcedReply) == answer.text, "Sharing a reply never silently exports hidden original source quotes")
     print("\(checks) chat timeline checks, 0 failures")
   }
 }

@@ -11,6 +11,7 @@ struct ChatAttachmentPicker: View {
   let text: () -> Void
   let selectRecent: (URL, String) async -> Void
   let onPreparing: (Bool) -> Void
+  var textTitle = "Text"
   @State private var recent: [PHAsset] = []
   @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
   @State private var loading = false
@@ -24,15 +25,16 @@ struct ChatAttachmentPicker: View {
       HStack(spacing: 8) {
         action("Photos", symbol: "photo", perform: photos)
         action("Files", symbol: "folder", perform: files)
-        action("Text", symbol: "text.cursor", perform: text)
+        action(textTitle, symbol: "text.cursor", perform: text)
       }
       if allowed, !recent.isEmpty {
+        Text("Recent photos").font(.caption.weight(.medium)).foregroundStyle(.secondary)
         ScrollView(.horizontal) {
           HStack(spacing: 8) {
             ForEach(recent, id: \.localIdentifier) { asset in
               Button { work = Task { await choose(asset) } } label: { RecentPhotoThumbnail(asset: asset) }
                 .buttonStyle(TormiePressStyle()).disabled(disabled || loading)
-                .accessibilityLabel("Attach recent photo").accessibilityHint("Adds this original to your unsent message")
+                .accessibilityLabel("Attach recent photo" + (asset.creationDate.map { ", " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")).accessibilityHint("Adds this original to your unsent message")
             }
           }
         }.scrollIndicators(.hidden).frame(height: 76).accessibilityIdentifier("chat-recent-photos")
@@ -126,5 +128,33 @@ private struct RecentPhotoThumbnail: View {
           Task { @MainActor in image = value }
         }
       }.onDisappear { if let request { PHImageManager.default().cancelImageRequest(request) }; image = nil }
+  }
+}
+
+/// Both capture surfaces share the native bottom presentation, with distinct
+/// text destinations and their existing owner-bound draft stores.
+struct NativeAttachmentPanel: View {
+  let title: String
+  let textTitle: String
+  let disabled: Bool
+  let photos: () -> Void
+  let files: () -> Void
+  let text: () -> Void
+  let selectRecent: (URL, String) async -> Void
+  let onPreparing: (Bool) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var typeSize
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          Text("Photos, files, or words").font(.headline)
+          ChatAttachmentPicker(disabled: disabled, photos: photos, files: files,
+            text: text, selectRecent: selectRecent, onPreparing: onPreparing, textTitle: textTitle)
+        }.padding(20)
+      }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+    }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(310), .large])
+      .presentationDragIndicator(.visible)
   }
 }

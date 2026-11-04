@@ -18,13 +18,15 @@ struct LiveCaptureSheet: View {
   @State private var saving = false
   @State private var chooseFile = false
   @State private var localError: String?
+  @State private var stagedAttachment: QueuedCapture?
   @FocusState private var focused: Bool
   var body: some View {
     NavigationStack {
+      ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         TextEditor(text: $store.recordDraft).font(.body).focused($focused).scrollContentBackground(
           .hidden
-        ).frame(minHeight: 120).accessibilityLabel("Original record").accessibilityIdentifier(
+        ).frame(height: 180).accessibilityLabel("Original record").accessibilityIdentifier(
           "record-draft")
         if let error = localError {
           WorkspaceStateView(
@@ -36,11 +38,17 @@ struct LiveCaptureSheet: View {
         } label: {
           Label("Attach a photo, video or file", systemImage: "paperclip").frame(minHeight: 44)
         }.disabled(saving || importing)
+        if let capture = stagedAttachment, let media = capture.localMedia {
+          if media.kind == "image" { ChatLocalImage(store: store, media: media, height: 180, opensViewer: true) }
+          else { Label(media.filename, systemImage: media.kind == "video" ? "video" : "doc").font(.callout) }
+          Text("Original kept on this device. Save when you’re ready.").font(.footnote).foregroundStyle(.secondary)
+        }
         if importing { ProgressView("Preparing original…") }
         Text("Your original words stay intact. A brief AI response is optional after saving.")
           .font(.footnote).foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
-      }.padding(20).navigationTitle("Leave a record").navigationBarTitleDisplayMode(.inline).toolbar
+      }.padding(20)
+      }.scrollDismissesKeyboard(.interactively).navigationTitle("Leave a record").navigationBarTitleDisplayMode(.inline).toolbar
       {
         ToolbarItem(placement: .topBarLeading) { Button("Close") { cancelImport(); dismiss() }.disabled(saving) }
         ToolbarItem(placement: .topBarTrailing) {
@@ -48,16 +56,20 @@ struct LiveCaptureSheet: View {
             localError = nil
             saving = true
             Task {
-              if await store.saveRecord() {
-                dismiss()
-              } else {
+              let saved: Bool
+              if let capture = stagedAttachment {
+                let text = store.recordDraft
+                saved = await store.resendCapture(capture, text: text)
+                if saved, store.recordDraft == text { store.recordDraft = "" }
+              } else { saved = await store.saveRecord() }
+              if saved { dismiss() } else {
                 localError = store.error
               }
               saving = false
             }
           } label: {
             if saving { ProgressView() } else { Text("Save") }
-          }.disabled(saving || importing || OriginalText.validate(store.recordDraft) == nil)
+          }.disabled(saving || importing || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
             .accessibilityIdentifier("record-save")
         }
       }.task {
@@ -99,43 +111,24 @@ struct LiveCaptureSheet: View {
           }
         }
         .interactiveDismissDisabled(saving)
-        .onDisappear { cancelImport() }
+        .onChange(of: store.recordDraft) { _, value in
+          if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: value) }
+        }
+        .onDisappear {
+          cancelImport()
+          if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, immediate: true) }
+        }
     }
   }
   private func cancelImport() { importSession.cancel(); importTask?.cancel(); importing = false }
   private func attach(_ url: URL) async {
-    guard !Task.isCancelled, let client = store.client, let owner = store.state?.identity else { return }
-    localError = nil
-    saving = true
-    defer { saving = false }
-    focused = false
-    let access = url.startAccessingSecurityScopedResource()
-    defer { if access { url.stopAccessingSecurityScopedResource() } }
-    do {
-      let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
-      guard (values.fileSize ?? 0) <= 30_000_000 else {
-        throw WorkspaceError.server("Choose a file smaller than 30 MB.")
-      }
-      let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-        .first!.appendingPathComponent("Tormie-Attachment-Drafts")
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let original = folder.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
-      try FileManager.default.copyItem(at: url, to: original)
-      let bytes = try Data(contentsOf: original)
-      let type = values.contentType ?? .data
-      let asset = try await client.upload(
-        data: bytes, filename: url.lastPathComponent,
-        contentType: type.preferredMIMEType ?? "application/octet-stream",
-        sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(), id: UUID())
-      guard store.state?.identity == owner, !Task.isCancelled else { return }
-      let kind =
-        type.conforms(to: .image) ? "image" : (type.conforms(to: .movie) ? "video" : "file")
-      try await store.saveAttachment(asset: asset, kind: kind)
-      dismiss()
-    } catch {
-      localError =
-        "The attachment did not sync. A local draft copy is retained; your text is unchanged."
-    }
+    guard !Task.isCancelled, let owner = pickerOwner, owner == store.state?.identity else { return }
+    importing = true; localError = nil; focused = false
+    defer { importing = false }
+    let mime = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType?.preferredMIMEType) ?? "application/octet-stream"
+    if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), !Task.isCancelled, store.state?.identity == owner {
+      stagedAttachment = draft
+    } else if !Task.isCancelled { localError = "That original couldn’t be kept on this device. Try again." }
   }
 }
 struct LiveVoiceSheet: View {

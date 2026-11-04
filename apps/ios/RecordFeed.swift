@@ -40,6 +40,8 @@ struct RecordFeedSnapshot: Equatable, Sendable {
   let identity: WorkspaceIdentity?
   let sections: [RecordDaySection]
   let count: Int
+  // Prepared once off the UI actor; every List element has one stable row.
+  var rows: [RecordCardItem] = []
   static let empty = RecordFeedSnapshot(identity: nil, sections: [], count: 0)
   var isEmpty: Bool { count == 0 }
 }
@@ -81,7 +83,7 @@ actor RecordFeedBuilder {
     }
     if !undated.isEmpty { sections.append(RecordDaySection(date: nil, records: undated)) }
     let result = PreparedRecordFeed(records: records,
-      snapshot: RecordFeedSnapshot(identity: identity, sections: sections, count: records.count))
+      snapshot: RecordFeedSnapshot(identity: identity, sections: sections, count: records.count, rows: sections.flatMap(\.records)))
     prepared = result
     preparedCalendar = calendar
     return result
