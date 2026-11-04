@@ -14,6 +14,13 @@ import ObjectiveC
     var row = fields; row["event"] = name; row["time"] = CACurrentMediaTime(); events.append(row)
     if name != "frame" { flush() }
   }
+  static func microphoneLevel(_ measured: Double) -> Double {
+    guard ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" else { return measured }
+    // Deterministic presentation data for the clearly labeled synthetic scene.
+    // All ordinary recording scenes retain the actual microphone measurement.
+    let time = CACurrentMediaTime()
+    return max(0, min(1, 0.45 + 0.30 * sin(time * 7) + 0.18 * sin(time * 13)))
+  }
   static func start() {
     guard link == nil else { return }
     if let original = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.sendEvent(_:))),
@@ -140,7 +147,7 @@ private struct QAVoiceFocusScene: View {
         VStack(alignment: .leading, spacing: 18) {
           Text("SYNTHETIC · Voice design preview").font(.caption).foregroundStyle(.secondary)
           Text("A place for a passing thought.").font(.title2)
-          Text("Generated text only. No microphone or speech recognition is active.").font(.body)
+          Text("Generated text and meter. No microphone or speech recognition is active.").font(.body)
           Spacer()
         }.padding(24)
         if closed { Text("Synthetic recording closed").padding(40) }
@@ -152,6 +159,8 @@ private struct QAVoiceFocusScene: View {
         }
       }
     }.task {
+      store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+        capabilities: .init(ai: false, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
       capture.recording = true; capture.startedAt = Date()
       capture.liveCaptionsAvailable = true; capture.liveCaptions = true
       capture.liveTranscript = "明天下午去图书馆，把今天的想法留下来。 Then review the design together."

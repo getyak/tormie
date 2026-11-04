@@ -150,6 +150,8 @@ def prepare(root, revision, phase):
             text = text.replace('private func changePage(_ next: Int) {', 'private func changePage(_ next: Int) {\n    QAMetrics.mark("page-request", ["next": next])')
             text = text.replace('.onChange(of: tab) { _, _ in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)', '.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)\n      .onChange(of: configuration.isPressed) { _, next in QAMetrics.mark("press-state", ["pressed": next]) }')
+        if name == 'NativeCaptureControls.swift':
+            text = text.replace('levels.append(capture.microphoneLevel())', 'levels.append(QAMetrics.microphoneLevel(capture.microphoneLevel()))')
         if name == 'RecordSwipePriority.swift':
             text = text.replace('guard let gate, gate.state == .ended else { return }', 'guard let gate, gate.state == .ended else { return }; QAMetrics.mark("row-pan-ended")')
             if 'revealOwner' in text:
@@ -233,7 +235,7 @@ def run(args):
             if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
             time.sleep(0.1)
         config = json.loads(config_path.read_text()); seed_image(root, config)
-        metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps and weak pager-offset sampling; reduced-motion branch injected locally'}
+        metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps and weak pager-offset sampling; reduced-motion branch injected locally; deterministic meter only in the synthetic recorder scene'}
         metadata['owner_approved_pause_exception'] = exception
         with (root / f'metadata-{args.phase}.json').open('x') as metadata_file:
             json.dump(metadata, metadata_file, indent=2)
