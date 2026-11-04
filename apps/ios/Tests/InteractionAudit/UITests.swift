@@ -507,7 +507,8 @@ import XCTest
     }
     XCTAssertTrue(copy.isHittable)
     snapshot("saved-quote-code-and-markers")
-=======
+  }
+
   func test15FocusedRecordReadingAndActions() {
     launch()
     app.buttons["record-more-" + firstID].tap()
@@ -633,7 +634,6 @@ import XCTest
     XCTAssertEqual(XCTWaiter.wait(for: [atBottom], timeout: 8), .completed)
     XCTAssertFalse(app.buttons["chat-latest"].isHittable)
     snapshot("new-reply-follow")
->>>>>>> origin/main
   }
 
 }
