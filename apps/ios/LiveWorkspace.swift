@@ -459,7 +459,7 @@ struct AccountWorkspace: View {
   private var workspacePresentation: some View {
     workspaceNavigation.tint(liveInk)
     .allowsHitTesting(focusedRecord == nil).accessibilityHidden(focusedRecord != nil)
-    .overlay { recordFocusOverlay }
+    .overlay { recordFocusOverlay.allowsHitTesting(focusedRecord != nil).accessibilityHidden(focusedRecord == nil) }
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
     .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { item in
       switch item {

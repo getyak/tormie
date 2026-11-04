@@ -75,6 +75,16 @@ import XCTest
   func drag(from: CGVector, to: CGVector, duration: TimeInterval = 0.2, velocity: Double = 500) {
     app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to), withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: duration)
   }
+  func browseChatHistory() {
+    // Latest is distance-based. The first drag can dismiss a real keyboard;
+    // continue with bounded delivered gestures until history is far enough back.
+    for _ in 0..<6 {
+      drag(from: CGVector(dx: 0.5, dy: 0.30), to: CGVector(dx: 0.5, dy: 0.72), duration: 0.1)
+      if app.buttons["chat-latest"].isHittable { break }
+    }
+    XCTAssertTrue(app.buttons["chat-latest"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["chat-latest"].isHittable)
+  }
   func test01TapAndDoubleTap() {
     launch(); snapshot("baseline-records")
     let expand = app.buttons["record-expand-" + firstID]
@@ -280,10 +290,12 @@ import XCTest
     XCTAssertTrue(app.buttons["Text"].exists)
     snapshot("attachment-tray")
     app.buttons["Text"].tap()
+    let input = app.textFields["Message Tormie"]
+    input.typeText("x")
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
-    app.swipeDown()
-    app.swipeDown()
-    XCTAssertTrue(app.buttons["chat-latest"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.keyboards.buttons["Return"].isHittable)
+    input.typeText(XCUIKeyboardKey.delete.rawValue)
+    browseChatHistory()
     snapshot("chat-return-arrow")
     app.buttons["chat-latest"].tap()
     let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: app.buttons["chat-latest"])
@@ -601,9 +613,14 @@ import XCTest
       app.buttons["chat-attach"].tap()
       XCTAssertTrue(app.buttons["Text"].waitForExistence(timeout: 4))
       app.buttons["Text"].tap()
+      let input = app.textFields["Message Tormie"]
+      input.typeText("x")
       XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
-      app.swipeDown(); app.swipeDown()
-      XCTAssertTrue(app.buttons["chat-latest"].waitForExistence(timeout: 8))
+      XCTAssertGreaterThan(app.keyboards.firstMatch.frame.intersection(app.frame).height, 160)
+      XCTAssertTrue(app.keyboards.buttons["Return"].isHittable)
+      snapshot("repeated-keyboard-focus-\(round)")
+      input.typeText(XCUIKeyboardKey.delete.rawValue)
+      browseChatHistory()
       snapshot("repeated-keyboard-\(round)")
       app.buttons["chat-latest"].tap()
       let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: app.buttons["chat-latest"])
