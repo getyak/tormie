@@ -31,7 +31,7 @@ struct ChatMediaDraft: Codable, Identifiable, Equatable, Sendable {
   var supportsPhotoUnderstanding: Bool {
     kind == "image" && viewingMime != nil
   }
-  var kind: String { mime.hasPrefix("image/") ? "image" : (mime.hasPrefix("audio/") ? "audio" : "file") }
+  var kind: String { mime.hasPrefix("image/") ? "image" : (mime.hasPrefix("audio/") ? "audio" : (mime.hasPrefix("video/") ? "video" : "file")) }
 }
 struct ChatDraftSnapshot: Codable, Sendable {
   let owner: WorkspaceIdentity

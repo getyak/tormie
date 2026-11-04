@@ -142,6 +142,15 @@ struct QueuedMessage: Codable, Identifiable, Sendable {
   func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
 }
 
+enum ChatMessageShare {
+  static func text(_ message: ServiceMessage) -> String {
+    if !message.text.isEmpty { return message.text }
+    let filenames = (message.sources ?? []).flatMap { $0.assets ?? [] }.compactMap(\.filename)
+    return filenames.isEmpty ? "Attached original" : filenames.joined(separator: "\n")
+  }
+}
+
+
 struct ChatTimelineRow: Identifiable {
   enum Content { case message(ServiceMessage), pending(QueuedMessage), replying(String) }
   let id: String
@@ -149,9 +158,24 @@ struct ChatTimelineRow: Identifiable {
   var fromUser: Bool {
     switch content { case .message(let message): message.role == "user"; case .pending: true; case .replying: false }
   }
+  var timestamp: String? {
+    switch content { case .message(let message): message.createdAt; case .pending(let message): message.createdAt; case .replying: nil }
+  }
   var message: ServiceMessage? { if case .message(let message) = content { message } else { nil } }
 }
 enum ChatTimeline {
+  static func timeGroups(_ rows: [ChatTimelineRow], calendar: Calendar) -> [String: Date] {
+    var result: [String: Date] = [:]
+    var previous: Date?
+    for row in rows {
+      guard let stamp = row.timestamp, let date = RecordTimestamp.date(stamp) else { continue }
+      if previous == nil || !calendar.isDate(date, inSameDayAs: previous!) || date.timeIntervalSince(previous!) >= 300 {
+        result[row.id] = date
+      }
+      previous = date
+    }
+    return result
+  }
   static func rows(messages: [ServiceMessage], pending: [QueuedMessage], active: Set<String>,
     drafts: [String: String], replyIDs: [String: String], order: [String], anchors: [String: String]) -> [ChatTimelineRow] {
     func key(_ id: String) -> String { replyIDs[id.lowercased()].map { "run:" + $0 } ?? id.lowercased() }
@@ -177,6 +201,21 @@ enum ChatTimeline {
       } else { rows.append(row) }
     }
     return rows
+  }
+}
+
+/// Streamed text and selection changes reuse time groups without ISO parsing.
+final class ChatTimeGroupCache {
+  private struct Stamp: Equatable { let id: String; let timestamp: String? }
+  private var stamps: [Stamp] = []
+  private var calendar: Calendar?
+  private var value: [String: Date] = [:]
+  func groups(_ rows: [ChatTimelineRow], calendar: Calendar) -> [String: Date] {
+    let next = rows.map { Stamp(id: $0.id, timestamp: $0.timestamp) }
+    if self.calendar == calendar && stamps == next { return value }
+    stamps = next; self.calendar = calendar
+    value = ChatTimeline.timeGroups(rows, calendar: calendar)
+    return value
   }
 }
 

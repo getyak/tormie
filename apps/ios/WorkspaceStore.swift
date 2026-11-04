@@ -62,6 +62,7 @@ private struct SavedVoiceTextKey: Hashable {
   var activeRuns: Set<String> = []
   var runDrafts: [String: String] = [:]
   var replyRevision = 0
+  var selectingMessages = false
   // A run and its completed message share a presentation identity. This map is
   // transient and owner-bound, just like the active polling tasks.
   var replyMessageIDs: [String: String] = [:]
@@ -69,6 +70,21 @@ private struct SavedVoiceTextKey: Hashable {
   var replyOrder: [String] = []
   var replyAnchors: [String: String] = [:]
   var replyErrors: [String: String] = [:]
+  private(set) var reactingMessages: Set<String> = []
+  func react(to message: ServiceMessage, emoji: String?, requestID: UUID) async -> String? {
+    guard let client, let owner = state?.identity, config?.capabilities.messageReactions == true,
+      !reactingMessages.contains(message.id) else { return "Reactions aren’t available right now." }
+    let stamp = generation
+    reactingMessages.insert(message.id)
+    defer { if generation == stamp { reactingMessages.remove(message.id) } }
+    do {
+      let saved = try await client.react(messageID: message.id, emoji: emoji, id: requestID)
+      guard generation == stamp, state?.identity == owner else { return "The account changed. Reopen this conversation." }
+      applyMessages([saved])
+      try await persist()
+      return nil
+    } catch { return generation == stamp ? friendly(error) : "The account changed. Reopen this conversation." }
+  }
   func failedReplyMessage(_ runID: String) -> ServiceMessage? {
     guard let id = replyAnchors[runID] else { return nil }
     return messages.first { $0.id.lowercased() == id.lowercased() && $0.role == "user" && !$0.text.isEmpty }
@@ -252,7 +268,7 @@ private struct SavedVoiceTextKey: Hashable {
     onIdentityChange?(identity)
     generation = UUID()
     committingCaptures = []; committingMessages = []
-    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]
+    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []
     let stamp = generation
     activation = stamp
     defer { if activation == stamp { activation = nil } }
@@ -261,18 +277,13 @@ private struct SavedVoiceTextKey: Hashable {
     pollTasks.values.forEach { $0.cancel() }
     pollTasks = [:]
     let local = try await cache.load(identity: identity) ?? CachedWorkspace(identity: identity)
-    // The opening viewport reads recent cached replies before any network
-    // refresh. Prepare those documents off the UI actor as well.
-    await Self.warmMarkdown(local.messages.filter {
-      $0.role == "assistant" && (local.primaryConversationID == nil
-        || $0.conversationID == local.primaryConversationID || $0.conversationID == nil)
-    }.suffix(60).map(\.text))
     guard generation == stamp, activation == stamp,
       let currentURL = URL(string: serverAddress),
       (try? WorkspaceIdentity(baseURL: currentURL, userID: next.user.id)) == identity
     else { throw CancellationError() }
     syncing = false
     savingMessage = false
+    selectingMessages = false
     resetRecordDetail()
     activeRuns = []
     runDrafts = [:]
@@ -326,7 +337,7 @@ private struct SavedVoiceTextKey: Hashable {
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()
-    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]
+    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []
     activation = nil
     let stamp = generation
     savingMessage = false
@@ -472,6 +483,27 @@ private struct SavedVoiceTextKey: Hashable {
     await flush()
     return true
   }
+  /// Choosing a photo keeps an unsent, owner-bound original on disk first.
+  func stageRecordAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity) async -> QueuedCapture? {
+    guard state?.identity == owner else { return nil }
+    let stamp = generation
+    do {
+      let media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier)
+      guard generation == stamp, state?.identity == owner, !Task.isCancelled else {
+        try? await chatFiles.remove(media, owner: owner); return nil
+      }
+      let draft = QueuedCapture(text: recordDraft, createdAt: media.createdAt, kind: media.kind,
+        timezone: media.timezone, localMedia: media)
+      let drafts = captureDrafts + [draft]
+      state?.mediaDrafts = drafts
+      do { try await persist() } catch {
+        if generation == stamp { state?.mediaDrafts?.removeAll { $0.id == draft.id } }
+        try? await chatFiles.remove(media, owner: owner); throw error
+      }
+      guard generation == stamp, state?.identity == owner else { return nil }
+      return draft
+    } catch { if generation == stamp { self.error = "This original couldn’t be saved on this device. Try again." }; return nil }
+  }
   /// Copy and journal before returning. Network work belongs to the serial
   /// outbox drain, independent of the recording control and next capture.
   func queueMediaCapture(_ url: URL, owner expectedOwner: WorkspaceIdentity, mime: String, id: UUID, createdAt: String, timezone: String,
@@ -494,7 +526,7 @@ private struct SavedVoiceTextKey: Hashable {
       media.transcribeOnSend = transcribe
       media.durationSeconds = duration
       let capture = QueuedCapture(id: id, text: text, createdAt: createdAt,
-        kind: mime.hasPrefix("video/") ? "video" : "audio", transcriptProvider: transcriptProvider,
+        kind: media.kind, transcriptProvider: transcriptProvider,
         timezone: timezone, localMedia: media, notBefore: undoWindow.map { _ in .distantFuture })
       state?.pending.enqueue(capture)
       do { try await persist() } catch {
@@ -930,7 +962,7 @@ private struct SavedVoiceTextKey: Hashable {
           // Failed ASR never pretends that a model heard an empty original.
           if item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, item.analyzeImages != true,
             !(item.attachments ?? []).contains(where: { !($0.transcript?.text ?? "").isEmpty }) { item.requestAI = false }
-          item.wireBody = try client.messageBody(text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, analyzeImages: item.analyzeImages == true)
+          item.wireBody = try client.messageBody(text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, analyzeImages: item.analyzeImages == true, allowReaction: config?.capabilities.messageReactions == true)
           try await checkpointChatMessage(item)
         }
         deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .sending)
@@ -1388,17 +1420,29 @@ private struct SavedVoiceTextKey: Hashable {
     await Self.warmMarkdown(incoming.map(\.text))
     guard generation == stamp else { throw CancellationError() }
   }
-  private static func warmMarkdown(_ texts: [String]) async {
-    await Task.detached(priority: .userInitiated) {
-      for text in texts { _ = ChatMarkdown.document(text) }
-    }.value
+  func prepareOpeningConversation() async -> Bool {
+    guard let owner = state?.identity else { return false }
+    let stamp = generation
+    await Self.warmMarkdown(messages.filter { $0.role == "assistant" }.suffix(60).map(\.text), priority: .utility)
+    return !Task.isCancelled && generation == stamp && state?.identity == owner
+  }
+  private static func warmMarkdown(_ texts: [String], priority: TaskPriority = .userInitiated) async {
+    let work = Task.detached(priority: priority) {
+      for text in texts { if Task.isCancelled { return }; _ = ChatMarkdown.document(text) }
+    }
+    await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
   }
   private func applyMessages(_ values: [ServiceMessage]) {
     let primary = state?.primaryConversationID
     let values = values.filter { primary == nil || $0.conversationID == primary || $0.conversationID == nil }
     guard !values.isEmpty else { return }
     var map = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
-    for value in values { map[value.id] = value }
+    for var value in values {
+      if let current = map[value.id], (current.reactionVersion ?? 0) > (value.reactionVersion ?? 0) {
+        value.reactions = current.reactions; value.reactionVersion = current.reactionVersion
+      }
+      map[value.id] = value
+    }
     state?.messages = map.values.sorted {
       $0.createdAt < $1.createdAt || ($0.createdAt == $1.createdAt && $0.id < $1.id)
     }

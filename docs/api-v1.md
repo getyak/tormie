@@ -1,5 +1,13 @@
 # Tormie API v1 implementation contract
 
+## November 5 message reactions (source implementation; deployment pending)
+
+- `GET /config.capabilities.message_reactions` advertises the additive contract.
+- `PUT /messages/:id/reaction` accepts `{emoji: one Unicode RGI emoji | null}` and an Idempotency-Key. It requires messages:read/messages:write. Interactive sessions write the user actor; API tokens additionally need agent:run and write the assistant actor. The service never trusts an actor submitted by a caller. The receipt freezes the action, while the response reads current message state.
+- Messages expose `reactions`, current `reaction_actions` (including removal), and monotonic `reaction_version`; changes publish normal message upserts. Originals are untouched. The next requested conversation admits bounded, causally eligible recent reaction actions and target excerpts, revalidating inherited sources and budget.
+- New message requests can explicitly set `allow_reaction: true` for the bounded `react_to_current_message` model tool. It can only set/remove the assistant reaction on that request's current user message; no target ID or external action is allowed. At most one tool round is followed by a tool-disabled continuation; reaction and final reply commit atomically. Historical/frozen requests without this flag retain their prior capabilities. Saving a user reaction itself does not invoke a provider.
+- Scoped MCP exposes `tormie_message_react` with the same read/write/agent grants. See [evidence and unverified gates](everyday-chat-2026-11-04.md).
+
 ## November 4 voice additions (source implementation; deployment pending)
 
 - `GET /config.voice.live_captions` advertises configured Doubao bilingual streaming. `DOUBAO_ASR_STREAMING_RESOURCE_ID` defaults to the existing `volc.bigasr.sauc.duration`; blank disables it. Configuration is not device or entitlement acceptance.

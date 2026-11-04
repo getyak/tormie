@@ -27,6 +27,7 @@ import Foundation
       "Absolute dates group into local days and retain an explicit undated section")
     check(first.snapshot.sections.first?.records.first?.record.id == short.id,
       "Newest originals lead the feed")
+    check(first.snapshot.rows.map(\.id) == [short.id, long.id, invalid.id], "Prepared flat rows retain stable chronology including undated originals")
     let preview = first.snapshot.sections.flatMap(\.records).first { $0.record.id == long.id }!
     check(preview.preview.hasOmittedText && preview.preview.text.count <= 400,
       "Long originals receive a 400-grapheme-safe presentation preview")

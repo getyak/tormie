@@ -288,9 +288,9 @@ import XCTest
     attach.tap()
     XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 4))
     XCTAssertTrue(app.buttons["Files"].exists)
-    XCTAssertTrue(app.buttons["Text"].exists)
+    XCTAssertTrue(app.buttons["Message"].exists)
     snapshot("attachment-tray")
-    app.buttons["Text"].tap()
+    app.buttons["Message"].tap()
     let input = app.textFields["Message Tormie"]
     input.typeText("x")
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
@@ -408,7 +408,7 @@ import XCTest
     let firstMessages = try await waitLiveReplies(live, count: 1)
     let firstReply = firstMessages.first { $0["role"] as? String == "assistant" }!
     let replyID = firstReply["id"] as! String
-    let actions = app.buttons["reply-actions-" + replyID]
+    let actions = app.descendants(matching: .any).matching(identifier: "chat-message-" + replyID).firstMatch
     XCTAssertTrue(actions.waitForExistence(timeout: 20), "The native UI must display this exact newly completed real reply")
     try (firstReply["text"] as! String).write(toFile: root + "/" + phase + "-real-ui-markdown-reply.md", atomically: true, encoding: .utf8)
     snapshot("real-markdown-bottom-keyboard")
@@ -435,7 +435,7 @@ import XCTest
     drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
     snapshot("real-markdown-heading")
     showReplyActions(actions)
-    actions.tap(); app.buttons["Quote reply"].tap()
+    actions.press(forDuration: 0.65); app.buttons["Reply"].tap()
     XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
     input.tap(); input.typeText("Synthetic follow-up.\nPlease summarize the quoted example in one sentence.")
     let typed = input.value as? String ?? ""
@@ -443,7 +443,7 @@ import XCTest
     app.buttons["chat-remove-quote"].tap()
     XCTAssertEqual(input.value as? String, typed, "Removing a quote must preserve the typed reply")
     showReplyActions(actions)
-    actions.tap(); app.buttons["Quote reply"].tap()
+    actions.press(forDuration: 0.65); app.buttons["Reply"].tap()
     app.buttons["Expand draft"].tap()
     let editor = app.textViews["Complete message draft"]
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
@@ -458,7 +458,7 @@ import XCTest
     let quoted = final.last { $0["role"] as? String == "user" }!["text"] as! String
     XCTAssertTrue(quoted.contains("tormie://message/" + replyID), "The real sent quote must retain the original reply identity")
     let lastReply = final.last { $0["role"] as? String == "assistant" }!["id"] as! String
-    XCTAssertTrue(app.buttons["reply-actions-" + lastReply].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "chat-message-" + lastReply).firstMatch.waitForExistence(timeout: 20))
     let receipt: [String: Any] = ["synthetic_content": true, "real_service": true, "real_provider": true,
       "conversation_id": live["conversation_id"]!, "messages": final.map { ["id": $0["id"]!, "role": $0["role"]!, "text": $0["text"]!] }]
     try JSONSerialization.data(withJSONObject: receipt, options: .prettyPrinted).write(to: URL(fileURLWithPath: root + "/" + phase + "-real-ui-message-receipt.json"))
@@ -612,8 +612,8 @@ import XCTest
     launch(); conversation()
     for round in 0..<3 {
       app.buttons["chat-attach"].tap()
-      XCTAssertTrue(app.buttons["Text"].waitForExistence(timeout: 4))
-      app.buttons["Text"].tap()
+      XCTAssertTrue(app.buttons["Message"].waitForExistence(timeout: 4))
+      app.buttons["Message"].tap()
       let input = app.textFields["Message Tormie"]
       input.typeText("x")
       XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
@@ -652,6 +652,36 @@ import XCTest
     XCTAssertEqual(XCTWaiter.wait(for: [atBottom], timeout: 8), .completed)
     XCTAssertFalse(app.buttons["chat-latest"].isHittable)
     snapshot("new-reply-follow")
+  }
+
+  func test22QuietMessageActionsAndReaction() {
+    let sentinel = "SYNTHETIC GET-389 quiet action " + UUID().uuidString
+    control("message", ["text": sentinel])
+    launch(); conversation()
+    let target = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", sentinel)).firstMatch
+    XCTAssertTrue(target.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-actions-")).firstMatch.exists)
+    target.press(forDuration: 0.65)
+    XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Share text"].exists)
+    XCTAssertTrue(app.buttons["Select messages"].exists)
+    app.buttons["React"].tap()
+    XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
+    app.buttons["React with 👍"].tap()
+    XCTAssertTrue(app.buttons["Your reaction, 👍"].waitForExistence(timeout: 8))
+    snapshot("quiet-reaction")
+    target.press(forDuration: 0.65)
+    app.buttons["Select messages"].tap()
+    XCTAssertTrue(app.staticTexts["1 selected"].waitForExistence(timeout: 4))
+    XCTAssertFalse(app.textFields["Message Tormie"].exists)
+    snapshot("quiet-multi-selection")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 4))
+    target.press(forDuration: 0.65)
+    app.buttons["React"].tap()
+    app.buttons["Remove my reaction"].tap()
+    let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Your reaction, 👍"])
+    XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 8), .completed)
   }
 
 }

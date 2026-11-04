@@ -71,6 +71,7 @@ targets:
       - path: ChatAttachmentPicker.swift
       - path: LiveWorkspace.swift
       - path: LiveChatComposer.swift
+      - path: ChatMessageActions.swift
       - path: ChatComposerMedia.swift
       - path: LiveSheets.swift
       - path: build/release-resources/Assets.xcassets
