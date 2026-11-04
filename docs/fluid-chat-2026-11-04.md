@@ -1,6 +1,6 @@
 # Native chat refinement — November 4, 2026
 
-Status: local native implementation, real synthetic in-app sending and rendered acceptance obtained. Hosted CI is blocked before execution by GitHub billing/spending limits. PR #27 is not merged; no service deployment, TestFlight publication or physical-device acceptance is claimed.
+Status: PR #27 is merged. The combined native implementation and integration corrections are available in internal TestFlight **0.1.13 / 1014**, independently verified as VALID and IN_BETA_TESTING in Private Preview. The G/H score below remains scoped to its inspected source; the final merged-source acceptance and publication are recorded in [the release record](testflight.md). No physical-device or service-deployment acceptance is claimed.
 
 ## Resulting behavior
 
@@ -46,6 +46,6 @@ The retained report records the deductions: fading reading edges, limited persis
 
 The global host pause remains present. The owner explicitly authorized this task's serial Simulator acceptance; each run acquired the existing Primary iPhone session and left the borrowed device booted. Other tasks' processes, services and device ownership were preserved. Reduced motion and larger text were injected only into the QA host.
 
-GitHub service/Web and native interaction jobs were refused before running because account payments or the configured spending limit require attention. This is not hosted CI acceptance and blocks merge/issue closure. The current check URLs are on [PR #27](https://github.com/getyak/tormie/pull/27), linked to [GET-387](https://linear.app/getyak/issue/GET-387/make-chat-feel-fluid-with-clear-bubbles-and-readable-markdown).
+At the original scoring handoff, GitHub billing/spending restrictions prevented hosted checks and blocked merge/issue closure. The owner subsequently requested publication after merge. PR #27 was already merged; [PR #28](https://github.com/getyak/tormie/pull/28) corrected and validated the combined source before normal merge and local publication. Final acceptance ran 25 optimized UI cases (21 passed, 4 optional live-session cases skipped, zero failures), the app/extensions build and actual Simulator Keychain checks. The explicit local release basis and unchanged hosted limitations are recorded in [the release record](testflight.md), linked to [GET-387](https://linear.app/getyak/issue/GET-387/make-chat-feel-fluid-with-clear-bubbles-and-readable-markdown).
 
-Physical-device finger feel, haptics, VoiceOver speech and hardware frame pacing remain unverified. The score applies to the inspected Simulator cases and code review, not these untested surfaces. Private-service deployment and TestFlight publication remain separate operations.
+Physical-device finger feel, haptics, VoiceOver speech and hardware frame pacing remain unverified. The score applies to the inspected Simulator cases and code review, not these untested surfaces. The private service was not deployed by this release. Physical-device acceptance remains separate from internal TestFlight availability.
