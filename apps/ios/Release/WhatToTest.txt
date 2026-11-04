@@ -1,16 +1,14 @@
 Tormie — Private Preview
 
-New in 0.1.9:
-• Recording opens a dedicated bottom panel with microphone status, elapsed time, measured input levels and visible Finish and Cancel controls.
-• Tap the microphone for hands-free recording, or hold any capture shortcut to record and release to review. Short taps on other shortcuts keep their configured action.
-• Slide left while holding to arm cancellation; move back to keep recording. Slide up to lock hands-free recording, then choose Finish when ready. Tapping a capture shortcut during recording also finishes for review.
-• Hold a collapsed record card to read the full original in place. Holding an expanded card keeps it open. Show More, Collapse, double-tap editing and the ellipsis menu remain available.
-• Larger accessibility text stacks the recording controls, with scrolling when needed. Existing reading controls, Agent spaces and account isolation are retained.
+New in 0.1.11:
+• Hold to record, slide left to cancel, or slide up for hands-free recording. Sliding back restores the send gesture. Watch the compact waveform and recording time.
+• Finish queues the original immediately. Upload and optional transcription continue in the background so you can keep writing. Normal creation no longer shows an Undo countdown; failed originals remain available on this device.
+• Optional Live captions · Doubao recognizes Chinese, English and mixed speech automatically. No language picker is needed. Enabling it sends this recording’s temporary audio stream to Doubao; it starts off. A preview failure must leave original audio capture usable. Final transcription remains a separate choice.
+• Play original audio from a saved voice card or pending capture. Try pause, replay, seeking before playback, switching between cards and cancelling a loading download. Expand the transcript when needed; the original stays intact.
+• Check slow/offline sending and account changes. Retries must keep the original and avoid duplicate transcription. Sensitive actions and deletion retain their confirmation paths.
 
-Try microphone tap/finish, side-shortcut tap versus hold, hold/release, left-slide cancellation and upward lock. Check Cancel, interrupted recordings, local playback and recovery after reopening. Saving the original and requesting transcription remain separate actions.
+Using synthetic content, check interrupted microphone permission, rapid hold/release, dismissal while starting, larger text and headphone/audio interruptions. A dismissed or released recording must never start later.
 
-Try long-press expansion on long records, another hold on an expanded card, double-tap editing and the ellipsis menu. Repeat scrolling and left/right page swipes, including short cancelled drags. Test larger text and Reduce Motion.
+Please check microphone/speaker quality, real bilingual ASR, VoiceOver, haptics and frame pacing on your device. Simulator checks use synthetic content and do not establish physical-device performance.
 
-Physical-device microphone/speaker quality, finger feel, haptics, VoiceOver speech and native OAuth still need device testing.
-
-This internal preview uses the existing Private Preview group and approved private-network service. Connect to that network before signing in. No public link or external beta review is included.
+This preview is limited to the existing Private Preview internal group and approved private-network service. Connect to that network before signing in. No new tester, public link, external beta review or App Store submission is included.

@@ -104,6 +104,8 @@ struct LiveWorkspace: View {
     ZStack {
       if store.session != nil {
         AccountWorkspace(store: store).id(store.state?.identity.storageKey).transition(handoff)
+      } else if store.restoringSession {
+        WorkspaceStateView(kind: .loading, title: "Opening Tormie…")
       } else {
         AccountSignIn(store: store).transition(handoff)
       }
@@ -114,8 +116,11 @@ struct LiveWorkspace: View {
     .tint(liveGreen).preferredColorScheme(.light)
     .task { await store.configure() }
     .onChange(of: phase) { _, next in
-      if next == .active, store.session != nil {
-        Task { await store.resume() }
+      if next == .active {
+        Task {
+          if store.session != nil { await store.resume() }
+          else if store.config == nil { await store.configure() }
+        }
       } else if next == .background {
         store.pause()
       }
@@ -134,7 +139,7 @@ struct AccountSignIn: View {
   @FocusState private var focus: Field?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private enum Field { case email, password }
-  private var busy: Bool { store.busy || authenticating }
+  private var busy: Bool { store.busy || store.discoveringConfiguration || authenticating }
   private var providers: [String: Bool] { store.config?.auth.providers ?? [:] }
   var body: some View {
     NavigationStack {
@@ -160,11 +165,15 @@ struct AccountSignIn: View {
                   .buttonStyle(TormiePressStyle()).disabled(busy).accessibilityIdentifier("auth-google")
               }
               if providers["email"] == true {
-                DisclosureGroup(isExpanded: $showEmail) {
-                  emailForm.padding(.top, 16)
-                } label: {
-                  Text("Continue with email").font(.body.weight(.medium)).frame(minHeight: 44)
-                }.tint(liveGreen).disabled(busy)
+                if providers["apple"] != true && providers["google"] != true {
+                  emailForm
+                } else {
+                  DisclosureGroup(isExpanded: $showEmail) {
+                    emailForm.padding(.top, 16)
+                  } label: {
+                    Text("Continue with email").font(.body.weight(.medium)).frame(minHeight: 44)
+                  }.tint(liveGreen).disabled(busy)
+                }
               }
               if authenticating {
                 WorkspaceStateView(kind: .loading, title: "Signing in…", compact: true)
@@ -174,7 +183,7 @@ struct AccountSignIn: View {
                   message: "Please try again in a little while.", compact: true,
                   actionTitle: "Try again", action: { Task { await store.configure() } })
               }
-            } else if store.busy {
+            } else if store.busy || store.discoveringConfiguration {
               WorkspaceStateView(kind: .loading, title: "Getting ready…", compact: true)
             }
             if let error = store.error {
@@ -192,7 +201,7 @@ struct AccountSignIn: View {
         }.padding(.horizontal, 24).padding(.top, 48).padding(.bottom, 32)
           .frame(maxWidth: 440).frame(maxWidth: .infinity)
       }.scrollDismissesKeyboard(.interactively).background(.white)
-        .task { appeared = true }
+        .task { appeared = true; await store.discoverConfiguration() }
     }
   }
   private var emailForm: some View {
@@ -271,7 +280,7 @@ private struct SignInEntrance: ViewModifier {
   }
 }
 private enum WorkspaceSheet: String, Identifiable {
-  case capture, attachment, photos, voice, video, settings, search, agentSpace
+  case capture, attachment, photos, voice, video, settings, search, agentSpace, captureDrafts
   var id: String { rawValue }
 }
 // Gesture accumulation is deliberately unobserved. Only visible state changes
@@ -310,9 +319,9 @@ private struct WorkspaceCaptureChrome<Shortcut: View>: View {
   private var collapsed: Bool { appearance.dockCollapsed && !voiceOver }
   var body: some View {
     ZStack {
-      shortcut(actions[0]).offset(x: collapsed ? 0 : -48)
+      shortcut(actions[0]).offset(x: collapsed ? 0 : -52)
         .opacity(collapsed ? 0 : 1).allowsHitTesting(!collapsed).accessibilityHidden(collapsed)
-      shortcut(actions[2]).offset(x: collapsed ? 0 : 48)
+      shortcut(actions[2]).offset(x: collapsed ? 0 : 52)
         .opacity(collapsed ? 0 : 1).allowsHitTesting(!collapsed).accessibilityHidden(collapsed)
       shortcut(actions[1]).background(liveInk.opacity(0.055), in: Circle())
     }.frame(width: collapsed ? 52 : 164, height: 52)
@@ -327,12 +336,14 @@ struct AccountWorkspace: View {
   @State private var tab = 0
   @State private var sheet: WorkspaceSheet?
   @State private var editingRecord: ServiceRecord?
+  @State private var editingCapture: CaptureEditSelection?
   @State private var voiceCapture = VoiceCapture()
   @State private var voiceStartTask: Task<Void, Never>?
   @State private var reviewVoice = false
   @State private var voiceCancelArmed = false
   @State private var voiceHolding = false
   @State private var voiceLocked = false
+  @State private var voiceGesture = VoiceGestureProgress()
   @State private var showCaptureAttachments = false
   @State private var voicePanelHeight: CGFloat = 620
   @State private var voiceNotice: String?
@@ -347,7 +358,7 @@ struct AccountWorkspace: View {
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   var body: some View {
     NavigationStack {
-      TabView(selection: $tab) {
+      WorkspacePager(selection: $tab, reduceMotion: reduceMotion) {
         LiveRecords(store: store, isActive: tab == 0,
           onReference: reference,
           onOpen: { record in Task { await store.open(record) } },
@@ -355,7 +366,7 @@ struct AccountWorkspace: View {
             if controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) { editingRecord = record }
           },
           onScrollGeometry: scrollGeometry,
-          onScrollActivity: scrollActivity)
+          onScrollActivity: scrollActivity, onReturnLatest: restoreControls)
           .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voicePanelHeight = max(140, $0 - 80) }
           .overlay {
             if voiceActive {
@@ -364,12 +375,15 @@ struct AccountWorkspace: View {
             }
           }
           .overlay(alignment: .bottom) { captureDock.padding(.bottom, 8) }
-          .tag(0).accessibilityIdentifier("workspace-records")
+          .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
+          .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+      } conversation: {
         LiveConversation(store: store, isActive: tab == 1)
           .safeAreaInset(edge: .bottom, spacing: 0) {
             LiveMessageComposer(store: store).padding(.vertical, 8)
-          }.tag(1).accessibilityIdentifier("workspace-conversation")
-      }.tabViewStyle(.page(indexDisplayMode: .never))
+          }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
+          .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+      }
         // A sheet's keyboard must not resize the background List and pager.
         // Chat still avoids the keyboard when it is the active workspace page.
         .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
@@ -392,6 +406,7 @@ struct AccountWorkspace: View {
       case .voice: LiveVoiceSheet(store: store)
       case .settings: LiveSettings(store: store)
       case .agentSpace: TormieAgentSpace(store: store)
+      case .captureDrafts: CaptureDraftLibrary(store: store)
       case .search:
         LiveSearch(store: store, onSelect: { record in
           sheet = nil
@@ -402,12 +417,13 @@ struct AccountWorkspace: View {
     .sheet(item: $editingRecord) { record in
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
+    .sheet(item: $editingCapture) { CaptureDraftEditor(store: store, selection: $0) }
     .sheet(item: $store.selectedRecord) { record in LiveRecordDetail(store: store, record: record) }
     .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
       attachmentActions
     }
     .sheet(isPresented: $reviewVoice) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
-    .task(id: store.state?.identity.storageKey) { voiceCapture.bind(identity: store.state?.identity) }
+    .task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
     .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
@@ -430,6 +446,9 @@ struct AccountWorkspace: View {
           attachmentActions
           Button("Write a record", systemImage: "keyboard") { sheet = .capture }
           Button("Voice recording", systemImage: "mic") { sheet = .voice }
+          if !store.captureDrafts.isEmpty || !store.unsentMessageDrafts.isEmpty {
+            Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
+          }
           Divider()
           Button("App settings", systemImage: "gearshape") { sheet = .settings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
@@ -476,8 +495,9 @@ struct AccountWorkspace: View {
       }
       .overlay(alignment: .bottom) {
         if voiceActive {
-          VoiceRecordingModule(capture: voiceCapture, cancelArmed: voiceCancelArmed,
-            holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, finish: finishVoice, cancel: { handleVoice(.cancel) })
+          VoiceRecordingModule(capture: voiceCapture, store: store, cancelArmed: voiceCancelArmed,
+            holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, progress: voiceGesture,
+            finish: finishVoice, cancel: { handleVoice(.cancel) })
             .frame(maxWidth: 440).padding(.horizontal, 16).padding(.bottom, 64)
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         } else if let error = voiceCapture.error {
@@ -496,7 +516,7 @@ struct AccountWorkspace: View {
   }
   private func shortcut(_ action: CaptureShortcut) -> some View {
     DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
-      cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 }, tap: { openShortcut(action) })
+      cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 }, progress: { voiceGesture = $0 }, tap: { openShortcut(action) })
       .frame(width: 52, height: 52)
   }
   private func openShortcut(_ action: CaptureShortcut) {
@@ -534,11 +554,26 @@ struct AccountWorkspace: View {
     }
   }
   private func finishVoice() {
-    let hadRecording = voiceCapture.recording
-    voiceStartTask?.cancel(); voiceCapture.stop(); voiceCancelArmed = false
-    voiceHolding = false; voiceLocked = false
+    // Release can precede microphone permission or engine startup. Cancel the
+    // pending start so a microphone never begins after the finger has lifted.
+    guard voiceCapture.recording else { stopVoiceForNavigation(); return }
+    voiceStartTask?.cancel(); voiceCancelArmed = false; voiceHolding = false; voiceLocked = false
     controls.dock.holdsPosition = false
-    if hadRecording { reviewVoice = true }
+    let finishedID = voiceCapture.selectedID
+    voiceCapture.stop()
+    guard voiceCapture.selectedID == finishedID, let url = voiceCapture.savedURL, let draft = voiceCapture.selected else {
+      voiceCapture.error = "This recording couldn’t be prepared. Check saved recordings before sending again."
+      return
+    }
+    let transcribe = store.canTranscribeVoice && store.transcribeNewVoice
+    let duration = voiceCapture.duration
+    // A new recording or navigation may cancel microphone startup. It must not
+    // cancel the independent handoff of an original that was already sent.
+    Task {
+      let queued = await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id,
+        createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id, transcribe: transcribe, duration: duration)
+      if !queued, voiceCapture.selectedID == draft.id, !voiceActive { reviewVoice = true }
+    }
   }
   private func stopVoiceForNavigation() {
     voiceStartTask?.cancel(); voiceCapture.stop(); voiceCancelArmed = false
@@ -568,7 +603,7 @@ struct AccountWorkspace: View {
   private func changePage(_ next: Int) {
     guard tab != next else { return }
     if reduceMotion { restoreControls(); tab = next }
-    else { withAnimation { restoreControls(); tab = next } }
+    else { restoreControls(); tab = next }
   }
   private func reference(_ record: ServiceRecord) {
     store.referenceRecord(record)
@@ -615,8 +650,11 @@ struct LiveRecords: View {
   var onEdit: (ServiceRecord) -> Void = { _ in }
   var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
+  var onReturnLatest: () -> Void = {}
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var latest = LatestScrollState()
 
   private var readingCalendar: Calendar {
     var localCalendar = calendar
@@ -624,7 +662,10 @@ struct LiveRecords: View {
     return localCalendar
   }
   var body: some View {
+    ScrollViewReader { proxy in
     List {
+        Color.clear.frame(height: 64).id("records-start").accessibilityHidden(true)
+          .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         RecordListStatus(store: store)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         PendingRecordSection(store: store)
@@ -656,7 +697,6 @@ struct LiveRecords: View {
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
-      .contentMargins(.top, 64, for: .scrollContent)
       .contentMargins(.bottom, 88, for: .scrollContent)
       .task(id: readingCalendar) {
         await store.updateRecordCalendar(calendar, timeZone: timeZone)
@@ -667,12 +707,21 @@ struct LiveRecords: View {
         topInset: Double($0.contentInsets.top), bottomInset: Double($0.contentInsets.bottom),
         viewportHeight: Double($0.containerSize.height), contentHeight: Double($0.contentSize.height))
     }) { old, new in
+      latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)
       onScrollGeometry(old, new)
     }.onScrollPhaseChange { _, phase in
       onScrollActivity(phase == .interacting || phase == .decelerating)
     }.overlay { RecordListPlaceholder(store: store) }
       .refreshable { await store.refresh() }.scrollDismissesKeyboard(.interactively)
       .background(Color(.systemBackground))
+      .overlay(alignment: .bottomTrailing) {
+        ReturnToLatestButton(state: latest, symbol: "arrow.up", identifier: "records-latest") {
+          onReturnLatest()
+          if reduceMotion { proxy.scrollTo("records-start", anchor: .top) }
+          else { withAnimation(.smooth(duration: 0.32)) { proxy.scrollTo("records-start", anchor: .top) } }
+        }.padding(.trailing, 20).padding(.bottom, 88)
+      }
+    }
   }
 }
 // Queue and status reads remain in small child views. An outbox/cursor change
@@ -691,9 +740,13 @@ private struct PendingRecordSection: View {
       Section {
         ForEach(store.pending) { capture in
           VStack(alignment: .leading, spacing: 8) {
-            Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
-              .foregroundStyle(liveInk).textSelection(.enabled)
-            Label("Saved on this device · waiting to sync", systemImage: "clock")
+            if capture.kind == "audio", let media = capture.localMedia {
+              LocalVoicePlayer(store: store, media: media)
+            } else {
+              Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
+                .foregroundStyle(liveInk).textSelection(.enabled)
+            }
+            Label(store.deliveryStatus(capture.id), systemImage: "clock")
               .font(.caption).foregroundStyle(.secondary)
           }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
@@ -743,6 +796,7 @@ struct LiveConversation: View {
   @State private var tracker = ConversationScrollTracker()
   @State private var position = ScrollPosition(edge: .bottom)
   @State private var source: SourcePresentation?
+  @State private var latest = LatestScrollState()
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
@@ -779,6 +833,7 @@ struct LiveConversation: View {
             ForEach(message.attachments ?? []) { media in
               HStack(spacing: 10) {
                 if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
+                else if media.kind == "audio" { LocalVoicePlayer(store: store, media: media) }
                 else { Label(media.kind == "audio" ? "Voice message" : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
                 Image(systemName: media.source != nil ? "checkmark.circle" : "clock").foregroundStyle(.secondary)
               }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
@@ -796,7 +851,7 @@ struct LiveConversation: View {
                 .accessibilityLabel("Open pending message source, version \(ref.version). " + ref.quote)
             }
             Text(store.savingMessage && store.pendingMessages.last?.id == message.id
-              ? "Saving on this device…" : "Saved here · waiting to send")
+              ? "Saving on this device…" : store.deliveryStatus(message.id))
               .font(.caption).foregroundStyle(.secondary)
             if store.error != nil {
               Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)
@@ -848,6 +903,7 @@ struct LiveConversation: View {
         - $0.containerSize.height + $0.contentInsets.bottom)), height: Double($0.containerSize.height),
         contentHeight: Double($0.contentSize.height))
     }) { old, new in
+      latest.update(distance: new.bottomDistance, viewport: new.height)
       tracker.policy.geometry(distance: new.bottomDistance)
       if old.height != new.height || old.contentHeight != new.contentHeight {
         settleViewport()
@@ -885,11 +941,19 @@ struct LiveConversation: View {
     .onChange(of: store.replyRevision) { _, _ in followTail() }
     .onChange(of: store.messages.last?.id) { _, _ in followTail() }
     .onChange(of: store.pendingMessages.count) { old, new in
-      if new > old {
+      if new > old, tracker.active {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
         position.scrollTo(edge: .bottom)
       }
+    }
+    .overlay(alignment: .bottomTrailing) {
+      ReturnToLatestButton(state: latest, symbol: "arrow.down", identifier: "chat-latest") {
+        tracker.interactionRevision &+= 1
+        tracker.policy.resume()
+        if reduceMotion { position.scrollTo(edge: .bottom) }
+        else { withAnimation(.smooth(duration: 0.32)) { position.scrollTo(edge: .bottom) } }
+      }.padding(.trailing, 20).padding(.bottom, 12)
     }
     .sheet(item: $source) { selected in
       if reduceMotion {
@@ -914,7 +978,28 @@ struct LiveConversation: View {
     }
   }
   private func followTail() {
-    if tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
+    if tracker.active, tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
+  }
+}
+
+private struct ReturnToLatestButton: View {
+  let state: LatestScrollState
+  let symbol: String
+  let identifier: String
+  let action: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  var body: some View {
+    Group {
+      if state.visible {
+        Button(action: action) {
+          Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(liveGreen)
+            .frame(width: 48, height: 48).contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: .circle)
+        }.buttonStyle(TormiePressStyle()).accessibilityLabel("Return to latest")
+          .accessibilityIdentifier(identifier)
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
+      }
+    }.animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: state.visible)
   }
 }
 extension SourceReference: Identifiable { var id: String { contextKey } }

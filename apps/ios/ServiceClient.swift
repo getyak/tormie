@@ -34,10 +34,13 @@ struct ServiceSession: Codable, Sendable {
   }
 }
 struct AuthResponse: Decodable, Sendable {
+  struct Session: Decodable, Sendable { var expiresAt: String? }
   var user: ServiceUser?
   var accessToken: String?
   var expiresAt: String?
   var confirmationRequired: Bool?
+  var session: Session?
+  var effectiveExpiresAt: String? { session?.expiresAt ?? expiresAt }
 }
 struct ServiceConfig: Decodable, Sendable {
   struct Auth: Decodable, Sendable {
@@ -54,6 +57,8 @@ struct ServiceConfig: Decodable, Sendable {
   }
   var auth: Auth
   var capabilities: Capabilities
+  struct Voice: Decodable, Sendable { var provider: String; var recordTranscript: Bool?; var liveCaptions: Bool? = nil }
+  var voice: Voice? = nil
 }
 struct RecordMetadata: Codable, Equatable, Sendable {
   var source: String?
@@ -65,8 +70,10 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var textSha256: String?
   var transcript: TranscriptProvenance?
   var textLayer: String?
+  var transcriptionFailed: Bool? = nil
+  var audioDurationSeconds: Double? = nil
   enum CodingKeys: String, CodingKey {
-    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer
+    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, transcriptionFailed, audioDurationSeconds
     case sourceID = "sourceId"
     case timezone
     case originalHTML = "originalHtml"
@@ -271,7 +278,7 @@ struct ServiceClient: Sendable {
   func request<T: Decodable & Sendable>(
     _ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
     contentType: String = "application/json", idempotency: String? = nil, filename: String? = nil,
-    sha256: String? = nil
+    sha256: String? = nil, timeout: TimeInterval = 60
   ) async throws -> T {
     let url = baseURL.appendingPathComponent("api/v1").appendingPathComponent(path)
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -286,7 +293,7 @@ struct ServiceClient: Sendable {
     var req = URLRequest(url: target)
     req.httpMethod = method
     req.httpBody = body
-    req.timeoutInterval = 60
+    req.timeoutInterval = timeout
     req.setValue("application/json", forHTTPHeaderField: "Accept")
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
     if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
@@ -314,7 +321,7 @@ struct ServiceClient: Sendable {
   func json(_ value: [String: Any]) throws -> Data {
     try JSONSerialization.data(withJSONObject: value)
   }
-  func config() async throws -> ServiceConfig { try await request("config") }
+  func config() async throws -> ServiceConfig { try await request("config", timeout: 12) }
   func signIn(email: String, password: String, register: Bool = false) async throws -> AuthResponse
   {
     try await request(
@@ -328,7 +335,7 @@ struct ServiceClient: Sendable {
     try await request(
       "auth/exchange", method: "POST", body: json(["code": code, "client": "native"]))
   }
-  func session() async throws -> AuthResponse { try await request("auth/session") }
+  func session() async throws -> AuthResponse { try await request("auth/session", timeout: 12) }
   func setPassword(_ password: String) async throws {
     let _: EmptyResponse = try await request(
       "auth/email/password", method: "POST", body: json(["password": password]))
@@ -352,6 +359,10 @@ struct ServiceClient: Sendable {
       metadata["transcript"] = [
         "provider": provider, "derived": true, "original_asset_id": capture.asset?.id ?? "",
       ]
+    }
+    if capture.localMedia?.transcriptionFailed == true { metadata["transcription_failed"] = true }
+    if let duration = capture.localMedia?.durationSeconds, duration.isFinite, duration > 0 {
+      metadata["audio_duration_seconds"] = duration
     }
     if let view = capture.viewingAsset, let original = capture.asset {
       metadata["viewing_copy"] = ["asset_id": view.id, "source_asset_id": original.id, "derived": true]
@@ -420,6 +431,27 @@ struct ServiceClient: Sendable {
       filename: filename, sha256: sha256)
     return response.asset
   }
+  func transcribe(asset: ServiceAsset, id: UUID) async throws -> VoiceResponse {
+    try await request("voice/transcribe", method: "POST", body: json(["asset_id": asset.id]), idempotency: id.uuidString)
+  }
+  func liveCaptionSocket(owner: WorkspaceIdentity, clientID: UUID = UUID(), attempt: Int = 1) throws -> URLSessionWebSocketTask {
+    guard expectedUserID == owner.userID, token != nil,
+      (try? WorkspaceIdentity(baseURL: baseURL, userID: owner.userID).origin) == owner.origin,
+      var parts = URLComponents(url: baseURL.appendingPathComponent("api/v1/voice/live"), resolvingAgainstBaseURL: false)
+    else { throw WorkspaceError.notAuthenticated }
+    parts.scheme = parts.scheme == "https" ? "wss" : "ws"
+    guard let url = parts.url else { throw WorkspaceError.invalidServer }
+    var request = URLRequest(url: url); request.timeoutInterval = 5
+    request.setValue("Bearer " + token!, forHTTPHeaderField: "Authorization")
+    request.setValue(owner.userID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID")
+    request.setValue(clientID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-Caption-Client")
+    request.setValue(String(attempt), forHTTPHeaderField: "X-Tormie-Caption-Attempt")
+    return Self.transport.webSocketTask(with: request)
+  }
+  func transcribe(record: ServiceRecord, id: UUID) async throws -> RecordResponse {
+    try await request("records/" + record.id + "/transcript", method: "POST",
+      body: json(["expected_version": record.version]), idempotency: id.uuidString)
+  }
   func sync(cursor: String) async throws -> SyncPage {
     try await request(
       "sync",
@@ -437,6 +469,46 @@ struct ServiceClient: Sendable {
     try await checkAuthentication(status: status, data: data)
     guard (200...299).contains(status) else { throw WorkspaceError.invalidResponse }
     return data
+  }
+  /// Playback downloads to disk rather than materializing a recording in UI
+  /// memory. The temporary copy is owned by one player and never enters caches.
+  func audioPlaybackFile(asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> URL {
+    let maximum = 30 * 1024 * 1024
+    guard expectedUserID == owner.userID,
+      (try? WorkspaceIdentity(baseURL: baseURL, userID: owner.userID).origin) == owner.origin,
+      asset.mimeType?.lowercased().hasPrefix("audio/") == true,
+      (asset.sizeBytes ?? 0) <= maximum, UUID(uuidString: asset.id) != nil else { throw WorkspaceError.invalidResponse }
+    var request = URLRequest(url: baseURL.appendingPathComponent("api/v1/assets/" + asset.id))
+    if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    if let expectedUserID { request.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
+    let (file, response) = try await Self.transport.download(for: request)
+    defer { try? FileManager.default.removeItem(at: file) }
+    guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
+    if !(200...299).contains(http.statusCode) {
+      let bytes = (try? Data(contentsOf: file)) ?? Data()
+      try await checkAuthentication(status: http.statusCode, data: Data(bytes.prefix(4096)))
+      throw WorkspaceError.invalidResponse
+    }
+    let result = try await Task.detached(priority: .utility) {
+      let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+      guard size > 0, size <= maximum, asset.sizeBytes == nil || asset.sizeBytes == size else { throw WorkspaceError.invalidResponse }
+      if let expected = asset.sha256 {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let chunk = try handle.read(upToCount: 65_536), !chunk.isEmpty { hash.update(data: chunk) }
+        guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == expected.lowercased() else { throw WorkspaceError.invalidResponse }
+      }
+      let ext = asset.mimeType == "audio/wav" ? "wav" : (asset.mimeType == "audio/mpeg" ? "mp3" : (asset.mimeType == "audio/ogg" ? "ogg" : "m4a"))
+      let target = FileManager.default.temporaryDirectory.appendingPathComponent("Tormie-Playback-" + UUID().uuidString + "." + ext)
+      try FileManager.default.moveItem(at: file, to: target)
+      #if os(iOS)
+      try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: target.path)
+      #endif
+      return target
+    }.value
+    if Task.isCancelled { try? FileManager.default.removeItem(at: result); throw CancellationError() }
+    return result
   }
   /// Automatic image previews use a bounded, memory-only reader. Original export keeps `bytes`.
   func previewBytes(asset: ServiceAsset, maximumBytes: Int = 8 * 1024 * 1024) async throws -> Data {

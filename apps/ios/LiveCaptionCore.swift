@@ -1,0 +1,90 @@
+import Foundation
+
+enum LiveCaptionError: Error { case unavailable, invalidResponse, backlog }
+
+enum LiveCaptionWindow {
+  static func preview(_ text: String) -> String {
+    let tail = text.suffix(240)
+    return (tail.startIndex == text.startIndex ? "" : "…") + tail
+  }
+}
+
+/// One bounded queue between the audio tap and network task. Overflow disables
+/// preview instead of blocking the microphone or keeping an unlimited backlog.
+final class LivePCMQueue: @unchecked Sendable {
+  static let packetBytes = 6400 // 200 ms, 16 kHz mono signed 16-bit PCM.
+  private let lock = NSLock()
+  private var bytes = Data()
+  private var ended = false
+  private var overflow = false
+  var isClosed: Bool { lock.withLock { ended } }
+  var overflowed: Bool { lock.withLock { overflow } }
+  func append(_ data: Data) {
+    lock.withLock {
+      guard !ended else { return }
+      guard data.count % 2 == 0, bytes.count + data.count <= 96000 else {
+        overflow = true; ended = true; bytes.removeAll(); return
+      }
+      bytes.append(data)
+    }
+  }
+  func take() -> Data? {
+    lock.withLock {
+      guard !ended, bytes.count >= Self.packetBytes else { return nil }
+      let packet = Data(bytes.prefix(Self.packetBytes)); bytes.removeFirst(Self.packetBytes); return packet
+    }
+  }
+  func close() { lock.withLock { ended = true; bytes.removeAll() } }
+}
+
+struct LiveCaptionMessage: Decodable, Sendable {
+  var type: String
+  var provider: String?
+  var text: String?
+  static func read(_ bytes: Data) throws -> Self {
+    guard bytes.count <= 65536 else { throw LiveCaptionError.invalidResponse }
+    let value = try JSONDecoder().decode(Self.self, from: bytes)
+    guard ["ready", "caption", "error"].contains(value.type),
+      value.type == "error" || value.provider == "doubao",
+      value.type != "caption" || value.text != nil else { throw LiveCaptionError.invalidResponse }
+    return value
+  }
+}
+
+actor LiveCaptionSession {
+  nonisolated let socket: URLSessionWebSocketTask
+  nonisolated let buffer: LivePCMQueue
+  private var ready = false
+  init(socket: URLSessionWebSocketTask, buffer: LivePCMQueue) { self.socket = socket; self.buffer = buffer }
+  nonisolated func cancel() { buffer.close(); socket.cancel(with: .goingAway, reason: nil) }
+  func run(onCaption: @escaping @Sendable (String) -> Void) async throws {
+    socket.maximumMessageSize = 65536
+    socket.resume()
+    let sender = Task { try await sendAudio() }
+    defer { sender.cancel(); cancel() }
+    try await withTaskCancellationHandler {
+      while !Task.isCancelled, !buffer.isClosed {
+        let message = try await socket.receive()
+        let bytes: Data
+        switch message {
+        case .data(let data): bytes = data
+        case .string(let text): bytes = Data(text.utf8)
+        @unknown default: throw LiveCaptionError.invalidResponse
+        }
+        let value = try LiveCaptionMessage.read(bytes)
+        if value.type == "ready" { ready = true }
+        else if value.type == "caption", ready, let text = value.text { onCaption(text) }
+        else { throw LiveCaptionError.unavailable }
+      }
+      if buffer.overflowed { throw LiveCaptionError.backlog }
+    } onCancel: { self.cancel() }
+  }
+  private func sendAudio() async throws {
+    defer { cancel() }
+    while !Task.isCancelled, !buffer.isClosed {
+      if ready, let packet = buffer.take() { try await socket.send(.data(packet)) }
+      try await Task.sleep(for: .milliseconds(200))
+    }
+    if buffer.overflowed { throw LiveCaptionError.backlog }
+  }
+}

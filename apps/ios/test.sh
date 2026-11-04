@@ -24,7 +24,7 @@ while [ ! -s "$TORMIE_TEST_TMP/port" ]; do
 done
 build/service-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/SyncTests.swift -o build/sync-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SyncTests.swift -o build/sync-tests
 build/sync-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 
 # Revoked identities hide cached content without deleting owner-bound originals.
@@ -37,12 +37,12 @@ while [ ! -s "$TORMIE_SESSION_PORT" ]; do
  if [ "$TORMIE_SESSION_WAIT" -gt 100 ]; then kill "$TORMIE_SESSION_PID"; echo 'Session fixture readiness timed out.' >&2; exit 1; fi
  sleep 0.1
 done
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/SessionBoundaryTests.swift -o build/session-boundary-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SessionBoundaryTests.swift -o build/session-boundary-tests
 build/session-boundary-tests "http://127.0.0.1:$(cat "$TORMIE_SESSION_PORT")"
 kill "$TORMIE_SESSION_PID"
 
 
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/EditTests.swift -o build/edit-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/EditTests.swift -o build/edit-tests
 build/edit-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AudioDraftStore.swift Tests/AudioDraftTests.swift -o build/audio-draft-tests
@@ -79,8 +79,39 @@ while [ ! -s "$TORMIE_CHAT_PORT" ]; do
  fi
  sleep 0.1
 done
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/ChatSendTests.swift -o build/chat-send-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatSendTests.swift -o build/chat-send-tests
 build/chat-send-tests "http://127.0.0.1:$(cat "$TORMIE_CHAT_PORT")"
+
+# New voice sends hand off before provider work, with one owned original.
+TORMIE_VOICE_PORT="$TORMIE_TEST_TMP/voice-port"
+python3 Tests/chat-service-fixture.py "$TORMIE_VOICE_PORT" &
+TORMIE_VOICE_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "${TORMIE_VOICE_PID:-}" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_VOICE_WAIT=0
+while [ ! -s "$TORMIE_VOICE_PORT" ]; do
+ TORMIE_VOICE_WAIT=$((TORMIE_VOICE_WAIT+1))
+ if [ "$TORMIE_VOICE_WAIT" -gt 150 ]; then echo 'Voice fixture readiness timed out.' >&2; exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/VoiceFlowTests.swift -o build/voice-flow-tests
+build/voice-flow-tests "http://127.0.0.1:$(cat "$TORMIE_VOICE_PORT")"
+kill "$TORMIE_VOICE_PID"
+
+# Durable Undo uses its own synthetic service so lost-ack fixtures remain independent.
+TORMIE_UNDO_PORT="$TORMIE_TEST_TMP/undo-port"
+python3 Tests/chat-service-fixture.py "$TORMIE_UNDO_PORT" &
+TORMIE_UNDO_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "${TORMIE_UNDO_PID:-}" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_UNDO_WAIT=0
+while [ ! -s "$TORMIE_UNDO_PORT" ]; do
+ TORMIE_UNDO_WAIT=$((TORMIE_UNDO_WAIT+1))
+ if [ "$TORMIE_UNDO_WAIT" -gt 150 ]; then kill "$TORMIE_UNDO_PID"; echo 'Undo fixture readiness timed out.' >&2; exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/CaptureDeliveryTests.swift -o build/capture-delivery-tests
+build/capture-delivery-tests "http://127.0.0.1:$(cat "$TORMIE_UNDO_PORT")"
+kill "$TORMIE_UNDO_PID"
+
 
 TORMIE_BOUNDARY_DIR="$TORMIE_TEST_TMP/boundary"
 mkdir -p "$TORMIE_BOUNDARY_DIR"
@@ -100,8 +131,30 @@ while [ ! -s "$TORMIE_BOUNDARY_DIR/port" ]; do
  fi
  sleep 0.1
 done
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift Tests/ChatBoundaryTests.swift -o build/chat-boundary-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatBoundaryTests.swift -o build/chat-boundary-tests
 build/chat-boundary-tests "http://127.0.0.1:$(cat "$TORMIE_BOUNDARY_DIR/port")" "$TORMIE_BOUNDARY_DIR"
+
+# Bounded PCM and mixed-language preview, without microphone or provider calls.
+xcrun swiftc LiveCaptionCore.swift Tests/LiveCaptionTests.swift -o build/live-caption-tests
+build/live-caption-tests
+xcrun swiftc LiveCaptionCore.swift LiveCaptionAudio.swift Tests/LiveCaptionAudioTests.swift -o build/live-caption-audio-tests
+build/live-caption-audio-tests
+TORMIE_LIVE_DIR="$(mktemp -d "$TORMIE_TEST_TMP/live-caption.XXXXXX")"
+TORMIE_LIVE_AUTH="$TORMIE_LIVE_DIR/auth.json"
+node Tests/live-caption-fixture.mjs "$TORMIE_LIVE_AUTH" > "$TORMIE_LIVE_DIR/fixture.log" 2>&1 &
+TORMIE_LIVE_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" "${TORMIE_LIVE_PID:-}" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_LIVE_WAIT=0
+while [ ! -s "$TORMIE_LIVE_AUTH" ]; do
+ TORMIE_LIVE_WAIT=$((TORMIE_LIVE_WAIT+1))
+ if ! kill -0 "$TORMIE_LIVE_PID" 2>/dev/null || [ "$TORMIE_LIVE_WAIT" -gt 100 ]; then echo 'Live caption fixture readiness failed.' >&2; exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift LiveCaptionCore.swift Tests/LiveCaptionIntegrationTests.swift -o build/live-caption-integration-tests
+build/live-caption-integration-tests "$TORMIE_LIVE_AUTH"
+kill "$TORMIE_LIVE_PID"
+wait "$TORMIE_LIVE_PID" || true
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
 
 # Direct capture gestures, fitted media and recoverable native video dependencies.
 xcrun swiftc NativeCaptureCore.swift Tests/NativeCaptureTests.swift -o build/native-capture-tests

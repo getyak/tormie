@@ -21,3 +21,19 @@ Run the lightweight evidence/identity regressions with `python3 -m unittest disc
 Screenshots, JSONL touch/action/frame observations, metadata, build logs and xcresult bundles stay outside Git. Keep first failures and subsequent results separately. Frames describe Simulator callback cadence, not hardware FPS; delivered touch-to-action observations are not touch-to-photon latency. Reduced Motion is a QA-only branch injection and does not claim physical system-settings or haptic acceptance. The harness never starts the microphone. Actual finger, haptic, VoiceOver-speech and ProMotion acceptance require a physical device.
 
 After retaining unique evidence and recovery references, remove only completed registered artifacts through `dev-storage-guard remove-artifact <exact-path>`. Do not remove another chat's worktree, service or Simulator.
+
+
+The manual `Verify native interaction` GitHub workflow runs the same suite on an
+isolated macOS worker, including native logic and a Simulator build. Its existing
+iOS 26 device belongs exclusively to that job, so it passes the selected UDID and
+`--inside-session` instead of installing the shared Mac mini's session wrapper.
+It never changes the Mac mini's pause marker or device pool. Test 14 uses a
+generated silent WAV to exercise pending playback, seeking and recovered-draft
+resending without a creation Undo receipt. This is UI/recovery evidence, not microphone, ASR, Photos-library or
+physical-device evidence. CI artifacts exclude synthetic sign-in credentials.
+
+An explicit owner-approved one-run exception can use `--pause-exception-reason`
+with the actual task/authorization reason. It is not a default or automatic
+recovery path: approval must already exist in the current chat. The reason is
+printed and recorded in phase metadata; the global pause marker remains intact,
+and the disk floor, serialized device session and all other boundaries remain.

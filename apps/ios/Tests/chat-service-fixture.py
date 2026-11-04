@@ -2,18 +2,20 @@ import faulthandler,sys
 faulthandler.enable()
 faulthandler.dump_traceback_later(10)
 print('Chat send HTTP fixture: importing modules.',file=sys.stderr,flush=True)
-import hashlib,json,uuid
+import hashlib,json,uuid,time
 from http.server import BaseHTTPRequestHandler
 from fixture_server import LoopbackHTTPServer
 print('Chat send HTTP fixture: imports ready.',file=sys.stderr,flush=True)
 USER='12345678-1234-4234-8234-123456789012'
-assets={};records={};messages={};receipts={};counts={'uploads':0,'records':0,'messages':0,'record_attempts':0,'message_attempts':0,'feedback':0}
+assets={};asset_bytes={};records={};messages={};receipts={};counts={'uploads':0,'records':0,'messages':0,'record_attempts':0,'message_attempts':0,'feedback':0,'transcriptions':0}
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def reply(self,status,value):
   b=json.dumps(value).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_GET(self):
   if self.path.endswith('/qa-counts'):return self.reply(200,counts)
+  if '/assets/' in self.path:
+   value=asset_bytes[self.path.rsplit('/',1)[-1]];self.send_response(200);self.send_header('Content-Length',str(len(value)));self.end_headers();self.wfile.write(value);return
   return self.reply(200,{'changes':[],'cursor':'0','has_more':False})
  def do_POST(self):
   raw=self.rfile.read(int(self.headers.get('Content-Length','0')));route=self.path;key=self.headers.get('Idempotency-Key','')
@@ -22,9 +24,13 @@ class Handler(BaseHTTPRequestHandler):
    if sha!=self.headers.get('X-Content-SHA256'):return self.reply(422,{'error':{'message':'Synthetic checksum mismatch'}})
    existing=next((a for a in assets.values() if a['sha256']==sha),None)
    a=existing or {'id':str(uuid.uuid4()),'user_id':USER,'sha256':sha,'filename':self.headers.get('X-Filename','file'),'mime_type':self.headers['Content-Type'],'size_bytes':len(raw)}
-   a['url']='/api/v1/assets/'+a['id'];assets[a['id']]=a;return self.reply(200,{'asset':a})
+   a['url']='/api/v1/assets/'+a['id'];assets[a['id']]=a;asset_bytes[a['id']]=raw;return self.reply(200,{'asset':a})
   if route.endswith('/feedback'):counts['feedback']+=1;return self.reply(422,{'error':{'message':'Attachment feedback must not run'}})
   value=json.loads(raw)
+  if route.endswith('/voice/transcribe'):
+   counts['transcriptions']+=1;time.sleep(0.4);a=assets[value['asset_id']]
+   if 'fail' in a['filename']:return self.reply(502,{'error':{'message':'Explicit synthetic provider failure'}})
+   return self.reply(200,{'asset':a,'transcript':{'text':'今天下雨，记得带伞。','provider':'doubao','derived':True}})
   prior=receipts.get((route,key))
   if route.endswith('/records'):counts['record_attempts']+=1
   elif route.endswith('/messages'):counts['message_attempts']+=1

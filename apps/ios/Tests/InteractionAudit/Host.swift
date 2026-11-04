@@ -58,7 +58,12 @@ extension UIApplication {
     if event.type == .touches {
       for touch in event.allTouches ?? [] {
         if touch.phase == .began || touch.phase == .ended || touch.phase == .cancelled {
-          QAMetrics.mark("touch", ["phase": touch.phase.rawValue, "eventTime": touch.timestamp])
+          var ancestors: [String] = []
+          var view = touch.view
+          while let current = view { ancestors.append(String(describing: type(of: current))); view = current.superview }
+          let point = touch.location(in: touch.window)
+          QAMetrics.mark("touch", ["phase": touch.phase.rawValue, "eventTime": touch.timestamp,
+            "x": point.x, "y": point.y, "views": ancestors])
         }
       }
     }
@@ -80,8 +85,41 @@ extension UIApplication {
   }
   var body: some Scene {
     WindowGroup {
-      LiveWorkspace()
+      Group {
+        if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
+        else { LiveWorkspace() }
+      }
         .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large)
+    }
+  }
+}
+
+// Explicit synthetic injection exercises delivery controls without a microphone,
+// real media library, provider, or private account. Only this QA host can seed it.
+private struct QACaptureRecoveryScene: View {
+  @State private var store = WorkspaceStore()
+  var body: some View {
+    Group {
+      if store.session != nil { AccountWorkspace(store: store) }
+      else { ProgressView() }
+    }.task {
+      await store.configure()
+      guard let owner = store.state?.identity else { return }
+      let id = UUID(uuidString: "deead372-0000-4000-8000-000000000001")!
+      guard !store.captureDrafts.contains(where: { $0.id == id }), !store.pending.contains(where: { $0.id == id }),
+        !store.records.contains(where: { $0.id == id.uuidString.lowercased() }) else { return }
+      let file = URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("SYNTHETIC-recovery.wav")
+      // Generated 1.6 s silence: actual decodable media, never private audio.
+      var wave = Data()
+      func word<T: FixedWidthInteger>(_ value: T) { var little = value.littleEndian; withUnsafeBytes(of: &little) { wave.append(contentsOf: $0) } }
+      wave.append(Data("RIFF".utf8)); word(UInt32(51_236)); wave.append(Data("WAVEfmt ".utf8))
+      word(UInt32(16)); word(UInt16(1)); word(UInt16(1)); word(UInt32(16_000)); word(UInt32(32_000)); word(UInt16(2)); word(UInt16(16))
+      wave.append(Data("data".utf8)); word(UInt32(51_200)); wave.append(Data(repeating: 0, count: 51_200))
+      try? wave.write(to: file)
+      _ = await store.queueMediaCapture(file, owner: owner, mime: "audio/wav", id: id,
+        createdAt: "2026-11-04T00:00:00Z", timezone: "UTC", undoWindow: 30)
+      _ = await store.undoCapture(id)
+
     }
   }
 }

@@ -21,6 +21,7 @@ struct LiveRecordRow: View {
   private var imageAsset: ServiceAsset? {
     record.assets?.first { $0.mimeType?.lowercased().hasPrefix("image/") == true }
   }
+  private var audioAsset: ServiceAsset? { record.assets?.first { $0.mimeType?.lowercased().hasPrefix("audio/") == true } }
   private var attachmentName: String {
     if let assets = record.assets, let first = assets.first {
       let name = first.filename ?? "Original attachment"
@@ -50,7 +51,6 @@ struct LiveRecordRow: View {
               .monospacedDigit().fixedSize(horizontal: false, vertical: true)
               .accessibilityLabel(Text(date, format: .dateTime.year().month(.wide).day().hour().minute()))
           } else { Text("Time unavailable") }
-          if record.bodyIsDerivedTranscript { Text("Derived transcript") }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
         Menu {
@@ -64,25 +64,9 @@ struct LiveRecordRow: View {
           .accessibilityIdentifier("record-more-" + record.id)
           .padding(.trailing, -10)
       }.font(.caption2).foregroundStyle(recordMetadataInk)
-      if !record.text.isEmpty {
-        if let imageAsset {
-          HStack(alignment: .top, spacing: 12) {
-            originalText
-            LiveImagePreview(client: client, identity: identity, asset: imageAsset,
-              height: 76, compact: true, opensViewer: true).frame(width: 96)
-          }
-        } else { originalText }
-      }
-      if let imageAsset, record.text.isEmpty {
-        LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 340, adaptive: true, opensViewer: true)
-      }
-      if imageAsset == nil, record.kind != "text" || !(record.assets ?? []).isEmpty {
-        Label(attachmentName, systemImage: attachmentSymbol)
-          .font(record.text.isEmpty ? .body : .caption).foregroundStyle(.secondary)
-          .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-      }
+      recordContent
       if canExpand || expanded {
-        Button(expanded ? "Collapse" : "Show More", action: toggleExpansion)
+        Button(expanded ? "Collapse" : "Show More") { setExpansion(!expanded) }
           .font(.subheadline).foregroundStyle(liveGreen)
           .frame(minHeight: 44, alignment: .leading)
           .buttonStyle(TormiePressStyle())
@@ -96,11 +80,6 @@ struct LiveRecordRow: View {
           .stroke(Color(red: 0.90, green: 0.90, blue: 0.89), lineWidth: 0.5)
       }.contentShape(RoundedRectangle(cornerRadius: 16))
       .background(RecordSwipePriority(recordID: record.id, isActive: isActive))
-      .highPriorityGesture(LongPressGesture(minimumDuration: 0.35, maximumDistance: 12).onEnded { _ in
-        guard isActive else { return }
-        longPressedAt = ProcessInfo.processInfo.systemUptime
-        setExpansion(true)
-      })
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("record-card-" + record.id)
       .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
@@ -109,6 +88,38 @@ struct LiveRecordRow: View {
       .accessibilityAction(named: Text("Reference in conversation"), onReference)
       .accessibilityAction(named: Text("Copy original")) { UIPasteboard.general.string = record.text }
       .onChange(of: record.version) { _, _ in expanded = false }
+  }
+  // A hold belongs to reading content. Explicit buttons and menus keep their
+  // own native tracking even when a delivered tap lasts past the hold threshold.
+  private var recordContent: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if let audioAsset {
+        ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds)
+        if !record.text.isEmpty, record.bodyIsDerivedTranscript {
+          DisclosureGroup("Transcript") { originalText.padding(.top, 6) }
+            .font(.subheadline).tint(liveGreen)
+        } else if !record.text.isEmpty { originalText }
+        if record.meta?.transcriptionFailed == true {
+          Button("Transcript unavailable · try again") { onOpen() }.font(.caption).foregroundStyle(.secondary).frame(minHeight: 44)
+        }
+      } else if !record.text.isEmpty {
+        if let imageAsset {
+          HStack(alignment: .top, spacing: 12) {
+            originalText
+            LiveImagePreview(client: client, identity: identity, asset: imageAsset,
+              height: 76, compact: true, opensViewer: true).frame(width: 96)
+          }
+        } else { originalText }
+      }
+      if let imageAsset, record.text.isEmpty {
+        LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 340, adaptive: true, opensViewer: true)
+      }
+      if audioAsset == nil && imageAsset == nil && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
+        Label(attachmentName, systemImage: attachmentSymbol)
+          .font(record.text.isEmpty ? .body : .caption).foregroundStyle(.secondary)
+          .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
   }
   private var originalText: some View {
     ExpandableRecordText(original: item.displayText, preview: item.preview, expanded: expanded,
@@ -121,6 +132,11 @@ struct LiveRecordRow: View {
       }.exclusively(before: TapGesture(count: 1).onEnded {
           if canExpand || expanded { toggleExpansion() }
         }))
+      .highPriorityGesture(LongPressGesture(minimumDuration: 0.35, maximumDistance: 12).onEnded { _ in
+        guard isActive else { return }
+        longPressedAt = ProcessInfo.processInfo.systemUptime
+        setExpansion(true)
+      })
   }
   private func toggleExpansion() {
     guard ProcessInfo.processInfo.systemUptime - longPressedAt > 0.6 else { return }

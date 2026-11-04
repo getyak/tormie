@@ -10,15 +10,12 @@ final class WorkspaceInteractionUITests: XCTestCase {
     if app.buttons["Continue with email"].waitForExistence(timeout: 2) {
       app.buttons["Continue with email"].tap()
       let email = app.textFields["auth-email"]
-      email.tap(); email.typeText("fluid-simulator@example.invalid\n")
+      email.tap(); email.typeText("fluid-simulator@example.invalid")
       let password = app.secureTextFields["auth-password"]
-      // Use the form's Next/Go focus path: the software keyboard can cover the
-      // password field and submit button on a freshly booted simulator.
-      password.typeText("synthetic-fluid-preview\n")
+      password.tap(); password.typeText("synthetic-fluid-preview")
+      app.buttons["auth-submit"].tap()
     }
     XCTAssertTrue(identity(app).waitForExistence(timeout: 15))
-    let savePassword = app.sheets["Save Password?"]
-    if savePassword.waitForExistence(timeout: 2) { savePassword.buttons["Not Now"].tap() }
     return app
   }
   private func identity(_ app: XCUIApplication) -> XCUIElement {
@@ -33,32 +30,6 @@ final class WorkspaceInteractionUITests: XCTestCase {
     let condition = NSPredicate(format: "value == %@", value)
     expectation(for: condition, evaluatedWith: identity(app))
     waitForExpectations(timeout: 4)
-  }
-  func testCardHoldKeepsOriginalExpanded() {
-    let app = workspace()
-    expectPage(app, "Records")
-    let card = app.descendants(matching: .any).matching(
-      NSPredicate(format: "identifier BEGINSWITH %@", "record-card-")).firstMatch
-    let expansion = card.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-expand-")).firstMatch
-    XCTAssertTrue(expansion.waitForExistence(timeout: 5))
-    // Hold the original text away from its timestamp/menu. A hold longer than
-    // the post-recognition tap guard must still leave the card expanded.
-    let original = card.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "[Synthetic 0]")).firstMatch
-    XCTAssertTrue(original.waitForExistence(timeout: 5))
-    let point = app.coordinate(withNormalizedOffset: .zero).withOffset(
-      CGVector(dx: original.frame.midX, dy: original.frame.minY + 20))
-    point.press(forDuration: 1.2)
-    XCTAssertEqual(expansion.label, "Collapse", "Holding a collapsed original expands it")
-    point.press(forDuration: 1.2)
-    XCTAssertEqual(expansion.label, "Collapse", "Holding an expanded original leaves it readable")
-    XCTAssertFalse(app.buttons["Copy original"].exists, "Holding the card does not open its old context menu")
-    for _ in 0..<8 {
-      if expansion.isHittable { break }
-      drag(app, CGVector(dx: 0.5, dy: 0.78), CGVector(dx: 0.5, dy: 0.32))
-    }
-    XCTAssertTrue(expansion.isHittable)
-    expansion.tap()
-    XCTAssertEqual(expansion.label, "Show More")
   }
   func testReadingAndInteractivePaging() {
     let app = workspace()

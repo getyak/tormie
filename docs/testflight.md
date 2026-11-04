@@ -125,3 +125,84 @@ Local upload of **0.1.9 / build 1010** succeeded without errors at 04:13:18 UTC.
 The [tag workflow](https://github.com/getyak/tormie/actions/runs/41576567910) allocated sequence 10/build 1010 but GitHub's payment/spending restriction prevented runner allocation and every job step. Local signing/export/upload supplied the verified publication. The tag remains unchanged; no billing, repository protection, audience or private-service setting was altered. This is not a successful hosted-workflow claim.
 
 Fresh native checks, simulator compilation and all three functional UI tests passed after the final reading-header correction; the complete 306-test repository suite and release checks also passed. See [the release record](native-recording-0.1.9.md) for scope and evidence. The build is installable by existing internal testers; physical installation, audio quality, finger/haptic feel, VoiceOver, external keyboard and native OAuth remain separate acceptance work.
+
+## 0.1.10 publication preparation — November 3, 2026
+
+The owner explicitly requested publishing the GET-372 navigation/capture work in PR #18. Remote tag `v0.1.9` already exists for the separate recording-panel candidate, so this work prepares **0.1.10** without moving or reusing that tag. The release notes describe return controls, continuous paging, direct capture with Undo, derived live captions and quick photo selection. The reading-header modifier-order correction from the 0.1.9 candidate is also preserved.
+
+This entry records preparation only. The latest implementation's prior native tests/build and final static review do not establish final-candidate acceptance or publication. On the owner's renewed request, both final-head GitHub jobs were retried once; both were rejected before runner allocation again because of recent account payment failures or insufficient spending allowance. The incident-owned local heavy-work pause remains active; the safe-cache dry run found no candidates, and routine/deep maintenance remained in its existing cooldown. No billing/protection setting, pause marker, tester audience or released tag was changed.
+
+Signed archive/export, upload, Apple processing and Private Preview installability remain unperformed for 0.1.10. The existing local publication tooling and internal group remain the intended path once the final candidate can be verified. No App Store publication is claimed.
+
+## 0.1.10 local release gate — November 3, 2026
+
+After the preparation checkpoint above, the owner explicitly approved one serial
+local acceptance and publication run while preserving the global host pause.
+The frozen native source `a0670ca5dfb4c124d957981d34952e686d58f60d` passed all 14 optimized synthetic UI cases,
+392 Swift checks, three fixture checks, five runner checks and three distribution
+checks. The service/Web suite passed 305 tests, failed zero and skipped one
+optional FFmpeg path-discovery check; repository static checks passed. First
+failures, corrections, browser selection and device limits are recorded in
+[the capture verification record](native-capture-2026-11-03.md).
+
+GitHub billing still prevents hosted CI execution. The owner-approved passing
+local checks are the publication basis; no hosted status or repository
+protection is changed. A compatible Tormie profile uses an existing distribution
+certificate with the previous entitlements. Signed upload, Apple processing and
+internal-group availability will be recorded from their actual receipts.
+
+## 0.1.10 verified Private Preview publication — November 3, 2026
+
+[PR #18](https://github.com/getyak/tormie/pull/18) merged normally at
+`fccf481c191d0d6c4941680a2f05face4586a827`. Immutable tag `v0.1.10` identifies
+that source. Its iOS, release-tooling, service and Web trees match the locally
+verified source `a0670ca5dfb4c124d957981d34952e686d58f60d`; the final difference
+is verification documentation.
+
+The local Release archive, signature validation, App Store Connect export and
+upload succeeded for **0.1.10 / build 1011**. The IPA is 11,457,770 bytes with
+SHA-256 `56b8ad5a3dccbfc0e18d88aa884ffb4ff06f73c459eedec0eeff484f95467b35`.
+Bundle/version checks and excluded-prototype checks passed. The first signing
+attempt was cancelled at a login-keychain prompt. The successful attempt reused
+the exact existing team distribution identity in its CI signing keychain; the
+original search list and locked state were restored without changing login ACLs.
+
+Apple readback confirmed **VALID**, **INTERNAL_ONLY**, membership in the existing
+automatic **Private Preview** group, and **IN_BETA_TESTING**. The committed English
+testing notes match Apple's stored text. The post-upload distribution poll first
+timed out on an Apple API request; independent readback and the resumed existing-
+build verification then passed. This was not an additional upload. No tester,
+public link, external beta review or App Store submission was added.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41657444145)
+allocated sequence 11/build 1011 and later finished cancelled before runner
+allocation (`runner_id=0`, zero executed steps). Other hosted checks were
+rejected before runner allocation for billing.
+This release used the owner's explicitly approved serial local acceptance basis;
+no hosted success status, protection setting, billing configuration or old tag
+was changed. The full local results and first failures remain in
+[the capture verification record](native-capture-2026-11-03.md).
+
+Installation and connected behavior still use the approved private network.
+Physical microphone/ASR/Photos permission flows, VoiceOver speech, haptics and
+device frame pacing remain separate acceptance under GET-367.
+
+## 0.1.11 voice release gate — November 4, 2026
+
+The owner requested merge and publication of GET-376. One serial local run retained the global pause and existing Simulator. Local verification passed 315 service/Web/tooling tests with one optional FFmpeg discovery-path skip, 432 Swift checks, three fixture checks, five audit-runner checks, three distribution checks, the complete Simulator build and all 14 optimized synthetic UI cases. First failures and corrections are retained in [the voice verification record](native-voice-refinement-2026-11-04.md). Independent review found no remaining actionable P0/P1/P2.
+
+GitHub account billing/spending restrictions still prevent hosted checks from executing. These actual passing local checks and the owner's publication request are the release basis; no hosted success, protection/billing change or old-tag move is used. Version 0.1.11 targets only the existing Private Preview internal group. Signing/upload, Apple processing, group availability and the private-service activation will be recorded from their actual receipts.
+
+## 0.1.11 verified Private Preview publication — November 4, 2026
+
+[PR #20](https://github.com/getyak/tormie/pull/20) merged normally using the repository's supported squash method at `0a486d3dbcb3e852ed3baa5881acc87bfbd1df8d`. Immutable tag `v0.1.11` identifies that source. Its tree matches the reviewed PR head; production code matches the locally accepted native source `fc8157f`, with subsequent differences limited to acceptance documentation and the private-service overlay record.
+
+The local Release archive, signature/bundle validation, internal App Store Connect export and upload succeeded for **0.1.11 / build 1012**. IPA size: 11,613,329 bytes; SHA-256 `c9d226cf7cbe6f5e7af9bf0c8aa74091e86bfef53d19ad174ad6f12fae361bbd`. The existing exact team distribution identity and compatible installed Tormie profile were reused. The prior keychain search list and locked state were restored; login ACLs were unchanged.
+
+Apple independently reports **VALID**, **INTERNAL_ONLY**, membership in the existing automatic **Private Preview** group and **IN_BETA_TESTING**. The stored English testing notes match the committed 0.1.11 notes. The uploaded build was read back without another upload. No tester, public link, external beta review or App Store submission was added. This establishes internal-group availability, not a new physical-device installation.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41708580421) allocated sequence 12/build 1012 and was cancelled while queued, without a runner or executed steps, to avoid duplicate local/hosted publication. The final PR service/Web check [41708401436](https://github.com/getyak/tormie/actions/runs/41708401436) failed before runner allocation with GitHub's explicit billing/spending annotation. Publication uses the documented passing local basis; no hosted success, billing/protection setting change or old-tag movement is claimed.
+
+The private service now runs the reviewed `20261104-voice-011-f89fdd6-overlay` over the prior resident release, with the previous release retained for rollback. Backup and independent copied restore checks passed before activation. Atomic current-link replacement and a targeted SIGTERM were followed by a different PID whose working directory matches the candidate. Existing capabilities and runtime environment were read back unchanged; Doubao live captions are available. Stable dependency roots and the prior resident release remain retained.
+
+A dedicated assistant test session verified private-network HTTPS → WebSocket → real Doubao using only newly generated synthetic Chinese/English audio: 14 caption updates, both languages recognized with no language override. No record/history was read, written or submitted to a model; that smoke session was revoked. This is a bounded service/provider check, not microphone quality, broad ASR accuracy or latency evidence. Physical audio, hardware interruptions, VoiceOver speech, haptics and frame pacing remain under GET-367.

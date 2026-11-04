@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+Latest native voice direction: the [November 4 refinement](docs/native-voice-refinement-2026-11-04.md) supersedes ordinary review-before-send and five-second creation Undo. Keep compact gesture feedback, directly playable voice cards and a quiet Transcript disclosure; provenance remains in inspection. Caption language belongs to the model, with no language picker. Live cloud captions and final provider transcription are visible choices; their text remains separate from original audio.
+
 Status: agent-selected working defaults, October 30, 2026. These rules guide the migrated prototypes and future design work. They are not a separate owner approval, a finished brand identity or evidence of a released product.
 
 Read [the product baseline](docs/product.md) and [decisions](docs/decisions.md) alongside this document. Shared CSS values live in [design/tokens.css](design/tokens.css).
@@ -194,3 +196,7 @@ Assistant prose has an open reading surface; a user's selected source stays with
 Keep the current compact glass header and three configurable capture controls. The top Tormie identity opens its own Agent space, as selected in the owner's October 31 continuation; app/account settings remain in the left menu. Overview, Connections and Activity group versioned Soul, curated Memory, Prompt, instruction Skills, explicit links and tasks. Runtime claims must reflect the actual connected service, including tool availability. Space edits do not rewrite originals or implicitly enable external actions.
 
 Floating chrome observes its own collapse state. Its changes must leave the List viewport and page container stable. Horizontal dragging follows native interactive paging and settling, with deliberate record-action opening/closing preserved. Native reply menus distinguish user references from curated Memory sources and open exact original versions. See [the November 3 implementation and evidence](docs/native-fluidity-2026-11-03.md).
+
+## November 3 native recording module
+
+The owner's latest request makes bottom-toolbar holds enter a distinct recording module, with stable touch tracking, actual input-level feedback and visible Finish/Cancel actions. Side-slot taps retain their configured shortcut. Upward drag locks hands-free capture; leftward drag arms reversible cancellation. Finishing opens original-audio review before any save or transcription. Large text uses stacked controls and a bounded scrolling surface. Card long press expands the original in place; record actions remain in the ellipsis menu. These defaults supersede the earlier whole-card context-menu and slide-up-to-cancel gestures. See the [implementation and evidence](docs/native-voice-module-2026-11-03.md).

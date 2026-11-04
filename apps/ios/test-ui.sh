@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   printf 'Usage: %s <booted-simulator-UDID> [--performance]\n' "$0"
-  printf 'Default: three functional UI tests. --performance: only the five-iteration scrolling test.\n'
+  printf 'Default: two functional UI tests. --performance: only the five-iteration scrolling test.\n'
   printf 'Uses a disposable 5000-note synthetic service on loopback port 4197; AI is disabled.\n'
 }
 if [[ $# -lt 1 || $# -gt 2 ]]; then usage >&2; exit 2; fi
@@ -84,7 +84,6 @@ test_args=()
 if [[ "$mode" == --performance ]]; then
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testScrollingPerformance)
 else
-  test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testCardHoldKeepsOriginalExpanded)
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testReadingAndInteractivePaging)
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testAgentSpaceAndAccountSettingsRemainDistinct)
 fi

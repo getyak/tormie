@@ -14,6 +14,14 @@ import Foundation
       }
     }
     let a = UUID()
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let restoredProof = try decoder.decode(AuthResponse.self, from: Data("{\"user\":null,\"session\":{\"expires_at\":\"2030-01-01T00:00:00Z\"}}".utf8))
+    check(restoredProof.effectiveExpiresAt == "2030-01-01T00:00:00Z",
+      "Restoration reads the server's nested renewed expiry")
+    let legacyProof = try decoder.decode(AuthResponse.self, from: Data("{\"expires_at\":\"2029-01-01T00:00:00Z\"}".utf8))
+    check(legacyProof.effectiveExpiresAt == "2029-01-01T00:00:00Z",
+      "Legacy sign-in expiry remains readable")
     let b = UUID()
     let first = try WorkspaceIdentity(baseURL: URL(string: "https://service.example/")!, userID: a)
     let same = try WorkspaceIdentity(baseURL: URL(string: "https://service.example")!, userID: a)

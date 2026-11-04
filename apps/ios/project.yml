@@ -38,6 +38,8 @@ targets:
       - path: AudioDraftStore.swift
       - path: NativeOAuth.swift
       - path: VoiceCapture.swift
+      - path: LiveCaptionCore.swift
+      - path: LiveCaptionAudio.swift
       - path: MediaPreviewCore.swift
       - path: PhotoViewer.swift
       - path: NativeCaptureCore.swift
@@ -45,6 +47,9 @@ targets:
       - path: VideoDiaryStore.swift
       - path: VideoDiaryCapture.swift
       - path: LiveMedia.swift
+      - path: WorkspacePager.swift
+      - path: CaptureDelivery.swift
+      - path: ChatAttachmentPicker.swift
       - path: LiveWorkspace.swift
       - path: LiveChatComposer.swift
       - path: ChatComposerMedia.swift
