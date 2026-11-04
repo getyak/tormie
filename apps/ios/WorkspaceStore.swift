@@ -2,6 +2,14 @@ import CryptoKit
 import Foundation
 import Observation
 
+enum SavedVoiceTextState: Equatable { case idle, inProgress, failed }
+private struct SavedVoiceTextKey: Hashable {
+  let origin: String
+  let userID: UUID
+  let recordID: String
+  let version: Int
+}
+
 @MainActor @Observable final class WorkspaceStore {
   var serverAddress =
     ProcessInfo.processInfo.environment["TORMIE_SERVICE_URL"] ?? UserDefaults.standard.string(
@@ -79,6 +87,15 @@ import Observation
   var inspectedRecord: RecordResponse?
   var detailLoading = false
   var detailError: String?
+  private var savedVoiceTextStates: [SavedVoiceTextKey: SavedVoiceTextState] = [:]
+  @ObservationIgnored private var savedVoiceRequestIDs: [SavedVoiceTextKey: UUID] = [:]
+  func voiceTextState(for record: ServiceRecord) -> SavedVoiceTextState {
+    guard !savedVoiceTextStates.isEmpty, let owner = state?.identity else { return .idle }
+    return savedVoiceTextStates[voiceTextKey(record, owner: owner)] ?? .idle
+  }
+  private func voiceTextKey(_ record: ServiceRecord, owner: WorkspaceIdentity) -> SavedVoiceTextKey {
+    SavedVoiceTextKey(origin: owner.origin, userID: owner.userID, recordID: record.id, version: record.version)
+  }
   @ObservationIgnored private let cache: WorkspaceDisk
   @ObservationIgnored var onIdentityChange: ((WorkspaceIdentity?) -> Void)?
   @ObservationIgnored var onRecordDeletion: ((Set<String>) -> Void)?
@@ -235,6 +252,7 @@ import Observation
     onIdentityChange?(identity)
     generation = UUID()
     committingCaptures = []; committingMessages = []
+    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]
     let stamp = generation
     activation = stamp
     defer { if activation == stamp { activation = nil } }
@@ -308,6 +326,7 @@ import Observation
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()
+    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]
     activation = nil
     let stamp = generation
     savingMessage = false
@@ -970,16 +989,30 @@ import Observation
     return result
   }
   func transcribeSavedVoice(_ record: ServiceRecord, requestID: UUID) async -> Bool {
-    guard let client, canTranscribeVoice, config?.voice?.recordTranscript == true else { return false }
+    guard let owner = state?.identity else { return false }
+    let key = voiceTextKey(record, owner: owner)
+    guard savedVoiceTextStates[key] != .inProgress else { return false }
+    guard let client, canTranscribeVoice, config?.voice?.recordTranscript == true else {
+      savedVoiceTextStates[key] = .failed
+      return false
+    }
+    let stableID = savedVoiceRequestIDs[key] ?? requestID
+    savedVoiceRequestIDs[key] = stableID
+    savedVoiceTextStates[key] = .inProgress
     let stamp = generation
     do {
-      let result = try await client.transcribe(record: record, id: requestID)
-      guard generation == stamp else { return false }
+      let result = try await client.transcribe(record: record, id: stableID)
+      guard generation == stamp, state?.identity == owner else { return false }
       try await applyRecords([result.record]); try await persist()
+      guard generation == stamp, state?.identity == owner else { return false }
+      savedVoiceTextStates.removeValue(forKey: key); savedVoiceRequestIDs.removeValue(forKey: key)
       if selectedRecord?.id == record.id { await open(result.record) }
       return true
     } catch {
-      if generation == stamp { detailError = "The recording is saved. Transcription didn’t finish; try again." }
+      if generation == stamp, state?.identity == owner {
+        savedVoiceTextStates[key] = .failed
+        detailError = "The recording is saved. Transcription didn’t finish; try again."
+      }
       return false
     }
   }

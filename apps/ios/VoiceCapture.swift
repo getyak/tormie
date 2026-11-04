@@ -14,7 +14,7 @@ import Observation
   var liveTranscript = ""
   var duration = 0.0
   var speechNotice: String?
-  var liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? false
+  var liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
   var liveCaptionsAvailable = false
   @ObservationIgnored private var captionClient: ServiceClient?
   @ObservationIgnored private let captionClientID = UUID()
@@ -42,6 +42,7 @@ import Observation
     return try? storage.audioURL(identity: identity, draft: selected)
   }
   func bind(identity next: WorkspaceIdentity?, client: ServiceClient? = nil, liveCaptionsAvailable available: Bool = false) {
+    let wasAvailable = liveCaptionsAvailable
     if identity != next {
       stop()
       identity = next
@@ -52,6 +53,7 @@ import Observation
     }
     captionClient = client; liveCaptionsAvailable = available
     if !available { stopLiveCaptions() }
+    else if !wasAvailable, liveCaptions, recording { startLiveCaptions() }
     reload()
   }
   func reload() {
@@ -183,6 +185,10 @@ import Observation
     if enabled, recording, liveCaptionsAvailable { startLiveCaptions() }
     else { stopLiveCaptions(); speechNotice = nil }
   }
+  func retryLiveCaptions() {
+    guard recording, liveCaptions, liveCaptionsAvailable else { return }
+    startLiveCaptions()
+  }
   private func stopLiveCaptions() {
     captionAttempt = nil; captionTask?.cancel(); captionTask = nil
     captionSession?.cancel(); captionSession = nil; sink?.endCaptions()
@@ -192,6 +198,7 @@ import Observation
     guard liveCaptionsAvailable, let client = captionClient, let owner = identity,
       let engine, let sink, let recordingID = selectedID else { return }
     let attempt = UUID(), buffer = LivePCMQueue()
+    let prefix = liveTranscript
     captionSequence += 1
     captionAttempt = attempt; speechNotice = nil
     guard sink.setCaptions(buffer, format: engine.inputNode.outputFormat(forBus: 0)) else {
@@ -206,7 +213,7 @@ import Observation
             Task { @MainActor in
               guard let self, self.captionAttempt == attempt, self.identity == owner,
                 self.selectedID == recordingID, self.recording else { return }
-              self.liveTranscript = words
+              self.liveTranscript = LiveCaptionWindow.continued(prefix: prefix, stream: words)
             }
           }
         } catch {

@@ -7,6 +7,11 @@ import UniformTypeIdentifiers
 
 let liveInk = Color(red: 0.145, green: 0.165, blue: 0.157)
 let liveGreen = Color(red: 0.216, green: 0.353, blue: 0.294)
+let liveVoiceTint = Color(uiColor: UIColor { traits in
+  traits.userInterfaceStyle == .dark
+    ? UIColor(red: 0.58, green: 0.76, blue: 0.65, alpha: 1)
+    : UIColor(red: 0.216, green: 0.353, blue: 0.294, alpha: 1)
+})
 let liveSurface = Color(red: 0.961, green: 0.969, blue: 0.961)
 
 // Authentication and reading chrome use finite motion; paging and scrolling stay native.
@@ -369,6 +374,9 @@ struct AccountWorkspace: View {
   @State private var tab = 0
   @State private var sheet: WorkspaceSheet?
   @State private var editingRecord: ServiceRecord?
+  @State private var focusedRecord: RecordCardItem?
+  @State private var focusedIdentity: WorkspaceIdentity?
+  @State private var recordShare: RecordSharePayload?
   @State private var editingCapture: CaptureEditSelection?
   @State private var voiceCapture = VoiceCapture()
   @State private var voiceStartTask: Task<Void, Never>?
@@ -397,6 +405,11 @@ struct AccountWorkspace: View {
           onOpen: { record in Task { await store.open(record) } },
           onEdit: { record in
             if controls.editIntent.mayEdit(at: ProcessInfo.processInfo.systemUptime) { editingRecord = record }
+          },
+          onFocus: { item in
+            stopVoiceForNavigation()
+            focusedIdentity = store.state?.identity
+            withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.24)) { focusedRecord = item }
           },
           onScrollGeometry: scrollGeometry,
           onScrollActivity: scrollActivity, onReturnLatest: restoreControls)
@@ -442,6 +455,8 @@ struct AccountWorkspace: View {
           }
         }
     }.tint(liveInk)
+    .allowsHitTesting(focusedRecord == nil).accessibilityHidden(focusedRecord != nil)
+    .overlay { recordFocusOverlay }
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
     .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { item in
       switch item {
@@ -475,6 +490,7 @@ struct AccountWorkspace: View {
       if systemVoiceFallback { systemVoiceFallback = false; sheet = .voice } else { consumePendingEntry() }
     }) { SystemRecordingView(requestedID: systemRecordingID, foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
     .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
+    .sheet(item: $recordShare) { RecordShareSheet(payload: $0) }
     .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
       attachmentActions
     }
@@ -491,10 +507,36 @@ struct AccountWorkspace: View {
     .onChange(of: voiceActive) { _, active in
       if !active { controls.dock.holdsPosition = false; voiceHolding = false; voiceLocked = false }
     }
-    .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation() } }
+    .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation(); focusedRecord = nil } }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: voiceOver) { _, _ in restoreControls() }
+    .onChange(of: store.state?.identity) { _, _ in focusedRecord = nil; focusedIdentity = nil; recordShare = nil }
+    .onChange(of: tab) { old, new in if old != new { focusedRecord = nil } }
     .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop() }
+  }
+  @ViewBuilder private var recordFocusOverlay: some View {
+      if let item = focusedRecord, let owner = focusedIdentity, owner == store.state?.identity {
+        FocusedRecordView(item: item, client: store.client, identity: owner,
+          onClose: closeFocusedRecord,
+          onReference: { closeFocusedRecord(); reference(item.record) },
+          onOpen: { closeFocusedRecord(); Task { await store.open(item.record) } },
+          onEdit: { closeFocusedRecord(); editingRecord = item.record },
+          onRetryTranscription: { request in
+            guard store.state?.identity == owner else { return false }
+            return await store.transcribeSavedVoice(item.record, requestID: request)
+          }, transcriptionState: store.voiceTextState(for: item.record),
+          onShare: { payload in if store.state?.identity == owner { recordShare = payload } })
+          .onChange(of: store.voiceTextState(for: item.record)) { old, next in
+            if old == .inProgress, next == .idle, focusedRecord?.id == item.id,
+              let updated = store.records.first(where: { $0.id == item.id }), updated.version > item.record.version {
+              focusedRecord = RecordCardItem(updated)
+            }
+          }
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+      }
+  }
+  private func closeFocusedRecord() {
+    withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.22)) { focusedRecord = nil }
   }
   private var workspaceHeader: some View {
     GlassEffectContainer(spacing: 12) {

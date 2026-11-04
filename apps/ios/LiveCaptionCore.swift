@@ -3,6 +3,11 @@ import Foundation
 enum LiveCaptionError: Error { case unavailable, invalidResponse, backlog }
 
 enum LiveCaptionWindow {
+  static func continued(prefix: String, stream: String) -> String {
+    if prefix.isEmpty { return stream }
+    if stream.isEmpty { return prefix }
+    return prefix + "\n" + stream
+  }
   static func preview(_ text: String) -> String {
     let tail = text.suffix(240)
     return (tail.startIndex == text.startIndex ? "" : "…") + tail
