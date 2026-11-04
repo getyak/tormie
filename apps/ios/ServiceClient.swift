@@ -61,6 +61,7 @@ struct ServiceConfig: Decodable, Sendable {
   var voice: Voice? = nil
 }
 struct RecordMetadata: Codable, Equatable, Sendable {
+  var systemCapture: SystemCaptureProvenance? = nil
   var source: String?
   var sourceID: String?
   var timezone: String?
@@ -73,11 +74,17 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var transcriptionFailed: Bool? = nil
   var audioDurationSeconds: Double? = nil
   enum CodingKeys: String, CodingKey {
-    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, transcriptionFailed, audioDurationSeconds
+    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds
     case sourceID = "sourceId"
     case timezone
     case originalHTML = "originalHtml"
   }
+}
+struct SystemCaptureProvenance: Codable, Equatable, Sendable {
+  var channel: String
+  var sourceURLs: [String]
+  var suppliedText: String?
+  enum CodingKeys: String, CodingKey { case channel, suppliedText; case sourceURLs = "sourceUrls" }
 }
 struct TranscriptProvenance: Codable, Equatable, Sendable {
   var provider: String
@@ -135,6 +142,7 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var version: Int
   var text: String
   var createdAt: String?
+  var assets: [ServiceAsset]? = nil
   var id: Int { version }
 }
 struct ServiceMessage: Codable, Identifiable, Sendable {

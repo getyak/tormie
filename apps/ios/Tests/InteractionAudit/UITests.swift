@@ -10,7 +10,11 @@ import XCTest
   var firstCard: XCUIElement { app.descendants(matching: .any)["record-card-" + firstID].firstMatch }
   var workspaceIdentity: XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "tormie-agent-space", "tormie-account-settings")).firstMatch }
   override func setUpWithError() throws { continueAfterFailure = false }
-  override func tearDownWithError() throws { app.terminate() }
+  override func tearDownWithError() throws {
+    // A failed delayed-update assertion must not leave later cases offline/slow.
+    control("delay", ["milliseconds": 0])
+    app.terminate()
+  }
   func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0"]

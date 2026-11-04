@@ -1,5 +1,9 @@
 import Foundation
 
+extension Notification.Name {
+  static let tormiePauseChatAudio = Notification.Name("tormie.pause-chat-audio")
+}
+
 struct VoiceGestureProgress: Equatable {
   var cancel = 0.0
   var lock = 0.0

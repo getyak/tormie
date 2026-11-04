@@ -116,8 +116,10 @@ private struct QACaptureRecoveryScene: View {
       word(UInt32(16)); word(UInt16(1)); word(UInt16(1)); word(UInt32(16_000)); word(UInt32(32_000)); word(UInt16(2)); word(UInt16(16))
       wave.append(Data("data".utf8)); word(UInt32(51_200)); wave.append(Data(repeating: 0, count: 51_200))
       try? wave.write(to: file)
+      // Seed a recent capture once, then retain that same timestamp through
+      // draft recovery. A fixed calendar date eventually leaves the first page.
       _ = await store.queueMediaCapture(file, owner: owner, mime: "audio/wav", id: id,
-        createdAt: "2026-11-04T00:00:00Z", timezone: "UTC", undoWindow: 30)
+        createdAt: ISO8601DateFormatter().string(from: Date()), timezone: "UTC", undoWindow: 30)
       _ = await store.undoCapture(id)
 
     }

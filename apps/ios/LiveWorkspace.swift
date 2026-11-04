@@ -114,12 +114,30 @@ struct LiveWorkspace: View {
                value: store.session != nil)
     .sensoryFeedback(.success, trigger: store.session != nil) { _, signedIn in signedIn }
     .tint(liveGreen).preferredColorScheme(.light)
-    .task { await store.configure() }
+    .task {
+      RecordReminders.shared.register()
+      store.onIdentityChange = { expected in
+        let current = try? SystemCaptureJournal.live().currentContext().account.key
+        if expected == nil || current != expected?.storageKey { SystemCaptureBridge.shared.invalidate() }
+      }
+      store.onRecordDeletion = { RecordReminders.shared.cancelRecords($0) }
+      await store.configure(); await SystemCaptureBridge.shared.resume(store); await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
+    }
+    .onChange(of: store.state?.identity.storageKey) { _, _ in SystemCaptureBridge.shared.bind(store) }
+    .onOpenURL { url in
+      if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
+      else if let id = SystemRecordingLink.sessionID(url: url) { SystemCaptureBridge.shared.openRecording(id) }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .tormieSystemCapture)) { _ in
+      Task { await SystemCaptureBridge.shared.resume(store) }
+    }
     .onChange(of: phase) { _, next in
       if next == .active {
         Task {
           if store.session != nil { await store.resume() }
           else if store.config == nil { await store.configure() }
+          await SystemCaptureBridge.shared.resume(store)
+          await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
         }
       } else if next == .background {
         store.pause()
@@ -333,6 +351,13 @@ private struct WorkspaceCaptureChrome<Shortcut: View>: View {
 }
 struct AccountWorkspace: View {
   @Bindable var store: WorkspaceStore
+  @State private var systemCapture = SystemCaptureBridge.shared
+  @State private var systemCaptureSheet: SystemCaptureRoute?
+  @State private var showSystemRecording = false
+  @State private var systemVoiceFallback = false
+  @State private var systemRecordingID: UUID?
+  @State private var reminders = RecordReminders.shared
+  @State private var remindedRecord: RecordReminder?
   @State private var tab = 0
   @State private var sheet: WorkspaceSheet?
   @State private var editingRecord: ServiceRecord?
@@ -392,9 +417,18 @@ struct AccountWorkspace: View {
         .overlay(alignment: .top) {
           WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0, recording: voiceActive) { workspaceHeader }
         }
+        .overlay(alignment: .bottom) {
+          SystemRecordingBanner { systemRecordingID = nil; showSystemRecording = true }.padding(.bottom, 72)
+        }
+        .overlay(alignment: .top) {
+          if let due = reminders.foregroundReminder {
+            Button("Your Reminder Is Ready") { reminders.open(due) }
+              .font(.subheadline).padding(12).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 62)
+          }
+        }
     }.tint(liveInk)
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
-    .sheet(item: $sheet) { item in
+    .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { item in
       switch item {
       case .capture:
         LiveCaptureSheet(store: store).presentationDetents([.medium, .large])
@@ -414,18 +448,29 @@ struct AccountWorkspace: View {
         })
       }
     }
-    .sheet(item: $editingRecord) { record in
+    .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
-    .sheet(item: $editingCapture) { CaptureDraftEditor(store: store, selection: $0) }
-    .sheet(item: $store.selectedRecord) { record in LiveRecordDetail(store: store, record: record) }
+    .sheet(item: $editingCapture, onDismiss: { consumePendingEntry() }) { CaptureDraftEditor(store: store, selection: $0) }
+    .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute(); consumePendingEntry() }) { request in SystemCaptureEditor(request: request) }
+    .sheet(item: $remindedRecord, onDismiss: { reminders.finishOpen(); consumePendingEntry() }) { reminder in
+      ReminderOriginalView(store: store, reminder: reminder) { LiveAssetView(client: store.client, asset: $0, identity: store.state?.identity) }
+    }
+    .sheet(isPresented: $showSystemRecording, onDismiss: {
+      if systemVoiceFallback { systemVoiceFallback = false; sheet = .voice } else { consumePendingEntry() }
+    }) { SystemRecordingView(requestedID: systemRecordingID, foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
+    .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
     .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
       attachmentActions
     }
-    .sheet(isPresented: $reviewVoice) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
+    .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
     .task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
     .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
+    .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
+    .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onAppear { consumePendingEntry() }
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: voiceActive) { _, active in
@@ -446,6 +491,7 @@ struct AccountWorkspace: View {
           attachmentActions
           Button("Write a record", systemImage: "keyboard") { sheet = .capture }
           Button("Voice recording", systemImage: "mic") { sheet = .voice }
+          Button("Record With Screen Locked", systemImage: "mic.circle") { systemRecordingID = nil; showSystemRecording = true }
           if !store.captureDrafts.isEmpty || !store.unsentMessageDrafts.isEmpty {
             Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
           }
@@ -472,6 +518,25 @@ struct AccountWorkspace: View {
           .accessibilityLabel("Search records").accessibilityIdentifier("workspace-search")
       }.padding(.horizontal, 16).frame(height: 56)
     }
+  }
+  private func consumeSystemRoute() {
+    guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
+      editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
+    restoreControls()
+    switch route.mode {
+    case .write, .attachment: systemCaptureSheet = route
+    case .voice:
+      if !voiceActive { systemRecordingID = route.recordingID; showSystemRecording = true }
+      systemCapture.finishRoute()
+    case .search: sheet = .search; systemCapture.finishRoute()
+    }
+  }
+  private func consumePendingEntry() { consumeReminder(); consumeSystemRoute() }
+  private func consumeReminder() {
+    guard let next = reminders.pendingOpen, store.state?.identity.storageKey == next.account.key,
+      sheet == nil, editingRecord == nil, editingCapture == nil, store.selectedRecord == nil,
+      systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
+    stopVoiceForNavigation(); remindedRecord = next
   }
   private func headerSymbol(_ symbol: String) -> some View {
     Image(systemName: symbol).font(.system(size: 16, weight: .medium))
@@ -783,7 +848,6 @@ struct SourcePresentation: Identifiable {
   var policy = ChatFollowPolicy()
   var interactionRevision = 0
   var active = false
-  var firstVisibleMessage: String?
 }
 private struct ConversationViewport: Equatable {
   let bottomDistance: Double
@@ -882,7 +946,7 @@ struct LiveConversation: View {
     .defaultScrollAnchor(.bottom, for: .initialOffset)
     .defaultScrollAnchor(.bottom, for: .alignment)
     .defaultScrollAnchor(nil, for: .sizeChanges)
-    .scrollDismissesKeyboard(.interactively)
+    .scrollDismissesKeyboard(.immediately)
     .overlay {
       if store.messages.isEmpty && store.pendingMessages.isEmpty && store.activeRuns.isEmpty {
         if store.refreshing || (!store.hasLoadedWorkspace && store.error == nil) {
@@ -907,13 +971,6 @@ struct LiveConversation: View {
       tracker.policy.geometry(distance: new.bottomDistance)
       if old.height != new.height || old.contentHeight != new.contentHeight {
         settleViewport()
-      }
-    }
-    .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { identifiers in
-      let visible = Set(identifiers)
-      if let first = store.messages.first(where: { visible.contains($0.id) })?.id
-        ?? store.pendingMessages.first(where: { visible.contains($0.id.uuidString) })?.id.uuidString {
-        tracker.firstVisibleMessage = first
       }
     }
     .onScrollPhaseChange { old, phase in
@@ -971,10 +1028,9 @@ struct LiveConversation: View {
     Task { @MainActor in
       await Task.yield()
       guard tracker.active, tracker.interactionRevision == revision else { return }
+      // Historical reading keeps the native content offset. Re-anchoring a
+      // visible message to its top loses the reader's position within it.
       if tracker.policy.mayFollow { position.scrollTo(edge: .bottom) }
-      else if !tracker.policy.userScrolling, let anchor = tracker.firstVisibleMessage {
-        position.scrollTo(id: anchor, anchor: .top)
-      }
     }
   }
   private func followTail() {

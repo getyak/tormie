@@ -1,6 +1,13 @@
 Tormie — Private Preview
 
-New in 0.1.11:
+New in 0.1.12:
+• Open capture from App Shortcuts, widgets, controls and the app icon. A generic voice shortcut opens the recorder; only the explicit recording action starts audio. Existing drafts must remain intact.
+• Share text, web links and original files into Tormie. Check the preview before saving. The receipt stays on this device until the main app syncs; sharing does not request AI or transcription.
+• Try Record With Screen Locked. Its Live Activity shows the active recording and Finish & Save. Check interruptions, returning to the app and saved-original recovery. This mode saves original audio without automatic transcription.
+• Add a reminder to a specific record version. Notifications use a private generic preview. Open, snooze or mark reviewed after authentication; editing a note must not replace the referenced version. Sign-out cancels that account’s notifications.
+• Return after closing the app or losing the network. Verified cached content should reopen without a login detour. Explicit sign-out, revocation and account changes must still protect each account’s originals.
+
+Retained voice improvements:
 • Hold to record, slide left to cancel, or slide up for hands-free recording. Sliding back restores the send gesture. Watch the compact waveform and recording time.
 • Finish queues the original immediately. Upload and optional transcription continue in the background so you can keep writing. Normal creation no longer shows an Undo countdown; failed originals remain available on this device.
 • Optional Live captions · Doubao recognizes Chinese, English and mixed speech automatically. No language picker is needed. Enabling it sends this recording’s temporary audio stream to Doubao; it starts off. A preview failure must leave original audio capture usable. Final transcription remains a separate choice.

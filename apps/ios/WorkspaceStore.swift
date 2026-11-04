@@ -61,6 +61,8 @@ import Observation
   var detailLoading = false
   var detailError: String?
   @ObservationIgnored private let cache: WorkspaceDisk
+  @ObservationIgnored var onIdentityChange: ((WorkspaceIdentity?) -> Void)?
+  @ObservationIgnored var onRecordDeletion: ((Set<String>) -> Void)?
   @ObservationIgnored private let recordFeedBuilder = RecordFeedBuilder()
   @ObservationIgnored private var recordCalendar = Calendar.current
   @ObservationIgnored private var publishedRecordCalendar: Calendar?
@@ -125,7 +127,7 @@ import Observation
     guard !configuring else { return }
     configuring = true
     defer { configuring = false; restoringSession = false }
-    guard let url = URL(string: serverAddress), let service = try? ServiceClient(baseURL: url)
+    guard let url = URL(string: serverAddress), (try? ServiceClient(baseURL: url)) != nil
     else {
       error = WorkspaceError.invalidServer.localizedDescription
       return
@@ -211,6 +213,7 @@ import Observation
     scheduleChatDraftSave(immediate: true)
     guard let url = URL(string: serverAddress) else { throw WorkspaceError.invalidServer }
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
+    onIdentityChange?(identity)
     generation = UUID()
     committingCaptures = []; committingMessages = []
     let stamp = generation
@@ -273,6 +276,7 @@ import Observation
     if session == nil { error = WorkspaceError.notAuthenticated.localizedDescription }
   }
   func logout(revoke: Bool = true) async {
+    onIdentityChange?(nil)
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()
@@ -1227,6 +1231,7 @@ import Observation
       if records != prepared.records { state?.records = prepared.records }
       if recordFeed != prepared.snapshot { recordFeed = prepared.snapshot }
       publishedRecordCalendar = calendar
+      if !deleting.isEmpty { onRecordDeletion?(deleting) }
       return
     }
   }

@@ -17,6 +17,19 @@ targets:
     platform: iOS
     sources:
       - path: TormieReleaseApp.swift
+      - path: SystemCaptureCore.swift
+      - path: SystemCaptureBridge.swift
+      - path: SystemCaptureIntents.swift
+      - path: SystemCaptureViews.swift
+      - path: SystemRecordingCore.swift
+      - path: SystemRecording.swift
+      - path: SystemRecordingIntents.swift
+      - path: RecordingActivity.swift
+      - path: SystemRecordingViews.swift
+      - path: RecordReminderCore.swift
+      - path: RecordReminders.swift
+      - path: RecordReminderViews.swift
+      - path: SystemAppDelegate.swift
       - path: TormieCompanion.swift
       - path: InteractionCore.swift
       - path: LiveCore.swift
@@ -63,6 +76,7 @@ targets:
         buildPhase: resources
     settings:
       base:
+        PROVISIONING_PROFILE_SPECIFIER: $(TORMIE_APP_PROFILE)
         PRODUCT_NAME: Tormie
         PRODUCT_BUNDLE_IDENTIFIER: com.tormie.app
         GENERATE_INFOPLIST_FILE: NO
@@ -85,3 +99,46 @@ targets:
     scheme:
       archive:
         config: Release
+    dependencies:
+      - target: TormieWidgets
+        embed: true
+      - target: TormieShare
+        embed: true
+  TormieWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SystemCaptureCore.swift
+      - path: SystemCaptureIntents.swift
+      - path: Extensions/Widgets/TormieWidgets.swift
+      - path: SystemRecordingCore.swift
+      - path: SystemRecordingIntents.swift
+      - path: RecordingActivity.swift
+      - path: Extensions/Widgets/RecordingLiveActivity.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tormie.app.widgets
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Extensions/Widgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Extensions/Capture.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(TORMIE_WIDGET_PROFILE)
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: TORMIE_WIDGET_EXTENSION
+        TARGETED_DEVICE_FAMILY: "1"
+  TormieShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SystemCaptureCore.swift
+      - path: Extensions/Share/ShareViewController.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tormie.app.share
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Extensions/Share/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Extensions/Capture.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(TORMIE_SHARE_PROFILE)
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1"
