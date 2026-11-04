@@ -214,5 +214,5 @@ xcrun swiftc NativeCaptureCore.swift LiveCaptionCore.swift LiveCore.swift ChatMe
 build/system-capture-service-tests
 
 # Shared exact-version saved-ASR retry ownership; loopback synthetic responses.
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SavedVoiceRetryTests.swift -o build/saved-voice-retry-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SavedVoiceRetryTests.swift -o build/saved-voice-retry-tests
 python3 Tests/saved-voice-fixture.py "$TORMIE_TEST_TMP/saved-voice" build/saved-voice-retry-tests

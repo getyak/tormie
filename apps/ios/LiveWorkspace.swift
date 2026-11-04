@@ -397,7 +397,7 @@ struct AccountWorkspace: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
-  var body: some View {
+  private var workspaceNavigation: some View {
     NavigationStack {
       WorkspacePager(selection: $tab, reduceMotion: reduceMotion) {
         LiveRecords(store: store, isActive: tab == 0,
@@ -454,9 +454,12 @@ struct AccountWorkspace: View {
               .font(.subheadline).padding(12).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 62)
           }
         }
-    }.tint(liveInk)
+    }
+  }
+  private var workspacePresentation: some View {
+    workspaceNavigation.tint(liveInk)
     .allowsHitTesting(focusedRecord == nil).accessibilityHidden(focusedRecord != nil)
-    .overlay { recordFocusOverlay }
+    .overlay { recordFocusOverlay.allowsHitTesting(focusedRecord != nil).accessibilityHidden(focusedRecord == nil) }
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
     .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { item in
       switch item {
@@ -495,7 +498,9 @@ struct AccountWorkspace: View {
       attachmentActions
     }
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
-    .task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
+  }
+  var body: some View {
+    workspacePresentation.task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
     .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
@@ -770,6 +775,7 @@ struct LiveRecords: View {
   var onReference: (ServiceRecord) -> Void
   var onOpen: (ServiceRecord) -> Void
   var onEdit: (ServiceRecord) -> Void = { _ in }
+  var onFocus: (RecordCardItem) -> Void = { _ in }
   var onScrollGeometry: (ReadingScrollMetrics, ReadingScrollMetrics) -> Void = { _, _ in }
   var onScrollActivity: (Bool) -> Void = { _ in }
   var onReturnLatest: () -> Void = {}
@@ -796,7 +802,9 @@ struct LiveRecords: View {
             LiveRecordRow(
               item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
-              onEdit: { onEdit(item.record) })
+              onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
+              onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
+              transcriptionState: store.voiceTextState(for: item.record))
               .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
               .listRowSeparator(.hidden).listRowBackground(Color.clear)
               .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -923,8 +931,14 @@ struct LiveConversation: View {
     ChatTimeline.rows(messages: store.messages, pending: store.pendingMessages, active: store.activeRuns,
       drafts: store.runDrafts, replyIDs: store.replyMessageIDs, order: store.replyOrder, anchors: store.replyAnchors)
   }
-  var body: some View { ScrollViewReader { proxy in conversationContent(proxy) } }
-  private func conversationContent(_ proxy: ScrollViewProxy) -> some View {
+  var body: some View {
+    // Read presentation state in this view's body, before the deferred reader
+    // and inset builders, so native scroll callbacks invalidate its shelf.
+    let followsLatest = following
+    let showsLatest = latest.visible && !followsLatest
+    return ScrollViewReader { proxy in conversationContent(proxy, showsLatest: showsLatest) }
+  }
+  private func conversationContent(_ proxy: ScrollViewProxy, showsLatest: Bool) -> some View {
     List {
       Group {
         WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.pendingMessages.isEmpty)
@@ -1082,7 +1096,7 @@ struct LiveConversation: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if latest.visible && !rows.isEmpty && !following {
+      if showsLatest && !rows.isEmpty {
         HStack {
           Spacer()
           Button {
