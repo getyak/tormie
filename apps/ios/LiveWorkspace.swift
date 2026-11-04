@@ -931,8 +931,14 @@ struct LiveConversation: View {
     ChatTimeline.rows(messages: store.messages, pending: store.pendingMessages, active: store.activeRuns,
       drafts: store.runDrafts, replyIDs: store.replyMessageIDs, order: store.replyOrder, anchors: store.replyAnchors)
   }
-  var body: some View { ScrollViewReader { proxy in conversationContent(proxy) } }
-  private func conversationContent(_ proxy: ScrollViewProxy) -> some View {
+  var body: some View {
+    // Read presentation state in this view's body, before the deferred reader
+    // and inset builders, so native scroll callbacks invalidate its shelf.
+    let followsLatest = following
+    let showsLatest = latest.visible && !followsLatest
+    return ScrollViewReader { proxy in conversationContent(proxy, showsLatest: showsLatest) }
+  }
+  private func conversationContent(_ proxy: ScrollViewProxy, showsLatest: Bool) -> some View {
     List {
       Group {
         WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.pendingMessages.isEmpty)
@@ -1090,7 +1096,7 @@ struct LiveConversation: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if latest.visible && !rows.isEmpty && !following {
+      if showsLatest && !rows.isEmpty {
         HStack {
           Spacer()
           Button {

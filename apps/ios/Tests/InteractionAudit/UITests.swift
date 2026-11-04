@@ -84,6 +84,7 @@ import XCTest
     }
     XCTAssertTrue(app.buttons["chat-latest"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.buttons["chat-latest"].isHittable)
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
   }
   func test01TapAndDoubleTap() {
     launch(); snapshot("baseline-records")
