@@ -1,6 +1,6 @@
 # Focused voice capture and record actions
 
-Status: GET-386 implementation under review. No merge, Simulator build/UI acceptance, service activation or TestFlight publication is claimed.
+Status: GET-386 implementation is available in draft [PR #26](https://github.com/getyak/tormie/pull/26), source `72b6fdd`. No merge, Simulator build/UI acceptance, service activation or TestFlight publication is claimed.
 
 ## Behavior
 
@@ -29,3 +29,9 @@ Evidence is limited to the named source and host checks. The incident-owned `.ag
 - Updated/new UI cases cover text/metadata holds, full text, sharing/editing, Unicode/huge records and synthetic recorder presentation. Dedicated accessibility-size injection reaches stacked controls, unlike the older `.xxxLarge` fixture. These cases are written and not yet executed. The recorder fixture starts no microphone, network socket, ASR or private account.
 
 Full native tests, optimized Simulator build/rendered UI, physical audio/VoiceOver/haptics/frame pacing, latest applicable hosted CI and native distribution remain distinct unverified gates. GET-386 stays open until its acceptance is actually complete.
+
+## Hosted gate and current handoff
+
+Both workflows for source `72b6fdd` completed without starting a job: [service/Web](https://github.com/getyak/tormie/actions/runs/41770666411) and [native interaction](https://github.com/getyak/tormie/actions/runs/41770666380). Their failure annotations state that recent account payments failed or the spending limit needs increasing. This is a platform gate, not a test failure or a hosted test success. No billing, branch protection or check status was altered.
+
+GET-386 remains In Progress with `need human`. The current chat has an explicit pending request for a one-run serialized local build/Simulator exception while retaining the shared incident pause. No exception has been assumed. The registered local evidence directory is `/private/tmp/ai-test-GET-386.D2redY`; it retains host logs, source type-check attempts, the synthetic retry cache and exact CI annotations. Keep this worktree and evidence while acceptance remains open.

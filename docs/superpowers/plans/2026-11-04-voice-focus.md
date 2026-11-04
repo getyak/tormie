@@ -45,5 +45,5 @@
 
 - [x] Run repository checks and focused native source/logic checks within the resource pause.
 - [x] Obtain independent review and fix confirmed material findings.
-- [ ] Record exact evidence and open Simulator/CI gates; create linked PR and read back Linear state.
+- [x] Record exact evidence and open Simulator/CI gates; create linked PR and read back Linear state.
 - [ ] Run serialized Simulator build/UI only if the pause is lifted or this chat grants a one-run exception; merge only after applicable gates pass.
