@@ -17,9 +17,12 @@ struct CaptureDraftLibrary: View {
     NavigationStack {
       List {
         ForEach(store.captureDrafts) { draft in
+          let kind = draft.kind ?? draft.localMedia?.kind
+          let title = kind == "audio" ? "Voice draft" : (kind == "video" ? "Video draft" : (draft.localMedia?.filename ?? "Capture draft"))
+          let symbol = kind == "audio" ? "waveform" : (kind == "video" ? "video" : (kind == "image" ? "photo" : "doc"))
           Button { selected = .record(draft) } label: {
-            Label(draft.text.isEmpty ? (draft.localMedia?.filename ?? "Capture draft") : draft.text,
-              systemImage: draft.kind == "video" ? "video" : (draft.kind == "image" ? "photo" : "waveform")).lineLimit(2).frame(minHeight: 44)
+            Label(draft.text.isEmpty ? title : draft.text,
+              systemImage: symbol).lineLimit(2).frame(minHeight: 44)
           }
         }
         ForEach(store.unsentMessageDrafts) { draft in
