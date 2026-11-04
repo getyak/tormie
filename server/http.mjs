@@ -131,7 +131,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
     const supplied = bearer(request); let session = null;
     const publicAuth = ['/auth/session', '/auth/email/login', '/auth/email/register', '/auth/exchange', '/auth/callback'].includes(path)
       || (/^\/auth\/(google|apple)\/start$/.test(path) && url.searchParams.get('link') !== 'true');
@@ -280,6 +280,17 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (path === '/conversations' && method === 'GET') { scope(session, 'messages:read'); store.transaction(() => store.primaryConversation(user)); return json(response, 200, { conversations: store.db.prepare('SELECT * FROM conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC').all(user) }); }
     if (path === '/conversations' && method === 'POST') { scope(session, 'messages:write'); const input = await data(request); const conversation = store.receipt(user, 'conversations:create', key(request), input, () => { const value = { id: randomUUID(), user_id: user, title: String(input.title || 'With Tormie').slice(0, 200), updated_at: date(), is_primary: 0 }; store.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,0)').run(value.id, user, value.title, value.updated_at); store.event(user, 'conversation', value.id, value); return value; }); return json(response, 201, { conversation }); }
+    if (/^\/messages\/[^/]+\/reaction$/.test(path) && method === 'PUT') {
+      scope(session, 'messages:read'); scope(session, 'messages:write');
+      const actor = session.kind === 'session' ? 'user' : 'assistant';
+      if (actor === 'assistant') scope(session, 'agent:run');
+      const id = validateID(path.split('/')[2]); const input = await data(request);
+      const result = store.receipt(user, 'messages:reaction:'+id, key(request), {emoji:input.emoji,actor},
+        () => ({action:store.setMessageReaction(user,id,input.emoji,actor).action}));
+      // Receipts freeze the intentional action, never replay mutable UI state.
+      const message = store.message(store.db.prepare('SELECT * FROM messages WHERE id=? AND user_id=?').get(id,user));
+      return json(response,200,{...result,message:provenanceView(session,message)});
+    }
     if (path === '/messages' && method === 'GET') {
       scope(session, 'messages:read');
       const result=store.listMessages(user,Object.fromEntries(url.searchParams));
@@ -290,7 +301,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false;
       if (input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
-      const result = store.receipt(user, 'messages:withrun', key(request), input, () => { const conversation=agents.conversation(user,input.agent_id||'tormie',input.conversation_id); const message = store.insertMessage(user, {...input,conversation_id:conversation.id}); const run = useAI ? runs.insert(user, { kind: 'conversation', agent_id:input.agent_id||'tormie', conversation_id: message.conversation_id, message_id: message.id, sources: message.sources, analyze_images: input.analyze_images === true, include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') }) : { id: null, status: 'not_requested' }; return { message, run }; });
+      const result = store.receipt(user, 'messages:withrun', key(request), input, () => { const conversation=agents.conversation(user,input.agent_id||'tormie',input.conversation_id); const message = store.insertMessage(user, {...input,conversation_id:conversation.id}); const run = useAI ? runs.insert(user, { kind: 'conversation', agent_id:input.agent_id||'tormie', conversation_id: message.conversation_id, message_id: message.id, sources: message.sources, analyze_images: input.analyze_images === true, allow_reaction: input.allow_reaction === true, include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') }) : { id: null, status: 'not_requested' }; return { message, run }; });
       runs.wake(); return json(response, 201, result);
     }
     if (path.startsWith('/runs/')) {

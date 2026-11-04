@@ -113,6 +113,11 @@ import Foundation
   editIntent.scrollActivity(false, at: 12)
   check(!editIntent.mayEdit(at: 12.1) && editIntent.mayEdit(at: 12.3), "A short settling interval separates momentum stopping from editing")
   check(!editIntent.mayEdit(at: .nan), "Invalid gesture times cannot authorize an editor")
+  var paging = RecordPagingPolicy()
+  check(!paging.request(cursor: "a", loading: false, offset: 0, previousOffset: 0, viewport: 700, content: 1400, bottomInset: 0), "Opening a feed never prefetches an earlier page")
+  check(paging.request(cursor: "a", loading: false, offset: 750, previousOffset: 700, viewport: 700, content: 1800, bottomInset: 88), "Downward travel near the end requests one page")
+  check(!paging.request(cursor: "a", loading: false, offset: 800, previousOffset: 750, viewport: 700, content: 1800, bottomInset: 88), "A cursor cannot cascade through row remounts")
+  check(!paging.request(cursor: "b", loading: false, offset: 800, previousOffset: 850, viewport: 700, content: 1800, bottomInset: 88), "Upward reading does not load more")
   print("\(checks) checks, \(failures) failures")
   if failures>0{exit(1)}
  }

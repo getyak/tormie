@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-05 — Quiet everyday chat and explicit reactions
+
+The owner requested smoother populated entry, minimal bubbles, grouped and swipe-revealed times, richer held-message actions, emoji feedback, native attachment selection and visible writing. The [implementation and review record](everyday-chat-2026-11-04.md) keeps source-design scores distinct from runtime acceptance. Reactions are typed metadata, never rewritten user text or authorization for external actions. A bounded App reaction tool and scoped MCP action are separate capabilities; original records, exact source inspection and owner-bound drafts remain preserved. Heavy local acceptance remains behind the existing host pause.
+
 ## 2026-11-04 — Contained native conversation and explicit reply quotes
 
 The owner requested distinct chat bubbles, quotable assistant replies, smoother input/keyboard transitions and stable Markdown replies, with real synthetic sending evidence and an independent experience score above 96. The implementation keeps the existing native and service architecture, preserves quoted excerpts as ordinary unsent message Markdown, and reconciles partial/completed reply identities before display. The [refinement record](fluid-chat-2026-11-04.md) separates local native rendering, real provider calls and independent scoring from hosted CI, distribution and physical-device acceptance. A numerical target is not an accepted result without the required evidence.

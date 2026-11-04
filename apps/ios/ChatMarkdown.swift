@@ -100,21 +100,23 @@ struct ChatReplyText: Equatable, Identifiable {
   let messageID: String
   let quote: String
   let body: String
+  var author = "Tormie"
   private var prefix: String {
-    "> [Tormie](tormie://message/\(messageID))\n"
+    "> [\(author)](tormie://message/\(messageID))\n"
       + quote.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") + "\n\n"
   }
   func replacingBody(_ text: String) -> String { prefix + text }
-  static func quoting(id: String, text: String, draft: String) -> String {
+  static func quoting(id: String, text: String, draft: String, author: String = "Tormie") -> String {
     guard let uuid = UUID(uuidString: id) else { return draft }
     let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !clean.isEmpty else { return draft }
     let excerpt = String(clean.prefix(600)) + (clean.count > 600 ? "…" : "")
     return Self(messageID: uuid.uuidString.lowercased(), quote: excerpt,
-      body: split(draft)?.body ?? draft).replacingBody(split(draft)?.body ?? draft)
+      body: split(draft)?.body ?? draft, author: author == "You" ? "You" : "Tormie").replacingBody(split(draft)?.body ?? draft)
   }
   static func split(_ text: String) -> Self? {
-    let opening = "> [Tormie](tormie://message/"
+    let author = text.hasPrefix("> [You](") ? "You" : "Tormie"
+    let opening = "> [\(author)](tormie://message/"
     guard text.hasPrefix(opening), let end = text.range(of: ")\n"),
       let uuid = UUID(uuidString: String(text[ text.index(text.startIndex, offsetBy: opening.count)..<end.lowerBound ]))
     else { return nil }
@@ -124,6 +126,6 @@ struct ChatReplyText: Equatable, Identifiable {
     guard !lines.isEmpty, lines.allSatisfy({ $0.hasPrefix("> ") }) else { return nil }
     return Self(messageID: uuid.uuidString.lowercased(),
       quote: lines.map { String($0.dropFirst(2)) }.joined(separator: "\n"),
-      body: String(rest[divider.upperBound...]))
+      body: String(rest[divider.upperBound...]), author: author)
   }
 }

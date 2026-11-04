@@ -109,7 +109,7 @@ struct AssistantMarkdown: View {
     case 1: .title2.weight(.semibold)
     case 2: .title3.weight(.semibold)
     case .some: .headline
-    case nil: .body
+    case nil: .callout
     }
   }
 }

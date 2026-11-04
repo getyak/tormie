@@ -54,6 +54,7 @@ struct ServiceConfig: Decodable, Sendable {
     var sync: Bool
     var vision: Bool? = nil
     var chatMedia: Bool? = nil
+    var messageReactions: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -145,6 +146,12 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var assets: [ServiceAsset]? = nil
   var id: Int { version }
 }
+struct MessageReaction: Codable, Equatable, Sendable {
+  var actor: String
+  var emoji: String?
+  var updatedAt: String
+}
+struct MessageReactionResponse: Decodable, Sendable { var message: ServiceMessage }
 struct ServiceMessage: Codable, Identifiable, Sendable {
   var id: String
   var conversationID: String?
@@ -154,13 +161,15 @@ struct ServiceMessage: Codable, Identifiable, Sendable {
   var memorySources: [SourceReference]? = nil
   var agentID: String? = nil
   var spaceVersion: Int? = nil
+  var reactions: [MessageReaction]? = nil
+  var reactionVersion: Int? = nil
   var createdAt: String
   var status: String?
   enum CodingKeys: String, CodingKey {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, memorySources, spaceVersion, createdAt, status
+    case role, text, sources, memorySources, spaceVersion, reactions, reactionVersion, createdAt, status
   }
 }
 struct MessagePage: Decodable, Sendable {
@@ -402,7 +411,13 @@ struct ServiceClient: Sendable {
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
     return try await request("messages", query: items)
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false) throws -> Data {
+  func react(messageID: String, emoji: String?, id: UUID) async throws -> ServiceMessage {
+    let payload: [String: Any] = ["emoji": emoji.map { $0 as Any } ?? NSNull()]
+    let result: MessageReactionResponse = try await request("messages/" + messageID + "/reaction",
+      method: "PUT", body: json(payload), idempotency: id.uuidString)
+    return result.message
+  }
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
@@ -410,6 +425,7 @@ struct ServiceClient: Sendable {
     }
     var value: [String: Any] = ["id": id.uuidString.lowercased(), "text": text, "sources": refs, "request_ai": requestAI]
     if analyzeImages { value["analyze_images"] = true }
+    if allowReaction { value["allow_reaction"] = true }
     return try json(value)
   }
   func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil) async throws -> SendResponse {

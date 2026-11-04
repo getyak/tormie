@@ -229,3 +229,38 @@ test('a second service cannot reset active runs in the same data directory', asy
   assert.throws(() => createApplication({ config: app.config }), /Another Tormie service/);
   assert.equal((await request('/auth/session', null, token)).data.user.id.length, 36);
 });
+
+test('reaction authors are server-bound and require read/write plus Agent grant for tokens', async t => {
+  const {app,origin,request,token,user} = await fixture(t);
+  const original = await request('/messages',{text:'Synthetic reaction target',request_ai:false},token,'reaction-target');
+  const id = original.data.message.id;
+  const react = async (auth,emoji,actor='assistant',key='set') => {
+    const response=await fetch(origin+'/api/v1/messages/'+id+'/reaction',{method:'PUT',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({emoji,actor})});
+    return {status:response.status,data:await response.json()};
+  };
+  const human=await react(token,'👍');
+  assert.equal(human.status,200); assert.equal(human.data.action.actor,'user');
+  const limited=app.store.issueSession(user.id,{kind:'api',scopes:['messages:read','messages:write']});
+  assert.equal((await react(limited.token,'❤️')).status,403);
+  const agent=app.store.issueSession(user.id,{kind:'api',scopes:['messages:read','messages:write','agent:run']});
+  const assistant=await react(agent.token,'❤️','user','agent');
+  assert.equal(assistant.status,200);assert.equal(assistant.data.action.actor,'assistant');
+  assert.equal(assistant.data.message.reactions.length,2);
+  assert.deepEqual((await react(agent.token,'❤️','user','agent')).data,assistant.data);
+  assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0,'Reactions never silently dispatch a model');
+});
+
+test('retrying a saved reaction does not replay an obsolete message snapshot', async t => {
+  const {origin,request,token}=await fixture(t);
+  const original=await request('/messages',{text:'Synthetic mutable reaction state',request_ai:false},token,'mutable-target');
+  const endpoint=origin+'/api/v1/messages/'+original.data.message.id+'/reaction';
+  const put=async(emoji,key)=>{
+    const response=await fetch(endpoint,{method:'PUT',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({emoji})});
+    assert.equal(response.status,200);return response.json();
+  };
+  const first=await put('👍','first');const removed=await put(null,'remove');const retry=await put('👍','first');
+  assert.deepEqual(retry.action,first.action);
+  assert.equal(retry.message.reactions.length,0);
+  assert.equal(retry.message.reaction_version,removed.message.reaction_version);
+  assert.ok(removed.message.reaction_version>first.message.reaction_version);
+});

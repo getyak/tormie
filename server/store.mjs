@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
+import { reactionEmoji } from './message-reactions.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -44,6 +45,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,title TEXT NOT NULL,updated_at TEXT NOT NULL,is_primary INTEGER NOT NULL DEFAULT 0);
       CREATE UNIQUE INDEX IF NOT EXISTS primary_conversation ON conversations(user_id) WHERE is_primary=1;
       CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT NOT NULL REFERENCES conversations(id),role TEXT NOT NULL,text TEXT NOT NULL,sources TEXT NOT NULL,created_at TEXT NOT NULL,status TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS message_reactions(message_id TEXT NOT NULL REFERENCES messages(id),user_id TEXT NOT NULL,actor TEXT NOT NULL,emoji TEXT,updated_at TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(message_id,actor));
       CREATE INDEX IF NOT EXISTS message_owner_time ON messages(user_id,conversation_id,created_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,entity TEXT NOT NULL,id TEXT NOT NULL,operation TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS changes_owner ON changes(user_id,seq);
@@ -275,12 +277,28 @@ export class Store {
   }
   message(row) {
     if (!row) return null;
-    const message = { ...row, sources: typeof row.sources === 'string' ? parsed(row.sources) : row.sources };
+    const actions = this.db.prepare('SELECT actor,emoji,updated_at,revision FROM message_reactions WHERE user_id=? AND message_id=? ORDER BY actor').all(row.user_id,row.id)
+      .map(action => ({...action, type:action.emoji === null ? 'message.reaction.remove' : 'message.reaction.set', message_id:row.id}));
+    const message = { ...row, sources: typeof row.sources === 'string' ? parsed(row.sources) : row.sources,
+      reaction_version:Math.max(0,...actions.map(action=>action.revision)), reactions:actions.filter(action=>action.emoji !== null), reaction_actions:actions };
     if (row.role !== 'assistant') return message;
     const run = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND message_id=? AND status='complete' ORDER BY rowid DESC LIMIT 1").get(row.user_id,row.id);
     if (!run) return message;
     const input = parsed(run.input);
     return {...message,agent_id:input.agent_id || 'tormie',space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+  }
+  setMessageReaction(user, id, emoji, actor = 'user') {
+    validateID(id); emoji = reactionEmoji(emoji);
+    if (!['user','assistant'].includes(actor)) fail(400,'invalid_reaction_actor','Unknown reaction author.');
+    const row = this.db.prepare('SELECT * FROM messages WHERE id=? AND user_id=?').get(id,user);
+    if (!row) fail(404,'not_found','Message not found.');
+    const date = now();
+    const revision = Number(this.db.prepare('SELECT COALESCE(MAX(revision),0)+1 AS next FROM message_reactions WHERE user_id=? AND message_id=?').get(user,id).next);
+    this.db.prepare(`INSERT INTO message_reactions(message_id,user_id,actor,emoji,updated_at,revision) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(message_id,actor) DO UPDATE SET emoji=excluded.emoji,updated_at=excluded.updated_at,revision=excluded.revision WHERE message_reactions.user_id=excluded.user_id`).run(id,user,actor,emoji,date,revision);
+    const message = this.message(row);
+    this.event(user,'message',id,message);
+    return {message,action:{type:emoji === null ? 'message.reaction.remove':'message.reaction.set',message_id:id,actor,emoji,updated_at:date}};
   }
   insertMessage(user, input, role = 'user') {
     const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');

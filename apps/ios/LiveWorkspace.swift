@@ -386,6 +386,10 @@ struct AccountWorkspace: View {
   @State private var voiceLocked = false
   @State private var voiceGesture = VoiceGestureProgress()
   @State private var showCaptureAttachments = false
+  @State private var captureAttachmentDestination: WorkspaceSheet?
+  @State private var recentCaptureDraft: QueuedCapture?
+  @State private var capturePickerOwner: WorkspaceIdentity?
+  @State private var preparingCapturePhoto = false
   @State private var voicePanelHeight: CGFloat = 620
   @State private var voiceNotice: String?
   @Environment(\.scenePhase) private var scenePhase
@@ -426,6 +430,7 @@ struct AccountWorkspace: View {
       } conversation: {
         LiveConversation(store: store, isActive: tab == 1)
           .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !store.selectingMessages {
             LiveMessageComposer(store: store).padding(.vertical, 8)
               .background {
                 Color(white: 0.975).ignoresSafeArea(edges: .bottom)
@@ -434,6 +439,7 @@ struct AccountWorkspace: View {
                       .frame(height: 20).offset(y: -20)
                   }.allowsHitTesting(false)
               }
+            }
           }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
       }
@@ -494,8 +500,24 @@ struct AccountWorkspace: View {
     }) { SystemRecordingView(requestedID: systemRecordingID, foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
     .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
     .sheet(item: $recordShare) { RecordShareSheet(payload: $0) }
-    .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
-      attachmentActions
+    .sheet(isPresented: $showCaptureAttachments, onDismiss: {
+      guard capturePickerOwner == store.state?.identity else {
+        captureAttachmentDestination = nil; recentCaptureDraft = nil; return
+      }
+      if let draft = recentCaptureDraft { recentCaptureDraft = nil; editingCapture = .record(draft) }
+      else if let destination = captureAttachmentDestination { captureAttachmentDestination = nil; sheet = destination }
+      else { consumePendingEntry() }
+    }) {
+      NativeAttachmentPanel(title: "Add a record", textTitle: "Write", disabled: preparingCapturePhoto,
+        photos: { captureAttachmentDestination = .photos; showCaptureAttachments = false },
+        files: { captureAttachmentDestination = .attachment; showCaptureAttachments = false },
+        text: { captureAttachmentDestination = .capture; showCaptureAttachments = false },
+        selectRecent: { url, mime in
+          guard let owner = capturePickerOwner, owner == store.state?.identity else { return }
+          if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), store.state?.identity == owner {
+            recentCaptureDraft = draft; showCaptureAttachments = false
+          }
+        }, onPreparing: { preparingCapturePhoto = $0 })
     }
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
   }
@@ -515,7 +537,10 @@ struct AccountWorkspace: View {
     .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation(); focusedRecord = nil } }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: voiceOver) { _, _ in restoreControls() }
-    .onChange(of: store.state?.identity) { _, _ in focusedRecord = nil; focusedIdentity = nil; recordShare = nil }
+    .onChange(of: store.state?.identity) { _, _ in
+      focusedRecord = nil; focusedIdentity = nil; recordShare = nil; showCaptureAttachments = false
+      captureAttachmentDestination = nil; recentCaptureDraft = nil; capturePickerOwner = nil; preparingCapturePhoto = false
+    }
     .onChange(of: tab) { old, new in if old != new { focusedRecord = nil } }
     .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop() }
   }
@@ -613,6 +638,16 @@ struct AccountWorkspace: View {
   private var captureDock: some View {
     let shortcuts = CaptureShortcuts.decode(storedShortcuts)
     return WorkspaceCaptureChrome(appearance: controls.appearance, actions: shortcuts, shortcut: shortcut)
+      .overlay(alignment: .trailing) {
+        if !shortcuts.contains(.write) || (controls.appearance.dockCollapsed && !voiceOver) {
+        Button { if !voiceActive { sheet = .capture } } label: {
+          Image(systemName: "keyboard").font(.body).foregroundStyle(liveInk).frame(width: 48, height: 48)
+            .glassEffect(.regular.interactive(), in: .circle)
+        }.buttonStyle(TormiePressStyle()).disabled(voiceActive)
+          .accessibilityLabel("Write a record").accessibilityIdentifier("capture-write")
+          .padding(.trailing, 16)
+        }
+      }
       .accessibilityIdentifier("capture-toolbar")
       .sensoryFeedback(.impact(weight: .light), trigger: voiceCapture.recording) { _, recording in recording }
       .task(id: voiceNotice) {
@@ -652,7 +687,7 @@ struct AccountWorkspace: View {
     switch action {
     case .write: sheet = .capture
     case .voice: handleVoice(.start); handleVoice(.lock)
-    case .add: showCaptureAttachments = true
+    case .add: capturePickerOwner = store.state?.identity; showCaptureAttachments = true
     case .video: sheet = .video
     case .conversation: changePage(1)
     case .search: sheet = .search
@@ -769,6 +804,7 @@ struct WorkspaceStatus: View {
     }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .contain)
   }
 }
+@MainActor private final class RecordPagingTracker { var policy = RecordPagingPolicy() }
 struct LiveRecords: View {
   @Bindable var store: WorkspaceStore
   var isActive = true
@@ -783,6 +819,7 @@ struct LiveRecords: View {
   @Environment(\.timeZone) private var timeZone
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var latest = LatestScrollState()
+  @State private var paging = RecordPagingTracker()
 
   private var readingCalendar: Calendar {
     var localCalendar = calendar
@@ -797,8 +834,7 @@ struct LiveRecords: View {
         RecordListStatus(store: store)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         PendingRecordSection(store: store)
-        ForEach(store.recordFeed.sections) { group in
-          ForEach(group.records) { item in
+        ForEach(store.recordFeed.rows) { item in
             LiveRecordRow(
               item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
@@ -812,7 +848,6 @@ struct LiveRecords: View {
                   Label("Reference", systemImage: "quote.bubble")
                 }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
               }
-          }
         }
         if store.nextRecordCursor != nil {
           Button {
@@ -823,7 +858,7 @@ struct LiveRecords: View {
               if store.loadingRecords { ProgressView() } else { Text("Load earlier records") }
               Spacer()
             }.frame(minHeight: 48)
-          }.disabled(store.loadingRecords).task { await store.loadMoreRecords() }
+          }.disabled(store.loadingRecords)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
@@ -839,7 +874,13 @@ struct LiveRecords: View {
     }) { old, new in
       latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)
       onScrollGeometry(old, new)
-    }.onScrollPhaseChange { _, phase in
+      if isActive, paging.policy.request(cursor: store.nextRecordCursor, loading: store.loadingRecords,
+        offset: new.offset, previousOffset: old.offset, viewport: new.viewportHeight,
+        content: new.contentHeight, bottomInset: new.bottomInset) {
+        Task { await store.loadMoreRecords() }
+      }
+    }.onChange(of: store.recordFeed.identity) { _, _ in paging.policy = RecordPagingPolicy() }
+    .onScrollPhaseChange { _, phase in
       onScrollActivity(phase == .interacting || phase == .decelerating)
     }.overlay { RecordListPlaceholder(store: store) }
       .refreshable { await store.refresh() }.scrollDismissesKeyboard(.interactively)
@@ -923,8 +964,17 @@ struct LiveConversation: View {
   @State private var source: SourcePresentation?
   @State private var latest = LatestScrollState()
   @State private var quotedExcerpt: ChatReplyText?
+  @State private var reacting: ServiceMessage?
+  private var selecting: Bool { store.selectingMessages }
+  @State private var selectedMessages: Set<String> = []
+  @State private var sharingMessages: ChatSharePayload?
+  @Environment(\.calendar) private var calendar
+  @Environment(\.timeZone) private var timeZone
   @State private var following = true
   @State private var nativeScroll = ConversationScrollControl()
+  @State private var presentationOwner: String?
+  @State private var preparedOwner: String?
+  @State private var groupCache = ChatTimeGroupCache()
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private var rows: [ChatTimelineRow] {
@@ -936,10 +986,33 @@ struct LiveConversation: View {
     // and inset builders, so native scroll callbacks invalidate its shelf.
     let followsLatest = following
     let showsLatest = latest.visible && !followsLatest
-    return ScrollViewReader { proxy in conversationContent(proxy, showsLatest: showsLatest) }
+    return Group {
+      if preparedOwner == store.state?.identity.storageKey, preparedOwner != nil {
+        ScrollViewReader { proxy in conversationContent(proxy, showsLatest: showsLatest) }
+      } else {
+        WorkspaceStateView(kind: .loading, title: "Opening your conversation…")
+      }
+    }.task(id: store.state?.identity.storageKey) {
+      let owner = store.state?.identity.storageKey
+      bindConversationPresentation(to: owner)
+      await Task.yield()
+      if await store.prepareOpeningConversation(), !Task.isCancelled, store.state?.identity.storageKey == owner { preparedOwner = owner }
+    }.onChange(of: store.state?.identity) { _, _ in bindConversationPresentation(to: store.state?.identity.storageKey) }
+  }
+  private func bindConversationPresentation(to owner: String?) {
+    guard presentationOwner != owner else { return }
+    presentationOwner = owner
+    cancelSettlement(); nativeScroll.disconnect()
+    store.selectingMessages = false; selectedMessages = []; reacting = nil; sharingMessages = nil
+    source = nil; quotedExcerpt = nil; preparedOwner = nil; following = true
+    tracker = ConversationScrollTracker(); latest = LatestScrollState(); groupCache = ChatTimeGroupCache()
   }
   private func conversationContent(_ proxy: ScrollViewProxy, showsLatest: Bool) -> some View {
-    List {
+    let displayRows = rows
+    var localCalendar = calendar
+    localCalendar.timeZone = timeZone
+    let timeGroups = groupCache.groups(displayRows, calendar: localCalendar)
+    return List {
       Group {
         WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.pendingMessages.isEmpty)
         if store.nextMessageCursor != nil {
@@ -959,7 +1032,18 @@ struct LiveConversation: View {
             }
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
-        ForEach(rows) { row in
+        ForEach(displayRows) { row in
+          VStack(spacing: 12) {
+          if let date = timeGroups[row.id] {
+            Text(date, format: .dateTime.year().month().day().hour().minute())
+              .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+              .padding(.vertical, 6).accessibilityIdentifier("chat-time-group-" + row.id)
+          }
+          ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: (row.fromUser ? "You. " : "Tormie. ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)), toggle: {
+            guard let message = row.message else { return }
+            if !selectedMessages.insert(message.id).inserted { selectedMessages.remove(message.id) }
+          }) {
+          ChatTimestampReveal(timestamp: row.timestamp, active: isActive && !selecting) {
           Group {
           if !row.fromUser {
             LiveAssistantBubble(store: store, message: row.message,
@@ -971,7 +1055,7 @@ struct LiveConversation: View {
                 guard let message = row.message else { return }
                 store.messageDraft = ChatReplyText.quoting(id: message.id, text: message.text, draft: store.messageDraft)
                 store.replySelectionRevision &+= 1
-              })
+              }, onSelect: { beginSelection(row.message) }, onReact: { reacting = row.message })
           } else {
           switch row.content {
           case .message(let message):
@@ -980,9 +1064,10 @@ struct LiveConversation: View {
               source = SourcePresentation(reference: reference,
                 originID: "message:" + message.id + ":" + reference.contextKey)
             }, onQuote: {
-              store.messageDraft = ChatReplyText.quoting(id: message.id, text: message.text, draft: store.messageDraft)
+              store.messageDraft = ChatReplyText.quoting(id: message.id, text: ChatMessageShare.text(message), draft: store.messageDraft, author: message.role == "user" ? "You" : "Tormie")
               store.replySelectionRevision &+= 1
-            }, onOpenQuote: { openQuote($0, proxy: proxy) })
+            }, onOpenQuote: { openQuote($0, proxy: proxy) },
+            onSelect: { beginSelection(message) }, onReact: { reacting = message })
           case .pending(let message):
           ChatMessageSurface(fromUser: true) {
             ChatSentText(text: message.text, onOpenQuote: { openQuote($0, proxy: proxy) })
@@ -1014,6 +1099,9 @@ struct LiveConversation: View {
             }
           }
           case .replying: EmptyView()
+          }
+          }
+          }
           }
           }
           }.id(row.id)
@@ -1072,6 +1160,7 @@ struct LiveConversation: View {
       tracker.active = active
       if active { settleViewport(proxy) }
       if !active {
+        store.selectingMessages = false; selectedMessages = []
         cancelSettlement()
         tracker.policy.userPhase(scrolling: false)
         following = tracker.policy.mayFollow
@@ -1096,7 +1185,7 @@ struct LiveConversation: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if showsLatest && !rows.isEmpty {
+      if showsLatest && !rows.isEmpty && !selecting {
         HStack {
           Spacer()
           Button {
@@ -1113,6 +1202,11 @@ struct LiveConversation: View {
         }.padding(.horizontal, 16).background(Color(white: 0.975))
       }
     }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if selecting { selectionShelf }
+    }
+    .sheet(item: $reacting) { message in ChatReactionSheet(store: store, message: message) }
+    .sheet(item: $sharingMessages) { ChatTextShareSheet(text: $0.text) }
     .sheet(item: $source) { selected in
       if reduceMotion {
         LiveSourceSheet(store: store, source: selected.reference,
@@ -1135,6 +1229,27 @@ struct LiveConversation: View {
           .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { quotedExcerpt = nil } } }
       }.presentationDetents([.medium, .large])
     }
+  }
+  private func beginSelection(_ message: ServiceMessage?) {
+    guard let message else { return }
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    store.selectingMessages = true; selectedMessages = [message.id]
+  }
+  private var selectedText: String {
+    rows.compactMap(\.message).filter { selectedMessages.contains($0.id) }.map {
+      ($0.role == "user" ? "You" : "Tormie") + "\n" + ChatMessageShare.text($0)
+    }.joined(separator: "\n\n")
+  }
+  private var selectionShelf: some View {
+    HStack(spacing: 16) {
+      Button("Done") { store.selectingMessages = false; selectedMessages = [] }.frame(minHeight: 44)
+      Text("\(selectedMessages.count) selected").font(.footnote).foregroundStyle(.secondary)
+      Spacer(minLength: 0)
+      Button { UIPasteboard.general.string = selectedText } label: { Image(systemName: "doc.on.doc").frame(width: 44, height: 44) }
+        .accessibilityLabel("Copy selected message text").disabled(selectedMessages.isEmpty)
+      Button { sharingMessages = ChatSharePayload(text: selectedText) } label: { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
+        .accessibilityLabel("Share selected message text").disabled(selectedMessages.isEmpty)
+    }.padding(.horizontal, 16).background(.regularMaterial)
   }
   private func openQuote(_ reply: ChatReplyText, proxy: ScrollViewProxy) {
     let id = reply.messageID
@@ -1253,14 +1368,6 @@ struct ChatMessageSurface<Content: View>: View {
     }.accessibilityElement(children: .contain)
   }
 }
-private struct ChatAssistantIdentity: View {
-  var body: some View {
-    HStack(spacing: 7) {
-      TormieMark(size: 24)
-      Text("Tormie").font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
-    }.accessibilityElement(children: .ignore).accessibilityLabel("Tormie")
-  }
-}
 struct ChatReplyPreview: View {
   let quote: String
   var caption = "Tormie · quoted reply"
@@ -1282,13 +1389,13 @@ private struct ChatSentText: View {
     VStack(alignment: .leading, spacing: 12) {
       if let reply {
         if let onOpenQuote {
-          Button { onOpenQuote(reply) } label: { ChatReplyPreview(quote: reply.quote).frame(minHeight: 44) }
-            .buttonStyle(.plain).accessibilityLabel("Open quoted Tormie reply. " + ChatMarkdown.previewText(reply.quote))
+          Button { onOpenQuote(reply) } label: { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · quoted message").frame(minHeight: 44) }
+            .buttonStyle(.plain).accessibilityLabel("Open quoted message from " + reply.author + ". " + ChatMarkdown.previewText(reply.quote))
             .accessibilityIdentifier("quoted-reply-" + reply.messageID)
-        } else { ChatReplyPreview(quote: reply.quote) }
+        } else { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · quoted message") }
       }
       if !(reply?.body ?? text).isEmpty {
-        Text(reply?.body ?? text).font(.body).lineSpacing(4).textSelection(.enabled)
+        Text(reply?.body ?? text).font(.callout).lineSpacing(3).textSelection(.enabled)
           .accessibilityLabel("You: " + (reply?.body ?? text))
       }
     }
@@ -1301,12 +1408,11 @@ struct LiveMessageBubble: View {
   var onSource: (SourceReference) -> Void
   var onQuote: (() -> Void)? = nil
   var onOpenQuote: ((ChatReplyText) -> Void)? = nil
+  var onSelect: (() -> Void)? = nil
+  var onReact: (() -> Void)? = nil
   private var fromUser: Bool { message.role == "user" }
   var body: some View {
     ChatMessageSurface(fromUser: fromUser) {
-        if !fromUser {
-          ChatAssistantIdentity()
-        }
         if fromUser {
           ChatSentText(text: message.text, onOpenQuote: onOpenQuote)
         } else {
@@ -1326,69 +1432,26 @@ struct LiveMessageBubble: View {
             }
           }
         }
-        LiveMessageMetadata(message: message, onSource: onSource, onQuote: onQuote)
-    }
+        ChatReactionStrip(message: message, onReact: onReact)
+    }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
+      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource))
   }
 }
 
-private struct LiveMessageMetadata: View {
-  let message: ServiceMessage
-  var onSource: (SourceReference) -> Void
-  var onQuote: (() -> Void)?
-  private var fromUser: Bool { message.role == "user" }
-  private var replySources: [SourceReference] {
-    let sources = message.sources ?? []
-    return !fromUser || sources.contains(where: { $0.purpose == "attachment" }) ? sources : []
-  }
-  private var memorySources: [SourceReference] { fromUser ? [] : message.memorySources ?? [] }
-  var body: some View {
-        HStack(spacing: 12) {
-          Group {
-            if let date = RecordTimestamp.date(message.createdAt) { Text(date, style: .time) }
-            else { Text("Time unavailable") }
-          }.font(.caption2.monospacedDigit()).foregroundStyle(Color(red: 0.35, green: 0.40, blue: 0.37))
-          if !fromUser || !replySources.isEmpty || !memorySources.isEmpty {
-            Menu {
-              if !fromUser {
-                if let onQuote { Button("Quote reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
-                Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-              }
-              if !replySources.isEmpty {
-                Section("Referenced originals") {
-                  ForEach(Array(replySources.enumerated()), id: \.offset) { entry in
-                    let reference = entry.element
-                    Button("Open original · version \(reference.version)") { onSource(reference) }
-                  }
-                }
-              }
-              if !memorySources.isEmpty {
-                Section("Curated Memory sources") {
-                  ForEach(Array(memorySources.enumerated()), id: \.offset) { entry in
-                    let reference = entry.element
-                    Button("Open original · version \(reference.version)") { onSource(reference) }
-                  }
-                }
-              }
-            } label: {
-              Image(systemName: "ellipsis").font(.caption).frame(width: 44, height: 44)
-            }.accessibilityLabel("Reply actions and sources").accessibilityIdentifier("reply-actions-" + message.id)
-          }
-        }
-  }
-}
 private struct LiveAssistantBubble: View {
   @Bindable var store: WorkspaceStore
   var message: ServiceMessage?
   let runID: String
   var onSource: (SourceReference) -> Void
   var onQuote: (() -> Void)?
+  var onSelect: (() -> Void)? = nil
+  var onReact: (() -> Void)? = nil
   var body: some View {
     ChatMessageSurface(fromUser: false) {
-      ChatAssistantIdentity()
       // Keep this exact renderer path from the empty run through completion.
       AssistantMarkdown(text: message?.text ?? store.runDrafts[runID] ?? "")
       if let message {
-        LiveMessageMetadata(message: message, onSource: onSource, onQuote: onQuote)
+        ChatReactionStrip(message: message, onReact: onReact)
       } else {
         if let error = store.replyErrors[runID] {
           Text(error).font(.footnote).foregroundStyle(Color(red: 0.55, green: 0.25, blue: 0.23))
@@ -1408,6 +1471,7 @@ private struct LiveAssistantBubble: View {
         }.frame(minHeight: 44)
         }
       }
-    }
+    }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
+      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource))
   }
 }

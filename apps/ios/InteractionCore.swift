@@ -150,3 +150,17 @@ struct RecordEditIntent {
  }
  func mayEdit(at time: Double) -> Bool { time.isFinite && !reading && time >= settledAt }
 }
+
+/// No footer-lifecycle requests: automatic paging requires actual downward travel.
+struct RecordPagingPolicy {
+  private var requestedCursor: String?
+  mutating func request(cursor: String?, loading: Bool, offset: Double, previousOffset: Double,
+    viewport: Double, content: Double, bottomInset: Double) -> Bool {
+    guard let cursor, !loading, cursor != requestedCursor,
+      [offset, previousOffset, viewport, content, bottomInset].allSatisfy(\.isFinite),
+      viewport > 0, offset > max(40, viewport * 0.35), offset > previousOffset + 0.5,
+      content + bottomInset - offset - viewport < viewport else { return false }
+    requestedCursor = cursor
+    return true
+  }
+}

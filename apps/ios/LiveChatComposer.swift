@@ -7,6 +7,8 @@ struct LiveMessageComposer: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var source: SourcePresentation?
+  private enum AttachmentDestination { case photos, files, text }
+  @State private var attachmentDestination: AttachmentDestination?
   @State private var attachments = false
   @State private var photos = false
   @State private var files = false
@@ -25,7 +27,7 @@ struct LiveMessageComposer: View {
     VStack(alignment: .leading, spacing: 10) {
       if let quote = ChatReplyText.split(store.messageDraft) {
         HStack(alignment: .top, spacing: 8) {
-          ChatReplyPreview(quote: quote.quote, caption: "Replying to Tormie")
+          ChatReplyPreview(quote: quote.quote, caption: "Replying to " + quote.author)
           Button { store.messageDraft = quote.body } label: { icon("xmark", size: 44) }
             .buttonStyle(.plain).accessibilityLabel("Remove reply quote")
             .accessibilityIdentifier("chat-remove-quote")
@@ -34,18 +36,6 @@ struct LiveMessageComposer: View {
       referenceTray
 
       mediaTray
-      if attachments {
-        ChatAttachmentPicker(disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
-          photos: { focused = false; pickerOwner = store.state?.identity; photos = true },
-          files: { focused = false; pickerOwner = store.state?.identity; files = true },
-          text: { attachments = false; focused = true },
-          selectRecent: { url, mime in
-            let owner = pickerOwner
-            guard owner == store.state?.identity else { return }
-            _ = await store.stageChatMedia(url, mime: mime)
-          }, onPreparing: { importing = $0 })
-          .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-      }
 
       if store.messageDraft.utf8.count > 256_000 {
         Text("This draft is too long for one message. Split it into smaller messages.").font(.footnote).foregroundStyle(.red)
@@ -74,6 +64,25 @@ struct LiveMessageComposer: View {
       .onChange(of: store.analyzeChatImages) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.replySelectionRevision) { _, _ in attachments = false; focused = true }
       .onDisappear { importTask?.cancel(); store.scheduleChatDraftSave(immediate: true) }
+      .sheet(isPresented: $attachments, onDismiss: {
+        let destination = attachmentDestination; attachmentDestination = nil
+        guard pickerOwner == store.state?.identity else { return }
+        switch destination { case .photos: photos = true; case .files: files = true; case .text: focused = true; case nil: break }
+      }) {
+        NativeAttachmentPanel(title: "Add to message", textTitle: "Message", disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
+          photos: { attachmentDestination = .photos; attachments = false },
+          files: { attachmentDestination = .files; attachments = false },
+          text: { attachmentDestination = .text; attachments = false },
+          selectRecent: { url, mime in
+            let owner = pickerOwner
+            guard owner == store.state?.identity else { return }
+            if await store.stageChatMedia(url, mime: mime), owner == store.state?.identity { attachments = false }
+          }, onPreparing: { importing = $0 })
+      }
+      .onChange(of: store.state?.identity) { _, _ in
+        importTask?.cancel(); importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
+        attachmentDestination = nil; pickerOwner = nil; picked = []
+      }
       .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: max(1, 4 - store.chatMedia.count), matching: .images, preferredItemEncoding: .current)
       .onChange(of: picked) { _, items in
         guard !items.isEmpty else { return }
@@ -160,7 +169,7 @@ if let reference = store.reference {
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
       }), prompt: Text(typeSize.isAccessibilitySize ? "Message" : "Message Tormie")
         .foregroundColor(Color(red: 0.40, green: 0.45, blue: 0.42)), axis: .vertical)
-      .font(.body).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
+      .font(.callout).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
       .padding(.vertical, 11).focused($focused)
       .submitLabel(.return).textInputAutocapitalization(.sentences)
       .accessibilityLabel("Message Tormie").accessibilityIdentifier("message-draft")
@@ -214,7 +223,7 @@ private struct ChatFullDraftEditor: View {
       VStack(spacing: 12) {
         if let quote = ChatReplyText.split(store.messageDraft) {
           HStack(alignment: .top) {
-            ChatReplyPreview(quote: quote.quote, caption: "Replying to Tormie")
+            ChatReplyPreview(quote: quote.quote, caption: "Replying to " + quote.author)
             Button { store.messageDraft = quote.body } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
               .accessibilityLabel("Remove reply quote")
           }.padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 16)).padding(.horizontal, 16)
