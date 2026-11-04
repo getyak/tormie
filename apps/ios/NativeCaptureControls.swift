@@ -289,10 +289,12 @@ private struct LiveCaptionControl: View {
   var body: some View {
     if capture.liveCaptionsAvailable {
       Toggle(isOn: Binding(get: { capture.liveCaptions }, set: { capture.setLiveCaptions($0) })) {
-        Label("Live text · Doubao", systemImage: "captions.bubble").frame(minHeight: 44)
+        Label("Live text · Doubao", systemImage: capture.liveCaptions ? "checkmark.circle.fill" : "circle")
+          .foregroundStyle(capture.liveCaptions ? liveVoiceTint : Color.secondary).frame(minHeight: 44)
       }.font(.caption).toggleStyle(.button).tint(liveVoiceTint)
         .accessibilityHint("Streams this recording to Doubao while you speak. Language is recognized automatically.")
         .accessibilityIdentifier("voice-live-captions")
+        .accessibilityValue(capture.liveCaptions ? "On" : "Off")
     }
   }
 }
@@ -302,10 +304,12 @@ struct VoiceTranscriptionChoice: View {
   var body: some View {
     if store.canTranscribeVoice {
       Toggle(isOn: $store.transcribeNewVoice) {
-        Label("Transcribe · Doubao", systemImage: "text.bubble").frame(minHeight: 44)
+        Label("Transcribe · Doubao", systemImage: store.transcribeNewVoice ? "checkmark.circle.fill" : "circle")
+          .foregroundStyle(store.transcribeNewVoice ? liveVoiceTint : Color.secondary).frame(minHeight: 44)
       }.font(.caption).toggleStyle(.button).tint(liveVoiceTint)
         .accessibilityHint("Sends this new recording to Doubao after it is saved on this device.")
         .accessibilityIdentifier("voice-transcribe-choice")
+        .accessibilityValue(store.transcribeNewVoice ? "On" : "Off")
         .onChange(of: store.transcribeNewVoice) { _, value in UserDefaults.standard.set(value, forKey: "tormie.voice.transcribe") }
     }
   }

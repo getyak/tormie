@@ -161,6 +161,7 @@ private struct QAVoiceFocusScene: View {
     }.task {
       store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
         capabilities: .init(ai: false, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
+      store.transcribeNewVoice = true
       capture.recording = true; capture.startedAt = Date()
       capture.liveCaptionsAvailable = true; capture.liveCaptions = true
       capture.liveTranscript = "明天下午去图书馆，把今天的想法留下来。 Then review the design together."
