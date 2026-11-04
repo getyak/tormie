@@ -86,10 +86,12 @@ extension UIApplication {
   var body: some Scene {
     WindowGroup {
       Group {
-        if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
+        if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
         else { LiveWorkspace() }
       }
-        .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large)
+        .preferredColorScheme(ProcessInfo.processInfo.environment["TORMIE_QA_DARK"] == "1" ? .dark : .light)
+        .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_ACCESSIBILITY_TEXT"] == "1" ? .accessibility3 : (ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large))
     }
   }
 }
@@ -123,5 +125,36 @@ private struct QACaptureRecoveryScene: View {
       _ = await store.undoCapture(id)
 
     }
+  }
+}
+
+// Pure presentation fixture: no engine, socket, account or provider is started.
+private struct QAVoiceFocusScene: View {
+  @State private var capture = VoiceCapture()
+  @State private var store = WorkspaceStore()
+  @State private var closed = false
+  var body: some View {
+    GeometryReader { geometry in
+      ZStack(alignment: .bottom) {
+        Color(.systemGroupedBackground).ignoresSafeArea()
+        VStack(alignment: .leading, spacing: 18) {
+          Text("SYNTHETIC · Voice design preview").font(.caption).foregroundStyle(.secondary)
+          Text("A place for a passing thought.").font(.title2)
+          Text("Generated text only. No microphone or speech recognition is active.").font(.body)
+          Spacer()
+        }.padding(24)
+        if closed { Text("Synthetic recording closed").padding(40) }
+        else {
+          VoiceRecordingModule(capture: capture, store: store, cancelArmed: false, holding: false,
+            locked: true, maximumHeight: geometry.size.height - 72,
+            finish: { closed = true; capture.recording = false }, cancel: { closed = true; capture.recording = false })
+            .padding(16).padding(.bottom, 20)
+        }
+      }
+    }.task {
+      capture.recording = true; capture.startedAt = Date()
+      capture.liveCaptionsAvailable = true; capture.liveCaptions = true
+      capture.liveTranscript = "明天下午去图书馆，把今天的想法留下来。 Then review the design together."
+    }.onDisappear { capture.recording = false }
   }
 }

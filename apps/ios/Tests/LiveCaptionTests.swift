@@ -20,6 +20,10 @@ import Foundation
     let longPreview = LiveCaptionWindow.preview(String(repeating: "早先的话。", count: 100) + "最后一句 review 👨‍👩‍👧‍👦")
     check(longPreview.hasPrefix("…") && longPreview.hasSuffix("最后一句 review 👨‍👩‍👧‍👦"), "Long live captions retain the newest words and complete graphemes")
     check(LiveCaptionWindow.preview("原话不变。") == "原话不变。", "Short live captions are not rewritten")
+    check(LiveCaptionWindow.continued(prefix: "先前说过的话。", stream: "Then review") == "先前说过的话。\nThen review", "Restarted live text retains earlier speech")
+    check(LiveCaptionWindow.continued(prefix: "先前说过的话。", stream: "Then review the design.") == "先前说过的话。\nThen review the design.", "A revised partial replaces its own stream without duplicating earlier words")
+    check(LiveCaptionWindow.continued(prefix: "", stream: "中文 English 👨‍👩‍👧‍👦") == "中文 English 👨‍👩‍👧‍👦", "The first stream keeps its exact recognized text")
+    check(LiveCaptionWindow.continued(prefix: "原话", stream: "") == "原话", "Empty restart updates cannot erase prior speech")
     for input in [#"{"type":"caption","provider":"apple","text":"incorrect fallback"}"#, #"{"type":"caption","provider":"doubao"}"#, #"{"type":"unknown","provider":"doubao"}"#] {
       do { _ = try LiveCaptionMessage.read(Data(input.utf8)); check(false, "Invalid captions cannot masquerade as Doubao") }
       catch { check(true, "Invalid captions are rejected") }

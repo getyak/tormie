@@ -214,6 +214,7 @@ struct ChatAudioPlayer: View {
   var owner: WorkspaceIdentity? = nil
   var title = "Recording"
   var durationHint: Double? = nil
+  var compact = false
   @State private var playback = VoicePlayback()
   @State private var seekPosition = 0.0
   @Environment(\.scenePhase) private var phase
@@ -221,13 +222,13 @@ struct ChatAudioPlayer: View {
   private var key: String { (owner?.storageKey ?? "local") + "|" + (asset?.id ?? localURL?.path ?? "") }
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 12) {
+      HStack(spacing: compact ? 8 : 12) {
         Button { playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner) } label: {
           Group {
             if playback.loading { Image(systemName: "xmark").font(.body.weight(.medium)) }
             else { Image(systemName: playback.playing ? "pause.fill" : "play.fill").font(.body.weight(.semibold)) }
-          }.frame(width: 44, height: 44).foregroundStyle(liveGreen)
-            .background(liveGreen.opacity(0.09), in: Circle())
+          }.frame(width: 44, height: 44).foregroundStyle(liveVoiceTint)
+            .background(liveVoiceTint.opacity(compact ? 0 : 0.09), in: Circle())
         }.buttonStyle(.plain).disabled(localURL == nil && asset == nil)
           .accessibilityLabel(playback.loading ? "Cancel loading recording" : (playback.playing ? "Pause " : "Play ") + title.lowercased())
           .accessibilityIdentifier("voice-play")
@@ -237,20 +238,28 @@ struct ChatAudioPlayer: View {
               in: 0...playback.duration, onEditingChanged: { editing in
                 if editing { seekPosition = playback.position; playback.beginSeek() }
                 else { playback.seek(to: seekPosition) }
-              }).tint(liveGreen).accessibilityLabel("Playback position").accessibilityIdentifier("voice-seek")
-            HStack {
+              }).tint(liveVoiceTint).accessibilityLabel("Playback position").accessibilityIdentifier("voice-seek")
+            if !compact { HStack {
               Text(clock(playback.position)); Spacer(minLength: 8); Text(clock(playback.duration))
-            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
           } else {
             HStack(spacing: 8) {
               if playback.loading { ProgressView().controlSize(.small) }
-              Text(playback.loading ? "Loading…" : title).font(.subheadline).foregroundStyle(liveInk)
+              Text(playback.loading ? "Loading…" : title).font(.subheadline).foregroundStyle(.primary)
             }
           }
         }
+        if compact, playback.duration > 0 {
+          Text(clock(playback.playing || playback.position > 0 ? max(0, playback.duration - playback.position) : playback.duration))
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+            .accessibilityLabel("Time remaining")
+        }
       }
       if let error = playback.error { Text(error).font(.caption).foregroundStyle(.secondary) }
-    }.frame(minHeight: 58).accessibilityElement(children: .contain)
+    }.padding(.horizontal, compact ? 4 : 0)
+      .frame(minHeight: compact ? 44 : 58)
+      .background(compact ? liveVoiceTint.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+      .accessibilityElement(children: .contain)
       .task(id: key) { await playback.prepare(localURL: localURL, durationHint: durationHint) }
       .onChange(of: key) { _, _ in playback.release() }
       .onChange(of: playback.position) { _, _ in playback.checkFailure() }
@@ -287,20 +296,19 @@ struct ChatAttachmentReference: View {
   var onOpen: () -> Void
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
+      if !source.quote.isEmpty {
+        Text(source.quote).font(.body).lineSpacing(3).textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
       ForEach(store.referenceAssets(for: source)) { asset in
         if asset.mimeType?.hasPrefix("image/") == true {
           LiveImagePreview(client: store.client, identity: store.state?.identity,
             asset: source.viewingAsset ?? asset, height: 360, adaptive: true, opensViewer: true, alignment: .trailing)
         } else if asset.mimeType?.hasPrefix("audio/") == true {
-          ChatAudioPlayer(client: store.client, asset: asset, owner: store.state?.identity)
+          ChatAudioPlayer(client: store.client, asset: asset, owner: store.state?.identity, compact: true)
         } else {
           Button(action: onOpen) { Label(asset.filename ?? "Original file", systemImage: "doc").font(.subheadline).frame(minHeight: 44) }
         }
-      }
-      if !source.quote.isEmpty {
-        DisclosureGroup(source.coordinate == "derived_transcript" ? "Transcript" : "Original words") {
-          Text(source.quote).font(.subheadline).lineSpacing(3).textSelection(.enabled)
-        }.font(.caption).tint(liveGreen)
       }
     }.contextMenu { Button("Open original", systemImage: "doc") { onOpen() } }
       .accessibilityAction(named: Text("Open original"), onOpen)
@@ -338,7 +346,7 @@ struct ChatDraftMediaTray: View {
                 }.buttonStyle(.plain).disabled(store.preparingChatMedia || store.savingMessage)
                   .accessibilityLabel("Remove " + media.filename)
               }
-            if media.transcript != nil { Text("Transcript included").font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+            if media.transcript != nil { Text("Text included").font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
           }
         }
       }.padding(.trailing, 4)
@@ -374,7 +382,6 @@ private struct ChatDraftPreviewSheet: View {
             else if let file { ShareLink(item: file) { Label("Open original file", systemImage: "doc") } }
             Text(media.filename).font(.footnote).foregroundStyle(.secondary)
             if let transcript = media.transcript {
-              Text("Transcript").font(.caption.weight(.medium))
               Text(transcript.text).font(.body).lineSpacing(4).textSelection(.enabled)
             } else if media.kind == "audio", media.source == nil, store.canTranscribeVoice {
               Button(store.preparingChatMedia ? "Transcribing…" : "Transcribe original") {
@@ -396,6 +403,7 @@ private struct ChatDraftPreviewSheet: View {
 struct ChatVoiceSheet: View {
   @Bindable var store: WorkspaceStore
   @State private var capture = VoiceCapture()
+  @State private var recordingViewport: CGFloat = 560
   @State private var busy = false
   @State private var recordingTask: Task<Void, Never>?
   @State private var attemptedAutomaticStart = false
@@ -406,20 +414,21 @@ struct ChatVoiceSheet: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          HStack {
-            Image(systemName: capture.recording ? "mic.fill" : "mic").font(.title2).foregroundStyle(capture.recording ? .red : liveGreen)
-            if capture.recording, let start = capture.startedAt { Text(start, style: .timer).font(.title2.monospacedDigit()) }
-            else { Text("A voice message").font(.title2.weight(.medium)) }
-          }.padding(.top, 12)
-          Button {
-            if capture.recording { work = Task { await finishAndSend() } }
-            else { attachedID = nil; recordingTask?.cancel(); recordingTask = Task { await capture.start() } }
-          } label: {
-            Label(capture.recording ? "Finish and send" : "Start recording", systemImage: capture.recording ? "stop.fill" : "mic.fill")
-              .frame(maxWidth: .infinity, minHeight: 52)
-          }.buttonStyle(.borderedProminent).disabled(busy)
-          LiveCaptionPreview(capture: capture)
-          VoiceTranscriptionChoice(store: store)
+          if capture.recording || capture.starting {
+            VoiceRecordingModule(capture: capture, store: store, cancelArmed: false, holding: false,
+              locked: true, maximumHeight: max(140, recordingViewport - 40),
+              finish: { work = Task { await finishAndSend() } },
+              cancel: { recordingTask?.cancel(); capture.cancel(); dismiss() })
+          } else {
+            Label("A voice message", systemImage: "mic").font(.title2).padding(.top, 12)
+            Button {
+              attachedID = nil; recordingTask?.cancel(); recordingTask = Task { await capture.start() }
+            } label: {
+              Label("Start recording", systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
+            }.buttonStyle(.borderedProminent).disabled(busy)
+            LiveCaptionPreview(capture: capture)
+            VoiceTranscriptionChoice(store: store)
+          }
           if !capture.recording, let url = capture.savedURL {
             ChatAudioPlayer(localURL: url).id(url)
             Button("Attach original recording") { work = Task { await attach(transcribe: false) } }
@@ -449,7 +458,8 @@ struct ChatVoiceSheet: View {
             }
           }
         }.padding(20)
-      }.navigationTitle("Voice message").navigationBarTitleDisplayMode(.inline)
+      }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { recordingViewport = $0 }
+        .navigationTitle("Voice message").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { recordingTask?.cancel(); work?.cancel(); capture.stop(); dismiss() } } }
     }.task(id: store.state?.identity.storageKey) {
       capture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true)

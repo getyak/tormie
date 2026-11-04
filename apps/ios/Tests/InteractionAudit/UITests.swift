@@ -15,12 +15,15 @@ import XCTest
     control("delay", ["milliseconds": 0])
     app.terminate()
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false) {
     print("Audit harness phase: \(phase)")
-    app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0"]
+    app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0"]
     app.launch()
-    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
-    XCTAssertTrue(firstCard.waitForExistence(timeout: 40))
+    if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
+    else {
+      XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
+      XCTAssertTrue(firstCard.waitForExistence(timeout: 40))
+    }
   }
   func snapshot(_ label: String) {
     let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = phase + "-" + label; attachment.lifetime = .keepAlways; add(attachment)
@@ -77,10 +80,17 @@ import XCTest
     XCTAssertTrue(expand.exists)
     for _ in 0..<3 { expand.tap(); waitLabel(expand, "Collapse"); expand.tap(); waitLabel(expand, "Show More") }
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).press(forDuration: 0.65)
-    waitLabel(expand, "Collapse")
-    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).press(forDuration: 0.65)
-    waitLabel(expand, "Collapse")
-    expand.tap(); waitLabel(expand, "Show More")
+    XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["record-focus-share"].isHittable)
+    XCTAssertTrue(app.buttons["record-focus-reference"].isHittable)
+    XCTAssertFalse(app.buttons["record-expand-" + firstID].isHittable)
+    snapshot("focused-long-record")
+    app.buttons["record-focus-close"].tap()
+    waitLabel(expand, "Show More")
+    // The timestamp and card padding participate in the same hold.
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.08)).press(forDuration: 0.65)
+    XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
+    app.buttons["record-focus-close"].tap()
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).tap()
     waitLabel(expand, "Collapse")
     expand.tap()
@@ -319,6 +329,80 @@ import XCTest
     XCTAssertTrue(card.waitForExistence(timeout: 20))
     XCTAssertTrue(card.buttons["voice-play"].firstMatch.exists)
     snapshot("voice-saved-card")
+  }
+
+  func test15FocusedRecordReadingAndActions() {
+    launch()
+    app.buttons["record-more-" + firstID].tap()
+    let content = app.scrollViews["record-focus-content"]
+    XCTAssertTrue(content.waitForExistence(timeout: 5))
+    let original = app.staticTexts["record-full-text"]
+    XCTAssertTrue(original.label.hasSuffix("A calm place to keep an original thought. "))
+    XCTAssertFalse(app.buttons["Show More"].exists)
+    content.swipeUp()
+    XCTAssertTrue(app.buttons["record-focus-edit"].isHittable)
+    XCTAssertTrue(app.buttons["record-focus-original"].isHittable)
+    app.buttons["record-focus-copy"].tap()
+    XCTAssertTrue(app.staticTexts["Copied"].exists)
+    app.buttons["record-focus-share"].tap()
+    XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 5) || app.buttons["Copy"].waitForExistence(timeout: 5))
+    snapshot("focused-record-share")
+    app.swipeDown()
+    XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
+    app.buttons["record-focus-edit"].tap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 8))
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+  }
+  func test16FocusedRecordLargeTextAndReducedMotion() {
+    launch(reduced: true, large: true, accessibility: true)
+    app.buttons["record-more-" + firstID].tap()
+    let content = app.scrollViews["record-focus-content"]
+    XCTAssertTrue(content.waitForExistence(timeout: 5))
+    content.swipeUp()
+    XCTAssertTrue(app.buttons["record-focus-close"].isHittable)
+    XCTAssertTrue(app.buttons["record-focus-share"].isHittable)
+    snapshot("focused-record-large-reduced")
+    app.buttons["record-focus-close"].tap()
+    XCTAssertTrue(firstCard.isHittable)
+  }
+  func test17SyntheticGlassVoiceAndLiveText() {
+    launch(voice: true)
+    XCTAssertTrue(app.staticTexts["voice-live-transcript"].label.contains("明天"))
+    XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    snapshot("synthetic-glass-voice-live-text")
+    app.buttons["capture-voice-cancel"].tap()
+    XCTAssertTrue(app.staticTexts["Synthetic recording closed"].waitForExistence(timeout: 5))
+  }
+  func test18SyntheticGlassVoiceLargeDark() {
+    launch(reduced: true, large: true, voice: true, dark: true, accessibility: true)
+    XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    snapshot("synthetic-glass-voice-large-dark")
+  }
+
+  func test19UnicodeAndHugeFocus() {
+    launch()
+    for index in [1, 3] {
+      let fixtures = config["fixtures"] as! [[String: Any]]
+      let id = fixtures.first { $0["index"] as? Int == index }!["id"] as! String
+      let more = app.buttons["record-more-" + id]
+      for _ in 0..<8 {
+        if more.isHittable { break }
+        app.swipeUp(velocity: .slow)
+      }
+      XCTAssertTrue(more.isHittable)
+      more.tap()
+      let text = app.staticTexts["record-full-text"]
+      XCTAssertTrue(text.waitForExistence(timeout: 5))
+      if index == 1 { XCTAssertTrue(text.label.contains("👨‍👩‍👧‍👦 日本語 العربية")) }
+      else { XCTAssertGreaterThan(text.label.count, 100_000) }
+      app.scrollViews["record-focus-content"].swipeUp()
+      XCTAssertTrue(app.buttons["record-focus-reference"].isHittable)
+      snapshot(index == 1 ? "focused-unicode" : "focused-huge")
+      app.buttons["record-focus-close"].tap()
+    }
   }
 
 }
