@@ -3,6 +3,12 @@ import Foundation
 import Observation
 
 enum SavedVoiceTextState: Equatable { case idle, inProgress, failed }
+private struct SavedVoiceTextKey: Hashable {
+  let origin: String
+  let userID: UUID
+  let recordID: String
+  let version: Int
+}
 
 @MainActor @Observable final class WorkspaceStore {
   var serverAddress =
@@ -62,14 +68,14 @@ enum SavedVoiceTextState: Equatable { case idle, inProgress, failed }
   var inspectedRecord: RecordResponse?
   var detailLoading = false
   var detailError: String?
-  private var savedVoiceTextStates: [String: SavedVoiceTextState] = [:]
-  @ObservationIgnored private var savedVoiceRequestIDs: [String: UUID] = [:]
+  private var savedVoiceTextStates: [SavedVoiceTextKey: SavedVoiceTextState] = [:]
+  @ObservationIgnored private var savedVoiceRequestIDs: [SavedVoiceTextKey: UUID] = [:]
   func voiceTextState(for record: ServiceRecord) -> SavedVoiceTextState {
-    guard let owner = state?.identity else { return .idle }
+    guard !savedVoiceTextStates.isEmpty, let owner = state?.identity else { return .idle }
     return savedVoiceTextStates[voiceTextKey(record, owner: owner)] ?? .idle
   }
-  private func voiceTextKey(_ record: ServiceRecord, owner: WorkspaceIdentity) -> String {
-    owner.storageKey + "|" + record.id + "|" + String(record.version)
+  private func voiceTextKey(_ record: ServiceRecord, owner: WorkspaceIdentity) -> SavedVoiceTextKey {
+    SavedVoiceTextKey(origin: owner.origin, userID: owner.userID, recordID: record.id, version: record.version)
   }
   @ObservationIgnored private let cache: WorkspaceDisk
   @ObservationIgnored var onIdentityChange: ((WorkspaceIdentity?) -> Void)?
