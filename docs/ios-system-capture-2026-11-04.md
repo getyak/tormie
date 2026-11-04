@@ -58,6 +58,12 @@ The incident-owned host pause and already-booted shared iPhone were preserved. N
 
 ## Follow-ups and limits
 
+### Owner-requested publication follow-up
+
+GET-384 adds a fresh independent release review and local acceptance under the owner's explicit serial-work exception. Recording completion now clears shared state only while its ID/account/phase still own that completion; audio deactivation precedes microphone-lease release. Share item-provider file URLs are copied before their callback expires, including plain-text file representations. Journal writes and reads use the same bounded encoded budget, and metadata is checked against the actual API limit before local acknowledgement. Regressions cover a replacement recording, file-byte retention, maximum escaped-text frozen replay, metadata rejection and a failed checkpoint retaining its prior readable receipt.
+
+The full app/Widget/Share Simulator build, complete native host suite, four system suites and actual Simulator Keychain checks have passed. The service/Web/tooling suite has 324 passes, zero failures and one optional FFmpeg discovery-path skip. The owner confirmed the capture group and all three matching App Store profiles, which were generated and verified using the existing distribution certificate. These results supersede the earlier unperformed local gates above; optimized interaction acceptance, actual signed publication and physical system-surface evidence retain their own states. See [the publication record](testflight.md).
+
 - Validate hardware/OS discovery, Action button/Siri cold invocation, actual background recording and file protection, repeated interruptions, activity dismissal, accessibility speech, notification actions and Focus/Summary on devices.
 - Integration preserved the merged GET-376 and GET-378 behavior. Their existing publication/service/device evidence does not establish acceptance of these new integrations.
 - Broader AppEntity/private Spotlight indexing, independent Watch capture, camera extensions, remote result/APNs notifications and optional ambient prompts remain later slices. No inactive reminder campaign is enabled.
