@@ -193,14 +193,17 @@ test('offline notes and frozen messages survive actual reload, stay isolated fro
   assert.equal(app.store.listRecords(a.id).records.length, 1);
   assert.equal(app.store.listMessages(a.id).messages.length, 0);
   await page.reload();
-  await page.getByText(/You are offline. Queued notes and messages remain on this device/).waitFor();
+  await page.getByRole('alert').filter({ hasText: /You are offline/ }).waitFor();
+  assert.equal(await page.locator('#authForm').count(), 0, 'offline recovery preserves sign-in without opening the login form');
   assert.equal(await page.getByText('Synthetic durable offline note.', { exact: true }).count(), 0);
   assert.equal(await page.locator('[data-record]').count(), 0);
   const cached = await page.evaluate(async () => { const names = await caches.keys(); return (await Promise.all(names.map(async name => (await (await caches.open(name)).keys()).map(request => new URL(request.url).pathname)))).flat(); });
   assert.ok(!cached.some(path => path.startsWith('/api/')), 'the offline shell must never cache authenticated API responses');
-  await context.setOffline(false);
+  // Revoke A before reconnecting: the online event now retries session
+  // discovery automatically and must observe revocation before any drain.
   await context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin, 'Idempotency-Key': 'synthetic-logout-a', 'X-Tormie-User-ID': a.id }, data: {} });
-  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await context.setOffline(false);
+  await page.locator('#authForm').waitFor();
   await f.signIn(b);
   await page.getByText('A place for your first note.', { exact: true }).waitFor();
   await new Promise(resolve => setTimeout(resolve, 1800));
@@ -333,9 +336,9 @@ test('offline original media survives reload and account isolation, offers binar
   assert.equal(exported.items[0].askFeedback, false, 'unread media without a typed caption never requests an interpretation');
   await f.page.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await f.page.reload(); await f.page.getByText(/You are offline/).waitFor();
-  await f.context.setOffline(false);
   await f.context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin, 'X-Tormie-User-ID': f.a.id }, data: {} });
-  await f.page.getByRole('button', { name: 'Try again', exact: true }).click(); await f.signIn(f.b);
+  await f.context.setOffline(false);
+  await f.page.locator('#authForm').waitFor(); await f.signIn(f.b);
   await new Promise(resolve => setTimeout(resolve, 1700));
   assert.equal(f.assetWrites.length, 0); assert.equal(f.app.store.listRecords(f.a.id).records.length, 0); assert.equal(f.app.store.listRecords(f.b.id).records.length, 0);
   assert.ok(!(await f.page.locator('body').innerText()).includes('synthetic-offline.bin'));

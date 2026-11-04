@@ -80,6 +80,24 @@ struct SystemCaptureFileInput: Sendable {
   let filename: String
   let mime: String
 }
+enum SystemSharedContent {
+  case text(String), file(SystemCaptureFileInput)
+  /// Item-provider file URLs can expire as soon as their callback returns.
+  static func decode(_ value: Any?, mime: String, into folder: URL) throws -> Self {
+    if let url = value as? URL, url.isFileURL {
+      let target = folder.appendingPathComponent(UUID().uuidString)
+      try SystemCaptureJournal.copyOriginal(url, to: target, maximumBytes: SystemCaptureJournal.maximumBytes)
+      return .file(.init(url: target, filename: url.lastPathComponent, mime: mime))
+    }
+    let text: String?
+    if let url = value as? URL { text = url.absoluteString }
+    else if let string = value as? String { text = string }
+    else if let data = value as? Data, data.count <= 256_000 { text = String(data: data, encoding: .utf8) }
+    else { text = nil }
+    guard let text, text.utf8.count <= 256_000 else { throw SystemCaptureError.tooLarge }
+    return .text(text)
+  }
+}
 struct SystemCaptureFile: Codable, Identifiable, Equatable, Sendable {
   var id = UUID()
   let filename: String
@@ -99,9 +117,12 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
   let files: [SystemCaptureFile]
   var uploadedAssets: [UUID: Data] = [:]
   var frozenBody: Data?
-  func recordBody() throws -> Data {
+  static func metadata(channel: String, suppliedText: String?, sourceURLs: [String], timezone: String) -> [String: Any] {
     var provenance: [String: Any] = ["channel": channel, "source_urls": sourceURLs]
     if let suppliedText { provenance["supplied_text"] = suppliedText }
+    return ["source": "ios", "timezone": timezone, "text_layer": "original_text", "system_capture": provenance]
+  }
+  func recordBody() throws -> Data {
     let assets: [Any] = try files.map { file in
       guard let data = uploadedAssets[file.id], let asset = try JSONSerialization.jsonObject(with: data) as? [String: Any],
         let assetID = asset["id"] as? String, UUID(uuidString: assetID) != nil,
@@ -113,7 +134,7 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
     return try JSONSerialization.data(withJSONObject: [
       "id": id.uuidString.lowercased(), "text": text, "kind": kind,
       "captured_at": ISO8601DateFormatter().string(from: createdAt), "assets": assets,
-      "meta": ["source": "ios", "timezone": timezone, "text_layer": "original_text", "system_capture": provenance],
+      "meta": Self.metadata(channel: channel, suppliedText: suppliedText, sourceURLs: sourceURLs, timezone: timezone),
     ], options: [.sortedKeys])
   }
 }
@@ -123,6 +144,9 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
 struct SystemCaptureJournal: Sendable {
   static let appGroup = "group.com.tormie.capture"
   static let maximumBytes = 25 * 1024 * 1024
+  // Two 256 KB text fields may each expand sixfold in JSON. The frozen request
+  // repeats them as base64; reserve room for that replay and bounded metadata.
+  static let maximumManifestBytes = 16 * 1024 * 1024
   let root: URL
   static func live() throws -> Self {
     guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else { throw SystemCaptureError.unavailable }
@@ -144,6 +168,7 @@ struct SystemCaptureJournal: Sendable {
   }
   private func write<T: Encodable>(_ item: T, to url: URL) throws {
     let data = try JSONEncoder().encode(item)
+    guard data.count <= Self.maximumManifestBytes else { throw SystemCaptureError.tooLarge }
     #if os(iOS)
     try data.write(to: url, options: [.atomic, .completeFileProtection])
     #else
@@ -152,7 +177,7 @@ struct SystemCaptureJournal: Sendable {
   }
   private func read<T: Decodable>(_ type: T.Type, at url: URL) throws -> T {
     let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
-    guard info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? Int.max) <= 2 * 1024 * 1024 else { throw SystemCaptureError.damaged }
+    guard info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? Int.max) <= Self.maximumManifestBytes else { throw SystemCaptureError.damaged }
     return try JSONDecoder().decode(type, from: Data(contentsOf: url))
   }
   func currentContext(at now: Date = Date()) throws -> SystemCaptureContext {
@@ -211,6 +236,9 @@ struct SystemCaptureJournal: Sendable {
       guard raw.utf8.count <= 8192, let p = URLComponents(string: raw) else { return false }
       return ["https", "http"].contains(p.scheme ?? "") && p.host != nil && p.user == nil && p.password == nil
     }) else { throw SystemCaptureError.unsupported }
+    let metadata = SystemCaptureReceipt.metadata(channel: channel, suppliedText: suppliedText, sourceURLs: sourceURLs, timezone: timezone)
+    // Match the API's metadata budget before acknowledging a durable capture.
+    guard try JSONSerialization.data(withJSONObject: metadata).count <= 1024 * 1024 else { throw SystemCaptureError.tooLarge }
     return try locked {
       try validate(context)
       let destination = folder(context.account, id: id)

@@ -28,6 +28,7 @@ enum SystemRecordingError: LocalizedError {
   var isRecording: Bool { state.phase == .recording && recorder?.isRecording == true }
   @ObservationIgnored private let storage = SystemRecordingDraftStore()
   @ObservationIgnored private var recorder: AVAudioRecorder?
+  @ObservationIgnored private var audioSessionActive = false
   @ObservationIgnored private var activeDraft: SystemRecordingDraft?
   @ObservationIgnored private var context: SystemCaptureContext?
   @ObservationIgnored private var activity: Activity<RecordingActivityAttributes>?
@@ -71,6 +72,7 @@ enum SystemRecordingError: LocalizedError {
       NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .default)
       try AVAudioSession.sharedInstance().setActive(true)
+      audioSessionActive = true
       let next = try AVAudioRecorder(url: storage.audioURL(draft), settings: [
         AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 24000, AVNumberOfChannelsKey: 1,
         AVEncoderBitRateKey: 48000, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
@@ -116,20 +118,23 @@ enum SystemRecordingError: LocalizedError {
     guard let expected = context, let draft = activeDraft,
       try SystemCaptureJournal.live().currentContext() == expected,
       state.claimFinish(id: id, account: expected.account) else { throw SystemRecordingError.inactive }
-    recorder?.stop(); recorder = nil
+    stopAudio()
     CaptureMicrophoneGate.release(id)
     do {
       try storage.ready(draft)
       try await stage(draft, context: expected)
-      state.end(); activeDraft = nil; context = nil
-      notice = "Saved on this device. Waiting to sync."
-      endActivity(phase: "saved")
-      reloadDrafts()
+      if state.completeFinish(id: id, account: expected.account) {
+        activeDraft = nil; context = nil
+        notice = "Saved on this device. Waiting to sync."
+        endActivity(phase: "saved"); reloadDrafts()
+      }
       NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
     } catch {
-      state.end(); activeDraft = nil; context = nil
-      self.error = "The original is kept on this device. Open saved recordings to retry."
-      endActivity(phase: "draft"); reloadDrafts()
+      if state.completeFinish(id: id, account: expected.account) {
+        activeDraft = nil; context = nil
+        self.error = "The original is kept on this device. Open saved recordings to retry."
+        endActivity(phase: "draft"); reloadDrafts()
+      }
       throw error
     }
   }
@@ -163,10 +168,17 @@ enum SystemRecordingError: LocalizedError {
     drafts = []; error = nil; notice = nil
   }
   func cancelPendingStart() { if state.phase == .preparing { interrupt(nil) } }
+  private func stopAudio() {
+    recorder?.stop(); recorder = nil
+    if audioSessionActive {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      audioSessionActive = false
+    }
+  }
   private func interrupt(_ message: String?) {
     guard isActive else { return }
     let id = state.id, draft = activeDraft
-    recorder?.stop(); recorder = nil
+    stopAudio()
     if let id { CaptureMicrophoneGate.release(id) }
     if let draft { try? storage.ready(draft) }
     state.end(); activeDraft = nil; context = nil

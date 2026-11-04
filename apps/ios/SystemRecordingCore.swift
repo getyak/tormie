@@ -18,6 +18,10 @@ struct SystemRecordingState {
     guard self.id == id, self.account == account, phase == .recording else { return false }
     phase = .finishing; return true
   }
+  mutating func completeFinish(id: UUID, account: SystemCaptureAccount) -> Bool {
+    guard self.id == id, self.account == account, phase == .finishing else { return false }
+    end(); return true
+  }
   mutating func end() { phase = .idle; id = nil; account = nil }
 }
 

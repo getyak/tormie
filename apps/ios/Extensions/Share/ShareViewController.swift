@@ -51,15 +51,29 @@ final class ShareViewController: UIViewController {
         var total = 0
         for provider in providers {
           try Task.checkCancellation()
-          if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier), !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            let value = try await Self.string(provider, type: UTType.url.identifier)
-            guard let url = URL(string: value), ["https", "http"].contains(url.scheme ?? ""), url.host != nil else { throw SystemCaptureError.unsupported }
-            sourceURLs.append(value)
+          let content: SystemSharedContent
+          let isSourceURL: Bool
+          if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            content = try await Self.content(provider, type: UTType.fileURL.identifier, into: temporary)
+            isSourceURL = false
+          } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+            content = try await Self.content(provider, type: UTType.url.identifier, into: temporary)
+            isSourceURL = true
           } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-            fragments.append(try await Self.string(provider, type: UTType.plainText.identifier))
+            content = try await Self.content(provider, type: UTType.plainText.identifier, into: temporary)
+            isSourceURL = false
           } else {
             guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .data) == true }) else { throw SystemCaptureError.unsupported }
-            let original = try await Self.file(provider, type: type, into: temporary)
+            content = .file(try await Self.file(provider, type: type, into: temporary))
+            isSourceURL = false
+          }
+          switch content {
+          case .text(let value):
+            if isSourceURL {
+              guard let url = URL(string: value), ["https", "http"].contains(url.scheme ?? ""), url.host != nil else { throw SystemCaptureError.unsupported }
+              sourceURLs.append(value)
+            } else { fragments.append(value) }
+          case .file(let original):
             let size = try original.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             total += size
             guard total <= SystemCaptureJournal.maximumBytes else { throw SystemCaptureError.tooLarge }
@@ -92,17 +106,21 @@ final class ShareViewController: UIViewController {
   func cancel() { loadTask?.cancel(); loadTask = nil; context = nil; cleanup() }
   private func cleanup() { try? FileManager.default.removeItem(at: temporary) }
 
-  private static func string(_ provider: NSItemProvider, type: String) async throws -> String {
+  private static func content(_ provider: NSItemProvider, type: String, into folder: URL) async throws -> SystemSharedContent {
     try await withCheckedThrowingContinuation { continuation in
       provider.loadItem(forTypeIdentifier: type, options: nil) { value, error in
         if let error { continuation.resume(throwing: error); return }
-        let text: String?
-        if let url = value as? URL { text = url.absoluteString }
-        else if let string = value as? String { text = string }
-        else if let data = value as? Data, data.count <= 256_000 { text = String(data: data, encoding: .utf8) }
-        else { text = nil }
-        guard let text, text.utf8.count <= 256_000 else { continuation.resume(throwing: SystemCaptureError.tooLarge); return }
-        continuation.resume(returning: text)
+        do {
+          var original: Any? = value
+          if type == UTType.fileURL.identifier {
+            if let data = value as? Data, let text = String(data: data, encoding: .utf8) { original = URL(string: text) }
+            else if let text = value as? String { original = URL(string: text) }
+            guard let url = original as? URL, url.isFileURL else { throw SystemCaptureError.unsupported }
+          }
+          let mime = (original as? URL).flatMap { UTType(filenameExtension: $0.pathExtension)?.preferredMIMEType }
+            ?? UTType(type)?.preferredMIMEType ?? "application/octet-stream"
+          continuation.resume(returning: try SystemSharedContent.decode(original, mime: mime, into: folder))
+        } catch { continuation.resume(throwing: error) }
       }
     }
   }

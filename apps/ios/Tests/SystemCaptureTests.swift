@@ -46,6 +46,17 @@ import Foundation
     check(try SystemCaptureJournal(root: root).pending(account: a).first?.frozenBody == Data("frozen-original".utf8))
     let file = root.appendingPathComponent("input.txt")
     try Data([0, 1, 2, 255]).write(to: file)
+    let shareFolder = root.appendingPathComponent("share-copy")
+    try FileManager.default.createDirectory(at: shareFolder, withIntermediateDirectories: true)
+    guard case .file(let sharedFile) = try SystemSharedContent.decode(file as NSURL, mime: "text/plain", into: shareFolder) else {
+      fatalError("A file-backed plain-text provider lost its original bytes")
+    }
+    check(try Data(contentsOf: sharedFile.url) == Data([0, 1, 2, 255]))
+    check(sharedFile.filename == "input.txt" && sharedFile.url != file)
+    guard case .text(let selection) = try SystemSharedContent.decode("file:///literal-selection" as NSString, mime: "text/plain", into: shareFolder) else {
+      fatalError("A selected string was treated as a file")
+    }
+    check(selection == "file:///literal-selection")
     let media = try journal.stage(context: restored, text: "", files: [.init(url: file, filename: "original.txt", mime: "application/octet-stream")])
     check(try journal.bytes(media.files[0], receipt: media) == Data([0, 1, 2, 255]))
     do { _ = try journal.stage(context: restored, text: String(repeating: "x", count: 256_001)); fatalError("Oversize text accepted") } catch SystemCaptureError.tooLarge {}
@@ -63,6 +74,21 @@ import Foundation
     check(provenance["supplied_text"] as? String == "Original selection")
     check(provenance["source_urls"] as? [String] == ["https://example.com/path"])
     check(meta["text_layer"] as? String == "original_text")
+    // Accepted UTF-8 budgets must survive JSON escaping and the frozen retry body.
+    let escaped = String(repeating: "\\", count: 256_000)
+    var largest = try journal.stage(context: restored, text: escaped, suppliedText: escaped, channel: "share")
+    largest.frozenBody = try largest.recordBody()
+    try journal.checkpoint(largest, context: restored)
+    let replay = try SystemCaptureJournal(root: root).pending(account: a).first { $0.id == largest.id }
+    check(replay?.text == escaped && replay?.frozenBody == largest.frozenBody)
+    let unsupportedMetadata = String(repeating: "\u{0}", count: 256_000)
+    do { _ = try journal.stage(context: restored, text: "Synthetic control characters", suppliedText: unsupportedMetadata, channel: "share"); fatalError("An unsyncable metadata payload was acknowledged") }
+    catch SystemCaptureError.tooLarge {}
+    var oversizedCheckpoint = try journal.stage(context: restored, text: "Synthetic checkpoint budget")
+    oversizedCheckpoint.frozenBody = Data(repeating: 0, count: SystemCaptureJournal.maximumManifestBytes)
+    do { try journal.checkpoint(oversizedCheckpoint, context: restored); fatalError("Oversize checkpoint replaced a readable receipt") }
+    catch SystemCaptureError.tooLarge {}
+    check(try journal.pending(account: a).first { $0.id == oversizedCheckpoint.id }?.frozenBody == nil)
     do { _ = try journal.stage(context: restored, text: "unsafe", sourceURLs: ["javascript:alert(1)"]); fatalError("Unsafe source accepted") } catch SystemCaptureError.unsupported {}
     let symlink = root.appendingPathComponent("alias.txt")
     try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: file)
