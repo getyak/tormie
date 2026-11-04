@@ -109,14 +109,16 @@ enum WatchWire {
   static let maximumTextBytes = 24000
   static func validHash(_ value: String) -> Bool { value.count == 64 && value.allSatisfy { "0123456789abcdef".contains($0) } }
   static func encode<T: Encodable>(_ item: T) throws -> Data {
-    let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .millisecondsSince1970; encoder.outputFormatting = [.sortedKeys]
+    // Preserve Date's reference-epoch Double exactly. Multiplying through Unix
+    // milliseconds can change a binding by one ULP after a disk/wire round trip.
+    let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
     let data = try encoder.encode(item)
     guard data.count <= maximumMessageBytes else { throw WatchCaptureError.tooLarge }
     return data
   }
   static func decode<T: Decodable>(_ type: T.Type, data: Data) throws -> T {
     guard data.count <= maximumMessageBytes else { throw WatchCaptureError.tooLarge }
-    let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .millisecondsSince1970
+    let decoder = JSONDecoder()
     return try decoder.decode(type, from: data)
   }
 }

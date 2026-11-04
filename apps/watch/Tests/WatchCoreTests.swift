@@ -11,6 +11,10 @@ import Foundation
     defer { try? FileManager.default.removeItem(at: root) }
     let now = Date(), account = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
     let binding = WatchBinding(id: UUID(), account: account, generation: UUID(), approvedAt: now, liveTextAllowed: true)
+    let precise = WatchBinding(id: UUID(), account: account, generation: UUID(),
+      approvedAt: Date(timeIntervalSinceReferenceDate: 815364000.9876543))
+    check(try WatchWire.decode(WatchBinding.self, data: WatchWire.encode(precise)) == precise,
+      "Wire serialization changed a binding's timestamp and identity")
     check(binding.isValid(at: now.addingTimeInterval(6 * 86400)))
     check(!binding.isValid(at: now.addingTimeInterval(7 * 86400 + 1)))
     let journal = WatchJournal(root: root)
