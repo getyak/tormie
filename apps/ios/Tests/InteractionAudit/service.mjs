@@ -29,10 +29,16 @@ const app = createApplication({ config, store });
 let delay = 0;
 const server = createServer(async (req, res) => {
   if (req.url === '/synthetic-provider/v1/chat/completions') {
-    for await (const _ of req) { /* Consume synthetic context without logging it. */ }
+    let body = '';
+    for await (const chunk of req) { body += chunk; if (body.length > 2_000_000) { res.writeHead(413).end(); return; } }
+    // Correlate only this request's last user input; never reuse an older reply.
+    const messages = JSON.parse(body).messages ?? [];
+    const latest = messages.findLast(message => message.role === 'user');
+    const marker = JSON.stringify(latest?.content ?? '').match(/TAIL-[0-9a-f-]{36}/i)?.[0];
     res.writeHead(200, {'Content-Type': 'text/event-stream'});
     let index = 0;
     const chunks = ['# Synthetic reply\n\n', ...Array.from({length: 30}, (_, i) => `Generated reply section ${i + 1}. Keep the viewport stable while this grows. `)];
+    if (marker) chunks.push('\n\nSYNTHETIC COMPLETE ' + marker);
     const timer = setInterval(() => {
       if (index < chunks.length) res.write('data: ' + JSON.stringify({choices: [{delta: {content: chunks[index++]}, finish_reason: null}]}) + '\n\n');
       else { clearInterval(timer); res.write('data: ' + JSON.stringify({choices: [{delta: {}, finish_reason: 'stop'}]}) + '\n\ndata: [DONE]\n\n'); res.end(); }

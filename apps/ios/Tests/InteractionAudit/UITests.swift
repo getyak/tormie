@@ -434,20 +434,23 @@ import XCTest
   }
   func test21NewRepliesKeepFollowing() {
     launch(); conversation()
+    let marker = "TAIL-" + UUID().uuidString
     let input = app.textFields["Message Tormie"]
-    input.tap(); input.typeText("\nSYNTHETIC GET-386 tail-follow check")
+    input.tap(); input.typeText("\nSYNTHETIC GET-386 tail-follow check " + marker)
     app.buttons["Send message"].tap()
-    let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Generated reply section 30")).firstMatch
+    let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC COMPLETE " + marker)).firstMatch
     XCTAssertTrue(reply.waitForExistence(timeout: 25))
     let path = root + "/events-" + runName + ".jsonl"
     let atBottom = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return false }
-      for line in text.split(separator: "\n").reversed() {
-        guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-          row["event"] as? String == "chat-geometry" else { continue }
-        return (row["distance"] as? Double ?? .infinity) <= 2
+      let rows = text.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+      guard let complete = rows.last(where: { $0["event"] as? String == "chat-reply-complete" && $0["marker"] as? String == marker }),
+        let time = complete["time"] as? Double else { return false }
+      return rows.contains { row in
+        row["event"] as? String == "chat-reply-viewport" && row["marker"] as? String == marker
+          && row["probe"] as? Int == 3 && (row["time"] as? Double ?? 0) > time
+          && (row["distance"] as? Double ?? .infinity) <= 2
       }
-      return false
     }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [atBottom], timeout: 8), .completed)
     XCTAssertFalse(app.buttons["chat-latest"].isHittable)

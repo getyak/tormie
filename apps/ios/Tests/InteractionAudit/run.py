@@ -145,6 +145,8 @@ def prepare(root, revision, phase):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap")')
         if name == 'LiveWorkspace.swift':
+            text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in followTail() }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); followTail() }')
+            text = text.replace('private func followTail() {', 'private func followTail() {\n    QAMetrics.mark("chat-follow-request", ["active": tracker.active, "following": tracker.policy.mayFollow, "distance": tracker.policy.distance])')
             text = text.replace('latest.update(distance: new.bottomDistance, viewport: new.height)', 'QAMetrics.chatGeometry(distance: new.bottomDistance, height: new.height)\n      latest.update(distance: new.bottomDistance, viewport: new.height)')
             text = text.replace('private func settleViewport() {', 'private func settleViewport() {\n    QAMetrics.mark("chat-settlement-request")')
             start = text.find('private func settleViewport() {')
@@ -242,7 +244,7 @@ def run(args):
             if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
             time.sleep(0.1)
         config = json.loads(config_path.read_text()); seed_image(root, config)
-        metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps and weak pager-offset sampling; reduced-motion branch injected locally; deterministic meter only in the synthetic recorder scene'}
+        metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps, weak pager sampling, bounded post-reply native viewport probes; reduced-motion branch injected locally; deterministic meter only in the synthetic recorder scene'}
         metadata['owner_approved_pause_exception'] = exception
         with (root / f'metadata-{args.phase}.json').open('x') as metadata_file:
             json.dump(metadata, metadata_file, indent=2)

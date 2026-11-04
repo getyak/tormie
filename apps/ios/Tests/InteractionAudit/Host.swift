@@ -9,6 +9,7 @@ import ObjectiveC
   static weak var pager: UIScrollView?
   static var previous: CFTimeInterval = 0
   static var lastChatGeometry: CFTimeInterval = 0
+  static var completedReplies: Set<String> = []
   static let root = "__AUDIT_ROOT__"
   static var run: String { ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] ?? "manual" }
   static func mark(_ name: String, _ fields: [String: Any] = [:]) {
@@ -27,6 +28,39 @@ import ObjectiveC
     guard now - lastChatGeometry >= 0.1 else { return }
     lastChatGeometry = now
     mark("chat-geometry", ["distance": distance, "height": height])
+  }
+  static func completedReply(_ message: ServiceMessage?) {
+    guard let message, message.role == "assistant",
+      let range = message.text.range(of: "TAIL-[0-9A-Fa-f-]{36}", options: .regularExpression) else { return }
+    let marker = String(message.text[range])
+    guard completedReplies.insert(marker).inserted else { return }
+    mark("chat-reply-complete", ["marker": marker])
+    Task { @MainActor in
+      for probe in 1...3 {
+        try? await Task.sleep(for: .milliseconds(300))
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+          for window in scene.windows where !window.isHidden {
+            if let scroll = visibleConversationScroll(window, window: window) {
+              let distance = max(0, scroll.contentSize.height - scroll.contentOffset.y
+                - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+              mark("chat-reply-viewport", ["marker": marker, "probe": probe, "distance": distance])
+            }
+          }
+        }
+      }
+    }
+  }
+  static func visibleConversationScroll(_ view: UIView, window: UIWindow) -> UIScrollView? {
+    guard !view.isHidden, view.alpha > 0.01 else { return nil }
+    if let scroll = view as? UIScrollView, !scroll.isPagingEnabled,
+      scroll.bounds.height > 150, scroll.contentSize.height > scroll.bounds.height {
+      let visible = scroll.convert(scroll.bounds, to: window).intersection(window.bounds)
+      if visible.width > window.bounds.width / 2, visible.height > 150 { return scroll }
+    }
+    for child in view.subviews {
+      if let scroll = visibleConversationScroll(child, window: window) { return scroll }
+    }
+    return nil
   }
   static func start() {
     guard link == nil else { return }
