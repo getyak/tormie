@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-05 — Request recent-photo access directly from chat
+
+The owner requested removing the extra recent-photo permission button in Chat. Opening Chat's + attachment panel now requests Photos access when authorization is undetermined, then refreshes recent images for full or limited access. Denied or restricted access retains the system Photos picker without repeat permission requests. This applies to Chat; the Records attachment panel retains its explicit opt-in. Source changes and permission behavior still require native runtime acceptance before release is claimed.
+
 ## 2026-11-05 — Quiet everyday chat and explicit reactions
 
 The owner requested smoother populated entry, minimal bubbles, grouped and swipe-revealed times, richer held-message actions, emoji feedback, native attachment selection and visible writing. The [implementation and review record](everyday-chat-2026-11-04.md) keeps source-design scores distinct from runtime acceptance. Reactions are typed metadata, never rewritten user text or authorization for external actions. A bounded App reaction tool and scoped MCP action are separate capabilities; original records, exact source inspection and owner-bound drafts remain preserved. Heavy local acceptance remains behind the existing host pause.

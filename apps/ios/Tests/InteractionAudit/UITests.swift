@@ -72,6 +72,19 @@ import XCTest
     app.buttons["workspace-menu"].tap(); app.buttons["Back to records"].tap()
     XCTAssertTrue(firstCard.waitForExistence(timeout: 10))
   }
+  func openChatAttachments(expectingPhotoPrompt: Bool = false) {
+    app.buttons["chat-attach"].tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    let appeared = alert.waitForExistence(timeout: expectingPhotoPrompt ? 8 : 2)
+    if expectingPhotoPrompt { XCTAssertTrue(appeared, "Opening + must request Photos access without another tap") }
+    if appeared {
+      let deny = alert.buttons["Don't Allow"]
+      XCTAssertTrue(deny.exists, "Expected the Photos permission alert")
+      deny.tap()
+      XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+    }
+    XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
+  }
   func drag(from: CGVector, to: CGVector, duration: TimeInterval = 0.2, velocity: Double = 500) {
     app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to), withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: duration)
   }
@@ -269,6 +282,7 @@ import XCTest
     waitPage("Conversation", target: app.textFields["Message Tormie"])
   }
   func test12ReturnToLatestAndAttachmentTray() {
+    app.resetAuthorizationStatus(for: .photos)
     // Earlier cases intentionally append replies. Name this case's actual
     // latest message rather than assuming the seed's message 99 is still last.
     let newestText = "Return-to-latest sentinel " + phase
@@ -284,8 +298,7 @@ import XCTest
     XCTAssertTrue(firstCard.isHittable)
     XCTAssertFalse(app.buttons["records-latest"].exists)
     conversation()
-    let attach = app.buttons["chat-attach"]
-    attach.tap()
+    openChatAttachments(expectingPhotoPrompt: true)
     XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 4))
     XCTAssertTrue(app.buttons["Files"].exists)
     XCTAssertTrue(app.buttons["Message"].exists)
@@ -611,7 +624,7 @@ import XCTest
   func test20RepeatedKeyboardDismissal() {
     launch(); conversation()
     for round in 0..<3 {
-      app.buttons["chat-attach"].tap()
+      openChatAttachments()
       XCTAssertTrue(app.buttons["Message"].waitForExistence(timeout: 4))
       app.buttons["Message"].tap()
       let input = app.textFields["Message Tormie"]
