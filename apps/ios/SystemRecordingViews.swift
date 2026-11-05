@@ -4,11 +4,18 @@ import QuickLook
 struct SystemRecordingView: View {
   var requestedID: UUID?
   var foreground: (() -> Void)?
+  @State private var entry: SystemRecordingEntry
   @State private var showingActive = false
   @State private var startTask: Task<Void, Never>?
+  @State private var startRequestID: UUID?
   @State private var preview: URL?
   @State private var recording = SystemRecordingCoordinator.shared
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var scenePhase
+  init(requestedID: UUID? = nil, startImmediately: Bool = false, foreground: (() -> Void)? = nil) {
+    self.requestedID = requestedID; self.foreground = foreground
+    _entry = State(initialValue: SystemRecordingEntry(startImmediately: startImmediately, requestedID: requestedID))
+  }
   var body: some View {
     NavigationStack {
       List {
@@ -23,8 +30,8 @@ struct SystemRecordingView: View {
             Text("Recording continues when you leave. Use the Live Activity to finish.").font(.footnote).foregroundStyle(.secondary)
           } else if recording.isActive { ProgressView("Preparing original…") }
           else {
-            Button(requestedID == nil ? "Start Recording" : "Start New Recording", systemImage: "mic") { showingActive = true; startTask = Task { await start() } }
-              .disabled(recording.savingDraft).frame(minHeight: 44).accessibilityIdentifier("system-recording-start")
+            Button(requestedID == nil ? "Start Recording" : "Start New Recording", systemImage: "mic") { beginRecording() }
+              .disabled(recording.savingDraft || startRequestID != nil).frame(minHeight: 44).accessibilityIdentifier("system-recording-start")
           }
           Text("Original audio only. No AI or transcription request. A recording stops at one hour and stays available here.")
             .font(.footnote).foregroundStyle(.secondary)
@@ -52,16 +59,35 @@ struct SystemRecordingView: View {
         }
       }.navigationTitle("Voice Recording").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-        .task { recording.reloadDrafts() }
-        .quickLookPreview($preview)
-        .onDisappear {
-          if recording.state.phase == .preparing { startTask?.cancel(); recording.cancelPendingStart() }
+        .task { recording.reloadDrafts(); startIfRequested() }
+        .onChange(of: scenePhase) { _, phase in
+          if phase == .active { startIfRequested() }
+          else if phase == .background { cancelPendingStart() }
         }
+        .quickLookPreview($preview)
+        .onDisappear { cancelPendingStart() }
     }
   }
-  private func start() async {
-    do { try await recording.start(allowPermissionRequest: true) }
-    catch { recording.error = error.localizedDescription }
+  private func startIfRequested() {
+    guard entry.claimStart(isForeground: scenePhase == .active, phase: recording.state.phase, savingDraft: recording.savingDraft) else { return }
+    beginRecording()
+  }
+  private func beginRecording() {
+    guard startRequestID == nil else { return }
+    showingActive = true
+    let id = UUID(); startRequestID = id
+    startTask = Task {
+      defer { if startRequestID == id { startRequestID = nil } }
+      do {
+        try Task.checkCancellation()
+        try await recording.start(allowPermissionRequest: true, requestID: id)
+      } catch is CancellationError { /* Closing a pending recorder is intentional. */ }
+      catch { if !Task.isCancelled { recording.error = error.localizedDescription } }
+    }
+  }
+  private func cancelPendingStart() {
+    startTask?.cancel()
+    if let startRequestID { recording.cancelPendingStart(requestID: startRequestID) }
   }
   private func finish() {
     guard let id = recording.state.id else { return }
