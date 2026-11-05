@@ -25,3 +25,9 @@ The full native host suite, Simulator app build and UI execution remain pending:
 ## Delivery boundaries
 
 The isolated branch began at freshly fetched main `81030f3` and fast-forwarded the required published 0.1.17 baseline `ac674aa` from PR #36. Its task PR is stacked on that branch to keep the review focused. Dependent mainline merge, applicable hosted CI and a new TestFlight publication remain distinct gates. GET-397 stays In Progress until acceptance is complete.
+
+## Owner-requested merge and publication
+
+The owner subsequently requested merging and publishing this work. PR #38 now targets main and integrates current main `213a092` (the Watch foundation and configurable capture/direct voice entry). It retains the already published sharing/photo baseline from PR #36. A normal merge commit will retain the dependency ancestry rather than dropping those capabilities.
+
+The authorized serial local acceptance path preserves the global pause and shared services. Real GitHub Actions jobs use the existing temporary one-job runner route pinned to the exact private PR, head/base and run IDs. The guard now accepts the positive PR number from its private policy instead of hardcoding PR31, and native validation requires the complete integrated 31-case iPhone suite (27 mandatory, four optional live-service cases) plus all four Watch cases. The task-specific authorization reason is explicit transient route state, removed after the jobs. Passing local commands alone does not satisfy CI; actual job steps/conclusions and cleanup must be read back before merge. Signing, Apple upload, processing and existing Private Preview installability remain subsequent gates.

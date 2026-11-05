@@ -35,6 +35,16 @@ class GuardTests(unittest.TestCase):
         policy, env, event = self.sample()
         self.assertEqual(self.guard()(policy, env, event)['head'], policy['head'])
 
+    def test_another_explicitly_reviewed_pr_uses_its_own_exact_ref(self):
+        policy, env, event = self.sample()
+        policy['pr'] = event['number'] = 38
+        env['GITHUB_REF'] = 'refs/pull/38/merge'
+        env['GITHUB_WORKFLOW_REF'] = 'getyak/tormie/.github/workflows/check.yml@refs/pull/38/merge'
+        self.assertEqual(self.guard()(policy, env, event)['head'], policy['head'])
+        for invalid in [None, True, 0, -1, '38']:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.guard()({**policy, 'pr': invalid}, env, event)
+
     def test_foreign_run_attempt_event_ref_or_workflow_is_rejected(self):
         for name, value in [('GITHUB_REPOSITORY', 'foreign/repo'), ('GITHUB_EVENT_NAME', 'workflow_dispatch'),
                             ('GITHUB_RUN_ID', '124'), ('GITHUB_RUN_ATTEMPT', '1'),

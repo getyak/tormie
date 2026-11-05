@@ -22,8 +22,11 @@ def validate(policy, env, event):
     require(event.get('repository', {}).get('full_name') == repo)
     require(event.get('repository', {}).get('private') is True and event.get('repository', {}).get('fork') is False)
     pr = event.get('pull_request', {})
-    require(event.get('number') == policy.get('pr') == 31)
-    require(env.get('GITHUB_REF') == 'refs/pull/31/merge')
+    number = policy.get('pr')
+    require(type(number) is int and number > 0)
+    require(type(event.get('number')) is int and event['number'] == number)
+    ref = f'refs/pull/{number}/merge'
+    require(env.get('GITHUB_REF') == ref)
     require(pr.get('head', {}).get('sha') == policy.get('head'))
     require(pr.get('base', {}).get('sha') == policy.get('base'))
     require(pr.get('base', {}).get('ref') == 'main')
@@ -32,7 +35,7 @@ def validate(policy, env, event):
     require(isinstance(run, dict) and run.get('attempt') == env.get('GITHUB_RUN_ATTEMPT'))
     workflow = run.get('workflow')
     require(workflow in ['.github/workflows/check.yml', '.github/workflows/native-interaction.yml'])
-    require(env.get('GITHUB_WORKFLOW_REF') == repo + '/' + workflow + '@refs/pull/31/merge')
+    require(env.get('GITHUB_WORKFLOW_REF') == repo + '/' + workflow + '@' + ref)
     require(env.get('GITHUB_WORKFLOW_SHA') in policy.get('workflowShas', []))
     return {'repository': repo, 'head': policy['head'], 'base': policy['base'],
             'run': env['GITHUB_RUN_ID'], 'attempt': run['attempt'], 'workflow': workflow}
