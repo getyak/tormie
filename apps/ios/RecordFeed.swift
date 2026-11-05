@@ -1,5 +1,12 @@
 import Foundation
 
+extension ServiceRecord {
+  var canTranscribeOriginalAudio: Bool {
+    kind == "audio" && (text.isEmpty || bodyIsDerivedTranscript)
+      && assets?.contains(where: { $0.mimeType?.lowercased().hasPrefix("audio/") == true }) == true
+  }
+}
+
 struct RecordTextPreview: Equatable, Sendable {
   let text: String
   let hasOmittedText: Bool

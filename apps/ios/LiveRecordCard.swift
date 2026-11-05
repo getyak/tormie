@@ -103,7 +103,7 @@ struct LiveRecordRow: View {
       if let audioAsset {
         if !record.text.isEmpty { originalText.padding(.bottom, 4) }
         ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, compact: true)
-        if record.meta?.transcriptionFailed == true {
+        if record.meta?.transcriptionFailed == true || transcriptionState != .idle {
           transcriptionRecovery
         }
       } else if !record.text.isEmpty {
@@ -153,7 +153,8 @@ struct LiveRecordRow: View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
         Image(systemName: "text.bubble").foregroundStyle(.secondary)
-        Text(transcriptionState == .inProgress ? "Turning audio into text…" : "Audio saved. Text unavailable.")
+        Text(transcriptionState == .inProgress ? "Turning audio into text…"
+          : (record.text.isEmpty ? "Audio saved. Text unavailable." : "Couldn’t update the text."))
           .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
         if transcriptionState == .inProgress { ProgressView().controlSize(.small) }
@@ -169,7 +170,7 @@ struct LiveRecordRow: View {
         }
       }.font(.caption).frame(minHeight: 44)
       if transcriptionState == .failed {
-        Text("Couldn’t get the text. Your audio is safe; try again later.")
+        Text(record.text.isEmpty ? "Your audio is safe; try again later." : "Your audio and previous text are kept. Try again later.")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
     }
@@ -262,6 +263,18 @@ struct FocusedRecordView: View {
           .accessibilityIdentifier("record-focus-edit")
       }.padding(.bottom, 4)
       Divider().padding(.horizontal, 12)
+      if item.record.canTranscribeOriginalAudio, let onRetryTranscription {
+        Button {
+          Task { @MainActor in _ = await onRetryTranscription(UUID()) }
+        } label: {
+          HStack(spacing: 0) {
+            actionLabel(transcriptionState == .inProgress ? "Transcribing…"
+              : (item.record.text.isEmpty ? "Transcribe" : "Transcribe again"), symbol: "text.bubble")
+            if transcriptionState == .inProgress { ProgressView().controlSize(.small).padding(.trailing, 16) }
+          }
+        }.disabled(transcriptionState == .inProgress)
+          .accessibilityIdentifier("record-focus-transcribe")
+      }
       Button(action: onReference) { actionLabel("Reference in conversation", symbol: "quote.bubble") }
         .accessibilityIdentifier("record-focus-reference")
       Button(action: onOpen) { actionLabel("View original and versions", symbol: "doc.text") }
@@ -269,7 +282,8 @@ struct FocusedRecordView: View {
     }.buttonStyle(TormiePressStyle())
   }
   private func actionHeight(_ height: CGFloat) -> CGFloat {
-    min(typeSize.isAccessibilitySize ? 300 : 220, height * 0.40)
+    let hasTranscription = item.record.canTranscribeOriginalAudio && onRetryTranscription != nil
+    return min(typeSize.isAccessibilitySize ? 360 : (hasTranscription ? 280 : 220), height * 0.45)
   }
   private func prepareShare() { onShare(.record(item.record)) }
   private func actionLabel(_ title: String, symbol: String, stacked: Bool = false) -> some View {

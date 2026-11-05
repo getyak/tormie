@@ -40,6 +40,13 @@ generated silent WAV to exercise pending playback, seeking and recovered-draft
 resending without a creation Undo receipt. This is UI/recovery evidence, not microphone, ASR, Photos-library or
 physical-device evidence. CI artifacts exclude synthetic sign-in credentials.
 
+GET-397 adds a presentation-only held-voice-card scene: test 26 checks the
+Transcribe again action, disabled progress, preservation of previous words on a
+synthetic failure and a later updated result. Tests 14/15 also reject that action
+for original written captions and ordinary text. The actual WorkspaceStore HTTP
+retry/version/account behavior is covered by `SavedVoiceRetryTests.swift`; the
+presentation scene does not start a microphone or provider.
+
 An explicit owner-approved one-run exception can use `--pause-exception-reason`
 with the actual task/authorization reason. It is not a default or automatic
 recovery path: approval must already exist in the current chat. The reason is

@@ -107,6 +107,9 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var savedVoiceRequestIDs: [SavedVoiceTextKey: UUID] = [:]
   func voiceTextState(for record: ServiceRecord) -> SavedVoiceTextState {
     guard !savedVoiceTextStates.isEmpty, let owner = state?.identity else { return .idle }
+    if savedVoiceTextStates.contains(where: { key, phase in
+      phase == .inProgress && key.origin == owner.origin && key.userID == owner.userID && key.recordID == record.id
+    }) { return .inProgress }
     return savedVoiceTextStates[voiceTextKey(record, owner: owner)] ?? .idle
   }
   private func voiceTextKey(_ record: ServiceRecord, owner: WorkspaceIdentity) -> SavedVoiceTextKey {
@@ -1021,9 +1024,13 @@ private struct SavedVoiceTextKey: Hashable {
     return result
   }
   func transcribeSavedVoice(_ record: ServiceRecord, requestID: UUID) async -> Bool {
-    guard let owner = state?.identity else { return false }
+    guard let owner = state?.identity, record.canTranscribeOriginalAudio else { return false }
+    let cached = state?.records.first(where: { $0.id == record.id })
+    let inspected = selectedRecord?.id == record.id && inspectedRecord?.record.id == record.id ? inspectedRecord?.record : nil
+    guard let current = [cached, inspected].compactMap({ $0 }).max(by: { $0.version < $1.version }),
+      current.version == record.version, current.canTranscribeOriginalAudio else { return false }
     let key = voiceTextKey(record, owner: owner)
-    guard savedVoiceTextStates[key] != .inProgress else { return false }
+    guard voiceTextState(for: record) != .inProgress else { return false }
     guard let client, canTranscribeVoice, config?.voice?.recordTranscript == true else {
       savedVoiceTextStates[key] = .failed
       return false

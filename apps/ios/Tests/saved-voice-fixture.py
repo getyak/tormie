@@ -24,11 +24,14 @@ class Handler(BaseHTTPRequestHandler):
         deadline = time.monotonic() + 15
         while not (root / f'release-{number}').exists() and time.monotonic() < deadline:
             time.sleep(.01)
-        if number == 1:
+        if number in (1, 3):
             status, response = 503, {'error': 'synthetic_unavailable'}
         else:
             record_id = self.path.split('/')[4]
-            status, response = 200, {'record': {'id': record_id, 'text': 'SYNTHETIC recognized words 中文', 'kind': 'audio', 'captured_at': '2026-11-04T00:00:00Z', 'version': 2}, 'transcript': {'text': 'SYNTHETIC recognized words 中文', 'provider': 'doubao'}}
+            text = 'SYNTHETIC revised words 中文' if number == 4 else 'SYNTHETIC recognized words 中文'
+            status, response = 200, {'record': {'id': record_id, 'text': text, 'kind': 'audio', 'captured_at': '2026-11-04T00:00:00Z', 'version': body['expected_version'] + 1,
+                'assets': [{'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'filename': 'synthetic.m4a', 'mime_type': 'audio/mp4'}],
+                'meta': {'text_layer': 'derived_transcript', 'transcript': {'provider': 'doubao', 'derived': True, 'original_asset_id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}}}}
         data = json.dumps(response).encode()
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')

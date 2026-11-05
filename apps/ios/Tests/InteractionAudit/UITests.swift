@@ -361,6 +361,10 @@ import XCTest
     XCTAssertTrue(card.waitForExistence(timeout: 20))
     XCTAssertTrue(card.buttons["voice-play"].firstMatch.exists)
     snapshot("voice-saved-card")
+    card.press(forDuration: 0.7)
+    XCTAssertTrue(app.buttons["record-focus-original"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-focus-transcribe"].exists, "An original written caption must not offer replacement by ASR")
+    app.buttons["record-focus-close"].tap()
   }
 
   // Explicitly opt-in: files are prepared only after confirming the dedicated
@@ -549,6 +553,7 @@ import XCTest
     XCTAssertTrue(original.label.hasSuffix("A calm place to keep an original thought. "))
     let focused = app.descendants(matching: .any)["focused-record-card-" + firstID].firstMatch
     XCTAssertFalse(focused.buttons["Show More"].exists)
+    XCTAssertFalse(app.buttons["record-focus-transcribe"].exists, "Ordinary text has no audio to transcribe")
     content.swipeUp()
     XCTAssertTrue(app.buttons["record-focus-edit"].isHittable)
     XCTAssertTrue(app.buttons["record-focus-original"].isHittable)
@@ -567,6 +572,25 @@ import XCTest
     XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 8))
     app.buttons["Cancel"].tap()
     XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+  }
+  func test26LongPressVoiceRetranscription() {
+    app.launchEnvironment = ["TORMIE_QA_RECORD_TRANSCRIPTION": "1", "TORMIE_QA_RUN": runName]
+    app.launch()
+    let card = app.descendants(matching: .any)["record-card-39700000-0000-4000-8000-000000000001"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 15)); card.press(forDuration: 0.7)
+    let action = app.buttons["record-focus-transcribe"]
+    XCTAssertTrue(action.waitForExistence(timeout: 5)); XCTAssertTrue(action.isHittable)
+    XCTAssertTrue(action.label.contains("Transcribe again")); action.tap()
+    let busy = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: action)
+    XCTAssertEqual(XCTWaiter.wait(for: [busy], timeout: 2), .completed)
+    XCTAssertTrue(app.staticTexts["record-full-text"].label.contains("previous recognized words"))
+    XCTAssertTrue(app.staticTexts["Your audio and previous text are kept. Try again later."].waitForExistence(timeout: 6))
+    snapshot("voice-retranscription-failed")
+    XCTAssertTrue(action.isEnabled); action.tap()
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'revised recognized words'"), object: app.staticTexts["record-full-text"])
+    XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 6), .completed)
+    XCTAssertTrue(action.isEnabled)
+    snapshot("voice-retranscription-updated")
   }
   func test16FocusedRecordLargeTextAndReducedMotion() {
     launch(reduced: true, large: true, accessibility: true)

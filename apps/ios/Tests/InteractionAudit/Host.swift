@@ -137,13 +137,47 @@ extension UIApplication {
   var body: some Scene {
     WindowGroup {
       Group {
-        if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
+        if ProcessInfo.processInfo.environment["TORMIE_QA_RECORD_TRANSCRIPTION"] == "1" { QARecordTranscriptionScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
         else { LiveWorkspace() }
       }
         .preferredColorScheme(ProcessInfo.processInfo.environment["TORMIE_QA_DARK"] == "1" ? .dark : .light)
         .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_ACCESSIBILITY_TEXT"] == "1" ? .accessibility3 : (ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large))
     }
+  }
+}
+
+// Presentation-only synthetic failure/retry. Production store/request behavior
+// is exercised separately by SavedVoiceRetryTests; this scene calls no provider.
+private struct QARecordTranscriptionScene: View {
+  @State private var record = ServiceRecord(id: "39700000-0000-4000-8000-000000000001",
+    text: "SYNTHETIC previous recognized words 中文", kind: "audio", capturedAt: "2026-11-05T00:00:00Z", version: 2,
+    assets: [ServiceAsset(id: "39700000-0000-4000-8000-000000000002", filename: "synthetic.m4a", mimeType: "audio/mp4")],
+    meta: RecordMetadata(textLayer: "derived_transcript"))
+  @State private var focused = false
+  @State private var textState: SavedVoiceTextState = .idle
+  @State private var attempts = 0
+  var body: some View {
+    List {
+      Text("SYNTHETIC · Speech-to-text actions. No microphone or provider is active.").font(.caption)
+      LiveRecordRow(item: RecordCardItem(record), onReference: {}, onOpen: {},
+        onFocus: { focused = true }, onRetryTranscription: retry, transcriptionState: textState)
+    }.overlay {
+      if focused {
+        FocusedRecordView(item: RecordCardItem(record), client: nil, identity: nil,
+          onClose: { focused = false }, onReference: {}, onOpen: {}, onEdit: {},
+          onRetryTranscription: retry, transcriptionState: textState, onShare: { _ in })
+      }
+    }
+  }
+  @MainActor private func retry(_ request: UUID) async -> Bool {
+    guard textState != .inProgress else { return false }
+    attempts += 1; textState = .inProgress
+    try? await Task.sleep(for: .seconds(2))
+    if attempts == 1 { textState = .failed; return false }
+    record.text = "SYNTHETIC revised recognized words 中文"; record.version += 1
+    textState = .idle; return true
   }
 }
 
