@@ -111,7 +111,7 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     if gestureRecognizer === hold {
       guard active, let cell, cell.window === window,
-        cell.bounds.contains(touch.location(in: cell)), !cell.configurationState.isSwiped else { return false }
+        bounds.contains(touch.location(in: self)), !cell.configurationState.isSwiped else { return false }
     }
     if gestureRecognizer === gate {
       guard active, let cell, let listScroll, cell.window === window else { return false }
