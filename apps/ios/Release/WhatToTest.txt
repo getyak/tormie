@@ -1,30 +1,20 @@
 Tormie — Private Preview
 
 New in 0.1.17:
-• Tap + in Conversation for the first time. Photos access should be requested immediately, without a second permission button. Full or limited access shows recent photos; declining access keeps the system Photos picker usable. Reopen the panel and return from Settings to check refresh behavior. Records keeps its existing explicit recent-photo opt-in.
-• Share a note, one message or an explicitly selected conversation as image cards. Preview the six styles, portrait/square/story formats, text size, optional date and Tormie signature before sharing. Copy text remains available.
-• Try a short note, long English/Chinese text, blank lines, emoji and multiple speakers. Long selections paginate without dropping text; share the current page or all pages in reading order. Cards must include only the selected saved words and authors, never hidden source notes, Memory, attachment bytes or filenames.
-• Cancel the system share sheet, reopen sharing and try again. Change styles quickly, move between pages and use larger text. Empty media-only records should explain how to export the original rather than produce a blank card. Original audio/video/file export remains available from original inspection or recovery.
-• Retest populated Records and Conversation scrolling, bubble time reveal, message actions, quoted replies, native attachment panels, durable captions and keyboard dismissal. Reaction controls remain gated by the existing service capability; this release does not deploy a service update.
+• Open Conversation + for the first time. Photos access should be requested immediately, without another permission button. Try full, limited and denied access. Recent photos should refresh when returning to the app; the system Photos picker remains available after denial. Records keeps its explicit recent-photo opt-in. Permission alone must not upload or interpret a photo.
+• Share a note, one message or a selected conversation as image cards. Preview six styles, portrait/square/story formats, text size, optional date and signature. Long English/Chinese text, emoji and blank lines should paginate without losing words. Share one page or all pages, and check the final page.
+• Cancel system sharing and try again. Change formats/styles quickly, move between pages and try larger text. Cards include only selected saved words and authors, never hidden source notes, Memory, original attachments or filenames. Copy text and explicit original-file export remain available. Empty media-only records should show useful guidance.
 
-Retained from 0.1.16 — Apple Watch:
-• Install Tormie using the Watch app on iPhone, then open Tormie Settings → Apple Watch and connect the same account. Tap Record on Watch, speak, and Finish. The original audio saves on Watch first; capture does not send a conversation message.
-• Record without a phone connection, close and reopen Watch, then reconnect iPhone. Check the distinct On Watch, On iPhone and Synced to Tormie states, the original audio, its capture time and absence of duplicate records after repeated reconnects.
-• Enable Live text with Doubao on iPhone to preview new Watch recordings and prepare a final transcript after the original syncs. Try Chinese, English, mixed speech and emoji. Live words should stay above Finish at ordinary and larger text sizes. If the phone/service connection pauses, audio keeps recording; tap the paused words to retry. Original audio and derived text stay separate.
-• Interrupt a Watch recording and check its recovered original in Recents. Recovered recordings are not transcribed automatically; request text on iPhone when wanted. A failed local save must keep its original and offer a retry, including after account disconnection.
-• Set a reminder for an exact record version on iPhone. With a paired, unlocked Watch and the appropriate phone lock state, check the private generic notification, exact-version opening, Snooze 1 hour and Mark reviewed. A new notification must not change the target of an open reminder. Lost responses and repeated taps should not move the same snooze again.
-• Check larger text, VoiceOver, Always On privacy, haptics, microphone quality, interruptions and background recording on a real Watch. Offline capture requires the phone-verified account lease to remain valid; reopen iPhone to verify it when requested. Signing out must protect retained originals from other accounts.
+Retained Apple Watch features from 0.1.16:
+• Connect the same account in iPhone Settings → Apple Watch. Record and finish on Watch, then check the distinct On Watch, On iPhone and Synced to Tormie receipts. Try offline capture, reopening and reconnecting; originals must survive without duplicate records or an automatic conversation message.
+• Optional Doubao live words may pause/retry independently of original audio. Check Chinese/English text, interruptions and original playback. Recovered recordings do not transcribe automatically. Derived text must stay separate from originals.
+• Check private reminders, exact-version opening, snoozing/review and sign-out protection. Paired-device transport, microphone quality, notifications, haptics and battery still need real-device checks.
 
-Retained capture and account checks:
-• Hold to record, slide left to cancel, or slide up for hands-free recording. Finish queues the original while upload and optional transcription continue. Check interrupted startup, rapid release, slow/offline sending and recovered drafts. A dismissed recording must never start later.
-• Live words uses Doubao for Chinese, English and mixed speech automatically. It follows your saved preference; enabling it sends this recording's temporary audio stream to Doubao. Preview failure must leave original capture usable. Final transcription is a separate choice.
-• Play original audio from saved or pending voice cards. Try pause, replay, seeking before playback, switching cards and cancelling a download. Failed originals remain available without automatic repeated transcription.
-• Open capture from App Shortcuts, widgets, controls or the app icon. A generic voice shortcut only opens the recorder; the explicit recording action starts it. Existing drafts stay intact.
-• Share text, links and original files into Tormie. Check the preview before saving. The local receipt waits for main-app sync; sharing does not request AI or transcription.
-• Try Record With Screen Locked and its Finish & Save action. Check interruptions and original recovery. This mode does not automatically transcribe.
-• Add a reminder to an exact record version. Check private notifications, authenticated opening, snoozing, review and cancellation on sign-out.
-• Return after closing the app or losing the network. Verified cached content should reopen without a login detour. Explicit sign-out, revocation and account changes must protect each account's originals.
+Retained iPhone checks:
+• Browse populated Records and Conversation, reverse direction, reveal times and hold messages for actions. Check quoted replies, multi-selection, attachment captions, unsent drafts and repeated keyboard dismissal.
+• Try held/hands-free voice, slide cancellation, interruptions, offline sending, original playback and recovery. Final transcription remains separate. Test Shortcuts, widgets, incoming original shares, deliberate screen-locked recording and exact-version reminders.
+• Return after closing or losing the network; explicit sign-out, revocation and account changes must protect each account's originals. Reactions remain gated by the existing service capability.
 
-Use synthetic content. Please check microphone/speaker quality, bilingual ASR, permissions, VoiceOver, haptics and frame pacing on your device; Simulator checks do not establish physical-device performance.
+Use synthetic content. Please check Photos selection, VoiceOver, haptics and physical frame pacing on your device; Simulator results do not establish those behaviors.
 
-This build uses the existing Private Preview internal group and approved private-network service. Connect to that network before signing in. No new tester, public link, external beta review or App Store submission is included.
+Existing Private Preview internal group and approved private-network service only. Connect to that network before signing in. No new tester, public link, external beta review, App Store submission or service deployment.
