@@ -1,9 +1,30 @@
 import SwiftUI
 import UIKit
 import ObjectiveC
+import AVFAudio
 
 @MainActor enum QAMetrics {
   static var events: [[String: Any]] = []
+  static var chatVoiceStandIn: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_CHAT_VOICE"] == "1" }
+  static var chatVoiceAttempt: UUID?
+  static func voiceReviewEntry(_ capture: VoiceCapture, active: Bool) {
+    let id = capture.selectedID?.uuidString ?? ""
+    let bytes = capture.savedURL.flatMap { try? Data(contentsOf: $0) }
+    mark("chat-voice-review-entry", ["id": id, "active": active, "recording": capture.recording,
+      "starting": capture.starting, "hasOriginal": capture.savedURL != nil,
+      "phase": capture.selected?.phase ?? "missing",
+      "bytesRetained": !id.isEmpty && bytes == Data(("SYNTHETIC recorder stand-in " + id).utf8)])
+  }
+  static func chatVoicePermission() async -> Bool {
+    guard chatVoiceStandIn else { return await AVAudioApplication.requestRecordPermission() }
+    mark("chat-voice-permission", ["synthetic": true])
+    defer { mark("chat-voice-permission-returned", ["cancelled": Task.isCancelled]) }
+    if ProcessInfo.processInfo.environment["TORMIE_QA_CHAT_VOICE_DELAY"] == "1" {
+      try? await Task.sleep(for: .seconds(10))
+    }
+    return true
+  }
+
   static var link: CADisplayLink?
   static var timer: Timer?
   static weak var pager: UIScrollView?
@@ -132,6 +153,10 @@ extension UIApplication {
         UserDefaults.standard.set(false, forKey: "tormie.live.capture-ai")
       }
     }
+    if QAMetrics.chatVoiceStandIn {
+      UserDefaults.standard.set(false, forKey: "tormie.voice.transcribe")
+      UserDefaults.standard.set(false, forKey: "tormie.voice.live-captions.doubao")
+    }
     DispatchQueue.main.async { QAMetrics.start() }
   }
   var body: some Scene {
@@ -142,6 +167,13 @@ extension UIApplication {
         else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
         else { LiveWorkspace() }
       }
+        .overlay(alignment: .top) {
+          if QAMetrics.chatVoiceStandIn {
+            Text("Synthetic voice recorder · no microphone or ASR").font(.system(size: 11))
+              .padding(4).background(.yellow.opacity(0.85)).allowsHitTesting(false)
+              .accessibilityIdentifier("qa-synthetic-chat-voice")
+          }
+        }
         .preferredColorScheme(ProcessInfo.processInfo.environment["TORMIE_QA_DARK"] == "1" ? .dark : .light)
         .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_ACCESSIBILITY_TEXT"] == "1" ? .accessibility3 : (ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large))
     }

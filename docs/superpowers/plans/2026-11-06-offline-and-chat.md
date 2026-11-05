@@ -57,16 +57,16 @@
 - [x] Research and document progressive timestamp/reply presentation with clear release/cancel semantics.
 - [x] Implement unsent quote reply while preserving code/table scrolling, selection and page gestures.
 - [x] Verify repeated/reversed policy, long messages, timestamps and accessible menu alternatives; actual same-touch reversal/VoiceOver remain unverified.
-- [ ] Independent review, relevant native checks, commit and PR.
+- [x] Independent review, relevant native checks, commit and PR.
 
 ## Task 4 — GET-412: Typing and hold-to-talk composer
 
 **Files:** `LiveChatComposer.swift`, shared capture controls/core and composer interaction tests as needed.
 
 - [x] Research the supplied visual reference and existing native voice lifecycle.
-- [ ] Implement one coherent capsule: attachment entry, typing/hold hint, hold-to-talk and voice-to-send transition.
-- [ ] Verify permission denial, release/cancel/lock, IME, keyboard, drafts, media and larger text.
-- [ ] Independent review, relevant native checks, commit and PR.
+- [x] Implement one coherent capsule: attachment entry, typing/hold hint, hold-to-talk and voice-to-send transition.
+- [x] Verify local permission-attempt cancellation, release/cancel/lock, native newline, drafts, media and larger text; explicitly retain real permission/IME/hardware/provider/device limits.
+- [x] Independent review and relevant native checks accepted (96/100 local scope); feature commit and linked PR prepared after the gates. Current-head CI/merge remain separate.
 
 ## Task 5 — GET-413: Emoji conversation and bounded Agent tools
 

@@ -150,13 +150,20 @@ struct NativeAttachmentPanel: View {
   let selectRecent: (URL, String) async -> Void
   let onPreparing: (Bool) -> Void
   var requestsPhotoAccessOnOpen = false
+  var voice: (() -> Void)? = nil
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
-          Text("Photos, files, or words").font(.headline)
+          Text(voice == nil ? "Photos, files, or words" : "Photos, files, words, or voice").font(.headline)
+          if let voice {
+            Button(action: voice) { Label("Voice", systemImage: "mic").font(.subheadline)
+              .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+              .buttonStyle(TormiePressStyle()).disabled(disabled)
+              .accessibilityLabel("Record a voice message").accessibilityIdentifier("chat-voice-fallback")
+          }
           ChatAttachmentPicker(disabled: disabled, photos: photos, files: files,
             text: text, selectRecent: selectRecent, onPreparing: onPreparing, textTitle: textTitle,
             requestsPhotoAccessOnOpen: requestsPhotoAccessOnOpen)

@@ -1,6 +1,6 @@
 # Offline capture implementation and verification
 
-Tracking: GET-334. Base: `8635fc2b60e920a96d6bf32ef2553d3bdc260a12`. Implementation and local native acceptance are complete. Remote CI, merge, service deployment and distribution are separate states.
+Tracking: GET-334. Base: `8635fc2b60e920a96d6bf32ef2553d3bdc260a12`. Implementation, local native acceptance and reviewed PR CI are complete. PR [#39](https://github.com/getyak/tormie/pull/39) was squash-merged as `5c5e3699a34ddfb16b28bcb5689ba04aafe3e4b8`; its tree matches the tested head `41907299ad202fac4889f03f48a176279435e57e`. Service deployment and distribution are separate states.
 
 ## Local acceptance
 
@@ -52,3 +52,9 @@ The change covers durable foreground outbox recovery, not an authenticated syste
 Host assertions are not physical-device evidence. Actual airplane-mode capture, playable real audio/video, lock/background/termination timing, microphone/camera permissions, accessibility, hardware feel and any experience score require their own observed evidence. No deployment, TestFlight publication, public production readiness or real-provider acceptance is claimed here. Existing Web offline support was not expanded by this native change.
 
 Design and first-party research links: [offline capture design](superpowers/specs/2026-11-06-offline-capture-design.md). Implementation steps: [plan](superpowers/plans/2026-11-06-offline-capture-design.md).
+
+## PR CI acceptance
+
+The actual GitHub Actions runs for the reviewed head passed: [service/Web attempt 5](https://github.com/getyak/tormie/actions/runs/42076231884/attempts/5) and [native attempt 2](https://github.com/getyak/tormie/actions/runs/42076231897/attempts/2). The native run recorded 32 phone cases (28 passed, four existing optional skips, zero failures), all four Watch cases passed, and the extension build, Keychain and host checks passed. Hosted-only steps were deliberately skipped by the reviewed local runner route. Both ephemeral runner registrations, temporary routing variables and credential files were read back as absent after cleanup.
+
+These are actual macOS runner and Simulator results. Earlier budget, download and checkout failures remain separate failed attempts. The post-merge default hosted push workflow was budget-blocked; this does not turn it green or imply Ubuntu, real-provider, physical-device or TestFlight acceptance.

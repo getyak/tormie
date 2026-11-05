@@ -382,6 +382,8 @@ struct AccountWorkspace: View {
   @State private var recordShare: ShareCardDocument?
   @State private var editingCapture: CaptureEditSelection?
   @State private var voiceCapture = VoiceCapture()
+  @State private var chatVoice = ChatVoiceController()
+  @State private var chatVoiceHeight: CGFloat = 420
   @State private var voiceStartTask: Task<Void, Never>?
   @State private var reviewVoice = false
   @State private var voiceCancelArmed = false
@@ -406,7 +408,7 @@ struct AccountWorkspace: View {
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   private var workspaceNavigation: some View {
     NavigationStack {
-      WorkspacePager(selection: $tab, reduceMotion: reduceMotion) {
+      WorkspacePager(selection: Binding(get: { tab }, set: { changePage($0) }), reduceMotion: reduceMotion) {
         LiveRecords(store: store, isActive: tab == 0,
           onReference: reference,
           onOpen: { record in Task { await store.open(record) } },
@@ -432,9 +434,11 @@ struct AccountWorkspace: View {
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
       } conversation: {
         LiveConversation(store: store, isActive: tab == 1)
+          .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { chatVoiceHeight = max(140, $0 - 100) }
           .safeAreaInset(edge: .bottom, spacing: 0) {
             if !store.selectingMessages {
-            LiveMessageComposer(store: store).padding(.vertical, 8)
+            LiveMessageComposer(store: store, chatVoice: chatVoice, isActive: tab == 1,
+              maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
               .background {
                 Color(white: 0.975).ignoresSafeArea(edges: .bottom)
                   .overlay(alignment: .top) {
@@ -527,26 +531,30 @@ struct AccountWorkspace: View {
   }
   var body: some View {
     workspacePresentation.task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
-    .onChange(of: tab) { _, _ in stopVoiceForNavigation(); controls.restoreDock?.cancel(); restoreControls() }
+    .onChange(of: tab) { _, next in stopVoiceForNavigation(); store.setChatVoiceActive(next == 1 && scenePhase == .active); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
     .onChange(of: reminders.pendingOpen?.id) { _, _ in consumePendingEntry() }
     .onChange(of: systemCaptureSheet?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
-    .onAppear { consumePendingEntry() }
+    .onAppear { store.setChatVoiceActive(tab == 1 && scenePhase == .active); consumePendingEntry() }
     .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: voiceActive) { _, active in
       if !active { controls.dock.holdsPosition = false; voiceHolding = false; voiceLocked = false }
     }
-    .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation(); focusedRecord = nil } }
+    .onChange(of: scenePhase) { _, next in
+      store.setChatVoiceActive(next == .active && tab == 1)
+      if next != .active { stopVoiceForNavigation(); focusedRecord = nil }
+    }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: voiceOver) { _, _ in restoreControls() }
     .onChange(of: store.state?.identity) { _, _ in
+      chatVoice.interrupt(); store.invalidateChatVoice()
       focusedRecord = nil; focusedIdentity = nil; recordShare = nil; showCaptureAttachments = false
       captureAttachmentDestination = nil; recentCaptureDraft = nil; capturePickerOwner = nil; preparingCapturePhoto = false
     }
     .onChange(of: tab) { old, new in if old != new { focusedRecord = nil } }
-    .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop() }
+    .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop(); chatVoice.interrupt(); store.setChatVoiceActive(false) }
   }
   @ViewBuilder private var recordFocusOverlay: some View {
       if let item = focusedRecord, let owner = focusedIdentity, owner == store.state?.identity {
@@ -735,6 +743,7 @@ struct AccountWorkspace: View {
     }
   }
   private func stopVoiceForNavigation() {
+    chatVoice.interrupt(); store.invalidateChatVoice()
     voiceStartTask?.cancel(); voiceCapture.stop(); voiceCancelArmed = false
     voiceHolding = false; voiceLocked = false; voiceNotice = nil
     controls.dock.holdsPosition = false
@@ -761,6 +770,10 @@ struct AccountWorkspace: View {
   }
   private func changePage(_ next: Int) {
     guard tab != next else { return }
+    // Both UIKit settlement and menu routes revoke voice synchronously before
+    // publishing a page. Mounted hidden composers retain no microphone authority.
+    stopVoiceForNavigation()
+    store.setChatVoiceActive(next == 1 && scenePhase == .active)
     if reduceMotion { restoreControls(); tab = next }
     else { restoreControls(); tab = next }
   }
@@ -1028,6 +1041,7 @@ struct LiveConversation: View {
   @State private var groupCache = ChatTimeGroupCache()
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   private var rows: [ChatTimelineRow] {
     ChatTimeline.rows(messages: store.messages, pending: store.pendingMessages, active: store.activeRuns,
       drafts: store.runDrafts, replyIDs: store.replyMessageIDs, order: store.replyOrder, anchors: store.replyAnchors)
@@ -1111,18 +1125,20 @@ struct LiveConversation: View {
             LiveAssistantBubble(store: store, message: row.message,
               runID: String(row.id.dropFirst(row.id.hasPrefix("run:") ? 4 : 0)),
               onSource: { reference in
+                beforeOriginalPresentation()
                 source = SourcePresentation(reference: reference,
                   originID: "message:" + (row.message?.id ?? row.id) + ":" + reference.contextKey)
-              }, onQuote: onQuote, onSelect: { beginSelection(row.message) }, onReact: { reacting = row.message })
+              }, onQuote: onQuote, onSelect: { beginSelection(row.message) }, onReact: { beforeOriginalPresentation(); reacting = row.message })
           } else {
           switch row.content {
           case .message(let message):
           LiveMessageBubble(store: store, message: message, sourceZoom: sourceZoom,
             onSource: { reference in
+              beforeOriginalPresentation()
               source = SourcePresentation(reference: reference,
                 originID: "message:" + message.id + ":" + reference.contextKey)
             }, onQuote: onQuote, onOpenQuote: { openQuote($0, proxy: proxy) },
-            onSelect: { beginSelection(message) }, onReact: { reacting = message })
+            onSelect: { beginSelection(message) }, onReact: { beforeOriginalPresentation(); reacting = message })
           case .pending(let message):
           ChatMessageSurface(fromUser: true) {
             ChatSentText(text: message.text, onOpenQuote: { openQuote($0, proxy: proxy) })
@@ -1136,6 +1152,7 @@ struct LiveConversation: View {
             }
             ForEach(message.sources) { ref in
               Button {
+                beforeOriginalPresentation()
                 source = SourcePresentation(reference: ref,
                   originID: "pending:" + message.id.uuidString + ":" + ref.contextKey)
               } label: {
@@ -1287,6 +1304,7 @@ struct LiveConversation: View {
   }
   private func beginSelection(_ message: ServiceMessage?) {
     guard let message else { return }
+    beforeOriginalPresentation()
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     store.selectingMessages = true; selectedMessages = [message.id]
   }
@@ -1302,13 +1320,14 @@ struct LiveConversation: View {
       Spacer(minLength: 0)
       Button { UIPasteboard.general.string = selectedText } label: { Image(systemName: "doc.on.doc").frame(width: 44, height: 44) }
         .accessibilityLabel("Copy selected message text").disabled(selectedMessages.isEmpty)
-      Button { sharingMessages = .messages(rows.compactMap(\.message), selected: selectedMessages) } label: { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
+      Button { beforeOriginalPresentation(); sharingMessages = .messages(rows.compactMap(\.message), selected: selectedMessages) } label: { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
         .accessibilityLabel("Share selected messages as cards").disabled(selectedMessages.isEmpty)
     }.padding(.horizontal, 16).background(.regularMaterial)
   }
   private func openQuote(_ reply: ChatReplyText, proxy: ScrollViewProxy) {
     let id = reply.messageID
     guard store.messages.contains(where: { $0.id.lowercased() == id.lowercased() }) else {
+      beforeOriginalPresentation()
       quotedExcerpt = reply
       return
     }

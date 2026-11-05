@@ -27,7 +27,7 @@ import Observation
   @ObservationIgnored private var captionSession: LiveCaptionSession?
   @ObservationIgnored private var captionAttempt: UUID?
   @ObservationIgnored private var interruption: NSObjectProtocol?
-  @ObservationIgnored private var startAttempt: UUID?
+  @ObservationIgnored private var startAttempt = VoiceStartAttempt()
   @ObservationIgnored private var microphoneLease: UUID?
   init() {
     interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -76,8 +76,8 @@ import Observation
     duration = 0
     error = nil
   }
-  func start() async {
-    guard !recording, !starting, !Task.isCancelled else { return }
+  func start(authorized: () -> Bool = { true }) async {
+    guard !recording, !starting, !Task.isCancelled, authorized() else { return }
     error = nil
     liveTranscript = ""; speechNotice = nil
     duration = 0
@@ -85,20 +85,21 @@ import Observation
       error = "Sign in before recording so the original stays with your account."
       return
     }
-    let attempt = UUID()
+    let attempt = startAttempt.begin(ownerKey: owner.storageKey)
     guard CaptureMicrophoneGate.acquire(attempt) else {
+      startAttempt.invalidate()
       error = "A recording is already active. Finish it before starting another."
       return
     }
     microphoneLease = attempt
-    startAttempt = attempt
     starting = true
     defer {
-      if startAttempt == attempt { starting = false; startAttempt = nil }
+      if startAttempt.accepts(attempt, ownerKey: owner.storageKey) { starting = false; startAttempt.invalidate() }
       if !recording { CaptureMicrophoneGate.release(attempt); if microphoneLease == attempt { microphoneLease = nil } }
     }
     let permitted = await AVAudioApplication.requestRecordPermission()
-    guard startAttempt == attempt, identity == owner, !Task.isCancelled else { return }
+    guard startAttempt.accepts(attempt, ownerKey: owner.storageKey), identity == owner,
+      !Task.isCancelled, authorized() else { return }
     guard permitted else {
       error = "Microphone access is off. Enable it in Settings, or write a record."
       return
@@ -135,7 +136,7 @@ import Observation
   }
   func stop() {
     if let lease = microphoneLease { CaptureMicrophoneGate.release(lease); microphoneLease = nil }
-    startAttempt = nil
+    startAttempt.invalidate()
     starting = false
     stopLiveCaptions()
     guard let engine else { return }

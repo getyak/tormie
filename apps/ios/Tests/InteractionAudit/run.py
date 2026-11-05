@@ -192,9 +192,35 @@ def prepare(root, revision, phase):
             text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.mark("records-scroll", ["offset": new.offset, "height": new.viewportHeight, "top": new.topInset, "bottom": new.bottomInset, "visible": latest.visible])')
             text = text.replace('private func changePage(_ next: Int) {', 'private func changePage(_ next: Int) {\n    QAMetrics.mark("page-request", ["next": next])')
             text = text.replace('.onChange(of: tab) { _, _ in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
+            text = text.replace('.onChange(of: tab) { _, next in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)', '.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)\n      .onChange(of: configuration.isPressed) { _, next in QAMetrics.mark("press-state", ["pressed": next]) }')
         if name == 'NativeCaptureControls.swift':
             text = text.replace('levels.append(capture.microphoneLevel())', 'levels.append(QAMetrics.microphoneLevel(capture.microphoneLevel()))')
+            text = text.replace('view.activation = activation; view.interrupted = interrupted',
+                'view.activation = activation; view.interrupted = interrupted\n    if identifier == "chat-voice" { let rect = view.convert(view.bounds, to: view.window); QAMetrics.mark("chat-voice-update", ["view": String(ObjectIdentifier(view).hashValue), "active": active, "tracking": view.isTracking, "x": rect.midX, "y": rect.midY]) }')
+            text = text.replace('origin = touch.location(in: window)',
+                'origin = touch.location(in: window)\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "begin", "view": String(ObjectIdentifier(self).hashValue)]) }')
+            text = text.replace('override func endTracking(_ touch: UITouch?, with event: UIEvent?) {',
+                'override func endTracking(_ touch: UITouch?, with event: UIEvent?) {\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "end", "view": String(ObjectIdentifier(self).hashValue)]) }')
+            text = text.replace('private func send(_ next: VoicePressIntent.Action) {',
+                'private func send(_ next: VoicePressIntent.Action) {\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-action", ["action": String(describing: next), "view": String(ObjectIdentifier(self).hashValue)]) }')
+        if name == 'VoiceCapture.swift':
+            # Only the generated QA app substitutes permission and the audio engine.
+            # Production attempt/owner guards, manifests, controller, UIKit tracking
+            # and the durable original-message path remain in use.
+            text = text.replace('let permitted = await AVAudioApplication.requestRecordPermission()',
+                'let permitted = await QAMetrics.chatVoicePermission()')
+            text = text.replace('let attempt = startAttempt.begin(ownerKey: owner.storageKey)',
+                'let attempt = startAttempt.begin(ownerKey: owner.storageKey)\n    if QAMetrics.chatVoiceStandIn { QAMetrics.chatVoiceAttempt = attempt }')
+            text = text.replace('try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)',
+                'if QAMetrics.chatVoiceStandIn {\n        try Data(("SYNTHETIC recorder stand-in " + draft.id.uuidString).utf8).write(to: url, options: .atomic)\n        selectedID = draft.id; startedAt = Date(); recording = true; drafts.insert(draft, at: 0)\n        QAMetrics.mark("chat-voice-started", ["id": draft.id.uuidString]); return\n      }\n      try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)')
+            text = text.replace('guard let engine else { return }',
+                'guard let engine else {\n      if QAMetrics.chatVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        try? storage.finish(identity: owner, id: id); reload()\n        let draft = try? storage.load(identity: owner, id: id)\n        let bytes = draft.flatMap { try? Data(contentsOf: storage.audioURL(identity: owner, draft: $0)) }\n        QAMetrics.mark("chat-voice-stopped", ["id": id.uuidString, "recording": recording, "starting": starting, "phase": draft?.phase ?? "missing", "bytesRetained": bytes == Data(("SYNTHETIC recorder stand-in " + id.uuidString).utf8), "attemptAccepted": QAMetrics.chatVoiceAttempt.map { startAttempt.accepts($0, ownerKey: owner.storageKey) } ?? false])\n      }; return\n    }')
+
+        if name == 'ChatComposerMedia.swift':
+            text = text.replace('if capture.savedURL == nil { voice.handsFree(store) }',
+                'if capture.savedURL == nil { voice.handsFree(store) }\n      if QAMetrics.chatVoiceStandIn { QAMetrics.voiceReviewEntry(capture, active: voice.active) }')
+
         if name == 'WorkspaceStore.swift':
             # Count each reference invocation in the generated QA client only.
             # Log identity/version, never the record's original text or draft.

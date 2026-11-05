@@ -53,6 +53,8 @@ private struct SavedVoiceTextKey: Hashable {
   var preparingChatMedia = false
   var analyzeChatImages = false
   var composerError: String?
+  private var chatVoiceActive = false
+  private var chatVoiceActivation = UUID()
   @ObservationIgnored private let chatFiles: ChatMediaStore
   @ObservationIgnored private var chatDraftRevision = 0
   @ObservationIgnored private var restoredChatDraftOwner: WorkspaceIdentity?
@@ -1595,6 +1597,45 @@ private struct SavedVoiceTextKey: Hashable {
   }
   var canSendChat: Bool {
     messageDraft.utf8.count <= 256_000 && (!messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chatMedia.isEmpty || reference != nil)
+  }
+  var chatVoiceContext: ChatVoiceContext? {
+    guard chatVoiceActive, !selectingMessages, activation == nil, let owner = state?.identity, let session, let url = URL(string: serverAddress),
+      (try? WorkspaceIdentity(baseURL: url, userID: session.user.id)) == owner else { return nil }
+    return ChatVoiceContext(owner: owner, activation: chatVoiceActivation, workspaceGeneration: generation,
+      text: messageDraft, reference: reference,
+      referenceRevision: referenceSelectionRevision, replyRevision: replySelectionRevision,
+      media: chatMedia, analyzeImages: analyzeChatImages)
+  }
+  var canRecordChatVoice: Bool { chatVoiceContext != nil && config?.capabilities.chatMedia != false }
+  func setChatVoiceActive(_ active: Bool) {
+    if chatVoiceActive != active { chatVoiceActive = active; invalidateChatVoice() }
+  }
+  func invalidateChatVoice() { chatVoiceActivation = UUID() }
+  func acceptsChatVoice(_ context: ChatVoiceContext) -> Bool {
+    guard let current = chatVoiceContext else { return false }
+    return current.owner == context.owner && current.activation == context.activation
+      && current.workspaceGeneration == context.workspaceGeneration
+  }
+  var transcribeChatVoiceOnSend: Bool { transcribeNewVoice && (config == nil || canTranscribeVoice) }
+  /// Stage first, then revalidate the starting context before accepting any
+  /// delayed Send. A changed draft keeps the audio for the next explicit Send.
+  func finishChatVoice(_ handoff: ChatVoiceHandoff, original: URL, draft: AudioDraft,
+    duration: Double, transcribe: Bool) async -> ChatVoiceFinishResult {
+    let context = handoff.context
+    guard !Task.isCancelled, acceptsChatVoice(context),
+      handoff.canFinish(recordingID: draft.id, owner: draft.identity) else { return .retained }
+    guard await stageChatMedia(original, mime: "audio/mp4", createdAt: draft.createdAt, timezone: draft.timezone,
+      recordingID: draft.id, transcribe: transcribe, duration: duration) else { return .retained }
+    guard let current = chatVoiceContext, current.owner == context.owner,
+      let audio = current.media.first(where: { $0.recordingID == draft.id }) else { return .retained }
+    let withoutAudio = ChatVoiceContext(owner: current.owner, activation: current.activation,
+      workspaceGeneration: current.workspaceGeneration, text: current.text, reference: current.reference,
+      referenceRevision: current.referenceRevision, replyRevision: current.replyRevision,
+      media: current.media.filter { $0.id != audio.id }, analyzeImages: current.analyzeImages)
+    guard !Task.isCancelled, handoff.canFinish(recordingID: draft.id, owner: draft.identity),
+      withoutAudio == context, handoff.submit() else { return .attached }
+    await sendMessage(deliveryInBackground: true)
+    return chatMedia.contains(where: { $0.id == audio.id }) ? .attached : .sent
   }
   func scheduleChatDraftSave(immediate: Bool = false) {
     guard let owner = state?.identity else { return }

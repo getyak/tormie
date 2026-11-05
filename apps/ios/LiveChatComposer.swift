@@ -4,10 +4,13 @@ import UniformTypeIdentifiers
 
 struct LiveMessageComposer: View {
   @Bindable var store: WorkspaceStore
+  @Bindable var chatVoice: ChatVoiceController
+  var isActive = true
+  var maximumVoiceHeight: CGFloat = 420
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var source: SourcePresentation?
-  private enum AttachmentDestination { case photos, files, text }
+  private enum AttachmentDestination { case photos, files, text, voice }
   @State private var attachmentDestination: AttachmentDestination?
   @State private var attachments = false
   @State private var photos = false
@@ -21,8 +24,12 @@ struct LiveMessageComposer: View {
   @State private var importTask: Task<Void, Never>?
   @Namespace private var sourceZoom
   @FocusState private var focused: Bool
-  private var canAttach: Bool { store.config?.capabilities.chatMedia == true }
-  private var busy: Bool { importing || store.preparingChatMedia || store.savingMessage }
+  private var canAttach: Bool { store.config?.capabilities.chatMedia != false }
+  private var busy: Bool { importing || store.preparingChatMedia || store.savingMessage || chatVoice.finishing }
+  private var primary: ChatComposerPrimary {
+    chatVoice.active ? .voice : ChatComposerPrimary.resolve(text: store.messageDraft,
+      hasReference: store.reference != nil, hasMedia: !store.chatMedia.isEmpty, canRecord: store.canRecordChatVoice)
+  }
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       if let quote = ChatReplyText.split(store.messageDraft) {
@@ -47,27 +54,50 @@ struct LiveMessageComposer: View {
         Text(error).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("chat-draft-error")
       }
+      if let error = chatVoice.capture.error {
+        Text(error).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+      }
+      if let notice = chatVoice.notice {
+        Text(notice).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("chat-voice-notice")
+      }
       inputBar
+        .padding(6).background(.white, in: RoundedRectangle(cornerRadius: 28))
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .overlay(alignment: .bottom) {
+          if chatVoice.active, !voice {
+            VoiceRecordingModule(capture: chatVoice.capture, store: store, cancelArmed: chatVoice.cancelArmed,
+              holding: chatVoice.holding, locked: chatVoice.locked,
+              maximumHeight: maximumVoiceHeight, progress: chatVoice.progress,
+              finish: { chatVoice.finish(store) }, cancel: { chatVoice.interrupt(explicitCancel: true) },
+              allowDeferredTranscription: true, finishing: chatVoice.finishing)
+              .padding(.bottom, 68).transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+          }
+        }
 
       if !typeSize.isAccessibilitySize && (draftBody.utf8.count > 240 || draftBody.contains("\n")) {
-        Button { focused = false; editor = true } label: { Label("Expand draft", systemImage: "arrow.up.left.and.arrow.down.right").font(.caption).frame(minHeight: 44) }
+        Button(action: openEditor) { Label("Expand draft", systemImage: "arrow.up.left.and.arrow.down.right").font(.caption).frame(minHeight: 44) }
           .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityIdentifier("chat-expand-draft")
       }
-    }.padding(10).background(.white, in: RoundedRectangle(cornerRadius: 26))
-      .glassEffect(.regular, in: .rect(cornerRadius: 26)).padding(.horizontal, 12)
+    }.padding(.horizontal, 12)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.reference?.contextKey)
       .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: attachments)
       .task(id: store.state?.identity.storageKey) { await store.prepareChatDraft() }
+      .task(id: store.voiceCaptionContextKey) { chatVoice.bind(store) }
       .onChange(of: store.messageDraft) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.reference) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.chatMedia) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.analyzeChatImages) { _, _ in store.scheduleChatDraftSave() }
-      .onChange(of: store.replySelectionRevision) { _, _ in attachments = false; focused = true }
-      .onDisappear { importTask?.cancel(); store.scheduleChatDraftSave(immediate: true) }
+      .onChange(of: store.replySelectionRevision) { _, _ in attachments = false; if !chatVoice.active { focused = true } }
+      .onChange(of: isActive) { _, active in if !active { chatVoice.interrupt() } }
+      .onChange(of: chatVoice.capture.recording) { old, recording in
+        if old, !recording, !chatVoice.finishing { chatVoice.interrupt() }
+      }
+      .onDisappear { importTask?.cancel(); chatVoice.interrupt(); store.scheduleChatDraftSave(immediate: true) }
       .sheet(isPresented: $attachments, onDismiss: {
         let destination = attachmentDestination; attachmentDestination = nil
         guard pickerOwner == store.state?.identity else { return }
-        switch destination { case .photos: photos = true; case .files: files = true; case .text: focused = true; case nil: break }
+        switch destination { case .photos: photos = true; case .files: files = true; case .text: focused = true; case .voice: voice = true; case nil: break }
       }) {
         NativeAttachmentPanel(title: "Add to message", textTitle: "Message", disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
           photos: { attachmentDestination = .photos; attachments = false },
@@ -77,9 +107,11 @@ struct LiveMessageComposer: View {
             let owner = pickerOwner
             guard owner == store.state?.identity else { return }
             if await store.stageChatMedia(url, mime: mime), owner == store.state?.identity { attachments = false }
-          }, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: true)
+          }, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: true,
+          voice: { attachmentDestination = .voice; attachments = false })
       }
       .onChange(of: store.state?.identity) { _, _ in
+        chatVoice.interrupt()
         importTask?.cancel(); importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
         attachmentDestination = nil; pickerOwner = nil; picked = []
       }
@@ -120,7 +152,7 @@ struct LiveMessageComposer: View {
       .alert("Attached originals", isPresented: $originalInfo) { Button("OK", role: .cancel) {} } message: {
         Text("Sending also keeps originals in Records. Photo understanding shares only a smaller viewing copy after you enable it and Send. Voice transcription is a separate action. Your typed words stay separate.")
       }
-      .sheet(isPresented: $voice) { ChatVoiceSheet(store: store) }
+      .sheet(isPresented: $voice) { ChatVoiceSheet(store: store, voice: chatVoice) }
       .sheet(isPresented: $editor) { ChatFullDraftEditor(store: store) }
       .sheet(item: $source) { selected in
         LiveSourceSheet(store: store, source: selected.reference, referencedAssets: store.referenceAssets(for: selected.reference))
@@ -130,6 +162,7 @@ struct LiveMessageComposer: View {
 if let reference = store.reference {
         HStack(alignment: .center, spacing: 4) {
           Button {
+            stopForPresentation()
             source = SourcePresentation(reference: reference, originID: "draft:" + reference.contextKey)
           } label: { ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true) }
             .buttonStyle(.plain)
@@ -152,51 +185,63 @@ if let reference = store.reference {
         messageField
         HStack(spacing: 10) {
           attachmentMenu
-          voiceButton
-          Button { focused = false; editor = true } label: { icon("arrow.up.left.and.arrow.down.right", size: 44) }
+          Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
             .buttonStyle(.plain).accessibilityLabel("Expand draft")
+            .accessibilityIdentifier("chat-expand-draft")
           Spacer(minLength: 0)
-          sendButton
+          primaryButton
         }
       }
     } else {
-      HStack(alignment: .bottom, spacing: 6) { attachmentMenu; messageField; voiceButton; sendButton }
+      HStack(alignment: .bottom, spacing: 6) { leadingActions; messageField; primaryButton }
     }
   }
   private var messageField: some View {
-    TextField(typeSize.isAccessibilitySize ? "Message" : "Message Tormie", text: Binding(
+    TextField("Message Tormie", text: Binding(
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
-      }), prompt: Text(typeSize.isAccessibilitySize ? "Message" : "Message Tormie")
+      }), prompt: Text(store.canRecordChatVoice ? "Type or hold to talk" : "Message Tormie")
         .foregroundColor(Color(red: 0.40, green: 0.45, blue: 0.42)), axis: .vertical)
       .font(.callout).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
       .padding(.vertical, 11).focused($focused)
       .submitLabel(.return).textInputAutocapitalization(.sentences)
       .accessibilityLabel("Message Tormie").accessibilityIdentifier("message-draft")
       .onKeyPress(keys: [.return], phases: .down) { press in
-        guard press.modifiers.contains(EventModifiers.command) else { return .ignored }
+        guard press.modifiers.contains(EventModifiers.command), keyboardEnabled else { return .ignored }
         send(); return .handled
       }
   }
+  private var keyboardEnabled: Bool {
+    isActive && !editor && !attachments && !photos && !files && !voice && source == nil
+      && !busy && (chatVoice.active || store.canSendChat)
+  }
   private var draftBody: String { ChatReplyText.split(store.messageDraft)?.body ?? store.messageDraft }
+  private var leadingActions: some View { HStack(spacing: 4) { attachmentMenu } }
   @ViewBuilder private var attachmentMenu: some View {
     if canAttach {
       Button {
+        if !attachments { stopForPresentation() }
         focused = false
         pickerOwner = store.state?.identity
         attachments.toggle()
-      } label: { icon(attachments ? "xmark" : "plus", size: 44) }
-        .buttonStyle(TormiePressStyle()).disabled(busy)
+      } label: { icon(attachments ? "xmark" : "plus", size: 44).background(liveSurface, in: Circle()) }
+        .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active)
         .accessibilityLabel(attachments ? "Close attachments" : "Attach an original")
         .accessibilityIdentifier("chat-attach")
     }
   }
-  @ViewBuilder private var voiceButton: some View {
-    if canAttach {
-      Button { focused = false; voice = true } label: { icon("mic", size: 44) }
-        .buttonStyle(.plain).disabled(busy || store.chatMedia.count >= ChatMediaStore.maximumItems)
-        .accessibilityLabel("Record a voice message").accessibilityIdentifier("chat-voice")
-    }
+  @ViewBuilder private var primaryButton: some View {
+    if primary == .voice {
+      DirectVoiceControl(active: chatVoice.active, recording: chatVoice.capture.recording,
+        action: { chatVoice.handle($0, store: store) }, cancelArmed: { chatVoice.cancelArmed = $0 },
+        holding: { chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
+        tap: { focused = false; chatVoice.handsFree(store) }, activation: .hold,
+        interrupted: { chatVoice.interrupt() }, symbolTint: .white,
+        label: chatVoice.active ? "Send recording" : "Record a voice message",
+        hint: "Hold and release to send. Slide up to lock or left to cancel. Tap to record hands-free.", identifier: "chat-voice")
+        .frame(width: 44, height: 44).background(liveInk, in: Circle())
+        .disabled(busy || !isActive || (!chatVoice.active && !store.canRecordChatVoice))
+    } else { sendButton }
   }
   private var sendButton: some View {
     Button(action: send) {
@@ -211,7 +256,14 @@ if let reference = store.reference {
     Image(systemName: name).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
       .foregroundStyle(liveInk).frame(width: size, height: size).contentShape(Rectangle())
   }
-  private func send() { guard !busy, store.canSendChat else { return }; Task { await store.sendMessage() } }
+  private func openEditor() { stopForPresentation(); focused = false; editor = true }
+  private func stopForPresentation() { chatVoice.interrupt(); store.invalidateChatVoice() }
+  private func send() {
+    guard isActive, !busy, store.chatVoiceContext != nil else { return }
+    if chatVoice.active { chatVoice.finish(store); return }
+    guard store.canSendChat else { return }
+    Task { await store.sendMessage() }
+  }
 }
 
 private struct ChatFullDraftEditor: View {

@@ -25,6 +25,7 @@ struct ChatLocalImage: View {
   var height: CGFloat = 60
   var thumbnail = false
   var opensViewer = false
+  @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   @Environment(\.verticalSizeClass) private var verticalSize
   @State private var availableWidth: CGFloat = 280
   @State private var photoPresentation: PhotoPresentation?
@@ -45,12 +46,12 @@ struct ChatLocalImage: View {
     }.frame(height: fittedHeight).clipShape(RoundedRectangle(cornerRadius: 12))
       .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { availableWidth = max(1, $0) }
       .gesture(TapGesture().onEnded {
-        if opensViewer, let image { photoPresentation = PhotoPresentation(image: image) }
+        if opensViewer, let image { beforeOriginalPresentation(); photoPresentation = PhotoPresentation(image: image) }
       }, including: opensViewer ? .all : .none)
       .fullScreenCover(item: $photoPresentation) { PhotoViewer(image: $0.image) }
       .accessibilityLabel("Attached photo, " + media.filename)
       .modifier(PhotoAccessibility(enabled: opensViewer, open: {
-        if let image { photoPresentation = PhotoPresentation(image: image) }
+        if let image { beforeOriginalPresentation(); photoPresentation = PhotoPresentation(image: image) }
       }))
       .task(id: media.id) {
         guard let file = try? await store.chatMediaURL(media) else { return }
@@ -319,12 +320,13 @@ struct ChatDraftMediaTray: View {
   @ScaledMetric(relativeTo: .caption2) private var noteHeight = 14
   @Bindable var store: WorkspaceStore
   @State private var preview: ChatMediaDraft?
+  @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   var body: some View {
     ScrollView(.horizontal) {
       HStack(alignment: .top, spacing: 10) {
         ForEach(store.chatMedia) { media in
           VStack(spacing: 4) {
-            Button { preview = media } label: {
+            Button { beforeOriginalPresentation(); preview = media } label: {
               if media.kind == "image" { ChatLocalImage(store: store, media: media, thumbnail: true).frame(width: 60) }
               else {
                 VStack(spacing: 4) {
@@ -402,34 +404,33 @@ private struct ChatDraftPreviewSheet: View {
 
 struct ChatVoiceSheet: View {
   @Bindable var store: WorkspaceStore
-  @State private var capture = VoiceCapture()
+  @Bindable var voice: ChatVoiceController
   @State private var recordingViewport: CGFloat = 560
-  @State private var busy = false
-  @State private var recordingTask: Task<Void, Never>?
+  @State private var attaching = false
   @State private var attemptedAutomaticStart = false
   @State private var work: Task<Void, Never>?
   @State private var attachedID: UUID?
   @Environment(\.dismiss) private var dismiss
+  private var capture: VoiceCapture { voice.capture }
+  private var busy: Bool { attaching || voice.finishing }
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          if capture.recording || capture.starting {
-            VoiceRecordingModule(capture: capture, store: store, cancelArmed: false, holding: false,
+          if voice.active {
+            VoiceRecordingModule(capture: capture, store: store, cancelArmed: voice.cancelArmed, holding: false,
               locked: true, maximumHeight: max(140, recordingViewport - 40),
-              finish: { work = Task { await finishAndSend() } },
-              cancel: { recordingTask?.cancel(); capture.cancel(); dismiss() })
+              finish: { voice.finish(store) }, cancel: { voice.interrupt(explicitCancel: true) },
+              allowDeferredTranscription: true, finishing: voice.finishing)
           } else {
             Label("A voice message", systemImage: "mic").font(.title2).padding(.top, 12)
-            Button {
-              attachedID = nil; recordingTask?.cancel(); recordingTask = Task { await capture.start() }
-            } label: {
+            Button { attachedID = nil; voice.handsFree(store) } label: {
               Label("Start recording", systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
-            }.buttonStyle(.borderedProminent).disabled(busy)
+            }.buttonStyle(.borderedProminent).disabled(busy || !store.canRecordChatVoice)
             LiveCaptionPreview(capture: capture)
-            VoiceTranscriptionChoice(store: store)
+            VoiceTranscriptionChoice(store: store, allowDeferred: true)
           }
-          if !capture.recording, let url = capture.savedURL {
+          if !voice.active, let url = capture.savedURL {
             ChatAudioPlayer(localURL: url).id(url)
             Button("Attach original recording") { work = Task { await attach(transcribe: false) } }
               .buttonStyle(.borderedProminent).frame(minHeight: 44).disabled(busy)
@@ -438,10 +439,9 @@ struct ChatVoiceSheet: View {
                 .frame(minHeight: 44).disabled(busy)
             }
           }
-          if let error = capture.error ?? store.composerError {
-            Text(error).font(.footnote).foregroundStyle(.red)
-          }
-          if !capture.drafts.isEmpty, !capture.recording {
+          if let notice = voice.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+          if let error = capture.error ?? store.composerError { Text(error).font(.footnote).foregroundStyle(.red) }
+          if !capture.drafts.isEmpty, !voice.active {
             DisclosureGroup("Recordings on this device") {
               LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(capture.drafts) { draft in
@@ -460,35 +460,22 @@ struct ChatVoiceSheet: View {
         }.padding(20)
       }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { recordingViewport = $0 }
         .navigationTitle("Voice message").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { recordingTask?.cancel(); work?.cancel(); capture.stop(); dismiss() } } }
-    }.task(id: store.state?.identity.storageKey) {
-      capture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { work?.cancel(); voice.interrupt(); dismiss() } } }
+    }.task {
+      voice.bind(store)
       guard !attemptedAutomaticStart else { return }
       attemptedAutomaticStart = true
-      NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
-      await capture.start()
+      // Recovery is an inspection intent. Keep the retained player visible;
+      // only a fresh entry with no recoverable original starts automatically.
+      if capture.savedURL == nil { voice.handsFree(store) }
     }
-      .onChange(of: store.config?.voice?.liveCaptions) { _, _ in
-        capture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true)
-      }
-      .onDisappear { recordingTask?.cancel(); capture.stop() }
-  }
-  private func finishAndSend() async {
-    guard !busy else { return }
-    busy = true
-    defer { busy = false }
-    let id = capture.selectedID
-    await capture.finish()
-    guard !Task.isCancelled, capture.selectedID == id, let url = capture.savedURL, let draft = capture.selected, draft.identity == store.state?.identity else { return }
-    guard await store.stageChatMedia(url, mime: "audio/mp4", createdAt: draft.createdAt, timezone: draft.timezone,
-      recordingID: draft.id, transcribe: store.canTranscribeVoice && store.transcribeNewVoice, duration: capture.duration) else { return }
-    await store.sendMessage(deliveryInBackground: true)
-    if store.chatMedia.isEmpty { dismiss() }
+      .onChange(of: voice.sentRevision) { _, _ in dismiss() }
+      .onDisappear { work?.cancel(); voice.interrupt() }
   }
   private func attach(transcribe: Bool) async {
-    guard let url = capture.savedURL, let draft = capture.selected, draft.identity == store.state?.identity else { return }
-    busy = true
-    defer { busy = false }
+    guard let url = capture.savedURL, let draft = capture.selected, draft.identity == store.chatVoiceContext?.owner else { return }
+    attaching = true
+    defer { attaching = false }
     if attachedID == nil {
       guard await store.stageChatMedia(url, mime: "audio/mp4", createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id) else { return }
       attachedID = store.chatMedia.last?.id
