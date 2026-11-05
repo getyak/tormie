@@ -19,6 +19,13 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_build_jobs_are_bounded_and_can_be_serial_on_shared_host(self):
+        self.assertEqual(audit.build_jobs({}), 2)
+        self.assertEqual(audit.build_jobs({'TORMIE_QA_XCODE_JOBS': '1'}), 1)
+        for value in ['0', '3', '-1', 'unbounded', '1;other']:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                audit.build_jobs({'TORMIE_QA_XCODE_JOBS': value})
+
     def test_pause_requires_explicit_owner_exception_and_marker_stays_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

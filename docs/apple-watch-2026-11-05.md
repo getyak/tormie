@@ -2,7 +2,7 @@
 
 The owner approved the voice-first design, then requested implementation and publication to the existing Private Preview internal TestFlight group. They selected live text while recording and user-requested reminders first. This extends the design's originally deferred live-text scope; it does not authorize automatic processing of recovered or historical originals.
 
-**Published November 5, 2026:** **0.1.16 / build 1017**, immutable tag `v0.1.16` at `249fb85a7f433373418bf83dc803c2e97304525f`. Independent Apple readback confirmed **VALID / INTERNAL_ONLY / Private Preview / IN_BETA_TESTING**, automatic internal distribution, no public link and exact committed English testing notes. [PR #31](https://github.com/getyak/tormie/pull/31) remains open because hosted checks cannot start under GitHub's billing restriction; publication used the owner's passing serial local acceptance path.
+**Published November 5, 2026:** **0.1.16 / build 1017**, immutable tag `v0.1.16` at `249fb85a7f433373418bf83dc803c2e97304525f`. Independent Apple readback confirmed **VALID / INTERNAL_ONLY / Private Preview / IN_BETA_TESTING**, automatic internal distribution, no public link and exact committed English testing notes. At publication, [PR #31](https://github.com/getyak/tormie/pull/31) remained open because hosted checks could not start under GitHub's billing restriction; publication used the owner's passing serial local acceptance path. The PR and GET-390 hold the subsequent CI/merge status.
 
 ## Implemented behavior
 
