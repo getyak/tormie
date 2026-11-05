@@ -77,7 +77,7 @@ struct LiveMessageComposer: View {
             let owner = pickerOwner
             guard owner == store.state?.identity else { return }
             if await store.stageChatMedia(url, mime: mime), owner == store.state?.identity { attachments = false }
-          }, onPreparing: { importing = $0 })
+          }, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: true)
       }
       .onChange(of: store.state?.identity) { _, _ in
         importTask?.cancel(); importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
