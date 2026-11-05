@@ -26,7 +26,7 @@ struct ShareCardStudio: View {
             stylePicker
             Picker("Format", selection: $options.format) {
               ForEach(ShareCardFormat.allCases) { Text($0.title).tag($0) }
-            }.pickerStyle(.menu).frame(minHeight: 44)
+            }.pickerStyle(.menu).frame(minHeight: 44).accessibilityIdentifier("share-card-format")
             HStack {
               Image(systemName: "textformat.size").accessibilityHidden(true)
               Slider(value: $options.textSize, in: 32...60, step: 2).accessibilityLabel("Card text size")

@@ -668,6 +668,34 @@ import XCTest
     snapshot("new-reply-follow")
   }
 
+  func test23ShareCardFormatsAndSystemCancellation() {
+    launch()
+    app.buttons["record-more-" + firstID].tap()
+    XCTAssertTrue(app.buttons["record-focus-share"].waitForExistence(timeout: 5))
+    app.buttons["record-focus-share"].tap()
+    let studio = app.navigationBars["Share a moment"]
+    XCTAssertTrue(studio.waitForExistence(timeout: 8))
+    for format in ["Square · 1:1", "Story · 9:16", "Portrait · 4:5"] {
+      let picker = app.buttons["share-card-format"]
+      for _ in 0..<4 { if picker.isHittable { break }; app.swipeUp(velocity: .slow) }
+      XCTAssertTrue(picker.isHittable)
+      picker.tap()
+      app.buttons[format].tap()
+      let share = app.buttons["Share image"]
+      let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: share)
+      XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
+      share.tap()
+      let close = app.buttons["Close"].firstMatch
+      XCTAssertTrue(close.waitForExistence(timeout: 10))
+      snapshot("share-system-" + format.components(separatedBy: " ").first!.lowercased())
+      close.tap()
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: share)], timeout: 8), .completed)
+      XCTAssertTrue(studio.exists)
+    }
+    studio.buttons["Done"].tap()
+    XCTAssertTrue(app.buttons["record-focus-edit"].waitForExistence(timeout: 5))
+  }
+
   func test22QuietMessageActionsAndReaction() {
     let sentinel = "SYNTHETIC GET-389 quiet action " + UUID().uuidString
     control("message", ["text": sentinel])
