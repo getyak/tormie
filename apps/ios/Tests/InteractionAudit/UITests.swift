@@ -340,6 +340,14 @@ import XCTest
   }
   func test11CloseRowBeforePaging() throws {
     launch()
+    // This app retains owner-bound drafts across launches. Establish an empty
+    // reference through normal UI before testing whether a canceled swipe adds one.
+    conversation()
+    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
+    XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
+    records()
+    waitPage("Records", target: firstCard)
     revealFirstReference()
     // Reverse the partial trailing reveal over the card body, not its action.
     let y = firstCard.frame.midY / app.frame.height
