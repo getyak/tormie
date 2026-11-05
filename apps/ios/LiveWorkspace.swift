@@ -645,7 +645,6 @@ struct AccountWorkspace: View {
   private var captureDock: some View {
     let shortcuts = CaptureShortcuts.decode(storedShortcuts)
     return WorkspaceCaptureChrome(appearance: controls.appearance, actions: shortcuts, shortcut: shortcut)
-      .accessibilityIdentifier("capture-toolbar")
       .sensoryFeedback(.impact(weight: .light), trigger: voiceCapture.recording) { _, recording in recording }
       .task(id: voiceNotice) {
         guard let notice = voiceNotice else { return }
