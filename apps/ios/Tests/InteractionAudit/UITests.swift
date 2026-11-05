@@ -1005,6 +1005,108 @@ import XCTest
     input.tap(); input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
   }
 
+  func syntheticSavedMessages() async throws -> [[String: Any]] {
+    let auth = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as! [String: Any]
+    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/api/v1/messages")!)
+    request.setValue("Bearer " + (auth["access_token"] as! String), forHTTPHeaderField: "Authorization")
+    request.setValue((auth["user"] as! [String: Any])["id"] as? String, forHTTPHeaderField: "X-Tormie-User-ID")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    return try XCTUnwrap(body?["messages"] as? [[String: Any]])
+  }
+
+  func replaceChatDraft(_ input: XCUIElement, with text: String) {
+    input.tap()
+    let value = (input.value as? String).flatMap { $0 == "Message Tormie" ? nil : $0 } ?? ""
+    if !value.isEmpty {
+      input.press(forDuration: 1.0)
+      let menuItem = app.menuItems["Select All"].firstMatch
+      let menuButton = app.buttons["Select All"].firstMatch
+      let selection = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        menuItem.isHittable || menuButton.isHittable
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [selection], timeout: 5), .completed,
+        "Replacing a retained multiline draft requires native Select All, independent of caret position")
+      if menuItem.isHittable { menuItem.tap() }
+      else if menuButton.isHittable { menuButton.tap() }
+      else { return }
+      input.typeText(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text)
+    } else if !text.isEmpty { input.typeText(text) }
+    let replaced = (input.value as? String).flatMap { $0 == "Message Tormie" ? nil : $0 } ?? ""
+    XCTAssertEqual(replaced, text, "Native replacement must establish the exact intended draft")
+  }
+
+  func test30ChatTimeThenFullReplyPreservesDraft() async throws {
+    let sentinel = "SYNTHETIC GET-411 short saved message " + UUID().uuidString
+    control("message", ["text": sentinel])
+    let messages = try await syntheticSavedMessages()
+    let saved = try XCTUnwrap(messages.first { ($0["text"] as? String)?.contains(sentinel) == true })
+    let id = try XCTUnwrap(saved["id"] as? String)
+    launch(); conversation()
+    let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch
+    let input = app.textFields["Message Tormie"]
+    if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
+    let draft = "SYNTHETIC GET-411 retain this body " + UUID().uuidString
+    let old = (input.value as? String).flatMap { $0 == "Message Tormie" ? nil : $0 } ?? ""
+    replaceChatDraft(input, with: draft)
+    showReplyActions(target)
+    let before = try await referenceStatus()
+    let selectedBefore = try currentRunEvents().filter { $0["event"] as? String == "chat-reply-selected" }.count
+    let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -56, dy: 0)),
+      withVelocity: .slow, thenHoldForDuration: 1.2)
+    XCTAssertFalse(app.buttons["chat-remove-quote"].exists, "A time-only drag cannot prepare a quote")
+    XCTAssertEqual(input.value as? String, draft)
+    snapshot("chat-short-time-released")
+    for attempt in 1...2 {
+      showReplyActions(target)
+      let fullStart = target.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
+      fullStart.press(forDuration: 0.05, thenDragTo: fullStart.withOffset(CGVector(dx: -160, dy: 0)),
+        withVelocity: .slow, thenHoldForDuration: 1.2)
+      XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
+      XCTAssertEqual(input.value as? String, draft, "Full Reply must retain the typed body")
+      let events = try currentRunEvents().filter { $0["event"] as? String == "chat-reply-selected" }
+      XCTAssertEqual(events.count, selectedBefore + attempt, "Each independent full gesture selects exactly once")
+      XCTAssertEqual(events.last?["id"] as? String, id)
+      XCTAssertTrue(app.keyboards.firstMatch.exists, "An intentional Reply refocuses its composer")
+      try await assertNoReferenceDispatch(since: before)
+      snapshot("chat-full-reply-\(attempt)")
+    }
+    app.buttons["chat-remove-quote"].tap()
+    showReplyActions(target); target.press(forDuration: 0.65)
+    XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4))
+    app.buttons["Reply"].tap()
+    XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 4))
+    try await assertNoReferenceDispatch(since: before)
+    app.buttons["chat-remove-quote"].tap()
+    replaceChatDraft(input, with: old)
+  }
+
+  func test31LongChatReplyWithLargeTextAndReducedMotion() async throws {
+    let sentinel = "SYNTHETIC GET-411 long saved message " + UUID().uuidString
+    control("message", ["text": sentinel + "\n\n" + String(repeating: "A long synthetic paragraph keeps its original words. 中文 🌿\n\n", count: 70)])
+    let messages = try await syntheticSavedMessages()
+    let saved = try XCTUnwrap(messages.first { ($0["text"] as? String)?.contains(sentinel) == true })
+    let id = try XCTUnwrap(saved["id"] as? String)
+    launch(reduced: true, accessibility: true); conversation()
+    if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
+    let before = try await referenceStatus()
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.42))
+    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -56, dy: 0)),
+      withVelocity: .slow, thenHoldForDuration: 1.2)
+    XCTAssertFalse(app.buttons["chat-remove-quote"].exists)
+    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -160, dy: 0)),
+      withVelocity: .slow, thenHoldForDuration: 1.2)
+    XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
+    let events = try currentRunEvents().filter { $0["event"] as? String == "chat-reply-selected" }
+    XCTAssertEqual(events.count, 1)
+    XCTAssertEqual(events.last?["id"] as? String, id)
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("chat-long-large-reduced-reply")
+    app.buttons["chat-remove-quote"].tap()
+  }
+
   func test23CaptureButtonsAndTextDraft() {
     launch()
     snapshot("capture-dock-before-assertion")

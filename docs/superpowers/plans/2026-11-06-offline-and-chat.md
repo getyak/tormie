@@ -48,22 +48,22 @@
 - [x] Research system `swipeActions` and pager priority.
 - [x] Document native trailing full-swipe behavior and cancellation/accessibility boundaries.
 - [x] Exercise real native gestures: reveal, reverse/cancel, full swipe, exact-version unsent reference and page navigation.
-- [ ] Independent review, relevant native checks, commit and PR.
+- [x] Independent review, relevant native checks, commit and PR.
 
 ## Task 3 — GET-411: Full-swipe Reply and quiet time
 
 **Files:** `ChatMessageActions.swift`, `LiveWorkspace.swift`, shared gesture state if needed, native interaction tests.
 
-- [ ] Research and document progressive timestamp/reply presentation with clear release/cancel semantics.
-- [ ] Implement unsent quote reply while preserving code/table scrolling, selection and page gestures.
-- [ ] Verify repeated/reversed drags, long messages, timestamps and accessibility alternatives.
+- [x] Research and document progressive timestamp/reply presentation with clear release/cancel semantics.
+- [x] Implement unsent quote reply while preserving code/table scrolling, selection and page gestures.
+- [x] Verify repeated/reversed policy, long messages, timestamps and accessible menu alternatives; actual same-touch reversal/VoiceOver remain unverified.
 - [ ] Independent review, relevant native checks, commit and PR.
 
 ## Task 4 — GET-412: Typing and hold-to-talk composer
 
 **Files:** `LiveChatComposer.swift`, shared capture controls/core and composer interaction tests as needed.
 
-- [ ] Research the supplied visual reference and existing native voice lifecycle.
+- [x] Research the supplied visual reference and existing native voice lifecycle.
 - [ ] Implement one coherent capsule: attachment entry, typing/hold hint, hold-to-talk and voice-to-send transition.
 - [ ] Verify permission denial, release/cancel/lock, IME, keyboard, drafts, media and larger text.
 - [ ] Independent review, relevant native checks, commit and PR.
@@ -73,7 +73,7 @@
 **Files:** Native emoji/reaction entry, existing `server/reaction-tool.mjs`, `server/personality.mjs` and related contracts/tests, scoped MCP only if needed.
 
 - [x] The owner selected Unicode emoji messages and message reactions; stickers are outside this request.
-- [ ] Research modern conversational expression and inspect existing service/tool capabilities before adding APIs.
+- [x] Research modern conversational expression and inspect existing service/tool capabilities before adding APIs.
 - [ ] Implement the selected input and Agent behavior, preserving original text, causal scope and atomic reaction/reply outcomes.
 - [ ] Run host/service checks and native flow tests; independently review and fix P0/P1; commit and PR.
 

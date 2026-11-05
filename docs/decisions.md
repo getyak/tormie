@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-06 — Reveal chat time, continue to Reply
+
+The owner requested a short leftward chat drag to reveal time and a continued drag to prepare Reply on normal release. Extend the existing single timestamp recognizer, preserve nested horizontal scrolling and rightward paging, and keep menu/accessibility alternatives. Cancellation, retreat, selection, inactivity, reuse and identity changes cannot quote. Reply attaches the current saved message to the current owner-bound unsent draft; it preserves typed body and attachments and does not send or request AI. See the [design](superpowers/specs/2026-11-06-chat-swipe-reply-design.md) and [actual verification boundaries](chat-swipe-reply-2026-11-06.md).
+
 ## 2026-11-06 — Native trailing Reference and full swipe
 
 The owner requested a partial right-to-left Notes swipe to expose Reference and a continued native full swipe to reference directly. Keep SwiftUI trailing swipe actions, mirror semantic trailing in RTL, and prioritize row opening/closing over paging only for card touches. Card-free horizontal paging and explicit navigation remain available. Reference continues to attach an exact-version source without sending, starting AI or replacing typed text; menu and VoiceOver actions remain. See [the design](superpowers/specs/2026-11-06-native-reference-design.md) and [actual verification boundaries](native-reference-2026-11-06.md). This supersedes the earlier leading, tap-only action and leftward card-origin paging direction.
