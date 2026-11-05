@@ -7,6 +7,8 @@ import { motion } from './workspace-motion.mjs';
 import { openProductFeedback } from './product-feedback.mjs';
 import { paintIssue, clearIssue } from './workspace-feedback.mjs';
 import { mountCardWorkspace } from './workspace-cards.mjs';
+import { noteDocument, conversationDocument } from './share-core.mjs';
+import { openShareStudio } from './share-studio.mjs';
 
 const api = new TormieAPI();
 const outbox = new Outbox();
@@ -14,6 +16,7 @@ let workspaceLayout;
 let composerControls;
 let quietWorkspace;
 let cardWorkspace;
+let shareStudio;
 const $ = selector => document.querySelector(selector);
 const state = { user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
 let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
@@ -146,6 +149,7 @@ function authGate(message = '', unavailable = false) {
   state.captureMutation = null; state.messageMutation = null;
   pendingAuthAttempt?.stop('superseded'); pendingAuthAttempt?.finish();
   quietWorkspace?.dispose(); quietWorkspace = null;
+  shareStudio?.dispose(); shareStudio = null;
   composerControls?.dispose(); composerControls = null;
   cardWorkspace?.dispose(); cardWorkspace = null;
   workspaceLayout?.dispose(); workspaceLayout = null;
@@ -356,6 +360,7 @@ function enhanceWorkspace() {
     onOriginal: id => openOriginal(id),
     onReference: id => { const record = state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
     onEdit: id => { const record = state.records.find(item => recordID(item) === id); if (record) editOriginal(record); },
+    onShare: id => { const record = state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },
   });
   composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => mediaRecorder, getSelectedMedia: () => selectedMedia });
   $('#captureStatus').textContent = '';
@@ -373,6 +378,7 @@ function clearSearch() {
   searchRecords(); $('#queryInput').focus();
 }
 function shell() {
+  shareStudio?.dispose(); shareStudio = null;
   quietWorkspace?.dispose(); quietWorkspace = null;
   composerControls?.dispose(); composerControls = null;
   cardWorkspace?.dispose(); cardWorkspace = null;
@@ -653,8 +659,41 @@ function conversationSource(source, assistant = false) {
 function renderMessages() {
   $('#messageList').innerHTML = state.messages.length ? state.messages.map(message => `<article data-message-id="${token(message.id)}" class="message ${message.role === 'assistant' ? 'assistant' : 'user'}"><span class="companion-author">${message.role === 'assistant' ? '<tormie-companion state="idle"></tormie-companion>' : ''}<span class="author">${message.role === 'assistant' ? 'Tormie · AI' : 'You'}</span></span><p class="message-body">${esc(messageText(message))}</p>${(message.sources || message.references || []).length ? (message.role === 'assistant' ? `<details class="message-sources"><summary>Sources</summary>${(message.sources || message.references || []).map(source => conversationSource(source, true)).join('')}</details>` : `<div class="message-sources" aria-label="Referenced sources">${(message.sources || message.references || []).map(source => conversationSource(source)).join('')}</div>`) : ''}${message.status === 'failed' ? '<p class="inline-error">The reply did not finish. Your message was saved.</p>' : ''}</article>`).join('') : '<div class="workspace-empty companion-empty"><button type="button" class="quiet-button" id="browseRecords">Browse records</button></div>';
   document.querySelectorAll('[data-source-record]').forEach(button => button.onclick = () => openOriginal(button.dataset.sourceRecord, button.dataset.sourceVersion));
+  for (const row of document.querySelectorAll('[data-message-id]')) {
+    const actions = document.createElement('div'); actions.className = 'share-message-actions';
+    const share = document.createElement('button'); share.type = 'button'; share.className = 'quiet-button'; share.textContent = 'Share card';
+    share.setAttribute('aria-label', 'Share this message as a card');
+    share.onclick = () => shareDocument(conversationDocument(state.messages, new Set([row.dataset.messageId])));
+    const select = document.createElement('button'); select.type = 'button'; select.className = 'quiet-button'; select.textContent = 'Select messages';
+    select.onclick = () => selectSharingMessages(row.dataset.messageId);
+    actions.append(share, select); row.append(actions);
+  }
   if ($('#browseRecords')) $('#browseRecords').onclick = () => document.dispatchEvent(new CustomEvent('tormie:browse-records'));
   if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length;
+}
+function shareDocument(document) {
+  shareStudio?.dispose();
+  const owner = state.user?.id, epoch = state.epoch;
+  if (!owner) return;
+  shareStudio = openShareStudio({ document, isCurrent: () => state.user?.id === owner && state.epoch === epoch });
+}
+function selectSharingMessages(firstID) {
+  const owner = state.user?.id, epoch = state.epoch;
+  // Selection is deliberately bounded to the messages visible on this page.
+  const messages = state.messages.slice();
+  dialog('Share a conversation', `<p class="dialog-note">Choose messages from this loaded page. Only their words will appear on your cards.</p><div id="shareMessageChoices">${messages.map((message, index) => `<label class="share-selection-row"><input type="checkbox" value="${index}" ${message.id === firstID ? 'checked' : ''}><span><strong>${message.role === 'assistant' ? 'Tormie' : 'You'}</strong>${esc(messageText(message).slice(0, 240) || 'No message text')}${messageText(message).length > 240 ? '…' : ''}</span></label>`).join('')}</div><div class="dialog-actions"><button id="previewConversationShare" class="solid-button">Preview cards</button></div>`);
+  const expectedDialog = dialogRevision;
+  const preview = $('#previewConversationShare');
+  const update = () => { preview.disabled = !$('#shareMessageChoices input:checked'); };
+  $('#shareMessageChoices').onchange = update;
+  update();
+  preview.onclick = () => {
+    if (state.user?.id !== owner || state.epoch !== epoch || dialogRevision !== expectedDialog) return;
+    const selected = new Set([...document.querySelectorAll('#shareMessageChoices input:checked')].map(input => messages[Number(input.value)].id));
+    if (!selected.size) return;
+    $('#accountDialog').close();
+    shareDocument(conversationDocument(messages, selected));
+  };
 }
 function mediaKind(mime = '') { return mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'file'; }
 function selectFiles(files) {

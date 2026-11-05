@@ -2,8 +2,8 @@ import Photos
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The system picker needs no library permission. Recent thumbnails are an
-/// optional, explicit read-access path, including the user's limited selection.
+/// The system picker needs no library permission. Chat requests recent-photo
+/// access on open; other capture surfaces retain their explicit opt-in.
 struct ChatAttachmentPicker: View {
   let disabled: Bool
   let photos: () -> Void
@@ -12,6 +12,7 @@ struct ChatAttachmentPicker: View {
   let selectRecent: (URL, String) async -> Void
   let onPreparing: (Bool) -> Void
   var textTitle = "Text"
+  var requestsPhotoAccessOnOpen = false
   @State private var recent: [PHAsset] = []
   @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
   @State private var loading = false
@@ -39,12 +40,12 @@ struct ChatAttachmentPicker: View {
           }
         }.scrollIndicators(.hidden).frame(height: 76).accessibilityIdentifier("chat-recent-photos")
       } else if !allowed {
-        if authorization == .notDetermined {
+        if authorization == .notDetermined, !requestsPhotoAccessOnOpen {
           Button {
             Task { authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite); refresh() }
           } label: { Label("Show recent photos", systemImage: "photo.on.rectangle").font(.footnote).frame(minHeight: 44) }
             .disabled(disabled || loading).accessibilityIdentifier("chat-enable-recent-photos")
-        } else {
+        } else if authorization != .notDetermined {
           Text("Use Photos to choose from your library.").font(.caption).foregroundStyle(.secondary)
         }
       } else {
@@ -61,7 +62,13 @@ struct ChatAttachmentPicker: View {
       }
       if let failure { Text(failure).font(.caption).foregroundStyle(.secondary) }
     }.padding(12).background(liveSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 20))
-      .task { refresh() }.onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
+      .task {
+        if requestsPhotoAccessOnOpen, PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
+          _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        }
+        guard !Task.isCancelled else { return }
+        refresh()
+      }.onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
       .onDisappear { activeRequest = nil; work?.cancel(); onPreparing(false) }
       .accessibilityElement(children: .contain).accessibilityIdentifier("chat-attachment-tray")
   }
@@ -142,6 +149,7 @@ struct NativeAttachmentPanel: View {
   let text: () -> Void
   let selectRecent: (URL, String) async -> Void
   let onPreparing: (Bool) -> Void
+  var requestsPhotoAccessOnOpen = false
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
@@ -150,7 +158,8 @@ struct NativeAttachmentPanel: View {
         VStack(alignment: .leading, spacing: 12) {
           Text("Photos, files, or words").font(.headline)
           ChatAttachmentPicker(disabled: disabled, photos: photos, files: files,
-            text: text, selectRecent: selectRecent, onPreparing: onPreparing, textTitle: textTitle)
+            text: text, selectRecent: selectRecent, onPreparing: onPreparing, textTitle: textTitle,
+            requestsPhotoAccessOnOpen: requestsPhotoAccessOnOpen)
         }.padding(20)
       }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }

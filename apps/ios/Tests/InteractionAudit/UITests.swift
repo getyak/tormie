@@ -72,6 +72,24 @@ import XCTest
     app.buttons["workspace-menu"].tap(); app.buttons["Back to records"].tap()
     XCTAssertTrue(firstCard.waitForExistence(timeout: 10))
   }
+  func openChatAttachments(expectingPhotoPrompt: Bool = false) {
+    app.buttons["chat-attach"].tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    let appeared = alert.waitForExistence(timeout: expectingPhotoPrompt ? 8 : 2)
+    if expectingPhotoPrompt { XCTAssertTrue(appeared, "Opening + must request Photos access without another tap") }
+    if appeared {
+      let deny = alert.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Don't Allow", "Don’t Allow")).firstMatch
+      if !deny.exists {
+        let diagnostic = ["title": alert.label, "buttons": alert.buttons.allElementsBoundByIndex.map(\.label)] as [String: Any]
+        try? JSONSerialization.data(withJSONObject: diagnostic, options: .prettyPrinted).write(to: URL(fileURLWithPath: root + "/" + phase + "-photos-alert.json"))
+      }
+      XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "photo")).firstMatch.exists, "Expected a Photos-specific permission request")
+      XCTAssertTrue(deny.exists, "Expected the Photos permission alert")
+      deny.tap()
+      XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+    }
+    XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
+  }
   func drag(from: CGVector, to: CGVector, duration: TimeInterval = 0.2, velocity: Double = 500) {
     app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to), withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: duration)
   }
@@ -269,6 +287,7 @@ import XCTest
     waitPage("Conversation", target: app.textFields["Message Tormie"])
   }
   func test12ReturnToLatestAndAttachmentTray() {
+    app.resetAuthorizationStatus(for: .photos)
     // Earlier cases intentionally append replies. Name this case's actual
     // latest message rather than assuming the seed's message 99 is still last.
     let newestText = "Return-to-latest sentinel " + phase
@@ -284,8 +303,7 @@ import XCTest
     XCTAssertTrue(firstCard.isHittable)
     XCTAssertFalse(app.buttons["records-latest"].exists)
     conversation()
-    let attach = app.buttons["chat-attach"]
-    attach.tap()
+    openChatAttachments(expectingPhotoPrompt: true)
     XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 4))
     XCTAssertTrue(app.buttons["Files"].exists)
     XCTAssertTrue(app.buttons["Message"].exists)
@@ -343,6 +361,10 @@ import XCTest
     XCTAssertTrue(card.waitForExistence(timeout: 20))
     XCTAssertTrue(card.buttons["voice-play"].firstMatch.exists)
     snapshot("voice-saved-card")
+    card.press(forDuration: 0.7)
+    XCTAssertTrue(app.buttons["record-focus-original"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-focus-transcribe"].exists, "An original written caption must not offer replacement by ASR")
+    app.buttons["record-focus-close"].tap()
   }
 
   // Explicitly opt-in: files are prepared only after confirming the dedicated
@@ -531,15 +553,17 @@ import XCTest
     XCTAssertTrue(original.label.hasSuffix("A calm place to keep an original thought. "))
     let focused = app.descendants(matching: .any)["focused-record-card-" + firstID].firstMatch
     XCTAssertFalse(focused.buttons["Show More"].exists)
+    XCTAssertFalse(app.buttons["record-focus-transcribe"].exists, "Ordinary text has no audio to transcribe")
     content.swipeUp()
     XCTAssertTrue(app.buttons["record-focus-edit"].isHittable)
     XCTAssertTrue(app.buttons["record-focus-original"].isHittable)
     app.buttons["record-focus-copy"].tap()
     XCTAssertTrue(app.staticTexts["Copied"].exists)
     app.buttons["record-focus-share"].tap()
-    XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 5) || app.buttons["Copy"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.navigationBars["Share a moment"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.images["share-card-preview"].waitForExistence(timeout: 5) || app.otherElements["share-card-preview"].waitForExistence(timeout: 5))
     snapshot("focused-record-share")
-    let closeShare = app.buttons["Close"].firstMatch
+    let closeShare = app.navigationBars["Share a moment"].buttons["Done"]
     XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
     closeShare.tap()
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["record-focus-edit"])
@@ -548,6 +572,26 @@ import XCTest
     XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 8))
     app.buttons["Cancel"].tap()
     XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+  }
+  func test26LongPressVoiceRetranscription() {
+    app.launchEnvironment = ["TORMIE_QA_RECORD_TRANSCRIPTION": "1", "TORMIE_QA_RUN": runName]
+    app.launch()
+    let card = app.descendants(matching: .any)["record-card-39700000-0000-4000-8000-000000000001"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 15)); card.press(forDuration: 0.7)
+    snapshot("voice-held-before-assertion")
+    let action = app.buttons["record-focus-transcribe"]
+    XCTAssertTrue(action.waitForExistence(timeout: 5)); XCTAssertTrue(action.isHittable)
+    XCTAssertTrue(action.label.contains("Transcribe again")); action.tap()
+    let busy = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: action)
+    XCTAssertEqual(XCTWaiter.wait(for: [busy], timeout: 2), .completed)
+    XCTAssertTrue(app.staticTexts["record-full-text"].label.contains("previous recognized words"))
+    XCTAssertTrue(app.staticTexts["Your audio and previous text are kept. Try again later."].waitForExistence(timeout: 6))
+    snapshot("voice-retranscription-failed")
+    XCTAssertTrue(action.isEnabled); action.tap()
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'revised recognized words'"), object: app.staticTexts["record-full-text"])
+    XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 6), .completed)
+    XCTAssertTrue(action.isEnabled)
+    snapshot("voice-retranscription-updated")
   }
   func test16FocusedRecordLargeTextAndReducedMotion() {
     launch(reduced: true, large: true, accessibility: true)
@@ -611,7 +655,7 @@ import XCTest
   func test20RepeatedKeyboardDismissal() {
     launch(); conversation()
     for round in 0..<3 {
-      app.buttons["chat-attach"].tap()
+      openChatAttachments()
       XCTAssertTrue(app.buttons["Message"].waitForExistence(timeout: 4))
       app.buttons["Message"].tap()
       let input = app.textFields["Message Tormie"]
@@ -654,6 +698,76 @@ import XCTest
     snapshot("new-reply-follow")
   }
 
+  func test24PhotosFullAccessAndForegroundRefresh() {
+    app.resetAuthorizationStatus(for: .photos)
+    launch(); conversation()
+    app.buttons["chat-attach"].tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    XCTAssertTrue(alert.waitForExistence(timeout: 8))
+    let allow = alert.buttons["Allow Full Access"]
+    XCTAssertTrue(allow.exists)
+    allow.tap()
+    if alert.waitForExistence(timeout: 1), alert.buttons["Allow Full Access"].exists { alert.buttons["Allow Full Access"].tap() }
+    XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+    let recents = app.descendants(matching: .any)["chat-recent-photos"].firstMatch
+    XCTAssertTrue(recents.waitForExistence(timeout: 3) || app.staticTexts["No recent photos yet."].waitForExistence(timeout: 3))
+    XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 5))
+    XCTAssertTrue(recents.exists || app.staticTexts["No recent photos yet."].exists)
+    app.navigationBars["Add to message"].buttons["Done"].tap()
+  }
+
+  func test25DeniedPhotosKeepsSystemPickerAndDoesNotReprompt() {
+    app.resetAuthorizationStatus(for: .photos)
+    launch(); conversation()
+    openChatAttachments(expectingPhotoPrompt: true)
+    app.buttons["Photos"].tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), "The system Photos picker must remain usable after denying full-library access")
+    cancel.tap()
+    XCTAssertTrue(app.buttons["chat-attach"].waitForExistence(timeout: 5))
+    app.buttons["chat-attach"].tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    XCTAssertFalse(alert.waitForExistence(timeout: 2), "Denied access must not prompt repeatedly")
+    XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
+    XCTAssertTrue(app.buttons["Photos"].exists)
+    app.navigationBars["Add to message"].buttons["Done"].tap()
+  }
+
+  func test23ShareCardFormatsAndSystemCancellation() {
+    launch()
+    app.buttons["record-more-" + firstID].tap()
+    XCTAssertTrue(app.buttons["record-focus-share"].waitForExistence(timeout: 5))
+    app.buttons["record-focus-share"].tap()
+    let studio = app.navigationBars["Share a moment"]
+    XCTAssertTrue(studio.waitForExistence(timeout: 8))
+    for format in ["Square · 1:1", "Story · 9:16", "Portrait · 4:5"] {
+      let picker = app.buttons["share-card-format"]
+      for _ in 0..<4 {
+        if picker.isHittable, picker.frame.maxY < app.buttons["Share image"].frame.minY - 8 { break }
+        app.swipeUp(velocity: .slow)
+      }
+      XCTAssertTrue(picker.isHittable)
+      XCTAssertLessThan(picker.frame.maxY, app.buttons["Share image"].frame.minY - 8, "Scroll the picker above the fixed export actions before tapping")
+      picker.tap()
+      app.buttons[format].tap()
+      let share = app.buttons["Share image"]
+      let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: share)
+      XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
+      share.tap()
+      let close = app.buttons["Close"].firstMatch
+      XCTAssertTrue(close.waitForExistence(timeout: 10))
+      snapshot("share-system-" + format.components(separatedBy: " ").first!.lowercased())
+      close.tap()
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: share)], timeout: 8), .completed)
+      XCTAssertTrue(studio.exists)
+    }
+    studio.buttons["Done"].tap()
+    XCTAssertTrue(app.buttons["record-focus-edit"].waitForExistence(timeout: 5))
+  }
+
   func test22QuietMessageActionsAndReaction() {
     let sentinel = "SYNTHETIC GET-389 quiet action " + UUID().uuidString
     control("message", ["text": sentinel])
@@ -663,7 +777,7 @@ import XCTest
     XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-actions-")).firstMatch.exists)
     target.press(forDuration: 0.65)
     XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4))
-    XCTAssertTrue(app.buttons["Share text"].exists)
+    XCTAssertTrue(app.buttons["Share card"].exists)
     XCTAssertTrue(app.buttons["Select messages"].exists)
     app.buttons["React"].tap()
     XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
@@ -686,6 +800,8 @@ import XCTest
 
   func test23CaptureButtonsAndTextDraft() {
     launch()
+    snapshot("capture-dock-before-assertion")
+    try? app.debugDescription.write(toFile: root + "/" + phase + "-capture-dock-hierarchy.txt", atomically: true, encoding: .utf8)
     let write = app.buttons["capture-shortcut-write"]
     XCTAssertTrue(write.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["capture-direct-voice"].exists)
@@ -713,7 +829,7 @@ import XCTest
     XCTAssertTrue(preview.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["capture-preview-1"].exists)
     XCTAssertTrue(app.buttons["capture-preview-2"].exists)
-    preview.tap(); app.buttons["Search records"].tap()
+    preview.tap(); app.buttons["capture-choice-0-search"].tap()
     snapshot("capture-customized-buttons")
     app.buttons["Done"].tap()
     XCTAssertTrue(app.buttons["capture-shortcut-search"].waitForExistence(timeout: 8))

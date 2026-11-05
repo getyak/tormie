@@ -379,7 +379,7 @@ struct AccountWorkspace: View {
   @State private var editingRecord: ServiceRecord?
   @State private var focusedRecord: RecordCardItem?
   @State private var focusedIdentity: WorkspaceIdentity?
-  @State private var recordShare: RecordSharePayload?
+  @State private var recordShare: ShareCardDocument?
   @State private var editingCapture: CaptureEditSelection?
   @State private var voiceCapture = VoiceCapture()
   @State private var voiceStartTask: Task<Void, Never>?
@@ -503,7 +503,7 @@ struct AccountWorkspace: View {
     }) { SystemRecordingView(requestedID: systemRecordingID, startImmediately: startSystemRecording,
       foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
     .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
-    .sheet(item: $recordShare) { RecordShareSheet(payload: $0) }
+    .sheet(item: $recordShare) { ShareCardStudio(document: $0) }
     .sheet(isPresented: $showCaptureAttachments, onDismiss: {
       guard capturePickerOwner == store.state?.identity else {
         captureAttachmentDestination = nil; recentCaptureDraft = nil; return
@@ -645,7 +645,6 @@ struct AccountWorkspace: View {
   private var captureDock: some View {
     let shortcuts = CaptureShortcuts.decode(storedShortcuts)
     return WorkspaceCaptureChrome(appearance: controls.appearance, actions: shortcuts, shortcut: shortcut)
-      .accessibilityIdentifier("capture-toolbar")
       .sensoryFeedback(.impact(weight: .light), trigger: voiceCapture.recording) { _, recording in recording }
       .task(id: voiceNotice) {
         guard let notice = voiceNotice else { return }
@@ -677,6 +676,7 @@ struct AccountWorkspace: View {
     DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
       cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 }, progress: { voiceGesture = $0 }, tap: { openShortcut(action) })
       .frame(width: 52, height: 52)
+      .accessibilityIdentifier(action == .voice ? "capture-direct-voice" : "capture-shortcut-" + action.rawValue)
   }
   private func openShortcut(_ action: CaptureShortcut) {
     guard !voiceActive else { return }
@@ -964,7 +964,7 @@ struct LiveConversation: View {
   @State private var reacting: ServiceMessage?
   private var selecting: Bool { store.selectingMessages }
   @State private var selectedMessages: Set<String> = []
-  @State private var sharingMessages: ChatSharePayload?
+  @State private var sharingMessages: ShareCardDocument?
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
   @State private var following = true
@@ -1203,7 +1203,7 @@ struct LiveConversation: View {
       if selecting { selectionShelf }
     }
     .sheet(item: $reacting) { message in ChatReactionSheet(store: store, message: message) }
-    .sheet(item: $sharingMessages) { ChatTextShareSheet(text: $0.text) }
+    .sheet(item: $sharingMessages) { ShareCardStudio(document: $0) }
     .sheet(item: $source) { selected in
       if reduceMotion {
         LiveSourceSheet(store: store, source: selected.reference,
@@ -1244,8 +1244,8 @@ struct LiveConversation: View {
       Spacer(minLength: 0)
       Button { UIPasteboard.general.string = selectedText } label: { Image(systemName: "doc.on.doc").frame(width: 44, height: 44) }
         .accessibilityLabel("Copy selected message text").disabled(selectedMessages.isEmpty)
-      Button { sharingMessages = ChatSharePayload(text: selectedText) } label: { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
-        .accessibilityLabel("Share selected message text").disabled(selectedMessages.isEmpty)
+      Button { sharingMessages = .messages(rows.compactMap(\.message), selected: selectedMessages) } label: { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
+        .accessibilityLabel("Share selected messages as cards").disabled(selectedMessages.isEmpty)
     }.padding(.horizontal, 16).background(.regularMaterial)
   }
   private func openQuote(_ reply: ChatReplyText, proxy: ScrollViewProxy) {

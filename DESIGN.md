@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+Sharing uses a local composition studio: six distinct card treatments, 4:5 / 1:1 / 9:16 formats, readable pagination and explicit message authorship. Keep originals in inspection and selected words in the composed image. Dates and the quiet Tormie signature are optional. See [the sharing design](docs/superpowers/specs/2026-11-05-sharing-design.md). This is an implemented direction, with runtime and distribution limits recorded separately.
+
 Native capture uses three configurable actions, with text inside the dock rather than an extra keyboard control. Settings previews their arrangement; text opens a quiet, flexible editor and explicit voice entry starts recording directly. Existing-session inspection stays passive. See [the capture design](docs/superpowers/specs/2026-11-05-capture-buttons-design.md) and [verification limits](docs/capture-buttons-2026-11-05.md).
 
 Latest native voice direction: [focused voice and card actions](docs/superpowers/specs/2026-11-04-voice-focus-design.md) supersedes the Transcript disclosure and long-press expansion. Show recognized text above compact original audio, keep live Doubao text visible during capture, and lift a held card into a full scrolling preview with separate actions. Glass belongs to the floating capture controls; records remain readable content surfaces. Provenance stays in inspection. See [implementation and verification](docs/native-voice-focus-2026-11-04.md) for actual delivery status.

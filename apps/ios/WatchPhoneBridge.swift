@@ -7,8 +7,8 @@ import WatchConnectivity
 @MainActor @Observable final class WatchPhoneBridge: NSObject, WCSessionDelegate {
   static let shared = WatchPhoneBridge()
   private(set) var connected = false
+  private(set) var connectionState: WatchPhoneConnectionState = .checking
   private(set) var pendingCount = 0
-  private(set) var liveTextAllowed = false
   var notice: String?
   var error: String?
   @ObservationIgnored private weak var store: WorkspaceStore?
@@ -32,38 +32,32 @@ import WatchConnectivity
   func bind(_ store: WorkspaceStore, context: SystemCaptureContext) {
     self.store = store
     let changed = self.context != context
-    if changed { stopCaption(); error = nil; notice = nil; retryCount = 0; sentReceipts = [:] }
+    if changed { stopCaption(); error = nil; notice = nil; pendingCount = 0; retryCount = 0; sentReceipts = [:] }
     self.context = context
-    do {
-      if let known = try inbox.binding(context: context) {
-        let binding = try inbox.approve(context: context, liveTextAllowed: known.liveTextAllowed)
-        liveTextAllowed = binding.liveTextAllowed; connected = true; publish(binding)
-      } else { connected = false; liveTextAllowed = false; publish(nil) }
-    } catch { self.error = "Watch connection could not be refreshed. Existing recordings are kept." }
+    refreshConnection()
     if changed { Task { await resume() } }
   }
-  func connect() {
+  func refreshConnection() {
+    guard WCSession.isSupported() else { connected = false; connectionState = .unsupported; return }
+    let session = WCSession.default
+    let signedIn = context.map(accepts) ?? false
+    let state = WatchPhoneConnectionState(supported: true, activated: session.activationState == .activated,
+      paired: session.isPaired, installed: session.isWatchAppInstalled, signedIn: signedIn, reachable: session.isReachable)
+    guard signedIn, session.activationState == .activated else { connected = false; connectionState = state; return }
     do {
       let expected = try current()
-      guard WCSession.default.activationState == .activated, WCSession.default.isPaired else { throw WatchCaptureError.unavailable }
-      let binding = try inbox.approve(context: expected, liveTextAllowed: liveTextAllowed)
-      connected = true; publish(binding); error = nil
-      notice = "Watch connected. Retained recordings for this account can sync."
-      Task { await resume() }
-    } catch { self.error = error.localizedDescription }
+      guard let binding = try inbox.connect(context: expected, paired: session.isPaired, installed: session.isWatchAppInstalled)
+      else { connected = false; connectionState = state; return }
+      connected = true; connectionState = state; error = nil; publish(binding)
+    } catch { connected = false; connectionState = .needsAttention; self.error = "Watch connection could not be refreshed. Existing recordings are kept." }
   }
-  func setLiveText(_ enabled: Bool) {
-    do {
-      let expected = try current()
-      guard connected else { liveTextAllowed = enabled; return }
-      let next = try inbox.approve(context: expected, liveTextAllowed: enabled)
-      liveTextAllowed = enabled
-      if !enabled { stopCaption() }
-      publish(next)
-    } catch { self.error = error.localizedDescription }
+  func retryConnection() {
+    if WCSession.isSupported(), WCSession.default.activationState != .activated { activate() }
+    refreshConnection(); sentReceipts = [:]; retryCount = 0; notice = nil
+    Task { await resume() }
   }
   func invalidate() {
-    context = nil; store = nil; connected = false; liveTextAllowed = false; pendingCount = 0
+    context = nil; store = nil; connected = false; connectionState = .signedOut; pendingCount = 0
     stopCaption(); retry?.cancel(); retry = nil; notice = nil
     do { try inbox.deactivate(); publish(nil) }
     catch { self.error = "Watch access could not be closed. Open Tormie again to retry." }
@@ -238,6 +232,7 @@ import WatchConnectivity
     var reply = WatchReply(requestID: request.id)
     do {
       try request.validate()
+      if request.kind == .hello { refreshConnection() }
       let expected = try current()
       guard let binding = try inbox.binding(context: expected) else { throw WatchCaptureError.connect }
       if request.kind != .hello {
@@ -306,12 +301,17 @@ import WatchConnectivity
   nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
     Task { @MainActor in if let context = self.context, let store = self.store { self.bind(store, context: context); await self.resume() } }
   }
-  nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
+  nonisolated func sessionDidBecomeInactive(_ session: WCSession) {
+    Task { @MainActor in self.stopCaption(); self.connected = false; self.connectionState = .checking }
+  }
   nonisolated func sessionDidDeactivate(_ session: WCSession) {
-    Task { @MainActor in self.stopCaption(); session.activate() }
+    Task { @MainActor in self.stopCaption(); self.connected = false; self.connectionState = .checking; session.activate() }
   }
   nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
-    Task { @MainActor in if session.isReachable { await self.resume() } }
+    Task { @MainActor in self.refreshConnection(); await self.resume() }
+  }
+  nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+    Task { @MainActor in self.refreshConnection(); await self.resume() }
   }
   nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
     guard let data = message["tormie.request"] as? Data, let request = try? WatchWire.decode(WatchRequest.self, data: data) else { replyHandler([:]); return }

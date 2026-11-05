@@ -1,12 +1,24 @@
 # Decisions
 
+## 2026-11-05 — Automatic Watch setup and explicit voice retranscription
+
+The owner requested live text on by default, a useful frictionless Watch connection and retranscription from a long-pressed iOS voice module. The signed-in iPhone now automatically connects its paired, installed companion; settings show actual setup/reachability states and recovery rather than mandatory connection/consent controls. New recordings use Doubao when available, while retained/recovered originals preserve their own processing intent. iOS audio record actions offer Transcribe / Transcribe again with shared progress, failure retention and current-version/written-caption guards. See [implementation and verification](watch-voice-simplicity-2026-11-05.md); prior published builds and pending Simulator/device/distribution gates remain separate.
+
+## 2026-11-05 — Request recent-photo access directly from chat
+
+The owner requested removing the extra recent-photo permission button in Chat. Opening Chat's + attachment panel now requests Photos access when authorization is undetermined, then refreshes recent images for full or limited access. Denied or restricted access retains the system Photos picker without repeat permission requests. This applies to Chat; the Records attachment panel retains its explicit opt-in. First-request denial, full access, foreground restoration and denied system-picker/no-repeat checks subsequently passed in Simulator. [0.1.17 publication](testflight.md) has verified Apple internal installability; limited selection, changed Settings authorization and physical-device behavior remain separate.
+
+## 2026-11-05 — Share words as composed image cards
+
+The owner requested artistic, meaningful sharing for records and chat, with more visual styles instead of file-first output. The implementation uses a local preview studio for notes, individual messages and explicitly selected conversations. Six styles and three image formats share full-text pagination, optional dates/signatures and secondary exact-text copying. Source notes, Memory, attachments and filenames are excluded from automatic card composition; explicit original-file recovery remains in inspection. No public hosting or model processing is introduced. See [the design](superpowers/specs/2026-11-05-sharing-design.md) and [delivery evidence](sharing-2026-11-05.md) for actual verification boundaries.
+
 ## 2026-11-05 — Configurable native capture and direct voice entry
 
 The owner requested text as one of the three configurable capture actions and voice entry without another Start tap. Preserve chosen shortcut order, remove the extra keyboard control and open a focused text editor only on selection. Explicit new-voice routes start once in the foreground; session inspection never starts a replacement recording. Pending preparation remains request-owned and cancellable, while already-started audio continues when its presentation closes. See [implementation and delivery gates](capture-buttons-2026-11-05.md); source changes and type checks do not establish Simulator, system-surface or TestFlight acceptance.
 
 ## 2026-11-05 — Quiet everyday chat and explicit reactions
 
-The owner requested smoother populated entry, minimal bubbles, grouped and swipe-revealed times, richer held-message actions, emoji feedback, native attachment selection and visible writing. The [implementation and review record](everyday-chat-2026-11-04.md) keeps source-design scores distinct from runtime acceptance. Reactions are typed metadata, never rewritten user text or authorization for external actions. A bounded App reaction tool and scoped MCP action are separate capabilities; original records, exact source inspection and owner-bound drafts remain preserved. Heavy local acceptance remains behind the existing host pause.
+The owner requested smoother populated entry, minimal bubbles, grouped and swipe-revealed times, richer held-message actions, emoji feedback, native attachment selection and visible writing. The [implementation and review record](everyday-chat-2026-11-04.md) keeps source-design scores distinct from runtime acceptance. Reactions are typed metadata, never rewritten user text or authorization for external actions. A bounded App reaction tool and scoped MCP action are separate capabilities; original records, exact source inspection and owner-bound drafts remain preserved. The later serial local acceptance and 0.1.17 publication are recorded in [TestFlight delivery](testflight.md); deployment of the reaction service capability remains separate.
 
 ## 2026-11-04 — Contained native conversation and explicit reply quotes
 

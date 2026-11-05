@@ -15,6 +15,7 @@ jobs:
     env:
       TORMIE_LOCAL_CI_HEAD: ${{ vars.TORMIE_LOCAL_CI_HEAD }}
       TORMIE_LOCAL_CI_BASE: ${{ vars.TORMIE_LOCAL_CI_BASE }}
+      TORMIE_LOCAL_CI_REASON: ${{ vars.TORMIE_LOCAL_CI_REASON }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

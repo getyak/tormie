@@ -28,7 +28,7 @@ def stage(root, name, args):
 
 
 def validate_summary(data, suite):
-    total, minimum = {'iphone': (26, 22), 'watch': (4, 4)}[suite]
+    total, minimum = {'iphone': (31, 27), 'watch': (4, 4)}[suite]
     if (data.get('result') != 'Passed' or data.get('failedTests') != 0
             or data.get('expectedFailures', 0) != 0 or data.get('totalTestCount') != total
             or data.get('passedTests', 0) < minimum
@@ -67,7 +67,7 @@ def phone(root):
     try:
         stage(root, 'iphone-ui', ['python3', 'apps/ios/Tests/InteractionAudit/run.py', '--artifact', root,
               '--phase', 'ci', '--device', device, '--fresh-app', '--inside-session', '--pause-exception-reason',
-              'GET-390 owner authorized continued serial acceptance and actual CI on 2026-11-05'])
+              os.environ.get('TORMIE_LOCAL_CI_REASON', '')])
         summarize(root, root / 'ci.xcresult', 'iphone-ui-summary.json', 'iphone')
     finally:
         for bundle in [os.environ['TORMIE_QA_BUNDLE'], os.environ['TORMIE_QA_BUNDLE'] + '.tests.xctrunner']:
@@ -95,6 +95,8 @@ def main():
     if os.environ.get('GITHUB_REPOSITORY') != 'getyak/tormie': raise SystemExit('Unexpected repository.')
     actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip()
     if actual != os.environ.get('TORMIE_LOCAL_CI_HEAD'): raise SystemExit('Checkout differs from the reviewed head.')
+    if (Path.home() / '.agent-pause').exists() and not os.environ.get('TORMIE_LOCAL_CI_REASON', '').strip():
+        raise SystemExit('The host pause requires an explicit task-specific acceptance authorization.')
     command(['git', 'merge-base', '--is-ancestor', os.environ['TORMIE_LOCAL_CI_BASE'], 'HEAD'])
     if len(sys.argv) == 3:
         root = Path(sys.argv[2]).resolve()
@@ -106,7 +108,7 @@ def main():
     subprocess.run([str(STORAGE), 'resources'])
     subprocess.run([str(STORAGE), 'audit'])
     if shutil.disk_usage(REPO).free < 30 * 1024**3: raise SystemExit('Reclaim completed artifacts before native CI.')
-    root = Path(subprocess.check_output([str(STORAGE), 'new-artifact', 'GET-390-github-native'], text=True).strip()).resolve()
+    root = Path(subprocess.check_output([str(STORAGE), 'new-artifact', 'tormie-native-ci'], text=True).strip()).resolve()
     with open(os.environ['GITHUB_ENV'], 'a') as env: env.write('TORMIE_NATIVE_ARTIFACT=' + str(root) + '\n')
     build = REPO / 'apps/ios/build'
     if build.exists() or build.is_symlink(): raise SystemExit('Preserve the existing build directory; CI needs a fresh checkout.')
@@ -116,7 +118,7 @@ def main():
     env.update(IOS_XCODE_JOBS='1', TORMIE_QA_XCODE_JOBS='1', TORMIE_QA_BUNDLE='com.tormie.qa.ci' + env['GITHUB_RUN_ID'],
                TORMIE_EXTENSION_BUILD_ROOT=str(root / 'extensions'))
     command([GUARD, 'run', '--profile', 'primary', '--timeout', '2000', '--', sys.executable, __file__, '--phone', root], env=env)
-    command([GUARD, 'run', '--profile', 'watch', '--reason', 'GET-390 real serial GitHub CI Watch UI', '--timeout', '600',
+    command([GUARD, 'run', '--profile', 'watch', '--reason', 'Tormie real serial GitHub CI Watch UI', '--timeout', '600',
              '--', sys.executable, __file__, '--watch', root], env=env)
 
 

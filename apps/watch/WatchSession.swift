@@ -94,7 +94,7 @@ enum WatchRoute: Hashable, Identifiable {
       guard epoch == contextEpoch else { return }
       if let context = response.context { receive(context) }
       error = nil; queueOriginals()
-    } catch { if binding == nil { self.error = "Open Tormie on iPhone and connect this Watch." } }
+    } catch { if binding == nil { self.error = "Open Tormie on iPhone and sign in. Your Watch connects automatically." } }
   }
   private func receive(_ envelope: WatchContextEnvelope) {
     guard envelope.version == 1 else { return }
@@ -113,7 +113,8 @@ enum WatchRoute: Hashable, Identifiable {
     } catch { self.error = error.localizedDescription }
   }
   func startRecording() async {
-    guard let binding, binding.isValid() else { await refreshConnection(); return }
+    if binding?.isValid() != true { await refreshConnection() }
+    guard let binding, binding.isValid() else { return }
     guard recorder.policy.canNavigate else { return }
     route = nil; reminder = nil; error = nil; captionText = ""; captionPhase = .connecting
     await recorder.start()

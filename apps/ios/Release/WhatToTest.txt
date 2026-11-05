@@ -1,19 +1,16 @@
 Tormie — Private Preview
 
-New in 0.1.16 — Apple Watch:
-• Install Tormie using the Watch app on iPhone, then open Tormie Settings → Apple Watch and connect the same account. Tap Record on Watch, speak, and Finish. The original audio saves on Watch first; capture does not send a conversation message.
-• Record without a phone connection, close and reopen Watch, then reconnect iPhone. Check the distinct On Watch, On iPhone and Synced to Tormie states, the original audio, its capture time and absence of duplicate records after repeated reconnects.
-• Enable Live text with Doubao on iPhone to preview new Watch recordings and prepare a final transcript after the original syncs. Try Chinese, English, mixed speech and emoji. Live words should stay above Finish at ordinary and larger text sizes. If the phone/service connection pauses, audio keeps recording; tap the paused words to retry. Original audio and derived text stay separate.
-• Interrupt a Watch recording and check its recovered original in Recents. Recovered recordings are not transcribed automatically; request text on iPhone when wanted. A failed local save must keep its original and offer a retry, including after account disconnection.
-• Set a reminder for an exact record version on iPhone. With a paired, unlocked Watch and the appropriate phone lock state, check the private generic notification, exact-version opening, Snooze 1 hour and Mark reviewed. A new notification must not change the target of an open reminder. Lost responses and repeated taps should not move the same snooze again.
-• Check larger text, VoiceOver, Always On privacy, haptics, microphone quality, interruptions and background recording on a real Watch. Offline capture requires the phone-verified account lease to remain valid; reopen iPhone to verify it when requested. Signing out must protect retained originals from other accounts.
+New in this preview:
+• Install Tormie on your paired Apple Watch and sign in on iPhone. Watch should connect automatically, without a Connect button or text-setting step. Reopen either app, install/reinstall the companion and briefly lose the connection. Settings should distinguish pairing, installation and app availability, with a useful recovery action when needed.
+• New Watch recordings show live Doubao words by default when iPhone and the configured service are available. Finish must remain reachable as text changes. Live text can pause/retry while original audio continues; no conversation message is sent. Offline and interrupted originals stay recoverable and recovered recordings are never transcribed automatically.
+• Hold a saved iPhone voice card and choose Transcribe or Transcribe again. Previous words stay visible during work and after failure. Repeated taps and another presentation/version of the same recording must share progress. Retry should create a new derived version while preserving original audio and previous versions. Written original captions and ordinary text must not offer replacement by speech recognition.
 
-Retained iPhone checks:
-• Browse a populated workspace, reverse direction and return to your reading position. Conversation paging, time reveal, held-message actions, exact sources and multi-selection should remain usable.
-• Use the native attachment panel for Photos, Files and Message/Write. Recover an unsent attachment draft and caption. Reaction controls remain dependent on the matching service capability; this release does not deploy a service update.
-• Hold to record, slide left to cancel or up for hands-free recording. Check rapid release, interruption, offline sending, recovered drafts and original playback. iPhone live words follow their own saved preference; final iPhone transcription is a separate choice.
-• Try Shortcuts, widgets, quick capture, original-only sharing, deliberate screen-locked recording and exact-version reminders. Explicit sign-out, revocation and account changes must protect each account's originals.
+Retained iPhone features:
+• Configure the three capture buttons, including text, and check their settings preview. Text opens its focused editor; an explicit new-voice shortcut starts directly after permission. Opening an existing session must not start another recording. Preserve custom choices, cancellation and unsent originals.
+• Open Conversation + for first-use Photos permission. Check full, limited and denied access, foreground refresh and system-picker fallback. Permission alone must not upload or interpret a photo.
+• Share notes, messages or selected conversations as composed image cards. Check six styles, portrait/square/story formats, pagination, optional dates/signature and system-share cancellation/retry. Include only selected saved words and authors.
+• Check populated Records/Conversation, quoted replies, unsent drafts, scrolling, keyboard dismissal, playback, offline sending, exact-version reminders and sign-out/account isolation. On Watch, reminders can be snoozed for an hour or marked reviewed.
 
-Use synthetic content. WatchConnectivity file/user-info transfer, mirrored notifications, hardware audio, ASR quality, haptics, battery and physical frame pacing require paired-device acceptance; synthetic Simulator results do not establish those behaviors.
+Use synthetic content. Real paired Watch/iPhone transport, microphone/ASR quality, notifications, haptics, VoiceOver speech, battery and physical frame pacing need device acceptance; Simulator checks do not establish them.
 
-This build uses the existing Private Preview internal group and approved private-network service. Connect to that network before signing in. No new tester, public link, external beta review or App Store submission is included.
+Existing Private Preview internal group and approved private-network service only. No new tester, public link, external beta review, App Store submission or service deployment.

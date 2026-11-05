@@ -103,7 +103,7 @@ struct LiveRecordRow: View {
       if let audioAsset {
         if !record.text.isEmpty { originalText.padding(.bottom, 4) }
         ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, compact: true)
-        if record.meta?.transcriptionFailed == true {
+        if record.meta?.transcriptionFailed == true || transcriptionState != .idle {
           transcriptionRecovery
         }
       } else if !record.text.isEmpty {
@@ -153,7 +153,8 @@ struct LiveRecordRow: View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
         Image(systemName: "text.bubble").foregroundStyle(.secondary)
-        Text(transcriptionState == .inProgress ? "Turning audio into text…" : "Audio saved. Text unavailable.")
+        Text(transcriptionState == .inProgress ? "Turning audio into text…"
+          : (record.text.isEmpty ? "Audio saved. Text unavailable." : "Couldn’t update the text."))
           .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
         if transcriptionState == .inProgress { ProgressView().controlSize(.small) }
@@ -169,7 +170,7 @@ struct LiveRecordRow: View {
         }
       }.font(.caption).frame(minHeight: 44)
       if transcriptionState == .failed {
-        Text("Couldn’t get the text. Your audio is safe; try again later.")
+        Text(record.text.isEmpty ? "Your audio is safe; try again later." : "Your audio and previous text are kept. Try again later.")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
     }
@@ -200,14 +201,11 @@ struct FocusedRecordView: View {
   let onEdit: () -> Void
   let onRetryTranscription: ((UUID) async -> Bool)?
   var transcriptionState: SavedVoiceTextState = .idle
-  var onShare: (RecordSharePayload) -> Void
+  var onShare: (ShareCardDocument) -> Void
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var copied = false
   @State private var contentHeight: CGFloat = 200
-  @State private var sharing = false
-  @State private var shareError: String?
-  @State private var shareTask: Task<Void, Never>?
   @AccessibilityFocusState private var closeFocused: Bool
   var body: some View {
     GeometryReader { geometry in
@@ -248,7 +246,6 @@ struct FocusedRecordView: View {
       .accessibilityAddTraits(.isModal)
       .accessibilityIdentifier("record-focus")
       .accessibilityAction(.escape, onClose)
-      .onDisappear { shareTask?.cancel() }
       .task { closeFocused = true }
       .sensoryFeedback(.impact(weight: .light), trigger: item.id)
   }
@@ -256,8 +253,8 @@ struct FocusedRecordView: View {
     VStack(spacing: 0) {
       HStack(spacing: 4) {
         Button(action: prepareShare) {
-          actionLabel(sharing ? "Preparing…" : "Share", symbol: sharing ? "hourglass" : "square.and.arrow.up", stacked: true)
-        }.disabled(sharing).accessibilityIdentifier("record-focus-share")
+          actionLabel("Share card", symbol: "square.and.arrow.up", stacked: true)
+        }.accessibilityIdentifier("record-focus-share")
         Button {
           UIPasteboard.general.string = item.record.text; copied = true
         } label: { actionLabel(copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", stacked: true) }
@@ -266,37 +263,29 @@ struct FocusedRecordView: View {
           .accessibilityIdentifier("record-focus-edit")
       }.padding(.bottom, 4)
       Divider().padding(.horizontal, 12)
+      if item.record.canTranscribeOriginalAudio, let onRetryTranscription {
+        Button {
+          Task { @MainActor in _ = await onRetryTranscription(UUID()) }
+        } label: {
+          HStack(spacing: 0) {
+            actionLabel(transcriptionState == .inProgress ? "Transcribing…"
+              : (item.record.text.isEmpty ? "Transcribe" : "Transcribe again"), symbol: "text.bubble")
+            if transcriptionState == .inProgress { ProgressView().controlSize(.small).padding(.trailing, 16) }
+          }
+        }.disabled(transcriptionState == .inProgress)
+          .accessibilityIdentifier("record-focus-transcribe")
+      }
       Button(action: onReference) { actionLabel("Reference in conversation", symbol: "quote.bubble") }
         .accessibilityIdentifier("record-focus-reference")
       Button(action: onOpen) { actionLabel("View original and versions", symbol: "doc.text") }
         .accessibilityIdentifier("record-focus-original")
-      if let shareError { Text(shareError).font(.caption).foregroundStyle(.secondary).padding(12) }
     }.buttonStyle(TormiePressStyle())
   }
   private func actionHeight(_ height: CGFloat) -> CGFloat {
-    min(typeSize.isAccessibilitySize ? 300 : 220, height * 0.40)
+    let hasTranscription = item.record.canTranscribeOriginalAudio && onRetryTranscription != nil
+    return min(typeSize.isAccessibilitySize ? 360 : (hasTranscription ? 280 : 220), height * 0.45)
   }
-  private func prepareShare() {
-    guard !sharing else { return }
-    shareError = nil
-    guard let audio = item.record.assets?.first(where: { $0.mimeType?.hasPrefix("audio/") == true }) else {
-      if item.record.text.isEmpty { onOpen() }
-      else { onShare(RecordSharePayload(text: item.record.text, file: nil)) }
-      return
-    }
-    guard let client, let identity else { return }
-    sharing = true
-    shareTask = Task { @MainActor in
-      do {
-        let file = try await client.audioPlaybackFile(asset: audio, owner: identity)
-        guard !Task.isCancelled else { try? FileManager.default.removeItem(at: file); return }
-        onShare(RecordSharePayload(text: item.record.text, file: file))
-      } catch {
-        if !Task.isCancelled { shareError = "Couldn’t prepare the original audio. Try sharing again." }
-      }
-      sharing = false
-    }
-  }
+  private func prepareShare() { onShare(.record(item.record)) }
   private func actionLabel(_ title: String, symbol: String, stacked: Bool = false) -> some View {
     Group {
       if stacked {
@@ -308,33 +297,6 @@ struct FocusedRecordView: View {
       }
     }.padding(.vertical, 4).contentShape(RoundedRectangle(cornerRadius: 16))
   }
-}
-
-final class RecordSharePayload: Identifiable {
-  let id = UUID()
-  let text: String
-  let file: URL?
-  private var released = false
-  init(text: String, file: URL?) { self.text = text; self.file = file }
-  func finishSharing() {
-    guard !released else { return }
-    released = true
-    if let file { try? FileManager.default.removeItem(at: file) }
-  }
-  deinit { finishSharing() }
-}
-struct RecordShareSheet: UIViewControllerRepresentable {
-  let payload: RecordSharePayload
-  func makeUIViewController(context: Context) -> UIActivityViewController {
-    var items: [Any] = payload.text.isEmpty ? [] : [payload.text]
-    if let file = payload.file { items.append(file) }
-    let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
-    // Retain the exported original through system activity completion, even
-    // when an external target backgrounds the focused reading surface.
-    controller.completionWithItemsHandler = { [payload] _, _, _, _ in payload.finishSharing() }
-    return controller
-  }
-  func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 private struct ExpandableRecordText: View {

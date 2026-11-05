@@ -12,6 +12,6 @@
   <key>WKApplication</key><true/>
   <key>WKCompanionAppBundleIdentifier</key><string>com.tormie.app</string>
   <key>ITSAppUsesNonExemptEncryption</key><false/>
-  <key>NSMicrophoneUsageDescription</key><string>Save original voice notes on Watch. Enable Live text on iPhone to send new recordings for transcription.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Save original voice notes on Watch. New recordings use Doubao through your iPhone for live text and a final transcript when available.</string>
   <key>UIBackgroundModes</key><array><string>audio</string></array>
 </dict></plist>

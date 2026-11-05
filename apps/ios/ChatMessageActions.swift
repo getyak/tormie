@@ -1,15 +1,6 @@
 import SwiftUI
 import UIKit
 
-struct ChatSharePayload: Identifiable { let id = UUID(); let text: String }
-struct ChatTextShareSheet: UIViewControllerRepresentable {
-  let text: String
-  func makeUIViewController(context: Context) -> UIActivityViewController {
-    UIActivityViewController(activityItems: [text], applicationActivities: nil)
-  }
-  func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}
-
 struct ChatMessageActions: ViewModifier {
   let message: ServiceMessage?
   var reactionsAvailable: Bool
@@ -17,7 +8,7 @@ struct ChatMessageActions: ViewModifier {
   var onSelect: (() -> Void)?
   var onReact: (() -> Void)?
   var onSource: (SourceReference) -> Void
-  @State private var sharing: ChatSharePayload?
+  @State private var sharing: ShareCardDocument?
   @State private var showTime = false
   func body(content: Content) -> some View {
     content.accessibilityElement(children: .contain)
@@ -27,7 +18,7 @@ struct ChatMessageActions: ViewModifier {
       if let message {
         if let onQuote { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-        Button("Share text", systemImage: "square.and.arrow.up") { sharing = ChatSharePayload(text: ChatMessageShare.text(message)) }
+        Button("Share card", systemImage: "square.and.arrow.up") { sharing = .messages([message], selected: [message.id]) }
         if let onSelect { Button("Select messages", systemImage: "checkmark.circle", action: onSelect) }
         if reactionsAvailable, let onReact { Button("React", systemImage: "face.smiling", action: onReact) }
         Button("Show time", systemImage: "clock") { showTime = true }
@@ -38,7 +29,7 @@ struct ChatMessageActions: ViewModifier {
       if let message {
         if let onQuote { Button("Reply", action: onQuote) }
         Button("Copy") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-        Button("Share text") { sharing = ChatSharePayload(text: ChatMessageShare.text(message)) }
+        Button("Share card") { sharing = .messages([message], selected: [message.id]) }
         if let onSelect { Button("Select messages", action: onSelect) }
         if reactionsAvailable, let onReact { Button("React", action: onReact) }
         Button("Show time") { showTime = true }
@@ -50,7 +41,7 @@ struct ChatMessageActions: ViewModifier {
         }
       }
     }
-    .sheet(item: $sharing) { ChatTextShareSheet(text: $0.text) }
+    .sheet(item: $sharing) { ShareCardStudio(document: $0) }
     .alert("Message time", isPresented: $showTime) { Button("Done", role: .cancel) {} } message: {
       Text(message.flatMap { RecordTimestamp.date($0.createdAt) }.map {
         $0.formatted(date: .complete, time: .shortened)
