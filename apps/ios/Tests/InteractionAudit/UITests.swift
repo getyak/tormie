@@ -78,7 +78,12 @@ import XCTest
     let appeared = alert.waitForExistence(timeout: expectingPhotoPrompt ? 8 : 2)
     if expectingPhotoPrompt { XCTAssertTrue(appeared, "Opening + must request Photos access without another tap") }
     if appeared {
-      let deny = alert.buttons["Don't Allow"]
+      let deny = alert.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Don't Allow", "Don’t Allow")).firstMatch
+      if !deny.exists {
+        let diagnostic = ["title": alert.label, "buttons": alert.buttons.allElementsBoundByIndex.map(\.label)] as [String: Any]
+        try? JSONSerialization.data(withJSONObject: diagnostic, options: .prettyPrinted).write(to: URL(fileURLWithPath: root + "/" + phase + "-photos-alert.json"))
+      }
+      XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "photo")).firstMatch.exists, "Expected a Photos-specific permission request")
       XCTAssertTrue(deny.exists, "Expected the Photos permission alert")
       deny.tap()
       XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
@@ -668,6 +673,44 @@ import XCTest
     snapshot("new-reply-follow")
   }
 
+  func test24PhotosFullAccessAndForegroundRefresh() {
+    app.resetAuthorizationStatus(for: .photos)
+    launch(); conversation()
+    app.buttons["chat-attach"].tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    XCTAssertTrue(alert.waitForExistence(timeout: 8))
+    let allow = alert.buttons["Allow Full Access"]
+    XCTAssertTrue(allow.exists)
+    allow.tap()
+    if alert.waitForExistence(timeout: 1), alert.buttons["Allow Full Access"].exists { alert.buttons["Allow Full Access"].tap() }
+    XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+    let recents = app.descendants(matching: .any)["chat-recent-photos"].firstMatch
+    XCTAssertTrue(recents.waitForExistence(timeout: 3) || app.staticTexts["No recent photos yet."].waitForExistence(timeout: 3))
+    XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 5))
+    XCTAssertTrue(recents.exists || app.staticTexts["No recent photos yet."].exists)
+    app.navigationBars["Add to message"].buttons["Done"].tap()
+  }
+
+  func test25DeniedPhotosKeepsSystemPickerAndDoesNotReprompt() {
+    app.resetAuthorizationStatus(for: .photos)
+    launch(); conversation()
+    openChatAttachments(expectingPhotoPrompt: true)
+    app.buttons["Photos"].tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), "The system Photos picker must remain usable after denying full-library access")
+    cancel.tap()
+    XCTAssertTrue(app.buttons["chat-attach"].waitForExistence(timeout: 5))
+    app.buttons["chat-attach"].tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    XCTAssertFalse(alert.waitForExistence(timeout: 2), "Denied access must not prompt repeatedly")
+    XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
+    XCTAssertTrue(app.buttons["Photos"].exists)
+    app.navigationBars["Add to message"].buttons["Done"].tap()
+  }
+
   func test23ShareCardFormatsAndSystemCancellation() {
     launch()
     app.buttons["record-more-" + firstID].tap()
@@ -677,8 +720,12 @@ import XCTest
     XCTAssertTrue(studio.waitForExistence(timeout: 8))
     for format in ["Square · 1:1", "Story · 9:16", "Portrait · 4:5"] {
       let picker = app.buttons["share-card-format"]
-      for _ in 0..<4 { if picker.isHittable { break }; app.swipeUp(velocity: .slow) }
+      for _ in 0..<4 {
+        if picker.isHittable, picker.frame.maxY < app.buttons["Share image"].frame.minY - 8 { break }
+        app.swipeUp(velocity: .slow)
+      }
       XCTAssertTrue(picker.isHittable)
+      XCTAssertLessThan(picker.frame.maxY, app.buttons["Share image"].frame.minY - 8, "Scroll the picker above the fixed export actions before tapping")
       picker.tap()
       app.buttons[format].tap()
       let share = app.buttons["Share image"]
