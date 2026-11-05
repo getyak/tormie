@@ -158,12 +158,17 @@ private struct QARecordTranscriptionScene: View {
   @State private var focused = false
   @State private var textState: SavedVoiceTextState = .idle
   @State private var attempts = 0
+  @State private var page = 0
   var body: some View {
-    List {
-      Text("SYNTHETIC · Speech-to-text actions. No microphone or provider is active.").font(.caption)
-      LiveRecordRow(item: RecordCardItem(record), onReference: {}, onOpen: {},
-        onFocus: { focused = true }, onRetryTranscription: retry, transcriptionState: textState)
-    }.overlay {
+    // Production row holds coordinate with the native pager's recognizer.
+    // Retain that actual ancestor instead of testing a standalone List.
+    WorkspacePager(selection: $page, reduceMotion: true, records: {
+      List {
+        Text("SYNTHETIC · Speech-to-text actions. No microphone or provider is active.").font(.caption)
+        LiveRecordRow(item: RecordCardItem(record), onReference: {}, onOpen: {},
+          onFocus: { focused = true }, onRetryTranscription: retry, transcriptionState: textState)
+      }
+    }, conversation: { Color.clear }).overlay {
       if focused {
         FocusedRecordView(item: RecordCardItem(record), client: nil, identity: nil,
           onClose: { focused = false }, onReference: {}, onOpen: {}, onEdit: {},

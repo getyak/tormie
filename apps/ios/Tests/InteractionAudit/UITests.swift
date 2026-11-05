@@ -578,6 +578,7 @@ import XCTest
     app.launch()
     let card = app.descendants(matching: .any)["record-card-39700000-0000-4000-8000-000000000001"].firstMatch
     XCTAssertTrue(card.waitForExistence(timeout: 15)); card.press(forDuration: 0.7)
+    snapshot("voice-held-before-assertion")
     let action = app.buttons["record-focus-transcribe"]
     XCTAssertTrue(action.waitForExistence(timeout: 5)); XCTAssertTrue(action.isHittable)
     XCTAssertTrue(action.label.contains("Transcribe again")); action.tap()
@@ -799,6 +800,8 @@ import XCTest
 
   func test23CaptureButtonsAndTextDraft() {
     launch()
+    snapshot("capture-dock-before-assertion")
+    try? app.debugDescription.write(toFile: root + "/" + phase + "-capture-dock-hierarchy.txt", atomically: true, encoding: .utf8)
     let write = app.buttons["capture-shortcut-write"]
     XCTAssertTrue(write.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["capture-direct-voice"].exists)

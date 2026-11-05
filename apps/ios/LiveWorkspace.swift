@@ -677,6 +677,7 @@ struct AccountWorkspace: View {
     DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
       cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 }, progress: { voiceGesture = $0 }, tap: { openShortcut(action) })
       .frame(width: 52, height: 52)
+      .accessibilityIdentifier(action == .voice ? "capture-direct-voice" : "capture-shortcut-" + action.rawValue)
   }
   private func openShortcut(_ action: CaptureShortcut) {
     guard !voiceActive else { return }
