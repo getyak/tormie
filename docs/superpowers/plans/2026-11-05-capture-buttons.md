@@ -27,19 +27,20 @@
 
 ### Task 1: Direct voice entry
 
-- [ ] Add policy tests to `apps/ios/Tests/SystemRecordingTests.swift`, observe failure, implement policy in `SystemRecordingCore.swift`.
-- [ ] Wire explicit-start inputs in `SystemRecordingViews.swift`, `LiveWorkspace.swift`, `SystemCaptureViews.swift`; retain inspection semantics and pending-start cancellation.
-- [ ] Run `apps/ios/test-system-capture.sh` through `dev-ios-session run`.
+- [x] Add policy tests to `apps/ios/Tests/SystemRecordingTests.swift`, observe failure, implement policy in `SystemRecordingCore.swift`.
+- [x] Wire explicit-start inputs in `SystemRecordingViews.swift`, `LiveWorkspace.swift`, `SystemCaptureViews.swift`; retain inspection semantics and pending-start cancellation.
+- [x] Run `apps/ios/test-system-capture.sh` through `dev-ios-session run`.
 
 ### Task 2: Capture presentation
 
-- [ ] Remove extra keyboard overlay from `LiveWorkspace.swift`.
-- [ ] Add the actual selectable-position preview in `NativeCaptureControls.swift`; preserve existing picker identifiers.
-- [ ] Refine `LiveCaptureSheet` in `LiveSheets.swift`; retain picker/import ownership and save semantics.
-- [ ] Add focused UI coverage for three actions, customization and draft close/reopen.
+- [x] Remove extra keyboard overlay from `LiveWorkspace.swift`.
+- [x] Add the actual selectable-position preview in `NativeCaptureControls.swift`; preserve existing picker identifiers.
+- [x] Refine `LiveCaptureSheet` in `LiveSheets.swift`; retain picker/import ownership and save semantics.
+- [x] Add focused UI coverage for three actions, customization and draft close/reopen.
 
 ### Task 3: Verification and delivery
 
-- [ ] Run applicable native tests, Simulator build and focused UI checks when shared-host resources permit.
-- [ ] Get independent agent review and fix confirmed important issues.
-- [ ] Record exact evidence, commit and create PR linked to GET-396. Merge only when applicable current-head gates pass; close Linear only after acceptance.
+- [x] Run complete native host tests.
+- [ ] Run Simulator build and focused UI acceptance after the existing pause and CI billing gates are resolved.
+- [x] Get independent agent review and fix confirmed important issues.
+- [x] Record exact evidence, commit and create PR linked to GET-396. Merge only when applicable current-head gates pass; close Linear only after acceptance.

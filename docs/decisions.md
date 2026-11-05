@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-05 — Configurable native capture and direct voice entry
+
+The owner requested text as one of the three configurable capture actions and voice entry without another Start tap. Preserve chosen shortcut order, remove the extra keyboard control and open a focused text editor only on selection. Explicit new-voice routes start once in the foreground; session inspection never starts a replacement recording. Pending preparation remains request-owned and cancellable, while already-started audio continues when its presentation closes. See [implementation and delivery gates](capture-buttons-2026-11-05.md); source changes and type checks do not establish Simulator, system-surface or TestFlight acceptance.
+
 ## 2026-11-05 — Quiet everyday chat and explicit reactions
 
 The owner requested smoother populated entry, minimal bubbles, grouped and swipe-revealed times, richer held-message actions, emoji feedback, native attachment selection and visible writing. The [implementation and review record](everyday-chat-2026-11-04.md) keeps source-design scores distinct from runtime acceptance. Reactions are typed metadata, never rewritten user text or authorization for external actions. A bounded App reaction tool and scoped MCP action are separate capabilities; original records, exact source inspection and owner-bound drafts remain preserved. Heavy local acceptance remains behind the existing host pause.
