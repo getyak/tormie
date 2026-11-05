@@ -1,6 +1,6 @@
 // Card hierarchy and navigation only. Existing originals, composers and handlers
 // remain mounted; routes and exact-version actions belong to the workspace owner.
-export function mountCardWorkspace({ root = document, getState = () => ({}), onRecords = () => {}, onConversation = () => {}, onAccount = () => {}, onOriginal = () => {}, onReference = () => {}, onEdit = () => {} } = {}) {
+export function mountCardWorkspace({ root = document, getState = () => ({}), onRecords = () => {}, onConversation = () => {}, onAccount = () => {}, onOriginal = () => {}, onReference = () => {}, onEdit = () => {}, onShare = () => {} } = {}) {
   const doc = root.ownerDocument || root;
   const win = doc.defaultView || window;
   const app = root.nodeType === 9 ? root.querySelector('#application') : root;
@@ -99,7 +99,7 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
   menu.setAttribute('popover', 'manual'); menu.hidden = true;
   const nativePopover = typeof menu.showPopover === 'function';
   if (!nativePopover) menu.removeAttribute('popover');
-  const actions = [ ['original', 'Open original', onOriginal], ['reference', 'Reference', onReference], ['edit', 'Edit as new version', onEdit] ];
+  const actions = [ ['share', 'Share card', onShare], ['original', 'Open original', onOriginal], ['reference', 'Reference', onReference], ['edit', 'Edit as new version', onEdit] ];
   const actionButtons = actions.map(([action, label, callback]) => {
     const button = create('button', 'card-record-menu-item');
     button.type = 'button'; button.textContent = label;

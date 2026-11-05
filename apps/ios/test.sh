@@ -14,6 +14,9 @@ build/live-core-tests
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/ChatTimelineTests.swift -o build/chat-timeline-tests
 build/chat-timeline-tests
 
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift ShareCardCore.swift Tests/ShareCardTests.swift -o build/share-card-tests
+build/share-card-tests
+
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/ServiceTests.swift -o build/service-tests
 TORMIE_TEST_TMP="$(mktemp -d)"
 python3 Tests/service-fixture.py "$TORMIE_TEST_TMP/port" &
