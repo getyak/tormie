@@ -1,11 +1,19 @@
 Tormie — Private Preview
 
-New in 0.1.15:
+New in 0.1.17:
 • Tap + in Conversation for the first time. Photos access should be requested immediately, without a second permission button. Full or limited access shows recent photos; declining access keeps the system Photos picker usable. Reopen the panel and return from Settings to check refresh behavior. Records keeps its existing explicit recent-photo opt-in.
 • Share a note, one message or an explicitly selected conversation as image cards. Preview the six styles, portrait/square/story formats, text size, optional date and Tormie signature before sharing. Copy text remains available.
 • Try a short note, long English/Chinese text, blank lines, emoji and multiple speakers. Long selections paginate without dropping text; share the current page or all pages in reading order. Cards must include only the selected saved words and authors, never hidden source notes, Memory, attachment bytes or filenames.
 • Cancel the system share sheet, reopen sharing and try again. Change styles quickly, move between pages and use larger text. Empty media-only records should explain how to export the original rather than produce a blank card. Original audio/video/file export remains available from original inspection or recovery.
 • Retest populated Records and Conversation scrolling, bubble time reveal, message actions, quoted replies, native attachment panels, durable captions and keyboard dismissal. Reaction controls remain gated by the existing service capability; this release does not deploy a service update.
+
+Retained from 0.1.16 — Apple Watch:
+• Install Tormie using the Watch app on iPhone, then open Tormie Settings → Apple Watch and connect the same account. Tap Record on Watch, speak, and Finish. The original audio saves on Watch first; capture does not send a conversation message.
+• Record without a phone connection, close and reopen Watch, then reconnect iPhone. Check the distinct On Watch, On iPhone and Synced to Tormie states, the original audio, its capture time and absence of duplicate records after repeated reconnects.
+• Enable Live text with Doubao on iPhone to preview new Watch recordings and prepare a final transcript after the original syncs. Try Chinese, English, mixed speech and emoji. Live words should stay above Finish at ordinary and larger text sizes. If the phone/service connection pauses, audio keeps recording; tap the paused words to retry. Original audio and derived text stay separate.
+• Interrupt a Watch recording and check its recovered original in Recents. Recovered recordings are not transcribed automatically; request text on iPhone when wanted. A failed local save must keep its original and offer a retry, including after account disconnection.
+• Set a reminder for an exact record version on iPhone. With a paired, unlocked Watch and the appropriate phone lock state, check the private generic notification, exact-version opening, Snooze 1 hour and Mark reviewed. A new notification must not change the target of an open reminder. Lost responses and repeated taps should not move the same snooze again.
+• Check larger text, VoiceOver, Always On privacy, haptics, microphone quality, interruptions and background recording on a real Watch. Offline capture requires the phone-verified account lease to remain valid; reopen iPhone to verify it when requested. Signing out must protect retained originals from other accounts.
 
 Retained capture and account checks:
 • Hold to record, slide left to cancel, or slide up for hands-free recording. Finish queues the original while upload and optional transcription continue. Check interrupted startup, rapid release, slow/offline sending and recovered drafts. A dismissed recording must never start later.

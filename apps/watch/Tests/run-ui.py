@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Run synthetic Watch UI checks in an explicitly selected task-owned simulator.
+
+Run under dev-ios-session's machine-wide lock. The host is watch-only and uses
+an isolated QA bundle; production Watch source is copied without rewriting it.
+The injected caption scene tests layout, not microphone/ASR or WatchConnectivity.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+
+REPO = Path(__file__).resolve().parents[3]
+HERE = Path(__file__).resolve().parent
+
+
+def run(args):
+    if not os.environ.get('DEV_IOS_SESSION_ID') or os.environ.get('DEV_IOS_PROFILE') != 'watch' or os.environ.get('IOS_SIMULATOR_ID') != args.device:
+        raise SystemExit('Run under the exact dev-ios-session Watch profile with a Watch QA reason.')
+    root = Path(args.artifact).resolve()
+    if not root.is_dir() or not str(root).startswith('/private/tmp/ai-test-'):
+        raise SystemExit('Use a registered artifact directory.')
+    root = root / ('watch-ui-' + args.phase)
+    root.mkdir(exist_ok=False)
+    devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', '--json']))
+    chosen = [(runtime, item) for runtime, items in devices['devices'].items() for item in items if item['udid'] == args.device]
+    if len(chosen) != 1 or 'watchOS' not in chosen[0][0] or chosen[0][1]['state'] != 'Booted':
+        raise SystemExit('Select an existing booted task-owned Watch simulator.')
+    sources = root / 'Sources'
+    sources.mkdir()
+    names = ['WatchProtocol.swift', 'WatchMessages.swift', 'WatchCaptureJournal.swift',
+             'WatchComponents.swift', 'WatchRecorder.swift', 'WatchSession.swift', 'WatchViews.swift']
+    originals = [REPO / 'apps/watch' / name for name in names]
+    originals += [REPO / 'apps/ios' / name for name in ['SystemCaptureCore.swift', 'LiveCaptionCore.swift', 'LiveCaptionAudio.swift']]
+    manifest = {}
+    for source in originals:
+        shutil.copy2(source, sources / source.name)
+        manifest[str(source.relative_to(REPO))] = hashlib.sha256(source.read_bytes()).hexdigest()
+    shutil.copy2(HERE / 'QAHost.swift', sources / 'QAHost.swift')
+    shutil.copy2(HERE / 'UITests.swift', root / 'UITests.swift')
+    info = plistlib.loads((REPO / 'apps/watch/Info.plist').read_bytes())
+    info.pop('WKCompanionAppBundleIdentifier', None)
+    info['WKWatchOnly'] = True
+    info['CFBundleDisplayName'] = 'Tormie QA'
+    (root / 'Info.plist').write_bytes(plistlib.dumps(info))
+    project = {
+        'name': 'WatchQA', 'options': {'deploymentTarget': {'watchOS': '26.0'}},
+        'settings': {'base': {'SWIFT_VERSION': '5.0', 'CODE_SIGNING_ALLOWED': 'NO', 'TARGETED_DEVICE_FAMILY': '4',
+                              'MARKETING_VERSION': '0.1.0', 'CURRENT_PROJECT_VERSION': '1'}},
+        'targets': {
+            'WatchQA': {'type': 'application', 'platform': 'watchOS', 'sources': ['Sources'],
+                        'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': 'com.tormie.qa.watch390',
+                                             'INFOPLIST_FILE': 'Info.plist', 'GENERATE_INFOPLIST_FILE': 'NO'}}},
+            'WatchQAFlowTests': {'type': 'bundle.ui-testing', 'platform': 'watchOS', 'sources': ['UITests.swift'],
+                                 'dependencies': [{'target': 'WatchQA'}],
+                                 'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': 'com.tormie.qa.watch390.tests',
+                                                      'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'WatchQA'}}},
+        },
+        'schemes': {'WatchQA': {'build': {'targets': {'WatchQA': 'all', 'WatchQAFlowTests': ['test']}},
+                               'run': {'executable': 'WatchQA'},
+                               'test': {'config': 'Debug', 'targets': ['WatchQAFlowTests']}}},
+    }
+    (root / 'project.json').write_text(json.dumps(project, indent=2) + '\n')
+    (root / 'source-manifest.json').write_text(json.dumps({'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(),
+        'productionFileSHA256': manifest, 'synthetic': True, 'hostDifferences': ['isolated QA identifier', 'watch-only launch configuration',
+        'synthetic seed in test entry', 'explicit fixture for caption layout only']}, indent=2) + '\n')
+    subprocess.run(['xcodegen', 'generate', '--spec', str(root / 'project.json'), '--project', str(root)], check=True)
+    with (root / 'xcodebuild.log').open('x') as output:
+        command = ['xcodebuild', '-project', str(root / 'WatchQA.xcodeproj'), '-scheme', 'WatchQA',
+                        '-configuration', 'Debug', '-destination', 'platform=watchOS Simulator,id=' + args.device,
+                        '-derivedDataPath', str(root / 'DerivedData'), '-resultBundlePath', str(root / 'tests.xcresult'),
+                        '-jobs', '1', '-parallel-testing-enabled', 'NO', 'CODE_SIGNING_ALLOWED=NO', 'test']
+        command += ['-only-testing:WatchQAFlowTests/WatchFlowTests/' + name for name in args.only]
+        subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=True)
+    print(json.dumps({'watchUI': 'passed', 'device': args.device, 'artifact': str(root)}))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--artifact', required=True)
+    parser.add_argument('--device', required=True)
+    parser.add_argument('--phase', required=True)
+    parser.add_argument('--only', action='append', default=[])
+    options = parser.parse_args()
+    if not options.phase.replace('-', '').isalnum():
+        parser.error('Use a simple unique phase name.')
+    run(options)

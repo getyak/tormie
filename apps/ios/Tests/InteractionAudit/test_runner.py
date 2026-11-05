@@ -104,12 +104,19 @@ class RunnerBoundaryTests(unittest.TestCase):
             (ios / 'Core.swift').write_text('struct CurrentCore {}\n')
             (ios / 'HistoricalOnly.swift').unlink()
             (ios / 'AgentSpaceCore.swift').write_text('struct CurrentAgent {}\n')
+            (ios / 'WatchPhoneBridge.swift').write_text('struct CurrentWatchBridge {}\n')
+            watch = repo / 'apps/watch'
+            watch.mkdir()
+            for name in ['WatchProtocol.swift', 'WatchCaptureJournal.swift', 'WatchMessages.swift', 'WatchApp.swift']:
+                (watch / name).write_text('// synthetic shared dependency: ' + name + '\n')
             artifact = root / 'artifact'
             artifact.mkdir()
             with mock.patch.object(audit, 'REPO', repo), mock.patch.object(audit, 'command') as generate:
                 audit.prepare(artifact, None, 'current')
                 current_path = artifact / json.loads((artifact / 'project.yml').read_text())['targets']['InteractionQA']['sources'][0]
-                self.assertEqual({path.name for path in current_path.glob('*.swift')}, {'Core.swift', 'AgentSpaceCore.swift'})
+                self.assertEqual({path.name for path in current_path.glob('*.swift')},
+                                 {'Core.swift', 'AgentSpaceCore.swift', 'WatchPhoneBridge.swift',
+                                  'WatchProtocol.swift', 'WatchCaptureJournal.swift', 'WatchMessages.swift'})
                 audit.prepare(artifact, revision, 'baseline')
                 historical_path = artifact / json.loads((artifact / 'project.yml').read_text())['targets']['InteractionQA']['sources'][0]
                 self.assertEqual(generate.call_count, 2)

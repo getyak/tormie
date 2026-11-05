@@ -127,6 +127,7 @@ struct LiveWorkspace: View {
       }
       store.onRecordDeletion = { RecordReminders.shared.cancelRecords($0) }
       await store.configure(); await SystemCaptureBridge.shared.resume(store); await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
+      await WatchPhoneBridge.shared.resume()
     }
     .onChange(of: store.state?.identity.storageKey) { _, _ in SystemCaptureBridge.shared.bind(store) }
     .onOpenURL { url in
@@ -143,6 +144,7 @@ struct LiveWorkspace: View {
           else if store.config == nil { await store.configure() }
           await SystemCaptureBridge.shared.resume(store)
           await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
+          await WatchPhoneBridge.shared.resume()
         }
       } else if next == .background {
         store.pause()

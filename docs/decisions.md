@@ -132,3 +132,8 @@ The owner requested smoother dock merging and card expansion, double-tap editing
 ## 2026-10-31 — Conversation composer and multimedia
 
 The owner requested continued deep refinement of message typography, voice and photos. Implementation reuses the existing original-record/version model: originals are kept in Records and sent as explicitly distinguished attachment sources, rather than introducing another media ownership schema. Draft selection stays local. Sending, ASR and image understanding are separate visible actions. The current DeepSeek Flash configuration supports bounded viewing-copy analysis without choosing another model. Raw images and audio are not interpreted automatically; photo consent applies only to current attachments and is reset across accounts and completed drafts. See [the composer refinement](conversation-composer-2026-10-31.md). This remains local work, not a service/TestFlight release.
+
+
+## 2026-11-05 — Voice-first Apple Watch
+
+The owner approved the GET-390 design and requested implementation, full appropriate testing and real publication to the existing Private Preview TestFlight group. New Watch recordings preserve local original audio first; optional live Doubao text during recording follows explicit phone consent. This selection supersedes the design's deferred live-text proposal. Recovered/historical audio never inherits processing consent. User-requested reminders retain the existing iPhone scheduler and exact-version/account boundary. See [the implementation and acceptance record](apple-watch-2026-11-05.md) for current source, tests and unperformed release/device gates.

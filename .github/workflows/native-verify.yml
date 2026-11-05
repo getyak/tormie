@@ -2,7 +2,7 @@ name: Verify native release
 on:
   push:
     branches: ['codex/release-*']
-    paths: ['apps/ios/**', 'scripts/release/**', '.github/workflows/native-verify.yml']
+    paths: ['apps/ios/**', 'apps/watch/**', 'scripts/release/**', '.github/workflows/native-verify.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,8 @@ jobs:
       - name: Verify native behavior without signing or uploading
         run: |
           bash apps/ios/test.sh
+          sh apps/watch/test.sh
+          sh apps/watch/check-types.sh
           command -v xcodegen >/dev/null || brew install xcodegen
           bash apps/ios/verify-extensions.sh
           node --test scripts/release/internal-distribution.test.mjs

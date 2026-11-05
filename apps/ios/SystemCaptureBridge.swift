@@ -22,9 +22,11 @@ import Observation
       if let previous = context?.account, previous != next.account { route = nil; routeQueue.clear(); notice = nil; error = nil }
       routeQueue.retain(context: next)
       context = next
+      WatchPhoneBridge.shared.bind(store, context: next)
     } catch { context = nil; route = nil; routeQueue.clear(); self.error = error.localizedDescription }
   }
   func invalidate() {
+    WatchPhoneBridge.shared.invalidate()
     SystemRecordingCoordinator.shared.accountWillChange()
     RecordReminders.shared.invalidate()
     context = nil; route = nil; routeQueue.clear(); pendingCount = 0; notice = nil

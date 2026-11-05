@@ -151,6 +151,21 @@ import UserNotifications
     context = nil; reminders = []; pendingOpen = nil; openQueue = []; foregroundReminder = nil; error = nil; notice = nil
   }
   func finishOpen() { pendingOpen = openQueue.isEmpty ? nil : openQueue.removeFirst() }
+  func watchTarget(_ pointer: WatchReminderPointer, context expected: SystemCaptureContext) throws -> RecordReminder? {
+    guard try current() == expected, pointer.accountKey == expected.account.key,
+      pointer.generation == expected.generation else { throw RecordReminderError.stale }
+    guard let target = try storage.load(account: expected.account).first(where: { $0.id == pointer.id }) else { return nil }
+    guard target.canAct(in: expected) else { throw RecordReminderError.stale }
+    return target
+  }
+  func snooze(_ reminder: RecordReminder, until instant: Date) async throws {
+    let expected = try current()
+    guard reminder.canAct(in: expected) else { throw RecordReminderError.stale }
+    let next = try RecordReminder(id: reminder.id, context: expected, recordID: reminder.recordID,
+      version: reminder.version, fireAt: instant, sound: reminder.sound)
+    try await install(next, expected: expected)
+    center.removeDeliveredNotifications(withIdentifiers: [reminder.notificationID])
+  }
   func open(_ reminder: RecordReminder) {
     guard let expected = try? current(), reminder.canAct(in: expected) else { error = RecordReminderError.stale.localizedDescription; return }
     if pendingOpen?.id == reminder.id || openQueue.contains(where: { $0.id == reminder.id }) { return }

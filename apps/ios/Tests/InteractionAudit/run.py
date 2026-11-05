@@ -180,6 +180,15 @@ def prepare(root, revision, phase):
             text = text.replace('if analyzeImages { value["analyze_images"] = true }',
                 'if let id = ProcessInfo.processInfo.environment["TORMIE_QA_CONVERSATION"], UUID(uuidString: id) != nil { value["conversation_id"] = id }\n    if analyzeImages { value["analyze_images"] = true }')
         write_changed(sources / name, text)
+    if 'WatchPhoneBridge.swift' in names:
+        # Copy only iPhone-facing shared contracts from the same source
+        # revision. Never pull the Watch @main entry into the iPhone host.
+        for name in ['WatchProtocol.swift', 'WatchCaptureJournal.swift', 'WatchMessages.swift']:
+            if revision:
+                text = subprocess.check_output(['git', 'show', f'{revision}:apps/watch/{name}'], cwd=REPO).decode()
+            else:
+                text = (REPO / 'apps/watch' / name).read_text()
+            write_changed(sources / name, text)
     for name, output in [('Host.swift', 'QAHost.swift'), ('UITests.swift', 'UITests.swift')]:
         text = (HERE / name).read_text().replace('__AUDIT_ROOT__', str(root)).replace('__AUDIT_PHASE__', phase).replace('__AUDIT_BUNDLE__', QA_BUNDLE)
         write_changed(root / output, text)

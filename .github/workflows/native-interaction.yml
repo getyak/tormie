@@ -1,7 +1,7 @@
 name: Verify native interaction
 on:
   pull_request:
-    paths: ["apps/ios/**", ".github/workflows/native-interaction.yml"]
+    paths: ["apps/ios/**", "apps/watch/**", ".github/workflows/native-interaction.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +38,8 @@ jobs:
       - name: Verify native logic and Simulator build
         run: |
           bash apps/ios/test.sh
+          sh apps/watch/test.sh
+          sh apps/watch/check-types.sh
           bash apps/ios/build.sh
           bash apps/ios/verify-extensions.sh
       - name: Verify persistent Keychain restoration and session recovery
