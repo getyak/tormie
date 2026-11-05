@@ -136,6 +136,50 @@ import Foundation
   check(paging.request(cursor: "a", loading: false, offset: 750, previousOffset: 700, viewport: 700, content: 1800, bottomInset: 88), "Downward travel near the end requests one page")
   check(!paging.request(cursor: "a", loading: false, offset: 800, previousOffset: 750, viewport: 700, content: 1800, bottomInset: 88), "A cursor cannot cascade through row remounts")
   check(!paging.request(cursor: "b", loading: false, offset: 800, previousOffset: 850, viewport: 700, content: 1800, bottomInset: 88), "Upward reading does not load more")
+  var swipe = ChatSwipeReplyState()
+  func move(_ travel: Double, _ phase: ChatSwipePhase = .changed, context: String = "owner-a|message-a", eligible: Bool = true) -> Bool {
+    swipe.update(travel: travel, phase: phase, context: context, canReply: eligible)
+  }
+  check(!move(0, .began) && !move(40) && swipe.timeOpacity == 1 && swipe.replyOpacity == 0,
+    "A short chat drag reveals time before offering Reply")
+  check(!move(72) && swipe.replyOpacity > 0 && !swipe.armed,
+    "Continuing a chat drag discovers Reply without preparing it early")
+  check(!move(112) && swipe.armed, "Crossing the full chat threshold only prepares Reply")
+  check(!move(100) && swipe.armed, "Small touch jitter does not repeatedly disarm a prepared reply")
+  check(!move(95) && !swipe.armed, "Retreating below the preparation range cancels Reply")
+  check(!move(95, .ended), "A reversed chat drag cannot quote on release")
+  _ = move(0, .began); _ = move(130)
+  check(move(130, .ended) && swipe.travel == 0 && !swipe.armed,
+    "Normal full release consumes one reply and restores the bubble")
+  check(!move(130, .ended) && !move(140), "Duplicate end and late change cannot reply twice")
+  _ = move(0, .began); _ = move(130)
+  check(!move(0, .ended), "The final release position can disarm an earlier prepared reply")
+  _ = move(0, .began)
+  check(move(120, .ended), "The final release position can prepare Reply without a preceding change callback")
+  _ = move(0, .began); _ = move(130)
+  check(!move(130, .cancelled) && !move(130, .ended) && swipe.travel == 0,
+    "System cancellation never commits even after full preparation")
+  _ = move(0, .began); _ = move(130); swipe.reset()
+  check(!move(130, .ended), "Inactivation or row detach clears a prepared sequence")
+  _ = move(0, .began); _ = move(130)
+  check(!move(130, .ended, context: "owner-b|message-a") && swipe.travel == 0,
+    "A changed account cancels rather than retargeting a gesture")
+  _ = move(0, .began); _ = move(130)
+  check(!move(130, .ended, context: "owner-a|message-b"), "Row reuse cannot quote the replacement message")
+  _ = move(0, .began, eligible: false); _ = move(150, eligible: false)
+  check(!swipe.armed && !move(150, .ended, eligible: false), "Pending and streaming messages cannot prepare or commit Reply")
+  _ = move(0, .began); _ = move(150)
+  check(!move(150, .ended, eligible: false), "Losing reply eligibility before release cancels the prepared action")
+  _ = move(0, .began); _ = move(150); _ = move(-20)
+  check(!swipe.armed && swipe.travel == 0 && !move(-20, .ended), "Returning past the origin disarms without translating the bubble right")
+  for invalid in [Double.nan, .infinity, -.infinity] {
+    _ = move(0, .began); _ = move(130)
+    check(!move(invalid, .ended) && swipe.offset.isFinite && swipe.travel == 0,
+      "Nonfinite chat travel cannot commit or poison presentation")
+  }
+  _ = move(0, .began); _ = move(1_000_000)
+  check(swipe.offset.isFinite && swipe.offset <= 128 && swipe.offset > 0,
+    "Extreme chat travel remains visually bounded")
   print("\(checks) checks, \(failures) failures")
   if failures>0{exit(1)}
  }

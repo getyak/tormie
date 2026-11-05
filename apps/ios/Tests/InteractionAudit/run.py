@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -31,6 +32,28 @@ def build_jobs(environment):
     if value not in ['1', '2']:
         raise ValueError('TORMIE_QA_XCODE_JOBS must be 1 or 2.')
     return int(value)
+
+
+def validate_selected_tests(selected):
+    if not selected:
+        return
+    methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', (HERE / 'UITests.swift').read_text(), re.MULTILINE))
+    for name in selected:
+        if name not in methods:
+            raise SystemExit(f'Use --only with an existing plain test method name, without a class prefix or parentheses: {name!r}')
+
+
+def validate_test_summary(data, selected):
+    methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', (HERE / 'UITests.swift').read_text(), re.MULTILINE))
+    expected = len(set(selected)) if selected else len(methods)
+    allowed_skips = 0 if selected else 4  # Existing optional real-provider checks only.
+    passed = data.get('passedTests', 0)
+    skipped = data.get('skippedTests', 0)
+    if (expected <= 0 or data.get('result') != 'Passed' or data.get('totalTestCount') != expected
+            or data.get('failedTests') != 0 or data.get('expectedFailures', 0) != 0
+            or passed <= 0 or skipped < 0 or skipped > allowed_skips
+            or passed + skipped != expected):
+        raise ValueError('The native UI run did not execute and pass its required test selection.')
 
 
 def phase_evidence(root, phase):
@@ -177,6 +200,11 @@ def prepare(root, revision, phase):
             # Log identity/version, never the record's original text or draft.
             text = text.replace('referenceSelectionRevision &+= 1',
                 'referenceSelectionRevision &+= 1\n    QAMetrics.mark("reference-selected", ["id": record.id, "version": record.version, "revision": referenceSelectionRevision])')
+            text = text.replace('messageDraft = next\n    replySelectionRevision &+= 1',
+                'messageDraft = next\n    replySelectionRevision &+= 1\n    QAMetrics.mark("chat-reply-selected", ["id": message.id, "revision": replySelectionRevision])')
+        if name == 'ChatMessageActions.swift':
+            text = text.replace('if !wasArmed, swipe.armed {',
+                'QAMetrics.mark("chat-swipe", ["travel": travel, "armed": swipe.armed, "phase": String(describing: phase), "touchY": anchorY])\n        if !wasArmed, swipe.armed {')
         if name == 'RecordSwipePriority.swift':
             text = text.replace('guard let gate, gate.state == .ended else { return }', 'guard let gate, gate.state == .ended else { return }; QAMetrics.mark("row-pan-ended")')
             if 'revealOwner' in text:
@@ -257,6 +285,7 @@ def seed_image(root, config):
 
 
 def run(args):
+    validate_selected_tests(getattr(args, 'only', []))
     jobs = build_jobs(os.environ)
     root = pathlib.Path(args.artifact).resolve()
     if not root.is_dir() or any(c in str(root) for c in [' ', ',', '\n', '"', '\\']):
@@ -336,7 +365,12 @@ def run(args):
             finish_process(trace, timeout=15, interrupt=True)
             print(json.dumps({'trace_exit_code': trace.returncode, 'trace_log': str(root / f'trace-{args.phase}.log'), 'trace_requires_inspection': True}))
         if result: raise subprocess.CalledProcessError(result, test.args)
-        print(json.dumps({'phase': args.phase, 'ui_tests': 'passed', 'artifact': str(root)}))
+        summary = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary',
+            '--path', str(root / f'{args.phase}.xcresult'), '--format', 'json']))
+        (root / f'{args.phase}-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+        validate_test_summary(summary, args.only)
+        print(json.dumps({'phase': args.phase, 'ui_tests': 'passed', 'executed': summary['totalTestCount'],
+                         'passed': summary['passedTests'], 'skipped': summary['skippedTests'], 'artifact': str(root)}))
 
 
 if __name__ == '__main__':
@@ -354,6 +388,7 @@ if __name__ == '__main__':
     parser.add_argument('--inside-session', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--pause-exception-reason', help='Only after explicit owner approval: record the one-run exception without changing the global pause marker.')
     options = parser.parse_args()
+    validate_selected_tests(options.only)
     if not options.phase.replace('-', '').isalnum(): parser.error('phase must contain only letters, numbers and hyphens')
     if not options.device: options.device = subprocess.check_output([str(GUARD), 'select', '--profile', 'primary']).decode().strip()
     if not options.inside_session:

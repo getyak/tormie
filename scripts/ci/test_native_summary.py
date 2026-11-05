@@ -11,7 +11,7 @@ spec.loader.exec_module(native)
 class SummaryTests(unittest.TestCase):
     def iphone(self):
         return {'result': 'Passed', 'failedTests': 0, 'expectedFailures': 0,
-                'totalTestCount': 34, 'passedTests': 30, 'skippedTests': 4}
+                'totalTestCount': 36, 'passedTests': 32, 'skippedTests': 4}
 
     def test_full_mandatory_suites_pass(self):
         native.validate_summary(self.iphone(), 'iphone')
@@ -19,8 +19,8 @@ class SummaryTests(unittest.TestCase):
 
     def test_zero_all_skip_cancelled_failed_and_incomplete_phone_fail(self):
         for delta in [{'result': 'Skipped'}, {'result': 'Cancelled'}, {'totalTestCount': 0, 'passedTests': 0, 'skippedTests': 0},
-                      {'passedTests': 0, 'skippedTests': 34}, {'passedTests': 29, 'skippedTests': 5},
-                      {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': 33}]:
+                      {'passedTests': 0, 'skippedTests': 36}, {'passedTests': 31, 'skippedTests': 5},
+                      {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': 35}]:
             with self.subTest(delta=delta), self.assertRaises(ValueError):
                 native.validate_summary({**self.iphone(), **delta}, 'iphone')
 

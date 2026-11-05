@@ -1053,6 +1053,7 @@ struct LiveConversation: View {
   private func bindConversationPresentation(to owner: String?) {
     guard presentationOwner != owner else { return }
     presentationOwner = owner
+    tracker.active = false
     cancelSettlement(); nativeScroll.disconnect()
     store.selectingMessages = false; selectedMessages = []; reacting = nil; sharingMessages = nil
     source = nil; quotedExcerpt = nil; preparedOwner = nil; following = true
@@ -1060,6 +1061,7 @@ struct LiveConversation: View {
   }
   private func conversationContent(_ proxy: ScrollViewProxy, showsLatest: Bool) -> some View {
     let displayRows = rows
+    let replyOwner = store.state?.identity
     var localCalendar = calendar
     localCalendar.timeZone = timeZone
     let timeGroups = groupCache.groups(displayRows, calendar: localCalendar)
@@ -1084,6 +1086,14 @@ struct LiveConversation: View {
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
         ForEach(displayRows) { row in
+          let onQuote: (() -> Void)? = row.message.flatMap { message in
+            guard message.canPrepareReply, let owner = replyOwner else { return nil }
+            let messageID = message.id
+            return {
+              guard tracker.active else { return }
+              store.prepareReply(messageID: messageID, owner: owner)
+            }
+          }
           VStack(spacing: 12) {
           if let date = timeGroups[row.id] {
             Text(date, format: .dateTime.year().month().day().hour().minute())
@@ -1094,7 +1104,8 @@ struct LiveConversation: View {
             guard let message = row.message else { return }
             if !selectedMessages.insert(message.id).inserted { selectedMessages.remove(message.id) }
           }) {
-          ChatTimestampReveal(timestamp: row.timestamp, active: isActive && !selecting) {
+          ChatTimestampReveal(timestamp: row.timestamp, active: isActive && !selecting,
+            context: (replyOwner?.storageKey ?? "") + "|" + (row.message?.id ?? row.id), onReply: onQuote) {
           Group {
           if !row.fromUser {
             LiveAssistantBubble(store: store, message: row.message,
@@ -1102,11 +1113,7 @@ struct LiveConversation: View {
               onSource: { reference in
                 source = SourcePresentation(reference: reference,
                   originID: "message:" + (row.message?.id ?? row.id) + ":" + reference.contextKey)
-              }, onQuote: {
-                guard let message = row.message else { return }
-                store.messageDraft = ChatReplyText.quoting(id: message.id, text: message.text, draft: store.messageDraft)
-                store.replySelectionRevision &+= 1
-              }, onSelect: { beginSelection(row.message) }, onReact: { reacting = row.message })
+              }, onQuote: onQuote, onSelect: { beginSelection(row.message) }, onReact: { reacting = row.message })
           } else {
           switch row.content {
           case .message(let message):
@@ -1114,10 +1121,7 @@ struct LiveConversation: View {
             onSource: { reference in
               source = SourcePresentation(reference: reference,
                 originID: "message:" + message.id + ":" + reference.contextKey)
-            }, onQuote: {
-              store.messageDraft = ChatReplyText.quoting(id: message.id, text: ChatMessageShare.text(message), draft: store.messageDraft, author: message.role == "user" ? "You" : "Tormie")
-              store.replySelectionRevision &+= 1
-            }, onOpenQuote: { openQuote($0, proxy: proxy) },
+            }, onQuote: onQuote, onOpenQuote: { openQuote($0, proxy: proxy) },
             onSelect: { beginSelection(message) }, onReact: { reacting = message })
           case .pending(let message):
           ChatMessageSurface(fromUser: true) {

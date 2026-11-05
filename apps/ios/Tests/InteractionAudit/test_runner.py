@@ -19,6 +19,30 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_local_result_must_execute_every_selected_case_without_skips(self):
+        selected = ['test01TapAndDoubleTap']
+        passed = {'result': 'Passed', 'totalTestCount': 1, 'passedTests': 1,
+                  'failedTests': 0, 'expectedFailures': 0, 'skippedTests': 0}
+        audit.validate_test_summary(passed, selected)
+        for change in [dict(totalTestCount=0, passedTests=0), dict(skippedTests=1, passedTests=0),
+                       dict(totalTestCount=2, passedTests=2), dict(failedTests=1), dict(expectedFailures=1),
+                       dict(result='Cancelled')]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'did not execute'):
+                audit.validate_test_summary({**passed, **change}, selected)
+
+    def test_unknown_or_prefixed_selectors_fail_before_preparation(self):
+        for selected in ['testDoesNotExist', 'InteractionQATests/test01EntryAndReading', 'test01EntryAndReading()']:
+            with self.subTest(selected=selected), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                args = types.SimpleNamespace(artifact=str(root), phase='invalid-selector', source_ref=None, only=[selected])
+                with mock.patch.object(pathlib.Path, 'home', return_value=root), \
+                     mock.patch.object(audit.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=40 * 1024**3)), \
+                     mock.patch.object(audit, 'prepare', side_effect=AssertionError('Invalid selector reached preparation')) as prepare:
+                    with self.assertRaisesRegex(SystemExit, 'plain test method'):
+                        audit.run(args)
+                    prepare.assert_not_called()
+                self.assertEqual(list(root.iterdir()), [], 'Invalid selection cannot reserve or generate a misleading empty run')
+
     def test_disk_floor_blocks_only_below_ten_gib_before_preparation(self):
         for free, blocked in [(10 * 1024**3 - 1, True), (10 * 1024**3, False), (11 * 1024**3, False)]:
             with self.subTest(free=free), tempfile.TemporaryDirectory() as directory:

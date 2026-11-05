@@ -75,6 +75,28 @@ struct ChatFollowPolicy {
   mayFollow && distance.isFinite && distance>1 && old.isFinite && new.isFinite && new>0 && abs(new-old)>0.5
  }
 }
+enum ChatSwipePhase: Equatable { case began, changed, ended, cancelled }
+/// Raw touch progress owns commitment; the bounded presentation never does.
+struct ChatSwipeReplyState {
+ private(set) var travel = 0.0
+ private(set) var armed = false
+ private var trackingContext: String?
+ var timeOpacity: Double { min(1, travel / 40) }
+ var replyOpacity: Double { min(1, max(0, (travel - 64) / 32)) }
+ var offset: Double { 128 * (1 - exp(-travel / 120)) }
+ mutating func reset() { travel = 0; armed = false; trackingContext = nil }
+ mutating func update(travel: Double, phase: ChatSwipePhase, context: String, canReply: Bool) -> Bool {
+  if phase == .cancelled { reset(); return false }
+  if phase == .began { reset(); trackingContext = context }
+  guard trackingContext == context, travel.isFinite else { reset(); return false }
+  self.travel = max(0, travel)
+  armed = canReply && self.travel >= (armed ? 96 : 112)
+  guard phase == .ended else { return false }
+  let reply = armed
+  reset() // Consume before a synchronous composer update can reenter.
+  return reply
+ }
+}
 struct ReadingScrollMetrics: Equatable, Sendable {
  var offset:Double
  var topInset:Double

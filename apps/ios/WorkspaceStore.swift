@@ -71,6 +71,21 @@ private struct SavedVoiceTextKey: Hashable {
   // transient and owner-bound, just like the active polling tasks.
   var replyMessageIDs: [String: String] = [:]
   var replySelectionRevision = 0
+  /// Every Reply entrance resolves the current saved message and current draft.
+  /// A retained menu or UIKit callback has no authority over a different owner.
+  @discardableResult func prepareReply(messageID: String, owner: WorkspaceIdentity) -> Bool {
+    guard activation == nil, state?.identity == owner, let currentSession = session,
+      let currentURL = URL(string: serverAddress),
+      (try? WorkspaceIdentity(baseURL: currentURL, userID: currentSession.user.id)) == owner,
+      !selectingMessages,
+      let message = messages.first(where: { $0.id.lowercased() == messageID.lowercased() }),
+      message.canPrepareReply else { return false }
+    let next = ChatReplyText.quoting(id: message.id, text: ChatMessageShare.text(message), draft: messageDraft,
+      author: message.role == "user" ? "You" : "Tormie")
+    messageDraft = next
+    replySelectionRevision &+= 1
+    return true
+  }
   var replyOrder: [String] = []
   var replyAnchors: [String: String] = [:]
   var replyErrors: [String: String] = [:]
