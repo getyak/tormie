@@ -82,8 +82,8 @@ struct WatchCaptureFace: View {
       HStack(alignment: .firstTextBaseline, spacing: 4) {
         if state.liveText, state.captionPhase == .paused {
           Image(systemName: "mic.fill").font(.caption2).foregroundStyle(WatchPalette.sage).accessibilityHidden(true)
-          Text(state.canRetryText ? "Text paused" : "Live text off").font(.caption2)
-            .accessibilityLabel("Audio recording. " + (state.canRetryText ? "Live text paused." : "Live text is off on iPhone."))
+          Text("Text paused").font(.caption2)
+            .accessibilityLabel("Audio recording. Live text paused.")
         } else { Text(recordingLabel).font(.caption2) }
         Spacer(minLength: 4)
         Text(Self.time(state.elapsed)).font(.caption.monospacedDigit())
@@ -116,7 +116,7 @@ struct WatchCaptureFace: View {
     case .connect:
       Image(systemName: "applewatch").font(.system(size: 20)).foregroundStyle(WatchPalette.sage)
       Text("Open Tormie\non iPhone").font(.headline).multilineTextAlignment(.center)
-      Text("Connect in Settings → Apple Watch.").font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
+      Text("Sign in once. Watch connects automatically.").font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
     }
   }
   private var recordingLabel: String { state.elapsed >= 270 ? "\(max(0, 300 - Int(state.elapsed)))s left" : "Recording" }

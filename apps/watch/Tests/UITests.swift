@@ -11,7 +11,7 @@ import XCTest
     app.launch()
     XCTAssertTrue(app.buttons["Check connection"].waitForExistence(timeout: 15))
     XCTAssertFalse(app.buttons["watch-record"].exists)
-    let guidance = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Settings' AND label CONTAINS 'Apple Watch'")).firstMatch
+    let guidance = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Sign in once' AND label CONTAINS 'automatically'")).firstMatch
     XCTAssertTrue(guidance.isHittable)
     XCTAssertLessThanOrEqual(guidance.frame.maxY, app.buttons["Check connection"].frame.minY - 2)
     capture("watch-connect")

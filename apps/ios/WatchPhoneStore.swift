@@ -1,5 +1,41 @@
 import Foundation
 
+enum WatchPhoneConnectionState: Equatable, Sendable {
+  case unsupported, checking, unpaired, notInstalled, signedOut, ready, offline, needsAttention
+  init(supported: Bool, activated: Bool, paired: Bool, installed: Bool, signedIn: Bool, reachable: Bool) {
+    if !supported { self = .unsupported }
+    else if !signedIn { self = .signedOut }
+    else if !activated { self = .checking }
+    else if !paired { self = .unpaired }
+    else if !installed { self = .notInstalled }
+    else { self = reachable ? .ready : .offline }
+  }
+  var title: String {
+    switch self {
+    case .unsupported: "Apple Watch unavailable"
+    case .checking: "Checking Apple Watch…"
+    case .unpaired: "No Apple Watch paired"
+    case .notInstalled: "Install Tormie on Watch"
+    case .signedOut: "Sign in on iPhone"
+    case .ready: "Ready"
+    case .offline: "Waiting for Watch"
+    case .needsAttention: "Connection needs attention"
+    }
+  }
+  var guidance: String {
+    switch self {
+    case .unsupported: "Apple Watch connectivity is unavailable on this device."
+    case .checking: "Your Watch connects automatically."
+    case .unpaired: "Pair your Apple Watch using the Watch app on iPhone. Tormie will connect automatically."
+    case .notInstalled: "Open the Watch app on iPhone and install Tormie. No separate sign-in is needed on Watch."
+    case .signedOut: "Sign in to Tormie on iPhone. Your paired Watch will use the same account."
+    case .ready: "Your Watch uses this Tormie account. Recordings sync automatically."
+    case .offline: "Open Tormie on Watch for live text. Original recordings stay safe and sync when available."
+    case .needsAttention: "Your originals are kept. Try the connection again."
+    }
+  }
+}
+
 struct WatchPhoneOriginal: Codable, Identifiable, Equatable, Sendable {
   enum Phase: String, Codable, Sendable { case receiving, received, staged, synced }
   var id: UUID { capture.id }
@@ -120,8 +156,12 @@ struct WatchPhoneStore: Sendable {
     item.authorizedRecordID = recordID; item.authorizedVersion = version
     try write(item, to: url)
   }
-  /// Only the explicit phone Connect action creates an initial owner approval.
-  /// A verified existing approval may renew its lease without changing owners.
+  /// Only the verified phone account and its paired, installed companion may
+  /// create an automatic approval. Existing capture manifests keep their consent.
+  func connect(context: SystemCaptureContext, paired: Bool, installed: Bool) throws -> WatchBinding? {
+    guard paired && installed else { return nil }
+    return try approve(context: context, liveTextAllowed: true)
+  }
   func approve(context: SystemCaptureContext, liveTextAllowed: Bool, at now: Date = Date()) throws -> WatchBinding {
     guard context.expiresAt > now else { throw WatchCaptureError.connect }
     var value = try approvals()

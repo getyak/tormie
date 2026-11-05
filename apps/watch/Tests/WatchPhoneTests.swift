@@ -12,6 +12,23 @@ import Foundation
     let context = try outbox.activate(account)
     let phone = WatchPhoneStore(root: root.appendingPathComponent("phone"))
     let watch = WatchJournal(root: root.appendingPathComponent("watch"))
+    check(try phone.connect(context: context, paired: false, installed: true) == nil)
+    check(try phone.connect(context: context, paired: true, installed: false) == nil)
+    check(try phone.binding(context: context) == nil)
+    let automatic = try phone.connect(context: context, paired: true, installed: true)!
+    check(automatic.liveTextAllowed)
+    check(try phone.connect(context: context, paired: true, installed: true)?.id == automatic.id)
+    let previousOff = try phone.approve(context: context, liveTextAllowed: false)
+    let migrated = try phone.connect(context: context, paired: true, installed: true)!
+    check(migrated.liveTextAllowed && migrated.id != previousOff.id)
+    let expired = SystemCaptureContext(account: account, generation: context.generation, expiresAt: .distantPast)
+    rejects { _ = try phone.connect(context: expired, paired: true, installed: true) }
+    check(WatchPhoneConnectionState(supported: true, activated: true, paired: false, installed: false, signedIn: true, reachable: false) == .unpaired)
+    check(WatchPhoneConnectionState(supported: true, activated: true, paired: true, installed: false, signedIn: true, reachable: false) == .notInstalled)
+    check(WatchPhoneConnectionState(supported: true, activated: false, paired: true, installed: true, signedIn: true, reachable: true) == .checking)
+    check(WatchPhoneConnectionState(supported: true, activated: true, paired: true, installed: true, signedIn: false, reachable: true) == .signedOut)
+    check(WatchPhoneConnectionState(supported: true, activated: true, paired: true, installed: true, signedIn: true, reachable: false) == .offline)
+    check(WatchPhoneConnectionState(supported: true, activated: true, paired: true, installed: true, signedIn: true, reachable: true) == .ready)
     let binding = try phone.approve(context: context, liveTextAllowed: true)
     check(try phone.binding(context: context)?.id == binding.id)
     check(try phone.approve(context: context, liveTextAllowed: true).id == binding.id)
