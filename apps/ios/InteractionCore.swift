@@ -123,16 +123,10 @@ struct DockPolicy {
 enum CaptureDraft {
  static func merge(existing:String,capture:String)->String {existing.isEmpty ? capture:existing+"\n"+capture}
 }
-struct RecordSwipeDirection {
- var revealed=false
- mutating func begin(x:Double,y:Double)->Bool {
-  let result=Self.prioritizesRow(x:x,y:y,revealed:revealed)
-  revealed=result && x>0
-  return result
- }
- static func prioritizesRow(x:Double,y:Double,revealed:Bool)->Bool {
+enum RecordSwipeDirection {
+ static func prioritizesRow(x:Double,y:Double,revealed:Bool,rightToLeft:Bool=false)->Bool {
   guard x.isFinite,y.isFinite,abs(x)>abs(y)*1.5 else{return false}
-  return revealed || x>0
+  return revealed || (rightToLeft ? x>0 : x<0)
  }
 }
 

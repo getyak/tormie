@@ -46,8 +46,8 @@
 **Files:** `LiveWorkspace.swift`, `RecordSwipePriority.swift`, `InteractionCore.swift`, gesture and interaction tests.
 
 - [x] Research system `swipeActions` and pager priority.
-- [ ] Document native trailing full-swipe behavior and cancellation/accessibility boundaries.
-- [ ] Exercise real native gestures: reveal, reverse/cancel, full swipe, exact-version unsent reference and page navigation.
+- [x] Document native trailing full-swipe behavior and cancellation/accessibility boundaries.
+- [x] Exercise real native gestures: reveal, reverse/cancel, full swipe, exact-version unsent reference and page navigation.
 - [ ] Independent review, relevant native checks, commit and PR.
 
 ## Task 3 — GET-411: Full-swipe Reply and quiet time

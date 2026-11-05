@@ -94,6 +94,62 @@ import XCTest
   func drag(from: CGVector, to: CGVector, duration: TimeInterval = 0.2, velocity: Double = 500) {
     app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to), withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: duration)
   }
+  func pageFromRecordGutter(short: Bool = false) {
+    // Stay outside the card's 14 pt horizontal inset. Card-origin left swipes
+    // intentionally mean Reference; this drag must remain native paging.
+    drag(from: CGVector(dx: 0.985, dy: 0.35),
+      to: CGVector(dx: short ? 0.91 : 0.2, dy: 0.35),
+      duration: short ? 0.5 : 0.2, velocity: short ? 30 : 500)
+  }
+  func revealFirstReference() {
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4))
+      .press(forDuration: 0.05,
+        thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.4)),
+        withVelocity: .slow, thenHoldForDuration: 0.2)
+    XCTAssertTrue(app.buttons["record-reference-" + firstID].waitForExistence(timeout: 5))
+    waitPage("Records", target: firstCard)
+  }
+  func currentRunEvents() throws -> [[String: Any]] {
+    let text = try String(contentsOfFile: root + "/events-" + runName + ".jsonl", encoding: .utf8)
+    let rows = try text.split(separator: "\n").map {
+      try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any]
+    }
+    guard let launch = rows.lastIndex(where: { $0["event"] as? String == "launch" }) else {
+      XCTFail("Missing current-launch events"); return []
+    }
+    return Array(rows.dropFirst(launch + 1))
+  }
+  func referenceSelections() throws -> [[String: Any]] {
+    try currentRunEvents().filter { $0["event"] as? String == "reference-selected" }
+  }
+  func referenceStatus() async throws -> [String: Any] {
+    let url = URL(string: (config["origin"] as! String) + "/qa/reference-status")!
+    let (data, response) = try await URLSession.shared.data(from: url)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    return try JSONSerialization.jsonObject(with: data) as! [String: Any]
+  }
+  func assertNoReferenceDispatch(since before: [String: Any]) async throws {
+    let after = try await referenceStatus()
+    for key in ["messages", "runs", "providerRequests"] {
+      XCTAssertEqual(try XCTUnwrap(after[key] as? Int), try XCTUnwrap(before[key] as? Int),
+        "Selecting or canceling a reference must not change synthetic service \(key)")
+    }
+  }
+  func assertExactUnsentSource(_ status: [String: Any]) throws {
+    let source = try XCTUnwrap(status["source"] as? [String: Any])
+    let version = try XCTUnwrap(source["version"] as? Int)
+    let text = try XCTUnwrap(source["text"] as? String)
+    XCTAssertEqual(source["id"] as? String, firstID)
+    let preview = app.buttons["Open unsent reference, version \(version)"]
+    XCTAssertTrue(preview.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
+    preview.tap()
+    XCTAssertTrue(app.navigationBars["Source"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Referenced record · version \(version)"].exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", text)).firstMatch.exists,
+      "Source inspection must retain the complete selected original, not a summary or changed version")
+    app.navigationBars["Source"].buttons["Done"].tap()
+  }
   func browseChatHistory() {
     // Latest is distance-based. The first drag can dismiss a real keyboard;
     // continue with bounded delivered gestures until history is far enough back.
@@ -135,19 +191,18 @@ import XCTest
   func test02HorizontalNavigation() {
     launch()
     for round in 0..<3 {
-      drag(from: CGVector(dx: 0.8, dy: 0.35), to: CGVector(dx: 0.2, dy: 0.35))
+      pageFromRecordGutter()
       snapshot("baseline-after-horizontal")
       waitPage("Conversation", target: app.textFields["Message Tormie"])
       if round == 0 { assertFirstDragTrackedBeforeRelease() }
       drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.45))
       waitPage("Records", target: firstCard)
     }
-    drag(from: CGVector(dx: 0.7, dy: 0.32), to: CGVector(dx: 0.62, dy: 0.32), duration: 0.5, velocity: 30)
+    pageFromRecordGutter(short: true)
     waitPage("Records", target: firstCard)
-    firstCard.swipeRight(velocity: .slow)
-    XCTAssertTrue(app.buttons["record-reference-" + firstID].waitForExistence(timeout: 5))
+    revealFirstReference()
     snapshot("baseline-row-action")
-    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).tap()
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
     waitPage("Records", target: firstCard)
   }
   func test03KeyboardComposerAndHistory() {
@@ -250,11 +305,17 @@ import XCTest
     snapshot("baseline-history-during-stream")
     control("delay", ["milliseconds": 0])
   }
-  func test09CancelledRowReveal() {
+  func test09CancelledRowReveal() throws {
     launch()
-    drag(from: CGVector(dx: 0.3, dy: 0.28), to: CGVector(dx: 0.34, dy: 0.28), duration: 0.6, velocity: 30)
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.4))
+      .press(forDuration: 0.05,
+        thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.61, dy: 0.4)),
+        withVelocity: XCUIGestureVelocity(rawValue: 30), thenHoldForDuration: 0.6)
+    waitPage("Records", target: firstCard)
+    XCTAssertFalse(app.buttons["record-reference-" + firstID].isHittable)
+    XCTAssertTrue(try referenceSelections().isEmpty, "A short canceled drag must not select a reference")
     snapshot("baseline-canceled-reveal")
-    drag(from: CGVector(dx: 0.8, dy: 0.35), to: CGVector(dx: 0.2, dy: 0.35))
+    pageFromRecordGutter()
     let header = workspaceIdentity
     let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Conversation"), object: header)
     XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 6), .completed)
@@ -277,15 +338,26 @@ import XCTest
     app.buttons["Remove unsent reference"].tap()
     XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
   }
-  func test11CloseRowBeforePaging() {
+  func test11CloseRowBeforePaging() throws {
     launch()
-    firstCard.swipeRight(velocity: .slow)
-    XCTAssertTrue(app.buttons["record-reference-" + firstID].waitForExistence(timeout: 5))
-    drag(from: CGVector(dx: 0.8, dy: 0.28), to: CGVector(dx: 0.2, dy: 0.28))
+    // This app retains owner-bound drafts across launches. Establish an empty
+    // reference through normal UI before testing whether a canceled swipe adds one.
+    conversation()
+    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
+    XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
+    records()
+    waitPage("Records", target: firstCard)
+    revealFirstReference()
+    // Reverse the partial trailing reveal over the card body, not its action.
+    let y = firstCard.frame.midY / app.frame.height
+    drag(from: CGVector(dx: 0.3, dy: y), to: CGVector(dx: 0.8, dy: y))
     waitPage("Records", target: firstCard)
     XCTAssertFalse(app.buttons["record-reference-" + firstID].isHittable)
-    drag(from: CGVector(dx: 0.8, dy: 0.28), to: CGVector(dx: 0.2, dy: 0.28))
+    XCTAssertTrue(try referenceSelections().isEmpty, "Reversing a partial reveal must close it without selection")
+    pageFromRecordGutter()
     waitPage("Conversation", target: app.textFields["Message Tormie"])
+    XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
   }
   func test12ReturnToLatestAndAttachmentTray() {
     app.resetAuthorizationStatus(for: .photos)
@@ -303,6 +375,11 @@ import XCTest
     XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
     XCTAssertTrue(firstCard.isHittable)
     XCTAssertFalse(app.buttons["records-latest"].exists)
+    // A recycled/returned row must not leave the pager waiting on old cells.
+    pageFromRecordGutter()
+    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.45))
+    waitPage("Records", target: firstCard)
     conversation()
     openChatAttachments(expectingPhotoPrompt: true)
     XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 4))
@@ -330,6 +407,8 @@ import XCTest
       // Intervene in the 360 ms settlement with a real touch and reverse drag.
       drag(from: CGVector(dx: 0.15, dy: 0.45), to: CGVector(dx: 0.9, dy: 0.45), duration: 0.05, velocity: 700)
       if workspaceIdentity.value as? String == "Conversation" { records() }
+      waitPage("Records", target: firstCard)
+      pageFromRecordGutter(short: true)
       waitPage("Records", target: firstCard)
     }
     snapshot("rapid-reversal")
@@ -858,6 +937,72 @@ import XCTest
     }.resume()
     wait(for: [checked], timeout: 10)
     snapshot("local-captures-synced")
+  }
+
+  func test28PartialNativeReferenceStaysUnsent() async throws {
+    launch()
+    let before = try await referenceStatus()
+    revealFirstReference()
+    XCTAssertTrue(try referenceSelections().isEmpty, "Partial reveal alone cannot select or send")
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("reference-partial-native-action")
+    app.buttons["record-reference-" + firstID].tap()
+    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    let selections = try referenceSelections()
+    XCTAssertEqual(selections.count, 1)
+    XCTAssertEqual(selections.first?["id"] as? String, firstID)
+    try assertExactUnsentSource(before)
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("reference-partial-selected-unsent")
+    app.buttons["Remove unsent reference"].tap()
+  }
+
+  func test29FullNativeReferenceOncePreservesDraft() async throws {
+    launch(); conversation()
+    let input = app.textFields["Message Tormie"]
+    if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
+    input.tap()
+    let old = (input.value as? String).flatMap { $0 == "Message Tormie" ? nil : $0 } ?? ""
+    let draft = "SYNTHETIC GET-410 keep this typed question " + UUID().uuidString
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + draft)
+    records()
+    let before = try await referenceStatus()
+    let initialSelections = try referenceSelections().count
+    for attempt in 1...2 {
+      firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.4))
+        .press(forDuration: 0.05,
+          thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.4)),
+          withVelocity: .slow, thenHoldForDuration: 0.2)
+      waitPage("Conversation", target: input)
+      XCTAssertEqual(input.value as? String, draft, "Reference must preserve the typed draft")
+      let selections = try referenceSelections()
+      XCTAssertEqual(selections.count, initialSelections + attempt,
+        "Each native full swipe must invoke Reference exactly once")
+      XCTAssertEqual(selections.last?["id"] as? String, firstID)
+      let source = try XCTUnwrap(before["source"] as? [String: Any])
+      XCTAssertEqual(selections.last?["version"] as? Int, source["version"] as? Int)
+      try assertExactUnsentSource(before)
+      let attach = app.buttons["chat-attach"]
+      let voice = app.buttons["chat-voice"]
+      let send = app.buttons["message-send"]
+      let composerReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        input.exists && input.isHittable && (input.value as? String) == draft
+          && [attach, voice, send].allSatisfy { $0.exists && $0.isHittable }
+          && send.isEnabled
+      }, object: nil)
+      await fulfillment(of: [composerReady], timeout: 8)
+      XCTAssertEqual(input.value as? String, draft, "Closing Source must preserve the typed draft")
+      for action in [attach, voice, send] {
+        XCTAssertTrue(action.exists)
+        XCTAssertTrue(action.isHittable)
+      }
+      XCTAssertTrue(send.isEnabled, "The existing draft must remain ready to send without sending it")
+      try await assertNoReferenceDispatch(since: before)
+      snapshot("reference-full-once-\(attempt)")
+      if attempt == 1 { records() }
+    }
+    app.buttons["Remove unsent reference"].tap()
+    input.tap(); input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
   }
 
   func test23CaptureButtonsAndTextDraft() {

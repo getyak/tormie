@@ -30,9 +30,11 @@ let delay = 0;
 let captureGate = false;
 let captureTexts = [];
 let heldCaptures = [];
+let providerRequests = 0;
 function releaseCaptures() { for (const release of heldCaptures.splice(0)) release(); }
 const server = createServer(async (req, res) => {
   if (req.url === '/synthetic-provider/v1/chat/completions') {
+    providerRequests += 1;
     let body = '';
     for await (const chunk of req) { body += chunk; if (body.length > 2_000_000) { res.writeHead(413).end(); return; } }
     // Correlate only this request's last user input; never reuse an older reply.
@@ -51,6 +53,11 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (req.url.startsWith('/qa/')) {
+    if (req.url === '/qa/reference-status') {
+      const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;
+      const source = store.db.prepare('SELECT id,version,text FROM records WHERE user_id=? AND id=?').get(user.id, fixtures.find(item => item.index === 0).id);
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({messages: count('messages'), runs: count('runs'), providerRequests, source})); return;
+    }
     if (req.url === '/qa/capture-gate') {
       let body = ''; for await (const chunk of req) body += chunk;
       const value = JSON.parse(body); captureGate = value.hold === true;
