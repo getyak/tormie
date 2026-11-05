@@ -1,5 +1,7 @@
 # Apple Watch implementation — GET-390
 
+Pending follow-up: [GET-397 automatic setup and voice retranscription](watch-voice-simplicity-2026-11-05.md) replaces manual connection/text configuration in source. The published 0.1.16/0.1.17 behavior and verification below remain the release baseline until that follow-up is built and distributed.
+
 The owner approved the voice-first design, then requested implementation and publication to the existing Private Preview internal TestFlight group. They selected live text while recording and user-requested reminders first. This extends the design's originally deferred live-text scope; it does not authorize automatic processing of recovered or historical originals.
 
 ## Implemented behavior

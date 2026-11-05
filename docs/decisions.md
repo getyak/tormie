@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-05 — Automatic Watch setup and explicit voice retranscription
+
+The owner requested live text on by default, a useful frictionless Watch connection and retranscription from a long-pressed iOS voice module. The signed-in iPhone now automatically connects its paired, installed companion; settings show actual setup/reachability states and recovery rather than mandatory connection/consent controls. New recordings use Doubao when available, while retained/recovered originals preserve their own processing intent. iOS audio record actions offer Transcribe / Transcribe again with shared progress, failure retention and current-version/written-caption guards. See [implementation and verification](watch-voice-simplicity-2026-11-05.md); prior published builds and pending Simulator/device/distribution gates remain separate.
+
 ## 2026-11-05 — Request recent-photo access directly from chat
 
 The owner requested removing the extra recent-photo permission button in Chat. Opening Chat's + attachment panel now requests Photos access when authorization is undetermined, then refreshes recent images for full or limited access. Denied or restricted access retains the system Photos picker without repeat permission requests. This applies to Chat; the Records attachment panel retains its explicit opt-in. First-request denial, full access, foreground restoration and denied system-picker/no-repeat checks subsequently passed in Simulator. [0.1.17 publication](testflight.md) has verified Apple internal installability; limited selection, changed Settings authorization and physical-device behavior remain separate.
