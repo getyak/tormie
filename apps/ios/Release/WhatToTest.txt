@@ -1,12 +1,11 @@
 Tormie — Private Preview
 
-New in 0.1.14:
-• Open a populated workspace, browse down and reverse direction. Records open independently from hidden-chat preparation; earlier pages load near the end. Check first-return responsiveness and preservation of your reading position.
-• Conversation bubbles keep identity and time quiet. A centered date/time groups nearby messages. Swipe a bubble left to reveal its time, then release; rightward paging and vertical reading should still work. Show time remains available in message actions.
-• Hold a message for Reply, Copy, Share text, Select messages and exact source inspection. Multi-selection replaces the input area and shares in conversation order. Sharing a reply must not append hidden original-source text. Quote either your own message or Tormie while keeping your unsent words.
-• Tap plus for a native bottom panel with Photos, Files and Message/Write. Recent Photos is optional; denied or limited access should keep the system picker usable. Choosing a record attachment keeps a local draft before Save; edit its caption, close and recover it.
-• The writing entry remains available when the capture dock collapses. Try text, voice, larger text, long drafts, keyboard dismissal and moving between Records and Conversation.
-• Reaction controls and the limited AI reaction tool require the matching service capability. They stay unavailable on an older service; this native publication does not deploy that service update. Where enabled, change or remove your own reaction, check persistence, and verify that Tormie’s reaction remains separate.
+New in 0.1.15:
+• Tap + in Conversation for the first time. Photos access should be requested immediately, without a second permission button. Full or limited access shows recent photos; declining access keeps the system Photos picker usable. Reopen the panel and return from Settings to check refresh behavior. Records keeps its existing explicit recent-photo opt-in.
+• Share a note, one message or an explicitly selected conversation as image cards. Preview the six styles, portrait/square/story formats, text size, optional date and Tormie signature before sharing. Copy text remains available.
+• Try a short note, long English/Chinese text, blank lines, emoji and multiple speakers. Long selections paginate without dropping text; share the current page or all pages in reading order. Cards must include only the selected saved words and authors, never hidden source notes, Memory, attachment bytes or filenames.
+• Cancel the system share sheet, reopen sharing and try again. Change styles quickly, move between pages and use larger text. Empty media-only records should explain how to export the original rather than produce a blank card. Original audio/video/file export remains available from original inspection or recovery.
+• Retest populated Records and Conversation scrolling, bubble time reveal, message actions, quoted replies, native attachment panels, durable captions and keyboard dismissal. Reaction controls remain gated by the existing service capability; this release does not deploy a service update.
 
 Retained capture and account checks:
 • Hold to record, slide left to cancel, or slide up for hands-free recording. Finish queues the original while upload and optional transcription continue. Check interrupted startup, rapid release, slow/offline sending and recovered drafts. A dismissed recording must never start later.
