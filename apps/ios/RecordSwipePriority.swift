@@ -1,16 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// UIPageViewController's horizontal pan can win before a List row's native
-/// leading action. A direction-only gate lets that row handle rightward motion;
+/// The workspace pager's horizontal pan can win before a List row's native
+/// trailing action. A direction-only gate lets that row handle opening motion;
 /// it never translates content or replaces the system swipe animation.
 struct RecordSwipePriority: UIViewRepresentable {
   let recordID: String
   let isActive: Bool
   var onHold: (() -> Void)? = nil
+  @Environment(\.layoutDirection) private var layoutDirection
   func makeUIView(context: Context) -> SwipePriorityView { SwipePriorityView() }
   func updateUIView(_ view: SwipePriorityView, context: Context) {
-    view.configure(recordID: recordID, isActive: isActive, onHold: onHold)
+    view.configure(recordID: recordID, isActive: isActive,
+      rightToLeft: layoutDirection == .rightToLeft, onHold: onHold)
   }
   static func dismantleUIView(_ view: SwipePriorityView, coordinator: ()) { view.detach() }
 }
@@ -22,6 +24,7 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   private var hold: UILongPressGestureRecognizer?
   private var onHold: (() -> Void)?
   private var swipeWasRevealed = false
+  private var rightToLeft = false
   private var recordID: String?
   private var active = false
   init() {
@@ -30,9 +33,10 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     isAccessibilityElement = false
   }
   required init?(coder: NSCoder) { nil }
-  func configure(recordID: String, isActive: Bool, onHold: (() -> Void)?) {
+  func configure(recordID: String, isActive: Bool, rightToLeft: Bool = false, onHold: (() -> Void)?) {
     if self.recordID != recordID { detach(); self.recordID = recordID }
     active = isActive
+    self.rightToLeft = rightToLeft
     self.onHold = onHold
     if active { resolve() } else { detach() }
   }
@@ -99,10 +103,10 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     }
     guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
     let velocity = pan.velocity(in: pan.view)
-    // Failing here releases an unrevealed leftward drag to the native pager,
-    // which owns interactive tracking, settlement and cancellation.
+    // Failing here releases the non-opening direction to the native pager.
+    // SwiftUI owns the trailing action's threshold, reversal and invocation.
     return RecordSwipeDirection.prioritizesRow(x: Double(velocity.x), y: Double(velocity.y),
-      revealed: swipeWasRevealed)
+      revealed: swipeWasRevealed, rightToLeft: rightToLeft)
   }
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     if gestureRecognizer === hold {
@@ -110,11 +114,16 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
         cell.bounds.contains(touch.location(in: cell)), !cell.configurationState.isSwiped else { return false }
     }
     if gestureRecognizer === gate {
-      guard active, let cell, let listScroll, cell.window === window,
-        cell.convert(cell.bounds, to: listScroll).contains(touch.location(in: listScroll)) else { return false }
+      guard active, let cell, let listScroll, cell.window === window else { return false }
+      let revealed = cell.configurationState.isSwiped
+      // Collection cells also include List insets. Closed rows claim only the
+      // visible card, leaving those gutters available for interactive paging.
+      // Revealed actions can receive closing touches outside the card hierarchy.
+      let region = revealed ? cell.convert(cell.bounds, to: listScroll) : convert(bounds, to: listScroll)
+      guard region.contains(touch.location(in: listScroll)) else { return false }
       // Snapshot actual state before this touch can begin closing the action;
       // resample on the next touch instead of predicting the native outcome.
-      swipeWasRevealed = cell.configurationState.isSwiped
+      swipeWasRevealed = revealed
     }
     return true
   }
