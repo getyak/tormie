@@ -256,6 +256,14 @@ private struct FailureResponse: Decodable {
   var error: Detail
 }
 
+// Preserve status for delivery decisions; product copy remains the service's
+// bounded message. Authentication is handled before this error is constructed.
+struct ServiceRequestError: LocalizedError {
+  let status: Int
+  let message: String
+  var errorDescription: String? { message }
+}
+
 struct ServiceClient: Sendable {
   // Authentication belongs to each URLRequest. This pool retains connections,
   // never credentials, cookies, cached responses or account-owned client state.
@@ -329,7 +337,7 @@ struct ServiceClient: Sendable {
       let message =
         (try? decoder.decode(FailureResponse.self, from: data).error.message)
         ?? "The service could not complete this request. Try again."
-      throw WorkspaceError.server(String(message.prefix(400)))
+      throw ServiceRequestError(status: http.statusCode, message: String(message.prefix(400)))
     }
     do { return try decoder.decode(T.self, from: data) } catch {
       throw WorkspaceError.invalidResponse

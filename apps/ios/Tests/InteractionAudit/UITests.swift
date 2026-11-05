@@ -13,6 +13,7 @@ import XCTest
   override func tearDownWithError() throws {
     // A failed delayed-update assertion must not leave later cases offline/slow.
     control("delay", ["milliseconds": 0])
+    control("capture-gate", ["hold": false])
     app.terminate()
   }
   func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false) {
@@ -796,6 +797,67 @@ import XCTest
     app.buttons["Remove my reaction"].tap()
     let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Your reaction, 👍"])
     XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 8), .completed)
+  }
+
+  func test27LocalCaptureWhileAcknowledgementIsHeld() {
+    launch()
+    let token = UUID().uuidString
+    let first = "SYNTHETIC GET-334 first retained original " + token
+    let second = "SYNTHETIC GET-334 second retained original " + token
+    control("capture-gate", ["hold": true, "texts": [first, second]])
+    let write = app.buttons["capture-shortcut-write"]
+    let editor = app.textViews["record-draft"]
+    for text in [first, second] {
+      write.tap(); XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      editor.tap(); editor.typeText(text); app.buttons["record-save"].tap()
+      let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: editor)
+      XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "Local commit must dismiss its editor without HTTP")
+      let available = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: write)
+      XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 5), .completed, "The next capture must be usable while HTTP is held")
+      // The card identifier propagates through SwiftUI's wrappers. Read the
+      // actual receipt text rather than relying on a child identifier.
+      let statuses = app.staticTexts.matching(NSPredicate(format: "label IN %@", [
+        "Saving on this device…", "Saved here · waiting to send", "Sending…", "Saved here · needs attention"
+      ]))
+      XCTAssertTrue(statuses.firstMatch.waitForExistence(timeout: 5))
+      let committed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        !statuses.allElementsBoundByIndex.contains { $0.label.contains("Saving on this device") }
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [committed], timeout: 5), .completed, "A committed capture cannot keep showing local saving")
+    }
+    let pending = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "pending-record-"))
+    // SwiftUI exposes several accessibility wrappers for one card. Count its
+    // stable capture identity, then require those exact identities on reopen.
+    let capturedIDs = Set(pending.allElementsBoundByIndex.map(\.identifier))
+    XCTAssertEqual(capturedIDs.count, 2, "Both durable originals must be immediately visible")
+    let held = expectation(description: "Verify the actual server write gate is holding")
+    URLSession.shared.dataTask(with: URL(string: (config["origin"] as! String) + "/qa/capture-status")!) { data, _, error in
+      XCTAssertNil(error)
+      let result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+      XCTAssertGreaterThan(result?["held"] as? Int ?? 0, 0)
+      XCTAssertEqual((result?["records"] as? [[String: String]] ?? []).count, 0)
+      held.fulfill()
+    }.resume()
+    wait(for: [held], timeout: 10)
+    snapshot("local-captures-held-network")
+    app.terminate(); launch()
+    XCTAssertEqual(Set(pending.allElementsBoundByIndex.map(\.identifier)), capturedIDs, "Relaunch must restore the same two local obligations")
+    snapshot("local-captures-reopened")
+    control("capture-gate", ["hold": false])
+    let synced = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in pending.count == 0 }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [synced], timeout: 15), .completed)
+    let checked = expectation(description: "Read actual synthetic originals after recovery")
+    URLSession.shared.dataTask(with: URL(string: (config["origin"] as! String) + "/qa/capture-status")!) { data, _, error in
+      XCTAssertNil(error)
+      let result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+      let records = result?["records"] as? [[String: String]] ?? []
+      XCTAssertEqual(records.count, 2, "Recovered retries must not duplicate either original")
+      XCTAssertEqual(Set(records.compactMap { $0["text"] }), Set([first, second]))
+      XCTAssertEqual(Set(records.compactMap { $0["id"] }).count, 2)
+      checked.fulfill()
+    }.resume()
+    wait(for: [checked], timeout: 10)
+    snapshot("local-captures-synced")
   }
 
   func test23CaptureButtonsAndTextDraft() {

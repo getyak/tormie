@@ -52,3 +52,11 @@ with the actual task/authorization reason. It is not a default or automatic
 recovery path: approval must already exist in the current chat. The reason is
 printed and recorded in phase metadata; the global pause marker remains intact,
 and the disk floor, serialized device session and all other boundaries remain.
+
+GET-334 adds `test27LocalCaptureWhileAcknowledgementIsHeld`: the actual native
+capture UI saves two synthetic originals while the service holds record writes,
+reopens the app with both local obligations, then releases the gate and reads
+back exactly two distinct server originals. The gate controls only this
+disposable loopback service. Filesystem/checkpoint failures, immutable retry
+bytes, account switching and offline audio/video retention are covered by
+`test-offline.sh`; this UI case does not start a microphone, camera or provider.

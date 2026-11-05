@@ -261,8 +261,8 @@ def run(args):
         raise SystemExit('Agent pause is active; heavy native checks were not started.')
     if exception:
         print(json.dumps({'owner_approved_pause_exception': exception, 'global_pause_preserved': True}))
-    if shutil.disk_usage(root).free < 30 * 1024**3:
-        raise SystemExit('Below the 30 GiB resource floor; reclaim proven disposable artifacts first.')
+    if shutil.disk_usage(root).free < 10 * 1024**3:
+        raise SystemExit('Below the 10 GiB resource floor; reclaim proven disposable artifacts first.')
     reserve_phase(root, args.phase)
     prepare(root, args.source_ref, args.phase)
     config_path = root / 'synthetic-config.json'

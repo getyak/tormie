@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p build
 python3 Tests/fixture_server_tests.py
+bash test-offline.sh
 xcrun swiftc InteractionCore.swift Tests/CoreTests.swift -o build/core-tests
 build/core-tests
 xcrun swiftc InteractionCore.swift Tests/ReadingChromeTests.swift -o build/reading-chrome-tests

@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-06 — Save native originals locally before syncing
+
+The owner requested capture without waiting for the network, including offline text, voice and video. The native client extends its existing account-bound outbox: a save receipt follows durable local storage, while uploads and explicit transcription proceed separately. Each new capture retains its own feedback choice; changing the default does not grant permission to older queued or recovered originals. Foreground retry survives initial refresh failure; frozen requests, acknowledgement checkpoints and explicit retry preserve original identity across interruptions. Permanently rejected individual records remain visible without blocking independent notes; conversation messages retain their order. Local retention does not promise uploads after force quit. See the [design and boundary cases](superpowers/specs/2026-11-06-offline-capture-design.md) and [actual verification record](offline-capture-2026-11-06.md).
+
 ## 2026-11-05 — Automatic Watch setup and explicit voice retranscription
 
 The owner requested live text on by default, a useful frictionless Watch connection and retranscription from a long-pressed iOS voice module. The signed-in iPhone now automatically connects its paired, installed companion; settings show actual setup/reachability states and recovery rather than mandatory connection/consent controls. New recordings use Doubao when available, while retained/recovered originals preserve their own processing intent. iOS audio record actions offer Transcribe / Transcribe again with shared progress, failure retention and current-version/written-caption guards. See [implementation and verification](watch-voice-simplicity-2026-11-05.md); prior published builds and pending Simulator/device/distribution gates remain separate.

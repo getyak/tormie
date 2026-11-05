@@ -184,12 +184,12 @@ class Handler(BaseHTTPRequestHandler):
             if expected_layer == "derived_transcript":
                 if meta["transcript"].get("derived") is not True or meta["transcript"].get("original_asset_id") != value.get("assets", [{}])[0].get("id"):
                     return self.reply(422, {"error": {"code": "invalid_transcript", "message": "Derived transcript must retain its original audio asset."}})
-            return self.reply(200, {"record": dict(RECORD, meta=meta, assets=value.get("assets", []), kind=value.get("kind", "text")), "feedback": {"status": "not_requested", "text": None}})
+            return self.reply(200, {"record": dict(RECORD, id=value["id"], meta=meta, assets=value.get("assets", []), kind=value.get("kind", "text")), "feedback": {"status": "not_requested", "text": None}})
         if path == "/api/v1/messages":
             refs = value.get("sources", [])
-            if refs != MESSAGE["sources"] or value.get("request_ai") is not False:
+            if refs != MESSAGE["sources"] or value.get("request_ai") is not False or self.headers.get("Idempotency-Key", "").lower() != value.get("id", "missing").lower():
                 return self.reply(422, {"error": {"code": "invalid", "message": "Exact source snapshot or AI choice changed."}})
-            return self.reply(200, {"message": MESSAGE, "run": {"id": "run-1", "status": "not_requested"}})
+            return self.reply(200, {"message": dict(MESSAGE, id=value["id"], role="user", text=value.get("text", "")), "run": {"id": "run-1", "status": "not_requested"}})
         return self.reply(404, {"error": {"code": "not_found", "message": "Not found."}})
 print("Native HTTP fixture: imports ready; binding loopback.", file=sys.stderr, flush=True)
 server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)

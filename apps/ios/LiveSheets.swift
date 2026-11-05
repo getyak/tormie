@@ -330,81 +330,21 @@ struct LiveVoiceSheet: View {
     saving = true
     defer { saving = false }
     if await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id, createdAt: draft.createdAt,
-      timezone: draft.timezone, recordingID: draft.id, transcribe: transcribe, duration: capture.duration) { dismiss() }
+      timezone: draft.timezone, recordingID: draft.id, transcribe: transcribe, duration: capture.duration,
+      recoveredCapture: draft.pendingCapture) { dismiss() }
     else { error = "The original is still here. Try saving it again." }
   }
-  private func audio(_ url: URL) throws -> Data {
-    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-    guard size <= 30_000_000 else {
-      throw WorkspaceError.server(
-        "This recording is too large to upload. You can share its original from this device.")
-    }
-    return try Data(contentsOf: url)
+  private func transcribe(_ draft: AudioDraft, url _: URL) async {
+    guard capture.selected?.id == draft.id else { return }
+    // A legacy pending save already owns its transcript and request identity.
+    // Reopening it never grants permission to invoke ASR again.
+    await queueCompleted(transcribe: draft.pendingCapture == nil)
   }
-  private func assertOwner(_ draft: AudioDraft) throws {
-    guard store.state?.identity == draft.identity else { throw AudioDraftError.wrongOwner }
-    try Task.checkCancellation()
+  private func saveOriginal(_ draft: AudioDraft, url _: URL) async {
+    guard capture.selected?.id == draft.id else { return }
+    await queueCompleted()
   }
-  private func commit(_ pending: QueuedCapture, draft: AudioDraft) async throws {
-    try assertOwner(draft)
-    if draft.pendingCapture == nil { try capture.keepPending(pending, for: draft) }
-    let record = try await store.confirmAudioCapture(pending, identity: draft.identity)
-    try assertOwner(draft)
-    try capture.confirmLinked(draft, recordID: record.id)
-    dismiss()
-  }
-  private func transcribe(_ draft: AudioDraft, url: URL) async {
-    if draft.pendingCapture == nil { await queueCompleted(transcribe: true); return }
-    guard let client = store.client else { return }
-    saving = true
-    error = nil
-    defer { saving = false }
-    do {
-      try assertOwner(draft)
-      if let pending = draft.pendingCapture {
-        try await commit(pending, draft: draft)
-        return
-      }
-      let response = try await client.transcribe(data: audio(url), filename: url.lastPathComponent)
-      try assertOwner(draft)
-      let pending = QueuedCapture(
-        id: draft.id, text: response.transcript.text, createdAt: draft.createdAt, kind: "audio",
-        asset: response.asset, transcriptProvider: response.transcript.provider,
-        timezone: draft.timezone)
-      try await commit(pending, draft: draft)
-    } catch {
-      self.error =
-        "The original remains in this account’s recordings on this device. Transcription or saving did not finish. Retry, save the original audio, or share it."
-      capture.reload()
-    }
-  }
-  private func saveOriginal(_ draft: AudioDraft, url: URL) async {
-    if draft.pendingCapture == nil { await queueCompleted(); return }
-    guard let client = store.client else { return }
-    saving = true
-    error = nil
-    defer { saving = false }
-    do {
-      try assertOwner(draft)
-      if let pending = draft.pendingCapture {
-        try await commit(pending, draft: draft)
-        return
-      }
-      let bytes = try audio(url)
-      let asset = try await client.upload(
-        data: bytes, filename: url.lastPathComponent, contentType: "audio/mp4",
-        sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(), id: draft.id)
-      try assertOwner(draft)
-      let pending = QueuedCapture(
-        id: draft.id, text: "", createdAt: draft.createdAt, kind: "audio", asset: asset,
-        timezone: draft.timezone)
-      try await commit(pending, draft: draft)
-    } catch {
-      self.error =
-        "Saving didn’t finish. The original recording is still in this account on this device. Try again or share it."
-      capture.reload()
-    }
-  }
+
 }
 struct LiveSettings: View {
   @Bindable var store: WorkspaceStore
@@ -462,7 +402,7 @@ struct LiveSettings: View {
             of: store.aiAfterCapture
           ) { _, value in UserDefaults.standard.set(value, forKey: "tormie.live.capture-ai") }
           Text(
-            "Your originals are saved before Tormie replies. Imported records never request a reply automatically."
+            "Applies to new captures. Queued captures keep their saved choice. Your originals are saved before Tormie replies. Imported records never request a reply automatically."
           ).font(.footnote).foregroundStyle(.secondary)
         }
         if let error = store.error {

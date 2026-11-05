@@ -167,46 +167,18 @@ struct VideoDiarySheet: View {
     } catch { self.error = "The local video couldn’t be opened." }
   }
   private func save(_ draft: VideoDiaryDraft) async {
-    guard owner == draft.owner, let client = store.client, !busy else { return }
-    if draft.pending == nil, let file {
-      if await store.queueMediaCapture(file, owner: draft.owner, mime: draft.mime, id: draft.id, createdAt: draft.createdAt,
-        timezone: draft.timezone, videoDiaryID: draft.id) { dismiss() }
-      return
-    }
+    guard owner == draft.owner, selected?.id == draft.id, let file, !busy else { return }
     busy = true; error = nil; player?.pause()
     defer { busy = false }
-    func assertOwner() throws {
-      try Task.checkCancellation()
-      guard owner == draft.owner else { throw ChatMediaError.wrongOwner }
-    }
-    do {
-      var current = draft
-      if current.asset == nil {
-        let data = try await storage.uploadBytes(current, owner: draft.owner)
-        try assertOwner()
-        let asset = try await client.upload(data: data, filename: draft.filename, contentType: draft.mime, sha256: draft.sha256, id: draft.id)
-        try assertOwner()
-        current = try await storage.checkpointAsset(current, asset: asset, owner: draft.owner)
-      }
-      try assertOwner()
-      if current.pending == nil {
-        let capture = QueuedCapture(id: draft.id, text: "", createdAt: draft.createdAt, kind: "video", asset: current.asset, timezone: draft.timezone)
-        current = try await storage.freeze(current, capture: capture, body: client.captureBody(capture), owner: draft.owner)
-      }
-      try assertOwner()
-      guard let pending = current.pending, let body = current.body else { throw WorkspaceError.storage }
-      let record = try await store.confirmVideoDiary(pending, frozenBody: body, identity: draft.owner)
-      try assertOwner()
-      try await storage.confirm(current, recordID: record.id, owner: draft.owner)
-      try assertOwner()
+    if await store.queueMediaCapture(file, owner: draft.owner, mime: draft.mime, id: draft.id,
+      createdAt: draft.createdAt, timezone: draft.timezone, videoDiaryID: draft.id,
+      recoveredCapture: draft.pending, recoveredBody: draft.body) {
       dismiss()
-    } catch {
-      if owner == draft.owner, !Task.isCancelled {
-        self.error = "Saving didn’t finish. This account’s original video remains on this device. Try again or share it."
-        selected = nil; await reload()
-      }
+    } else if owner == draft.owner {
+      error = "This original is still on this device. Try saving it again or share it."
     }
   }
+
 }
 
 private struct VideoDiaryCamera: UIViewControllerRepresentable {
