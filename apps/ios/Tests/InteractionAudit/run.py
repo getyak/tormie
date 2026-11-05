@@ -172,6 +172,11 @@ def prepare(root, revision, phase):
             text = text.replace('.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)', '.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)\n      .onChange(of: configuration.isPressed) { _, next in QAMetrics.mark("press-state", ["pressed": next]) }')
         if name == 'NativeCaptureControls.swift':
             text = text.replace('levels.append(capture.microphoneLevel())', 'levels.append(QAMetrics.microphoneLevel(capture.microphoneLevel()))')
+        if name == 'WorkspaceStore.swift':
+            # Count each reference invocation in the generated QA client only.
+            # Log identity/version, never the record's original text or draft.
+            text = text.replace('referenceSelectionRevision &+= 1',
+                'referenceSelectionRevision &+= 1\n    QAMetrics.mark("reference-selected", ["id": record.id, "version": record.version, "revision": referenceSelectionRevision])')
         if name == 'RecordSwipePriority.swift':
             text = text.replace('guard let gate, gate.state == .ended else { return }', 'guard let gate, gate.state == .ended else { return }; QAMetrics.mark("row-pan-ended")')
             if 'revealOwner' in text:

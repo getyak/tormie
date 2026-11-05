@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-06 — Native trailing Reference and full swipe
+
+The owner requested a partial right-to-left Notes swipe to expose Reference and a continued native full swipe to reference directly. Keep SwiftUI trailing swipe actions, mirror semantic trailing in RTL, and prioritize row opening/closing over paging only for card touches. Card-free horizontal paging and explicit navigation remain available. Reference continues to attach an exact-version source without sending, starting AI or replacing typed text; menu and VoiceOver actions remain. See [the design](superpowers/specs/2026-11-06-native-reference-design.md) and [actual verification boundaries](native-reference-2026-11-06.md). This supersedes the earlier leading, tap-only action and leftward card-origin paging direction.
+
 ## 2026-11-06 — Save native originals locally before syncing
 
 The owner requested capture without waiting for the network, including offline text, voice and video. The native client extends its existing account-bound outbox: a save receipt follows durable local storage, while uploads and explicit transcription proceed separately. Each new capture retains its own feedback choice; changing the default does not grant permission to older queued or recovered originals. Foreground retry survives initial refresh failure; frozen requests, acknowledgement checkpoints and explicit retry preserve original identity across interruptions. Permanently rejected individual records remain visible without blocking independent notes; conversation messages retain their order. Local retention does not promise uploads after force quit. See the [design and boundary cases](superpowers/specs/2026-11-06-offline-capture-design.md) and [actual verification record](offline-capture-2026-11-06.md).

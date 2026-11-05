@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+Native Notes uses a semantic trailing Reference action: a partial swipe reveals it, and a full native swipe selects an unsent exact-version source. Card-origin swipes prioritize the action; card-free space and explicit navigation retain paging. The action mirrors with layout direction and keeps its menu/VoiceOver alternatives. See [design and tradeoffs](docs/superpowers/specs/2026-11-06-native-reference-design.md) and [verification boundaries](docs/native-reference-2026-11-06.md). This supersedes the earlier leading, tap-only swipe direction below.
+
 Sharing uses a local composition studio: six distinct card treatments, 4:5 / 1:1 / 9:16 formats, readable pagination and explicit message authorship. Keep originals in inspection and selected words in the composed image. Dates and the quiet Tormie signature are optional. See [the sharing design](docs/superpowers/specs/2026-11-05-sharing-design.md). This is an implemented direction, with runtime and distribution limits recorded separately.
 
 Native capture uses three configurable actions, with text inside the dock rather than an extra keyboard control. Settings previews their arrangement; text opens a quiet, flexible editor and explicit voice entry starts recording directly. Existing-session inspection stays passive. See [the capture design](docs/superpowers/specs/2026-11-05-capture-buttons-design.md) and [verification limits](docs/capture-buttons-2026-11-05.md).
