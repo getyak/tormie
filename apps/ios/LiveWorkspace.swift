@@ -371,6 +371,7 @@ struct AccountWorkspace: View {
   @State private var showSystemRecording = false
   @State private var systemVoiceFallback = false
   @State private var systemRecordingID: UUID?
+  @State private var startSystemRecording = false
   @State private var reminders = RecordReminders.shared
   @State private var remindedRecord: RecordReminder?
   @State private var tab = 0
@@ -454,7 +455,7 @@ struct AccountWorkspace: View {
           WorkspaceHeaderChrome(appearance: controls.appearance, isRecords: tab == 0, recording: voiceActive) { workspaceHeader }
         }
         .overlay(alignment: .bottom) {
-          SystemRecordingBanner { systemRecordingID = nil; showSystemRecording = true }.padding(.bottom, 72)
+          SystemRecordingBanner { systemRecordingID = nil; startSystemRecording = false; showSystemRecording = true }.padding(.bottom, 72)
         }
         .overlay(alignment: .top) {
           if let due = reminders.foregroundReminder {
@@ -498,8 +499,9 @@ struct AccountWorkspace: View {
       ReminderOriginalView(store: store, reminder: reminder) { LiveAssetView(client: store.client, asset: $0, identity: store.state?.identity) }
     }
     .sheet(isPresented: $showSystemRecording, onDismiss: {
-      if systemVoiceFallback { systemVoiceFallback = false; sheet = .voice } else { consumePendingEntry() }
-    }) { SystemRecordingView(requestedID: systemRecordingID, foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
+      if systemVoiceFallback { systemVoiceFallback = false; openShortcut(.voice) } else { consumePendingEntry() }
+    }) { SystemRecordingView(requestedID: systemRecordingID, startImmediately: startSystemRecording,
+      foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
     .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
     .sheet(item: $recordShare) { RecordShareSheet(payload: $0) }
     .sheet(isPresented: $showCaptureAttachments, onDismiss: {
@@ -579,8 +581,8 @@ struct AccountWorkspace: View {
           Divider()
           attachmentActions
           Button("Write a record", systemImage: "keyboard") { sheet = .capture }
-          Button("Voice recording", systemImage: "mic") { sheet = .voice }
-          Button("Record With Screen Locked", systemImage: "mic.circle") { systemRecordingID = nil; showSystemRecording = true }
+          Button("Voice recording", systemImage: "mic") { openShortcut(.voice) }
+          Button("Record With Screen Locked", systemImage: "mic.circle") { systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true }
           if !store.captureDrafts.isEmpty || !store.unsentMessageDrafts.isEmpty {
             Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
           }
@@ -615,7 +617,10 @@ struct AccountWorkspace: View {
     switch route.mode {
     case .write, .attachment: systemCaptureSheet = route
     case .voice:
-      if !voiceActive { systemRecordingID = route.recordingID; showSystemRecording = true }
+      if !voiceActive {
+        systemRecordingID = route.recordingID; startSystemRecording = route.recordingID == nil
+        showSystemRecording = true
+      }
       systemCapture.finishRoute()
     case .search: sheet = .search; systemCapture.finishRoute()
     }
@@ -640,16 +645,6 @@ struct AccountWorkspace: View {
   private var captureDock: some View {
     let shortcuts = CaptureShortcuts.decode(storedShortcuts)
     return WorkspaceCaptureChrome(appearance: controls.appearance, actions: shortcuts, shortcut: shortcut)
-      .overlay(alignment: .trailing) {
-        if !shortcuts.contains(.write) || (controls.appearance.dockCollapsed && !voiceOver) {
-        Button { if !voiceActive { sheet = .capture } } label: {
-          Image(systemName: "keyboard").font(.body).foregroundStyle(liveInk).frame(width: 48, height: 48)
-            .glassEffect(.regular.interactive(), in: .circle)
-        }.buttonStyle(TormiePressStyle()).disabled(voiceActive)
-          .accessibilityLabel("Write a record").accessibilityIdentifier("capture-write")
-          .padding(.trailing, 16)
-        }
-      }
       .accessibilityIdentifier("capture-toolbar")
       .sensoryFeedback(.impact(weight: .light), trigger: voiceCapture.recording) { _, recording in recording }
       .task(id: voiceNotice) {

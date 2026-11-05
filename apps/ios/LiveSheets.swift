@@ -22,35 +22,53 @@ struct LiveCaptureSheet: View {
   @FocusState private var focused: Bool
   var body: some View {
     NavigationStack {
+      GeometryReader { geometry in
       ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        TextEditor(text: $store.recordDraft).font(.body).focused($focused).scrollContentBackground(
-          .hidden
-        ).frame(height: 180).accessibilityLabel("Original record").accessibilityIdentifier(
-          "record-draft")
+        TextEditor(text: $store.recordDraft).font(.body).lineSpacing(5).focused($focused)
+          .scrollContentBackground(.hidden).padding(.horizontal, 4)
+          .overlay(alignment: .topLeading) {
+            if store.recordDraft.isEmpty {
+              Text("What would you like to keep?").font(.body).foregroundStyle(.tertiary)
+                .padding(.horizontal, 9).padding(.top, 8)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
+          }
+          .frame(height: max(160, geometry.size.height - (stagedAttachment == nil ? 24 : 260)))
+          .accessibilityLabel("Original record").accessibilityIdentifier("record-draft")
         if let error = localError {
           WorkspaceStateView(
             kind: .error, title: "Couldn’t save this record", message: error, compact: true)
         }
-        Button {
-          focused = false
-          chooseFile = true
-        } label: {
-          Label("Attach a photo, video or file", systemImage: "paperclip").frame(minHeight: 44)
-        }.disabled(saving || importing)
         if let capture = stagedAttachment, let media = capture.localMedia {
           if media.kind == "image" { ChatLocalImage(store: store, media: media, height: 180, opensViewer: true) }
           else { Label(media.filename, systemImage: media.kind == "video" ? "video" : "doc").font(.callout) }
           Text("Original kept on this device. Save when you’re ready.").font(.footnote).foregroundStyle(.secondary)
         }
         if importing { ProgressView("Preparing original…") }
-        Text("Your original words stay intact. A brief AI response is optional after saving.")
-          .font(.footnote).foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-      }.padding(20)
-      }.scrollDismissesKeyboard(.interactively).navigationTitle("Leave a record").navigationBarTitleDisplayMode(.inline).toolbar
+      }.padding(.horizontal, 20).padding(.top, 12)
+      }
+      }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+          HStack {
+            Menu {
+              Button("Photos or videos", systemImage: "photo.on.rectangle") { focused = false; choosePhoto = true }
+              Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
+            } label: {
+              Label("Attach", systemImage: "paperclip").font(.subheadline.weight(.medium))
+                .padding(.horizontal, 14).frame(minHeight: 44)
+                .background(.quaternary.opacity(0.5), in: Capsule())
+            }.disabled(saving || importing).accessibilityIdentifier("record-attach")
+            Spacer(minLength: 12)
+            Text("Original words, kept intact.").font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }.padding(.horizontal, 20).padding(.vertical, 12)
+        }
+        .scrollDismissesKeyboard(.interactively).navigationTitle("New Record").navigationBarTitleDisplayMode(.inline).toolbar
       {
-        ToolbarItem(placement: .topBarLeading) { Button("Close") { cancelImport(); dismiss() }.disabled(saving) }
+        ToolbarItem(placement: .topBarLeading) {
+          Button("Close", systemImage: "xmark") { cancelImport(); dismiss() }.labelStyle(.iconOnly).disabled(saving)
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
             localError = nil
@@ -70,6 +88,7 @@ struct LiveCaptureSheet: View {
           } label: {
             if saving { ProgressView() } else { Text("Save") }
           }.disabled(saving || importing || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
+            .buttonStyle(.borderedProminent).tint(liveGreen)
             .accessibilityIdentifier("record-save")
         }
       }.task {

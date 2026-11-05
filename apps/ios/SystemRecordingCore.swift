@@ -1,5 +1,21 @@
 import Foundation
 
+/// Consume explicit new-recording intent once; viewing a session never starts one.
+struct SystemRecordingEntry {
+  let startImmediately: Bool
+  var requestedID: UUID? = nil
+  private var consumed = false
+
+  init(startImmediately: Bool, requestedID: UUID? = nil) {
+    self.startImmediately = startImmediately; self.requestedID = requestedID
+  }
+  mutating func claimStart(isForeground: Bool, phase: SystemRecordingState.Phase, savingDraft: Bool) -> Bool {
+    guard !consumed, isForeground else { return false }
+    consumed = true
+    return startImmediately && requestedID == nil && phase == .idle && !savingDraft
+  }
+}
+
 struct SystemRecordingState {
   static let maximumDuration: TimeInterval = 3600
   enum Phase { case idle, preparing, recording, finishing }
