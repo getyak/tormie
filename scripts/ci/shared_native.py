@@ -28,7 +28,7 @@ def stage(root, name, args):
 
 
 def validate_summary(data, suite):
-    total, minimum = {'iphone': (31, 27), 'watch': (4, 4)}[suite]
+    total, minimum = {'iphone': (32, 28), 'watch': (4, 4)}[suite]
     if (data.get('result') != 'Passed' or data.get('failedTests') != 0
             or data.get('expectedFailures', 0) != 0 or data.get('totalTestCount') != total
             or data.get('passedTests', 0) < minimum
@@ -107,7 +107,7 @@ def main():
     # below are hard gates. No shared service is stopped on a warning.
     subprocess.run([str(STORAGE), 'resources'])
     subprocess.run([str(STORAGE), 'audit'])
-    if shutil.disk_usage(REPO).free < 30 * 1024**3: raise SystemExit('Reclaim completed artifacts before native CI.')
+    if shutil.disk_usage(REPO).free < 10 * 1024**3: raise SystemExit('Reclaim completed artifacts before native CI.')
     root = Path(subprocess.check_output([str(STORAGE), 'new-artifact', 'tormie-native-ci'], text=True).strip()).resolve()
     with open(os.environ['GITHUB_ENV'], 'a') as env: env.write('TORMIE_NATIVE_ARTIFACT=' + str(root) + '\n')
     build = REPO / 'apps/ios/build'

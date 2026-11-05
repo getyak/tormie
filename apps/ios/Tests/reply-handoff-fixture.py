@@ -1,6 +1,7 @@
 """Synthetic-only reply completion split across HTTP and sync page boundaries."""
 import json
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlsplit
@@ -16,6 +17,8 @@ reply = dict(id=ANSWER, conversation_id=CONVERSATION, role='assistant',
 run = dict(id=RUN, status='complete', message_id=ANSWER, partial_text=reply['text'])
 switch_fetch_started = False
 stale_run_lookups = 0
+ack_started = threading.Event()
+ack_release = threading.Event()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -33,6 +36,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         global switch_fetch_started, stale_run_lookups
         url = urlsplit(self.path)
+        if url.path.endswith('/qa/ack-started'):
+            return self.reply(200, dict(started=ack_started.is_set()))
+        if url.path.endswith('/qa/release-ack'):
+            ack_release.set()
+            return self.reply(200, {})
         switching = self.headers.get('Authorization') == 'Bearer synthetic-account-switch'
         if url.path.endswith('/qa/switch-started'):
             return self.reply(200, dict(started=switch_fetch_started, leaked=stale_run_lookups))
@@ -73,6 +81,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         value = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
         if self.path.endswith('/messages'):
+            if self.headers.get('Authorization') == 'Bearer synthetic-slow-ack-disk':
+                ack_started.set()
+                ack_release.wait(10)
             message = dict(id=value['id'], role='user', text=value['text'], sources=[],
                 conversation_id=CONVERSATION, created_at='2026-11-04T01:00:00Z', status='complete')
             return self.reply(200, dict(message=message, run=dict(id=RUN, status='running')))

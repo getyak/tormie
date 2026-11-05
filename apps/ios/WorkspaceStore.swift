@@ -30,8 +30,12 @@ private struct SavedVoiceTextKey: Hashable {
   var hasLoadedWorkspace = false
   var syncing = false
   private(set) var deliveryActivity: VoiceDeliveryActivity?
+  private(set) var deliveryFailures: [UUID: String] = [:]
   func deliveryStatus(_ id: UUID) -> String {
-    deliveryActivity?.id == id ? deliveryActivity!.stage.label : "Saved here · waiting to send"
+    if committingCaptures.contains(id) || committingMessages.contains(id) { return "Saving on this device…" }
+    if deliveryActivity?.id == id { return deliveryActivity!.stage.label }
+    return deliveryFailures[id] == nil && pending.first(where: { $0.id == id })?.syncBlocked != true
+      ? "Saved here · waiting to send" : "Saved here · needs attention"
   }
   var nextRecordCursor: String?
   var nextMessageCursor: String?
@@ -131,8 +135,10 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var detailRequestID = UUID()
   @ObservationIgnored private var syncTask: Task<Void, Never>?
   @ObservationIgnored private var pollingGeneration: UUID?
-  @ObservationIgnored private var committingCaptures: Set<UUID> = []
-  @ObservationIgnored private var committingMessages: Set<UUID> = []
+  // Pending rows observe these through deliveryStatus. A local commit must
+  // refresh its receipt even when an earlier network operation is still held.
+  private var committingCaptures: Set<UUID> = []
+  private var committingMessages: Set<UUID> = []
   @ObservationIgnored private var undoneDraftTask: Task<Void, Never>?
   @ObservationIgnored private var captureDeliveryTask: Task<Void, Never>?
   @ObservationIgnored private var syncPaused = false
@@ -145,6 +151,10 @@ private struct SavedVoiceTextKey: Hashable {
   }
   var pending: [QueuedCapture] { state?.pending.items ?? [] }
   var pendingMessages: [QueuedMessage] { state?.pendingMessages ?? [] }
+  var savedPendingCount: Int {
+    pending.filter { !committingCaptures.contains($0.id) }.count
+      + pendingMessages.filter { !committingMessages.contains($0.id) }.count
+  }
   var captureDrafts: [QueuedCapture] { state?.mediaDrafts ?? [] }
   var unsentMessageDrafts: [QueuedMessage] { state?.messageDrafts ?? [] }
   var client: ServiceClient? {
@@ -271,7 +281,7 @@ private struct SavedVoiceTextKey: Hashable {
     onIdentityChange?(identity)
     generation = UUID()
     committingCaptures = []; committingMessages = []
-    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []
+    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []; deliveryFailures = [:]
     let stamp = generation
     activation = stamp
     defer { if activation == stamp { activation = nil } }
@@ -340,7 +350,7 @@ private struct SavedVoiceTextKey: Hashable {
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()
-    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []
+    savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []; deliveryFailures = [:]
     activation = nil
     let stamp = generation
     savingMessage = false
@@ -383,7 +393,14 @@ private struct SavedVoiceTextKey: Hashable {
     let stamp = generation
     refreshing = true
     error = nil
-    defer { if stamp == generation { refreshing = false } }
+    defer {
+      if stamp == generation {
+        refreshing = false
+        // An offline first launch must still retry its durable outbox. A failed
+        // initial network proof does not invalidate an already verified owner.
+        startSync()
+      }
+    }
     do {
       let proof = try await client.session()
       guard stamp == generation else { return }
@@ -473,30 +490,42 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func saveRecord() async -> Bool {
-    guard let text = OriginalText.validate(recordDraft), state != nil else { return false }
-    let capture = QueuedCapture(text: text, createdAt: Self.timestamp())
+    guard let text = OriginalText.validate(recordDraft), let owner = state?.identity else { return false }
+    let stamp = generation
+    let capture = QueuedCapture(text: text, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier,
+      askFeedback: aiAfterCapture)
+    // The visible in-memory row is not a saved receipt until its journal commits.
+    committingCaptures.insert(capture.id)
     state?.pending.enqueue(capture)
     do { try await persist() } catch {
+      guard generation == stamp, state?.identity == owner else { return false }
       state?.pending.acknowledge(capture.id)
+      committingCaptures.remove(capture.id)
       self.error = WorkspaceError.storage.localizedDescription
       return false
     }
-    recordDraft = ""
+    guard generation == stamp, state?.identity == owner else { return false }
+    committingCaptures.remove(capture.id)
+    if recordDraft == text { recordDraft = "" }
     notice = "Saved on this device. Waiting to sync."
-    await flush()
+    Task { [weak self] in
+      guard let self, self.generation == stamp, self.state?.identity == owner else { return }
+      await self.flush()
+    }
     return true
   }
   /// Choosing a photo keeps an unsent, owner-bound original on disk first.
   func stageRecordAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity) async -> QueuedCapture? {
     guard state?.identity == owner else { return nil }
     let stamp = generation
+    let feedbackChoice = aiAfterCapture
     do {
       let media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier)
       guard generation == stamp, state?.identity == owner, !Task.isCancelled else {
         try? await chatFiles.remove(media, owner: owner); return nil
       }
       let draft = QueuedCapture(text: recordDraft, createdAt: media.createdAt, kind: media.kind,
-        timezone: media.timezone, localMedia: media)
+        timezone: media.timezone, localMedia: media, askFeedback: feedbackChoice)
       let drafts = captureDrafts + [draft]
       state?.mediaDrafts = drafts
       do { try await persist() } catch {
@@ -511,7 +540,8 @@ private struct SavedVoiceTextKey: Hashable {
   /// outbox drain, independent of the recording control and next capture.
   func queueMediaCapture(_ url: URL, owner expectedOwner: WorkspaceIdentity, mime: String, id: UUID, createdAt: String, timezone: String,
     text: String = "", transcriptProvider: String? = nil, recordingID: UUID? = nil, videoDiaryID: UUID? = nil,
-    transcribe: Bool = false, duration: Double? = nil, undoWindow: TimeInterval? = nil) async -> Bool {
+    transcribe: Bool = false, duration: Double? = nil, undoWindow: TimeInterval? = nil,
+    recoveredCapture: QueuedCapture? = nil, recoveredBody: Data? = nil) async -> Bool {
     guard let owner = state?.identity, owner == expectedOwner else { return false }
     if pending.contains(where: { $0.id == id }) || records.contains(where: { $0.id == id.uuidString.lowercased() }) { return true }
     if let draft = captureDrafts.first(where: { $0.id == id }) { return await resendCapture(draft, text: draft.text) }
@@ -519,6 +549,7 @@ private struct SavedVoiceTextKey: Hashable {
     committingCaptures.insert(id)
     defer { if !pending.contains(where: { $0.id == id }) { committingCaptures.remove(id) } }
     let stamp = generation
+    let feedbackChoice = aiAfterCapture
     do {
       var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: createdAt, timezone: timezone)
       guard stamp == generation, state?.identity == owner, !Task.isCancelled else {
@@ -526,11 +557,17 @@ private struct SavedVoiceTextKey: Hashable {
       }
       media.recordingID = recordingID
       media.videoDiaryID = videoDiaryID
-      media.transcribeOnSend = transcribe
+      media.transcribeOnSend = recoveredCapture == nil && transcribe
       media.durationSeconds = duration
-      let capture = QueuedCapture(id: id, text: text, createdAt: createdAt,
+      var capture = recoveredCapture ?? QueuedCapture(id: id, text: text, createdAt: createdAt,
         kind: media.kind, transcriptProvider: transcriptProvider,
-        timezone: timezone, localMedia: media, notBefore: undoWindow.map { _ in .distantFuture })
+        timezone: timezone, localMedia: media, notBefore: undoWindow.map { _ in .distantFuture },
+        askFeedback: feedbackChoice)
+      guard capture.id == id, capture.kind == media.kind else { throw AudioDraftError.pendingMismatch }
+      media.asset = capture.asset
+      capture.localMedia = media
+      capture.frozenBody = recoveredBody ?? capture.frozenBody
+      capture.syncBlocked = nil
       state?.pending.enqueue(capture)
       do { try await persist() } catch {
         if stamp == generation { state?.pending.acknowledge(id) }
@@ -546,6 +583,25 @@ private struct SavedVoiceTextKey: Hashable {
       if stamp == generation { self.error = "Couldn’t queue the original. It remains in this account’s saved recordings; try again." }
       return false
     }
+  }
+  func retryCapture(_ id: UUID) async {
+    guard !syncing, let owner = state?.identity,
+      let index = state?.pending.items.firstIndex(where: { $0.id == id }),
+      state?.pending.items[index].syncBlocked == true else { return }
+    let stamp = generation
+    committingCaptures.insert(id)
+    state?.pending.items[index].syncBlocked = nil
+    do { try await persist() } catch {
+      if generation == stamp, state?.identity == owner {
+        if let current = state?.pending.items.firstIndex(where: { $0.id == id }) { state?.pending.items[current].syncBlocked = true }
+        committingCaptures.remove(id)
+        self.error = WorkspaceError.storage.localizedDescription
+      }
+      return
+    }
+    guard generation == stamp, state?.identity == owner else { return }
+    committingCaptures.remove(id); deliveryFailures[id] = nil
+    await flush()
   }
   func undoCapture(_ id: UUID, at now: Date = Date()) async -> QueuedCapture? {
     guard let capture = pending.first(where: { $0.id == id }), capture.canUndo(at: now) else { return nil }
@@ -662,7 +718,7 @@ private struct SavedVoiceTextKey: Hashable {
       throw CancellationError()
     }
     notice = "Saved and synced."
-    if aiAfterCapture, config?.capabilities.ai == true {
+    if capture.askFeedback == true, config?.capabilities.ai == true {
       do {
         let run = try await client.feedback(response.record, idempotency: capture.id)
         guard stamp == generation, state?.identity == identity, !Task.isCancelled else {
@@ -693,14 +749,15 @@ private struct SavedVoiceTextKey: Hashable {
   func saveVoice(_ response: VoiceResponse) async throws {
     let capture = QueuedCapture(
       text: response.transcript.text, createdAt: Self.timestamp(), kind: "audio",
-      asset: response.asset, transcriptProvider: response.transcript.provider)
+      asset: response.asset, transcriptProvider: response.transcript.provider, askFeedback: aiAfterCapture)
     state?.pending.enqueue(capture)
     try await persist()
     notice = "Audio retained. Transcript is derived from the recording."
     await flush()
   }
   func saveAttachment(asset: ServiceAsset, kind: String) async throws {
-    let capture = QueuedCapture(text: "", createdAt: Self.timestamp(), kind: kind, asset: asset)
+    let capture = QueuedCapture(text: "", createdAt: Self.timestamp(), kind: kind, asset: asset,
+      askFeedback: aiAfterCapture)
     state?.pending.enqueue(capture)
     try await persist()
     notice = "Saved on this device. Waiting to sync."
@@ -837,7 +894,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func flush() async {
-    guard !syncing, let client, state != nil else { return }
+    guard !syncing, session != nil, let client, state != nil else { return }
     syncing = true
     let stamp = generation
     // A crash between the original journal and receipt activation leaves an
@@ -850,63 +907,94 @@ private struct SavedVoiceTextKey: Hashable {
     }
     defer { if generation == stamp { syncing = false; deliveryActivity = nil; scheduleCaptureDelivery() } }
     do {
-      while var capture = state?.pending.items.first {
+      var failedCaptures: Set<UUID> = []
+      var independentFailure: Error?
+      while var capture = state?.pending.items.first(where: { $0.syncBlocked != true && !failedCaptures.contains($0.id) }) {
         guard stamp == generation else { return }
         if committingCaptures.contains(capture.id) { break }
         if let deadline = capture.notBefore, Date() < deadline { break }
-        if var media = capture.localMedia {
-          guard let owner = state?.identity, media.owner == owner else { throw ChatMediaError.wrongOwner }
-          if capture.asset == nil {
-            deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .uploading)
-            let bytes = try await chatFiles.bytes(media, owner: owner)
-            guard stamp == generation else { return }
-            let asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
-            guard stamp == generation else { return }
-            media.asset = asset; capture.asset = asset; capture.localMedia = media
+        deliveryFailures[capture.id] = nil
+        do {
+          if var media = capture.localMedia {
+            guard let owner = state?.identity, media.owner == owner else { throw ChatMediaError.wrongOwner }
+            if capture.asset == nil {
+              deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .uploading)
+              let bytes = try await chatFiles.bytes(media, owner: owner)
+              guard stamp == generation else { return }
+              let asset = try await client.upload(data: bytes, filename: media.filename, contentType: media.mime, sha256: media.sha256, id: media.id)
+              guard stamp == generation else { return }
+              media.asset = asset; capture.asset = asset; capture.localMedia = media
+            }
+            if media.transcribeOnSend == true, capture.frozenBody == nil {
+              // Checkpoint the uploaded original before any provider request.
+              guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
+              state?.pending.items[index] = capture
+              try await persist()
+              guard stamp == generation else { return }
+              deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .transcribing)
+              media = try await prepareVoiceTranscript(media, client: client)
+              guard stamp == generation, state?.identity == owner else { return }
+              capture.localMedia = media
+              capture.text = media.transcript?.text ?? ""
+              capture.transcriptProvider = media.transcript?.provider
+            }
           }
-          if media.transcribeOnSend == true, capture.frozenBody == nil {
-            // Checkpoint the uploaded original before any provider request.
-            guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
-            state?.pending.items[index] = capture
-            try await persist()
-            guard stamp == generation else { return }
-            deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .transcribing)
-            media = try await prepareVoiceTranscript(media, client: client)
-            guard stamp == generation, state?.identity == owner else { return }
-            capture.localMedia = media
-            capture.text = media.transcript?.text ?? ""
-            capture.transcriptProvider = media.transcript?.provider
-          }
+          // Text requests need the same immutable retry body as media, including
+          // across restarts and timezone changes before an acknowledgement.
           if capture.frozenBody == nil { capture.frozenBody = try client.captureBody(capture) }
           guard let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
           state?.pending.items[index] = capture
+          // Memory may contain a candidate from a failed checkpoint. Reaffirm
+          // durability before every send, even when the frozen body already exists.
           try await persist()
           guard stamp == generation else { return }
-        }
-        deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .sending)
-        let response = try await client.create(capture, frozenBody: capture.frozenBody)
-        guard stamp == generation else { return }
-        try await applyRecords([response.record])
-        guard stamp == generation else { return }
-        state?.pending.acknowledge(capture.id)
-        try await persist()
-        guard stamp == generation else { return }
-        if let media = capture.localMedia, let owner = state?.identity {
-          if let id = media.recordingID { try? AudioDraftStore().confirmLinked(identity: owner, id: id, recordID: response.record.id) }
-          if let id = media.videoDiaryID { try? await VideoDiaryStore.shared.confirmQueued(id, recordID: response.record.id, owner: owner) }
+          deliveryActivity = VoiceDeliveryActivity(id: capture.id, stage: .sending)
+          let response = try await client.create(capture, frozenBody: capture.frozenBody)
           guard stamp == generation else { return }
-          // The outbox copy is retained after acknowledgement for local recovery;
-          // it is never removed by a failed network or metadata checkpoint.
-        }
-        notice = "Saved and synced."
-        if aiAfterCapture, config?.capabilities.ai == true,
-          capture.kind != "audio" || !response.record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          do {
-            let run = try await client.feedback(response.record)
+          guard response.record.id.lowercased() == capture.id.uuidString.lowercased() else { throw WorkspaceError.invalidResponse }
+          try await applyRecords([response.record])
+          guard stamp == generation else { return }
+          guard let acknowledgedIndex = state?.pending.items.firstIndex(where: { $0.id == capture.id }) else { throw CancellationError() }
+          state?.pending.items.remove(at: acknowledgedIndex)
+          do { try await persist() } catch {
+            if generation == stamp, !pending.contains(where: { $0.id == capture.id }) {
+              let restoreIndex = min(acknowledgedIndex, pending.count)
+              state?.pending.items.insert(capture, at: restoreIndex)
+            }
+            throw error
+          }
+          guard stamp == generation else { return }
+          deliveryFailures[capture.id] = nil
+          if let media = capture.localMedia, let owner = state?.identity {
+            if let id = media.recordingID { try? AudioDraftStore().confirmLinked(identity: owner, id: id, recordID: response.record.id) }
+            if let id = media.videoDiaryID { try? await VideoDiaryStore.shared.confirmQueued(id, recordID: response.record.id, owner: owner) }
             guard stamp == generation else { return }
-            watch(run)
-          } catch {
-            self.error = "Record synced. AI feedback did not start. You can request it later."
+            // The outbox copy is retained after acknowledgement for local recovery;
+            // it is never removed by a failed network or metadata checkpoint.
+          }
+          notice = "Saved and synced."
+          if capture.askFeedback == true, config?.capabilities.ai == true,
+            capture.kind != "audio" || !response.record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            do {
+              let run = try await client.feedback(response.record)
+              guard stamp == generation else { return }
+              watch(run)
+            } catch {
+              self.error = "Record synced. AI feedback did not start. You can request it later."
+            }
+          }
+        } catch {
+          guard stamp == generation, !Task.isCancelled else { return }
+          // Only a known item-specific rejection may yield to independent
+          // captures. Connectivity, rate limits, storage and 5xx stop the pass.
+          guard Self.isIndependentCaptureFailure(error) else { throw error }
+          failedCaptures.insert(capture.id)
+          deliveryFailures[capture.id] = friendly(error)
+          independentFailure = independentFailure ?? error
+          if let index = state?.pending.items.firstIndex(where: { $0.id == capture.id }) {
+            state?.pending.items[index].syncBlocked = true
+            try await persist()
+            guard stamp == generation else { return }
           }
         }
       }
@@ -950,6 +1038,7 @@ private struct SavedVoiceTextKey: Hashable {
               media.recordBody = try client.captureBody(capture)
               item.attachments![index] = media; try await checkpointChatMessage(item)
             }
+            try await checkpointChatMessage(item)
             let original = try await client.create(capture, frozenBody: media.recordBody)
             guard stamp == generation else { return }
             try await applyRecords([original.record])
@@ -968,17 +1057,26 @@ private struct SavedVoiceTextKey: Hashable {
           item.wireBody = try client.messageBody(text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, analyzeImages: item.analyzeImages == true, allowReaction: config?.capabilities.messageReactions == true)
           try await checkpointChatMessage(item)
         }
+        try await checkpointChatMessage(item)
         deliveryActivity = VoiceDeliveryActivity(id: item.id, stage: .sending)
         let response = try await client.send(
           text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, frozenBody: item.wireBody)
         guard stamp == generation else { return }
         applyPrimaryMessages(MessagePage(messages: [response.message], nextCursor: nil,
           conversationID: response.message.conversationID))
-        state?.pendingMessages.removeAll { $0.id == item.id }
+        guard response.message.id.lowercased() == item.id.uuidString.lowercased(),
+          let acknowledgedIndex = state?.pendingMessages.firstIndex(where: { $0.id == item.id }) else { throw WorkspaceError.invalidResponse }
+        state?.pendingMessages.remove(at: acknowledgedIndex)
         // Register the run before yielding to disk: a concurrent sync/refresh
         // can already contain its completed assistant message.
         if let run = response.run { watch(run, after: response.message.id) }
-        try await persist()
+        do { try await persist() } catch {
+          if generation == stamp, !pendingMessages.contains(where: { $0.id == item.id }) {
+            let restoreIndex = min(acknowledgedIndex, pendingMessages.count)
+            state?.pendingMessages.insert(item, at: restoreIndex)
+          }
+          throw error
+        }
         guard stamp == generation else { return }
         for media in item.attachments ?? [] {
           if !retainsLocalMedia(media.id) {
@@ -988,13 +1086,29 @@ private struct SavedVoiceTextKey: Hashable {
         }
       }
       guard stamp == generation else { return }
-      error = nil
+      if let independentFailure {
+        error = friendly(independentFailure)
+        notice = "Some originals need attention. Your other saves can still sync."
+      } else {
+        error = nil
+        if pending.contains(where: { $0.syncBlocked == true }) {
+          notice = "Some originals need attention. Your other saves can still sync."
+        }
+      }
     } catch {
       if stamp == generation {
         self.error = friendly(error)
-        notice = "Pending items remain on this device. Tap Retry to sync."
+        notice = "Pending items remain on this device. Sync retries while Tormie is open."
       }
     }
+  }
+  private static func isIndependentCaptureFailure(_ error: Error) -> Bool {
+    if error is ChatMediaError { return true }
+    if let error = error as? ServiceRequestError {
+      return [400, 409, 413, 415, 422].contains(error.status)
+    }
+    let cocoa = error as NSError
+    return cocoa.domain == NSCocoaErrorDomain && cocoa.code == NSFileReadNoSuchFileError
   }
   private func prepareVoiceTranscript(_ media: ChatMediaDraft, client: ServiceClient) async throws -> ChatMediaDraft {
     let stamp = generation
@@ -1232,7 +1346,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func startSync() {
-    guard syncTask == nil, !syncPaused else { return }
+    guard syncTask == nil, !syncPaused, session != nil, state != nil else { return }
     syncTask = Task { @MainActor [weak self] in
       while !Task.isCancelled {
         do {
@@ -1260,6 +1374,10 @@ private struct SavedVoiceTextKey: Hashable {
     }
     pollingGeneration = stamp
     defer { if pollingGeneration == stamp { pollingGeneration = nil } }
+    // Writes do not depend on the remote change feed being available. This
+    // remains serial with its own owner checks and original request IDs.
+    await flush()
+    guard generation == stamp, !syncPaused, !Task.isCancelled else { return }
     do {
       var cursor = state!.syncCursor
       while true {

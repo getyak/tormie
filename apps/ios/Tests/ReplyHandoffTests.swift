@@ -106,11 +106,23 @@ extension WorkspaceDisk {
     queued.wireBody = try held.client!.messageBody(text: queued.text, sources: [], requestAI: true, id: queued.id)
     held.state?.pendingMessages[0] = queued
     held.syncing = false
+    // The durable pre-send checkpoint must succeed before we hold the separate
+    // acknowledgement checkpoint. Gate the actual HTTP reply at the fixture.
+    let flushing = Task { await held.flush() }
+    struct AcknowledgementProbe: Decodable { var started: Bool }
+    var acknowledgementStarted = false
+    for _ in 0..<200 {
+      let bytes = try await URLSession.shared.data(from: origin.appendingPathComponent("qa/ack-started")).0
+      acknowledgementStarted = try JSONDecoder().decode(AcknowledgementProbe.self, from: bytes).started
+      if acknowledgementStarted { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    check(acknowledgementStarted, "slow acknowledgement race begins only after the durable pre-send checkpoint")
     let ready = AsyncStream<Void>.makeStream(), release = DispatchSemaphore(value: 0)
     let blocker = Task.detached { await heldDisk.holdReplyCheckpoint(ready: ready.continuation, release: release) }
     var iterator = ready.stream.makeAsyncIterator(); _ = await iterator.next()
-    let flushing = Task { await held.flush() }
-    for _ in 0..<100 {
+    _ = try await URLSession.shared.data(from: origin.appendingPathComponent("qa/release-ack"))
+    for _ in 0..<200 {
       if held.pendingMessages.isEmpty { break }
       try await Task.sleep(for: .milliseconds(5))
     }

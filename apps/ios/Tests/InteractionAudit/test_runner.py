@@ -19,6 +19,21 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_disk_floor_blocks_only_below_ten_gib_before_preparation(self):
+        for free, blocked in [(10 * 1024**3 - 1, True), (10 * 1024**3, False), (11 * 1024**3, False)]:
+            with self.subTest(free=free), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                args = types.SimpleNamespace(artifact=str(root), phase='disk-boundary', source_ref=None)
+                with mock.patch.object(pathlib.Path, 'home', return_value=root), \
+                     mock.patch.object(audit.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=free)), \
+                     mock.patch.object(audit, 'prepare', side_effect=StopAtPreparation) as prepare:
+                    if blocked:
+                        with self.assertRaises(SystemExit): audit.run(args)
+                        prepare.assert_not_called()
+                    else:
+                        with self.assertRaises(StopAtPreparation): audit.run(args)
+                        prepare.assert_called_once()
+
     def test_build_jobs_are_bounded_and_can_be_serial_on_shared_host(self):
         self.assertEqual(audit.build_jobs({}), 2)
         self.assertEqual(audit.build_jobs({'TORMIE_QA_XCODE_JOBS': '1'}), 1)

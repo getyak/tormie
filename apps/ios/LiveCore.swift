@@ -79,6 +79,12 @@ struct QueuedCapture: Codable, Identifiable, Sendable {
   var localMedia: ChatMediaDraft? = nil
   var notBefore: Date? = nil
   var frozenBody: Data? = nil
+  // A confirmed item validation failure needs an explicit retry. Global
+  // connectivity and storage errors never set this durable per-item flag.
+  var syncBlocked: Bool? = nil
+  // Permission belongs to this capture, never the default at delivery time.
+  // Older queues and recovered originals without a choice remain opt-out.
+  var askFeedback: Bool? = nil
   func canUndo(at now: Date) -> Bool { localMedia != nil && notBefore.map { $0 != .distantFuture && now < $0 } == true }
 }
 struct CaptureOutbox: Codable, Sendable {

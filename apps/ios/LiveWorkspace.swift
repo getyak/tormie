@@ -794,7 +794,7 @@ struct WorkspaceStatus: View {
         !["Up to date", "Checking for changes…", "Syncing earlier changes…"].contains(notice) {
         WorkspaceStateView(kind: .notice, title: notice, compact: true)
       }
-      if !store.pending.isEmpty || !store.pendingMessages.isEmpty {
+      if store.savedPendingCount > 0 {
         Label("Saved here · waiting to sync", systemImage: "arrow.triangle.2.circlepath")
           .font(.footnote).foregroundStyle(.secondary)
       }
@@ -908,21 +908,75 @@ private struct PendingRecordSection: View {
       Section {
         ForEach(store.pending) { capture in
           VStack(alignment: .leading, spacing: 8) {
+            if !capture.text.isEmpty {
+              Text(capture.text).font(.body).foregroundStyle(liveInk).textSelection(.enabled)
+            }
             if capture.kind == "audio", let media = capture.localMedia {
               LocalVoicePlayer(store: store, media: media)
-            } else {
-              Text(capture.text.isEmpty ? "Attachment" : capture.text).font(.body)
-                .foregroundStyle(liveInk).textSelection(.enabled)
+            } else if capture.kind == "video", let media = capture.localMedia {
+              PendingVideoPlayer(store: store, media: media)
+            } else if capture.text.isEmpty {
+              Label(capture.localMedia?.filename ?? "Attachment", systemImage: "doc")
+                .font(.body).foregroundStyle(liveInk)
             }
             Label(store.deliveryStatus(capture.id), systemImage: "clock")
-              .font(.caption).foregroundStyle(.secondary)
+              .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("capture-delivery-status")
+            if capture.syncBlocked == true {
+              if let failure = store.deliveryFailures[capture.id] {
+                Text(failure).font(.caption).foregroundStyle(.secondary)
+              }
+              Button("Retry syncing this original") { Task { await store.retryCapture(capture.id) } }
+                .font(.footnote).frame(minHeight: 44).disabled(store.syncing)
+                .accessibilityIdentifier("pending-capture-retry")
+            }
           }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("pending-record-" + capture.id.uuidString.lowercased())
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
             .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
-      } header: { Text("Waiting to sync").font(.caption).textCase(nil) }
+      } header: { Text("On this device").font(.caption).textCase(nil) }
     }
+  }
+}
+private struct PendingVideoPlayer: View {
+  let store: WorkspaceStore
+  let media: ChatMediaDraft
+  @Environment(\.scenePhase) private var phase
+  @State private var file: URL?
+  @State private var player: AVPlayer?
+  @State private var presenting = false
+  @State private var unavailable = false
+  var body: some View {
+    Group {
+      if store.state?.identity == media.owner {
+        Button {
+          guard let file else { return }
+          player = AVPlayer(url: file); presenting = true
+        } label: {
+          Label("Play saved video", systemImage: "play.rectangle")
+            .frame(minHeight: 44).frame(maxWidth: .infinity, alignment: .leading)
+        }.disabled(file == nil).accessibilityIdentifier("pending-video-play")
+        if unavailable { Text("The local video could not be opened. Its sync entry is still here.").font(.caption).foregroundStyle(.secondary) }
+      }
+    }.task(id: media.id) {
+      do {
+        let resolved = try await store.chatMediaURL(media)
+        guard !Task.isCancelled, store.state?.identity == media.owner else { return }
+        guard FileManager.default.fileExists(atPath: resolved.path) else { unavailable = true; return }
+        file = resolved
+      } catch { if store.state?.identity == media.owner { unavailable = true } }
+    }.sheet(isPresented: $presenting, onDismiss: { player?.pause(); player = nil }) {
+      NavigationStack {
+        if store.state?.identity == media.owner, let player {
+          VideoPlayer(player: player).navigationTitle("Saved video").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { presenting = false } } }
+        }
+      }
+    }.onChange(of: store.state?.identity) { _, owner in
+      if owner != media.owner { player?.pause(); player = nil; file = nil; presenting = false }
+    }.onChange(of: phase) { _, next in if next != .active { player?.pause() } }
+      .onDisappear { player?.pause(); player = nil }
   }
 }
 private struct RecordListPlaceholder: View {
