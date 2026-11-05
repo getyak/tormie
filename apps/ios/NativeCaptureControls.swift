@@ -262,6 +262,7 @@ struct CaptureShortcutSettings: View {
               } label: {
                 Label(next.title, systemImage: next == action ? "checkmark" : next.symbol)
               }
+              .accessibilityIdentifier("capture-choice-\(slot)-\(next.rawValue)")
             }
           } label: {
             Image(systemName: action.symbol).font(.title3)

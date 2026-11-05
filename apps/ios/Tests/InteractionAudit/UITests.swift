@@ -829,7 +829,7 @@ import XCTest
     XCTAssertTrue(preview.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["capture-preview-1"].exists)
     XCTAssertTrue(app.buttons["capture-preview-2"].exists)
-    preview.tap(); app.buttons["Search records"].tap()
+    preview.tap(); app.buttons["capture-choice-0-search"].tap()
     snapshot("capture-customized-buttons")
     app.buttons["Done"].tap()
     XCTAssertTrue(app.buttons["capture-shortcut-search"].waitForExistence(timeout: 8))
