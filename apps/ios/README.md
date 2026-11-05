@@ -2,7 +2,7 @@
 
 The default SwiftUI app connects to the shared `/api/v1` service described in [the API contract](../../docs/api-v1.md). Its configured default is the dedicated Tormie origin `https://smile-m4-minimac-mini.tail25e61f.ts.net:18443`; the device needs access to that private network. Connection configuration stays outside the sign-in interface. `TORMIE_SERVICE_URL` can override it for an isolated simulator run; remote services require HTTPS and development HTTP is restricted to loopback.
 
-The local build command below produces a simulator app. A separate [tag-driven release workflow](../../docs/testflight.md) signs and uploads the live app to the existing Private Preview TestFlight group. Version 0.1.4 (1005) has verified distribution; 0.1.5 prepares the direct-capture and editor-dismissal refinement. Provider configuration, live AI and transcription readiness come from the service. A successful native build does not prove those dependencies are available or that Apple has distributed that build.
+The local build command below produces a simulator app. A separate [tag-driven release workflow](../../docs/testflight.md) signs and uploads the live app to the existing Private Preview TestFlight group. Version 0.1.17 (1018) has verified internal distribution with direct Chat Photos permission and composed sharing, while retaining the published Watch app. Provider configuration, live AI and transcription readiness come from the service. A successful native build does not prove those dependencies are available or that Apple has distributed that build.
 
 ## Checks and build
 
