@@ -92,9 +92,9 @@
 - [x] Run `npm run check`, `npm test`, existing native suites, Watch suites, signing/profile tests, optimized simulator UI and generic device builds serially. Preserve red runs and corrections.
 - [x] Request one independent whole-branch review for account, original durability, caption lifecycle, reminder routing and release packaging; fix confirmed P0/P1 with regression evidence.
 - [x] Update testing notes, privacy and delivery docs with actual evidence and remaining physical gates. Inspect final native screenshots for font corruption, clipping and state layout.
-- [ ] Verify current signing identities/profiles and add only the Watch bundle/profile required by this app; validate all embedded IDs/versions/profiles in archive/export.
-- [ ] Allocate the next unused version/build after App Store Connect readback. Publish the frozen verified candidate through the existing local/tag pipeline without moving released tags.
-- [ ] Read back Apple processing, internal audience, Private Preview membership and IN_BETA_TESTING. Only then report TestFlight availability. Hosted CI billing and physical installation remain distinct.
+- [x] Verify current signing identities/profiles and add only the Watch bundle/profile required by this app; validate all embedded IDs/versions/profiles in archive/export.
+- [x] Allocate the next unused version/build after App Store Connect readback. Publish the frozen verified candidate through the existing local/tag pipeline without moving released tags.
+- [x] Read back Apple processing, internal audience, Private Preview membership and IN_BETA_TESTING. Only then report TestFlight availability. Hosted CI billing and physical installation remain distinct.
 - [ ] Merge only when current applicable repository gates are satisfied; keep issue in progress/need human for a genuine unresolved gate. Save evidence and reclaim only this task's reconstructable products.
 
 ## Execution record
@@ -116,3 +116,9 @@ Initial existence-only Watch assertions missed clipped text; real screenshots an
 ### Distribution correction
 
 The first signed candidate 0.1.15/1016 passed local signatures/archive/export but Apple validation returned 90680: the Watch app must be in `Watch/`, not `PlugIns/`. Initial review missed this distribution requirement and its earlier packaging approval is withdrawn. XcodeGen and archive validation now require the correct directory; regression tests reject the old directory, duplicate placement and wrong companion/version/platform. The old tag remains immutable. Corrected 0.1.16 requires fresh source review, packaging builds, signed export and Apple validation/publication readback; runtime Swift files remain identical to the accepted UI runs.
+
+### Verified internal publication
+
+Corrected source `249fb85a7f433373418bf83dc803c2e97304525f`, immutable `v0.1.16`, build 1017 passed clean device/Simulator product checks, five signing/package regressions, a full repository rerun (335 pass/one optional skip/zero failures), signed archive/export and independent actual-product review. Apple server validation and one corrected-build upload succeeded with zero errors. Separate API readback at 03:43:40 UTC confirmed VALID / INTERNAL_ONLY / Private Preview / IN_BETA_TESTING and exact testing notes. Keychain state was restored. Original 0.1.15 failure evidence and tag remain preserved.
+
+PR #31 remains open and GET-390 remains in progress/need human because GitHub billing prevents applicable hosted checks from starting; no merge gate was bypassed. Physical paired-device and provider acceptance remains explicitly unperformed. Unique evidence, signed products and dSYMs are saved outside Git; completed reconstructable build products were reclaimed, the isolated iPhone QA app/service was removed, and the borrowed Primary iPhone was left booted.
