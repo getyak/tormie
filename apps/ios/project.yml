@@ -114,7 +114,8 @@ targets:
       - target: TormieWatch
         embed: true
         copy:
-          destination: plugins
+          destination: wrapper
+          subpath: Watch
   TormieWatch:
     type: application
     platform: watchOS

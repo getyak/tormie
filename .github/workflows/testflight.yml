@@ -29,6 +29,7 @@ jobs:
           bash apps/ios/test.sh
           sh apps/watch/test.sh
           sh apps/watch/check-types.sh
+          python3 scripts/release/test_ios_signing.py
           node --test scripts/release/internal-distribution.test.mjs
       - name: Prepare build tools
         run: |

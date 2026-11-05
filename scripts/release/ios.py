@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from ios_signing import validate_profile, profile_settings
+from ios_signing import validate_profile, profile_settings, validate_watch_app
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 env = os.environ.copy()
@@ -107,14 +107,7 @@ with tempfile.TemporaryDirectory(prefix='tormie-signing-', dir=env.get('RUNNER_T
         embedded = {plistlib.loads((item / 'Info.plist').read_bytes())['CFBundleIdentifier'] for item in (app / 'PlugIns').glob('*.appex')}
         if embedded != {'com.tormie.app.widgets', 'com.tormie.app.share'}:
             raise RuntimeError('The archive does not contain the expected capture extensions.')
-        watch = app / 'PlugIns/TormieWatch.app'
-        watch_info = plistlib.loads((watch / 'Info.plist').read_bytes())
-        if (watch_info.get('CFBundleIdentifier') != 'com.tormie.app.watchkitapp'
-                or watch_info.get('WKCompanionAppBundleIdentifier') != 'com.tormie.app'
-                or watch_info.get('WKApplication') is not True
-                or watch_info.get('CFBundleShortVersionString') != version
-                or watch_info.get('CFBundleVersion') != number):
-            raise RuntimeError('The embedded Watch app identity/version is incorrect.')
+        validate_watch_app(app, version, number)
         run(['codesign', '--verify', '--deep', '--strict', str(app)])
         options = {'method': 'app-store-connect', 'destination': 'export', 'teamID': '6RG2F8YY59', 'signingStyle': 'manual', 'signingCertificate': certificate, 'provisioningProfiles': profile_settings(profiles), 'uploadSymbols': True, 'manageAppVersionAndBuildNumber': False, 'testFlightInternalTestingOnly': True}
         options_file = temp / 'ExportOptions.plist'; options_file.write_bytes(plistlib.dumps(options))

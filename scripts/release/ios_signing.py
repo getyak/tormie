@@ -1,4 +1,7 @@
 """Pure validation shared by archive/export and host regression checks."""
+from pathlib import Path
+import plistlib
+
 GROUP = 'group.com.tormie.capture'
 
 
@@ -19,3 +22,22 @@ def profile_settings(profiles):
     for bundle_id, profile in profiles.items():
         validate_profile(profile, bundle_id)
     return {bundle_id: profile['Name'] for bundle_id, profile in profiles.items()}
+
+
+def validate_watch_app(app, version, number):
+    app = Path(app)
+    watch = app / 'Watch/TormieWatch.app'
+    if (not (watch / 'Info.plist').is_file()
+            or set((app / 'Watch').glob('*.app')) != {watch}
+            or any((app / 'PlugIns').glob('*.app'))):
+        raise RuntimeError('The Watch app must be embedded in Watch/TormieWatch.app, outside PlugIns.')
+    info = plistlib.loads((watch / 'Info.plist').read_bytes())
+    if (info.get('CFBundleIdentifier') != 'com.tormie.app.watchkitapp'
+            or info.get('WKCompanionAppBundleIdentifier') != 'com.tormie.app'
+            or info.get('WKApplication') is not True
+            or info.get('CFBundleShortVersionString') != version
+            or info.get('CFBundleVersion') != number
+            or info.get('DTPlatformName') != 'watchos'
+            or info.get('CFBundleSupportedPlatforms') != ['WatchOS']):
+        raise RuntimeError('The embedded Watch app identity/version/platform is incorrect.')
+    return watch

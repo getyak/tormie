@@ -1,6 +1,6 @@
 Tormie — Private Preview
 
-New in 0.1.15 — Apple Watch:
+New in 0.1.16 — Apple Watch:
 • Install Tormie using the Watch app on iPhone, then open Tormie Settings → Apple Watch and connect the same account. Tap Record on Watch, speak, and Finish. The original audio saves on Watch first; capture does not send a conversation message.
 • Record without a phone connection, close and reopen Watch, then reconnect iPhone. Check the distinct On Watch, On iPhone and Synced to Tormie states, the original audio, its capture time and absence of duplicate records after repeated reconnects.
 • Enable Live text with Doubao on iPhone to preview new Watch recordings and prepare a final transcript after the original syncs. Try Chinese, English, mixed speech and emoji. Live words should stay above Finish at ordinary and larger text sizes. If the phone/service connection pauses, audio keeps recording; tap the paused words to retry. Original audio and derived text stay separate.
