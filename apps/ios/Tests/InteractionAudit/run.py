@@ -26,6 +26,13 @@ if not QA_BUNDLE.startswith('com.tormie.qa.') or not QA_BUNDLE.replace('.', '').
     raise SystemExit('Use an isolated com.tormie.qa.* bundle identifier.')
 
 
+def build_jobs(environment):
+    value = environment.get('TORMIE_QA_XCODE_JOBS', '2')
+    if value not in ['1', '2']:
+        raise ValueError('TORMIE_QA_XCODE_JOBS must be 1 or 2.')
+    return int(value)
+
+
 def phase_evidence(root, phase):
     exact = {f'{phase}.xcresult', f'.phase-{phase}.started.json'}
     exact.update(f'{kind}-{phase}{suffix}' for kind, suffix in [
@@ -180,6 +187,15 @@ def prepare(root, revision, phase):
             text = text.replace('if analyzeImages { value["analyze_images"] = true }',
                 'if let id = ProcessInfo.processInfo.environment["TORMIE_QA_CONVERSATION"], UUID(uuidString: id) != nil { value["conversation_id"] = id }\n    if analyzeImages { value["analyze_images"] = true }')
         write_changed(sources / name, text)
+    if 'WatchPhoneBridge.swift' in names:
+        # Copy only iPhone-facing shared contracts from the same source
+        # revision. Never pull the Watch @main entry into the iPhone host.
+        for name in ['WatchProtocol.swift', 'WatchCaptureJournal.swift', 'WatchMessages.swift']:
+            if revision:
+                text = subprocess.check_output(['git', 'show', f'{revision}:apps/watch/{name}'], cwd=REPO).decode()
+            else:
+                text = (REPO / 'apps/watch' / name).read_text()
+            write_changed(sources / name, text)
     for name, output in [('Host.swift', 'QAHost.swift'), ('UITests.swift', 'UITests.swift')]:
         text = (HERE / name).read_text().replace('__AUDIT_ROOT__', str(root)).replace('__AUDIT_PHASE__', phase).replace('__AUDIT_BUNDLE__', QA_BUNDLE)
         write_changed(root / output, text)
@@ -236,6 +252,7 @@ def seed_image(root, config):
 
 
 def run(args):
+    jobs = build_jobs(os.environ)
     root = pathlib.Path(args.artifact).resolve()
     if not root.is_dir() or any(c in str(root) for c in [' ', ',', '\n', '"', '\\']):
         raise SystemExit('Use an existing registered artifact directory without spaces, commas or escape characters.')
@@ -273,7 +290,7 @@ def run(args):
             json.dump(metadata, metadata_file, indent=2)
         base = ['-project', root / 'InteractionQA.xcodeproj', '-scheme', 'InteractionQA', '-configuration', 'Release', '-destination', 'id=' + args.device, '-derivedDataPath', root / 'DerivedData', 'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=YES']
         with open(root / f'build-{args.phase}.log', 'x') as log:
-            command(['/usr/bin/xcodebuild', 'build-for-testing', *base, '-jobs', '2'], stdout=log, stderr=subprocess.STDOUT)
+            command(['/usr/bin/xcodebuild', 'build-for-testing', *base, '-jobs', str(jobs)], stdout=log, stderr=subprocess.STDOUT)
         command(['codesign', '--force', '--sign', '-', root / 'DerivedData/Build/Products/Release-iphonesimulator/InteractionQA.app'])
         if getattr(args, 'fresh_app', False):
             # This exact invocation's isolated QA app only; never erase a device.

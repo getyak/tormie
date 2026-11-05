@@ -120,7 +120,7 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
   static func metadata(channel: String, suppliedText: String?, sourceURLs: [String], timezone: String) -> [String: Any] {
     var provenance: [String: Any] = ["channel": channel, "source_urls": sourceURLs]
     if let suppliedText { provenance["supplied_text"] = suppliedText }
-    return ["source": "ios", "timezone": timezone, "text_layer": "original_text", "system_capture": provenance]
+    return ["source": channel == "watch" ? "watchos" : "ios", "timezone": timezone, "text_layer": "original_text", "system_capture": provenance]
   }
   func recordBody() throws -> Data {
     let assets: [Any] = try files.map { file in
@@ -232,7 +232,7 @@ struct SystemCaptureJournal: Sendable {
     guard text.utf8.count <= 256_000, (suppliedText?.utf8.count ?? 0) <= 256_000,
       files.count <= 20, sourceURLs.count <= 20 else { throw SystemCaptureError.tooLarge }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { throw SystemCaptureError.empty }
-    guard ["shortcut", "share", "voice", "quick-editor"].contains(channel), sourceURLs.allSatisfy({ raw in
+    guard ["shortcut", "share", "voice", "quick-editor", "watch"].contains(channel), sourceURLs.allSatisfy({ raw in
       guard raw.utf8.count <= 8192, let p = URLComponents(string: raw) else { return false }
       return ["https", "http"].contains(p.scheme ?? "") && p.host != nil && p.user == nil && p.password == nil
     }) else { throw SystemCaptureError.unsupported }

@@ -19,6 +19,13 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_build_jobs_are_bounded_and_can_be_serial_on_shared_host(self):
+        self.assertEqual(audit.build_jobs({}), 2)
+        self.assertEqual(audit.build_jobs({'TORMIE_QA_XCODE_JOBS': '1'}), 1)
+        for value in ['0', '3', '-1', 'unbounded', '1;other']:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                audit.build_jobs({'TORMIE_QA_XCODE_JOBS': value})
+
     def test_pause_requires_explicit_owner_exception_and_marker_stays_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -104,12 +111,19 @@ class RunnerBoundaryTests(unittest.TestCase):
             (ios / 'Core.swift').write_text('struct CurrentCore {}\n')
             (ios / 'HistoricalOnly.swift').unlink()
             (ios / 'AgentSpaceCore.swift').write_text('struct CurrentAgent {}\n')
+            (ios / 'WatchPhoneBridge.swift').write_text('struct CurrentWatchBridge {}\n')
+            watch = repo / 'apps/watch'
+            watch.mkdir()
+            for name in ['WatchProtocol.swift', 'WatchCaptureJournal.swift', 'WatchMessages.swift', 'WatchApp.swift']:
+                (watch / name).write_text('// synthetic shared dependency: ' + name + '\n')
             artifact = root / 'artifact'
             artifact.mkdir()
             with mock.patch.object(audit, 'REPO', repo), mock.patch.object(audit, 'command') as generate:
                 audit.prepare(artifact, None, 'current')
                 current_path = artifact / json.loads((artifact / 'project.yml').read_text())['targets']['InteractionQA']['sources'][0]
-                self.assertEqual({path.name for path in current_path.glob('*.swift')}, {'Core.swift', 'AgentSpaceCore.swift'})
+                self.assertEqual({path.name for path in current_path.glob('*.swift')},
+                                 {'Core.swift', 'AgentSpaceCore.swift', 'WatchPhoneBridge.swift',
+                                  'WatchProtocol.swift', 'WatchCaptureJournal.swift', 'WatchMessages.swift'})
                 audit.prepare(artifact, revision, 'baseline')
                 historical_path = artifact / json.loads((artifact / 'project.yml').read_text())['targets']['InteractionQA']['sources'][0]
                 self.assertEqual(generate.call_count, 2)
