@@ -30,16 +30,26 @@ struct WatchCaptureFace: View {
   #else
   private let dimmed = false
   #endif
+  @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
     VStack(spacing: 8) {
-      ScrollView {
-        VStack(spacing: 9) { content }
-          .frame(maxWidth: .infinity, minHeight: 128)
-          .padding(.top, 4).padding(.bottom, 4)
-      }.scrollIndicators(.hidden)
-      footer.allowsHitTesting(!dimmed)
+      if state.mode == .recording {
+        VStack(spacing: 6) { content }
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      } else {
+        ScrollView {
+          VStack(spacing: 6) { content }.frame(maxWidth: .infinity, alignment: .top)
+            .padding(.top, 4).padding(.bottom, 4)
+        }.scrollIndicators(.hidden).contentMargins(.vertical, 0, for: .scrollContent)
+      }
+      footer.allowsHitTesting(!dimmed).layoutPriority(1)
     }.padding(.horizontal, 10).padding(.bottom, 4)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
       .background(.black).foregroundStyle(.white)
+      #if os(watchOS)
+      .toolbarVisibility(state.mode == .recording ? .hidden : .automatic, for: .navigationBar)
+      .ignoresSafeArea(.container, edges: .bottom)
+      #endif
   }
   #if os(macOS)
   // ImageRenderer cannot capture the AppKit-backed ScrollView. Render its same
@@ -58,38 +68,36 @@ struct WatchCaptureFace: View {
     switch state.mode {
     case .ready:
       Button(action: primary) {
-        Image(systemName: "mic.fill").font(.system(size: 34, weight: .medium))
-          .frame(width: 88, height: 88).foregroundStyle(.black)
+        Image(systemName: "mic.fill").font(.system(size: 28, weight: .medium))
+          .frame(width: 56, height: 56).foregroundStyle(.black)
           .background(WatchPalette.sage, in: Circle())
       }.buttonStyle(.plain).accessibilityLabel("Start recording").accessibilityIdentifier("watch-record")
-      Text("Record").font(.headline)
+      if !typeSize.isAccessibilitySize || (!state.liveText && state.note == nil) { Text("Record").font(.headline) }
       if state.liveText { Text("Live text · Doubao").font(.caption2).foregroundStyle(WatchPalette.secondary) }
       if let note = state.note { Text(note).font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center) }
     case .starting:
       ProgressView().tint(WatchPalette.sage)
       Text("Starting…").font(.headline)
     case .recording:
-      Text(state.elapsed >= 270 ? "\(max(0, 300 - Int(state.elapsed)))s left" : "Recording")
-        .font(.caption).foregroundStyle(WatchPalette.secondary)
-      Text(Self.time(state.elapsed)).font(.system(.title2, design: .rounded).monospacedDigit())
-        .accessibilityLabel("Recording duration, " + Self.time(state.elapsed))
-      if !dimmed { WatchLevelMeter(level: state.level).frame(height: 16).accessibilityHidden(true) }
+      HStack(alignment: .firstTextBaseline, spacing: 4) {
+        if state.liveText, state.captionPhase == .paused {
+          Image(systemName: "mic.fill").font(.caption2).foregroundStyle(WatchPalette.sage).accessibilityHidden(true)
+          Text(state.canRetryText ? "Text paused" : "Live text off").font(.caption2)
+            .accessibilityLabel("Audio recording. " + (state.canRetryText ? "Live text paused." : "Live text is off on iPhone."))
+        } else { Text(recordingLabel).font(.caption2) }
+        Spacer(minLength: 4)
+        Text(Self.time(state.elapsed)).font(.caption.monospacedDigit())
+          .accessibilityLabel("Recording duration, " + Self.time(state.elapsed))
+      }.foregroundStyle(WatchPalette.secondary).layoutPriority(1)
       if state.liveText, !dimmed {
-        VStack(alignment: .leading, spacing: 5) {
-          Text(state.caption.isEmpty ? previewStatus : WatchCaptionPreview.tail(state.caption))
-            .font(.body).lineLimit(3).truncationMode(.head)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .topLeading)
-            .transaction { $0.animation = nil }
-          if state.captionPhase == .paused {
-            if state.canRetryText {
-              Button("Retry live text", action: retryText).font(.caption).foregroundStyle(WatchPalette.sage)
-                .buttonStyle(.plain).frame(minHeight: 44).accessibilityIdentifier("watch-retry-text")
-            } else { Text("Live text is off on iPhone.").font(.caption2).foregroundStyle(WatchPalette.secondary) }
-            Text("Audio is still recording.").font(.caption2).foregroundStyle(WatchPalette.secondary)
-          } else if !state.caption.isEmpty {
-            Text("Live text").font(.caption2).foregroundStyle(WatchPalette.secondary)
-          }
-        }.privacySensitive()
+        ViewThatFits(in: .vertical) {
+          captionPanel(lines: 3)
+          captionPanel(lines: 2)
+          captionPanel(lines: 1)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      } else if !dimmed {
+        WatchLevelMeter(level: state.level).frame(height: 16)
+          .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
       }
     case .saving:
       ProgressView().tint(WatchPalette.sage)
@@ -106,10 +114,29 @@ struct WatchCaptureFace: View {
       Text("Not saved yet").font(.headline)
       Text("Keep Tormie open. Try saving again.").font(.caption).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
     case .connect:
-      Image(systemName: "applewatch").font(.system(size: 30)).foregroundStyle(WatchPalette.sage)
+      Image(systemName: "applewatch").font(.system(size: 20)).foregroundStyle(WatchPalette.sage)
       Text("Open Tormie\non iPhone").font(.headline).multilineTextAlignment(.center)
-      Text("Connect your account in Settings → Apple Watch.").font(.caption).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
+      Text("Connect in Settings → Apple Watch.").font(.caption2).foregroundStyle(WatchPalette.secondary).multilineTextAlignment(.center)
     }
+  }
+  private var recordingLabel: String { state.elapsed >= 270 ? "\(max(0, 300 - Int(state.elapsed)))s left" : "Recording" }
+  @ViewBuilder private func captionPanel(lines: Int) -> some View {
+    if state.captionPhase == .paused, state.canRetryText {
+      Button(action: retryText) {
+        HStack(alignment: .top, spacing: 6) {
+          captionWords(lines: lines)
+          Image(systemName: "arrow.clockwise").font(.caption2).foregroundStyle(WatchPalette.sage).accessibilityHidden(true)
+        }.contentShape(Rectangle())
+      }.buttonStyle(.plain).frame(minHeight: 44).fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("watch-retry-text")
+        .accessibilityLabel("Retry live text. " + (state.caption.isEmpty ? "Live text paused." : WatchCaptionPreview.tail(state.caption)))
+        .accessibilityHint("Original audio is still recording.").privacySensitive()
+    } else { captionWords(lines: lines).privacySensitive() }
+  }
+  private func captionWords(lines: Int) -> some View {
+    Text(state.caption.isEmpty ? previewStatus : WatchCaptionPreview.tail(state.caption))
+      .font(.body).lineLimit(lines).truncationMode(.head).fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .topLeading).transaction { $0.animation = nil }
   }
   private var previewStatus: String {
     switch state.captionPhase {

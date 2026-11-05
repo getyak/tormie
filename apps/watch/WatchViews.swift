@@ -14,7 +14,7 @@ struct WatchRootView: View {
           else { session.primary() }
         }, recents: session.openRecents, retryText: session.retryPreview)
       }
-      .navigationTitle("Tormie").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle("").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         if session.recorder.policy.canNavigate, session.recorder.saved != nil {
           ToolbarItem(placement: .topBarTrailing) {
@@ -60,7 +60,7 @@ struct WatchRootView: View {
       canRetryText: session.binding?.liveTextAllowed == true,
       caption: session.captionText, captionPhase: session.captionPhase,
       savedScope: latest.map { $0.phase == .onWatch ? "Saved on Watch" : $0.phase.label } ?? "Saved on Watch",
-      note: recorder.error ?? session.error ?? (mode == .ready && !session.reachable ? "Works offline. Syncs with iPhone later." : nil))
+      note: recorder.error ?? session.error ?? (mode == .ready && !session.reachable ? "Works offline." : nil))
   }
 }
 

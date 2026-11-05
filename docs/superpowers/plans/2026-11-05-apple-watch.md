@@ -66,7 +66,7 @@
 - [x] Implement AVAudioEngine using the existing original-first `VoiceAudioSink`, measured level and independent 16 kHz PCM queue. Start audio before optional network work.
 - [x] Implement black/sage native SwiftUI screens with semantic fonts, stable Finish/Record again actions, accessible names, AOD privacy and reduced motion. Recents exposes actual scope and local playback.
 - [x] Add a watchOS application target embedded in iPhone with correct companion ID, microphone/background configuration, icon and release metadata.
-- [ ] Run host tests, generic Watch/iPhone compilation and native UI checks at available supported sizes; record any runtime/device gate explicitly. Commit.
+- [x] Run host tests, generic Watch/iPhone compilation and native UI checks at available supported sizes; record any runtime/device gate explicitly. Commit.
 
 ### Task 4: Live words and derived transcription
 
@@ -75,7 +75,7 @@
 - [ ] Add failing tests for late/foreign session packets, disabled consent, ordering, bounded bytes, caption tail graphemes and preserved prefix across explicit retries.
 - [x] Start relay only for the current explicitly enabled recording. Validate the approved owner and active generation before every packet and callback; never send historical/recovered audio automatically.
 - [x] Reuse `ServiceClient.liveCaptionSocket` with a distinct controller identity. On timeout, iPhone expiration, route interruption or network error, cancel the preview and leave original recording intact.
-- [x] Show a stable three-line live text area and quiet Connecting/Listening/Paused/Finishing states without jumping controls. After original delivery, optional final transcription uses that capture's snapshotted consent and returns separate derived text/status.
+- [x] Show live words in the available height (three/two/one lines with semantic fonts) and quiet Connecting/Listening/Paused/Finishing states without jumping controls. After original delivery, optional final transcription uses that capture's snapshotted consent and returns separate derived text/status.
 - [ ] Run protocol/audio/provider-fixture tests and a bounded real synthetic provider check if configured. Commit.
 
 ### Task 5: Requested reminders
@@ -89,9 +89,9 @@
 
 ### Task 6: Review, acceptance and actual TestFlight
 
-- [ ] Run `npm run check`, `npm test`, existing native suites, Watch suites, signing/profile tests, optimized simulator UI and generic device builds serially. Preserve red runs and corrections.
+- [x] Run `npm run check`, `npm test`, existing native suites, Watch suites, signing/profile tests, optimized simulator UI and generic device builds serially. Preserve red runs and corrections.
 - [x] Request one independent whole-branch review for account, original durability, caption lifecycle, reminder routing and release packaging; fix confirmed P0/P1 with regression evidence.
-- [ ] Update testing notes, privacy and delivery docs with actual evidence and remaining physical gates. Inspect final native screenshots for font corruption, clipping and state layout.
+- [x] Update testing notes, privacy and delivery docs with actual evidence and remaining physical gates. Inspect final native screenshots for font corruption, clipping and state layout.
 - [ ] Verify current signing identities/profiles and add only the Watch bundle/profile required by this app; validate all embedded IDs/versions/profiles in archive/export.
 - [ ] Allocate the next unused version/build after App Store Connect readback. Publish the frozen verified candidate through the existing local/tag pipeline without moving released tags.
 - [ ] Read back Apple processing, internal audience, Private Preview membership and IN_BETA_TESTING. Only then report TestFlight availability. Hosted CI billing and physical installation remain distinct.
@@ -99,10 +99,16 @@
 
 ## Execution record
 
-Owner already approved implementation, full testing and internal TestFlight publication. Execute inline without another plan-approval loop. The second follow-up explicitly prioritizes recording-time live text, superseding the design's deferred-live-text scope. The current machine has no attached physical devices and only an iOS 26.5 Simulator runtime; Watch runtime and paired-device acceptance are separate gates, not assumed available.
+Owner already approved implementation, full testing and internal TestFlight publication. Execute inline without another plan-approval loop. The second follow-up explicitly prioritizes recording-time live text, superseding the design's deferred-live-text scope. The initial machine had no attached physical devices and only an iOS Simulator runtime. Apple's watchOS 26.5 runtime is now installed and verified; paired-device acceptance remains separate.
 
 ### Implementation checkpoint
 
 Frozen executable source `f23c1c46` is pushed to PR #31, integrated with main `81030f3d`. Host regression: 114 assertions; final Watch device-SDK and iPhone system/extension type checks passed and logs are saved outside Git. Signing-profile (3), distribution (3), static checks and XcodeGen generation passed. Independent review and the final scoped source readback found no remaining P0/P1/P2.
 
-The same-team Watch identifier/profile and dedicated hosted profile secret are configured. No linked build, runtime acceptance, archive, upload or device success is claimed. The host pause remains; a task-specific serial acceptance/publication exception has been requested under the global AGENTS.md rule. Unchecked mixed verification steps retain their unperformed runtime/provider/build portions.
+The same-team Watch identifier/profile and dedicated hosted profile secret are configured. This initial checkpoint preceded linked builds and runtime acceptance; the owner subsequently authorized continuing the full serial local release run without further resource-pause questions.
+
+### Final local acceptance
+
+The full native host suite passed 509 printed checks plus four system suites; Watch host regression passed 114 assertions. The repository suite passed 335, skipped one optional path-discovery check and failed zero. Optimized iPhone UI: 22 passed, four optional live-service skips, zero failures. Simulator Keychain: seven scenarios passed. Final Watch UI: four passed on Series 10 42mm/watchOS 26.5, including AX2 text and strict visibility/frame checks. Final Watch device SDK, iPhone/system extension type checks, generic device build, four-target production Simulator build, three profile tests, three distribution tests, five runner tests and static checks passed.
+
+Initial existence-only Watch assertions missed clipped text; real screenshots and stronger geometry assertions reproduced and verified the bounded-layout correction. Watch runtime asset compilation and cross-platform SDK override failures were corrected and preserved. Independent final source/screenshot reviews found no remaining confirmed P0/P1/P2. See [the implementation record](../../apple-watch-2026-11-05.md). Unchecked mixed host/hardware/provider steps retain their unperformed portions; signed archive, upload and Apple availability are the next distinct gates.
