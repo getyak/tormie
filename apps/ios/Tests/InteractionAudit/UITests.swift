@@ -16,9 +16,9 @@ import XCTest
     control("capture-gate", ["hold": false])
     app.terminate()
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, requireFirstFixture: Bool = true) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, requireFirstFixture: Bool = true, composerVoice: Bool = false, delayedVoice: Bool = false) {
     print("Audit harness phase: \(phase)")
-    app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0"]
+    app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launch()
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
@@ -712,11 +712,38 @@ import XCTest
     app.buttons["capture-voice-cancel"].tap()
     XCTAssertTrue(app.staticTexts["Synthetic recording closed"].waitForExistence(timeout: 5))
   }
-  func test18SyntheticGlassVoiceLargeDark() {
+  func test18SyntheticGlassVoiceLargeDark() throws {
     launch(reduced: true, large: true, voice: true, dark: true, accessibility: true)
     XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
     XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
     snapshot("synthetic-glass-voice-large-dark")
+    try app.debugDescription.write(toFile: root + "/" + phase + "-voice-large-settings-hierarchy.txt", atomically: true, encoding: .utf8)
+    let module = app.otherElements["capture-voice-module"]
+    let content = module.scrollViews.firstMatch
+    XCTAssertTrue(content.waitForExistence(timeout: 5), "Settings must belong to the recording module's real ScrollView")
+    let liveText = try XCTUnwrap((app.buttons.matching(identifier: "voice-live-captions").allElementsBoundByIndex
+      + app.switches.matching(identifier: "voice-live-captions").allElementsBoundByIndex).first,
+      "Live text must expose an actual button or switch, not only an accessibility wrapper")
+    let transcription = try XCTUnwrap((app.buttons.matching(identifier: "voice-transcribe-choice").allElementsBoundByIndex
+      + app.switches.matching(identifier: "voice-transcribe-choice").allElementsBoundByIndex).first,
+      "Transcription must expose an actual button or switch, not only an accessibility wrapper")
+    let liveValue = liveText.value as? String, transcriptionValue = transcription.value as? String
+    for _ in 0..<4 {
+      // Both points remain inside the module's scrollable body, above its
+      // separate Send/Cancel footer. This never taps a processing setting.
+      XCTAssertTrue(content.isHittable)
+      content.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.75))
+        .press(forDuration: 0.05, thenDragTo: content.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.25)),
+          withVelocity: .slow, thenHoldForDuration: 0.05)
+      if liveText.isHittable && transcription.isHittable { break }
+    }
+    XCTAssertTrue(liveText.isHittable && liveText.isEnabled, "The actual live-text setting remains reachable at large text")
+    XCTAssertTrue(transcription.isHittable && transcription.isEnabled, "The actual transcription setting remains reachable at large text")
+    XCTAssertEqual(liveText.value as? String, liveValue)
+    XCTAssertEqual(transcription.value as? String, transcriptionValue)
+    XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    snapshot("synthetic-glass-voice-large-dark-settings")
   }
 
   func test19UnicodeAndHugeFocus() {
@@ -971,7 +998,7 @@ import XCTest
     let input = app.textFields["Message Tormie"]
     if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
     input.tap()
-    let old = (input.value as? String).flatMap { $0 == "Message Tormie" ? nil : $0 } ?? ""
+    let old = (input.value as? String).flatMap { ["Message Tormie", "Type or hold to talk"].contains($0) ? nil : $0 } ?? ""
     let draft = "SYNTHETIC GET-410 keep this typed question " + UUID().uuidString
     input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + draft)
     records()
@@ -992,20 +1019,25 @@ import XCTest
       XCTAssertEqual(selections.last?["version"] as? Int, source["version"] as? Int)
       try assertExactUnsentSource(before)
       let attach = app.buttons["chat-attach"]
-      let voice = app.buttons["chat-voice"]
       let send = app.buttons["message-send"]
       let composerReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
         input.exists && input.isHittable && (input.value as? String) == draft
-          && [attach, voice, send].allSatisfy { $0.exists && $0.isHittable }
+          && [attach, send].allSatisfy { $0.exists && $0.isHittable }
           && send.isEnabled
       }, object: nil)
       await fulfillment(of: [composerReady], timeout: 8)
       XCTAssertEqual(input.value as? String, draft, "Closing Source must preserve the typed draft")
-      for action in [attach, voice, send] {
+      for action in [attach, send] {
         XCTAssertTrue(action.exists)
         XCTAssertTrue(action.isHittable)
       }
       XCTAssertTrue(send.isEnabled, "The existing draft must remain ready to send without sending it")
+      XCTAssertFalse(app.buttons["chat-voice"].exists, "Typed content keeps one Send primary")
+      openChatAttachments()
+      XCTAssertTrue(app.buttons["chat-voice-fallback"].isHittable, "Typed drafts retain voice through +")
+      app.buttons["Done"].tap()
+      XCTAssertEqual(input.value as? String, draft)
+
       try await assertNoReferenceDispatch(since: before)
       snapshot("reference-full-once-\(attempt)")
       if attempt == 1 { records() }
@@ -1176,7 +1208,7 @@ import XCTest
     let input = app.textFields["Message Tormie"]
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
     let draft = "SYNTHETIC GET-411 retain this body " + UUID().uuidString
-    let old = (input.value as? String).flatMap { $0 == "Message Tormie" ? nil : $0 } ?? ""
+    let old = (input.value as? String).flatMap { ["Message Tormie", "Type or hold to talk"].contains($0) ? nil : $0 } ?? ""
     replaceChatDraft(input, with: draft)
     showReplyActions(target)
     let before = try await referenceStatus()
@@ -1233,6 +1265,258 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     snapshot("chat-long-large-reduced-reply")
     app.buttons["chat-remove-quote"].tap()
+  }
+
+  func clearComposer(_ input: XCUIElement) {
+    if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
+    if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
+    replaceChatDraft(input, with: "")
+  }
+
+  func test32ComposerPrimaryNewlinesAndVoiceFallback() async throws {
+    launch(composerVoice: true); conversation()
+    XCTAssertTrue(app.staticTexts["qa-synthetic-chat-voice"].exists)
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    XCTAssertTrue(app.buttons["chat-voice"].isHittable)
+    XCTAssertFalse(app.buttons["message-send"].exists)
+    let before = try await referenceStatus()
+    let text = "SYNTHETIC GET-412 first line\nSecond line 中文 🌿"
+    input.typeText(text)
+    XCTAssertEqual(input.value as? String, text, "Return inserts a native newline without sending")
+    XCTAssertTrue(app.buttons["message-send"].isEnabled)
+    XCTAssertFalse(app.buttons["chat-voice"].exists)
+    snapshot("composer-multiline-send-primary")
+    openChatAttachments()
+    let fallback = app.buttons["chat-voice-fallback"]
+    XCTAssertTrue(fallback.isHittable)
+    fallback.tap()
+    if app.buttons["Attach original recording"].waitForExistence(timeout: 1) {
+      app.buttons["Start recording"].tap()
+    }
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    app.buttons["capture-voice-cancel"].tap()
+    app.buttons["Close"].tap()
+    XCTAssertEqual(input.value as? String, text, "Cancelling fallback recording preserves the complete native draft")
+    try await assertNoReferenceDispatch(since: before)
+    records(); conversation()
+    XCTAssertEqual(input.value as? String, text, "Paging preserves the multiline unsent draft")
+    clearComposer(input)
+    input.typeText(" ")
+    XCTAssertTrue(app.buttons["message-send"].exists)
+    XCTAssertFalse(app.buttons["message-send"].isEnabled, "Whitespace retains disabled Send, never a surprise recorder")
+    XCTAssertFalse(app.buttons["chat-voice"].exists)
+    replaceChatDraft(input, with: "")
+  }
+
+  func test33ComposerHeldVoiceTracksWithKeyboard() async throws {
+    launch(composerVoice: true); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input); input.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+    let before = try await referenceStatus()
+    let mic = app.buttons["chat-voice"]
+    XCTAssertTrue(mic.isHittable)
+    XCTAssertGreaterThanOrEqual(mic.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(mic.frame.height, 44)
+    mic.press(forDuration: 0.65)
+    let rows = try currentRunEvents()
+    let began = try XCTUnwrap(rows.lastIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" })
+    let ended = try XCTUnwrap(rows.indices.first { $0 > began && rows[$0]["event"] as? String == "chat-voice-touch" && rows[$0]["phase"] as? String == "end" })
+    let view = rows[began]["view"] as? String
+    XCTAssertEqual(rows[ended]["view"] as? String, view, "Touch down/up belong to the same UIKit control")
+    let held = Array(rows[(began + 1)..<ended])
+    XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-action" && $0["action"] as? String == "start" && $0["view"] as? String == view })
+    XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-update" && $0["active"] as? Bool == true && $0["tracking"] as? Bool == true && $0["view"] as? String == view },
+      "Inline module must appear while the original UIKit view still tracks the held finger")
+    XCTAssertFalse(held.contains { $0["event"] as? String == "chat-voice-action" && ["lock", "cancel"].contains($0["action"] as? String ?? "") },
+      "Stationary held input cannot become lock/cancel because layout moved")
+    var after = try await referenceStatus()
+    for _ in 0..<60 {
+      if (after["messages"] as? Int ?? 0) == (before["messages"] as? Int ?? 0) + 1 { break }
+      try await Task.sleep(for: .milliseconds(100)); after = try await referenceStatus()
+    }
+    XCTAssertEqual(after["messages"] as? Int, (before["messages"] as? Int ?? 0) + 1, "One release hands off one original message")
+    XCTAssertEqual(after["providerRequests"] as? Int, before["providerRequests"] as? Int, "Synthetic recorder acceptance does not call a model")
+    XCTAssertTrue(app.buttons["chat-voice"].isHittable, "The next empty composer returns after local handoff")
+    snapshot("composer-held-keyboard-original-sent")
+  }
+
+  func test34ComposerPendingPermissionReleaseAndPageExit() async throws {
+    launch(composerVoice: true, delayedVoice: true); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    let before = try await referenceStatus()
+    app.buttons["chat-voice"].press(forDuration: 1.2)
+    try await Task.sleep(for: .milliseconds(1400))
+    let pendingRows = try currentRunEvents()
+    let permissionIndex = try XCTUnwrap(pendingRows.firstIndex { $0["event"] as? String == "chat-voice-permission" },
+      "This hold must actually enter the permission await; cancelling an unstarted task is a different valid boundary")
+    let releaseIndex = try XCTUnwrap(pendingRows.firstIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "end" })
+    XCTAssertLessThan(permissionIndex, releaseIndex, "Permission must be pending before normal touch release")
+    XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission-returned" }.count, 1,
+      "Release must actually cancel the pending await, not merely leave permission unresolved")
+    XCTAssertEqual(pendingRows.last { $0["event"] as? String == "chat-voice-permission-returned" }?["cancelled"] as? Bool, true)
+    XCTAssertFalse(try currentRunEvents().contains { $0["event"] as? String == "chat-voice-started" }, "Permission granted after normal release cannot start audio")
+    XCTAssertTrue(app.buttons["chat-voice"].isHittable)
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    records()
+    try await Task.sleep(for: .milliseconds(1400))
+    conversation()
+    XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission-returned" }.count, 2,
+      "Page exit must cancel the second pending start task")
+    XCTAssertFalse(try currentRunEvents().contains { $0["event"] as? String == "chat-voice-started" }, "Leaving a mounted Chat page invalidates pending hands-free permission")
+    XCTAssertFalse(app.otherElements["capture-voice-module"].exists)
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("composer-pending-permission-page-exit")
+  }
+
+  func test35ComposerLargeTextLockAndExplicitCancel() async throws {
+    launch(reduced: true, accessibility: true, composerVoice: true); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    let before = try await referenceStatus()
+    let mic = app.buttons["chat-voice"]
+    let start = mic.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.4, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.staticTexts["Hands-free"].exists)
+    XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    snapshot("composer-large-reduced-handsfree")
+    app.buttons["capture-voice-cancel"].tap()
+    XCTAssertFalse(app.otherElements["capture-voice-module"].exists)
+    let next = mic.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    next.press(forDuration: 0.4, thenDragTo: next.withOffset(CGVector(dx: -110, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    XCTAssertFalse(app.otherElements["capture-voice-module"].exists, "Explicit left release cancels rather than sends")
+    try await assertNoReferenceDispatch(since: before)
+  }
+
+  func latestSyntheticVoiceID() throws -> String {
+    try XCTUnwrap(currentRunEvents().last(where: { $0["event"] as? String == "chat-voice-started" })?["id"] as? String)
+  }
+  func assertSyntheticVoicePreserved(_ id: String) throws {
+    let state = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "chat-voice-stopped" && $0["id"] as? String == id },
+      "The actual capture must stop; hiding its accessibility element behind a sheet is insufficient")
+    XCTAssertEqual(state["recording"] as? Bool, false)
+    XCTAssertEqual(state["starting"] as? Bool, false)
+    XCTAssertEqual(state["attemptAccepted"] as? Bool, false, "The old permission attempt is invalidated")
+    XCTAssertEqual(state["phase"] as? String, "ready", "System presentation preserves recoverable original phase")
+    XCTAssertEqual(state["bytesRetained"] as? Bool, true, "Original bytes remain after presentation stops the microphone")
+  }
+  func test36ComposerPresentationPreservesVoiceAndVisiblePrimaryFinishes() async throws {
+    launch(composerVoice: true); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    let before = try await referenceStatus()
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    let editorVoiceID = try latestSyntheticVoiceID()
+    let draft = "SYNTHETIC GET-412 retained editor text\nSecond native line"
+    input.tap(); input.typeText(draft)
+    app.buttons["chat-expand-draft"].tap()
+    XCTAssertTrue(app.navigationBars["Message draft"].waitForExistence(timeout: 5))
+    try assertSyntheticVoicePreserved(editorVoiceID)
+    XCTAssertEqual(app.textViews.firstMatch.value as? String, draft)
+    snapshot("composer-editor-preserved-original")
+    app.buttons["Done"].tap()
+    XCTAssertEqual(input.value as? String, draft)
+    try await assertNoReferenceDispatch(since: before)
+
+    let startsBeforeReview = try currentRunEvents().filter { $0["event"] as? String == "chat-voice-started" }.count
+    let permissionsBeforeReview = try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission" }.count
+    openChatAttachments()
+    app.buttons["chat-voice-fallback"].tap()
+    XCTAssertTrue(app.buttons["Attach original recording"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["voice-play"].exists, "Recovered original is visible for review without starting another recording")
+    XCTAssertTrue(app.buttons["Start recording"].isHittable, "Starting a replacement original requires an explicit action")
+    let recovery = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "chat-voice-review-entry" })
+    XCTAssertEqual(recovery["id"] as? String, editorVoiceID)
+    for key in ["active", "recording", "starting"] { XCTAssertEqual(recovery[key] as? Bool, false) }
+    XCTAssertEqual(recovery["phase"] as? String, "ready")
+    XCTAssertEqual(recovery["bytesRetained"] as? Bool, true)
+    XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "chat-voice-started" }.count, startsBeforeReview)
+    XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission" }.count, permissionsBeforeReview,
+      "Opening recovery must not even begin another microphone-permission attempt")
+    try assertSyntheticVoicePreserved(editorVoiceID)
+    snapshot("composer-recovered-voice-review")
+    try await assertNoReferenceDispatch(since: before)
+    app.buttons["Start recording"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    XCTAssertNotEqual(try latestSyntheticVoiceID(), editorVoiceID)
+    app.buttons["capture-voice-cancel"].tap()
+    app.buttons["Close"].tap()
+    XCTAssertEqual(input.value as? String, draft)
+    try await assertNoReferenceDispatch(since: before)
+
+    clearComposer(input)
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    let primaryVoiceID = try latestSyntheticVoiceID()
+    let newer = "SYNTHETIC GET-412 new words while speaking"
+    input.tap(); input.typeText(newer)
+    XCTAssertEqual(input.value as? String, newer)
+    let startedEvents = try currentRunEvents()
+    let primaryStart = try XCTUnwrap(startedEvents.lastIndex {
+      $0["event"] as? String == "chat-voice-started" && $0["id"] as? String == primaryVoiceID
+    })
+    let voicePrimary = app.buttons["chat-voice"]
+    XCTAssertEqual(voicePrimary.label, "Send recording")
+    XCTAssertTrue(voicePrimary.isEnabled && voicePrimary.isHittable, "The current visible primary must finish the active recording")
+    let tapBoundary = try currentRunEvents().count
+    voicePrimary.tap()
+    let attached = app.staticTexts["chat-voice-notice"]
+    XCTAssertTrue(attached.waitForExistence(timeout: 5))
+    XCTAssertEqual(attached.label, "Recording attached. Send when you’re ready.")
+    let finishedEvents = try currentRunEvents()
+    let ownEvents = Array(finishedEvents.dropFirst(primaryStart + 1))
+    let finishes = ownEvents.filter {
+      $0["event"] as? String == "chat-voice-action" && $0["action"] as? String == "finish"
+    }
+    XCTAssertEqual(finishes.count, 1, "This recording receives exactly one finish from the real UIKit tracker")
+    let nativeFinish = try XCTUnwrap(finishes.first)
+    let controlID = try XCTUnwrap(nativeFinish["view"] as? String)
+    let tapEvents = Array(finishedEvents.dropFirst(tapBoundary))
+    let finishIndex = try XCTUnwrap(tapEvents.firstIndex {
+      $0["event"] as? String == "chat-voice-action" && $0["action"] as? String == "finish" && $0["view"] as? String == controlID
+    })
+    XCTAssertTrue(tapEvents[..<finishIndex].contains {
+      $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" && $0["view"] as? String == controlID
+    }, "The finish must follow actual tracking on the tapped primary, not a direct controller call")
+    XCTAssertTrue(tapEvents.contains {
+      $0["event"] as? String == "touch" && $0["phase"] as? Int == 0 && ($0["views"] as? [String] ?? []).contains("VoiceTrackingButton")
+    }, "The primary tap must deliver a UIKit touch")
+    XCTAssertEqual(ownEvents.filter {
+      $0["event"] as? String == "chat-voice-stopped" && $0["id"] as? String == primaryVoiceID
+    }.count, 1, "Only the exact new original is stopped once")
+    try assertSyntheticVoicePreserved(primaryVoiceID)
+    XCTAssertEqual(input.value as? String, newer, "Finishing the visible voice primary cannot independently send newer typed content")
+    XCTAssertTrue(app.buttons["message-send"].isEnabled, "Changed context remains available for explicit Send")
+    try await assertNoReferenceDispatch(since: before)
+    let removeAudio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Remove ", ".m4a")).firstMatch
+    XCTAssertTrue(removeAudio.exists); removeAudio.tap()
+    clearComposer(input)
+
+    app.buttons["chat-voice"].tap()
+    let module = app.otherElements["capture-voice-module"]
+    XCTAssertTrue(module.waitForExistence(timeout: 4))
+    let actionVoiceID = try latestSyntheticVoiceID()
+    let messages = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-message-")).allElementsBoundByIndex
+    let target = try XCTUnwrap(messages.first { element in
+      let top = max(110, element.frame.minY), bottom = min(module.frame.minY - 8, element.frame.maxY)
+      return element.isHittable && bottom - top > 30
+    }, "A message above the recording module must remain inspectable")
+    let y = (max(110, target.frame.minY) + min(module.frame.minY - 8, target.frame.maxY)) / 2
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.frame.midX, dy: y)).press(forDuration: 0.65)
+    XCTAssertTrue(app.buttons["Show time"].waitForExistence(timeout: 4))
+    try assertSyntheticVoicePreserved(actionVoiceID)
+    app.buttons["Show time"].tap()
+    XCTAssertTrue(app.alerts["Message time"].waitForExistence(timeout: 4))
+    app.alerts["Message time"].buttons["Done"].tap()
+    try assertSyntheticVoicePreserved(actionVoiceID)
+    try await assertNoReferenceDispatch(since: before)
   }
 
   func test23CaptureButtonsAndTextDraft() {

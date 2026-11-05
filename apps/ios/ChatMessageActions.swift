@@ -10,29 +10,32 @@ struct ChatMessageActions: ViewModifier {
   var onSource: (SourceReference) -> Void
   @State private var sharing: ShareCardDocument?
   @State private var showTime = false
+  @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   func body(content: Content) -> some View {
     content.accessibilityElement(children: .contain)
     .accessibilityLabel(message?.role == "user" ? "Your message" : "Tormie message")
     .accessibilityIdentifier(message.map { "chat-message-" + $0.id } ?? "chat-streaming-reply")
     .contextMenu {
+      Group {
       if let message {
         if let onQuote { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onQuote) }
         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-        Button("Share card", systemImage: "square.and.arrow.up") { sharing = .messages([message], selected: [message.id]) }
+        Button("Share card", systemImage: "square.and.arrow.up") { beforeOriginalPresentation(); sharing = .messages([message], selected: [message.id]) }
         if let onSelect { Button("Select messages", systemImage: "checkmark.circle", action: onSelect) }
         if reactionsAvailable, let onReact { Button("React", systemImage: "face.smiling", action: onReact) }
-        Button("Show time", systemImage: "clock") { showTime = true }
+        Button("Show time", systemImage: "clock") { beforeOriginalPresentation(); showTime = true }
         sourceActions(message)
       }
+      }.onAppear { beforeOriginalPresentation() }
     }
     .accessibilityActions {
       if let message {
         if let onQuote { Button("Reply", action: onQuote) }
         Button("Copy") { UIPasteboard.general.string = ChatMessageShare.text(message) }
-        Button("Share card") { sharing = .messages([message], selected: [message.id]) }
+        Button("Share card") { beforeOriginalPresentation(); sharing = .messages([message], selected: [message.id]) }
         if let onSelect { Button("Select messages", action: onSelect) }
         if reactionsAvailable, let onReact { Button("React", action: onReact) }
-        Button("Show time") { showTime = true }
+        Button("Show time") { beforeOriginalPresentation(); showTime = true }
         ForEach(Array((message.sources ?? []).enumerated()), id: \.offset) { entry in
           Button("Open original \(entry.offset + 1), version \(entry.element.version)") { onSource(entry.element) }
         }

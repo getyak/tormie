@@ -12,20 +12,28 @@ struct DirectVoiceControl: UIViewRepresentable {
   var holding: (Bool) -> Void
   var progress: (VoiceGestureProgress) -> Void = { _ in }
   var tap: () -> Void = {}
+  var activation: VoicePressIntent.Activation? = nil
+  var interrupted: (() -> Void)? = nil
+  var symbolTint: UIColor? = nil
+  var label: String? = nil
+  var hint: String? = nil
+  var identifier: String? = nil
   func makeUIView(context: Context) -> VoiceTrackingButton { VoiceTrackingButton() }
   func updateUIView(_ view: VoiceTrackingButton, context: Context) {
     view.shortcut = shortcut; view.active = active; view.action = action
     view.cancelArmed = cancelArmed; view.holding = holding; view.tap = tap
     view.progress = progress
+    view.activation = activation; view.interrupted = interrupted
+    view.isEnabled = context.environment.isEnabled
     view.setImage(UIImage(systemName: active && shortcut == .voice ? "stop.fill" : shortcut.symbol,
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 19)), for: .normal)
-    view.tintColor = UIColor(liveInk)
-    view.accessibilityLabel = active ? "Finish recording" : shortcut.title
-    view.accessibilityHint = active ? "Saves the recording and sends it in the background."
+    view.tintColor = symbolTint ?? UIColor(liveInk)
+    view.accessibilityLabel = label ?? (active ? "Finish recording" : shortcut.title)
+    view.accessibilityHint = hint ?? (active ? "Saves the recording and sends it in the background."
       : (shortcut == .voice ? "Tap to record hands-free. Hold and release to send. Slide up to lock; left to cancel."
-        : "Tap for this shortcut. Hold to record audio; slide up to lock or left to cancel.")
+        : "Tap for this shortcut. Hold to record audio; slide up to lock or left to cancel."))
     view.accessibilityValue = recording ? "Recording" : (active ? "Starting" : "Ready")
-    view.accessibilityIdentifier = shortcut == .voice ? "capture-direct-voice" : "capture-shortcut-" + shortcut.rawValue
+    view.accessibilityIdentifier = identifier ?? (shortcut == .voice ? "capture-direct-voice" : "capture-shortcut-" + shortcut.rawValue)
   }
   static func dismantleUIView(_ view: VoiceTrackingButton, coordinator: ()) { view.interrupt() }
 }
@@ -38,15 +46,17 @@ final class VoiceTrackingButton: UIButton {
   var holding: ((Bool) -> Void)?
   var tap: (() -> Void)?
   var progress: ((VoiceGestureProgress) -> Void)?
+  var activation: VoicePressIntent.Activation?
+  var interrupted: (() -> Void)?
   private var holdTask: Task<Void, Never>?
   private var intent = VoicePressIntent()
   private var origin = CGPoint.zero
   private var didStart = false
   override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-    origin = touch.location(in: self)
+    origin = touch.location(in: window)
     let beganAt = ProcessInfo.processInfo.systemUptime
     didStart = false
-    let next = intent.begin(active: active, at: beganAt, activation: shortcut == .voice ? .touchDown : .hold)
+    let next = intent.begin(active: active, at: beganAt, activation: activation ?? (shortcut == .voice ? .touchDown : .hold))
     holdTask?.cancel(); holding?(false)
     if !active {
       holdTask = Task { [weak self] in
@@ -61,7 +71,7 @@ final class VoiceTrackingButton: UIButton {
     return true
   }
   override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-    let point = touch.location(in: self)
+    let point = touch.location(in: window)
     let x = point.x - origin.x, y = point.y - origin.y
     let previous = intent.cancelArmed
     send(intent.move(x: x, y: y))
@@ -76,7 +86,7 @@ final class VoiceTrackingButton: UIButton {
     cancelArmed?(false)
     progress?(VoiceGestureProgress())
   }
-  override func cancelTracking(with event: UIEvent?) { interrupt() }
+  override func cancelTracking(with event: UIEvent?) { super.cancelTracking(with: event); interrupt() }
   override func accessibilityActivate() -> Bool {
     if active { send(.finish) }
     else if shortcut == .voice { send(.start); send(.lock) }
@@ -85,7 +95,9 @@ final class VoiceTrackingButton: UIButton {
   }
   func interrupt() {
     holdTask?.cancel(); holding?(false)
-    send(intent.interrupt()); cancelArmed?(false)
+    let next = intent.interrupt()
+    if next == .cancel, let interrupted { interrupted() } else { send(next) }
+    cancelArmed?(false)
     progress?(VoiceGestureProgress())
   }
   private func send(_ next: VoicePressIntent.Action) {
@@ -105,6 +117,8 @@ struct VoiceRecordingModule: View {
   var progress = VoiceGestureProgress()
   var finish: () -> Void
   var cancel: () -> Void
+  var allowDeferredTranscription = false
+  var finishing = false
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var contentHeight: CGFloat = 240
   @State private var actionHeight: CGFloat = 52
@@ -150,8 +164,8 @@ struct VoiceRecordingModule: View {
         }
       }.padding(.vertical, 4)
       ViewThatFits(in: .horizontal) {
-        HStack(spacing: 8) { LiveCaptionControl(capture: capture); Spacer(minLength: 0); VoiceTranscriptionChoice(store: store) }
-        VStack(alignment: .leading, spacing: 0) { LiveCaptionControl(capture: capture); VoiceTranscriptionChoice(store: store) }
+        HStack(spacing: 8) { LiveCaptionControl(capture: capture); Spacer(minLength: 0); VoiceTranscriptionChoice(store: store, allowDeferred: allowDeferredTranscription) }
+        VStack(alignment: .leading, spacing: 0) { LiveCaptionControl(capture: capture); VoiceTranscriptionChoice(store: store, allowDeferred: allowDeferredTranscription) }
           .frame(maxWidth: .infinity, alignment: .leading)
       }
       if !capture.liveCaptionsAvailable {
@@ -180,7 +194,7 @@ struct VoiceRecordingModule: View {
   private var status: some View {
     HStack(spacing: 8) {
       Circle().fill(cancelArmed ? Color.red : liveVoiceTint).frame(width: 6, height: 6).accessibilityHidden(true)
-      Text(cancelArmed ? "Release to cancel" : (capture.recording ? (locked ? "Hands-free" : "Listening") : "Starting…"))
+      Text(finishing ? "Saving on this device…" : (cancelArmed ? "Release to cancel" : (capture.recording ? (locked ? "Hands-free" : "Listening") : "Starting…")))
         .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
     }
   }
@@ -324,13 +338,14 @@ private struct LiveCaptionControl: View {
 
 struct VoiceTranscriptionChoice: View {
   @Bindable var store: WorkspaceStore
+  var allowDeferred = false
   var body: some View {
-    if store.canTranscribeVoice {
+    if store.canTranscribeVoice || (allowDeferred && store.config == nil) {
       Toggle(isOn: $store.transcribeNewVoice) {
-        Label("Transcribe · Doubao", systemImage: store.transcribeNewVoice ? "checkmark.circle.fill" : "circle")
+        Label(store.config == nil ? "Transcribe when available" : "Transcribe · Doubao", systemImage: store.transcribeNewVoice ? "checkmark.circle.fill" : "circle")
           .foregroundStyle(store.transcribeNewVoice ? liveVoiceTint : Color.secondary).frame(minHeight: 44)
       }.font(.caption).toggleStyle(.button).tint(liveVoiceTint)
-        .accessibilityHint("Sends this new recording to Doubao after it is saved on this device.")
+        .accessibilityHint(store.config == nil ? "Keeps this new original's transcription choice until the service is available." : "Sends this new recording to Doubao after it is saved on this device.")
         .accessibilityIdentifier("voice-transcribe-choice")
         .accessibilityValue(store.transcribeNewVoice ? "On" : "Off")
         .onChange(of: store.transcribeNewVoice) { _, value in UserDefaults.standard.set(value, forKey: "tormie.voice.transcribe") }
