@@ -124,3 +124,30 @@ test('media-only records explain the original-file route without inactive share 
   assert.equal(await studio.getByRole('button', { name: 'Save image', exact: true }).isVisible(), false);
   await studio.getByRole('button', { name: 'Close sharing', exact: true }).click();
 });
+
+test('a details toggle preserves pending text-size reflow before image export', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  records[0].text = 'Synthetic words must remain inside the exported card. '.repeat(120);
+  await page.reload(); await page.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem', { name: 'Share card', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  await page.evaluate(() => {
+    const studio = document.querySelector('.share-studio');
+    const context = studio.querySelector('canvas').getContext('2d');
+    const draw = context.fillText.bind(context);
+    window.syntheticBodyWidths = [];
+    context.fillText = function (text, x, y, ...rest) {
+      if (this.font.includes('60px')) window.syntheticBodyWidths.push(this.measureText(text).width);
+      return draw(text, x, y, ...rest);
+    };
+    const size = studio.querySelector('[data-size]');
+    size.value = '60'; size.dispatchEvent(new Event('input', { bubbles: true }));
+    const signature = studio.querySelector('[data-signature]');
+    signature.checked = false; signature.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  const widths = await page.evaluate(() => window.syntheticBodyWidths);
+  assert.ok(widths.length > 0, 'the chosen text size must actually render');
+  assert.ok(Math.max(...widths) <= 888, 'every rendered line must fit the image content width after a rapid details toggle');
+  await page.locator('.share-studio').getByRole('button', { name: 'Close sharing', exact: true }).click();
+});

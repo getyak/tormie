@@ -51,7 +51,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     <p data-status role="status" class="share-status"></p></section></div><footer class="share-actions"><button class="solid-button" data-share>Share image</button><button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button></footer>`;
   doc.body.append(dialog);
   const $ = selector => dialog.querySelector(selector), canvas = $('canvas');
-  let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null;
+  let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null, layoutDirty = false;
   let options = { style: 'paper', format: 'portrait', textSize: 44, showsDate: false, showsSignature: true };
   const urls = new Set(), revokeTimers = new Set();
   const alive = () => !disposed && isCurrent();
@@ -76,7 +76,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
   }
   for (const format of SHARE_FORMATS) { const option = doc.createElement('option'); option.value = format.id; option.textContent = format.title; $('[data-format]').append(option); }
   $('[data-format]').onchange = event => { options.format = event.target.value; update(true); };
-  $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); revision++; clearTimeout(timer); controls(true); timer = setTimeout(() => update(true), 100); };
+  $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); layoutDirty = true; revision++; clearTimeout(timer); controls(true); timer = setTimeout(() => update(true), 100); };
   $('[data-date]').onchange = event => { options.showsDate = event.target.checked; update(); };
   $('[data-signature]').onchange = event => { options.showsSignature = event.target.checked; update(); };
   $('[data-previous]').onclick = () => { index--; update(); };
@@ -91,10 +91,10 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     if (!alive()) { dispose(); return; }
     try {
       revision++; clearTimeout(timer);
-      if (reflow || !pages.length) {
+      if (reflow || layoutDirty || !pages.length) {
         const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Image rendering is unavailable.');
         ctx.font = cardSettings(options).font;
-        pages = layoutCards(document, options, value => ctx.measureText(value).width); index = 0;
+        pages = layoutCards(document, options, value => ctx.measureText(value).width); index = 0; layoutDirty = false;
       }
       renderCard(canvas, document, options, pages, index);
       currentBlob = null;
