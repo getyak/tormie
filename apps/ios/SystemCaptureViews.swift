@@ -98,13 +98,13 @@ struct SystemCaptureSettings: View {
   @State private var bridge = SystemCaptureBridge.shared
   var body: some View {
     Section("Quick Capture") {
-      NavigationLink { SystemRecordingView() } label: { Label("Record With Screen Locked", systemImage: "mic.circle") }
+      NavigationLink { SystemRecordingView(startImmediately: true) } label: { Label("Record With Screen Locked", systemImage: "mic.circle") }
       NavigationLink {
         List {
           Section("Start where you are") {
             Text("Add Tormie to Control Center or your Lock Screen. Choose Write a Record or Record Voice.")
             Text("On supported iPhones, choose a Tormie shortcut in Settings → Action Button → Shortcut.")
-            Text("Back Tap or an NFC automation can open capture. They never start recording automatically.")
+            Text("Record Voice starts recording directly. The first use may ask for microphone access. Write a Record opens the text editor.")
             Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
           }
           Section("Originals first") { Text("System capture keeps your originals on this device before syncing. AI replies and transcription are separate actions.") }

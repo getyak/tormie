@@ -30,6 +30,7 @@ enum SystemRecordingError: LocalizedError {
   @ObservationIgnored private var recorder: AVAudioRecorder?
   @ObservationIgnored private var audioSessionActive = false
   @ObservationIgnored private var activeDraft: SystemRecordingDraft?
+  @ObservationIgnored private var startRequestID: UUID?
   @ObservationIgnored private var context: SystemCaptureContext?
   @ObservationIgnored private var activity: Activity<RecordingActivityAttributes>?
   @ObservationIgnored private var activityTask: Task<Void, Never>?
@@ -51,14 +52,15 @@ enum SystemRecordingError: LocalizedError {
   }
   deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
 
-  @discardableResult func start(allowPermissionRequest: Bool = false) async throws -> UUID {
+  @discardableResult func start(allowPermissionRequest: Bool = false, requestID: UUID? = nil) async throws -> UUID {
+    try Task.checkCancellation()
     let journal = try SystemCaptureJournal.live(), expected = try journal.currentContext()
     if let id = state.id, state.account == expected.account, state.phase == .recording { return id }
     guard !isActive, !savingDraft else { throw SystemRecordingError.busy }
     guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw SystemRecordingError.activity }
     let draft = try storage.begin(account: expected.account)
     guard state.begin(id: draft.id, account: draft.account), CaptureMicrophoneGate.acquire(draft.id) else { state.end(); throw SystemRecordingError.busy }
-    context = expected; activeDraft = draft; error = nil; notice = nil
+    context = expected; activeDraft = draft; startRequestID = requestID; error = nil; notice = nil
     do {
       if AVAudioApplication.shared.recordPermission != .granted {
         guard allowPermissionRequest, await AVAudioApplication.requestRecordPermission() else { throw SystemRecordingError.microphone }
@@ -85,7 +87,8 @@ enum SystemRecordingError: LocalizedError {
       guard state.started(id: draft.id) else { next.stop(); throw SystemRecordingError.inactive }
       startedAt = .now
       await nextActivity.update(ActivityContent(state: .init(phase: "recording", startedAt: startedAt!), staleDate: Date().addingTimeInterval(90)))
-      try Task.checkCancellation()
+      // Once audio starts, closing the presenting task must not stop it.
+      // Explicit finish, account changes and audio interruptions still do.
       guard state.id == draft.id, isRecording, try journal.currentContext() == expected else { throw SystemRecordingError.inactive }
       observe(nextActivity, id: draft.id)
       return draft.id
@@ -167,7 +170,9 @@ enum SystemRecordingError: LocalizedError {
     interrupt(nil)
     drafts = []; error = nil; notice = nil
   }
-  func cancelPendingStart() { if state.phase == .preparing { interrupt(nil) } }
+  func cancelPendingStart(requestID: UUID) {
+    if state.phase == .preparing, startRequestID == requestID { interrupt(nil) }
+  }
   private func stopAudio() {
     recorder?.stop(); recorder = nil
     if audioSessionActive {
@@ -181,7 +186,7 @@ enum SystemRecordingError: LocalizedError {
     stopAudio()
     if let id { CaptureMicrophoneGate.release(id) }
     if let draft { try? storage.ready(draft) }
-    state.end(); activeDraft = nil; context = nil
+    state.end(); activeDraft = nil; context = nil; startRequestID = nil
     if let message { error = message }
     endActivity(phase: "draft"); reloadDrafts()
   }

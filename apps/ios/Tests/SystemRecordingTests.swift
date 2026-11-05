@@ -4,6 +4,22 @@ import Foundation
   static func main() throws {
     let a = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
     let b = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
+    var entry = SystemRecordingEntry(startImmediately: true)
+    precondition(!entry.claimStart(isForeground: false, phase: .idle, savingDraft: false))
+    precondition(entry.claimStart(isForeground: true, phase: .idle, savingDraft: false))
+    precondition(!entry.claimStart(isForeground: true, phase: .idle, savingDraft: false))
+    var inspection = SystemRecordingEntry(startImmediately: true, requestedID: UUID())
+    precondition(!inspection.claimStart(isForeground: true, phase: .idle, savingDraft: false))
+    var passive = SystemRecordingEntry(startImmediately: false)
+    precondition(!passive.claimStart(isForeground: true, phase: .idle, savingDraft: false))
+    for phase: SystemRecordingState.Phase in [.preparing, .recording, .finishing] {
+      var active = SystemRecordingEntry(startImmediately: true)
+      precondition(!active.claimStart(isForeground: true, phase: phase, savingDraft: false))
+      precondition(!active.claimStart(isForeground: true, phase: .idle, savingDraft: false))
+    }
+    var saving = SystemRecordingEntry(startImmediately: true)
+    precondition(!saving.claimStart(isForeground: true, phase: .idle, savingDraft: true))
+    precondition(!saving.claimStart(isForeground: true, phase: .idle, savingDraft: false))
     var state = SystemRecordingState()
     let id = UUID()
     precondition(SystemRecordingLink.sessionID(url: SystemRecordingLink.url(id: id.uuidString)) == id)

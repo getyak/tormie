@@ -797,4 +797,48 @@ import XCTest
     XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 8), .completed)
   }
 
+  func test23CaptureButtonsAndTextDraft() {
+    launch()
+    let write = app.buttons["capture-shortcut-write"]
+    XCTAssertTrue(write.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["capture-direct-voice"].exists)
+    XCTAssertTrue(app.buttons["capture-shortcut-add"].exists)
+    XCTAssertFalse(app.buttons["capture-write"].exists, "Text belongs inside the configured three-button dock")
+    snapshot("capture-three-buttons")
+    write.tap()
+    let editor = app.textViews["record-draft"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-save"].isEnabled)
+    let draft = "SYNTHETIC GET-396 a thought to keep"
+    editor.tap(); editor.typeText(draft)
+    XCTAssertTrue(app.buttons["record-save"].isEnabled)
+    XCTAssertTrue(app.buttons["record-attach"].isHittable)
+    snapshot("capture-text-editor")
+    app.buttons["Close"].tap()
+    XCTAssertTrue(write.waitForExistence(timeout: 5)); write.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertTrue((editor.value as? String ?? "").contains(draft))
+    app.buttons["record-save"].tap()
+    XCTAssertTrue(write.waitForExistence(timeout: 10))
+    app.buttons["workspace-menu"].tap(); app.buttons["App settings"].tap()
+    let preview = app.buttons["capture-preview-0"]
+    for _ in 0..<5 where !preview.isHittable { app.swipeUp() }
+    XCTAssertTrue(preview.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["capture-preview-1"].exists)
+    XCTAssertTrue(app.buttons["capture-preview-2"].exists)
+    preview.tap(); app.buttons["Search records"].tap()
+    snapshot("capture-customized-buttons")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.buttons["capture-shortcut-search"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["capture-write"].exists)
+    // A custom dock without text retains a deliberate text entrance in the menu.
+    app.buttons["workspace-menu"].tap(); app.buttons["Write a record"].tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    app.buttons["Close"].tap()
+    app.buttons["workspace-menu"].tap(); app.buttons["App settings"].tap()
+    let restore = app.buttons["Restore default shortcuts"]
+    for _ in 0..<5 where !restore.isHittable { app.swipeUp() }
+    restore.tap(); app.buttons["Done"].tap()
+    XCTAssertTrue(write.waitForExistence(timeout: 8))
+  }
 }
