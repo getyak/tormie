@@ -2,7 +2,52 @@ import Foundation
 
 @main struct SystemCaptureTests {
   static func check(_ value: Bool) { precondition(value) }
+  // Each expectation is a received-original contract, not a value rebuilt by the assembler.
+  static func sharedTextPreservesOriginalOccurrences() throws {
+    let cases: [(String, [SystemShareTextItem], [String], String)] = [
+      ("one provider and its description alias", [.init(attributedText: "A", providerTexts: ["A"])], [], "A"),
+      ("two intentional provider occurrences", [.init(attributedText: "A", providerTexts: ["A", "A"])], [], "A\n\nA"),
+      ("separate items retain identical originals", [.init(attributedText: "A", providerTexts: ["A"]), .init(attributedText: "A", providerTexts: ["A"])], [], "A\n\nA"),
+      ("provider order survives one description alias", [.init(attributedText: "A", providerTexts: ["B", "A", "C"])], [], "B\n\nA\n\nC"),
+      ("different description is original content", [.init(attributedText: "A", providerTexts: ["B"])], [], "A\n\nB"),
+      ("item order is preserved", [.init(attributedText: "A", providerTexts: ["B"]), .init(attributedText: "C", providerTexts: ["D"])], [], "A\n\nB\n\nC\n\nD"),
+      ("metadata-only input", [.init(attributedText: "A", providerTexts: [])], [], "A"),
+      ("provider-only input", [.init(attributedText: nil, providerTexts: ["A"])], [], "A"),
+      ("whitespace is not normalized", [.init(attributedText: " A ", providerTexts: ["A"])], [], " A \n\nA"),
+      ("line endings are not normalized", [.init(attributedText: "A\r\nB", providerTexts: ["A\nB"])], [], "A\r\nB\n\nA\nB"),
+      ("NFC does not erase an NFD original", [.init(attributedText: "\u{e9}", providerTexts: ["e\u{301}"])], [], "\u{e9}\n\ne\u{301}"),
+      ("NFD does not erase an NFC original", [.init(attributedText: "e\u{301}", providerTexts: ["\u{e9}"])], [], "e\u{301}\n\n\u{e9}"),
+      ("identical emoji providers are independent", [.init(attributedText: nil, providerTexts: ["👩🏽‍💻", "👩🏽‍💻"])], [], "👩🏽‍💻\n\n👩🏽‍💻"),
+      ("source URL role stays separate", [.init(attributedText: "https://example.invalid/a", providerTexts: [])], ["https://example.invalid/a"], "https://example.invalid/a\n\nhttps://example.invalid/a"),
+      ("mixed share retains selection once and URL", [.init(attributedText: "Original selection", providerTexts: ["Original selection"])], ["https://example.invalid/a"], "Original selection\n\nhttps://example.invalid/a"),
+    ]
+    for (name, items, urls, expected) in cases {
+      let actual = try SystemShareText.assemble(items, sourceURLs: urls)
+      guard actual.utf8.elementsEqual(expected.utf8) else {
+        FileHandle.standardError.write(Data("FAIL shared text: \(name); expected \(expected.utf8.count) bytes, got \(actual.utf8.count)\n".utf8))
+        exit(1)
+      }
+    }
+    let selection = String(repeating: "x", count: 130_000)
+    let once = try SystemShareText.assemble([.init(attributedText: selection, providerTexts: [selection])])
+    check(once.utf8.elementsEqual(selection.utf8))
+    let exact = try SystemShareText.assemble([.init(attributedText: nil, providerTexts: [String(repeating: "p", count: 127_999), String(repeating: "q", count: 127_999)])])
+    check(exact.utf8.count == 256_000 && exact.hasPrefix("pp") && exact.hasSuffix("qq"))
+    do {
+      _ = try SystemShareText.assemble([.init(attributedText: String(repeating: "a", count: 130_000), providerTexts: [String(repeating: "b", count: 130_000)])])
+      FileHandle.standardError.write(Data("FAIL shared text: independent originals exceeded the unchanged budget\n".utf8)); exit(1)
+    } catch SystemCaptureError.tooLarge {}
+    do {
+      _ = try SystemShareText.assemble([.init(attributedText: selection, providerTexts: [selection])], sourceURLs: ["https://example.invalid/" + String(repeating: "u", count: 130_000)])
+      FileHandle.standardError.write(Data("FAIL shared text: source URL escaped the combined budget\n".utf8)); exit(1)
+    } catch SystemCaptureError.tooLarge {}
+    do {
+      _ = try SystemShareText.assemble([.init(attributedText: nil, providerTexts: [String(repeating: "x", count: 256_001)])])
+      FileHandle.standardError.write(Data("FAIL shared text: oversized provider accepted\n".utf8)); exit(1)
+    } catch SystemCaptureError.tooLarge {}
+  }
   static func main() throws {
+    try sharedTextPreservesOriginalOccurrences()
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let journal = SystemCaptureJournal(root: root)
@@ -66,7 +111,8 @@ import Foundation
     let handle = try FileHandle(forWritingTo: oversized)
     try handle.truncate(atOffset: 26 * 1024 * 1024); try handle.close()
     do { _ = try journal.stage(context: restored, text: "", files: [.init(url: oversized, filename: "large.bin", mime: "application/octet-stream")]); fatalError("Oversize file accepted") } catch SystemCaptureError.tooLarge {}
-    let shared = try journal.stage(context: restored, text: "Human edit", suppliedText: "Original selection", sourceURLs: ["https://example.com/path"], channel: "share")
+    let supplied = try SystemShareText.assemble([.init(attributedText: "Original selection", providerTexts: ["Original selection"])])
+    let shared = try journal.stage(context: restored, text: "Human edit", suppliedText: supplied, sourceURLs: ["https://example.com/path"], channel: "share")
     check(shared.suppliedText == "Original selection" && shared.text == "Human edit")
     let body = try JSONSerialization.jsonObject(with: shared.recordBody()) as! [String: Any]
     check(body["text"] as? String == "Human edit" && body["id"] as? String == shared.id.uuidString.lowercased())
