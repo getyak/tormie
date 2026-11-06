@@ -1374,7 +1374,7 @@ import XCTest
   }
 
   func test35ComposerLargeTextLockAndExplicitCancel() async throws {
-    launch(reduced: true, accessibility: true, composerVoice: true); conversation()
+    launch(reduced: true, accessibility: true, requireFirstFixture: false, composerVoice: true); conversation()
     let input = app.textFields["Message Tormie"]
     clearComposer(input)
     let before = try await referenceStatus()
