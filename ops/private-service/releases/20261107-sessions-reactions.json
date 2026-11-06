@@ -1,0 +1,138 @@
+{
+  "base_runtime": "20261104-voice-011-f89fdd6-overlay",
+  "baseline_manifest_sha256": "9ea98d211ca69965e63f39e839f859b9dda99131e3fa0fc87ead27ad13ef9749",
+  "upstream_runtime_source": "d261fd4cc7b0bbf787699efcc43263fd77d72099",
+  "canonical_prs": {
+    "GET-378": 21,
+    "GET-389": 30
+  },
+  "additional_protocol_pr": 43,
+  "source_files_before": 229,
+  "source_files_after": 235,
+  "changes": [
+    {
+      "path": "packages/cli/client.mjs",
+      "baseline_sha256": "b251e47e908586f5896ff1c337ae9e7302397553928bb0931fa1050d0e835fda",
+      "candidate_sha256": "457d1767454c35c67948e059b5d8bdcb84a3348b349751374b38fe9deb7cb9be",
+      "integration": "upstream"
+    },
+    {
+      "path": "packages/mcp/index.mjs",
+      "baseline_sha256": "6ee61c755823c5afe82a393e516ce601ac3dd030f47f47f7dbb62138c74aff80",
+      "candidate_sha256": "fa4b5a5cbf8e997dad4c6450fe5dbbf510d00de3965130fcc8eb0d6fc2d5b06e",
+      "integration": "upstream"
+    },
+    {
+      "path": "packages/mcp/output.mjs",
+      "baseline_sha256": "809d885b0dbe16201e8a742b700cadb22b5256040fd811f74d1188f6894fe435",
+      "candidate_sha256": "1d954a110386b712eb0afe81d0c55606f40b2c455f464f26a5154c6d99c9163a",
+      "integration": "upstream"
+    },
+    {
+      "path": "server/context.mjs",
+      "baseline_sha256": "f1bc8fd73da2b05bff2f6e84f6af3ce59221085ea60e22d55326fd91129abd6f",
+      "candidate_sha256": "6bd42a9fd95a0a263037d3e7bd6a23ead4d1cd505cfcb4f31a54a8b2d1151336",
+      "integration": "merged-overlay"
+    },
+    {
+      "path": "server/http.mjs",
+      "baseline_sha256": "185615dcf2d86bc3f5c554d0ce00a03ff4ae2f5602c0b2928593cfb114b94664",
+      "candidate_sha256": "2ee0b35cc3bd6982ea4eb902049d5d7ef91c90654b563082e93a50589dd4f2fb",
+      "integration": "merged-overlay"
+    },
+    {
+      "path": "server/message-reactions.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "cc9905dd1d3e4fb8bdd4747fbd14ed3f8d6eea449e88a1ffcf8085e58be8a26f",
+      "integration": "upstream"
+    },
+    {
+      "path": "server/personality.mjs",
+      "baseline_sha256": "725143fb8001b458d3c3401596cbb31516a5f8a895b1db1edd1c0990f5da0192",
+      "candidate_sha256": "e9deffb97366b70da68cc2d862cdef6aff3534d8e42753c35bfaa182c10b9f58",
+      "integration": "merged-overlay"
+    },
+    {
+      "path": "server/reaction-tool.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "9f311328d303254a0cf2782703dfc40fd47e8af2733b2e2592035374e9b48a2a",
+      "integration": "added-regression"
+    },
+    {
+      "path": "server/run-tools.mjs",
+      "baseline_sha256": "d431cfc9682a55008d012af0632a953f8dd5fcf003d6d06b87aa132625447f4a",
+      "candidate_sha256": "f3c2a05d92d43bea05d8dc003a27b801afd503d679aaa35e36150440dd5c94ad",
+      "integration": "merged-overlay"
+    },
+    {
+      "path": "server/runs.mjs",
+      "baseline_sha256": "ebef751af76a27664914590d547244c9020137d05ccbd7933d3c815ce9a85d62",
+      "candidate_sha256": "a6c1b4393ed2a9836a1d9a99b559a68fd41d190155fc5c44b6db0d94b0c8e8d9",
+      "integration": "merged-overlay"
+    },
+    {
+      "path": "server/store.mjs",
+      "baseline_sha256": "bebe5a09c8c7599e5b91d2b7db7856ed6beaab356c8c2b807506e0773909bf58",
+      "candidate_sha256": "56353c8806a1995ec7f33ae2ad6949a2695fef273f5bace543e9e0fb158e157b",
+      "integration": "upstream"
+    },
+    {
+      "path": "tests/server/chat-emoji.test.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "5f211c83bec3e744153d3a4462b0c43a9de7847e71cb42cfb91ed0838fadcd3c",
+      "integration": "upstream"
+    },
+    {
+      "path": "tests/server/chat-tools.test.mjs",
+      "baseline_sha256": "e27ecd64be0a7594e699b78650079feb93ee5b6c91ef463539ec99a2d55c8b07",
+      "candidate_sha256": "8c1f86e5a8c3eed1b9229075bf5e1d71cf69a4688033ed2b30477b97669cb635",
+      "integration": "merged-overlay"
+    },
+    {
+      "path": "tests/server/http.test.mjs",
+      "baseline_sha256": "688901cd14c762bad528b58d3f6c6d2b3b7405dc46ce85d6350d63f9a6b035b2",
+      "candidate_sha256": "472a5bc2962855ce0d246f8e00e3fa719028d3b9c61299da60c10a97dd470479",
+      "integration": "upstream"
+    },
+    {
+      "path": "tests/server/mcp-reactions.test.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "de56764d063d87d963345271f35887b6932036037f8e618df4943f5e730d272c",
+      "integration": "added-regression"
+    },
+    {
+      "path": "tests/server/message-reactions.test.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "2012a77de16210d0fcad0a63643a987aa3ccb010f0d096bb686879a02ac7b605",
+      "integration": "upstream"
+    },
+    {
+      "path": "tests/server/oauth.test.mjs",
+      "baseline_sha256": "29342cfed0294d7552c4a1a2ca62cf167d8f0621f9348623bd24d5d519784ff1",
+      "candidate_sha256": "762edb2e2bfe06c72f19da0a0ca0586ef142272c8ea638c023dd044e890bbfd1",
+      "integration": "upstream"
+    },
+    {
+      "path": "tests/server/runs.test.mjs",
+      "baseline_sha256": "55de4f65b653f9c967e5eb325a993b72594cba36d32fa35f7c72b500a9188613",
+      "candidate_sha256": "662ed77b97757c2ec690d3937cebfd79fc5ac511fc0022528cd4bc332fe3f3e0",
+      "integration": "upstream"
+    },
+    {
+      "path": "tests/server/session-connections.test.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "e32367a3e1240e2992ad12a25f43835e08a37dcbb57b23bacbcb8da72b247e97",
+      "integration": "added-regression"
+    },
+    {
+      "path": "tests/server/store.test.mjs",
+      "baseline_sha256": "33f092234b4864d8a49e0b7ec42ca45ca8dcf80c92ae51da95590f215311cbbc",
+      "candidate_sha256": "5c5b8af51eab51314b2772b0f41454cb1ec5c2ab262c679f0e915f3bf377716f",
+      "integration": "upstream"
+    }
+  ],
+  "patch": "20261107-sessions-reactions.patch",
+  "patch_sha256": "439fbc7130258bf4bdd8c23ebb6c5048b92350a2f301632f2eb04335e4731c68",
+  "application": "Verify the exact named baseline manifest and every source hash, then apply this patch to a new source-only copy. Keep the current source, shared configuration/data/originals/dependencies and independent MCP service intact. No provider, ASR, real connected-tool call or iOS publication is part of verification.",
+  "verification": "See docs/private-service-sessions-reactions-2026-11-07.md; source preparation and CI acceptance do not claim live activation."
+}
