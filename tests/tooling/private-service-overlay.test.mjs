@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const release = '20261107-sessions-reactions';
+const supportedReleases = ['20261107-sessions-reactions', '20261107-web-session-recovery'];
+const requested = process.env.TORMIE_PRIVATE_SERVICE_RELEASE;
+const release = requested || supportedReleases.at(-1);
+assert.ok(supportedReleases.includes(release), 'Only an explicitly reviewed integration may use private source.');
 const manifestPath = join(root, 'ops/private-service/releases', release + '.json');
 const metadata = JSON.parse(readFileSync(manifestPath, 'utf8'));
 const patch = join(root, 'ops/private-service/releases', metadata.patch);
@@ -16,28 +19,31 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const safePath = value => typeof value === 'string' && value.length > 0 && !value.startsWith('/')
   && !value.includes('\\') && value.split('/').every(part => part && !['.', '..', '.git', '.private', 'node_modules', '.env'].includes(part));
 
-test('the private-service overlay binds safe patch paths to exact before/after hashes', () => {
-  assert.equal(metadata.patch, release + '.patch');
-  assert.equal(digest(readFileSync(patch)), metadata.patch_sha256);
-  assert.match(metadata.baseline_manifest_sha256, /^[0-9a-f]{64}$/);
-  assert.match(metadata.candidate_manifest_sha256, /^[0-9a-f]{64}$/);
-  const paths = metadata.changes.map(change => change.path);
-  assert.equal(new Set(paths).size, paths.length);
-  for (const change of metadata.changes) {
-    assert.ok(safePath(change.path));
-    if (change.baseline_sha256 !== null) assert.match(change.baseline_sha256, /^[0-9a-f]{64}$/);
-    assert.match(change.candidate_sha256, /^[0-9a-f]{64}$/);
-  }
-  const headers = [...readFileSync(patch, 'utf8').matchAll(/^\+\+\+ b\/(.+)$/gm)].map(match => match[1]);
-  assert.deepEqual(headers.sort(), paths.sort());
-  assert.equal(metadata.source_files_after, metadata.source_files_before + metadata.changes.filter(change => change.baseline_sha256 === null).length);
-});
+for (const checkedRelease of supportedReleases) {
+  const checkedMetadata = JSON.parse(readFileSync(join(root, 'ops/private-service/releases', checkedRelease + '.json'), 'utf8'));
+  const checkedPatch = join(root, 'ops/private-service/releases', checkedMetadata.patch);
+  test('the private-service overlay ' + checkedRelease + ' binds safe patch paths to exact before/after hashes', () => {
+    assert.equal(checkedMetadata.patch, checkedRelease + '.patch');
+    assert.equal(digest(readFileSync(checkedPatch)), checkedMetadata.patch_sha256);
+    assert.match(checkedMetadata.baseline_manifest_sha256, /^[0-9a-f]{64}$/);
+    assert.match(checkedMetadata.candidate_manifest_sha256, /^[0-9a-f]{64}$/);
+    const paths = checkedMetadata.changes.map(change => change.path);
+    assert.equal(new Set(paths).size, paths.length);
+    for (const change of checkedMetadata.changes) {
+      assert.ok(safePath(change.path));
+      if (change.baseline_sha256 !== null) assert.match(change.baseline_sha256, /^[0-9a-f]{64}$/);
+      assert.match(change.candidate_sha256, /^[0-9a-f]{64}$/);
+    }
+    const headers = [...readFileSync(checkedPatch, 'utf8').matchAll(/^\+\+\+ b\/(.+)$/gm)].map(match => match[1]);
+    assert.deepEqual(headers.sort(), paths.sort());
+    assert.equal(checkedMetadata.source_files_after, checkedMetadata.source_files_before + checkedMetadata.changes.filter(change => change.baseline_sha256 === null).length);
+  });
+}
 
 const baseline = process.env.TORMIE_PRIVATE_SERVICE_BASELINE;
-const requested = process.env.TORMIE_PRIVATE_SERVICE_RELEASE;
 test('the reviewed private resident overlay is reconstructed and its actual host suite passes', {
   skip: !baseline && !requested ? 'The exact owner-private resident source is not available on this worker.' : false,
-  timeout: 360000,
+  timeout: 600000,
 }, t => {
   assert.equal(requested, release, 'Only the explicitly selected reviewed integration may use private source.');
   assert.ok(baseline && lstatSync(baseline).isDirectory() && !lstatSync(baseline).isSymbolicLink());
@@ -95,6 +101,7 @@ test('the reviewed private resident overlay is reconstructed and its actual host
     .concat(['tests/importer.test.mjs', 'tests/tooling/backup.test.mjs']).sort();
   const childEnvironment = { ...process.env, TORMIE_AI_PROVIDER: 'none' };
   delete childEnvironment.NODE_TEST_CONTEXT;
+  delete childEnvironment.TORMIE_WEB_SOURCE_ROOT;
   const result = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=120000', ...files], {
     cwd: work, encoding: 'utf8', timeout: 300000, maxBuffer: 16 * 1024 * 1024,
     env: childEnvironment,
@@ -108,5 +115,21 @@ test('the reviewed private resident overlay is reconstructed and its actual host
   assert.equal(counts.cancelled, 0);
   assert.ok(counts.skipped <= 1 && counts.pass >= 238);
   for (const line of output.split('\n').filter(line => line.includes('# SKIP'))) assert.match(line, /FFmpeg/i);
-  t.diagnostic('Private overlay CI acceptance: ' + JSON.stringify({ release, patchSHA256: metadata.patch_sha256, baselineManifestSHA256: metadata.baseline_manifest_sha256, candidateManifestSHA256, sourceFiles: Object.keys(after).length, ...counts }));
+  let browser;
+  if (release === '20261107-web-session-recovery') {
+    const browserFiles = readdirSync(join(work, 'tests/web')).filter(name => name.endsWith('.test.cjs')).map(name => 'tests/web/' + name).sort();
+    const webResult = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=120000', ...browserFiles], {
+      cwd: work, encoding: 'utf8', timeout: 480000, maxBuffer: 16 * 1024 * 1024, env: childEnvironment,
+    });
+    const webOutput = (webResult.stdout || '') + (webResult.stderr || '');
+    if (process.env.RUNNER_TEMP) writeFileSync(join(process.env.RUNNER_TEMP, release + '-web.tap'), webOutput, { mode: 0o600 });
+    assert.equal(webResult.status, 0, webOutput);
+    browser = Object.fromEntries([...webOutput.matchAll(/^# (tests|pass|fail|cancelled|skipped) (\d+)$/gm)].map(match => [match[1], Number(match[2])]));
+    assert.equal(browser.tests, 177, webOutput);
+    assert.equal(browser.pass, browser.tests);
+    assert.equal(browser.fail, 0);
+    assert.equal(browser.cancelled, 0);
+    assert.equal(browser.skipped, 0);
+  }
+  t.diagnostic('Private overlay CI acceptance: ' + JSON.stringify({ release, patchSHA256: metadata.patch_sha256, baselineManifestSHA256: metadata.baseline_manifest_sha256, candidateManifestSHA256, sourceFiles: Object.keys(after).length, ...counts, ...(browser ? { browser } : {}) }));
 });
