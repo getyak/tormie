@@ -38,6 +38,14 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run check
       - run: npm test -- --test-concurrency=1 --test-timeout=120000
+        env:
+          # Canonical tests retain their ordinary deadline. The complete private
+          # graph/browser acceptance has its own bounded step below.
+          TORMIE_PRIVATE_SERVICE_BASELINE: ''
+          TORMIE_PRIVATE_SERVICE_RELEASE: ''
+      - name: Verify exact private resident source
+        if: env.TORMIE_PRIVATE_SERVICE_RELEASE != '' && env.TORMIE_PRIVATE_SERVICE_BASELINE != ''
+        run: node --test --test-concurrency=1 --test-timeout=600000 tests/tooling/private-service-overlay.test.mjs
       - run: python3 scripts/ci/test_runner_guard.py
       - run: python3 scripts/ci/test_native_summary.py
       - run: python3 scripts/release/test_ios_signing.py
