@@ -16,14 +16,23 @@ import XCTest
     control("capture-gate", ["hold": false])
     app.terminate()
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, requireFirstFixture: Bool = true) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0"]
     app.launch()
     if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
     else {
       XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
-      XCTAssertTrue(firstCard.waitForExistence(timeout: 40))
+      if requireFirstFixture { XCTAssertTrue(firstCard.waitForExistence(timeout: 40)) }
+      else {
+        // Earlier captures can push the old fixture outside List's realized
+        // cells at accessibility sizes. Chat needs a loaded current feed.
+        let records = app.descendants(matching: .any)["workspace-records"].firstMatch
+        let currentCard = records.descendants(matching: .any)
+          .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-")).firstMatch
+        XCTAssertTrue(currentCard.waitForExistence(timeout: 40))
+        waitPage("Records", target: currentCard)
+      }
     }
   }
   func snapshot(_ label: String) {
@@ -1089,7 +1098,7 @@ import XCTest
     let messages = try await syntheticSavedMessages()
     let saved = try XCTUnwrap(messages.first { ($0["text"] as? String)?.contains(sentinel) == true })
     let id = try XCTUnwrap(saved["id"] as? String)
-    launch(reduced: true, accessibility: true); conversation()
+    launch(reduced: true, accessibility: true, requireFirstFixture: false); conversation()
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
     let before = try await referenceStatus()
     let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.42))
