@@ -170,90 +170,79 @@ struct ChatSelectableRow<Content: View>: View {
 struct ChatTimestampReveal<Content: View>: View {
   let timestamp: String?
   let active: Bool
+  let context: String
+  var onReply: (() -> Void)?
   @ViewBuilder var content: () -> Content
-  @State private var distance: CGFloat = 0
+  @State private var swipe = ChatSwipeReplyState()
+  @State private var touchY = 0.0
+  @State private var railHeight: CGFloat = 0
+  @State private var timeWidth: CGFloat = 0
+  @State private var replyWidth: CGFloat = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.timeZone) private var timeZone
+  private var distance: CGFloat {
+    // Reserve the actual scaled label width by the time that stage is visible.
+    // The rail stays clipped to the revealed space, outside the moving bubble.
+    max(CGFloat(swipe.offset), (timeWidth + 12) * CGFloat(swipe.timeOpacity),
+      (replyWidth + 12) * CGFloat(swipe.replyOpacity))
+  }
   var body: some View {
-    ZStack(alignment: .trailing) {
-      if let date = timestamp.flatMap(RecordTimestamp.date) {
-        Text(date, format: .dateTime.hour().minute()).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-          .opacity(min(1, distance / 45)).accessibilityHidden(true)
+    content().offset(x: -distance)
+      .overlay {
+        GeometryReader { geometry in
+        VStack(alignment: .trailing, spacing: 5) {
+          Group {
+            if let date = timestamp.flatMap(RecordTimestamp.date) {
+              Text(String(RecordTimestamp.cardLabel(date, timeZone: timeZone).suffix(5))).monospacedDigit()
+            } else { Text("Time unavailable") }
+          }.font(.caption2).foregroundStyle(.secondary).fixedSize()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { timeWidth = $0 }
+            .opacity(swipe.timeOpacity)
+          if onReply != nil {
+            Label("Reply", systemImage: "arrowshape.turn.up.left")
+              .font(.caption.weight(swipe.armed ? .semibold : .regular))
+              .foregroundStyle(swipe.armed ? liveGreen : .secondary)
+              .fixedSize()
+              .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { replyWidth = $0 }
+              .opacity(swipe.replyOpacity)
+          }
+        }.fixedSize()
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { railHeight = $0 }
+          .frame(width: max(0, distance - 6), alignment: .trailing).clipped()
+          .position(x: geometry.size.width - max(0, distance - 6) / 2,
+            y: min(max(CGFloat(touchY), min(railHeight / 2, geometry.size.height / 2)),
+              max(geometry.size.height / 2, geometry.size.height - railHeight / 2)))
+          .accessibilityHidden(true).allowsHitTesting(false)
+        }
       }
-      content().offset(x: -distance)
-    }.background(ChatTimestampPan(active: active && timestamp != nil) { travel, ended in
-      if ended {
-        withAnimation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.22)) { distance = 0 }
-      } else { distance = 88 * (1 - exp(-max(0, travel) / 95)) }
-    })
-      .onChange(of: active) { _, active in if !active { distance = 0 } }
+      .background(ChatTimestampPan(active: active, context: context) { travel, phase, eventContext, anchorY in
+        guard active, eventContext == context else { return }
+        if phase == .began { touchY = anchorY }
+        let wasArmed = swipe.armed
+        let commit: Bool
+        if phase == .ended {
+          commit = withAnimation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0)) {
+            swipe.update(travel: travel, phase: phase, context: context, canReply: onReply != nil)
+          }
+        } else {
+          commit = swipe.update(travel: travel, phase: phase, context: context, canReply: onReply != nil)
+        }
+        if !wasArmed, swipe.armed { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        if commit { onReply?() }
+      })
+      .onChange(of: active) { _, active in if !active { swipe.reset() } }
+      .onChange(of: context) { _, _ in swipe.reset() }
+      .onDisappear { swipe.reset() }
   }
 }
 
-/// Observe only this bubble's leftward pan. Dynamic failure relationships avoid
-/// retaining recycled rows in the workspace pager and preserve rightward paging.
 private struct ChatTimestampPan: UIViewRepresentable {
   let active: Bool
-  var changed: (CGFloat, Bool) -> Void
+  let context: String
+  var changed: (Double, ChatSwipePhase, String, Double) -> Void
   func makeUIView(context: Context) -> ChatTimestampPanView { ChatTimestampPanView() }
-  func updateUIView(_ view: ChatTimestampPanView, context: Context) { view.active = active; view.changed = changed; view.connect() }
+  func updateUIView(_ view: ChatTimestampPanView, context: Context) {
+    view.configure(active: active, context: self.context, changed: changed)
+  }
   static func dismantleUIView(_ view: ChatTimestampPanView, coordinator: ()) { view.detach() }
-}
-private final class ChatTimestampPanView: UIView, UIGestureRecognizerDelegate {
-  var active = false
-  var changed: ((CGFloat, Bool) -> Void)?
-  private var pan: UIPanGestureRecognizer?
-  private weak var pagerPan: UIGestureRecognizer?
-  override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false; isAccessibilityElement = false }
-  convenience init() { self.init(frame: .zero) }
-  required init?(coder: NSCoder) { nil }
-  override func didMoveToWindow() { super.didMoveToWindow(); if window == nil { detach() } else { connect() } }
-  func connect() {
-    guard active else { detach(); return }
-    DispatchQueue.main.async { [weak self] in self?.attach() }
-  }
-  private func attach() {
-    guard active, window != nil else { return }
-    var ancestor = superview
-    var list: UIScrollView?
-    var pager: UIScrollView?
-    while let view = ancestor {
-      if let scroll = view as? UIScrollView {
-        if list == nil { list = scroll }
-        else if scroll.isPagingEnabled { pager = scroll; break }
-      }
-      ancestor = view.superview
-    }
-    guard let list, let pager else { return }
-    if pan?.view === list { return }
-    detach()
-    let pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
-    pan.delegate = self; pan.cancelsTouchesInView = false
-    list.addGestureRecognizer(pan); self.pan = pan; pagerPan = pager.panGestureRecognizer
-  }
-  func detach() { if let pan { pan.isEnabled = false; pan.view?.removeGestureRecognizer(pan) }; pan = nil; pagerPan = nil }
-  @objc private func drag(_ pan: UIPanGestureRecognizer) {
-    let ended = [.ended, .cancelled, .failed].contains(pan.state)
-    changed?(-pan.translation(in: pan.view).x, ended)
-  }
-  override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-    guard active, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-    let v = pan.velocity(in: pan.view)
-    return v.x < -25 && abs(v.x) > abs(v.y) * 1.5
-  }
-  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    guard active, bounds.contains(touch.location(in: self)) else { return false }
-    // A code/table's own horizontal scroller keeps its gesture.
-    var child = touch.view
-    while let view = child, view !== pan?.view {
-      if let scroll = view as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1 { return false }
-      child = view.superview
-    }
-    return true
-  }
-  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-    active && gestureRecognizer === pan && gestureRecognizer.numberOfTouches > 0 && other === pagerPan
-  }
-  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-    other !== pagerPan
-  }
 }

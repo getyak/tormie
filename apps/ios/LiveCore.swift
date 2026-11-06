@@ -156,6 +156,12 @@ enum ChatMessageShare {
   }
 }
 
+extension ServiceMessage {
+  var canPrepareReply: Bool {
+    UUID(uuidString: id) != nil && (role == "user" || role == "assistant") && (status == nil || status == "complete")
+  }
+}
+
 
 struct ChatTimelineRow: Identifiable {
   enum Content { case message(ServiceMessage), pending(QueuedMessage), replying(String) }

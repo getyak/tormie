@@ -28,7 +28,7 @@ def stage(root, name, args):
 
 
 def validate_summary(data, suite):
-    total, minimum = {'iphone': (34, 30), 'watch': (4, 4)}[suite]
+    total, minimum = {'iphone': (36, 32), 'watch': (4, 4)}[suite]
     if (data.get('result') != 'Passed' or data.get('failedTests') != 0
             or data.get('expectedFailures', 0) != 0 or data.get('totalTestCount') != total
             or data.get('passedTests', 0) < minimum
