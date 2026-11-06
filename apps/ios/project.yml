@@ -75,6 +75,7 @@ targets:
       - path: LiveWorkspace.swift
       - path: LiveChatComposer.swift
       - path: ChatComposerVoice.swift
+      - path: ChatComposerEmoji.swift
       - path: ChatMessageActions.swift
       - path: ChatMessagePan.swift
       - path: ChatComposerMedia.swift

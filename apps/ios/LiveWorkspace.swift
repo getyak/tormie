@@ -26,10 +26,12 @@ private struct AuthenticationHandoff: ViewModifier {
 struct TormiePressStyle: ButtonStyle {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.isEnabled) private var isEnabled
+  private let reduceMotionOverride: Bool?
+  init(reduceMotionOverride: Bool? = nil) { self.reduceMotionOverride = reduceMotionOverride }
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.45)
-      .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+      .scaleEffect(configuration.isPressed && !(reduceMotionOverride ?? reduceMotion) ? 0.98 : 1)
       .animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)
       .sensoryFeedback(.impact(weight: .light), trigger: configuration.isPressed) { _, pressed in
         pressed && isEnabled
