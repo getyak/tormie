@@ -1,6 +1,6 @@
 # Native Reference — November 6, 2026
 
-Tracking: GET-410. Implementation and host verification are separate from native interaction acceptance, CI, deployment and distribution.
+Tracking: GET-410. Implementation, bounded local acceptance and reviewed PR CI completed. [PR #40](https://github.com/getyak/tormie/pull/40) merged as `9f77f9aab7e67bbb83dc0670b8e7f0377829e8f5`, with tested head `12ef495825db6007e2256851a3a0c83441b609e0`; GET-410 was read back Done. Deployment and distribution remain separate.
 
 ## Implemented behavior
 
@@ -14,7 +14,7 @@ Tracking: GET-410. Implementation and host verification are separate from native
 
 Light host checks ran through `dev-ios-session`, respecting the shared machine lock. The first 30-second lock attempt timed out without compiling and is not feature-red evidence. The next attempt obtained the lock and produced **59 checks / 4 expected failures** for the old LTR direction and resampling assertions. After the direction/configuration change and RTL cases, the same core runner produced **62 checks / 0 failures**.
 
-Evidence directory: `/private/tmp/ai-test-get-410-native-reference.vhh0v8` (`core-red.log`, `core-green.log`). These local paths are evidence references, not release assets.
+Synthetic evidence, including `core-red.log` and `core-green.log`, is retained in registered owner-private artifacts outside Git; no local account or artifact path is required to interpret this delivery record.
 
 `git diff --check`, Python compilation of the audit generator and Node syntax validation of the synthetic fixture pass. A light Swift `-frontend -parse` check of the six changed Swift source/test files also passes through the shared iOS session; it is syntax validation, not an iOS type check/build. The subsequent root-owned checks below supersede the worker handoff status.
 
@@ -26,7 +26,7 @@ Evidence directory: `/private/tmp/ai-test-get-410-native-reference.vhh0v8` (`cor
 - New test 29 performs two separate full native swipes. Each must produce exactly one local selection, preserve a typed draft and reopen the same exact source. Synthetic service message/run/provider counts must remain unchanged.
 - QA-only generator instrumentation records reference identity/version/revision without original or draft text. The isolated synthetic service exposes bounded read-only reference counters/source data for these assertions. Release service/client sources gain no telemetry.
 
-The harness now contains 34 cases (32 existing plus two new); its four existing optional real-chat cases remain opt-in. The CI summary requires all 34 results, at least 30 passes, zero failures and no new optional skips.
+The Task2 source snapshot contains 34 cases (32 existing plus two new); its four existing optional real-chat cases remain opt-in. Its reviewed CI gate required all 34 results, at least 30 passes, zero failures and no new optional skips. Later feature snapshots have their own larger required suites.
 
 ## Root-owned native acceptance
 
@@ -37,9 +37,9 @@ The harness now contains 34 cases (32 existing plus two new); its four existing 
 - `notes-ui3`: strengthened case 29, **1 passed / 0 failed / 0 skipped**. After each Source Done it additionally waits up to eight seconds for the exact draft and all three composer controls to be hittable, with Send enabled, before retaining the screenshots. No production change was needed for this capture-readiness check.
 - The initial run supplied incorrect selectors for the two new cases, which therefore did not execute until `notes-ui2`. These are separate selected runs, not a single complete-suite pass. Case durations include setup, automation and source inspection; they are not latency measurements.
 - `notes-ui5` against committed source `fb9b9a8558765b7ef0cd511db5c0744b23e8f077`: existing held-card/double-tap and image/reference controls (01/10), **2 passed / 0 failed / 0 skipped**. The preceding `notes-ui4` had malformed selectors and executed zero cases; it is retained but grants no pass credit. The full evidence now covers nine unique UI methods across separate selected runs.
-- `npm run check` and the three CI-summary tests passed. Current-head full CI and merge remain separate gates.
+- `npm run check` and the three CI-summary tests passed. The later reviewed [Check attempt 2](https://github.com/getyak/tormie/actions/runs/42110931466/attempts/2) and [Native attempt 2](https://github.com/getyak/tormie/actions/runs/42110931551/attempts/2) passed at the tested head before PR #40 merged. Earlier failed/default attempts remain distinct.
 
-Evidence is retained under the directory above, including summaries, source snapshots, events, build logs and screenshots. The first screenshot discrepancy is retained as evidence rather than overwritten.
+Evidence is retained outside Git in the registered artifacts, including summaries, source snapshots, events, build logs and screenshots. The first screenshot discrepancy is retained as evidence rather than overwritten.
 
 Independent experience review assigns **97/100** to these tested LTR Simulator paths, using the original rubric: unsent/exact source and retained draft 35/35, partial/full/cancel behavior 25/25, paging coexistence 18/20 and visible readiness 19/20. The remaining deductions are narrow gutter discoverability (2) and the low-emphasis Reference label (1). This is a bounded reviewer judgment, not a measured population usability score or an overall physical-device/product score.
 

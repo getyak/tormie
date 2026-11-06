@@ -101,9 +101,13 @@ struct ChatReplyText: Equatable, Identifiable {
   let quote: String
   let body: String
   var author = "Tormie"
+  // Existing drafts retain their literal source link, line endings and Unicode.
+  // Newly composed Reply quotes still use the deliberate canonical prefix.
+  var literalPrefix: String? = nil
   private var prefix: String {
-    "> [\(author)](tormie://message/\(messageID))\n"
+    literalPrefix ?? ("> [\(author)](tormie://message/\(messageID))\n"
       + quote.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") + "\n\n"
+    )
   }
   func replacingBody(_ text: String) -> String { prefix + text }
   static func quoting(id: String, text: String, draft: String, author: String = "Tormie") -> String {
@@ -126,6 +130,41 @@ struct ChatReplyText: Equatable, Identifiable {
     guard !lines.isEmpty, lines.allSatisfy({ $0.hasPrefix("> ") }) else { return nil }
     return Self(messageID: uuid.uuidString.lowercased(),
       quote: lines.map { String($0.dropFirst(2)) }.joined(separator: "\n"),
-      body: String(rest[divider.upperBound...]), author: author)
+      body: String(rest[divider.upperBound...]), author: author,
+      literalPrefix: String(text[..<divider.upperBound]))
   }
 }
+
+/// Original bytes and numeric UTF-16 offsets only: String.Index never outlives
+/// the immutable string against which its grapheme boundary was validated.
+struct ChatEmojiAnchor {
+  private let original: Data
+  private let body: Data
+  private let prefix: Data
+  private let selection: NSRange
+  init?(draft: String, selection: NSRange?, marked: Bool) {
+    let editable = ChatReplyText.split(draft)?.body ?? draft
+    guard !marked, let selection, Self.range(selection, in: editable) != nil else { return nil }
+    original = Data(draft.utf8); body = Data(editable.utf8)
+    prefix = original.dropLast(body.count); self.selection = selection
+  }
+  static func range(_ selection: NSRange, in body: String) -> Range<String.Index>? {
+    guard selection.location >= 0, selection.length >= 0,
+      selection.location <= body.utf16.count, selection.length <= body.utf16.count - selection.location,
+      let range = Range(selection, in: body),
+      (range.lowerBound == body.endIndex || body.indices.contains(range.lowerBound)),
+      (range.upperBound == body.endIndex || body.indices.contains(range.upperBound)) else { return nil }
+    return range
+  }
+  func replacing(with emoji: String, in draft: String) -> ChatEmojiEdit? {
+    guard Data(draft.utf8) == original, emoji.count == 1, emoji.utf8.count <= 64,
+      let current = String(data: body, encoding: .utf8),
+      let range = Self.range(selection, in: current) else { return nil }
+    var edited = current
+    edited.replaceSubrange(range, with: emoji)
+    let bytes = prefix + Data(edited.utf8)
+    guard let next = String(data: bytes, encoding: .utf8) else { return nil }
+    return ChatEmojiEdit(draft: next, caret: selection.location + emoji.utf16.count)
+  }
+}
+struct ChatEmojiEdit { let draft: String; let caret: Int }

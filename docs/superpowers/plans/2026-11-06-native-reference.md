@@ -35,7 +35,7 @@
 - [x] Run `dev-ios-session run -- <light swiftc/core command>` and retain the expected direction failures (59 checks / 4 expected failures; RTL cases added before production).
 - [x] Change native action to trailing/full swipe; pass environment direction into the UIKit gate; retain actual reveal snapshot and dynamic lifecycle behavior.
 - [x] Rerun light core checks (62 checks / 0 failures).
-- [ ] Root runs `test-gestures.sh`, full native checks/build and review.
+- [x] Root completed native gesture checks, the full host suite, production Simulator build and independent review; actual results are recorded in the delivery document.
 
 ### Task 2: Native interaction regression and handoff
 
@@ -45,4 +45,4 @@
 - [x] Add partial reveal, full swipe once, reversed and short cancellation UI cases; prepare exact unsent source/version, retained typed draft and unchanged message/run/provider count assertions using synthetic-only QA helpers.
 - [x] Preserve long-press, double-tap, media and attachment/return-to-latest cases. Tell root the UI case count for CI summary ownership (34 total; +2).
 - [x] Run syntax/diff checks; document actual red/green results and remaining Simulator/device/provider/distribution boundaries.
-- [ ] Root performs UI acceptance, updates delivery evidence, commits and delivers PR/Linear.
+- [x] Root completed native UI acceptance, recorded failures and fixes, passed reviewed CI, merged PR #40 at `9f77f9aab7e67bbb83dc0670b8e7f0377829e8f5` and read back GET-410 Done. Actual RTL rendering and physical/VoiceOver evidence remain separate.

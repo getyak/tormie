@@ -22,6 +22,10 @@ struct LiveMessageComposer: View {
   @State private var pickerOwner: WorkspaceIdentity?
   @State private var importing = false
   @State private var importTask: Task<Void, Never>?
+  @State private var emoji: ChatEmojiPresentation?
+  @State private var emojiRestore: ChatEmojiContext?
+  @State private var emojiInput = ChatEmojiInputState()
+  @State private var textSelection: TextSelection?
   @Namespace private var sourceZoom
   @FocusState private var focused: Bool
   private var canAttach: Bool { store.config?.capabilities.chatMedia != false }
@@ -58,7 +62,7 @@ struct LiveMessageComposer: View {
         Text(error).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
       }
       if let notice = chatVoice.notice {
-        Text(notice).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(notice).font(.footnote).foregroundStyle(liveInk.opacity(0.65)).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("chat-voice-notice")
       }
       inputBar
@@ -74,6 +78,10 @@ struct LiveMessageComposer: View {
               .padding(.bottom, 68).transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
           }
         }
+      if ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] != nil {
+        Text(emojiInput.metadata).font(.system(size: 1)).foregroundStyle(.clear).frame(height: 1)
+          .accessibilityIdentifier("chat-input-state").allowsHitTesting(false)
+      }
 
       if !typeSize.isAccessibilitySize && (draftBody.utf8.count > 240 || draftBody.contains("\n")) {
         Button(action: openEditor) { Label("Expand draft", systemImage: "arrow.up.left.and.arrow.down.right").font(.caption).frame(minHeight: 44) }
@@ -84,16 +92,26 @@ struct LiveMessageComposer: View {
       .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: attachments)
       .task(id: store.state?.identity.storageKey) { await store.prepareChatDraft() }
       .task(id: store.voiceCaptionContextKey) { chatVoice.bind(store) }
-      .onChange(of: store.messageDraft) { _, _ in store.scheduleChatDraftSave() }
+      .onChange(of: Data(store.messageDraft.utf8)) { _, _ in
+        store.scheduleChatDraftSave()
+      }
+      .onChange(of: store.chatEmojiContext) { _, current in
+        if let emoji, current != emoji.context { invalidateEmoji() }
+      }
       .onChange(of: store.reference) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.chatMedia) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.analyzeChatImages) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.replySelectionRevision) { _, _ in attachments = false; if !chatVoice.active { focused = true } }
-      .onChange(of: isActive) { _, active in if !active { chatVoice.interrupt() } }
+      .onChange(of: isActive) { _, active in if !active { chatVoice.interrupt(); invalidateEmoji() } }
       .onChange(of: chatVoice.capture.recording) { old, recording in
         if old, !recording, !chatVoice.finishing { chatVoice.interrupt() }
       }
-      .onDisappear { importTask?.cancel(); chatVoice.interrupt(); store.scheduleChatDraftSave(immediate: true) }
+      .onDisappear { importTask?.cancel(); chatVoice.interrupt(); invalidateEmoji(); store.scheduleChatDraftSave(immediate: true) }
+      .sheet(item: $emoji, onDismiss: restoreEmojiFocus) { presentation in
+        ChatEmojiPalette(insert: { insertEmoji($0, presentationID: presentation.id) },
+          done: { if emoji?.id == presentation.id { emoji = nil } }, reduceMotion: reduceMotion)
+          .environment(\.dynamicTypeSize, typeSize)
+      }
       .sheet(isPresented: $attachments, onDismiss: {
         let destination = attachmentDestination; attachmentDestination = nil
         guard pickerOwner == store.state?.identity else { return }
@@ -114,6 +132,7 @@ struct LiveMessageComposer: View {
         chatVoice.interrupt()
         importTask?.cancel(); importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
         attachmentDestination = nil; pickerOwner = nil; picked = []
+        invalidateEmoji(); textSelection = nil
       }
       .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: max(1, 4 - store.chatMedia.count), matching: .images, preferredItemEncoding: .current)
       .onChange(of: picked) { _, items in
@@ -185,6 +204,7 @@ if let reference = store.reference {
         messageField
         HStack(spacing: 10) {
           attachmentMenu
+          emojiButton
           Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
             .buttonStyle(.plain).accessibilityLabel("Expand draft")
             .accessibilityIdentifier("chat-expand-draft")
@@ -200,23 +220,72 @@ if let reference = store.reference {
     TextField("Message Tormie", text: Binding(
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
-      }), prompt: Text(store.canRecordChatVoice ? "Type or hold to talk" : "Message Tormie")
+      }), selection: $textSelection, prompt: Text(store.canRecordChatVoice ? "Type or hold to talk" : "Message Tormie")
         .foregroundColor(Color(red: 0.40, green: 0.45, blue: 0.42)), axis: .vertical)
       .font(.callout).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
+      .foregroundStyle(liveInk)
       .padding(.vertical, 11).focused($focused)
       .submitLabel(.return).textInputAutocapitalization(.sentences)
       .accessibilityLabel("Message Tormie").accessibilityIdentifier("message-draft")
+      .background(ChatEmojiInputProbe(state: emojiInput, bodyText: draftBody).allowsHitTesting(false))
+      .onChange(of: textSelection) { _, _ in emojiInput.inspect(body: draftBody) }
       .onKeyPress(keys: [.return], phases: .down) { press in
         guard press.modifiers.contains(EventModifiers.command), keyboardEnabled else { return .ignored }
         send(); return .handled
       }
   }
   private var keyboardEnabled: Bool {
-    isActive && !editor && !attachments && !photos && !files && !voice && source == nil
+    isActive && emoji == nil && !editor && !attachments && !photos && !files && !voice && source == nil
       && !busy && (chatVoice.active || store.canSendChat)
   }
   private var draftBody: String { ChatReplyText.split(store.messageDraft)?.body ?? store.messageDraft }
-  private var leadingActions: some View { HStack(spacing: 4) { attachmentMenu } }
+  private var leadingActions: some View { HStack(spacing: 2) { attachmentMenu; emojiButton } }
+  private var emojiButton: some View {
+    Button(action: openEmoji) { icon("face.smiling", size: 44) }
+      .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || store.chatEmojiContext == nil)
+      .accessibilityLabel("Add emoji").accessibilityIdentifier("chat-emoji")
+  }
+  private func openEmoji() {
+    guard isActive, !busy, !chatVoice.active, store.chatEmojiContext != nil else { return }
+    let original = Data(store.messageDraft.utf8)
+    guard let range = emojiInput.prepare(body: draftBody), Data(store.messageDraft.utf8) == original else {
+      store.composerError = emojiInput.metadata.contains("marked=true")
+        ? "Finish typing, then add an emoji." : "Tap the message, then try Emoji again."
+      return
+    }
+    stopForPresentation()
+    guard let context = store.chatEmojiContext,
+      let anchor = ChatEmojiAnchor(draft: store.messageDraft, selection: range, marked: false),
+      let indices = ChatEmojiAnchor.range(range, in: draftBody) else { return }
+    textSelection = TextSelection(range: indices)
+    focused = false; store.composerError = nil
+    emojiRestore = context
+    emoji = ChatEmojiPresentation(context: context, anchor: anchor)
+  }
+  private func insertEmoji(_ value: String, presentationID: UUID) {
+    guard emoji?.id == presentationID else { return }
+    guard isActive, !busy, !chatVoice.active, let presentation = emoji,
+      let edit = store.insertChatEmoji(value, anchor: presentation.anchor, context: presentation.context),
+      let context = store.chatEmojiContext,
+      let anchor = ChatEmojiAnchor(draft: edit.draft, selection: NSRange(location: edit.caret, length: 0), marked: false),
+      let indices = ChatEmojiAnchor.range(NSRange(location: edit.caret, length: 0), in: draftBody) else {
+      invalidateEmoji(); return
+    }
+    textSelection = TextSelection(insertionPoint: indices.lowerBound)
+    emojiRestore = context
+    emoji = ChatEmojiPresentation(id: presentation.id, context: context, anchor: anchor)
+  }
+  private func invalidateEmoji() {
+    if emoji != nil || emojiRestore != nil { textSelection = nil }
+    emojiRestore = nil; emoji = nil
+  }
+  private func restoreEmojiFocus() {
+    guard emoji == nil else { return }
+    defer { emojiRestore = nil }
+    guard isActive, !busy, !chatVoice.active, !editor, !attachments, !photos, !files, !voice, source == nil,
+      let context = emojiRestore, store.chatEmojiContext == context else { return }
+    focused = true
+  }
   @ViewBuilder private var attachmentMenu: some View {
     if canAttach {
       Button {

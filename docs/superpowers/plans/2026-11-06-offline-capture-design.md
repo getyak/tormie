@@ -40,9 +40,10 @@
 - [x] Retain HTTP status for bounded permanent-item decisions; preserve request bodies before any send.
 - [x] Start retry after initial refresh failure and flush independently from pull. Keep global-failure and chat FIFO behavior.
 - [x] Expose accurate local saving/sync state and pending original playback.
-- [ ] Add account-switch and ordering assertions, then run the focused suite, existing native tests and simulator build serially.
+- [x] Add account-switch and ordering assertions; pass the focused suite, native host tests and production Simulator build serially. The delivery record distinguishes 78 offline checks and the actual selected UI journey.
 
 ### Task 3: Review and deliver
 
-- [ ] Independent P0/P1 review, fixes and relevant retest.
-- [ ] Record actual verification boundaries; commit and link the PR to GET-334 under the main agent's workflow.
+- [x] Complete independent P0/P1 review, fixes and relevant retest; no confirmed unresolved P0/P1 at delivery.
+- [x] Record actual boundaries, commit, link GET-334 and merge PR #39 after reviewed CI; read back Done.
+- [x] Record the later OFF-02 supplement: real service unreachability, four native originals, playable local media across relaunch, exact reconnect synchronization and no duplication on frozen 0fa/M3-equivalent QA. See [delivery](../../offline-capture-2026-11-06.md); this does not claim a Task4/5-head rerun.

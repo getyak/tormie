@@ -1607,6 +1607,25 @@ private struct SavedVoiceTextKey: Hashable {
       media: chatMedia, analyzeImages: analyzeChatImages)
   }
   var canRecordChatVoice: Bool { chatVoiceContext != nil && config?.capabilities.chatMedia != false }
+  var chatEmojiContext: ChatEmojiContext? {
+    guard !savingMessage, !preparingChatMedia, let current = chatVoiceContext, let session else { return nil }
+    let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+    guard let reference = try? encoder.encode(current.reference),
+      let media = try? encoder.encode(current.media) else { return nil }
+    return ChatEmojiContext(owner: current.owner, activation: current.activation,
+      generation: current.workspaceGeneration,
+      sessionFingerprint: Data(SHA256.hash(data: Data(session.accessToken.utf8))),
+      draft: Data(messageDraft.utf8), reference: reference, media: media,
+      referenceRevision: current.referenceRevision, replyRevision: current.replyRevision,
+      analyzeImages: current.analyzeImages)
+  }
+  @discardableResult func insertChatEmoji(_ emoji: String, anchor: ChatEmojiAnchor,
+    context: ChatEmojiContext) -> ChatEmojiEdit? {
+    guard chatEmojiContext == context, let edit = anchor.replacing(with: emoji, in: messageDraft) else { return nil }
+    messageDraft = edit.draft
+    scheduleChatDraftSave()
+    return edit
+  }
   func setChatVoiceActive(_ active: Bool) {
     if chatVoiceActive != active { chatVoiceActive = active; invalidateChatVoice() }
   }

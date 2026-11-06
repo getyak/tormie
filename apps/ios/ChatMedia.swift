@@ -43,6 +43,21 @@ struct ChatDraftSnapshot: Codable, Sendable {
   var isEmpty: Bool { text.isEmpty && reference == nil && media.isEmpty }
 }
 
+/// A palette has independent authority after its intentional voice interruption.
+/// Full original/reference/media snapshots use literal bytes, not canonical ==.
+struct ChatEmojiContext: Equatable {
+  let owner: WorkspaceIdentity
+  let activation: UUID
+  let generation: UUID
+  let sessionFingerprint: Data
+  let draft: Data
+  let reference: Data
+  let media: Data
+  let referenceRevision: Int
+  let replyRevision: Int
+  let analyzeImages: Bool
+}
+
 /// The complete unsent context at the moment voice entry was requested.
 struct ChatVoiceContext: Equatable {
   let owner: WorkspaceIdentity
