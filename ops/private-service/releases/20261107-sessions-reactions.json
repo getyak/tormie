@@ -134,5 +134,6 @@
   "patch": "20261107-sessions-reactions.patch",
   "patch_sha256": "439fbc7130258bf4bdd8c23ebb6c5048b92350a2f301632f2eb04335e4731c68",
   "application": "Verify the exact named baseline manifest and every source hash, then apply this patch to a new source-only copy. Keep the current source, shared configuration/data/originals/dependencies and independent MCP service intact. No provider, ASR, real connected-tool call or iOS publication is part of verification.",
-  "verification": "See docs/private-service-sessions-reactions-2026-11-07.md; source preparation and CI acceptance do not claim live activation."
+  "verification": "See docs/private-service-sessions-reactions-2026-11-07.md; source preparation and CI acceptance do not claim live activation.",
+  "candidate_manifest_sha256": "dc854c50af8f11185ddd1af8ad1610dc0ef0cd176bd88165e7cdc4c80f4d6b74"
 }
