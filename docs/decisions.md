@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-06 — One chat primary and held voice input
+
+The owner requested `Type or hold to talk`, direct held recording and one primary that becomes Send for a draft. Reuse the native multiline field, stable UIKit tracker and original-audio queue. Chat uses 280 ms hold with accessible hands-free entry; Notes retains touch-down. Unknown configuration keeps local capture available, while a known unsupported media capability does not advertise it. Permission release, page/account/origin changes and system interruption revoke pending authority and preserve originals; changed composer context requires explicit Send. Whitespace-only and oversized drafts retain disabled Send. + retains voice access for typed drafts. The existing guarded SwiftUI Cmd-Return handler remains; an optional native keyboard-host extension was withdrawn after unsuccessful physical-key diagnostics. Hardware delivery remains unverified, with no unsupported-device conclusion; visible-primary acceptance retains exact originals, changed drafts and zero dispatch. See [the design](superpowers/specs/2026-11-06-chat-composer-design.md) and [actual verification boundaries](chat-composer-2026-11-06.md).
+
 ## 2026-11-06 — Reveal chat time, continue to Reply
 
 The owner requested a short leftward chat drag to reveal time and a continued drag to prepare Reply on normal release. Extend the existing single timestamp recognizer, preserve nested horizontal scrolling and rightward paging, and keep menu/accessibility alternatives. Cancellation, retreat, selection, inactivity, reuse and identity changes cannot quote. Reply attaches the current saved message to the current owner-bound unsent draft; it preserves typed body and attachments and does not send or request AI. See the [design](superpowers/specs/2026-11-06-chat-swipe-reply-design.md) and [actual verification boundaries](chat-swipe-reply-2026-11-06.md).

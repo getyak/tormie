@@ -9,6 +9,27 @@ struct VoiceGestureProgress: Equatable {
   var lock = 0.0
 }
 
+/// The permission await is not a continuing touch. Releasing or rebinding
+/// invalidates its authority even if the operating system later grants access.
+struct VoiceStartAttempt {
+  private var id: UUID?
+  private var ownerKey: String?
+  mutating func begin(ownerKey: String) -> UUID {
+    let next = UUID(); id = next; self.ownerKey = ownerKey; return next
+  }
+  func accepts(_ candidate: UUID, ownerKey: String) -> Bool {
+    id == candidate && self.ownerKey == ownerKey
+  }
+  mutating func invalidate() { id = nil; ownerKey = nil }
+}
+
+enum ChatComposerPrimary {
+  case voice, send
+  static func resolve(text: String, hasReference: Bool, hasMedia: Bool, canRecord: Bool) -> Self {
+    !text.isEmpty || hasReference || hasMedia || !canRecord ? .send : .voice
+  }
+}
+
 struct CaptureImportSession {
   private var active: UUID?
   mutating func begin() -> UUID { let id = UUID(); active = id; return id }

@@ -42,6 +42,54 @@ struct ChatDraftSnapshot: Codable, Sendable {
   var analyzeImages: Bool? = nil
   var isEmpty: Bool { text.isEmpty && reference == nil && media.isEmpty }
 }
+
+/// The complete unsent context at the moment voice entry was requested.
+struct ChatVoiceContext: Equatable {
+  let owner: WorkspaceIdentity
+  let activation: UUID
+  let workspaceGeneration: UUID
+  let text: String
+  let reference: SourceReference?
+  let referenceRevision: Int
+  let replyRevision: Int
+  let media: [ChatMediaDraft]
+  let analyzeImages: Bool
+}
+
+@MainActor final class ChatVoiceHandoff {
+  enum Disposition { case none, preserve, cancel }
+  private enum Phase { case starting, recording(UUID), finishing(UUID), submitted, invalidated }
+  let context: ChatVoiceContext
+  private var phase = Phase.starting
+  init(context: ChatVoiceContext) { self.context = context }
+  var permitsStart: Bool { if case .starting = phase { return true }; return false }
+  func didStart(_ id: UUID, owner: WorkspaceIdentity) -> Bool {
+    guard case .starting = phase, owner == context.owner else { return false }
+    phase = .recording(id); return true
+  }
+  func beginFinish(recordingID id: UUID, owner: WorkspaceIdentity) -> Bool {
+    guard case .recording(let recorded) = phase, recorded == id, owner == context.owner else { return false }
+    phase = .finishing(id); return true
+  }
+  func canFinish(recordingID id: UUID, owner: WorkspaceIdentity) -> Bool {
+    guard case .finishing(let recorded) = phase, recorded == id else { return false }
+    return owner == context.owner
+  }
+  func submit() -> Bool {
+    guard case .finishing = phase else { return false }
+    phase = .submitted; return true
+  }
+  @discardableResult func interrupt(explicitCancel: Bool) -> Disposition {
+    switch phase {
+    case .submitted, .invalidated: return .none
+    case .starting: phase = .invalidated; return .preserve
+    case .recording: phase = .invalidated; return explicitCancel ? .cancel : .preserve
+    case .finishing: phase = .invalidated; return .preserve
+    }
+  }
+}
+
+enum ChatVoiceFinishResult: Equatable { case sent, attached, retained }
 enum ChatMediaError: LocalizedError {
   case tooLarge, wrongOwner, missing, unsupported
   var errorDescription: String? {
