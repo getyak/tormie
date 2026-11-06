@@ -32,6 +32,14 @@ Final `composer-ui6` passed **four selected cases, zero failures and zero skips*
 
 Independent final code review found **zero confirmed unresolved production P0/P1**. The fixed 25/25/25/15/10 experience rubric produced **96/100** for the bounded local Simulator scope: 23 voice, 23 typing, 25 original/draft/account safety, 15 layout and 10 recovery. Deductions remain for an unobserved same-touch cancel retreat, actual IME candidates and hardware Cmd-Return. This is an experience judgment, not a reliability percentage or physical-device score.
 
-Current-head remote CI, merge and the full 41-case native suite remain separate gates. Physical microphone, first-use system permission UI, actual IME candidates, ASR/provider, device and distribution acceptance require their own evidence; synthetic recording and host policy checks do not prove them.
+## Reviewed CI and merged source
+
+At reviewed H4 `59cd652bf9e0957f6c114344e8249be82b47f048` on M3 `d08f411a674015c234d45fc8e028bd1cc4900a2d`, [Check attempt 2](https://github.com/getyak/tormie/actions/runs/42157083181/attempts/2) and [Native attempt 2](https://github.com/getyak/tormie/actions/runs/42157083227/attempts/2) passed. The actual native run passed host checks, the production Simulator app/extension builds and Keychain recovery, then all 41 unique Phone cases: 37 passes and exactly the four existing optional-provider skips. All four Watch cases passed, with zero failed or expected-failure cases. Hosted-only alternate native steps were intentionally skipped by the reviewed shared-host path. Formal cleanup removed both owned ephemeral runners, routing variables and credential files; independent readback found no owned process/group reference.
+
+[PR #42](https://github.com/getyak/tormie/pull/42) was squash-merged as M4 `0cdc4ac24d13310263df570a07ccfb5fbe5d6d8c`. Its tree `b8b47204bea70a87a61364fbecc72f7154feafc1` equals the tested H4 tree; GET-412 was read back Done. Earlier automatic default attempts remain recorded separately from the successful reviewed jobs.
+
+The [post-merge default push run](https://github.com/getyak/tormie/actions/runs/42165637690) for M4 separately reported failure: job `127721356170`, runner ID 0 and no step results. It is not a successful post-merge test execution. The reviewed PR-head results and the exact merged-tree comparison retain their stated scope.
+
+Physical microphone, first-use system permission UI, actual IME candidates, ASR/provider, device and distribution acceptance require their own evidence; synthetic recording and host policy checks do not prove them. Later Emoji-head checks and final delivery receipts belong to PR #43/GET-413 and the final scope audit.
 
 See [design](superpowers/specs/2026-11-06-chat-composer-design.md) and [implementation plan](superpowers/plans/2026-11-06-chat-composer.md).

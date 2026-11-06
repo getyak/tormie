@@ -10,7 +10,7 @@ The optimized Primary iPhone UI phase `offline-ui5` passed its one focused end-t
 
 The baseline service/Web/tooling suite passed 342 tests with one optional skip (343 total). Those production sources are unchanged by this native slice. This baseline is separate from a later current-head remote CI result.
 
-Independent review found no remaining confirmed P0/P1 and assessed the **tested Simulator/host experience at 96/100**. Deductions concern repeated/inconsistent status wording and the cards changing order when they enter the synced feed. Physical touch/haptics, real audio/video playback and provider quality are outside that score.
+Independent review found no remaining confirmed P0/P1 and assessed the **tested Simulator/host experience at 96/100**. Deductions concern repeated/inconsistent status wording and the cards changing order when they enter the synced feed. Physical touch/haptics and provider quality are outside that historical score. Playable synthetic originals later received their own OFF-02 observations below; no new score is assigned.
 
 ## Resulting behavior
 
@@ -49,7 +49,7 @@ Run the focused suite from the managed worktree with `dev-ios-session run -- bas
 
 The change covers durable foreground outbox recovery, not an authenticated system background transfer coordinator. Apple cancels background transfers after an explicit force quit; this implementation promises retained originals and retry on return, not guaranteed uploads while force quit.
 
-Host assertions are not physical-device evidence. Actual airplane-mode capture, playable real audio/video, lock/background/termination timing, microphone/camera permissions, accessibility, hardware feel and any experience score require their own observed evidence. No deployment, TestFlight publication, public production readiness or real-provider acceptance is claimed here. Existing Web offline support was not expanded by this native change.
+Host assertions are not physical-device evidence. OFF-02 below separately establishes the specified playable synthetic-media and offline app-relaunch journey under actual transport refusal. It does not establish iOS airplane mode, real microphone/camera capture or permission UI, arbitrary lock/background timing, VoiceOver, hardware feel or provider quality. No deployment, TestFlight publication, public production readiness or real-provider acceptance is claimed. Existing Web offline support was not expanded by this native change.
 
 Design and first-party research links: [offline capture design](superpowers/specs/2026-11-06-offline-capture-design.md). Implementation steps: [plan](superpowers/plans/2026-11-06-offline-capture-design.md).
 
@@ -58,3 +58,13 @@ Design and first-party research links: [offline capture design](superpowers/spec
 The actual GitHub Actions runs for the reviewed head passed: [service/Web attempt 5](https://github.com/getyak/tormie/actions/runs/42076231884/attempts/5) and [native attempt 2](https://github.com/getyak/tormie/actions/runs/42076231897/attempts/2). The native run recorded 32 phone cases (28 passed, four existing optional skips, zero failures), all four Watch cases passed, and the extension build, Keychain and host checks passed. Hosted-only steps were deliberately skipped by the reviewed local runner route. Both ephemeral runner registrations, temporary routing variables and credential files were read back as absent after cleanup.
 
 These are actual macOS runner and Simulator results. Earlier budget, download and checkout failures remain separate failed attempts. The post-merge default hosted push workflow was budget-blocked; this does not turn it green or imply Ubuntu, real-provider, physical-device or TestFlight acceptance.
+
+## Supplemental OFF-02 acceptance
+
+The independent OFF-02 review passed the bounded native journey on frozen source `0fa94676fc7b2af8d2041eee27a191646f77eaf9`, whose production tree is identical to merged M3 `d08f411a674015c234d45fc8e028bd1cc4900a2d`. It reused external QA executable `0939d971ae0c5ad421aa27efa63b7dcee54e57e4838a2a0cf55e9c873eff7267` with declared passive observation and valid generated media I/O. This is not a Task4/5-head execution, a real microphone/camera recording or an uninstrumented performance result.
+
+The real synthetic service refused connections for more than 16 minutes and then restored the same living process, origin, database and session. Actual native text, audio, video and another text capture created four originals without a queue setter. All four complete pending objects and original bytes survived offline app termination/relaunch. Native audio playback elapsed time advanced before and after relaunch; the native video content matched a fixed 180-frame source oracle, with conservative progression bounds above two seconds in both passes. The event-clock field was not used as media position.
+
+After restoration, the client drained automatically without a retry tap. Four exact IDs, captured timestamps and text matched server rows; both uploaded/downloaded media originals matched staged MIME, size and SHA-256. Another online app relaunch left exactly four rows/receipts and two assets with unchanged counters, empty pending state and no duplicate, message, model or ASR dispatch. The review recorded owned app/service/mirror/session cleanup while preserving original evidence. The outer managed session shut down only the Primary iPhone it had booted; no device erasure or other-device change was evidenced.
+
+This supplement closes OFF-02 for the frozen M3-equivalent synthetic flow. Earlier held-HTTP and host-fixture tests remain distinct evidence. Subsequent feature heads require their own exact-head CI/merge receipts and the combined final scope audit. Real-device/provider and distribution acceptance remain separate.

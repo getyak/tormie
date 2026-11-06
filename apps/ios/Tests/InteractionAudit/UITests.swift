@@ -16,7 +16,7 @@ import XCTest
     control("capture-gate", ["hold": false])
     app.terminate()
   }
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, requireFirstFixture: Bool = true, composerVoice: Bool = false, delayedVoice: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launch()
@@ -884,10 +884,13 @@ import XCTest
     XCTAssertTrue(app.buttons["record-focus-edit"].waitForExistence(timeout: 5))
   }
 
-  func test22QuietMessageActionsAndReaction() {
+  func test22QuietMessageActionsAndReaction() async throws {
     let sentinel = "SYNTHETIC GET-389 quiet action " + UUID().uuidString
     control("message", ["text": sentinel])
+    let initial = try await syntheticSavedMessages()
+    let targetID = try XCTUnwrap(initial.first { ($0["text"] as? String)?.contains(sentinel) == true }?["id"] as? String)
     launch(); conversation()
+    let before = try await referenceStatus()
     let target = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", sentinel)).firstMatch
     XCTAssertTrue(target.waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-actions-")).firstMatch.exists)
@@ -899,6 +902,15 @@ import XCTest
     XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
     app.buttons["React with 👍"].tap()
     XCTAssertTrue(app.buttons["Your reaction, 👍"].waitForExistence(timeout: 8))
+    try await assertSavedUserReaction(targetID, "👍")
+    try await assertNoReferenceDispatch(since: before)
+    target.press(forDuration: 0.65); app.buttons["React"].tap()
+    XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
+    app.buttons["React with ❤️"].tap()
+    XCTAssertTrue(app.buttons["Your reaction, ❤️"].waitForExistence(timeout: 8))
+    try await assertSavedUserReaction(targetID, "❤️")
+    XCTAssertFalse(app.buttons["Your reaction, 👍"].exists)
+    try await assertNoReferenceDispatch(since: before)
     snapshot("quiet-reaction")
     target.press(forDuration: 0.65)
     app.buttons["Select messages"].tap()
@@ -910,8 +922,10 @@ import XCTest
     target.press(forDuration: 0.65)
     app.buttons["React"].tap()
     app.buttons["Remove my reaction"].tap()
-    let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Your reaction, 👍"])
+    let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Your reaction, ❤️"])
     XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 8), .completed)
+    try await assertSavedUserReaction(targetID, nil)
+    try await assertNoReferenceDispatch(since: before)
   }
 
   func test27LocalCaptureWhileAcknowledgementIsHeld() {
@@ -1267,10 +1281,242 @@ import XCTest
     app.buttons["chat-remove-quote"].tap()
   }
 
-  func clearComposer(_ input: XCUIElement) {
+  func clearComposer(_ input: XCUIElement, exerciseWordSelection: Bool = false) {
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
     if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
+    replaceChatDraft(input, with: "", exerciseWordSelection: exerciseWordSelection)
+  }
+
+  func openEmojiPalette() throws {
+    let button = app.buttons["chat-emoji"]
+    XCTAssertTrue(button.isEnabled && button.isHittable)
+    XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+    button.tap()
+    guard app.buttons["chat-emoji-choice-0"].waitForExistence(timeout: 5) else {
+      snapshot("emoji-presentation-rejected-" + runName)
+      try? app.debugDescription.write(toFile: root + "/" + runName + "-emoji-presentation-hierarchy.txt", atomically: true, encoding: .utf8)
+      let state = app.staticTexts["chat-input-state"]
+      XCTFail("Emoji palette did not appear. Native field: " + (state.exists ? state.label : "missing QA state"))
+      throw NSError(domain: "EmojiInteractionAudit", code: 1)
+    }
+    XCTAssertTrue(app.scrollViews["chat-emoji-palette"].isHittable)
+    XCTAssertTrue(app.buttons["chat-emoji-done"].isHittable)
+  }
+  func chooseEmoji(_ index: Int) {
+    let palette = app.scrollViews["chat-emoji-palette"]
+    XCTAssertTrue(palette.waitForExistence(timeout: 5) && palette.isHittable)
+    let choice = app.buttons["chat-emoji-choice-\(index)"]
+    for _ in 0..<5 {
+      if choice.isHittable { break }
+      palette.swipeUp(velocity: .slow)
+    }
+    XCTAssertTrue(choice.isHittable)
+    choice.tap()
+  }
+  func assertSavedUserReaction(_ id: String, _ emoji: String?) async throws {
+    let messages = try await syntheticSavedMessages()
+    let target = try XCTUnwrap(messages.first { $0["id"] as? String == id })
+    let reactions = (target["reactions"] as? [[String: Any]] ?? []).filter { $0["actor"] as? String == "user" }
+    XCTAssertEqual(reactions.count, emoji == nil ? 0 : 1, "Reaction belongs to the exact selected original message")
+    if let emoji { XCTAssertEqual(reactions.first?["emoji"] as? String, emoji) }
+  }
+  func assertComposerBytes(_ input: XCUIElement, _ expected: String) throws {
+    let actual = try XCTUnwrap(input.value as? String)
+    XCTAssertEqual(Array(actual.utf8), Array(expected.utf8), "Native editing must retain exact original Unicode bytes")
+  }
+
+  func test37EmojiInsertionSelectionDeletionAndExplicitSend() async throws {
+    launch(composerVoice: true); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    records(); waitPage("Records", target: firstCard)
+    conversation(); waitPage("Conversation", target: input)
+    let keyboardHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+    XCTAssertEqual(XCTWaiter.wait(for: [keyboardHidden], timeout: 5), .completed,
+      "Emoji-first input must work without first typing a character")
+    let before = try await referenceStatus()
+    try openEmojiPalette(); chooseEmoji(1); app.buttons["chat-emoji-done"].tap()
+    try assertComposerBytes(input, "👍🏽")
+    try await assertNoReferenceDispatch(since: before)
     replaceChatDraft(input, with: "")
+    let prefix = "中文 e\u{301} EN "
+    input.typeText(prefix)
+    try openEmojiPalette()
+    for index in [1, 0, 10, 11, 12] {
+      chooseEmoji(index)
+      XCTAssertTrue(app.buttons["chat-emoji-done"].isHittable, "Repeated insertion keeps the palette open")
+    }
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("emoji-repeated-complex-originals")
+    app.buttons["chat-emoji-done"].tap()
+    try assertComposerBytes(input, prefix + "👍🏽❤️👨‍👩‍👧‍👦🇨🇳1️⃣")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+    try assertComposerBytes(input, prefix)
+
+    // Use the native edit menu, not an unverified hardware shortcut, to establish
+    // a real selected range before opening the palette.
+    input.press(forDuration: 1)
+    let item = app.menuItems["Select All"].firstMatch
+    let button = app.buttons["Select All"].firstMatch
+    let selection = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in item.isHittable || button.isHittable }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [selection], timeout: 5), .completed)
+    if item.isHittable { item.tap() } else if button.isHittable { button.tap() }
+    else { XCTFail("The native Select All action disappeared before delivery"); return }
+    let nativeSelection = app.staticTexts["chat-input-state"]
+    let selectedRange = "marked=false;focused=true;exact=true;selection=0:\(prefix.utf16.count)"
+    let selectedNativeInput = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", selectedRange), object: nativeSelection)
+    XCTAssertEqual(XCTWaiter.wait(for: [selectedNativeInput], timeout: 5), .completed,
+      "The real owned field must expose the exact selected UTF-16 range before Emoji presentation")
+    try openEmojiPalette()
+    app.buttons["chat-emoji-choice-1"].tap()
+    app.buttons["chat-emoji-done"].tap()
+    try assertComposerBytes(input, "👍🏽")
+    XCTAssertTrue(app.buttons["message-send"].isEnabled)
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("emoji-selected-replacement-unsent")
+
+    let oldIDs = Set(try await syntheticSavedMessages().compactMap { $0["id"] as? String })
+    app.buttons["message-send"].tap()
+    var saved = try await syntheticSavedMessages()
+    for _ in 0..<60 {
+      if saved.contains(where: { !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "user" }) { break }
+      try await Task.sleep(for: .milliseconds(100)); saved = try await syntheticSavedMessages()
+    }
+    let sent = saved.filter { !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "user" }
+    XCTAssertEqual(sent.count, 1, "Only explicit Send creates one original Emoji message")
+    XCTAssertEqual(Array(try XCTUnwrap(sent.first?["text"] as? String).utf8), Array("👍🏽".utf8))
+    // Settle this explicit synthetic turn before a later no-dispatch case takes
+    // its baseline. This provider is the harness's loopback fixture only.
+    for _ in 0..<80 {
+      if saved.contains(where: { !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "assistant" }) { break }
+      try await Task.sleep(for: .milliseconds(200)); saved = try await syntheticSavedMessages()
+    }
+    XCTAssertEqual(saved.filter { !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "assistant" }.count, 1)
+    XCTAssertEqual(saved.filter { !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "user" }.count, 1)
+    snapshot("emoji-original-message-sent")
+  }
+
+  func test38EmojiPreservesReplyReferenceAndPagedDraft() async throws {
+    let sentinel = "SYNTHETIC GET-413 quoted original " + UUID().uuidString
+    control("message", ["text": sentinel])
+    let messages = try await syntheticSavedMessages()
+    let saved = try XCTUnwrap(messages.first { ($0["text"] as? String)?.contains(sentinel) == true })
+    let id = try XCTUnwrap(saved["id"] as? String)
+    launch(); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input, exerciseWordSelection: true)
+    let text = "SYNTHETIC GET-413 中文 e\u{301} keep this body "
+    input.typeText(text)
+    let before = try await referenceStatus()
+    records(); waitPage("Records", target: firstCard)
+    let recordList = app.descendants(matching: .any)["workspace-records"].firstMatch
+    func referenceTargetIsFullyReachable() -> Bool {
+      let viewport = recordList.frame.intersection(app.frame)
+      let top = max(viewport.minY, app.buttons["workspace-menu"].frame.maxY) + 16
+      let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
+        .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }
+      guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return false }
+      let bottom = min(viewport.maxY, dockTop) - 16
+      guard viewport.width > 0, bottom > top else { return false }
+      let safe = CGRect(x: viewport.minX, y: top,
+        width: viewport.width, height: bottom - top)
+      let card = firstCard.frame
+      let start = CGPoint(x: card.minX + card.width * 0.85, y: card.minY + card.height * 0.4)
+      let end = CGPoint(x: card.midX, y: card.minY + card.height * 0.4)
+      return card.width > 0 && card.height > 0 && safe.contains(card)
+        && safe.contains(start) && safe.contains(end)
+    }
+    // Earlier captures remain in the shared feed; locate this exact original.
+    snapshot("emoji-reference-target-before-scroll")
+    for _ in 0..<4 {
+      if referenceTargetIsFullyReachable() { break }
+      recordList.swipeUp(velocity: .slow)
+    }
+    guard referenceTargetIsFullyReachable() else {
+      snapshot("emoji-reference-target-unreachable")
+      try? app.debugDescription.write(toFile: root + "/" + runName + "-reference-target-unreachable.txt", atomically: true, encoding: .utf8)
+      XCTFail("The original Reference card and both swipe points must be inside the visible List above capture controls")
+      throw NSError(domain: "EmojiInteractionAudit", code: 2)
+    }
+    snapshot("emoji-reference-target-visible")
+    revealFirstReference()
+    app.buttons["record-reference-" + firstID].tap()
+    waitPage("Conversation", target: input)
+    let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch
+    showReplyActions(target); target.press(forDuration: 0.65)
+    XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4)); app.buttons["Reply"].tap()
+    XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
+    try openEmojiPalette(); chooseEmoji(14); app.buttons["chat-emoji-done"].tap()
+    try assertComposerBytes(input, text + "🌱")
+    XCTAssertTrue(app.buttons["chat-remove-quote"].exists)
+    try assertExactUnsentSource(before)
+    try assertComposerBytes(input, text + "🌱")
+    try await assertNoReferenceDispatch(since: before)
+    records(); waitPage("Records", target: firstCard)
+    conversation(); waitPage("Conversation", target: input)
+    try assertComposerBytes(input, text + "🌱")
+    XCTAssertTrue(app.buttons["chat-remove-quote"].exists)
+    XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
+    snapshot("emoji-reply-reference-retained")
+    try await assertNoReferenceDispatch(since: before)
+    clearComposer(input, exerciseWordSelection: true)
+  }
+
+  func test39EmojiLargeTextReducedMotionAndVoiceExclusion() async throws {
+    launch(reduced: true, dark: true, accessibility: true, composerVoice: true, requireFirstFixture: false); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    let before = try await referenceStatus()
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["chat-emoji"].exists)
+    XCTAssertFalse(app.buttons["chat-emoji"].isEnabled, "A palette cannot cover active capture")
+    XCTAssertFalse(app.buttons["chat-emoji-done"].exists)
+    app.buttons["capture-voice-cancel"].tap()
+    let text = "SYNTHETIC GET-413 大字 draft "
+    input.tap(); input.typeText(text)
+    snapshot("emoji-large-dark-typed")
+    try openEmojiPalette()
+    let first = app.buttons["chat-emoji-choice-0"]
+    let targetReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      first.isHittable && first.frame.width >= 44 && first.frame.height >= 44
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [targetReady], timeout: 8), .completed,
+      "The complete Emoji target must reach at least 44 pt after native presentation")
+    XCTAssertGreaterThanOrEqual(first.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(first.frame.height, 44)
+    // Tap the cell's corner, outside the visible glyph, to exercise its full
+    // touch region rather than a center hit on the Emoji drawing alone.
+    first.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+    let last = app.buttons["chat-emoji-choice-15"]
+    for _ in 0..<5 {
+      if last.isHittable { break }
+      app.scrollViews["chat-emoji-palette"].swipeUp(velocity: .slow)
+    }
+    XCTAssertTrue(last.isHittable)
+    last.tap()
+    XCTAssertTrue(app.buttons["chat-emoji-done"].isHittable)
+    snapshot("emoji-large-dark-palette")
+    app.buttons["chat-emoji-done"].tap()
+    let composerReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      !self.app.buttons["chat-emoji-done"].exists && !self.app.scrollViews["chat-emoji-palette"].exists
+        && input.isHittable && self.app.keyboards.firstMatch.exists
+        && ["chat-attach", "chat-emoji", "chat-expand-draft", "message-send"].allSatisfy { self.app.buttons[$0].isHittable }
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [composerReady], timeout: 8), .completed,
+      "Closing the palette must expose the current composer and native keyboard")
+    try assertComposerBytes(input, text + "❤️✅")
+    for id in ["chat-attach", "chat-emoji", "chat-expand-draft", "message-send"] {
+      XCTAssertTrue(app.buttons[id].isHittable, "Large-text composer action \(id) remains reachable")
+    }
+    // This is a rendering allowance after observable dismissal, not evidence
+    // that IME composition or any input authority has settled.
+    try await Task.sleep(for: .milliseconds(400))
+    snapshot("emoji-large-dark-composer")
+    try await assertNoReferenceDispatch(since: before)
+    clearComposer(input)
   }
 
   func test32ComposerPrimaryNewlinesAndVoiceFallback() async throws {
@@ -1374,7 +1620,7 @@ import XCTest
   }
 
   func test35ComposerLargeTextLockAndExplicitCancel() async throws {
-    launch(reduced: true, accessibility: true, requireFirstFixture: false, composerVoice: true); conversation()
+    launch(reduced: true, accessibility: true, composerVoice: true, requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
     clearComposer(input)
     let before = try await referenceStatus()

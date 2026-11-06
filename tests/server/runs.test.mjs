@@ -242,6 +242,26 @@ test('native reaction tool is opt-in, bound to current message and committed wit
   assert.equal(f.service.get(f.user.id,run.id).metrics.reaction_tool_calls,1);
 });
 
+test('an emoji-only message remains exact original input and can complete without a reaction', async t => {
+  const text='👍🏽❤️👨‍👩‍👧‍👦🇨🇳1️⃣';
+  let count=0;
+  const f=fixture(t,async(_url,options)=>{
+    count++;
+    const request=JSON.parse(options.body);
+    assert.deepEqual(Buffer.from(request.messages.findLast(message=>message.role==='user').content),Buffer.from(text));
+    return streamResponse([delta('A synthetic ordinary reply.'),stop]);
+  });
+  const message=f.store.createMessage(f.user.id,{text},'emoji-only-current');
+  const run=f.service.insert(f.user.id,{kind:'conversation',message_id:message.id,allow_reaction:true});
+  f.service.start();
+  await until(()=>f.service.get(f.user.id,run.id).status==='complete');
+  assert.equal(count,1,'Expression is optional, including for an emoji-only current turn');
+  const saved=f.store.listMessages(f.user.id).messages.find(value=>value.id===message.id);
+  assert.deepEqual(Buffer.from(saved.text),Buffer.from(text));
+  assert.deepEqual(saved.reactions,[]);
+  assert.equal(f.service.get(f.user.id,run.id).status,'complete');
+});
+
 test('streamed reaction arguments are bounded and a failed continuation cannot leave an action', async t => {
   let count=0;
   const f=fixture(t,async()=>{
