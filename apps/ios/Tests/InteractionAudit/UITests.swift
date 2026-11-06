@@ -1410,7 +1410,38 @@ import XCTest
     let text = "SYNTHETIC GET-413 中文 e\u{301} keep this body "
     input.typeText(text)
     let before = try await referenceStatus()
-    records(); revealFirstReference()
+    records(); waitPage("Records", target: firstCard)
+    let recordList = app.descendants(matching: .any)["workspace-records"].firstMatch
+    func referenceTargetIsFullyReachable() -> Bool {
+      let viewport = recordList.frame.intersection(app.frame)
+      let top = max(viewport.minY, app.buttons["workspace-menu"].frame.maxY) + 16
+      let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
+        .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }
+      guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return false }
+      let bottom = min(viewport.maxY, dockTop) - 16
+      guard viewport.width > 0, bottom > top else { return false }
+      let safe = CGRect(x: viewport.minX, y: top,
+        width: viewport.width, height: bottom - top)
+      let card = firstCard.frame
+      let start = CGPoint(x: card.minX + card.width * 0.85, y: card.minY + card.height * 0.4)
+      let end = CGPoint(x: card.midX, y: card.minY + card.height * 0.4)
+      return card.width > 0 && card.height > 0 && safe.contains(card)
+        && safe.contains(start) && safe.contains(end)
+    }
+    // Earlier captures remain in the shared feed; locate this exact original.
+    snapshot("emoji-reference-target-before-scroll")
+    for _ in 0..<4 {
+      if referenceTargetIsFullyReachable() { break }
+      recordList.swipeUp(velocity: .slow)
+    }
+    guard referenceTargetIsFullyReachable() else {
+      snapshot("emoji-reference-target-unreachable")
+      try? app.debugDescription.write(toFile: root + "/" + runName + "-reference-target-unreachable.txt", atomically: true, encoding: .utf8)
+      XCTFail("The original Reference card and both swipe points must be inside the visible List above capture controls")
+      throw NSError(domain: "EmojiInteractionAudit", code: 2)
+    }
+    snapshot("emoji-reference-target-visible")
+    revealFirstReference()
     app.buttons["record-reference-" + firstID].tap()
     waitPage("Conversation", target: input)
     let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch

@@ -79,7 +79,7 @@ This file records implementation and named evidence checkpoints. Actual current-
 - [x] Research modern conversational expression and inspect existing service/tool capabilities before adding APIs.
 - [x] Implement the selected input and Agent behavior, preserving original text, causal scope and atomic reaction/reply outcomes.
 - [x] Run local host/service checks and focused native flows; independently review with no confirmed unresolved P0/P1 (97/100 bounded local scope), commit and link [PR #43](https://github.com/getyak/tormie/pull/43).
-- [x] Restack the single Emoji feature onto verified M4 `0cdc4ac24d13310263df570a07ccfb5fbe5d6d8c`, preserve its reviewed runtime bytes and 44-method QA source, and integrate completed upstream evidence.
+- [x] Restack the single Emoji feature onto verified M4 `0cdc4ac24d13310263df570a07ccfb5fbe5d6d8c`, preserve its reviewed runtime bytes, all 44 QA methods and their core assertions, and integrate completed upstream evidence. The later case-38 visibility precondition correction and failed first H5 full-suite attempt remain explicit in the [Emoji delivery record](../../chat-emoji-2026-11-06.md).
 
 Delivery requires independent final-source review, applicable exact-head checks and full CI, PR #43 merge and GET-413 Done readback. [PR #43](https://github.com/getyak/tormie/pull/43) and [GET-413](https://linear.app/getyak/issue/GET-413/support-expressive-chat-emoji-and-bounded-agent-reactions) carry the actual receipts; the original local/UI7 results are not a new-head full-suite run.
 
