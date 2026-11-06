@@ -1,16 +1,15 @@
 Tormie — Private Preview
 
 New in this preview:
-• Install Tormie on your paired Apple Watch and sign in on iPhone. Watch should connect automatically, without a Connect button or text-setting step. Reopen either app, install/reinstall the companion and briefly lose the connection. Settings should distinguish pairing, installation and app availability, with a useful recovery action when needed.
-• New Watch recordings show live Doubao words by default when iPhone and the configured service are available. Finish must remain reachable as text changes. Live text can pause/retry while original audio continues; no conversation message is sent. Offline and interrupted originals stay recoverable and recovered recordings are never transcribed automatically.
-• Hold a saved iPhone voice card and choose Transcribe or Transcribe again. Previous words stay visible during work and after failure. Repeated taps and another presentation/version of the same recording must share progress. Retry should create a new derived version while preserving original audio and previous versions. Written original captions and ordinary text must not offer replacement by speech recognition.
+• Save text, voice and video locally before background synchronization. Try airplane mode, slow acknowledgements, app restarts and reconnection. Originals and unsent work should stay recoverable, with no duplicate records after synchronization.
+• Swipe a note left to reveal Reference, or continue the native full swipe to quote it directly. Keep an existing draft, reopen the same original version and cancel before the threshold. Referencing must never send automatically.
+• Drag a conversation message to reveal its time, then continue to Reply. Check long messages, large text, reduced motion, cancellation, horizontal code/table scrolling and playback controls. The reply should preserve your current draft.
+• Try the compact chat capsule with the keyboard open. Hold the microphone to speak, release to review, cancel or lock deliberately, and return from another presentation. Typed text, references or attachments should reveal Send; an empty composer should retain its voice entry. Permission changes, page exit and interruptions must preserve recoverable originals.
+• Insert, repeat, select and delete Emoji, including combined characters. Keep Reply, exact-version Reference, attachments and unsent text while changing pages. Emoji insertion alone must never send. Message reactions depend on the connected service's advertised capability. Agent replies may use occasional Emoji and should respect requests to use fewer or none.
 
-Retained iPhone features:
-• Configure the three capture buttons, including text, and check their settings preview. Text opens its focused editor; an explicit new-voice shortcut starts directly after permission. Opening an existing session must not start another recording. Preserve custom choices, cancellation and unsent originals.
-• Open Conversation + for first-use Photos permission. Check full, limited and denied access, foreground refresh and system-picker fallback. Permission alone must not upload or interpret a photo.
-• Share notes, messages or selected conversations as composed image cards. Check six styles, portrait/square/story formats, pagination, optional dates/signature and system-share cancellation/retry. Include only selected saved words and authors.
-• Check populated Records/Conversation, quoted replies, unsent drafts, scrolling, keyboard dismissal, playback, offline sending, exact-version reminders and sign-out/account isolation. On Watch, reminders can be snoozed for an hour or marked reviewed.
+Retained checks:
+• Pairing and automatic Watch connection, default live words for new recordings, offline original recovery and explicit iPhone retranscription should retain their existing behavior. Check the three configurable capture actions, Photos permission/system-picker fallback, composed sharing and account/sign-out isolation.
 
-Use synthetic content. Real paired Watch/iPhone transport, microphone/ASR quality, notifications, haptics, VoiceOver speech, battery and physical frame pacing need device acceptance; Simulator checks do not establish them.
+Use synthetic content. Real keyboard composition and partial selections, paired-device transport, microphone/ASR quality, haptics, VoiceOver speech and physical frame pacing still need device acceptance. Previous original words and media must remain inspectable and recoverable.
 
-Existing Private Preview internal group and approved private-network service only. No new tester, public link, external beta review, App Store submission or service deployment.
+Existing Private Preview internal group and approved private-network service only. Connect to the approved private network before signing in. Service capabilities are unchanged by this app upload. No new tester, public link, external beta review, App Store submission or private-service deployment.
