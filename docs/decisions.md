@@ -165,3 +165,21 @@ The owner requested continued deep refinement of message typography, voice and p
 ## 2026-11-05 — Voice-first Apple Watch
 
 The owner approved the GET-390 design and requested implementation, full appropriate testing and real publication to the existing Private Preview TestFlight group. New Watch recordings preserve local original audio first; optional live Doubao text during recording follows explicit phone consent. This selection supersedes the design's deferred live-text proposal. Recovered/historical audio never inherits processing consent. User-requested reminders retain the existing iPhone scheduler and exact-version/account boundary. See [the implementation and acceptance record](apple-watch-2026-11-05.md) for current source, tests and unperformed release/device gates.
+
+## 2026-10-31 — Lazy chat tools and private MCP management
+
+The owner requested real chat MCP execution through `search_tools`, user-configurable services, common presets and recommended MCP management on the Mac mini. Implementation initially exposes only discovery, then loads matching tool definitions. Exact-argument approval is the default; selected-tool automatic grants are explicit and revocable. Tool activity and external results stay separate from original records and human messages. API tokens, feedback, schedules and older clients without approval UI do not silently gain tool authority.
+
+The agent selected an independent Docker MCP Gateway using the host's existing Docker/Colima environment. Its initial managed Time tools have no personal account credentials; other presets use per-user grants. Private staging, verified backup/restore and real-model acceptance preceded service activation. This selects neither a public hosting platform nor a native publication. See the [delivery record](chat-mcp-tools-2026-10-31.md).
+
+## 2026-10-31 — Conversational onboarding and workspace entry
+
+The owner selected Chat for first-use onboarding, with Tormie guiding the first original record and optional third-party/MCP connections. Completed/skipped ordinary new sessions start in Records. Short returns preserve the active page; explicit reply/conversation entry targets that conversation. Finishing the guide does not force a page change.
+
+Local implementation adds account-owned progress and agent-owned remote HTTPS MCP connections. Initial compatibility is Streamable HTTP with no credentials, bearer or compatible dynamic-registration OAuth; reviewed tool calls are deliberate actions in Connections. Automatic model tool invocation, local MCP execution and push delivery remain separate capabilities. See the [delivery and acceptance record](onboarding-and-connections-2026-10-31.md).
+
+## 2026-11-01 — Clickable hierarchical record tags
+
+The owner requested flomo-like clickable tags and a lightweight tag-filtered reading view, explicitly asking for design and implementation. The implementation retains inline `#parent/child` paths, scopes Records to exact paths plus slash descendants, supports text search within that scope and provides an explicit Clear action. Inline clicks remain separate from card expansion/editing.
+
+Agent-selected implementation choices are a shared precise parser, a rebuildable account-owned tag index, a server scope echo to reject older services that silently ignore filters, and small Web/SwiftUI additions. Save/edit synchronizes inline tags while preserving source originals and old versions. This does not activate archive import, a private-service deployment or TestFlight distribution. See the [design](superpowers/specs/2026-11-01-clickable-record-tags-design.md) and [implementation plan](superpowers/plans/2026-11-01-clickable-record-tags.md).

@@ -1,5 +1,9 @@
 # Repository map
 
+Conversational onboarding is owned by `server/onboarding.mjs`. Remote MCP connections use `server/connections.mjs` and its DNS-pinned `connections-network.mjs` transport, distinct from `packages/mcp/` exposing Tormie to other clients. Web surfaces are `workspace-onboarding.mjs`/`workspace-connections.mjs`; native policy and views are in `ConversationOnboarding.swift`, `OnboardingGuidance.swift` and `AgentConnections*.swift`. See the [delivery record](onboarding-and-connections-2026-10-31.md).
+
+`server/run-tools.mjs` owns durable chat approvals and bounded tool continuations; `server/connection-catalog.mjs` supplies connection presets. `workspace-chat-tools.mjs` renders separate approval/result cards without creating user messages.
+
 This is a lightweight, multi-platform source layout. It is not a framework starter or a commitment to a production monorepo tool.
 
 ```text
@@ -37,3 +41,11 @@ Keep source records, media, transcripts, reference snapshots, later interpretati
 - Design: the design-consultation document structure, adapted to the record workspace and actual platform typography. The visual direction is informed by the design-judgment lenses.
 - Changes: small pull requests using `.github/PULL_REQUEST_TEMPLATE.md`; record checks and unverified behavior. Linear remains the planning source rather than duplicating every task as a GitHub issue.
 - New proposals: describe status, alternatives, data boundaries, acceptance evidence and open decisions in a focused document. A prototype is evidence for an interaction, not proof of a production architecture.
+
+## Agent module
+
+`server/agents.mjs` is the shared agent ownership/identity/space/conversation interface. `server/agent-space.mjs` owns versioned configuration and bounded saved context; `server/agent-tasks.mjs` owns deliberate service scheduling. All invocations use the existing `server/runs.mjs` through the Agent module. Native models, persistence and views are in `apps/ios/AgentSpace*.swift`. See [ADR 0002](adr/0002-shared-agent-module.md).
+
+## Record tag navigation
+
+`server/tags.mjs` parses and normalizes derived tag navigation without rewriting source text. `server/store.mjs` owns current-record index maintenance, account-scoped hierarchy counts and exact paginated filtering; `server/http.mjs` exposes the tag scope echo and catalog. Web integrates in `workspace.mjs`/`workspace-cards.mjs`. Native `RecordTags.swift`/`RecordTaggedText.swift` preserve full-source tag spans, and `RecordTagScope.swift` isolates server results, request identity and cached-only fallback from the accumulated account cache. See the [delivery record](tag-navigation-2026-11-01.md).

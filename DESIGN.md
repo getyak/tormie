@@ -206,3 +206,7 @@ Floating chrome observes its own collapse state. Its changes must leave the List
 ## November 3 native recording module
 
 The owner's latest request makes bottom-toolbar holds enter a distinct recording module, with stable touch tracking, actual input-level feedback and visible Finish/Cancel actions. Side-slot taps retain their configured shortcut. Upward drag locks hands-free capture; leftward drag arms reversible cancellation. Finishing opens original-audio review before any save or transcription. Large text uses stacked controls and a bounded scrolling surface. Card long press expands the original in place; record actions remain in the ellipsis menu. These defaults supersede the earlier whole-card context-menu and slide-up-to-cancel gestures. See the [implementation and evidence](docs/native-voice-module-2026-11-03.md).
+
+## October 31 conversational first use
+
+First-use onboarding lives in the actual Chat surface as brief, labeled Tormie guidance and deliberate action cards. Keep ordinary conversation available and first-record saving explicit. Optional remote-service connections use dedicated credential/authorization surfaces, then return to the same context. Only real capability discovery earns Connected. Preserve the current page when finishing; normal fresh sessions subsequently open Records. The guide can be skipped and deliberately reopened. See the [delivery boundaries](docs/onboarding-and-connections-2026-10-31.md).
