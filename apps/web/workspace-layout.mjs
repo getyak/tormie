@@ -4,7 +4,7 @@ const STORAGE_KEY = 'tormie:workspace-layout:v1';
 const VIEWS = new Set(['records', 'split', 'chat']);
 
 // Layout preferences contain no record, reference, message or draft content.
-export function mountWorkspaceLayout({ root = document, breakpoint = 1100 } = {}) {
+export function mountWorkspaceLayout({ root = document, breakpoint = 1100, accountID = null, initialView = 'records', entryView = null } = {}) {
   const workspace = root.querySelector('#workspace');
   const records = root.querySelector('.records-pane');
   const conversation = root.querySelector('#conversationPane');
@@ -14,9 +14,10 @@ export function mountWorkspaceLayout({ root = document, breakpoint = 1100 } = {}
   const controller = new AbortController();
   const { signal } = controller;
   const wide = matchMedia(`(min-width: ${breakpoint}px)`);
+  const storageKey = accountID ? STORAGE_KEY + ':' + encodeURIComponent(accountID) : STORAGE_KEY;
   let saved;
-  try { saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY)); } catch { /* Optional preference storage. */ }
-  let preferredView = VIEWS.has(saved?.view) ? saved.view : 'records';
+  try { saved = JSON.parse(sessionStorage.getItem(storageKey)); } catch { /* Optional preference storage. */ }
+  let preferredView = VIEWS.has(entryView) ? entryView : VIEWS.has(saved?.view) ? saved.view : initialView;
   let ratio = typeof saved?.ratio === 'number' && Number.isFinite(saved.ratio) ? Math.max(.4, Math.min(.76, saved.ratio)) : .61;
   let activeSurface = preferredView === 'chat' ? 'chat' : 'records';
   let lastRecordsFocus, drag;
@@ -25,7 +26,7 @@ export function mountWorkspaceLayout({ root = document, breakpoint = 1100 } = {}
   const chatScroller = root.querySelector('#messageScroller');
 
   function persist() {
-    try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ view: preferredView, ratio })); } catch { /* Layout remains usable with storage blocked. */ }
+    try { sessionStorage.setItem(storageKey, JSON.stringify({ view: preferredView, ratio })); } catch { /* Layout remains usable with storage blocked. */ }
   }
   function dimensions() {
     const style = getComputedStyle(workspace);
@@ -146,5 +147,6 @@ export function mountWorkspaceLayout({ root = document, breakpoint = 1100 } = {}
   wide.addEventListener('change', () => apply(), { signal });
   window.addEventListener('resize', () => apply(), { signal });
   apply();
+  if (accountID) persist();
   return { setView, openConversation, dispose() { controller.abort(); endDrag(); } };
 }

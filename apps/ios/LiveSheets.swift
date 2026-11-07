@@ -393,6 +393,14 @@ struct LiveSettings: View {
             WorkspaceStateView(kind: .notice, title: "Password saved", compact: true)
           }
         }
+        if store.config?.capabilities.onboarding == true {
+          Section("Getting started") {
+            Button(store.onboarding.busy ? "Opening guide…" : "Open Tormie’s guide") {
+              Task { if await store.onboarding.restart() { dismiss() } }
+            }.disabled(store.onboarding.busy || store.onboarding.progress == nil)
+            Text("Return to the conversation guide. Your records and connections stay in place.").font(.footnote).foregroundStyle(.secondary)
+          }
+        }
         CaptureShortcutSettings()
         SystemCaptureSettings()
         RecordReminderSettings(store: store)
@@ -506,6 +514,8 @@ struct LiveSearch: View {
   }
   private func search(more: Bool) async {
     let originalQuery = query
+    let tag = store.recordTagScope.selectedTag
+    let owner = store.state?.identity
     guard let client = store.client else {
       busy = false
       completedQuery = originalQuery
@@ -521,8 +531,14 @@ struct LiveSearch: View {
       }
     }
     do {
-      let page = try await client.records(cursor: more ? cursor : nil, query: originalQuery)
-      guard !Task.isCancelled, query == originalQuery else { return }
+      let page = try await client.records(cursor: more ? cursor : nil, query: originalQuery, tag: tag)
+      guard !Task.isCancelled, RecordTags.same(query, originalQuery), store.state?.identity == owner,
+        RecordTags.same(store.recordTagScope.selectedTag ?? "", tag ?? "") else { return }
+      if let tag, !RecordTags.same(page.tagScope ?? "", tag) {
+        error = "This service doesn’t support tag filtering yet. Return to Records to search cached notes."
+        if !more { results = []; cursor = nil }
+        return
+      }
       results = more ? results + page.records : page.records
       cursor = page.nextCursor
       error = nil
@@ -549,7 +565,8 @@ struct LiveRecordDetail: View {
           if editing {
             TextEditor(text: $draft).font(.body).frame(minHeight: 230)
           } else {
-            Text(current.text).font(.body).lineSpacing(5).textSelection(.enabled)
+            RecordTaggedText(text: current.text, catalog: current.tags ?? [])
+              .font(.body).lineSpacing(5).textSelection(.enabled)
           }
           if let assets = current.assets {
             ForEach(assets) { asset in

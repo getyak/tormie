@@ -20,10 +20,20 @@ export function configuration(values = environment()) {
       sharedServiceURL = url.origin;
     } catch { throw new Error('TORMIE_SHARED_SERVICE_URL must be an HTTPS origin without credentials, path, query or fragment.'); }
   }
+  let managedMCP = null;
+  if (values.TORMIE_MANAGED_MCP_URL || values.TORMIE_MANAGED_MCP_TOKEN) {
+    try {
+      const url = new URL(values.TORMIE_MANAGED_MCP_URL);
+      const token = values.TORMIE_MANAGED_MCP_TOKEN;
+      if (!['http:','https:'].includes(url.protocol) || !(url.hostname === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(url.hostname)) || url.username || url.password || url.search || url.hash || url.href.length > 2048 || typeof token !== 'string' || token.length < 16 || token.length > 8192 || /[\s\x00-\x1f\x7f]/.test(token)) throw new Error();
+      managedMCP = { url: url.href, token };
+    } catch { throw new Error('TORMIE_MANAGED_MCP_URL and TORMIE_MANAGED_MCP_TOKEN require an exact loopback endpoint and a token of at least 16 characters.'); }
+  }
   const provider = values.TORMIE_AI_PROVIDER || (values.DEEPSEEK_API_KEY ? 'deepseek' : values.OPENROUTER_API_KEY ? 'openrouter' : 'none');
   const ai = provider === 'deepseek' ? { base_url: values.DEEPSEEK_BASE_URL || 'https://api.deepseek.com', key: values.DEEPSEEK_API_KEY, model: values.DEEPSEEK_MODEL || 'deepseek-chat' }
     : provider === 'openrouter' ? { base_url: values.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1', key: values.OPENROUTER_API_KEY, model: values.TORMIE_AI_MODEL || 'deepseek/deepseek-chat' } : {};
   return {
+    managed_mcp: managedMCP,
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
     public_url: values.TORMIE_PUBLIC_URL || null,
     shared_service_url: sharedServiceURL,

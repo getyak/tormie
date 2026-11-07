@@ -2,21 +2,23 @@ import { fail } from './store.mjs';
 
 import { personalityInstructions } from './personality.mjs';
 import { compileSpaceContext } from './agent-space.mjs';
+import { onboardingInstructions } from './onboarding.mjs';
 
 const size = messages => Buffer.byteLength(JSON.stringify(messages), 'utf8') + messages.length * 128;
 const bounded = (text, bytes) => { let value = String(text); while (Buffer.byteLength(value, 'utf8') > bytes) value = value.slice(0, Math.floor(value.length * 0.85)); return value; };
 
 // Byte-based upper bounds are deliberately conservative across Latin/CJK/emoji tokenization.
-export function compileContext({ messages = [], sources = [], budget = 36000, brief = false, priorSummary = null, imageRecordIDs = [], agentSpace = null, reactionActions = null }) {
+export function compileContext({ messages = [], sources = [], budget = 36000, brief = false, priorSummary = null, imageRecordIDs = [], agentSpace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false }) {
   if (!Number.isInteger(budget) || budget < 2000) fail(400, 'context_budget', 'Context budget is too small.');
   const projectSource = (source, count) => ({ record_id: source.record_id, version: source.version,
     coordinate: source.coordinate === 'derived_transcript' ? 'derived_transcript' : 'original_text',
     ...(source.kind && source.kind !== 'text' ? { kind: source.kind, media_content: imageRecordIDs.includes(source.record_id) ? 'This current photo is provided as actual user image content. Other media are unavailable unless explicitly supplied.' : 'Original media bytes/pixels are not available. Only the supplied text or derived transcript may be read.' } : {}),
     quote: bounded(source.quote, Math.floor(budget / Math.max(4, count * 2))) });
   const selected = sources.map(source => projectSource(source, sources.length));
-  const system = { role: 'system', content: personalityInstructions(budget) + (brief ? '\nThis is feedback after a new note. Use at most two short sentences; do not turn it into a task or demand a reply.' : '') };
+  const system = { role: 'system', content: personalityInstructions(budget, toolsAvailable) + (brief ? '\nThis is feedback after a new note. Use at most two short sentences; do not turn it into a task or demand a reply.' : '') };
   const space=agentSpace?.version > 0 ? compileSpaceContext(agentSpace, Math.min(6000, Math.floor(budget * 0.18))) : null;
   if (space) system.content += "\n" + space.text;
+  if(!brief)system.content+=onboardingInstructions(onboardingContext,budget);
   const result = [system];
   if (priorSummary) {
     const text = typeof priorSummary === 'string' ? priorSummary : priorSummary.text;

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Restore conversational first-use guidance with account-owned progress and deliberate connection setup.
+- Add per-Agent remote MCP connections, lazy tool discovery and durable approvals for exact arguments; keep scoped tokens and legacy clients outside tool execution.
+- Make record hashtags open exact, paginated reading scopes with text search and a clearly labeled native cache fallback.
+- Preserve managed-connection encryption keys in private backups and verify them during restoration.
+
 - Keep different verified provider emails in separate accounts, reject historical cross-email bindings and stop startup before background work when stored ownership is inconsistent.
 - Bind browser reads, writes, media and provider-link navigation to the intended account; retain queued originals under their original owner after a cookie changes.
 

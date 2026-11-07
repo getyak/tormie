@@ -66,6 +66,8 @@ async function fixture(t, { google = false } = {}) {
   const a = app.store.createUser('synthetic-context-a@example.invalid', 'synthetic-password');
   const b = app.store.createUser('synthetic-context-b@example.invalid', 'synthetic-password');
   for (const user of [a, b]) {
+    const current = app.onboarding.get(user.id);
+    app.onboarding.save(user.id, { expected_version: current.version, status: 'skipped', step: 'finish' }, 'synthetic-skip-' + user.id);
     app.store.createRecord(user.id, { text: user === a ? 'Synthetic account A original.' : 'Synthetic account B original.' }, 'synthetic-record-' + user.id);
   }
   async function asset(mime, filename) {
