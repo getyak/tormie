@@ -1,0 +1,41 @@
+.connected-app .onboarding-guide { max-width: 600px; margin: 24px auto 32px; padding: 0 8px; color: var(--text, #252a28); }
+.connected-app .onboarding-author { display: flex; align-items: center; gap: 10px; color: #66736b; font-size: 13px; }
+.connected-app .onboarding-author tormie-companion { width: 40px; height: 40px; }
+.connected-app .onboarding-guide h3 { margin: 18px 0 8px; font-size: 22px; line-height: 1.3; letter-spacing: -.02em; font-weight: 600; }
+.connected-app .onboarding-guide p { margin: 8px 0 16px; font-size: 16px; line-height: 1.65; }
+.connected-app .onboarding-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; }
+.connected-app .onboarding-guide .onboarding-aside, .connected-app .onboarding-connection-card p { color: #66736b; font-size: 14px; }
+.connected-app .onboarding-skip { margin-top: 12px; color: #66736b; }
+.connected-app .onboarding-guide label { display: block; margin: 16px 0 8px; font-size: 14px; }
+.connected-app .onboarding-guide textarea { display: block; box-sizing: border-box; width: 100%; min-height: 120px; padding: 12px; border: 1px solid #d9e0d9; border-radius: 12px; background: #fff; color: #252a28; font: inherit; line-height: 1.65; resize: vertical; }
+.connected-app .onboarding-connection-card { margin: 24px 0; padding: 20px; border: 1px solid #e3e8e3; border-radius: 14px; background: #f5f7f5; }
+.connected-app .onboarding-connection-card .muted { display: block; margin-top: 10px; font-size: 12px; }
+.connected-app #accountDialog .service-connection { padding: 20px 0; border-bottom: 1px solid #e3e8e3; }
+.connected-app #accountDialog:has(#connectionsList) .dialog-heading { position: sticky; top: 0; z-index: 2; background: #fff; padding-bottom: 12px; border-bottom: 1px solid #e3e8e3; }
+.connected-app .service-connection-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.connected-app .service-connection-heading h3 { margin: 0; }
+.connected-app .connection-status { font-size: 13px; color: #66736b; }
+.connected-app .connection-url { overflow-wrap: anywhere; color: #66736b; font-size: 13px; }
+.connected-app .connection-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.connected-app .connection-add { margin-top: 24px; }
+.connected-app #connectionForm, .connected-app #connectionToolForm { display: grid; gap: 10px; padding-top: 16px; }
+.connected-app #connectionForm input, .connected-app #connectionForm select, .connected-app #connectionToolArguments { box-sizing: border-box; width: 100%; min-height: 42px; padding: 10px; border: 1px solid #d9e0d9; border-radius: 8px; font: inherit; }
+.connected-app #connectionTokenField label { display: block; margin-bottom: 10px; }
+.connected-app .connection-tool-review { margin-top: 24px; padding: 16px; background: #f5f7f5; border-radius: 12px; }
+.connected-app .connection-tool-review pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; font-size: 13px; }
+.connected-app .connection-approval { display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; font-size: 14px; }
+.connected-app #connectionAuthorization:empty, .connected-app #toolReview:empty { display: none; }
+.connected-app .onboarding-guide[hidden] { display: none; }
+@media (max-width: 600px) { .connected-app .onboarding-guide { margin-top: 12px; } .connected-app .onboarding-guide h3 { font-size: 21px; } .connected-app .onboarding-actions button { min-height: 42px; } }
+.connected-app .chat-tool-event { margin: 20px 0; padding: 16px; border: 1px solid #d9e0d9; border-radius: 14px; background: #f5f7f5; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.connected-app .chat-tool-event h3 { margin: 4px 0 8px; font-size: 16px; }
+.connected-app .chat-tool-eyebrow, .connected-app .chat-tool-state { margin: 0 0 8px; color: #66736b; font-size: 13px; }
+.connected-app .chat-tool-event pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; max-height: 280px; overflow: auto; }
+.connected-app .chat-tool-event details { margin: 12px 0; }
+.connected-app .chat-tool-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.connected-app .chat-tool-actions button { min-height: 44px; }
+.connected-app .connection-presets { display: grid; gap: 12px; margin: 16px 0 24px; }
+.connected-app .connection-preset { padding: 14px; border: 1px solid #e3e8e3; border-radius: 12px; }
+.connected-app .connection-preset h3, .connected-app .connection-preset p { margin: 0 0 8px; }
+.connected-app .connection-policy { display: grid; gap: 12px; margin: 16px 0; }
+.connected-app .connection-policy label { display: flex; align-items: center; gap: 8px; }

@@ -31,7 +31,7 @@ export class TormieAPI {
     const multipart = body instanceof FormData;
     const binary = body instanceof Blob;
     const options = { method, credentials: 'same-origin', cache: 'no-store', signal,
-      headers: { Accept: 'application/json', ...(body && !multipart ? { 'Content-Type': binary ? (body.type || 'application/octet-stream') : 'application/json' } : {}),
+      headers: { Accept: 'application/json', 'X-Tormie-Chat-Tools': '1', ...(body && !multipart ? { 'Content-Type': binary ? (body.type || 'application/octet-stream') : 'application/json' } : {}),
         ...(method !== 'GET' ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID(), ...(this.csrf ? { 'X-CSRF-Token': this.csrf } : {}) } : {}), ...headers } };
     options.headers = new Headers(options.headers);
     if (!publicRequest) options.headers.set('X-Tormie-User-ID', userID);
