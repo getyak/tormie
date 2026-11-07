@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="index,follow" />
+    <meta
+      name="description"
+      content="How Tormie’s public website and TestFlight application handle your information."
+    />
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="canonical" href="https://tormie.com/privacy/" />
+    <title>Website privacy — Tormie</title>
+    <link rel="stylesheet" href="/privacy/style.css" />
+  </head>
+  <body>
+    <header><a href="/">← Back to Tormie</a></header>
+    <main>
+      <p class="eyebrow">TORMIE · WEBSITE PRIVACY</p>
+      <h1>A small form.<br />A clear purpose.</h1>
+      <p class="lead">
+        This page covers the public Tormie website and its TestFlight
+        application, not the full application’s data policy.
+      </p>
+      <h2>The website demonstration</h2>
+      <p>
+        The notes, conversations and voice sample are synthetic examples. The
+        interactive demonstration runs in the current page. It does not connect
+        to the Tormie application, a language model, or your personal records.
+        Corrections to the example disappear when the page reloads.
+      </p>
+      <h2>When you request an invitation</h2>
+      <p>
+        We store the email you submit, the application time, and the version of
+        the consent you gave. We use it to manage TestFlight access and
+        essential beta communication. Applying does not create a Tormie account
+        or guarantee an invitation.
+      </p>
+      <p>
+        Applications are stored separately from the application’s private
+        records in Cloudflare D1. There is no public list of applicants. This
+        website does not automatically send a confirmation email or share an
+        application with another marketing service.
+      </p>
+      <h2>Abuse prevention</h2>
+      <p>
+        To limit repeated submissions, the server derives a one-hour request
+        bucket from a cryptographic hash of the network address with a private
+        server key. The application database does not store the raw network
+        address. Expired rate-limit entries are removed as part of subsequent
+        requests. Cloudflare processes network requests to host and protect the
+        site under its own policies.
+      </p>
+      <h2>Cookies and preferences</h2>
+      <p>
+        We do not add advertising or behavioral analytics. The website can
+        remember only your motion preference in your browser’s local storage.
+        Your application email is sent only when you submit the form.
+      </p>
+      <h2>Changing your mind</h2>
+      <p>
+        You may ask for removal of an application through the Tormie TestFlight
+        contact provided with your invitation or by replying to an invitation
+        email when one is sent. If you have not received an invitation, you can
+        <a
+          href="https://github.com/getyak/.github/issues/new?title=Private%20contact%20request"
+          >request a private contact channel from the project maintainer</a
+        >. Start with a minimal request containing no email address or personal
+        information. Share your application details only after a private channel
+        is provided.
+      </p>
+      <h2>Product status</h2>
+      <p>
+        Tormie is being tested through TestFlight. This website does not claim
+        public App Store availability, end-to-end encryption, or completion of
+        device and provider acceptance.
+      </p>
+      <p class="date">Updated November 7, 2026.</p>
+    </main>
+    <footer>Tormie · Your life, in good company.</footer>
+  </body>
+</html>

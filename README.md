@@ -8,7 +8,11 @@ Tormie is an English-first product being designed for quick, voice-first capture
 
 Tormie now has a real shared service, a live Web client, a SwiftUI iOS client, CLI, scoped MCP and a bounded AI harness. The owner-private [running service](https://smile-m4-minimac-mini.tail25e61f.ts.net:18443/) uses the selected Mac mini and one account-scoped API. The supplied flomo archive has been imported and reconciled. See the [delivery and acceptance record](docs/delivery-2026-10-30.md) for actual checks and remaining gates.
 
-The public domain **tormie.com** remains registered without a public application deployment. Email/password login is active. Google and Apple are configured on the private service; owner linking and repeat Web sign-in were verified against the same account. Public Google availability, separate Apple private-relay cases and physical native sign-in remain unverified. A paper companion is the current visual implementation.
+The public [Tormie website](https://tormie.com/) presents the product and accepts TestFlight applications. The application service remains owner-private. Email/password login is active. Google and Apple are configured on the private service; owner linking and repeat Web sign-in were verified against the same account. Public Google availability, separate Apple private-relay cases and physical native sign-in remain unverified. A paper companion is the current visual implementation.
+
+## Public website
+
+The independent [official website source](apps/website/README.md) presents Tormie’s TestFlight stage with an interactive paper-world demonstration and an early-access application. It has its own Cloudflare Worker and application database; it does not expose the private application service or change TestFlight distribution. Actual public domain and deployment acceptance are recorded in [the website launch record](docs/website-2026-11-07.md).
 
 ## Working principles
 
@@ -25,7 +29,7 @@ The public domain **tormie.com** remains registered without a public application
 | [GitHub](https://github.com/getyak/tormie) | Product source and implementation review |
 | [Linear](https://linear.app/getyak/project/tormie-2be70138d87b) | Planned work and delivery status |
 | [Notion](https://app.notion.com/p/408a444a6c00817bbc4feb82b1dcd9d6?pvs=204) | Project knowledge and decisions |
-| [tormie.com](https://tormie.com) | Registered product domain; no application deployment is claimed |
+| [tormie.com](https://tormie.com) | Public product website and TestFlight application |
 
 Start with the [product baseline](docs/product.md), [decision record](docs/decisions.md), [design system](DESIGN.md) and [repository map](docs/structure.md). [AGENTS.md](AGENTS.md) is the shared working guidance; [CLAUDE.md](CLAUDE.md) is the Claude entry point.
 
