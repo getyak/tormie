@@ -8,4 +8,4 @@
 - [x] Implement `initIPhoneShowcase(stage, {paused})` in `src/iphone.js`, returning `setPaused`, `setMode` and `dispose`; keep scroll and pointer transforms on distinct layers and restore safely after page history navigation.
 - [x] Connect global motion state and existing capture modes in `src/main.js`; no application or waitlist changes.
 - [x] Build, run website/repository checks, inspect real desktop/mobile output, exercise mode switching, audio, keyboard and pause; review independently and resolve findings.
-- [ ] Commit/push, deploy the existing Worker using ignored configuration, verify live HTML/assets/HTTPS/intake invariants, record results and merge the reviewed source.
+- [x] Commit/push, deploy the existing Worker using ignored configuration, verify live HTML/assets/HTTPS/intake invariants, record results and merge the reviewed source.
