@@ -43,48 +43,48 @@ final class ShareViewController: UIViewController {
       do {
         let journal = try SystemCaptureJournal.live(), expected = try journal.currentContext()
         context = expected
-        let providers = items.flatMap { $0.attachments ?? [] }
-        guard !providers.isEmpty || items.contains(where: { $0.attributedContentText != nil }) else { throw SystemCaptureError.empty }
-        guard providers.count <= 20, items.count <= 20 else { throw SystemCaptureError.tooLarge }
+        let providerCount = items.reduce(0) { $0 + ($1.attachments?.count ?? 0) }
+        guard providerCount > 0 || items.contains(where: { $0.attributedContentText != nil }) else { throw SystemCaptureError.empty }
+        guard providerCount <= 20, items.count <= 20 else { throw SystemCaptureError.tooLarge }
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-        var fragments = items.compactMap { $0.attributedContentText?.string }
+        var textItems = items.map { SystemShareTextItem(attributedText: $0.attributedContentText?.string) }
         var total = 0
-        for provider in providers {
-          try Task.checkCancellation()
-          let content: SystemSharedContent
-          let isSourceURL: Bool
-          if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            content = try await Self.content(provider, type: UTType.fileURL.identifier, into: temporary)
-            isSourceURL = false
-          } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            content = try await Self.content(provider, type: UTType.url.identifier, into: temporary)
-            isSourceURL = true
-          } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-            content = try await Self.content(provider, type: UTType.plainText.identifier, into: temporary)
-            isSourceURL = false
-          } else {
-            guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .data) == true }) else { throw SystemCaptureError.unsupported }
-            content = .file(try await Self.file(provider, type: type, into: temporary))
-            isSourceURL = false
+        for (itemIndex, item) in items.enumerated() {
+          for provider in item.attachments ?? [] {
+            try Task.checkCancellation()
+            let content: SystemSharedContent
+            let isSourceURL: Bool
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+              content = try await Self.content(provider, type: UTType.fileURL.identifier, into: temporary)
+              isSourceURL = false
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+              content = try await Self.content(provider, type: UTType.url.identifier, into: temporary)
+              isSourceURL = true
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+              content = try await Self.content(provider, type: UTType.plainText.identifier, into: temporary)
+              isSourceURL = false
+            } else {
+              guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .data) == true }) else { throw SystemCaptureError.unsupported }
+              content = .file(try await Self.file(provider, type: type, into: temporary))
+              isSourceURL = false
+            }
+            switch content {
+            case .text(let value):
+              if isSourceURL {
+                guard let url = URL(string: value), ["https", "http"].contains(url.scheme ?? ""), url.host != nil else { throw SystemCaptureError.unsupported }
+                sourceURLs.append(value)
+              } else { textItems[itemIndex].providerTexts.append(value) }
+            case .file(let original):
+              let size = try original.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+              total += size
+              guard total <= SystemCaptureJournal.maximumBytes else { throw SystemCaptureError.tooLarge }
+              originals.append(original)
+            }
+            guard try journal.currentContext() == expected else { throw SystemCaptureError.signIn }
+            _ = try SystemShareText.assemble(textItems, sourceURLs: sourceURLs)
           }
-          switch content {
-          case .text(let value):
-            if isSourceURL {
-              guard let url = URL(string: value), ["https", "http"].contains(url.scheme ?? ""), url.host != nil else { throw SystemCaptureError.unsupported }
-              sourceURLs.append(value)
-            } else { fragments.append(value) }
-          case .file(let original):
-            let size = try original.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            total += size
-            guard total <= SystemCaptureJournal.maximumBytes else { throw SystemCaptureError.tooLarge }
-            originals.append(original)
-          }
-          guard try journal.currentContext() == expected else { throw SystemCaptureError.signIn }
-          guard fragments.reduce(0, { $0 + $1.utf8.count }) <= 256_000 else { throw SystemCaptureError.tooLarge }
         }
-        fragments += sourceURLs
-        suppliedText = fragments.joined(separator: "\n\n")
-        guard suppliedText.utf8.count <= 256_000 else { throw SystemCaptureError.tooLarge }
+        suppliedText = try SystemShareText.assemble(textItems, sourceURLs: sourceURLs)
         text = suppliedText
       } catch { if !Task.isCancelled { self.error = error.localizedDescription }; context = nil }
     }

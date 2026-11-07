@@ -18,6 +18,34 @@ enum SystemCaptureError: LocalizedError {
   }
 }
 
+struct SystemShareTextItem {
+  let attributedText: String?
+  var providerTexts: [String] = []
+}
+
+enum SystemShareText {
+  static func assemble(_ items: [SystemShareTextItem], sourceURLs: [String] = []) throws -> String {
+    var fragments: [String] = []
+    for item in items {
+      // A description can repeat an attachment's text. Keep every provider
+      // occurrence; omit only this item's byte-identical description alias.
+      if let attributed = item.attributedText,
+        !item.providerTexts.contains(where: { $0.utf8.elementsEqual(attributed.utf8) }) {
+        fragments.append(attributed)
+      }
+      fragments.append(contentsOf: item.providerTexts)
+    }
+    fragments.append(contentsOf: sourceURLs)
+    var bytes = 0
+    for (index, fragment) in fragments.enumerated() {
+      if index > 0 { bytes += 2 }
+      bytes += fragment.utf8.count
+      guard bytes <= 256_000 else { throw SystemCaptureError.tooLarge }
+    }
+    return fragments.joined(separator: "\n\n")
+  }
+}
+
 struct SystemCaptureAccount: Codable, Equatable, Sendable {
   let origin: String
   let userID: UUID
