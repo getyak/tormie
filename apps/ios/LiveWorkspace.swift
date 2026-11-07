@@ -135,6 +135,7 @@ struct LiveWorkspace: View {
     .onOpenURL { url in
       if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
       else if let id = SystemRecordingLink.sessionID(url: url) { SystemCaptureBridge.shared.openRecording(id) }
+      else { Task { await store.receiveConversationEntry(url) } }
     }
     .onReceive(NotificationCenter.default.publisher(for: .tormieSystemCapture)) { _ in
       Task { await SystemCaptureBridge.shared.resume(store) }
@@ -307,7 +308,7 @@ private struct SignInEntrance: ViewModifier {
   }
 }
 private enum WorkspaceSheet: String, Identifiable {
-  case capture, attachment, photos, voice, video, settings, search, agentSpace, captureDrafts
+  case capture, attachment, photos, voice, video, settings, search, agentSpace, captureDrafts, connections
   var id: String { rawValue }
 }
 // Gesture accumulation is deliberately unobserved. Only visible state changes
@@ -376,7 +377,7 @@ struct AccountWorkspace: View {
   @State private var startSystemRecording = false
   @State private var reminders = RecordReminders.shared
   @State private var remindedRecord: RecordReminder?
-  @State private var tab = 0
+  private var tab: Int { store.onboarding.page ?? 0 }
   @State private var sheet: WorkspaceSheet?
   @State private var editingRecord: ServiceRecord?
   @State private var focusedRecord: RecordCardItem?
@@ -435,7 +436,13 @@ struct AccountWorkspace: View {
           .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
       } conversation: {
-        LiveConversation(store: store, isActive: tab == 1)
+        LiveConversation(store: store, isActive: tab == 1, onCapture: { action in
+          switch action {
+          case .text: sheet = .capture
+          case .voice: openShortcut(.voice)
+          case .photo: sheet = .photos
+          }
+        }, onConnections: { sheet = .connections })
           .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { chatVoiceHeight = max(140, $0 - 100) }
           .safeAreaInset(edge: .bottom, spacing: 0) {
             if !store.selectingMessages {
@@ -476,6 +483,12 @@ struct AccountWorkspace: View {
     .allowsHitTesting(focusedRecord == nil).accessibilityHidden(focusedRecord != nil)
     .overlay { recordFocusOverlay.allowsHitTesting(focusedRecord != nil).accessibilityHidden(focusedRecord == nil) }
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+    .environment(\.selectRecordTag, { tag in
+      stopVoiceForNavigation()
+      sheet = nil; editingRecord = nil; store.selectedRecord = nil; focusedRecord = nil
+      changePage(0)
+      Task { await store.recordTagScope.select(tag) }
+    })
     .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { item in
       switch item {
       case .capture:
@@ -488,6 +501,7 @@ struct AccountWorkspace: View {
       case .voice: LiveVoiceSheet(store: store)
       case .settings: LiveSettings(store: store)
       case .agentSpace: TormieAgentSpace(store: store)
+      case .connections: AgentConnectionsSheet(store: store)
       case .captureDrafts: CaptureDraftLibrary(store: store)
       case .search:
         LiveSearch(store: store, onSelect: { record in
@@ -776,8 +790,8 @@ struct AccountWorkspace: View {
     // publishing a page. Mounted hidden composers retain no microphone authority.
     stopVoiceForNavigation()
     store.setChatVoiceActive(next == 1 && scenePhase == .active)
-    if reduceMotion { restoreControls(); tab = next }
-    else { restoreControls(); tab = next }
+    if reduceMotion { restoreControls(); store.onboarding.choosePage(next) }
+    else { restoreControls(); store.onboarding.choosePage(next) }
   }
   private func reference(_ record: ServiceRecord) {
     store.referenceRecord(record)
@@ -832,6 +846,10 @@ struct LiveRecords: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var latest = LatestScrollState()
   @State private var paging = RecordPagingTracker()
+  @State private var returnRecordID: String?
+  @Environment(\.selectRecordTag) private var selectTag
+  private var scope: RecordTagScope { store.recordTagScope }
+  private var feed: RecordFeedSnapshot { scope.selectedTag == nil ? store.recordFeed : scope.snapshot }
 
   private var readingCalendar: Calendar {
     var localCalendar = calendar
@@ -845,14 +863,23 @@ struct LiveRecords: View {
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         RecordListStatus(store: store)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-        PendingRecordSection(store: store)
-        ForEach(store.recordFeed.rows) { item in
+        if scope.selectedTag != nil {
+          RecordTagScopeHeader(scope: scope)
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        }
+        if scope.selectedTag == nil { PendingRecordSection(store: store) }
+        ForEach(feed.rows) { item in
             LiveRecordRow(
-              item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
+              item: item, client: store.client, identity: feed.identity, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
               onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
               onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
               transcriptionState: store.voiceTextState(for: item.record))
+              .id(item.id)
+              .environment(\.selectRecordTag, { tag in
+                if scope.selectedTag == nil { returnRecordID = item.id }
+                selectTag(tag)
+              })
               .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
               .listRowSeparator(.hidden).listRowBackground(Color.clear)
               .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -861,7 +888,17 @@ struct LiveRecords: View {
                 }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
               }
         }
-        if store.nextRecordCursor != nil {
+        if scope.selectedTag != nil, scope.snapshot.isEmpty, !scope.loading {
+          Text(scope.cachedOnly ? "No cached records match this tag and search." : "No records match this tag and search.")
+            .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 20)
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            .accessibilityIdentifier("record-tag-empty")
+        }
+        if scope.selectedTag != nil, scope.nextCursor != nil {
+          Button("Load earlier records") { Task { await scope.loadMore() } }
+            .frame(maxWidth: .infinity, minHeight: 48).disabled(scope.loading)
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        } else if scope.selectedTag == nil, store.nextRecordCursor != nil {
           Button {
             Task { await store.loadMoreRecords() }
           } label: {
@@ -886,7 +923,7 @@ struct LiveRecords: View {
     }) { old, new in
       latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)
       onScrollGeometry(old, new)
-      if isActive, paging.policy.request(cursor: store.nextRecordCursor, loading: store.loadingRecords,
+      if isActive, scope.selectedTag == nil, paging.policy.request(cursor: store.nextRecordCursor, loading: store.loadingRecords,
         offset: new.offset, previousOffset: old.offset, viewport: new.viewportHeight,
         content: new.contentHeight, bottomInset: new.bottomInset) {
         Task { await store.loadMoreRecords() }
@@ -894,9 +931,14 @@ struct LiveRecords: View {
     }.onChange(of: store.recordFeed.identity) { _, _ in paging.policy = RecordPagingPolicy() }
     .onScrollPhaseChange { _, phase in
       onScrollActivity(phase == .interacting || phase == .decelerating)
-    }.overlay { RecordListPlaceholder(store: store) }
-      .refreshable { await store.refresh() }.scrollDismissesKeyboard(.interactively)
+    }.overlay { if scope.selectedTag == nil { RecordListPlaceholder(store: store) } }
+      .refreshable { if scope.selectedTag != nil { await scope.reload() } else { await store.refresh() } }.scrollDismissesKeyboard(.interactively)
       .background(Color(.systemBackground))
+      .onChange(of: scope.selectedTag) { _, next in
+        paging.policy = RecordPagingPolicy()
+        if next == nil, let id = returnRecordID { proxy.scrollTo(id, anchor: .top) }
+        else { proxy.scrollTo("records-start", anchor: .top) }
+      }
       .overlay(alignment: .bottomTrailing) {
         ReturnToLatestButton(state: latest, symbol: "arrow.up", identifier: "records-latest") {
           onReturnLatest()
@@ -1026,6 +1068,8 @@ struct SourcePresentation: Identifiable {
 struct LiveConversation: View {
   @Bindable var store: WorkspaceStore
   var isActive = true
+  var onCapture: (OnboardingCaptureAction) -> Void = { _ in }
+  var onConnections: () -> Void = {}
   @State private var tracker = ConversationScrollTracker()
   @State private var source: SourcePresentation?
   @State private var latest = LatestScrollState()
@@ -1180,6 +1224,13 @@ struct LiveConversation: View {
           }
           }.id(row.id)
         }
+        ForEach(store.toolRuns.keys.sorted(), id: \.self) { runID in
+          ForEach(store.toolRuns[runID]?.toolRequests ?? []) { request in
+            ChatToolCard(runID: runID, request: request, store: store)
+          }
+        }
+        OnboardingGuidance(model: store.onboarding, connectionsAvailable: store.config?.capabilities.mcpConnections == true,
+          onCapture: onCapture, onConnections: onConnections)
         if store.config?.capabilities.ai != true, !store.messages.isEmpty {
           Text("Tormie can’t reply right now. Your messages are still saved.")
             .font(.footnote).foregroundStyle(.secondary)
@@ -1212,7 +1263,7 @@ struct LiveConversation: View {
     .scrollDismissesKeyboard(.immediately)
     .background(Color(white: 0.975))
     .overlay {
-      if store.messages.isEmpty && store.pendingMessages.isEmpty && store.activeRuns.isEmpty {
+      if !store.onboarding.isActive && store.messages.isEmpty && store.pendingMessages.isEmpty && store.activeRuns.isEmpty && store.toolRuns.isEmpty {
         if store.refreshing || (!store.hasLoadedWorkspace && store.error == nil) {
           WorkspaceStateView(kind: .loading, title: "Opening your conversation…")
         } else if let error = store.error {
@@ -1248,6 +1299,12 @@ struct LiveConversation: View {
       tracker.active = false
       tracker.interactionRevision &+= 1
     }
+    .onChange(of: store.conversationEntryRevision) { _, _ in
+      tracker.interactionRevision &+= 1; tracker.policy.pause(); following = false
+      if let id = store.conversationTargetMessageID { proxy.scrollTo(store.chatRowID(id), anchor: .center) }
+      else { proxy.scrollTo("bottom", anchor: .bottom) }
+    }
+    .onChange(of: store.onboarding.progress?.step) { _, _ in settleViewport(proxy) }
     .onChange(of: store.replyRevision) { _, _ in settleViewport(proxy) }
     .onChange(of: store.messages.last?.id) { _, _ in settleViewport(proxy) }
     .onChange(of: store.pendingMessages.count) { old, new in
@@ -1537,7 +1594,9 @@ private struct LiveAssistantBubble: View {
           }
         } else {
         HStack(spacing: 8) {
-          if store.activeRuns.contains(runID) {
+          if store.toolRuns[runID]?.status == "awaiting_approval" {
+            Text("Waiting for permission").font(.caption).foregroundStyle(.secondary)
+          } else if store.activeRuns.contains(runID) {
             ProgressView().controlSize(.mini).tint(liveGreen)
             Text("Replying…").font(.caption).foregroundStyle(.secondary)
           } else {

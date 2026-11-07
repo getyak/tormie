@@ -17,7 +17,9 @@ struct LiveRecordRow: View {
   var showsFullText = false
   @State private var expanded = false
   @State private var overflows = false
+  @State private var tagActivatedAt = -Double.infinity
   @State private var longPressedAt = -Double.infinity
+  @Environment(\.selectRecordTag) private var selectTag
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.timeZone) private var timeZone
   @Environment(\.colorScheme) private var colorScheme
@@ -133,19 +135,30 @@ struct LiveRecordRow: View {
         .accessibilityIdentifier("record-full-text")
     } else {
     ExpandableRecordText(original: item.displayText, preview: item.preview, expanded: expanded,
-      overflows: $overflows)
+      overflows: $overflows, catalog: record.tags ?? [], onTag: { tag in
+        tagActivatedAt = ProcessInfo.processInfo.systemUptime
+        selectTag(tag)
+      })
       // Only reading text waits for double-tap recognition. Sibling buttons,
       // menus and image previews retain their own native press/tap handling.
       .contentShape(Rectangle())
-      .gesture(TapGesture(count: 2).onEnded {
-        if ProcessInfo.processInfo.systemUptime - longPressedAt > 0.6 { onEdit() }
-      }.exclusively(before: TapGesture(count: 1).onEnded {
-          if canExpand || expanded { toggleExpansion() }
-        }))
+      .gesture(TapGesture(count: 2).onEnded { handleTextTap(editing: true) }
+        .exclusively(before: TapGesture(count: 1).onEnded { handleTextTap(editing: false) }))
+    }
+  }
+  private func handleTextTap(editing: Bool) {
+    let attemptedAt = ProcessInfo.processInfo.systemUptime
+    Task { @MainActor in
+      // A native text link resolves independently of the enclosing tap gesture.
+      try? await Task.sleep(for: .milliseconds(30))
+      guard !Task.isCancelled, isActive, attemptedAt - tagActivatedAt > 0.6,
+        attemptedAt - longPressedAt > 0.6 else { return }
+      if editing { onEdit() }
+      else if canExpand || expanded { toggleExpansion() }
     }
   }
   private func focus() {
-    guard !showsFullText else { return }
+    guard !showsFullText, ProcessInfo.processInfo.systemUptime - tagActivatedAt > 0.6 else { return }
     longPressedAt = ProcessInfo.processInfo.systemUptime
     onFocus()
   }
@@ -176,7 +189,8 @@ struct LiveRecordRow: View {
     }
   }
   private func toggleExpansion() {
-    guard ProcessInfo.processInfo.systemUptime - longPressedAt > 0.6 else { return }
+    guard ProcessInfo.processInfo.systemUptime - longPressedAt > 0.6,
+      ProcessInfo.processInfo.systemUptime - tagActivatedAt > 0.6 else { return }
     setExpansion(!expanded)
   }
   private func setExpansion(_ next: Bool) {
@@ -304,10 +318,13 @@ private struct ExpandableRecordText: View {
   let preview: RecordTextPreview
   let expanded: Bool
   @Binding var overflows: Bool
+  var catalog: [String]
+  var onTag: (String) -> Void
   @State private var width: CGFloat = 0
   @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
-    Text(expanded ? original : preview.text).font(.body).lineSpacing(3)
+    RecordTaggedText(text: expanded ? original : preview.text, sourceText: original, catalog: catalog, onTag: onTag)
+      .font(.body).lineSpacing(3)
       .lineLimit(expanded ? nil : 6)
       .fixedSize(horizontal: false, vertical: true)
       .foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)

@@ -6,7 +6,7 @@ python3 Tests/fixture_server_tests.py
 bash test-offline.sh
 xcrun swiftc InteractionCore.swift Tests/CoreTests.swift -o build/core-tests
 build/core-tests
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatReplyTests.swift -o build/chat-reply-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatReplyTests.swift -o build/chat-reply-tests
 build/chat-reply-tests
 xcrun swiftc InteractionCore.swift Tests/ReadingChromeTests.swift -o build/reading-chrome-tests
 build/reading-chrome-tests
@@ -33,7 +33,7 @@ while [ ! -s "$TORMIE_TEST_TMP/port" ]; do
 done
 build/service-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SyncTests.swift -o build/sync-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SyncTests.swift -o build/sync-tests
 build/sync-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 
 # Revoked identities hide cached content without deleting owner-bound originals.
@@ -46,12 +46,12 @@ while [ ! -s "$TORMIE_SESSION_PORT" ]; do
  if [ "$TORMIE_SESSION_WAIT" -gt 100 ]; then kill "$TORMIE_SESSION_PID"; echo 'Session fixture readiness timed out.' >&2; exit 1; fi
  sleep 0.1
 done
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SessionBoundaryTests.swift -o build/session-boundary-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SessionBoundaryTests.swift -o build/session-boundary-tests
 build/session-boundary-tests "http://127.0.0.1:$(cat "$TORMIE_SESSION_PORT")"
 kill "$TORMIE_SESSION_PID"
 
 
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/EditTests.swift -o build/edit-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/EditTests.swift -o build/edit-tests
 build/edit-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AudioDraftStore.swift Tests/AudioDraftTests.swift -o build/audio-draft-tests
@@ -78,7 +78,7 @@ while [ ! -s "$TORMIE_REPLY_PORT" ]; do
  if [ "$TORMIE_REPLY_WAIT" -gt 100 ]; then echo 'Reply fixture readiness timed out.' >&2; exit 1; fi
  sleep 0.1
 done
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ReplyHandoffTests.swift -o build/reply-handoff-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ReplyHandoffTests.swift -o build/reply-handoff-tests
 build/reply-handoff-tests "http://127.0.0.1:$(cat "$TORMIE_REPLY_PORT")"
 kill "$TORMIE_REPLY_PID"
 
@@ -102,7 +102,7 @@ while [ ! -s "$TORMIE_CHAT_PORT" ]; do
  fi
  sleep 0.1
 done
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatSendTests.swift -o build/chat-send-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatSendTests.swift -o build/chat-send-tests
 build/chat-send-tests "http://127.0.0.1:$(cat "$TORMIE_CHAT_PORT")"
 
 # New voice sends hand off before provider work, with one owned original.
@@ -116,7 +116,7 @@ while [ ! -s "$TORMIE_VOICE_PORT" ]; do
  if [ "$TORMIE_VOICE_WAIT" -gt 150 ]; then echo 'Voice fixture readiness timed out.' >&2; exit 1; fi
  sleep 0.1
 done
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/VoiceFlowTests.swift -o build/voice-flow-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/VoiceFlowTests.swift -o build/voice-flow-tests
 build/voice-flow-tests "http://127.0.0.1:$(cat "$TORMIE_VOICE_PORT")"
 kill "$TORMIE_VOICE_PID"
 
@@ -131,7 +131,7 @@ while [ ! -s "$TORMIE_UNDO_PORT" ]; do
  if [ "$TORMIE_UNDO_WAIT" -gt 150 ]; then kill "$TORMIE_UNDO_PID"; echo 'Undo fixture readiness timed out.' >&2; exit 1; fi
  sleep 0.1
 done
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/CaptureDeliveryTests.swift -o build/capture-delivery-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/CaptureDeliveryTests.swift -o build/capture-delivery-tests
 build/capture-delivery-tests "http://127.0.0.1:$(cat "$TORMIE_UNDO_PORT")"
 kill "$TORMIE_UNDO_PID"
 
@@ -154,7 +154,7 @@ while [ ! -s "$TORMIE_BOUNDARY_DIR/port" ]; do
  fi
  sleep 0.1
 done
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatBoundaryTests.swift -o build/chat-boundary-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatBoundaryTests.swift -o build/chat-boundary-tests
 build/chat-boundary-tests "http://127.0.0.1:$(cat "$TORMIE_BOUNDARY_DIR/port")" "$TORMIE_BOUNDARY_DIR"
 
 # Bounded PCM and mixed-language preview, without microphone or provider calls.
@@ -186,7 +186,7 @@ bash test-composer.sh
 bash test-emoji.sh
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/VideoDiaryTests.swift -o build/video-diary-tests
 build/video-diary-tests
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/VideoDiarySendTests.swift -o build/video-diary-send-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/VideoDiarySendTests.swift -o build/video-diary-send-tests
 build/video-diary-send-tests "http://127.0.0.1:$(cat "$TORMIE_CHAT_PORT")"
 
 # Account/agent-scoped space drafts and deterministic write replay.
@@ -222,5 +222,60 @@ xcrun swiftc NativeCaptureCore.swift LiveCaptionCore.swift LiveCore.swift ChatMe
 build/system-capture-service-tests
 
 # Shared exact-version saved-ASR retry ownership; loopback synthetic responses.
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SavedVoiceRetryTests.swift -o build/saved-voice-retry-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SavedVoiceRetryTests.swift -o build/saved-voice-retry-tests
 python3 Tests/saved-voice-fixture.py "$TORMIE_TEST_TMP/saved-voice" build/saved-voice-retry-tests
+
+# Conversational entry policy and credential-separated MCP wire contracts.
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift ConversationOnboarding.swift AgentConnectionsCore.swift Tests/OnboardingTests.swift -o build/onboarding-tests
+build/onboarding-tests
+
+# Actual account progress and remote MCP discovery against disposable local servers.
+TORMIE_ONBOARDING_PORT="$TORMIE_TEST_TMP/onboarding-port"
+NODE_TEST_CONTEXT=tormie-native node Tests/onboarding-fixture.mjs "$TORMIE_ONBOARDING_PORT" > "$TORMIE_TEST_TMP/onboarding-fixture.log" 2>&1 &
+TORMIE_ONBOARDING_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" "$TORMIE_AGENT_PID" "$TORMIE_ONBOARDING_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_ONBOARDING_WAIT=0
+while [ ! -s "$TORMIE_ONBOARDING_PORT" ]; do
+ if ! kill -0 "$TORMIE_ONBOARDING_PID" 2>/dev/null; then echo 'Onboarding fixture stopped before readiness.' >&2; exit 1; fi
+ TORMIE_ONBOARDING_WAIT=$((TORMIE_ONBOARDING_WAIT+1))
+ if [ "$TORMIE_ONBOARDING_WAIT" -gt 150 ]; then echo 'Onboarding fixture readiness timed out.' >&2; exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift ConversationOnboarding.swift AgentConnectionsCore.swift AgentConnectionsModel.swift Tests/OnboardingServiceTests.swift -o build/onboarding-service-tests
+build/onboarding-service-tests "http://127.0.0.1:$(cat "$TORMIE_ONBOARDING_PORT")"
+
+# Exact chat consent, legacy decoding and managed preset wire contracts.
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift Tests/ChatToolsTests.swift -o build/chat-tools-tests
+build/chat-tools-tests
+
+# Actual native chat -> discovery -> consent -> local MCP result, with no real provider.
+TORMIE_TOOLS_PORT="$TORMIE_TEST_TMP/chat-tools-port"
+NODE_TEST_CONTEXT=tormie-native node Tests/chat-tools-fixture.mjs "$TORMIE_TOOLS_PORT" > "$TORMIE_TEST_TMP/chat-tools-fixture.log" 2>&1 &
+TORMIE_TOOLS_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" "$TORMIE_AGENT_PID" "$TORMIE_ONBOARDING_PID" "$TORMIE_TOOLS_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_TOOLS_WAIT=0
+while [ ! -s "$TORMIE_TOOLS_PORT" ]; do
+ if ! kill -0 "$TORMIE_TOOLS_PID" 2>/dev/null; then echo 'Chat MCP fixture stopped before readiness.' >&2; exit 1; fi
+ TORMIE_TOOLS_WAIT=$((TORMIE_TOOLS_WAIT+1))
+ if [ "$TORMIE_TOOLS_WAIT" -gt 150 ]; then echo 'Chat MCP fixture readiness timed out.' >&2; exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift RecordTags.swift RecordTagScope.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift ConversationOnboarding.swift AgentConnectionsCore.swift AgentConnectionsModel.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatToolsServiceTests.swift -o build/chat-tools-service-tests
+build/chat-tools-service-tests "http://127.0.0.1:$(cat "$TORMIE_TOOLS_PORT")"
+
+# Clickable tags and account-owned filtered pages against an isolated synthetic service.
+xcrun swiftc RecordTags.swift Tests/RecordTagsTests.swift -o build/record-tag-tests
+build/record-tag-tests
+TORMIE_TAG_FIXTURE="$TORMIE_TEST_TMP/record-tags.json"
+node Tests/record-tags-fixture.mjs "$TORMIE_TAG_FIXTURE" > "$TORMIE_TEST_TMP/record-tags.log" 2>&1 &
+TORMIE_TAG_PID=$!
+trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" "$TORMIE_AGENT_PID" "$TORMIE_ONBOARDING_PID" "$TORMIE_TOOLS_PID" "$TORMIE_TAG_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
+TORMIE_TAG_WAIT=0
+while [ ! -s "$TORMIE_TAG_FIXTURE" ]; do
+ if ! kill -0 "$TORMIE_TAG_PID" 2>/dev/null; then echo 'Record tag fixture stopped before readiness.' >&2; exit 1; fi
+ TORMIE_TAG_WAIT=$((TORMIE_TAG_WAIT+1))
+ if [ "$TORMIE_TAG_WAIT" -gt 150 ]; then echo 'Record tag fixture readiness timed out.' >&2; exit 1; fi
+ sleep 0.1
+done
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift RecordTags.swift RecordTagScope.swift Tests/RecordTagScopeTests.swift -o build/record-tag-scope-tests
+build/record-tag-scope-tests "$TORMIE_TAG_FIXTURE"

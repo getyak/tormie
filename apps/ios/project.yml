@@ -48,6 +48,15 @@ targets:
       - path: ChatMarkdown.swift
       - path: AssistantMarkdown.swift
       - path: RecordSwipePriority.swift
+      - path: AgentConnectionsCore.swift
+      - path: AgentConnectionsModel.swift
+      - path: AgentConnectionsViews.swift
+      - path: ChatToolCard.swift
+      - path: ConversationOnboarding.swift
+      - path: OnboardingGuidance.swift
+      - path: RecordTags.swift
+      - path: RecordTagScope.swift
+      - path: RecordTaggedText.swift
       - path: AgentSpaceCore.swift
       - path: AgentSpaceModel.swift
       - path: AgentSpaceViews.swift

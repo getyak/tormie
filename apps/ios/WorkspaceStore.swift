@@ -11,6 +11,10 @@ private struct SavedVoiceTextKey: Hashable {
 }
 
 @MainActor @Observable final class WorkspaceStore {
+  var onboarding = ConversationOnboardingModel()
+  var conversationTargetMessageID: String?
+  var conversationEntryRevision = 0
+  private var pendingConversationEntry: ConversationEntryIntent?
   var serverAddress =
     ProcessInfo.processInfo.environment["TORMIE_SERVICE_URL"] ?? UserDefaults.standard.string(
       forKey: "tormie.live.server") ?? "https://smile-m4-minimac-mini.tail25e61f.ts.net:18443"
@@ -20,6 +24,7 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var restoringSession = true
   var state: CachedWorkspace?
   private(set) var recordFeed = RecordFeedSnapshot.empty
+  let recordTagScope = RecordTagScope()
   var error: String?
   var notice: String?
   var busy = false
@@ -66,6 +71,10 @@ private struct SavedVoiceTextKey: Hashable {
   var voiceCaptionContextKey: String { (state?.identity.storageKey ?? "") + "|" + String(config?.voice?.liveCaptions == true) }
   var canTranscribeVoice: Bool { config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
   var activeRuns: Set<String> = []
+  private(set) var toolRuns: [String: ServiceRun] = [:]
+  private(set) var toolDecisionBusy: Set<String> = []
+  private(set) var toolDecisionErrors: [String: String] = [:]
+  @ObservationIgnored private var toolDecisionKeys: [String: String] = [:]
   var runDrafts: [String: String] = [:]
   var replyRevision = 0
   var selectingMessages = false
@@ -316,11 +325,13 @@ private struct SavedVoiceTextKey: Hashable {
     selectingMessages = false
     resetRecordDetail()
     activeRuns = []
+    toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]
     runDrafts = [:]
     replyMessageIDs = [:]
     replyOrder = []; replyAnchors = [:]
     replyErrors = [:]
     recordFeed = .empty
+    recordTagScope.bind(owner: nil, client: nil)
     publishedRecordCalendar = nil
     clearReference()
     clearSentReferenceAssets()
@@ -336,6 +347,9 @@ private struct SavedVoiceTextKey: Hashable {
     syncPaused = false
     state = local
     activation = nil
+    recordTagScope.bind(owner: identity, client: client)
+    conversationTargetMessageID = nil
+    onboarding.bind(owner: identity, service: client)
     try await applyRecords([])
     guard generation == stamp, state?.identity == identity else { throw CancellationError() }
     await restoreChatDraft()
@@ -370,12 +384,14 @@ private struct SavedVoiceTextKey: Hashable {
     savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []; deliveryFailures = [:]
     activation = nil
     let stamp = generation
+    recordTagScope.bind(owner: nil, client: nil)
     savingMessage = false
     resetRecordDetail()
     syncTask?.cancel()
     syncTask = nil
     pollTasks.values.forEach { $0.cancel() }
     activeRuns = []
+    toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]
     runDrafts = [:]
     replyMessageIDs = [:]
     replyOrder = []; replyAnchors = [:]
@@ -388,6 +404,9 @@ private struct SavedVoiceTextKey: Hashable {
       }
       session = nil
       state = nil
+      pendingConversationEntry = nil
+      conversationTargetMessageID = nil
+      onboarding.bind(owner: nil, service: nil)
       recordFeed = .empty
       publishedRecordCalendar = nil
       await recordFeedBuilder.clear()
@@ -440,6 +459,8 @@ private struct SavedVoiceTextKey: Hashable {
         await discoverConfiguration()
         guard stamp == generation else { return }
       }
+      await onboarding.load(available: config?.capabilities.onboarding == true, resolveEntry: pendingConversationEntry == nil)
+      guard stamp == generation else { return }
       async let notes = client.records(query: query)
       async let chat = client.messages()
       let (page, conversation) = try await (notes, chat)
@@ -451,16 +472,60 @@ private struct SavedVoiceTextKey: Hashable {
       try await prepareMessagePresentation(conversation.messages, client: client, generation: stamp)
       guard stamp == generation else { return }
       applyPrimaryMessages(conversation)
+      receiveToolRuns(conversation.runs)
       nextMessageCursor = conversation.nextCursor
       hasLoadedWorkspace = true
       try await persist()
+      if let entry = pendingConversationEntry {
+        pendingConversationEntry = nil
+        await openConversationEntry(entry)
+        guard stamp == generation else { return }
+        if config?.capabilities.onboarding == true { onboarding.resolveDefaultEntry() }
+        else if onboarding.page == nil { onboarding.allowOfflineEntry() }
+      }
       error = nil
       notice = "Checking for changes…"
       await flush()
       guard stamp == generation, !Task.isCancelled else { return }
       await synchronize()
       startSync()
-    } catch { if stamp == generation { self.error = friendly(error) } }
+    } catch { if stamp == generation { self.error = friendly(error); onboarding.allowOfflineEntry() } }
+  }
+  func receiveConversationEntry(_ url: URL) async {
+    guard let entry = ConversationEntryIntent(url: url) else { return }
+    guard session != nil, hasLoadedWorkspace else { pendingConversationEntry = entry; return }
+    await openConversationEntry(entry)
+  }
+  private func openConversationEntry(_ entry: ConversationEntryIntent) async {
+    guard let client, session != nil else { return }
+    let stamp = generation
+    struct OwnedConversation: Decodable, Sendable {
+      struct Conversation: Decodable, Sendable { var id: String }
+      var conversation: Conversation
+    }
+    do {
+      let target: OwnedConversation = try await client.request("agents/tormie/conversation")
+      guard stamp == generation else { return }
+      guard target.conversation.id.lowercased() == entry.conversationID else {
+        notice = "This conversation isn’t available in the current workspace."
+        return
+      }
+      if let id = entry.messageID {
+        var pages = 0
+        while !messages.contains(where: { $0.id.lowercased() == id }), nextMessageCursor != nil, pages < 20 {
+          await loadOlderMessages(); pages += 1
+          guard stamp == generation else { return }
+        }
+        guard messages.contains(where: { $0.id.lowercased() == id && $0.conversationID?.lowercased() == entry.conversationID }) else {
+          notice = "This reply couldn’t be opened. You can browse the conversation."
+          onboarding.choosePage(1)
+          return
+        }
+      }
+      conversationTargetMessageID = entry.messageID
+      onboarding.choosePage(1)
+      conversationEntryRevision += 1
+    } catch { if stamp == generation { notice = "The conversation link couldn’t be checked. Try again when connected." } }
   }
   func loadMoreRecords() async {
     guard !loadingRecords, let cursor = nextRecordCursor, let client else { return }
@@ -488,6 +553,7 @@ private struct SavedVoiceTextKey: Hashable {
       try await self.prepareMessagePresentation(page.messages, client: client, generation: stamp)
       guard stamp == generation else { return }
       applyPrimaryMessages(page)
+      receiveToolRuns(page.runs, latestPage: false)
       nextMessageCursor = page.nextCursor
       try await persist()
     } catch { if stamp == generation { self.error = friendly(error) } }
@@ -735,6 +801,8 @@ private struct SavedVoiceTextKey: Hashable {
       throw CancellationError()
     }
     notice = "Saved and synced."
+    await onboarding.recordSaved(response.record.id)
+    guard stamp == generation, state?.identity == identity else { throw CancellationError() }
     if capture.askFeedback == true, config?.capabilities.ai == true {
       do {
         let run = try await client.feedback(response.record, idempotency: capture.id)
@@ -760,6 +828,7 @@ private struct SavedVoiceTextKey: Hashable {
     try await persist()
     guard stamp == generation, state?.identity == identity, !Task.isCancelled else { throw CancellationError() }
     notice = "Video saved and synced."
+    await onboarding.recordSaved(response.record.id)
     guard stamp == generation, state?.identity == identity else { throw CancellationError() }
     return response.record
   }
@@ -990,6 +1059,8 @@ private struct SavedVoiceTextKey: Hashable {
             // it is never removed by a failed network or metadata checkpoint.
           }
           notice = "Saved and synced."
+          await onboarding.recordSaved(response.record.id)
+          guard stamp == generation else { return }
           if capture.askFeedback == true, config?.capabilities.ai == true,
             capture.kind != "audio" || !response.record.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             do {
@@ -1297,8 +1368,52 @@ private struct SavedVoiceTextKey: Hashable {
     guard let client else { return }
     do { watch(try await client.feedback(record)) } catch { self.error = friendly(error) }
   }
+  private func receiveToolRuns(_ runs: [ServiceRun]?, latestPage: Bool = true) {
+    guard config?.capabilities.chatTools == true, let runs else { return }
+    if latestPage {
+      // The service returns a bounded recent run window. Keep that window plus
+      // active requests; browsing a long-lived account cannot retain every result.
+      let retained = Set(runs.compactMap(\.id)).union(activeRuns)
+      toolRuns = toolRuns.filter { retained.contains($0.key) }
+      let requestKeys = Set(toolRuns.flatMap { runID, run in
+        (run.toolRequests ?? []).map { runID + ":" + $0.id }
+      })
+      toolDecisionErrors = toolDecisionErrors.filter { requestKeys.contains($0.key) }
+      toolDecisionKeys = toolDecisionKeys.filter { key, _ in
+        requestKeys.contains(String(key.dropLast(key.hasSuffix(":true") ? 5 : 6)))
+      }
+    }
+    for run in runs { watch(run) }
+  }
+  func decideTool(runID: String, requestID: String, approved: Bool) async {
+    let identity = runID + ":" + requestID
+    guard config?.capabilities.chatTools == true, let client, session != nil,
+      toolRuns[runID]?.toolRequests?.contains(where: { $0.id == requestID && $0.needsApproval }) == true,
+      !toolDecisionBusy.contains(identity) else { return }
+    let stamp = generation, operation = identity + ":" + String(approved)
+    let key = toolDecisionKeys[operation] ?? UUID().uuidString
+    toolDecisionKeys[operation] = key
+    toolDecisionBusy.insert(identity); toolDecisionErrors[identity] = nil
+    defer { if stamp == generation { toolDecisionBusy.remove(identity) } }
+    do {
+      let run = try await client.decideTool(runID: runID, requestID: requestID, approved: approved, key: key)
+      guard stamp == generation else { return }
+      watch(run)
+      if run.status == "complete" {
+        let page = try await client.messages()
+        try await prepareMessagePresentation(page.messages, client: client, generation: stamp)
+        guard stamp == generation else { return }
+        applyPrimaryMessages(page); receiveToolRuns(page.runs)
+      }
+    } catch {
+      guard stamp == generation else { return }
+      toolDecisionErrors[identity] = "Decision not confirmed. Refresh to check its current state. Retrying reuses this decision."
+    }
+  }
   private func watch(_ run: ServiceRun, after messageID: String? = nil) {
-    guard run.status == "pending" || run.status == "running", let client, let runID = run.id else {
+    guard let runID = run.id else { return }
+    if config?.capabilities.chatTools == true, !(run.toolRequests ?? []).isEmpty { toolRuns[runID] = run }
+    guard ["pending", "running", "awaiting_approval"].contains(run.status), let client else {
       return
     }
     guard pollTasks[runID] == nil else { return }
@@ -1321,6 +1436,7 @@ private struct SavedVoiceTextKey: Hashable {
           guard let self, self.generation == stamp, !Task.isCancelled else { return }
           let result = try await client.run(runID)
           guard self.generation == stamp else { return }
+          if self.config?.capabilities.chatTools == true, !(result.toolRequests ?? []).isEmpty { self.toolRuns[runID] = result }
           if self.activeRuns.contains(runID), let partial = result.partialText,
             !partial.isEmpty, partial != self.runDrafts[runID] {
             _ = await Task.detached(priority: .userInitiated) { ChatMarkdown.document(partial) }.value
@@ -1336,7 +1452,7 @@ private struct SavedVoiceTextKey: Hashable {
             self.runDrafts[runID] = self.runDrafts[runID] ?? ""
             return
           }
-          if result.status == "complete" || result.status == "cancelled" {
+          if ["complete", "cancelled"].contains(result.status) {
             let page = try await client.messages()
             try await self.prepareMessagePresentation(page.messages, client: client, generation: stamp)
             guard self.generation == stamp else { return }
@@ -1348,11 +1464,14 @@ private struct SavedVoiceTextKey: Hashable {
             self.activeRuns.remove(runID)
             self.runDrafts[runID] = nil
             self.replyErrors[runID] = nil
+            self.receiveToolRuns(page.runs)
             try await self.persist()
             return
           }
         }
-        self?.error = "The reply is taking longer than expected. Refresh to check it again."
+        if self?.toolRuns[runID]?.status != "awaiting_approval" {
+          self?.error = "The reply is taking longer than expected. Refresh to check it again."
+        }
         self?.runDrafts[runID] = self?.runDrafts[runID] ?? ""
       } catch {
         if !Task.isCancelled, self?.generation == stamp {
@@ -1411,6 +1530,11 @@ private struct SavedVoiceTextKey: Hashable {
         if progress.caughtUp {
           if error == nil && pending.isEmpty && pendingMessages.isEmpty { notice = "Up to date" }
           await flush()
+          if config?.capabilities.chatTools == true {
+            let messages = try await client.messages()
+            guard generation == stamp, !syncPaused else { return }
+            receiveToolRuns(messages.runs)
+          }
           return
         }
         notice = "Syncing earlier changes…"
@@ -1484,6 +1608,7 @@ private struct SavedVoiceTextKey: Hashable {
           }
         }
         applyPrimaryMessages(messages)
+        receiveToolRuns(messages.runs)
       }
     }
     guard generation == stamp, !syncPaused else { throw CancellationError() }
@@ -1523,6 +1648,7 @@ private struct SavedVoiceTextKey: Hashable {
       if recordFeed != prepared.snapshot { recordFeed = prepared.snapshot }
       publishedRecordCalendar = calendar
       if !deleting.isEmpty { onRecordDeletion?(deleting) }
+      await recordTagScope.updateCache(prepared.records, calendar: calendar, deleting: deleting)
       return
     }
   }

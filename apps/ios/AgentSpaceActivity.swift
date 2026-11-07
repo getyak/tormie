@@ -84,7 +84,7 @@ struct AgentTaskDetail:View {
         Button{source=SourcePresentation(reference:reference,originID:"task-memory:"+occurrence.id)}label:{Label("Original · version \(reference.version)",systemImage:"doc.text").font(.caption).frame(minHeight:44)}
        }
       }
-      if ["pending","running"].contains(occurrence.run.status),let id=occurrence.run.id{Button("Cancel run"){Task{await model.cancelRun(id);history=await model.history(task.id)}}}
+      if ["pending","running","awaiting_approval"].contains(occurrence.run.status),let id=occurrence.run.id{Button("Cancel run"){Task{await model.cancelRun(id);history=await model.history(task.id)}}}
      }.padding(.vertical,6)}
    }
    if let error=model.error{Text(error).font(.footnote).foregroundStyle(.red)}

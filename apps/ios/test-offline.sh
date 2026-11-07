@@ -12,5 +12,5 @@ for attempt in {1..100}; do
   sleep 0.1
 done
 [ -s "$TORMIE_OFFLINE_TMP/port" ] || { echo 'Offline fixture readiness timed out.' >&2; exit 1; }
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/OfflineCaptureTests.swift -o build/offline-capture-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/OfflineCaptureTests.swift -o build/offline-capture-tests
 build/offline-capture-tests "http://127.0.0.1:$(cat "$TORMIE_OFFLINE_TMP/port")"
