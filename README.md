@@ -12,7 +12,7 @@ The public [Tormie website](https://tormie.com/) presents the product and accept
 
 ## Public website
 
-The independent [official website source](apps/website/README.md) presents Tormie’s TestFlight stage with an interactive paper-world demonstration and an early-access application. It has its own Cloudflare Worker and application database; it does not expose the private application service or change TestFlight distribution. Actual public domain and deployment acceptance are recorded in [the website launch record](docs/website-2026-11-07.md).
+The independent [official website source](apps/website/README.md) presents Tormie’s TestFlight stage with an interactive paper-world demonstration and an early-access application. It has its own Cloudflare Worker and application database; it does not expose the private application service or change TestFlight distribution. Actual public domain and deployment acceptance are recorded in [the website launch record](docs/website-2026-11-07.md). The later [iPhone presentation](docs/website-iphone-2026-11-07.md) records its motion and responsive acceptance.
 
 ## Working principles
 
