@@ -29,6 +29,14 @@ private struct SavedVoiceTextKey: Hashable {
   var notice: String?
   var busy = false
   var loadingRecords = false
+  var recordPageError: String?
+  @ObservationIgnored private var recordLoadID: UUID?
+  @ObservationIgnored private var lastRecordPageAttempt: RecordPageAttempt?
+  private struct RecordPageAttempt: Equatable {
+    let generation: UUID
+    let cursor: String
+    let query: String
+  }
   var loadingMessages = false
   var savingMessage = false
   var refreshing = false
@@ -170,6 +178,9 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var syncPaused = false
   @ObservationIgnored private var pollTasks: [String: Task<Void, Never>] = [:]
   var records: [ServiceRecord] { state?.records ?? [] }
+  var hasEarlierRecords: Bool {
+    nextRecordCursor != nil && (loadingRecords || recordPageError != nil || totalRecords == 0 || recordFeed.count < totalRecords)
+  }
   var messages: [ServiceMessage] {
     guard let state else { return [] }
     guard let primary = state.primaryConversationID else { return state.messages }
@@ -306,6 +317,7 @@ private struct SavedVoiceTextKey: Hashable {
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
     onIdentityChange?(identity)
     generation = UUID()
+    resetRecordPaging()
     committingCaptures = []; committingMessages = []
     savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []; deliveryFailures = [:]
     let stamp = generation
@@ -381,6 +393,7 @@ private struct SavedVoiceTextKey: Hashable {
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()
+    resetRecordPaging()
     savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []; deliveryFailures = [:]
     activation = nil
     let stamp = generation
@@ -427,6 +440,7 @@ private struct SavedVoiceTextKey: Hashable {
   func refresh() async {
     guard let client, session != nil, !refreshing else { return }
     let stamp = generation
+    resetRecordPaging()
     refreshing = true
     error = nil
     defer {
@@ -527,20 +541,58 @@ private struct SavedVoiceTextKey: Hashable {
       conversationEntryRevision += 1
     } catch { if stamp == generation { notice = "The conversation link couldn’t be checked. Try again when connected." } }
   }
-  func loadMoreRecords() async {
-    guard !loadingRecords, let cursor = nextRecordCursor, let client else { return }
-    loadingRecords = true
-    defer { loadingRecords = false }
+  private func resetRecordPaging() {
+    recordLoadID = nil; lastRecordPageAttempt = nil
+    loadingRecords = false; recordPageError = nil
+  }
+  func prefetchRecords(near recordID: String, isActive: Bool) async {
+    guard isActive, !Task.isCancelled, recordTagScope.selectedTag == nil, recordFeed.identity == state?.identity,
+      recordFeed.shouldPrefetch(near: recordID, total: totalRecords) else { return }
+    await loadMoreRecords(automatically: true)
+  }
+  func loadMoreRecords(automatically: Bool = false) async {
+    guard session != nil, !refreshing, !loadingRecords, let cursor = nextRecordCursor, let client,
+      let identity = state?.identity else { return }
     let stamp = generation
+    let attempt = RecordPageAttempt(generation: stamp, cursor: cursor, query: query)
+    guard !automatically || (recordTagScope.selectedTag == nil && hasEarlierRecords && lastRecordPageAttempt != attempt) else { return }
+    let requestID = UUID()
+    recordLoadID = requestID
+    lastRecordPageAttempt = attempt
+    loadingRecords = true
+    recordPageError = nil
+    defer {
+      if recordLoadID == requestID { loadingRecords = false; recordLoadID = nil }
+    }
     do {
       let page = try await client.records(cursor: cursor, query: query)
-      guard stamp == generation else { return }
-      try await applyRecords(page.records)
-      guard stamp == generation else { return }
+      try Task.checkCancellation()
+      guard stamp == generation, state?.identity == identity, recordLoadID == requestID,
+        query == attempt.query, nextRecordCursor == cursor else { return }
+      try await applyRecords(page.records, accepting: {
+        self.recordLoadID == requestID && self.query == attempt.query && self.nextRecordCursor == cursor
+      })
+      guard stamp == generation, state?.identity == identity, recordLoadID == requestID,
+        query == attempt.query, nextRecordCursor == cursor, !Task.isCancelled else { return }
+      let previousTotal = totalRecords
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
-      try await persist()
-    } catch { if stamp == generation { self.error = friendly(error) } }
+      do { try await persist() } catch {
+        if stamp == generation, state?.identity == identity, recordLoadID == requestID,
+          nextRecordCursor == page.nextCursor {
+          nextRecordCursor = cursor; totalRecords = previousTotal
+        }
+        throw error
+      }
+    } catch {
+      guard stamp == generation, state?.identity == identity, recordLoadID == requestID,
+        query == attempt.query, nextRecordCursor == cursor else { return }
+      if Task.isCancelled || error is CancellationError {
+        // A recycled row or a page reversal can cancel prefetch. A later
+        // visible row is allowed to resume; cancellation is not a load error.
+        if lastRecordPageAttempt == attempt { lastRecordPageAttempt = nil }
+      } else { recordPageError = friendly(error) }
+    }
   }
   func loadOlderMessages() async {
     guard !loadingMessages, let cursor = nextMessageCursor, let client else { return }
@@ -1630,16 +1682,17 @@ private struct SavedVoiceTextKey: Hashable {
     do { try await applyRecords([]) }
     catch is CancellationError {} catch { self.error = friendly(error) }
   }
-  private func applyRecords(_ values: [ServiceRecord], deleting: Set<String> = []) async throws {
+  private func applyRecords(_ values: [ServiceRecord], deleting: Set<String> = [],
+    accepting: () -> Bool = { true }) async throws {
     guard let identity = state?.identity else { throw CancellationError() }
     let stamp = generation
     while true {
-      guard generation == stamp, state?.identity == identity else { throw CancellationError() }
+      guard generation == stamp, state?.identity == identity, accepting() else { throw CancellationError() }
       let original = records
       let calendar = recordCalendar
       let prepared = await recordFeedBuilder.merge(existing: original, incoming: values,
         deleting: deleting, identity: identity, calendar: calendar)
-      guard generation == stamp, state?.identity == identity else { throw CancellationError() }
+      guard generation == stamp, state?.identity == identity, accepting() else { throw CancellationError() }
       try Task.checkCancellation()
       // Refresh, paging and sync may finish while preparation is off the UI
       // actor. Retry against the newest collection instead of losing a write.

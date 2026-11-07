@@ -16,25 +16,32 @@ import Foundation
     let client = try ServiceClient(baseURL: origin, token: "tms_synthetic-tags-owner")
     let scope = RecordTagScope()
     scope.bind(owner: owner, client: client)
+    func loadRemainingPages() async {
+      // Exercise the real cursor until complete, with a finite stalled-page budget.
+      for _ in 0..<4 {
+        guard scope.nextCursor != nil else { return }
+        await scope.loadMore()
+      }
+    }
     let unrelated = ServiceRecord(id: "cached-sibling", text: "Synthetic unrelated #Workbook", kind: "text",
       capturedAt: "2026-10-30T01:00:00Z", version: 1, tags: ["#Workbook"])
     await scope.updateCache([unrelated], calendar: .current)
     await scope.select("#Work")
-    check(scope.total == 65 && scope.snapshot.count == 60 && scope.nextCursor != nil && !scope.cachedOnly,
+    check(scope.total == 65 && scope.snapshot.count == 30 && scope.nextCursor != nil && !scope.cachedOnly,
       "Tag scope uses the server total and first page independently of accumulated cache")
     let scopedOnlyID = scope.snapshot.sections.flatMap(\.records).first!.record.id
     await scope.updateCache([unrelated], calendar: .current, deleting: [scopedOnlyID])
-    check(scope.snapshot.count == 59 && !scope.snapshot.sections.flatMap(\.records).contains { $0.record.id == scopedOnlyID },
+    check(scope.snapshot.count == 29 && !scope.snapshot.sections.flatMap(\.records).contains { $0.record.id == scopedOnlyID },
       "Sync deletions remove filtered-only records even when they were never in the unfiltered cache")
     await scope.reload()
-    await scope.loadMore()
+    await loadRemainingPages()
     check(scope.snapshot.count == 65 && scope.nextCursor == nil
       && !scope.snapshot.sections.flatMap(\.records).contains { $0.record.id == unrelated.id },
       "Parent pagination includes descendants without sibling records or duplicate pages")
     scope.query = "needle"
     await scope.reload()
-    check(scope.total == 61 && scope.snapshot.count == 60, "Search intersects the active server tag scope")
-    await scope.loadMore()
+    check(scope.total == 61 && scope.snapshot.count == 30, "Search intersects the active server tag scope")
+    await loadRemainingPages()
     check(scope.snapshot.count == 61, "Combined query pagination retains its exact scope")
     let oldQuery = Task { await scope.reload() }
     try await Task.sleep(for: .milliseconds(30))
@@ -50,14 +57,14 @@ import Foundation
     try await Task.sleep(for: .milliseconds(30))
     await scope.select("#Work")
     await slow.value
-    check(scope.selectedTag == "#Work" && scope.total == 65 && scope.snapshot.count == 60,
+    check(scope.selectedTag == "#Work" && scope.total == 65 && scope.snapshot.count == 30,
       "A delayed previous-tag reply cannot overwrite the newly selected scope")
     let cancelledPage = Task { await scope.loadMore() }
     try await Task.sleep(for: .milliseconds(30))
     cancelledPage.cancel(); await cancelledPage.value
-    check(!scope.loading && scope.snapshot.count == 60 && scope.nextCursor != nil,
+    check(!scope.loading && scope.snapshot.count == 30 && scope.nextCursor != nil,
       "Cancelling an off-screen pagination task releases loading without losing its retry cursor")
-    await scope.loadMore()
+    await loadRemainingPages()
     check(scope.snapshot.count == 65, "A cancelled next page can be retried successfully")
     await scope.select("#Work")
     let oldPage = Task { await scope.loadMore() }

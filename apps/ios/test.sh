@@ -36,6 +36,9 @@ build/service-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/SyncTests.swift -o build/sync-tests
 build/sync-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
 
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/RecordPrefetchTests.swift -o build/record-prefetch-tests
+build/record-prefetch-tests "http://127.0.0.1:$(cat "$TORMIE_TEST_TMP/port")"
+
 # Revoked identities hide cached content without deleting owner-bound originals.
 TORMIE_SESSION_PORT="$TORMIE_TEST_TMP/session-port"
 python3 Tests/session-boundary-fixture.py "$TORMIE_SESSION_PORT" &

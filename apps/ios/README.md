@@ -38,6 +38,10 @@ The Keychain check uses a unique synthetic namespace and removes only its own it
 
 The connected views use semantic platform typography, lazy record/message stacks, stable IDs and explicit loading/error/pending states. Scroll following stops when the user leaves the conversation bottom. Local simulator runs exercised real configured image responses and explicit speech transcription using synthetic material; they do not establish physical microphone/speaker, native OAuth, hardware keyboard/IME, VoiceOver speech, every Dynamic Type size, network-transition or long-term recovery acceptance. Local caches are not an independently audited encryption or backup system.
 
+## Bounded record read-ahead
+
+Records request thirty items per page and read ahead near the final thirty cached rows. Inactive or tag-filtered views do not start unfiltered read-ahead. Failed pages keep loaded originals readable and offer an inline retry; cancellation and superseded requests cannot advance another paging context. The mainline flat-row list, tag scope, original-media queue and native actions remain in place. See [the PR reconciliation](../../docs/native-reading-pr50-2026-11-07.md) for current verification and the excluded historical viewport experiment.
+
 ## Optional historical demo
 
 Launch with `-demo` to open the migrated synthetic interaction prototype. It uses the separate `Tormie-Prototype-Demo` local folder and does not contact the service. Its AI and voice are simulations. The connected workspace never seeds an account with these examples or imports the prototype's stored records.

@@ -20,7 +20,11 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))) or '{}')
         count += 1
         number = count
-        (root / f'request-{number}').write_text(self.headers.get('Idempotency-Key', ''))
+        # Publish readiness only after the complete request identity is written.
+        marker = root / f'request-{number}'
+        temporary = marker.with_suffix('.tmp')
+        temporary.write_text(self.headers.get('Idempotency-Key', ''))
+        temporary.replace(marker)
         deadline = time.monotonic() + 15
         while not (root / f'release-{number}').exists() and time.monotonic() < deadline:
             time.sleep(.01)

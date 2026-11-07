@@ -876,6 +876,9 @@ struct LiveRecords: View {
               onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
               transcriptionState: store.voiceTextState(for: item.record))
               .id(item.id)
+              .task(id: isActive && scope.selectedTag == nil) {
+                await store.prefetchRecords(near: item.id, isActive: isActive && scope.selectedTag == nil)
+              }
               .environment(\.selectRecordTag, { tag in
                 if scope.selectedTag == nil { returnRecordID = item.id }
                 selectTag(tag)
@@ -898,17 +901,20 @@ struct LiveRecords: View {
           Button("Load earlier records") { Task { await scope.loadMore() } }
             .frame(maxWidth: .infinity, minHeight: 48).disabled(scope.loading)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
-        } else if scope.selectedTag == nil, store.nextRecordCursor != nil {
-          Button {
-            Task { await store.loadMoreRecords() }
-          } label: {
-            HStack {
-              Spacer()
-              if store.loadingRecords { ProgressView() } else { Text("Load earlier records") }
-              Spacer()
-            }.frame(minHeight: 48)
-          }.disabled(store.loadingRecords)
-            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        } else if scope.selectedTag == nil, store.hasEarlierRecords {
+          VStack(spacing: 8) {
+            if let message = store.recordPageError {
+              Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+            Button { Task { await store.loadMoreRecords() } } label: {
+              HStack {
+                Spacer()
+                if store.loadingRecords { ProgressView() }
+                else { Text(store.recordPageError == nil ? "Load earlier records" : "Try again") }
+                Spacer()
+              }.frame(minHeight: 48)
+            }.disabled(store.loadingRecords)
+          }.listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
       .contentMargins(.bottom, 88, for: .scrollContent)
@@ -923,10 +929,11 @@ struct LiveRecords: View {
     }) { old, new in
       latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)
       onScrollGeometry(old, new)
-      if isActive, scope.selectedTag == nil, paging.policy.request(cursor: store.nextRecordCursor, loading: store.loadingRecords,
-        offset: new.offset, previousOffset: old.offset, viewport: new.viewportHeight,
-        content: new.contentHeight, bottomInset: new.bottomInset) {
-        Task { await store.loadMoreRecords() }
+      if isActive, scope.selectedTag == nil, store.hasEarlierRecords,
+        paging.policy.request(cursor: store.nextRecordCursor, loading: store.loadingRecords,
+          offset: new.offset, previousOffset: old.offset, viewport: new.viewportHeight,
+          content: new.contentHeight, bottomInset: new.bottomInset) {
+        Task { await store.loadMoreRecords(automatically: true) }
       }
     }.onChange(of: store.recordFeed.identity) { _, _ in paging.policy = RecordPagingPolicy() }
     .onScrollPhaseChange { _, phase in

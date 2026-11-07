@@ -48,7 +48,20 @@ struct RecordFeedSnapshot: Equatable, Sendable {
   let sections: [RecordDaySection]
   let count: Int
   // Prepared once off the UI actor; every List element has one stable row.
-  var rows: [RecordCardItem] = []
+  let rows: [RecordCardItem]
+  private let positions: [String: Int]
+  init(identity: WorkspaceIdentity?, sections: [RecordDaySection], count: Int) {
+    self.identity = identity; self.sections = sections; self.count = count
+    rows = sections.flatMap(\.records)
+    positions = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
+  }
+  func shouldPrefetch(near recordID: String, total: Int) -> Bool {
+    guard total > count, let index = positions[recordID] else { return false }
+    return count - index - 1 <= ServiceClient.recordPageSize
+  }
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.identity == rhs.identity && lhs.count == rhs.count && lhs.sections == rhs.sections
+  }
   static let empty = RecordFeedSnapshot(identity: nil, sections: [], count: 0)
   var isEmpty: Bool { count == 0 }
 }
@@ -90,7 +103,7 @@ actor RecordFeedBuilder {
     }
     if !undated.isEmpty { sections.append(RecordDaySection(date: nil, records: undated)) }
     let result = PreparedRecordFeed(records: records,
-      snapshot: RecordFeedSnapshot(identity: identity, sections: sections, count: records.count, rows: sections.flatMap(\.records)))
+      snapshot: RecordFeedSnapshot(identity: identity, sections: sections, count: records.count))
     prepared = result
     preparedCalendar = calendar
     return result

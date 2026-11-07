@@ -289,6 +289,7 @@ struct ServiceRequestError: LocalizedError {
 }
 
 struct ServiceClient: Sendable {
+  static let recordPageSize = 30
   // Authentication belongs to each URLRequest. This pool retains connections,
   // never credentials, cookies, cached responses or account-owned client state.
   private static let transport: URLSession = {
@@ -394,7 +395,7 @@ struct ServiceClient: Sendable {
     let _: EmptyResponse = try await request("auth/logout", method: "POST", body: json([:]))
   }
   func records(cursor: String? = nil, query: String = "", tag: String? = nil) async throws -> RecordPage {
-    var items = [URLQueryItem(name: "limit", value: "60")]
+    var items = [URLQueryItem(name: "limit", value: String(Self.recordPageSize))]
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
     if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
     if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }

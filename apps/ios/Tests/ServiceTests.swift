@@ -52,6 +52,8 @@ import Foundation
       auth.user?.id.uuidString.lowercased() == "12345678-1234-4234-8234-123456789012"
         && auth.accessToken != nil, "Email login preserves password and requests native session")
     let client = try ServiceClient(baseURL: url, token: auth.accessToken)
+    let readingPage = try await client.records(query: "synthetic-page-size")
+    check(readingPage.records.first?.text == "30", "Record requests use thirty-record batches over real HTTP")
     let page = try await client.records()
     check(
       page.records[0].meta?.sourceID == "synthetic-flomo-1"
