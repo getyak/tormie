@@ -1,5 +1,8 @@
 # Continuous native reading
 
+> Historical November 3 branch record. The November 7 reconciliation retains bounded paging and its host tests but excludes the old viewport/presentation implementation and its obsolete performance runner. Earlier acceptance below applies only to that historical source, not current mainline or this PR's final tree. See [current reconciliation](native-reading-pr50-2026-11-07.md).
+
+
 Date: November 3, 2026, Asia/Singapore. Status: local implementation and acceptance completed; not published. Source baseline is released main `39ff98c` / 0.1.8. The owner authorized implementation after the source investigation and requested thirty as the starting batch size. This means thirty records per data request/read-ahead threshold, not thirty eagerly rendered cards.
 
 ## Behavior

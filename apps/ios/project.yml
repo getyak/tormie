@@ -17,16 +17,46 @@ targets:
     platform: iOS
     sources:
       - path: TormieReleaseApp.swift
+      - path: SystemCaptureCore.swift
+      - path: SystemCaptureBridge.swift
+      - path: SystemCaptureIntents.swift
+      - path: SystemCaptureViews.swift
+      - path: SystemRecordingCore.swift
+      - path: SystemRecording.swift
+      - path: SystemRecordingIntents.swift
+      - path: RecordingActivity.swift
+      - path: SystemRecordingViews.swift
+      - path: RecordReminderCore.swift
+      - path: RecordReminders.swift
+      - path: RecordReminderViews.swift
+      - path: SystemAppDelegate.swift
+      - path: WatchPhoneStore.swift
+      - path: WatchPhoneBridge.swift
+      - path: WatchSettings.swift
+      - path: ../watch/WatchProtocol.swift
+      - path: ../watch/WatchCaptureJournal.swift
+      - path: ../watch/WatchMessages.swift
       - path: TormieCompanion.swift
       - path: InteractionCore.swift
       - path: LiveCore.swift
       - path: ChatMedia.swift
       - path: RecordFeed.swift
-      - path: RecordReadingViewport.swift
       - path: LiveRecordCard.swift
+      - path: ShareCardCore.swift
+      - path: ShareCardRenderer.swift
+      - path: ShareCardStudio.swift
       - path: ChatMarkdown.swift
       - path: AssistantMarkdown.swift
       - path: RecordSwipePriority.swift
+      - path: AgentConnectionsCore.swift
+      - path: AgentConnectionsModel.swift
+      - path: AgentConnectionsViews.swift
+      - path: ChatToolCard.swift
+      - path: ConversationOnboarding.swift
+      - path: OnboardingGuidance.swift
+      - path: RecordTags.swift
+      - path: RecordTagScope.swift
+      - path: RecordTaggedText.swift
       - path: AgentSpaceCore.swift
       - path: AgentSpaceModel.swift
       - path: AgentSpaceViews.swift
@@ -39,6 +69,8 @@ targets:
       - path: AudioDraftStore.swift
       - path: NativeOAuth.swift
       - path: VoiceCapture.swift
+      - path: LiveCaptionCore.swift
+      - path: LiveCaptionAudio.swift
       - path: MediaPreviewCore.swift
       - path: PhotoViewer.swift
       - path: NativeCaptureCore.swift
@@ -46,8 +78,15 @@ targets:
       - path: VideoDiaryStore.swift
       - path: VideoDiaryCapture.swift
       - path: LiveMedia.swift
+      - path: WorkspacePager.swift
+      - path: CaptureDelivery.swift
+      - path: ChatAttachmentPicker.swift
       - path: LiveWorkspace.swift
       - path: LiveChatComposer.swift
+      - path: ChatComposerVoice.swift
+      - path: ChatComposerEmoji.swift
+      - path: ChatMessageActions.swift
+      - path: ChatMessagePan.swift
       - path: ChatComposerMedia.swift
       - path: LiveSheets.swift
       - path: build/release-resources/Assets.xcassets
@@ -59,6 +98,7 @@ targets:
         buildPhase: resources
     settings:
       base:
+        PROVISIONING_PROFILE_SPECIFIER: $(TORMIE_APP_PROFILE)
         PRODUCT_NAME: Tormie
         PRODUCT_BUNDLE_IDENTIFIER: com.tormie.app
         GENERATE_INFOPLIST_FILE: NO
@@ -81,3 +121,85 @@ targets:
     scheme:
       archive:
         config: Release
+    dependencies:
+      - target: TormieWidgets
+        embed: true
+      - target: TormieShare
+        embed: true
+      - target: TormieWatch
+        embed: true
+        copy:
+          destination: wrapper
+          subpath: Watch
+  TormieWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: ../watch
+        excludes: [Tests, "*.sh", "*.md", Gallery.swift]
+      - path: SystemCaptureCore.swift
+      - path: LiveCaptionCore.swift
+      - path: LiveCaptionAudio.swift
+      - path: build/release-resources/WatchAssets.xcassets
+        buildPhase: resources
+      - path: Release/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: TormieWatch
+        PRODUCT_BUNDLE_IDENTIFIER: com.tormie.app.watchkitapp
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: ../watch/Info.plist
+        PROVISIONING_PROFILE_SPECIFIER: $(TORMIE_WATCH_PROFILE)
+        TARGETED_DEVICE_FAMILY: "4"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+      configs:
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
+          SWIFT_COMPILATION_MODE: wholemodule
+          DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+    scheme:
+      archive:
+        config: Release
+  TormieWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SystemCaptureCore.swift
+      - path: SystemCaptureIntents.swift
+      - path: Extensions/Widgets/TormieWidgets.swift
+      - path: SystemRecordingCore.swift
+      - path: SystemRecordingIntents.swift
+      - path: RecordingActivity.swift
+      - path: Extensions/Widgets/RecordingLiveActivity.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tormie.app.widgets
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Extensions/Widgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Extensions/Capture.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(TORMIE_WIDGET_PROFILE)
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: TORMIE_WIDGET_EXTENSION
+        TARGETED_DEVICE_FAMILY: "1"
+  TormieShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SystemCaptureCore.swift
+      - path: Extensions/Share/ShareViewController.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tormie.app.share
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Extensions/Share/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Extensions/Capture.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(TORMIE_SHARE_PROFILE)
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1"

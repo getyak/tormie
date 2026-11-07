@@ -10,15 +10,42 @@ concurrency:
   cancel-in-progress: true
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # A temporary, reviewed PR may opt into one-job runners. Missing/mismatched
+    # metadata keeps the normal hosted job; it never skips the check.
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER || '["ubuntu-latest"]') }}
+    env:
+      TORMIE_LOCAL_CI_HEAD: ${{ vars.TORMIE_LOCAL_CI_HEAD }}
+      TORMIE_LOCAL_CI_BASE: ${{ vars.TORMIE_LOCAL_CI_BASE }}
+      TORMIE_PRIVATE_SERVICE_BASELINE: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER && vars.TORMIE_PRIVATE_SERVICE_BASELINE || '' }}
+      TORMIE_PRIVATE_SERVICE_RELEASE: ${{ github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_CHECK_RUNNER && vars.TORMIE_PRIVATE_SERVICE_RELEASE || '' }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ runner.environment == 'self-hosted' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify temporary runner checkout
+        if: runner.environment == 'self-hosted'
+        run: |
+          test "$(git rev-parse HEAD)" = "$TORMIE_LOCAL_CI_HEAD"
+          git merge-base --is-ancestor "$TORMIE_LOCAL_CI_BASE" HEAD
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run check
       - run: npm test -- --test-concurrency=1 --test-timeout=120000
+        env:
+          # Canonical tests retain their ordinary deadline. The complete private
+          # graph/browser acceptance has its own bounded step below.
+          TORMIE_PRIVATE_SERVICE_BASELINE: ''
+          TORMIE_PRIVATE_SERVICE_RELEASE: ''
+      - name: Verify exact private resident source
+        if: env.TORMIE_PRIVATE_SERVICE_RELEASE != '' && env.TORMIE_PRIVATE_SERVICE_BASELINE != ''
+        run: node --test --test-concurrency=1 --test-timeout=600000 tests/tooling/private-service-overlay.test.mjs
+      - run: python3 scripts/ci/test_runner_guard.py
+      - run: python3 scripts/ci/test_native_summary.py
+      - run: python3 scripts/release/test_ios_signing.py

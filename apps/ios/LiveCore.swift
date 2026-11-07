@@ -1,6 +1,11 @@
 import CryptoKit
 import Foundation
 
+enum VoiceDeliveryStage { case uploading, transcribing, sending
+  var label: String { switch self { case .uploading: "Uploading…"; case .transcribing: "Transcribing…"; case .sending: "Sending…" } }
+}
+struct VoiceDeliveryActivity { let id: UUID; let stage: VoiceDeliveryStage }
+
 // A cache and its outbox belong to both the server origin and canonical user UUID.
 struct WorkspaceIdentity: Codable, Equatable, Sendable {
   let origin: String
@@ -62,7 +67,7 @@ struct SourceReference: Codable, Equatable, Sendable {
     case version, quote, purpose, kind, assets, coordinate, viewingAsset
   }
 }
-struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
+struct QueuedCapture: Codable, Identifiable, Sendable {
   var id = UUID()
   var text: String
   var createdAt: String
@@ -71,6 +76,16 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var transcriptProvider: String? = nil
   var timezone: String? = nil
   var viewingAsset: ServiceAsset? = nil
+  var localMedia: ChatMediaDraft? = nil
+  var notBefore: Date? = nil
+  var frozenBody: Data? = nil
+  // A confirmed item validation failure needs an explicit retry. Global
+  // connectivity and storage errors never set this durable per-item flag.
+  var syncBlocked: Bool? = nil
+  // Permission belongs to this capture, never the default at delivery time.
+  // Older queues and recovered originals without a choice remain opt-out.
+  var askFeedback: Bool? = nil
+  func canUndo(at now: Date) -> Bool { localMedia != nil && notBefore.map { $0 != .distantFuture && now < $0 } == true }
 }
 struct CaptureOutbox: Codable, Sendable {
   var items: [QueuedCapture] = []
@@ -86,6 +101,8 @@ struct CachedWorkspace: Codable, Sendable {
   var primaryConversationID: String? = nil
   var pending = CaptureOutbox()
   var pendingMessages: [QueuedMessage] = []
+  var mediaDrafts: [QueuedCapture]? = nil
+  var messageDrafts: [QueuedMessage]? = nil
   var syncCursor = "0"
 }
 struct WorkspaceCache: Sendable {
@@ -127,6 +144,91 @@ struct QueuedMessage: Codable, Identifiable, Sendable {
   var attachments: [ChatMediaDraft]? = nil
   var wireBody: Data? = nil
   var analyzeImages: Bool? = nil
+  var notBefore: Date? = nil
+  func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
+}
+
+enum ChatMessageShare {
+  static func text(_ message: ServiceMessage) -> String {
+    if !message.text.isEmpty { return message.text }
+    let filenames = (message.sources ?? []).flatMap { $0.assets ?? [] }.compactMap(\.filename)
+    return filenames.isEmpty ? "Attached original" : filenames.joined(separator: "\n")
+  }
+}
+
+extension ServiceMessage {
+  var canPrepareReply: Bool {
+    UUID(uuidString: id) != nil && (role == "user" || role == "assistant") && (status == nil || status == "complete")
+  }
+}
+
+
+struct ChatTimelineRow: Identifiable {
+  enum Content { case message(ServiceMessage), pending(QueuedMessage), replying(String) }
+  let id: String
+  let content: Content
+  var fromUser: Bool {
+    switch content { case .message(let message): message.role == "user"; case .pending: true; case .replying: false }
+  }
+  var timestamp: String? {
+    switch content { case .message(let message): message.createdAt; case .pending(let message): message.createdAt; case .replying: nil }
+  }
+  var message: ServiceMessage? { if case .message(let message) = content { message } else { nil } }
+}
+enum ChatTimeline {
+  static func timeGroups(_ rows: [ChatTimelineRow], calendar: Calendar) -> [String: Date] {
+    var result: [String: Date] = [:]
+    var previous: Date?
+    for row in rows {
+      guard let stamp = row.timestamp, let date = RecordTimestamp.date(stamp) else { continue }
+      if previous == nil || !calendar.isDate(date, inSameDayAs: previous!) || date.timeIntervalSince(previous!) >= 300 {
+        result[row.id] = date
+      }
+      previous = date
+    }
+    return result
+  }
+  static func rows(messages: [ServiceMessage], pending: [QueuedMessage], active: Set<String>,
+    drafts: [String: String], replyIDs: [String: String], order: [String], anchors: [String: String]) -> [ChatTimelineRow] {
+    func key(_ id: String) -> String { replyIDs[id.lowercased()].map { "run:" + $0 } ?? id.lowercased() }
+    let acknowledged = Set(messages.map { $0.id.lowercased() })
+    let slots = Set(order)
+    var completed: [String: ServiceMessage] = [:]
+    for message in messages { if let id = replyIDs[message.id.lowercased()] { completed[id] = message } }
+    var rows = messages.filter { replyIDs[$0.id.lowercased()].map { !slots.contains($0) } ?? true }
+      .map { ChatTimelineRow(id: key($0.id), content: .message($0)) }
+      + pending.filter { !acknowledged.contains($0.id.uuidString.lowercased()) }
+        .map { ChatTimelineRow(id: $0.id.uuidString.lowercased(), content: .pending($0)) }
+    let runs = order + active.union(drafts.keys).subtracting(slots).sorted()
+    var lastSlot: [String: String] = [:]
+    for id in runs {
+      let row: ChatTimelineRow
+      if let message = completed[id] { row = ChatTimelineRow(id: "run:" + id, content: .message(message)) }
+      else if active.contains(id) || drafts[id] != nil { row = ChatTimelineRow(id: "run:" + id, content: .replying(id)) }
+      else { continue }
+      if let anchor = anchors[id]?.lowercased(),
+        let index = rows.firstIndex(where: { $0.id == (lastSlot[anchor] ?? key(anchor)) }) {
+        rows.insert(row, at: index + 1)
+        lastSlot[anchor] = row.id
+      } else { rows.append(row) }
+    }
+    return rows
+  }
+}
+
+/// Streamed text and selection changes reuse time groups without ISO parsing.
+final class ChatTimeGroupCache {
+  private struct Stamp: Equatable { let id: String; let timestamp: String? }
+  private var stamps: [Stamp] = []
+  private var calendar: Calendar?
+  private var value: [String: Date] = [:]
+  func groups(_ rows: [ChatTimelineRow], calendar: Calendar) -> [String: Date] {
+    let next = rows.map { Stamp(id: $0.id, timestamp: $0.timestamp) }
+    if self.calendar == calendar && stamps == next { return value }
+    stamps = next; self.calendar = calendar
+    value = ChatTimeline.timeGroups(rows, calendar: calendar)
+    return value
+  }
 }
 
 // Disk I/O and JSON encoding stay off the UI actor. Revision checks prevent a

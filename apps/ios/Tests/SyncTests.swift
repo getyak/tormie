@@ -614,6 +614,25 @@ private final class FeedInvalidation: @unchecked Sendable {
     check(
       wrongOwnerRejected && audioWorkspace.records.isEmpty,
       "Audio confirmation cannot apply or send through another owner workspace")
+    let stagedFile = root.appendingPathComponent("synthetic-record-attachment.txt")
+    try Data("Synthetic local original".utf8).write(to: stagedFile)
+    let stagedStore = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("record-staging"))))
+    stagedStore.serverAddress = origin.absoluteString
+    stagedStore.session = ServiceSession(user: user, accessToken: "synthetic-staging", expiresAt: nil)
+    stagedStore.state = CachedWorkspace(identity: identity)
+    stagedStore.recordDraft = "Synthetic caption before selection"
+    let stagedCapture = await stagedStore.stageRecordAttachment(stagedFile, mime: "text/plain", owner: identity)
+    check(stagedCapture != nil && stagedStore.pending.isEmpty, "Choosing an attachment journals a draft without sending or uploading")
+    if let stagedCapture {
+      stagedStore.updateUnsentCapture(stagedCapture.id, text: "Edited synthetic caption", immediate: true)
+      check(stagedStore.captureDrafts.first?.text == "Edited synthetic caption", "Caption edits follow the durable attachment draft")
+      let local = try await stagedStore.chatMediaURL(stagedCapture.localMedia!)
+      let original = try Data(contentsOf: local)
+      check(original == Data("Synthetic local original".utf8), "Record staging retains original bytes separately from its caption")
+    }
+    let rejectedStage = await stagedStore.stageRecordAttachment(stagedFile, mime: "text/plain", owner: differentOwner)
+    check(rejectedStage == nil && stagedStore.captureDrafts.count == 1, "Another account cannot stage an original through the current workspace")
+    stagedStore.pause()
     audioWorkspace.pause()
     ordering.pause()
     store.pause()

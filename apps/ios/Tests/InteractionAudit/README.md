@@ -1,6 +1,14 @@
 # Native interaction audit
 
-This optional macOS/Xcode harness runs the live native components in an isolated optimized Simulator app (`com.tormie.qa.get366`). It creates 5,001 explicitly synthetic records, 100 synthetic messages and a generated 3840×2160 PNG. A loopback-only synthetic provider streams generated text; no model, ASR or private account is used. Authentication exists only in the registered artifact directory and the QA app's separate Keychain namespace.
+By default, this optional macOS/Xcode harness runs the live native components in an isolated optimized Simulator app (`com.tormie.qa.get366`). It creates 5,001 explicitly synthetic records, 100 synthetic messages and a generated 3840×2160 PNG. Its default loopback provider streams generated text; no real model, ASR or private account is used in that mode. Authentication exists only in the registered artifact directory and the QA app's separate Keychain namespace.
+
+For separate concurrent tasks, set `TORMIE_QA_BUNDLE=com.tormie.qa.get387` (or another isolated `com.tormie.qa.*` identifier). Each task must still acquire the shared iOS session; different bundles do not authorize parallel device control. `--record-video` retains a recording and stops only that invocation's recorder.
+
+### Opt-in real synthetic chat demo
+
+Tests 15–18 require a privately prepared `live-chat-config.json` and `live-chat-auth.json` in the registered artifact directory; otherwise they skip. Confirm the dedicated assistant test account before creating an isolated labeled conversation. The config contains its `origin`, `conversation_id` and explicitly synthetic `prompt`; the auth file is a normal native `AuthResponse`, mode 0600, never Git or logs. A generated QA-only ServiceClient routes message listing/sending to that conversation; product views and release client routing are unchanged.
+
+This mode sends through the real shared service and its existing configured model. It is not the loopback provider. Test 15 requires a fresh conversation, identifies the exact new completed replies through the real API, sends a quote through the native composer and preserves synthetic-only receipts. Tests 16–17 type a temporary character to show the actual software keyboard, check its visible frame and Return key, then delete the character and dismiss it by dragging. They also cover larger accessibility text and reduced motion. Test 18 reopens the saved quote and reads the original code/list treatment without another provider call. Metadata records the source revision, working-tree diff hash and this mode's boundaries separately from the default 5,001-record fixture. Revoke the temporary real session after evidence collection; retain synthetic examples and unique evidence without credentials.
 
 The six-dimension [test plan](../../../../docs/superpowers/plans/2026-11-02-ios-interaction-audit.md) defines acceptance and evidence limits. The main agent runs and evaluates these checks; implementation agents do not control the Simulator.
 
@@ -21,3 +29,34 @@ Run the lightweight evidence/identity regressions with `python3 -m unittest disc
 Screenshots, JSONL touch/action/frame observations, metadata, build logs and xcresult bundles stay outside Git. Keep first failures and subsequent results separately. Frames describe Simulator callback cadence, not hardware FPS; delivered touch-to-action observations are not touch-to-photon latency. Reduced Motion is a QA-only branch injection and does not claim physical system-settings or haptic acceptance. The harness never starts the microphone. Actual finger, haptic, VoiceOver-speech and ProMotion acceptance require a physical device.
 
 After retaining unique evidence and recovery references, remove only completed registered artifacts through `dev-storage-guard remove-artifact <exact-path>`. Do not remove another chat's worktree, service or Simulator.
+
+
+The manual `Verify native interaction` GitHub workflow runs the same suite on an
+isolated macOS worker, including native logic and a Simulator build. Its existing
+iOS 26 device belongs exclusively to that job, so it passes the selected UDID and
+`--inside-session` instead of installing the shared Mac mini's session wrapper.
+It never changes the Mac mini's pause marker or device pool. Test 14 uses a
+generated silent WAV to exercise pending playback, seeking and recovered-draft
+resending without a creation Undo receipt. This is UI/recovery evidence, not microphone, ASR, Photos-library or
+physical-device evidence. CI artifacts exclude synthetic sign-in credentials.
+
+GET-397 adds a presentation-only held-voice-card scene: test 26 checks the
+Transcribe again action, disabled progress, preservation of previous words on a
+synthetic failure and a later updated result. Tests 14/15 also reject that action
+for original written captions and ordinary text. The actual WorkspaceStore HTTP
+retry/version/account behavior is covered by `SavedVoiceRetryTests.swift`; the
+presentation scene does not start a microphone or provider.
+
+An explicit owner-approved one-run exception can use `--pause-exception-reason`
+with the actual task/authorization reason. It is not a default or automatic
+recovery path: approval must already exist in the current chat. The reason is
+printed and recorded in phase metadata; the global pause marker remains intact,
+and the disk floor, serialized device session and all other boundaries remain.
+
+GET-334 adds `test27LocalCaptureWhileAcknowledgementIsHeld`: the actual native
+capture UI saves two synthetic originals while the service holds record writes,
+reopens the app with both local obligations, then releases the gate and reads
+back exactly two distinct server originals. The gate controls only this
+disposable loopback service. Filesystem/checkpoint failures, immutable retry
+bytes, account switching and offline audio/video retention are covered by
+`test-offline.sh`; this UI case does not start a microphone, camera or provider.

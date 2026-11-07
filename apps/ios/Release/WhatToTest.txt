@@ -1,15 +1,15 @@
 Tormie — Private Preview
 
-New in 0.1.8:
-• Reading controls collapse and return with less work in the record list. Swipe between Records and Chat, including short cancelled drags and quick direction changes.
-• Tap the Tormie title to configure its Soul, Prompt, curated Memory, instruction Skills and safe links. Create additional Agents and review their activity. New schedules start paused; instructions and links do not grant permission to use external tools.
-• Reused API connections reduce repeat-request overhead. Account-bound requests and caches keep their ownership checks, and other Agents’ messages stay out of the primary conversation.
-• Keep original records separate from curated Memory and assistant interpretations. Replies and task results show their exact source versions when available.
+New in this preview:
+• Save text, voice and video locally before background synchronization. Try airplane mode, slow acknowledgements, app restarts and reconnection. Originals and unsent work should stay recoverable, with no duplicate records after synchronization.
+• Swipe a note left to reveal Reference, or continue the native full swipe to quote it directly. Keep an existing draft, reopen the same original version and cancel before the threshold. Referencing must never send automatically.
+• Drag a conversation message to reveal its time, then continue to Reply. Check long messages, large text, reduced motion, cancellation, horizontal code/table scrolling and playback controls. The reply should preserve your current draft.
+• Try the compact chat capsule with the keyboard open. Hold the microphone to speak and release to send a new original message. Slide left to cancel or up to lock, or tap for hands-free recording. If the draft, account or page changes during capture, keep the original for an explicit Send rather than sending into another context. Typed text, references or attachments should reveal Send; an empty composer should retain its voice entry. Permission changes, page exit and interruptions must preserve recoverable originals.
+• Insert, repeat, select and delete Emoji, including combined characters. Keep Reply, exact-version Reference, attachments and unsent text while changing pages. Emoji insertion alone must never send. Message reactions depend on the connected service's advertised capability. Agent replies may use occasional Emoji and should respect requests to use fewer or none.
 
-Using synthetic content, check long feeds, hide/show controls, repeated left/right swipes and short drags that should return to the current page. Open the Agent space, save and reopen a Soul edit, Skill or safe link, then create a paused schedule. Confirm that App settings still opens from the left menu. Larger text, offline reopening and pending saves should retain their original account.
+Retained checks:
+• Pairing and automatic Watch connection, default live words for new recordings, offline original recovery and explicit iPhone retranscription should retain their existing behavior. Check the three configurable capture actions, Photos permission/system-picker fallback, composed sharing and account/sign-out isolation.
 
-Also repeat recording recovery: tap/cancel, hold/release, slide up to cancel, local playback and interrupted original saves. Transcription remains a separate action. Existing record timestamps remain inside their cards.
+Use synthetic content. Real keyboard composition and partial selections, paired-device transport, microphone/ASR quality, haptics, VoiceOver speech and physical frame pacing still need device acceptance. Previous original words and media must remain inspectable and recoverable.
 
-Simulator acceptance passed; physical-device finger feel, microphone/speaker, haptics, VoiceOver and native OAuth still need device testing. Simulator timing contains a cold outlier and does not establish hitch-free rendering.
-
-This internal preview uses the existing Private Preview group and approved private-network service. Connect to that network before signing in. No public link or external beta review is included.
+Existing Private Preview internal group and approved private-network service only. Connect to the approved private network before signing in. Service capabilities are unchanged by this app upload. No new tester, public link, external beta review, App Store submission or private-service deployment.

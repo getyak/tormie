@@ -20,17 +20,27 @@ export function configuration(values = environment()) {
       sharedServiceURL = url.origin;
     } catch { throw new Error('TORMIE_SHARED_SERVICE_URL must be an HTTPS origin without credentials, path, query or fragment.'); }
   }
+  let managedMCP = null;
+  if (values.TORMIE_MANAGED_MCP_URL || values.TORMIE_MANAGED_MCP_TOKEN) {
+    try {
+      const url = new URL(values.TORMIE_MANAGED_MCP_URL);
+      const token = values.TORMIE_MANAGED_MCP_TOKEN;
+      if (!['http:','https:'].includes(url.protocol) || !(url.hostname === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(url.hostname)) || url.username || url.password || url.search || url.hash || url.href.length > 2048 || typeof token !== 'string' || token.length < 16 || token.length > 8192 || /[\s\x00-\x1f\x7f]/.test(token)) throw new Error();
+      managedMCP = { url: url.href, token };
+    } catch { throw new Error('TORMIE_MANAGED_MCP_URL and TORMIE_MANAGED_MCP_TOKEN require an exact loopback endpoint and a token of at least 16 characters.'); }
+  }
   const provider = values.TORMIE_AI_PROVIDER || (values.DEEPSEEK_API_KEY ? 'deepseek' : values.OPENROUTER_API_KEY ? 'openrouter' : 'none');
   const ai = provider === 'deepseek' ? { base_url: values.DEEPSEEK_BASE_URL || 'https://api.deepseek.com', key: values.DEEPSEEK_API_KEY, model: values.DEEPSEEK_MODEL || 'deepseek-chat' }
     : provider === 'openrouter' ? { base_url: values.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1', key: values.OPENROUTER_API_KEY, model: values.TORMIE_AI_MODEL || 'deepseek/deepseek-chat' } : {};
   return {
+    managed_mcp: managedMCP,
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
     public_url: values.TORMIE_PUBLIC_URL || null,
     shared_service_url: sharedServiceURL,
     port: number('TORMIE_PORT', 4173, 1, 65535), host: values.TORMIE_HOST || '127.0.0.1',
     ai: { ...ai, enabled: !!ai.key, provider, vision: !!ai.key && provider === 'deepseek' && ['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp'].includes(ai.model) && new URL(ai.base_url).origin === 'https://api.deepseek.com', timeout_ms: number('TORMIE_AI_TIMEOUT_MS', 45000, 100, 120000), input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 36000, 2000, 200000), output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 768, 64, 4096), concurrency: number('TORMIE_AI_CONCURRENCY', 2, 1, 8), max_pending_per_user: number('TORMIE_AI_QUEUE_PER_USER', 16, 1, 100) },
     voice: { provider: values.TORMIE_TRANSCRIPTION_PROVIDER || values.VOICE_ASR_PROVIDER || 'whisper', ffmpeg_path: values.TORMIE_FFMPEG_PATH || '', key: values.OPENAI_WHISPER_API_KEY || values.OPENAI_API_KEY || '', base_url: values.TORMIE_TRANSCRIPTION_BASE_URL || 'https://api.openai.com/v1', model: values.TORMIE_TRANSCRIPTION_MODEL || 'whisper-1', timeout_ms: 60000,
-      doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo' } },
+      doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo', streaming_resource_id: values.DOUBAO_ASR_STREAMING_RESOURCE_ID ?? 'volc.bigasr.sauc.duration' } },
     google: { client_id: values.TORMIE_GOOGLE_CLIENT_ID || '', client_secret: values.TORMIE_GOOGLE_CLIENT_SECRET || '' },
     apple: { client_id: values.TORMIE_APPLE_CLIENT_ID || '', team_id: values.TORMIE_APPLE_TEAM_ID || '', key_id: values.TORMIE_APPLE_KEY_ID || '', private_key: (values.TORMIE_APPLE_PRIVATE_KEY || '').replace(/\\n/g, '\n') },
     feedback: { timeout_ms: number('TORMIE_FEEDBACK_TIMEOUT_MS', 30000, 1000, 60000), project: 'tormie', version: values.TORMIE_RELEASE_SHA || '0.1.0', key: values.TORMIE_FEEDBACK_LINEAR_API_KEY || '', team_id: values.TORMIE_FEEDBACK_LINEAR_TEAM_ID || '', project_id: values.TORMIE_FEEDBACK_LINEAR_PROJECT_ID || '', workspace_id: values.TORMIE_FEEDBACK_LINEAR_WORKSPACE_ID || '', threshold: number('TORMIE_FEEDBACK_THRESHOLD', 1, 1, 100), human_subjects: (values.TORMIE_FEEDBACK_HUMAN_SUBJECTS || '').split(',').map(x => x.trim()).filter(Boolean) },

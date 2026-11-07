@@ -1,5 +1,13 @@
 # Tormie design baseline
 
+Native Notes uses a semantic trailing Reference action: a partial swipe reveals it, and a full native swipe selects an unsent exact-version source. Card-origin swipes prioritize the action; card-free space and explicit navigation retain paging. The action mirrors with layout direction and keeps its menu/VoiceOver alternatives. See [design and tradeoffs](docs/superpowers/specs/2026-11-06-native-reference-design.md) and [verification boundaries](docs/native-reference-2026-11-06.md). This supersedes the earlier leading, tap-only swipe direction below.
+
+Sharing uses a local composition studio: six distinct card treatments, 4:5 / 1:1 / 9:16 formats, readable pagination and explicit message authorship. Keep originals in inspection and selected words in the composed image. Dates and the quiet Tormie signature are optional. See [the sharing design](docs/superpowers/specs/2026-11-05-sharing-design.md). This is an implemented direction, with runtime and distribution limits recorded separately.
+
+Native capture uses three configurable actions, with text inside the dock rather than an extra keyboard control. Settings previews their arrangement; text opens a quiet, flexible editor and explicit voice entry starts recording directly. Existing-session inspection stays passive. See [the capture design](docs/superpowers/specs/2026-11-05-capture-buttons-design.md) and [verification limits](docs/capture-buttons-2026-11-05.md).
+
+Latest native voice direction: [focused voice and card actions](docs/superpowers/specs/2026-11-04-voice-focus-design.md) supersedes the Transcript disclosure and long-press expansion. Show recognized text above compact original audio, keep live Doubao text visible during capture, and lift a held card into a full scrolling preview with separate actions. Glass belongs to the floating capture controls; records remain readable content surfaces. Provenance stays in inspection. See [implementation and verification](docs/native-voice-focus-2026-11-04.md) for actual delivery status.
+
 Status: agent-selected working defaults, October 30, 2026. These rules guide the migrated prototypes and future design work. They are not a separate owner approval, a finished brand identity or evidence of a released product.
 
 Read [the product baseline](docs/product.md) and [decisions](docs/decisions.md) alongside this document. Shared CSS values live in [design/tokens.css](design/tokens.css).
@@ -194,3 +202,11 @@ Assistant prose has an open reading surface; a user's selected source stays with
 Keep the current compact glass header and three configurable capture controls. The top Tormie identity opens its own Agent space, as selected in the owner's October 31 continuation; app/account settings remain in the left menu. Overview, Connections and Activity group versioned Soul, curated Memory, Prompt, instruction Skills, explicit links and tasks. Runtime claims must reflect the actual connected service, including tool availability. Space edits do not rewrite originals or implicitly enable external actions.
 
 Floating chrome observes its own collapse state. Its changes must leave the List viewport and page container stable. Horizontal dragging follows native interactive paging and settling, with deliberate record-action opening/closing preserved. Native reply menus distinguish user references from curated Memory sources and open exact original versions. See [the November 3 implementation and evidence](docs/native-fluidity-2026-11-03.md).
+
+## November 3 native recording module
+
+The owner's latest request makes bottom-toolbar holds enter a distinct recording module, with stable touch tracking, actual input-level feedback and visible Finish/Cancel actions. Side-slot taps retain their configured shortcut. Upward drag locks hands-free capture; leftward drag arms reversible cancellation. Finishing opens original-audio review before any save or transcription. Large text uses stacked controls and a bounded scrolling surface. Card long press expands the original in place; record actions remain in the ellipsis menu. These defaults supersede the earlier whole-card context-menu and slide-up-to-cancel gestures. See the [implementation and evidence](docs/native-voice-module-2026-11-03.md).
+
+## October 31 conversational first use
+
+First-use onboarding lives in the actual Chat surface as brief, labeled Tormie guidance and deliberate action cards. Keep ordinary conversation available and first-record saving explicit. Optional remote-service connections use dedicated credential/authorization surfaces, then return to the same context. Only real capability discovery earns Connected. Preserve the current page when finishing; normal fresh sessions subsequently open Records. The guide can be skipped and deliberately reopened. See the [delivery boundaries](docs/onboarding-and-connections-2026-10-31.md).

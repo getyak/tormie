@@ -2,6 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
+import { reactionEmoji } from './message-reactions.mjs';
+import { normalizeTag, extractTags, mergeTags } from './tags.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -13,6 +15,8 @@ const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedJSON(value[key])])) : value;
 const parsed = value => JSON.parse(value);
 const now = () => new Date().toISOString();
+const SESSION_DAYS = 400;
+const DAY_MS = 86400000;
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 export const validateID = value => { if (!uuid(value)) fail(400, 'invalid_id', 'A UUID is required.'); return value; };
 export const emailAddress = value => {
@@ -29,6 +33,7 @@ export class Store {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.directory = directory;
     this.db = new DatabaseSync(join(directory, 'tormie.sqlite'));
+    const tagIndexExisted = !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_tags'").get();
     chmodSync(join(directory, 'tormie.sqlite'), 0o600);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,password_hash TEXT,salt TEXT,email_verified INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
@@ -42,6 +47,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,title TEXT NOT NULL,updated_at TEXT NOT NULL,is_primary INTEGER NOT NULL DEFAULT 0);
       CREATE UNIQUE INDEX IF NOT EXISTS primary_conversation ON conversations(user_id) WHERE is_primary=1;
       CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT NOT NULL REFERENCES conversations(id),role TEXT NOT NULL,text TEXT NOT NULL,sources TEXT NOT NULL,created_at TEXT NOT NULL,status TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS message_reactions(message_id TEXT NOT NULL REFERENCES messages(id),user_id TEXT NOT NULL,actor TEXT NOT NULL,emoji TEXT,updated_at TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(message_id,actor));
       CREATE INDEX IF NOT EXISTS message_owner_time ON messages(user_id,conversation_id,created_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,entity TEXT NOT NULL,id TEXT NOT NULL,operation TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS changes_owner ON changes(user_id,seq);
@@ -52,11 +58,31 @@ export class Store {
       CREATE INDEX IF NOT EXISTS runs_message_owner ON runs(user_id,message_id);
       CREATE TABLE IF NOT EXISTS oauth_flows(hash TEXT PRIMARY KEY,data TEXT NOT NULL,expires_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS exchange_codes(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS email_tokens(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS email_tokens(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS record_tags(record_id TEXT NOT NULL REFERENCES records(id),user_id TEXT NOT NULL REFERENCES users(id),tag TEXT NOT NULL,PRIMARY KEY(record_id,tag));
+      CREATE INDEX IF NOT EXISTS tag_owner_path ON record_tags(user_id,tag,record_id);
+      CREATE TABLE IF NOT EXISTS record_tag_indexed(record_id TEXT PRIMARY KEY REFERENCES records(id),user_id TEXT NOT NULL REFERENCES users(id),version INTEGER NOT NULL,index_version INTEGER NOT NULL);`);
+    // The index is rebuildable; original records, revisions and source hashes
+    // remain untouched. A marker commits only after a complete backfill.
+    this.transaction(() => {
+      if (!tagIndexExisted) this.db.exec('DELETE FROM record_tag_indexed');
+      for (const row of this.db.prepare('SELECT r.id,r.user_id,r.text,r.tags,r.meta,r.version FROM records r LEFT JOIN record_tag_indexed i ON i.record_id=r.id AND i.user_id=r.user_id WHERE r.deleted_at IS NULL AND (i.record_id IS NULL OR i.version!=r.version OR i.index_version!=1)').all()) {
+        const record = { ...row, tags: parsed(row.tags), meta: parsed(row.meta) };
+        this.indexTags(record);
+      }
+    });
   }
   close() { this.db.close(); }
   transaction(work) { this.db.exec('BEGIN IMMEDIATE'); try { const result = work(); this.db.exec('COMMIT'); return result; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
   event(user, entity, id, data, operation = 'upsert') { this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()); }
+  lookupReceipt(user, route, key, payload) {
+    if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
+    const prior = this.db.prepare('SELECT * FROM receipts WHERE user_id=? AND route=? AND key=?').get(user, route, key);
+    if (!prior) return undefined;
+    const serialized = json(payload);
+    if (prior.payload_hash !== sha(json(orderedJSON(JSON.parse(serialized)))) && prior.payload_hash !== sha(serialized)) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.');
+    return parsed(prior.result);
+  }
   receipt(user, route, key, payload, work) {
     if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
     const serialized = json(payload);
@@ -119,7 +145,7 @@ export class Store {
       return this.publicUser(user.id);
     });
   }
-  issueSession(user, { kind = 'session', scopes = ['*'], days = 14, name = '' } = {}) {
+  issueSession(user, { kind = 'session', scopes = ['*'], days = kind === 'api' ? 30 : SESSION_DAYS, name = '' } = {}) {
     const token = (kind === 'api' ? 'tmk_' : 'tms_') + randomBytes(32).toString('base64url');
     const expires_at = new Date(Date.now() + days * 86400000).toISOString();
     this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(sha(token), user, kind, json(scopes), expires_at, name, now());
@@ -131,8 +157,42 @@ export class Store {
     if (!row) fail(401, 'session_expired', 'Your session has expired. Sign in again.');
     return { ...row, scopes: parsed(row.scopes), user: this.publicUser(row.user_id) };
   }
+  renewSession(session) {
+    // Keep a stable credential: simultaneous tabs and lost acknowledgements must
+    // not revoke each other's session. API tokens always retain fixed expiry.
+    const current = Date.now();
+    if (session.kind !== 'session' || Date.parse(session.expires_at) >= current + (SESSION_DAYS - 1) * DAY_MS) return false;
+    const expires = new Date(current + SESSION_DAYS * DAY_MS).toISOString();
+    const renewed = this.db.prepare("UPDATE sessions SET expires_at=? WHERE hash=? AND kind='session' AND expires_at>? RETURNING expires_at").get(expires, session.hash, new Date(current).toISOString());
+    if (!renewed) fail(401, 'session_expired', 'Your session has expired. Sign in again.');
+    session.expires_at = renewed.expires_at;
+    return true;
+  }
   revoke(token) { this.db.prepare('DELETE FROM sessions WHERE hash=?').run(sha(token)); }
   record(row) { if (!row) return null; return { ...row, tags: parsed(row.tags), assets: parsed(row.assets), meta: parsed(row.meta) }; }
+  indexTags(record) {
+    this.db.prepare('DELETE FROM record_tags WHERE record_id=? AND user_id=?').run(record.id, record.user_id);
+    const values = record.meta.source === 'flomo' ? record.tags : mergeTags(record.tags, extractTags(record.text, record.tags));
+    const insert = this.db.prepare('INSERT OR IGNORE INTO record_tags VALUES(?,?,?)');
+    for (const value of values) { const tag = normalizeTag(value); if (tag) insert.run(record.id, record.user_id, tag); }
+    this.db.prepare('INSERT INTO record_tag_indexed VALUES(?,?,?,1) ON CONFLICT(record_id) DO UPDATE SET user_id=excluded.user_id,version=excluded.version,index_version=1').run(record.id, record.user_id, record.version);
+  }
+  listTags(user) {
+    const rows = this.db.prepare('SELECT t.record_id,t.tag FROM record_tags t JOIN records r ON r.id=t.record_id AND r.user_id=t.user_id WHERE t.user_id=? AND r.deleted_at IS NULL').all(user);
+    const nodes = new Map();
+    for (const { record_id, tag } of rows) {
+      const parts = tag.slice(1).split('/');
+      for (let i = 1; i <= parts.length; i++) {
+        const path = '#' + parts.slice(0, i).join('/');
+        let node = nodes.get(path);
+        if (!node) { node = { path, name: parts[i - 1], parent: i > 1 ? '#' + parts.slice(0, i - 1).join('/') : null, records: new Set(), direct: new Set() }; nodes.set(path, node); }
+        node.records.add(record_id);
+        if (i === parts.length) node.direct.add(record_id);
+      }
+    }
+    const tags = [...nodes.values()].sort((a, b) => a.path.localeCompare(b.path)).map(node => ({ path: node.path, name: node.name, parent: node.parent, count: node.records.size, direct_count: node.direct.size, implicit: node.direct.size === 0 }));
+    return { tags, total: tags.length, server_time: now() };
+  }
   validateRecord(input) {
     const text = input.text ?? '';
     if (typeof text !== 'string' || Buffer.byteLength(text) > 1024 * 1024) fail(413, 'record_too_large', 'Record text must be at most 1 MiB.');
@@ -147,6 +207,10 @@ export class Store {
   }
   insertRecord(user, input) {
     const value = this.validateRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
+    if (value.meta.source !== 'flomo') {
+      value.tags = mergeTags(value.tags, extractTags(value.text, value.tags));
+      if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
+    }
     if (this.db.prepare('SELECT id FROM records WHERE id=?').get(id)) fail(409, 'record_exists', 'This record ID already exists. Reuse the original idempotency key.');
     value.assets = value.assets.map(value => {
       const id = typeof value === 'string' ? value : value?.id;
@@ -158,6 +222,7 @@ export class Store {
     this.db.prepare('INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)').run(id, user, value.text, value.kind, value.captured_at, date, date, 1, json(value.tags), json(value.assets), json(value.meta));
     if (value.meta.source_id) this.db.prepare('INSERT INTO record_sources VALUES(?,?,?,?)').run(user, value.meta.source, String(value.meta.source_id), id);
     const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
+    this.indexTags(record);
     this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, 1, json(record), sha(json(record)));
     this.event(user, 'record', id, record); return record;
   }
@@ -181,26 +246,65 @@ export class Store {
     const versions = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? ORDER BY version').all(id, user).map(row => parsed(row.snapshot));
     return { record, versions };
   }
-  listRecords(user, { limit = 60, cursor = null, q = '' } = {}) {
+  listRecords(user, { limit = 60, cursor = null, q = '', tag = '' } = {}) {
     limit = Math.min(100, Math.max(1, Number(limit) || 60)); q = String(q).slice(0, 500);
     const where = ['user_id=?', 'deleted_at IS NULL']; const args = [user];
+    let tagScope = null;
+    if (tag !== '') {
+      const path = normalizeTag(tag);
+      if (!path) fail(400, 'invalid_tag', 'Use a complete tag path.');
+      tagScope = path;
+      where.push("EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=records.id AND t.user_id=records.user_id AND (t.tag=? COLLATE BINARY OR substr(t.tag,1,length(?)+1)=?||'/' COLLATE BINARY))");
+      args.push(path, path, path);
+    }
     if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match); }
     const total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
     if (cursor) { let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); } if (!Array.isArray(position) || position.length !== 2) fail(400, 'invalid_cursor', 'Invalid record cursor.'); where.push('(captured_at < ? OR (captured_at = ? AND id < ?))'); args.push(position[0], position[0], position[1]); }
     const rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at DESC,id DESC LIMIT ?`).all(...args, limit + 1);
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
-    return { records, total, next_cursor: has ? Buffer.from(json([last.captured_at, last.id])).toString('base64url') : null, server_time: now() };
+    return { records, total, next_cursor: has ? Buffer.from(json([last.captured_at, last.id])).toString('base64url') : null, server_time: now(), tag_scope: tagScope };
   }
   updateRecord(user, id, input, key) {
     return this.receipt(user, 'records:edit:' + id, key, input, () => {
       const { record } = this.getRecord(user, id);
       if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
       const value = this.validateRecord({ ...record, ...input, meta: record.meta }); const version = record.version + 1; const updated_at = now();
+      if (Object.hasOwn(input, 'text')) {
+        const catalog = [...record.tags, ...value.tags];
+        const previousInline = new Set(extractTags(record.text, record.tags));
+        const metadata = value.tags.filter(tag => !previousInline.has(normalizeTag(tag)));
+        value.tags = mergeTags(metadata, extractTags(value.text, catalog));
+        if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
+      } else if (Object.hasOwn(input, 'tags')) {
+        value.tags = mergeTags(value.tags, extractTags(record.text, record.tags));
+        if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
+      }
       const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
       this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), version, updated_at, id, user);
       const result = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
+      this.indexTags(result);
       this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(result), sha(json(result)));
       this.event(user, 'record', id, result); return result;
+    });
+  }
+  voiceRecord(user, id, expectedVersion) {
+    const { record } = this.getRecord(user, id);
+    if (record.version !== expectedVersion) fail(409, 'version_conflict', 'This recording has a newer version. Open it before transcribing.');
+    if (record.kind !== 'audio' || !record.assets?.length) fail(422, 'voice_required', 'Choose an original audio recording.');
+    if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
+    return record;
+  }
+  saveRecordTranscript(user, id, expectedVersion, transcript, assetID, key) {
+    return this.receipt(user, 'records:transcript:' + id, key, { expected_version: expectedVersion }, () => {
+      const record = this.voiceRecord(user, id, expectedVersion);
+      if (!record.assets.some(asset => asset.id === assetID)) fail(422, 'invalid_asset', 'The transcript must belong to this recording.');
+      if (transcript?.derived !== true || typeof transcript.text !== 'string' || !transcript.text.trim() || !['doubao', 'whisper'].includes(transcript.provider)) fail(422, 'voice_no_speech', 'No speech was found. The original recording is saved.');
+      const meta = { ...record.meta, text_layer: 'derived_transcript', transcription_failed: false, transcript: { provider: transcript.provider, derived: true, original_asset_id: assetID }, text_sha256: sha(transcript.text), parent_version: record.version };
+      const result = { ...record, text: transcript.text, meta, version: record.version + 1, updated_at: now() };
+      this.db.prepare('UPDATE records SET text=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(result.text, json(meta), result.version, result.updated_at, id, user);
+      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, result.version, json(result), sha(json(result)));
+      this.event(user, 'record', id, result);
+      return result;
     });
   }
   asset(user, id) { const row = this.db.prepare('SELECT * FROM assets WHERE id=? AND user_id=?').get(id, user); if (!row) fail(404, 'not_found', 'Asset not found.'); return { ...row, url: '/api/v1/assets/' + row.id }; }
@@ -234,12 +338,28 @@ export class Store {
   }
   message(row) {
     if (!row) return null;
-    const message = { ...row, sources: typeof row.sources === 'string' ? parsed(row.sources) : row.sources };
+    const actions = this.db.prepare('SELECT actor,emoji,updated_at,revision FROM message_reactions WHERE user_id=? AND message_id=? ORDER BY actor').all(row.user_id,row.id)
+      .map(action => ({...action, type:action.emoji === null ? 'message.reaction.remove' : 'message.reaction.set', message_id:row.id}));
+    const message = { ...row, sources: typeof row.sources === 'string' ? parsed(row.sources) : row.sources,
+      reaction_version:Math.max(0,...actions.map(action=>action.revision)), reactions:actions.filter(action=>action.emoji !== null), reaction_actions:actions };
     if (row.role !== 'assistant') return message;
     const run = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND message_id=? AND status='complete' ORDER BY rowid DESC LIMIT 1").get(row.user_id,row.id);
     if (!run) return message;
     const input = parsed(run.input);
     return {...message,agent_id:input.agent_id || 'tormie',space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+  }
+  setMessageReaction(user, id, emoji, actor = 'user') {
+    validateID(id); emoji = reactionEmoji(emoji);
+    if (!['user','assistant'].includes(actor)) fail(400,'invalid_reaction_actor','Unknown reaction author.');
+    const row = this.db.prepare('SELECT * FROM messages WHERE id=? AND user_id=?').get(id,user);
+    if (!row) fail(404,'not_found','Message not found.');
+    const date = now();
+    const revision = Number(this.db.prepare('SELECT COALESCE(MAX(revision),0)+1 AS next FROM message_reactions WHERE user_id=? AND message_id=?').get(user,id).next);
+    this.db.prepare(`INSERT INTO message_reactions(message_id,user_id,actor,emoji,updated_at,revision) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(message_id,actor) DO UPDATE SET emoji=excluded.emoji,updated_at=excluded.updated_at,revision=excluded.revision WHERE message_reactions.user_id=excluded.user_id`).run(id,user,actor,emoji,date,revision);
+    const message = this.message(row);
+    this.event(user,'message',id,message);
+    return {message,action:{type:emoji === null ? 'message.reaction.remove':'message.reaction.set',message_id:id,actor,emoji,updated_at:date}};
   }
   insertMessage(user, input, role = 'user') {
     const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');

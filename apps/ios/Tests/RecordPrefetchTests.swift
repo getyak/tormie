@@ -69,6 +69,42 @@ import Foundation
     await cancellation.prefetchRecords(near: "prefetch-59", isActive: true)
     check(cancellation.records.count == 90, "Cancellation releases the cursor for a later reading attempt")
 
+    let filtered = await workspace("success")
+    filtered.recordTagScope.bind(owner: identity, client: probe)
+    await filtered.recordTagScope.select("#Synthetic")
+    let unfilteredBefore = try await stats()["prefetch-success"] ?? 0
+    await filtered.prefetchRecords(near: "prefetch-59", isActive: true)
+    check(try await stats()["prefetch-success"] == unfilteredBefore,
+      "An active tag scope cannot trigger unfiltered read-ahead")
+    filtered.recordTagScope.clear()
+    filtered.refreshing = true
+    await filtered.prefetchRecords(near: "prefetch-59", isActive: true)
+    check(try await stats()["prefetch-success"] == unfilteredBefore,
+      "Refreshing the first page cannot race an automatic history request")
+
+    let superseded = await workspace("slow")
+    let previousRequests = try await stats()["prefetch-slow"] ?? 0
+    let stale = Task { await superseded.prefetchRecords(near: "prefetch-59", isActive: true) }
+    try await waitFor("prefetch-slow", greaterThan: previousRequests)
+    superseded.nextRecordCursor = "replacement-cursor"
+    await stale.value
+    check(superseded.records.count == 60 && superseded.nextRecordCursor == "replacement-cursor"
+      && !superseded.loadingRecords && superseded.recordPageError == nil,
+      "A superseded cursor cannot merge stale history or advance the replacement cursor")
+
+    let storage = await workspace("storage")
+    storage.nextRecordCursor = "prefetch-success"; storage.totalRecords = 90
+    let blockedRoot = root.appendingPathComponent("storage")
+    try Data("Synthetic file blocking the cache directory".utf8).write(to: blockedRoot)
+    await storage.loadMoreRecords()
+    check(storage.records.count == 90 && storage.nextRecordCursor == "prefetch-success"
+      && storage.recordPageError != nil && storage.hasEarlierRecords,
+      "A failed local page commit retains its cursor and visible retry even when all rows are cached")
+    try FileManager.default.removeItem(at: blockedRoot)
+    await storage.loadMoreRecords()
+    check(storage.recordPageError == nil && storage.nextRecordCursor == "prefetch-done",
+      "Explicit retry commits the same history after local storage recovers")
+
     let switching = await workspace("slow")
     let before = try await stats()["prefetch-slow"] ?? 0
     let late = Task { await switching.prefetchRecords(near: "prefetch-59", isActive: true) }

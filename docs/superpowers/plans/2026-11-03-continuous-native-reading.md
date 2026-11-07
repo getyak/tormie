@@ -1,5 +1,8 @@
 # Continuous native reading implementation plan
 
+> Historical November 3 branch record. The November 7 reconciliation retains bounded paging and its host tests but excludes the old viewport/presentation implementation and its obsolete performance runner. Earlier acceptance below applies only to that historical source, not current mainline or this PR's final tree. See [current reconciliation](../../native-reading-pr50-2026-11-07.md).
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox syntax for tracking.
 
 **Goal:** Keep native reading and paging continuous at large record counts with thirty-record data prefetch.

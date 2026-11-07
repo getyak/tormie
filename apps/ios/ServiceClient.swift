@@ -34,10 +34,13 @@ struct ServiceSession: Codable, Sendable {
   }
 }
 struct AuthResponse: Decodable, Sendable {
+  struct Session: Decodable, Sendable { var expiresAt: String? }
   var user: ServiceUser?
   var accessToken: String?
   var expiresAt: String?
   var confirmationRequired: Bool?
+  var session: Session?
+  var effectiveExpiresAt: String? { session?.expiresAt ?? expiresAt }
 }
 struct ServiceConfig: Decodable, Sendable {
   struct Auth: Decodable, Sendable {
@@ -51,11 +54,19 @@ struct ServiceConfig: Decodable, Sendable {
     var sync: Bool
     var vision: Bool? = nil
     var chatMedia: Bool? = nil
+    var messageReactions: Bool? = nil
+    var onboarding: Bool? = nil
+    var mcpConnections: Bool? = nil
+    var chatTools: Bool? = nil
+    var recordTags: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
+  struct Voice: Decodable, Sendable { var provider: String; var recordTranscript: Bool?; var liveCaptions: Bool? = nil }
+  var voice: Voice? = nil
 }
 struct RecordMetadata: Codable, Equatable, Sendable {
+  var systemCapture: SystemCaptureProvenance? = nil
   var source: String?
   var sourceID: String?
   var timezone: String?
@@ -65,12 +76,20 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var textSha256: String?
   var transcript: TranscriptProvenance?
   var textLayer: String?
+  var transcriptionFailed: Bool? = nil
+  var audioDurationSeconds: Double? = nil
   enum CodingKeys: String, CodingKey {
-    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer
+    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds
     case sourceID = "sourceId"
     case timezone
     case originalHTML = "originalHtml"
   }
+}
+struct SystemCaptureProvenance: Codable, Equatable, Sendable {
+  var channel: String
+  var sourceURLs: [String]
+  var suppliedText: String?
+  enum CodingKeys: String, CodingKey { case channel, suppliedText; case sourceURLs = "sourceUrls" }
 }
 struct TranscriptProvenance: Codable, Equatable, Sendable {
   var provider: String
@@ -119,6 +138,7 @@ struct RecordPage: Decodable, Sendable {
   var records: [ServiceRecord]
   var nextCursor: String?
   var total: Int
+  var tagScope: String? = nil
 }
 struct RecordResponse: Decodable, Sendable {
   var record: ServiceRecord
@@ -128,8 +148,15 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var version: Int
   var text: String
   var createdAt: String?
+  var assets: [ServiceAsset]? = nil
   var id: Int { version }
 }
+struct MessageReaction: Codable, Equatable, Sendable {
+  var actor: String
+  var emoji: String?
+  var updatedAt: String
+}
+struct MessageReactionResponse: Decodable, Sendable { var message: ServiceMessage }
 struct ServiceMessage: Codable, Identifiable, Sendable {
   var id: String
   var conversationID: String?
@@ -139,13 +166,15 @@ struct ServiceMessage: Codable, Identifiable, Sendable {
   var memorySources: [SourceReference]? = nil
   var agentID: String? = nil
   var spaceVersion: Int? = nil
+  var reactions: [MessageReaction]? = nil
+  var reactionVersion: Int? = nil
   var createdAt: String
   var status: String?
   enum CodingKeys: String, CodingKey {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, memorySources, spaceVersion, createdAt, status
+    case role, text, sources, memorySources, spaceVersion, reactions, reactionVersion, createdAt, status
   }
 }
 struct MessagePage: Decodable, Sendable {
@@ -153,9 +182,27 @@ struct MessagePage: Decodable, Sendable {
   var nextCursor: String?
   var conversationID: String? = nil
   enum CodingKeys: String, CodingKey {
-    case messages, nextCursor
+    case messages, nextCursor, runs
     case conversationID = "conversationId"
   }
+  var runs: [ServiceRun]? = nil
+}
+indirect enum MCPJSON:Codable,Equatable,Sendable {
+ case object([String:MCPJSON]),array([MCPJSON]),string(String),number(Double),bool(Bool),null
+ init(from decoder:Decoder)throws {
+  let c=try decoder.singleValueContainer()
+  if c.decodeNil(){self = .null}
+  else if let x=try? c.decode(Bool.self){self = .bool(x)}
+  else if let x=try? c.decode(Double.self){self = .number(x)}
+  else if let x=try? c.decode(String.self){self = .string(x)}
+  else if let x=try? c.decode([String:MCPJSON].self){self = .object(x)}
+  else{self = .array(try c.decode([MCPJSON].self))}
+ }
+ func encode(to encoder:Encoder)throws {
+  var c=encoder.singleValueContainer()
+  switch self{case .object(let x):try c.encode(x);case .array(let x):try c.encode(x);case .string(let x):try c.encode(x);case .number(let x):try c.encode(x);case .bool(let x):try c.encode(x);case .null:try c.encodeNil()}
+ }
+ var pretty:String {let e=JSONEncoder();e.outputFormatting = [.prettyPrinted,.sortedKeys,.withoutEscapingSlashes];return (try? String(decoding:e.encode(self),as:UTF8.self)) ?? "null"}
 }
 struct ServiceRun: Decodable, Sendable {
   var id: String?
@@ -166,8 +213,9 @@ struct ServiceRun: Decodable, Sendable {
   var agentID: String? = nil
   var spaceVersion: Int? = nil
   var error: RunError?
+  var toolRequests: [ChatToolRequest]? = nil
   enum CodingKeys: String, CodingKey {
-    case id, status, partialText, memorySources, spaceVersion
+    case id, status, partialText, memorySources, spaceVersion, toolRequests
     case messageID = "messageId"
     case agentID = "agentId"
     case error
@@ -232,6 +280,14 @@ private struct FailureResponse: Decodable {
   var error: Detail
 }
 
+// Preserve status for delivery decisions; product copy remains the service's
+// bounded message. Authentication is handled before this error is constructed.
+struct ServiceRequestError: LocalizedError {
+  let status: Int
+  let message: String
+  var errorDescription: String? { message }
+}
+
 struct ServiceClient: Sendable {
   static let recordPageSize = 30
   // Authentication belongs to each URLRequest. This pool retains connections,
@@ -272,7 +328,7 @@ struct ServiceClient: Sendable {
   func request<T: Decodable & Sendable>(
     _ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
     contentType: String = "application/json", idempotency: String? = nil, filename: String? = nil,
-    sha256: String? = nil
+    sha256: String? = nil, timeout: TimeInterval = 60
   ) async throws -> T {
     let url = baseURL.appendingPathComponent("api/v1").appendingPathComponent(path)
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -287,8 +343,9 @@ struct ServiceClient: Sendable {
     var req = URLRequest(url: target)
     req.httpMethod = method
     req.httpBody = body
-    req.timeoutInterval = 60
+    req.timeoutInterval = timeout
     req.setValue("application/json", forHTTPHeaderField: "Accept")
+    req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools")
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
     if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     if let expectedUserID { req.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
@@ -306,7 +363,7 @@ struct ServiceClient: Sendable {
       let message =
         (try? decoder.decode(FailureResponse.self, from: data).error.message)
         ?? "The service could not complete this request. Try again."
-      throw WorkspaceError.server(String(message.prefix(400)))
+      throw ServiceRequestError(status: http.statusCode, message: String(message.prefix(400)))
     }
     do { return try decoder.decode(T.self, from: data) } catch {
       throw WorkspaceError.invalidResponse
@@ -315,7 +372,7 @@ struct ServiceClient: Sendable {
   func json(_ value: [String: Any]) throws -> Data {
     try JSONSerialization.data(withJSONObject: value)
   }
-  func config() async throws -> ServiceConfig { try await request("config") }
+  func config() async throws -> ServiceConfig { try await request("config", timeout: 12) }
   func signIn(email: String, password: String, register: Bool = false) async throws -> AuthResponse
   {
     try await request(
@@ -329,7 +386,7 @@ struct ServiceClient: Sendable {
     try await request(
       "auth/exchange", method: "POST", body: json(["code": code, "client": "native"]))
   }
-  func session() async throws -> AuthResponse { try await request("auth/session") }
+  func session() async throws -> AuthResponse { try await request("auth/session", timeout: 12) }
   func setPassword(_ password: String) async throws {
     let _: EmptyResponse = try await request(
       "auth/email/password", method: "POST", body: json(["password": password]))
@@ -337,10 +394,11 @@ struct ServiceClient: Sendable {
   func logout() async throws {
     let _: EmptyResponse = try await request("auth/logout", method: "POST", body: json([:]))
   }
-  func records(cursor: String? = nil, query: String = "") async throws -> RecordPage {
+  func records(cursor: String? = nil, query: String = "", tag: String? = nil) async throws -> RecordPage {
     var items = [URLQueryItem(name: "limit", value: String(Self.recordPageSize))]
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
     if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+    if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
     return try await request("records", query: items)
   }
   func record(_ id: String) async throws -> RecordResponse { try await request("records/" + id) }
@@ -353,6 +411,10 @@ struct ServiceClient: Sendable {
       metadata["transcript"] = [
         "provider": provider, "derived": true, "original_asset_id": capture.asset?.id ?? "",
       ]
+    }
+    if capture.localMedia?.transcriptionFailed == true { metadata["transcription_failed"] = true }
+    if let duration = capture.localMedia?.durationSeconds, duration.isFinite, duration > 0 {
+      metadata["audio_duration_seconds"] = duration
     }
     if let view = capture.viewingAsset, let original = capture.asset {
       metadata["viewing_copy"] = ["asset_id": view.id, "source_asset_id": original.id, "derived": true]
@@ -384,7 +446,13 @@ struct ServiceClient: Sendable {
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
     return try await request("messages", query: items)
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false) throws -> Data {
+  func react(messageID: String, emoji: String?, id: UUID) async throws -> ServiceMessage {
+    let payload: [String: Any] = ["emoji": emoji.map { $0 as Any } ?? NSNull()]
+    let result: MessageReactionResponse = try await request("messages/" + messageID + "/reaction",
+      method: "PUT", body: json(payload), idempotency: id.uuidString)
+    return result.message
+  }
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
@@ -392,6 +460,7 @@ struct ServiceClient: Sendable {
     }
     var value: [String: Any] = ["id": id.uuidString.lowercased(), "text": text, "sources": refs, "request_ai": requestAI]
     if analyzeImages { value["analyze_images"] = true }
+    if allowReaction { value["allow_reaction"] = true }
     return try json(value)
   }
   func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil) async throws -> SendResponse {
@@ -421,6 +490,27 @@ struct ServiceClient: Sendable {
       filename: filename, sha256: sha256)
     return response.asset
   }
+  func transcribe(asset: ServiceAsset, id: UUID) async throws -> VoiceResponse {
+    try await request("voice/transcribe", method: "POST", body: json(["asset_id": asset.id]), idempotency: id.uuidString)
+  }
+  func liveCaptionSocket(owner: WorkspaceIdentity, clientID: UUID = UUID(), attempt: Int = 1) throws -> URLSessionWebSocketTask {
+    guard expectedUserID == owner.userID, token != nil,
+      (try? WorkspaceIdentity(baseURL: baseURL, userID: owner.userID).origin) == owner.origin,
+      var parts = URLComponents(url: baseURL.appendingPathComponent("api/v1/voice/live"), resolvingAgainstBaseURL: false)
+    else { throw WorkspaceError.notAuthenticated }
+    parts.scheme = parts.scheme == "https" ? "wss" : "ws"
+    guard let url = parts.url else { throw WorkspaceError.invalidServer }
+    var request = URLRequest(url: url); request.timeoutInterval = 5
+    request.setValue("Bearer " + token!, forHTTPHeaderField: "Authorization")
+    request.setValue(owner.userID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID")
+    request.setValue(clientID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-Caption-Client")
+    request.setValue(String(attempt), forHTTPHeaderField: "X-Tormie-Caption-Attempt")
+    return Self.transport.webSocketTask(with: request)
+  }
+  func transcribe(record: ServiceRecord, id: UUID) async throws -> RecordResponse {
+    try await request("records/" + record.id + "/transcript", method: "POST",
+      body: json(["expected_version": record.version]), idempotency: id.uuidString)
+  }
   func sync(cursor: String) async throws -> SyncPage {
     try await request(
       "sync",
@@ -438,6 +528,46 @@ struct ServiceClient: Sendable {
     try await checkAuthentication(status: status, data: data)
     guard (200...299).contains(status) else { throw WorkspaceError.invalidResponse }
     return data
+  }
+  /// Playback downloads to disk rather than materializing a recording in UI
+  /// memory. The temporary copy is owned by one player and never enters caches.
+  func audioPlaybackFile(asset: ServiceAsset, owner: WorkspaceIdentity) async throws -> URL {
+    let maximum = 30 * 1024 * 1024
+    guard expectedUserID == owner.userID,
+      (try? WorkspaceIdentity(baseURL: baseURL, userID: owner.userID).origin) == owner.origin,
+      asset.mimeType?.lowercased().hasPrefix("audio/") == true,
+      (asset.sizeBytes ?? 0) <= maximum, UUID(uuidString: asset.id) != nil else { throw WorkspaceError.invalidResponse }
+    var request = URLRequest(url: baseURL.appendingPathComponent("api/v1/assets/" + asset.id))
+    if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    if let expectedUserID { request.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
+    let (file, response) = try await Self.transport.download(for: request)
+    defer { try? FileManager.default.removeItem(at: file) }
+    guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
+    if !(200...299).contains(http.statusCode) {
+      let bytes = (try? Data(contentsOf: file)) ?? Data()
+      try await checkAuthentication(status: http.statusCode, data: Data(bytes.prefix(4096)))
+      throw WorkspaceError.invalidResponse
+    }
+    let result = try await Task.detached(priority: .utility) {
+      let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+      guard size > 0, size <= maximum, asset.sizeBytes == nil || asset.sizeBytes == size else { throw WorkspaceError.invalidResponse }
+      if let expected = asset.sha256 {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let chunk = try handle.read(upToCount: 65_536), !chunk.isEmpty { hash.update(data: chunk) }
+        guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == expected.lowercased() else { throw WorkspaceError.invalidResponse }
+      }
+      let ext = asset.mimeType == "audio/wav" ? "wav" : (asset.mimeType == "audio/mpeg" ? "mp3" : (asset.mimeType == "audio/ogg" ? "ogg" : "m4a"))
+      let target = FileManager.default.temporaryDirectory.appendingPathComponent("Tormie-Playback-" + UUID().uuidString + "." + ext)
+      try FileManager.default.moveItem(at: file, to: target)
+      #if os(iOS)
+      try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: target.path)
+      #endif
+      return target
+    }.value
+    if Task.isCancelled { try? FileManager.default.removeItem(at: result); throw CancellationError() }
+    return result
   }
   /// Automatic image previews use a bounded, memory-only reader. Original export keeps `bytes`.
   func previewBytes(asset: ServiceAsset, maximumBytes: Int = 8 * 1024 * 1024) async throws -> Data {
@@ -531,4 +661,33 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Se
     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
     completionHandler: @escaping (URLRequest?) -> Void
   ) { completionHandler(nil) }
+}
+
+struct ChatToolRequest:Decodable,Identifiable,Equatable,Sendable {
+ var id:String
+ var connectionID:String
+ var service:String
+ var tool:String
+ var arguments:MCPJSON
+ var status:String
+ var result:MCPJSON?
+ var error:MCPJSON?
+ var needsApproval:Bool{["pending","awaiting_approval"].contains(status)}
+ enum CodingKeys:String,CodingKey{case id,service,tool,arguments,status,result,error;case connectionID="connectionId"}
+ var statusLabel:String {
+  switch status{case "pending","awaiting_approval":"Permission needed";case "approved":"Allowed · waiting for service";case "running","dispatching":"Running on connected service…";case "complete":"External result";case "cancelled":"Cancelled · no further tool will run";case "denied":"Declined · no tool was run";case "failed":"Tool failed";case "uncertain":"Outcome unconfirmed · check the external service before trying again";default:"Status unavailable"}
+ }
+}
+enum ChatToolWire {
+ static func decision(approved:Bool)throws->Data{try JSONSerialization.data(withJSONObject:["approved":approved])}
+ static func route(runID:String,requestID:String)throws->String {
+  guard UUID(uuidString:runID) != nil,UUID(uuidString:requestID) != nil else{throw WorkspaceError.invalidResponse}
+  return "runs/"+runID+"/tools/"+requestID+"/decision"
+ }
+}
+extension ServiceClient {
+ func decideTool(runID:String,requestID:String,approved:Bool,key:String)async throws->ServiceRun {
+  let response:RunResponse=try await request(ChatToolWire.route(runID:runID,requestID:requestID),method:"POST",body:ChatToolWire.decision(approved:approved),idempotency:key)
+  return response.run
+ }
 }

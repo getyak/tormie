@@ -40,6 +40,15 @@ def main():
         "info": {"author": "xcode", "version": 1},
     }, indent=2) + "\n")
     (catalog / "Contents.json").write_text('{"info":{"author":"xcode","version":1}}\n')
+    watch_catalog = OUTPUT / "WatchAssets.xcassets"
+    watch_icon = watch_catalog / "AppIcon.appiconset"
+    watch_icon.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(icon / "AppIcon-1024.png", watch_icon / "AppIcon-1024.png")
+    (watch_icon / "Contents.json").write_text(json.dumps({
+        "images": [{"filename": "AppIcon-1024.png", "idiom": "universal", "platform": "watchos", "size": "1024x1024"}],
+        "info": {"author": "xcode", "version": 1},
+    }, indent=2) + "\n")
+    (watch_catalog / "Contents.json").write_text('{"info":{"author":"xcode","version":1}}\n')
     print("Prepared Tormie release artwork (brand assets only).")
 
 

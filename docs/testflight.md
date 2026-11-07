@@ -109,3 +109,282 @@ The [tag workflow](https://github.com/getyak/tormie/actions/runs/41560401788) al
 Repository checks, 358 Swift assertions, three Python fixture helper checks and three internal-distribution tests passed again before the local archive. The earlier simulator/functional UI evidence and cold timing outlier remain in [the fluidity report](native-fluidity-2026-11-03.md). Before the native upload, the private service was updated and the actual account-bound native transport decoded its live Agent/task/message responses; [the operation record](operations.md) documents the exact source overlay and existing test-suite limitations.
 
 The build is installable in the existing internal group. Physical installation, finger feel, microphone/speaker, haptics, VoiceOver and native OAuth completion remain unverified. Connect to the approved private network before signing in.
+
+## 0.1.9 recording update candidate — November 3, 2026
+
+The owner requested another TestFlight update. The candidate starts from 0.1.8/main and includes the native recording panel, shared toolbar hold gesture, upward hands-free lock, reversible left-slide cancellation and expand-only card hold. Existing reading, Agent and account boundaries are preserved; unrelated work in the older checkout is excluded. English testing notes identify the new gestures. See [the scoped release record](native-recording-0.1.9.md).
+
+Fresh local verification passed 362 Swift checks, three Python fixture helper checks, all 306 repository tests, three internal-distribution checks, repository checks, the simulator build and three functional simulator UI tests. A failing reading-header check caught and verified the correction of a modifier-order integration regression before publication. The final signed Release archive and internal-only IPA export for 0.1.9/build 1010 passed. This candidate entry does not claim upload, Apple processing or Private Preview availability.
+
+## 0.1.9 verified local publication — November 3, 2026
+
+Tag `v0.1.9` identifies source `7411d4921d2e5cb1993f098960476e580ccdc1e8` from [PR #16](https://github.com/getyak/tormie/pull/16), open at publication. The final signed archive/export passed identity, version, signature and excluded-prototype checks. The 11,034,659-byte IPA has SHA-256 `6984c4d2c3fc5954b8b0306df6ad732bb7f08e5d9e9da4dcc235d5995c4f1fbd`.
+
+Local upload of **0.1.9 / build 1010** succeeded without errors at 04:13:18 UTC. Independent readback at 04:24:28 UTC confirmed Apple **VALID**, audience **INTERNAL_ONLY**, existing **Private Preview** membership and **IN_BETA_TESTING**. The English testing notes exactly match the committed version. Automatic distribution remains enabled with no public link, new testers, external review or App Store submission.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41576567910) allocated sequence 10/build 1010 but GitHub's payment/spending restriction prevented runner allocation and every job step. Local signing/export/upload supplied the verified publication. The tag remains unchanged; no billing, repository protection, audience or private-service setting was altered. This is not a successful hosted-workflow claim.
+
+Fresh native checks, simulator compilation and all three functional UI tests passed after the final reading-header correction; the complete 306-test repository suite and release checks also passed. See [the release record](native-recording-0.1.9.md) for scope and evidence. The build is installable by existing internal testers; physical installation, audio quality, finger/haptic feel, VoiceOver, external keyboard and native OAuth remain separate acceptance work.
+
+## 0.1.10 publication preparation — November 3, 2026
+
+The owner explicitly requested publishing the GET-372 navigation/capture work in PR #18. Remote tag `v0.1.9` already exists for the separate recording-panel candidate, so this work prepares **0.1.10** without moving or reusing that tag. The release notes describe return controls, continuous paging, direct capture with Undo, derived live captions and quick photo selection. The reading-header modifier-order correction from the 0.1.9 candidate is also preserved.
+
+This entry records preparation only. The latest implementation's prior native tests/build and final static review do not establish final-candidate acceptance or publication. On the owner's renewed request, both final-head GitHub jobs were retried once; both were rejected before runner allocation again because of recent account payment failures or insufficient spending allowance. The incident-owned local heavy-work pause remains active; the safe-cache dry run found no candidates, and routine/deep maintenance remained in its existing cooldown. No billing/protection setting, pause marker, tester audience or released tag was changed.
+
+Signed archive/export, upload, Apple processing and Private Preview installability remain unperformed for 0.1.10. The existing local publication tooling and internal group remain the intended path once the final candidate can be verified. No App Store publication is claimed.
+
+## 0.1.10 local release gate — November 3, 2026
+
+After the preparation checkpoint above, the owner explicitly approved one serial
+local acceptance and publication run while preserving the global host pause.
+The frozen native source `a0670ca5dfb4c124d957981d34952e686d58f60d` passed all 14 optimized synthetic UI cases,
+392 Swift checks, three fixture checks, five runner checks and three distribution
+checks. The service/Web suite passed 305 tests, failed zero and skipped one
+optional FFmpeg path-discovery check; repository static checks passed. First
+failures, corrections, browser selection and device limits are recorded in
+[the capture verification record](native-capture-2026-11-03.md).
+
+GitHub billing still prevents hosted CI execution. The owner-approved passing
+local checks are the publication basis; no hosted status or repository
+protection is changed. A compatible Tormie profile uses an existing distribution
+certificate with the previous entitlements. Signed upload, Apple processing and
+internal-group availability will be recorded from their actual receipts.
+
+## 0.1.10 verified Private Preview publication — November 3, 2026
+
+[PR #18](https://github.com/getyak/tormie/pull/18) merged normally at
+`fccf481c191d0d6c4941680a2f05face4586a827`. Immutable tag `v0.1.10` identifies
+that source. Its iOS, release-tooling, service and Web trees match the locally
+verified source `a0670ca5dfb4c124d957981d34952e686d58f60d`; the final difference
+is verification documentation.
+
+The local Release archive, signature validation, App Store Connect export and
+upload succeeded for **0.1.10 / build 1011**. The IPA is 11,457,770 bytes with
+SHA-256 `56b8ad5a3dccbfc0e18d88aa884ffb4ff06f73c459eedec0eeff484f95467b35`.
+Bundle/version checks and excluded-prototype checks passed. The first signing
+attempt was cancelled at a login-keychain prompt. The successful attempt reused
+the exact existing team distribution identity in its CI signing keychain; the
+original search list and locked state were restored without changing login ACLs.
+
+Apple readback confirmed **VALID**, **INTERNAL_ONLY**, membership in the existing
+automatic **Private Preview** group, and **IN_BETA_TESTING**. The committed English
+testing notes match Apple's stored text. The post-upload distribution poll first
+timed out on an Apple API request; independent readback and the resumed existing-
+build verification then passed. This was not an additional upload. No tester,
+public link, external beta review or App Store submission was added.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41657444145)
+allocated sequence 11/build 1011 and later finished cancelled before runner
+allocation (`runner_id=0`, zero executed steps). Other hosted checks were
+rejected before runner allocation for billing.
+This release used the owner's explicitly approved serial local acceptance basis;
+no hosted success status, protection setting, billing configuration or old tag
+was changed. The full local results and first failures remain in
+[the capture verification record](native-capture-2026-11-03.md).
+
+Installation and connected behavior still use the approved private network.
+Physical microphone/ASR/Photos permission flows, VoiceOver speech, haptics and
+device frame pacing remain separate acceptance under GET-367.
+
+## 0.1.11 voice release gate — November 4, 2026
+
+The owner requested merge and publication of GET-376. One serial local run retained the global pause and existing Simulator. Local verification passed 315 service/Web/tooling tests with one optional FFmpeg discovery-path skip, 432 Swift checks, three fixture checks, five audit-runner checks, three distribution checks, the complete Simulator build and all 14 optimized synthetic UI cases. First failures and corrections are retained in [the voice verification record](native-voice-refinement-2026-11-04.md). Independent review found no remaining actionable P0/P1/P2.
+
+GitHub account billing/spending restrictions still prevent hosted checks from executing. These actual passing local checks and the owner's publication request are the release basis; no hosted success, protection/billing change or old-tag move is used. Version 0.1.11 targets only the existing Private Preview internal group. Signing/upload, Apple processing, group availability and the private-service activation will be recorded from their actual receipts.
+
+## 0.1.11 verified Private Preview publication — November 4, 2026
+
+[PR #20](https://github.com/getyak/tormie/pull/20) merged normally using the repository's supported squash method at `0a486d3dbcb3e852ed3baa5881acc87bfbd1df8d`. Immutable tag `v0.1.11` identifies that source. Its tree matches the reviewed PR head; production code matches the locally accepted native source `fc8157f`, with subsequent differences limited to acceptance documentation and the private-service overlay record.
+
+The local Release archive, signature/bundle validation, internal App Store Connect export and upload succeeded for **0.1.11 / build 1012**. IPA size: 11,613,329 bytes; SHA-256 `c9d226cf7cbe6f5e7af9bf0c8aa74091e86bfef53d19ad174ad6f12fae361bbd`. The existing exact team distribution identity and compatible installed Tormie profile were reused. The prior keychain search list and locked state were restored; login ACLs were unchanged.
+
+Apple independently reports **VALID**, **INTERNAL_ONLY**, membership in the existing automatic **Private Preview** group and **IN_BETA_TESTING**. The stored English testing notes match the committed 0.1.11 notes. The uploaded build was read back without another upload. No tester, public link, external beta review or App Store submission was added. This establishes internal-group availability, not a new physical-device installation.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41708580421) allocated sequence 12/build 1012 and was cancelled while queued, without a runner or executed steps, to avoid duplicate local/hosted publication. The final PR service/Web check [41708401436](https://github.com/getyak/tormie/actions/runs/41708401436) failed before runner allocation with GitHub's explicit billing/spending annotation. Publication uses the documented passing local basis; no hosted success, billing/protection setting change or old-tag movement is claimed.
+
+The private service now runs the reviewed `20261104-voice-011-f89fdd6-overlay` over the prior resident release, with the previous release retained for rollback. Backup and independent copied restore checks passed before activation. Atomic current-link replacement and a targeted SIGTERM were followed by a different PID whose working directory matches the candidate. Existing capabilities and runtime environment were read back unchanged; Doubao live captions are available. Stable dependency roots and the prior resident release remain retained.
+
+A dedicated assistant test session verified private-network HTTPS → WebSocket → real Doubao using only newly generated synthetic Chinese/English audio: 14 caption updates, both languages recognized with no language override. No record/history was read, written or submitted to a model; that smoke session was revoked. This is a bounded service/provider check, not microphone quality, broad ASR accuracy or latency evidence. Physical audio, hardware interruptions, VoiceOver speech, haptics and frame pacing remain under GET-367.
+
+## 0.1.12 publication preparation — November 4, 2026
+
+The owner requested synchronizing local source, merging all open PRs and publishing another internal preview, tracked in GET-384. Historical release PR #16 was reconciled against current main and merged as `7b23ff8`; its final diff adds only the missing 0.1.9 publication history. All runtime files retain their newer main implementations. PR #24 integrates GET-379 through GET-383: system capture entrances, original-only Share staging, deliberate background recording with Live Activities and private exact-version reminders. Updated English testing notes identify 0.1.12 and retain the voice and persistent-session checks.
+
+Independent review found and verified corrections for a late recording completion clearing a replacement session, file-backed plain-text shares losing their bytes, escaped text producing unreadable frozen receipts, retained recording audio sessions and metadata exceeding the existing API budget. Original bytes and selected text remain separate. Oversize checkpoints leave the prior readable receipt intact. The review of the final fixes found no remaining actionable P0/P1/P2.
+
+The complete service/Web/tooling suite passed **324 tests, zero failures and one optional FFmpeg path-discovery skip**. The first attempt reused a dependency installation missing `ws`; the matching existing installation was then reused. Two legacy offline fixtures were corrected to revoke the former account before automatic reconnection, retaining the original-byte, account-isolation and deduplication assertions. No Web runtime behavior was changed by that fixture correction.
+
+Native acceptance passed **438 printed assertions**, three fixture helpers, four focused system host suites, five interaction-runner checks, two profile/export tests and three internal-distribution checks. The complete unsigned Simulator build includes the main app, Widget/Live Activity and Share targets. The separate actual Simulator Keychain check passed verified cold restoration, renewal, transient network recovery, identity drift and explicit logout. The optimized synthetic interaction run remains a separate gate.
+
+The first interaction run passed 13 of 14 cases. Its recovered-voice case saved the complete caption and checksum-matching original, but a fixed synthetic capture date placed the record at position 112 outside the virtualized first page. The QA fixture now records its capture time once and preserves it through recovery. A subsequent run exposed a real historical-conversation jump: content-size changes were re-anchoring a partly visible message to its top. The client now preserves the native reading offset whenever bottom following is paused. The failed run was stopped after recording that defect; the harness also resets synthetic delay during teardown so a failed case cannot leave later cases artificially slow. The original viewport assertion remains unchanged.
+
+Both targeted regressions then passed on `14d713e`: delayed updates preserve historical reading, and a recovered voice original retains its caption and playback after restart/send. The final complete interaction suite and incremental application/extension build run separately on the same runtime source before merge/publication.
+
+A later complete run passed its first eleven cases, then stopped producing frames after the first interactive keyboard-dismissal swipe. The exact QA process stayed near 99% CPU; all 738 sampled main-thread stacks were inside SwiftUI graph/lazy-layout updates. The owned failed run and QA process were stopped without changing the shared Simulator. Conversation scrolling now dismisses the keyboard immediately instead of progressively resizing it during the drag. The original keyboard/draft, paused-history and Return to Latest gestures/assertions all passed on `78886fc`; the formerly hung case completed in 33.8 seconds. This is bounded Simulator evidence, not a general device-performance result or proof of a particular framework implementation defect.
+
+The final full optimized run on `78886fc` passed **all 14 interaction cases with zero failures** in 378 seconds. Both the historical-reading regression and keyboard-dismissal/Return to Latest case passed again in that complete run, followed by rapid page reversal and recovered voice caption/send/playback. The final main-app/Widget/Share Simulator build also passed. Subsequent candidate differences are release evidence only; the signed publication must verify equality with this accepted runtime source.
+
+The owner explicitly approved one serial local acceptance/publication run while preserving the incident-owned global pause and existing Primary iPhone. Hosted jobs still fail before execution because of GitHub account billing or runner capacity; these local results do not claim hosted success or change billing/protection settings. The current Apple readback reports 0.1.11/build 1012 as the newest upload. The next release is intended to use 0.1.12/build 1013, without moving any existing tag.
+
+The owner confirmed the new capture App Group and its association with only the app, Widget and Share identifiers. Three active App Store profiles were generated, decoded and verified against their exact bundle/team, capture group and the existing distribution certificate; Apple sign-in remains enabled for the app. The matching encrypted repository release inputs were updated. No new certificate/private key was created. No new tag, signed archive/export, upload, Apple processing or 0.1.12 group availability is claimed by this preparation entry. The existing private service and internal audience remain the release boundary; physical system-surface acceptance is still separate.
+
+## 0.1.12 verified Private Preview publication — November 4, 2026
+
+[PR #24](https://github.com/getyak/tormie/pull/24) merged at `38988d227d4a296403bf9ad6b70e6a4982dd67cb`. Immutable tag `v0.1.12` identifies that source. Its complete tree matches reviewed head `7a86cf2`; its native, release, service, Web and test code matches accepted source `78886fc`. Historical publication PR #16 also merged, preserving the newer runtime code. The first-failure and final acceptance evidence above remains part of this release record.
+
+The local Release archive and App Store Connect export succeeded for **0.1.12 / build 1013**. Archive signatures and the exported app, Widget/Live Activity and Share bundles were independently checked for their exact identifiers, version/build and capture-group provisioning. Prototype fixtures are excluded. The IPA is **12,507,723 bytes**, SHA-256 `7a73c04336d3dfbb7c15ed9207b83da0e0370f2d21f1c81dbd02196f6de88a27`. The existing distribution identity was reused; the prior keychain search list and locked state were restored and verified before uploading. Login ACLs were unchanged.
+
+Upload completed without errors. Independent Apple readback at **03:00 UTC on November 4** confirmed **VALID**, **INTERNAL_ONLY**, membership in the existing automatic **Private Preview** group and **IN_BETA_TESTING**. The stored English testing notes exactly match the committed 0.1.12 notes. The upload was performed once; processing and group availability were checked separately. No tester, public link, external beta review or App Store submission was added.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41762811928) allocated sequence 13/build 1013 but failed before runner allocation with GitHub's billing/spending annotation; its release job executed zero steps. Publication used the owner's explicitly approved serial local acceptance, signing and upload path. No hosted success, billing/protection change or old-tag movement is claimed. The three verified profiles are also configured as encrypted release inputs for future hosted runs.
+
+The complete service/Web/tooling suite passed 324 tests with zero failures and one optional FFmpeg discovery-path skip. Native verification includes 438 printed assertions, four system host suites, fixture/runner/signing/distribution checks and actual Simulator Keychain recovery. The final app/extension build and all 14 optimized synthetic interaction cases passed on the accepted runtime. This establishes source acceptance and internal TestFlight availability; it does not establish a physical-device installation, system discovery, notification delivery, background microphone behavior, accessibility speech or hardware frame pacing. Connect to the approved private network before signing in. The existing private service was not deployed by this publication.
+
+## 0.1.13 publication preparation — November 4, 2026
+
+The owner requested publication after merging the chat refinement. PR #27 is already merged at `1a91cc77d314d0630228cb2344ed4bd932f435da`, after voice/card PR #26 at `2da2cf1`. This candidate starts from that current main. English testing notes cover distinct chat bubbles, stable reply/keyboard/history behavior, native Markdown, explicit quote replies, focused voice choices and card actions. Existing system-capture, original-recovery and account boundaries remain part of the notes.
+
+The combined source exposed leftover conflict markers and a missing function boundary in the optional interaction suite. Both sets of UI cases are retained. The real-reply observation now also instruments the merged native List's settlement callback, preserving the existing unique-response/native-viewport assertion. These are QA integration corrections; product runtime source remains equal to the merged main at this preparation checkpoint.
+
+Hosted jobs still cannot start because of GitHub account billing/spending restrictions. As in the preceding documented local releases, the owner's publication request authorizes one serial local acceptance, signing and publication run while preserving the global host pause and existing Primary iPhone. It does not change hosted check results, billing, repository protections or existing tags. The complete merged-source checks, signed archive/upload and actual Apple processing/group readback must be recorded before claiming availability. Distribution remains limited to the existing automatic Private Preview internal group and approved private service, without new testers, public links, external review, service deployment or App Store submission.
+
+### 0.1.13 merged-source acceptance
+
+Actual combined-source compilation also exposed missing focused-record callbacks in LiveRecords. The PR26 focus, saved-transcription retry and shared-state arguments were restored, and the large workspace expression was split without changing modifier order. A completed host run reached every preceding group before the newly added saved-voice command failed to include ChatMarkdown; the dependency was corrected and that final group passed all 15 checks. Earlier groups and their source files remained unchanged. Together these runs cover every native host suite, including 25 Markdown, 6 timeline and 13 reply-handoff checks. First compiler failures and the corrected final-group result remain separate.
+
+The first complete optimized UI run then exposed an outgoing focus overlay swallowing the next background tap and a history control that did not appear despite native distances above one viewport. The overlay now releases hit testing/accessibility immediately on close. The conversation reads its presentation flags in its owning body before deferred reader/inset construction. Diagnostic events confirmed that the failing history case was paused and over 2,100 points from the bottom with a 698-point viewport; the observation-dependency explanation is an evidence-supported inference, not a framework-wide conclusion. Temporary diagnostic state reads were removed before acceptance. Keyboard cases type and delete a real character, require visible software keys, use bounded physical drags to browse far enough back and explicitly verify keyboard disappearance. Distance thresholds and newest-message/native-bottom assertions were retained.
+
+Clean accepted runtime source `2f9846513997f3581e53e7f4e2abc07aa625404c` passed the production Simulator app, app/Widget/Share build and actual Simulator Keychain recovery. The full optimized interaction run `release013f` executed 25 cases: **21 passed, 4 optional live-session cases skipped, 0 failures**, in 503.7 seconds. It covers both merged feature sets, paused history, repeated real software-keyboard dismissal, focus actions and request-correlated native bottom following. The four live cases require separately prepared credentials and were deliberately not replaced with a loopback claim. The earlier genuine provider/quote demonstrations remain revision-scoped evidence in the chat record.
+
+The service/Web/tooling suite passed **324 tests, 0 failures and 1 optional FFmpeg path-discovery skip**. Repository checks, five runner tests, two signing/profile tests and three internal-distribution tests passed. An independent read-only review of the accepted integration found no remaining confirmed P0/P1 and no weakened relevant assertion. The global pause hash was preserved, and the borrowed Primary iPhone was left booted. Subsequent release-preparation differences are documentation only; signing must verify native/release/source equality with this accepted commit. Upload and Apple availability are still separate gates at this checkpoint.
+
+
+## 0.1.13 verified Private Preview publication — November 4, 2026
+
+[PR #28](https://github.com/getyak/tormie/pull/28) merged normally at `0857c4b86b9bd0d103ea23abc305d55e6b9658bf`. Immutable tag `v0.1.13` identifies that source. Its complete tree matches the reviewed preparation head; its executable native, release, service, Web and test sources match accepted runtime `2f9846513997f3581e53e7f4e2abc07aa625404c`. The preceding merge integration failures and their corrections are retained in the acceptance record above.
+
+The local Release archive and internal App Store Connect export passed for **0.1.13 / build 1014**. The archive and exported main app, Widget and Share bundles were checked for their exact identifiers, version/build, signatures and capture App Group. Prototype fixtures are excluded. IPA size is **12,851,291 bytes**, SHA-256 `1b2ccce5725308ae1f8419f33251b94ae189042c097c5b98af0f6de2aa43a6dc`. The existing exact distribution identity and compatible profiles were reused. The original keychain search list and locked state were restored and verified; login ACLs were unchanged.
+
+Upload completed once with no errors. Independent Apple readback at **15:37:18 UTC on November 4** confirmed **VALID**, **INTERNAL_ONLY**, membership in the existing automatic **Private Preview** group and **IN_BETA_TESTING**. The stored English testing notes exactly match the committed notes (SHA-256 `3543d4e539c445eb7884c7623130e104286a86413d89ffea4acfecdc64df4811`). The first processing query encountered a transient TLS connection reset; resumed verification read the existing uploaded build and did not upload again. No tester, public link, external beta review or App Store submission was added.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41857381082) allocated sequence 14/build 1014 and was cancelled while queued to prevent duplicate local/hosted publication. Readback confirmed no runner allocation and zero executed steps. Hosted billing/capacity restrictions remain; this release uses the owner's documented local acceptance/publication request, without changing check statuses, billing, protections or old tags. The incident-owned global pause and existing borrowed Simulator were preserved.
+
+This delivers the merged chat bubbles/Markdown/quotes, focused voice/card interactions and verified integration corrections. It establishes internal TestFlight availability, not physical installation, microphone/ASR quality, haptics, VoiceOver speech or hardware frame pacing. The existing private service and internal audience remain unchanged; connect to the approved private network before signing in.
+
+
+## 0.1.14 publication preparation — November 5, 2026
+
+The owner requested merging GET-389 and publishing its internal TestFlight update after the implementation review. PR #30 supplies populated-entry/scrolling improvements, quiet bubbles and grouped/revealed time, held-message actions and selection, native attachment panels, durable attachment captions and a writing entry that survives dock collapse. The new server reaction contract and constrained Agent tool remain separate service source work; the current private service does not advertise message_reactions, so those native controls remain capability-gated until a separately authorized service deployment.
+
+The renewed merge/publication request follows the existing documented one-run serial local acceptance/signing/publication path while retaining the incident-owned pause and the borrowed Primary iPhone. This is not hosted-CI success and changes no check status, protection, billing, service deployment or existing tag. The current Apple preflight reports 0.1.13/build 1014 as the newest build. Version 0.1.14/build 1015 is the next candidate; full native/release checks, signed source equality, upload, Apple processing and existing Private Preview group availability must be verified before publication is claimed.
+
+
+### 0.1.14 accepted native source
+
+[PR #30](https://github.com/getyak/tormie/pull/30) merged normally at `d36907b7a5aa8c7c9773b01d8ae2ea487233669d`. Its complete tree matches reviewed head `3926fbf`; executable sources match accepted runtime `5995c83160506ff3d184c3ab972642a20adf0fdf`. The first interaction failure and recovery-label correction are retained in [the everyday-chat record](everyday-chat-2026-11-04.md).
+
+Final local acceptance passed **509 printed native host checks**, four named system host suites, the production main App/Widget/Share Simulator build and seven actual Simulator Keychain/session scenarios. The complete optimized Simulator rerun executed **26 cases: 22 passed, 4 optional real-session cases skipped, 0 failures**, in 525.551 seconds. The complete service/Web/tooling suite passed **335 tests with 1 optional FFmpeg discovery-path skip and 0 failures** (336 total); repository, runner, signing/profile and internal-distribution checks passed. Independent source and actual Simulator screenshot reviews found no remaining required correction. Hosted GitHub execution and ECC Tools scanning remain unavailable, and no successful hosted run or external audit is claimed.
+
+This release preparation changes only testing notes and documentation relative to the merged accepted code. The existing App, Widget and Share profiles were validated for exact bundle/team, capture App Group and the existing distribution certificate. Signed archive/export, upload, Apple processing and Private Preview membership/installability remain separate next steps. Existing service capabilities, internal audience, pause marker and device state remain unchanged.
+
+
+## 0.1.14 verified Private Preview publication — November 5, 2026
+
+[Feature PR #30](https://github.com/getyak/tormie/pull/30) merged at `d36907b7a5aa8c7c9773b01d8ae2ea487233669d`. [Release preparation PR #32](https://github.com/getyak/tormie/pull/32) merged normally at `004c3064ebeaa09904d2af49aae5b25ea60c43a2`; immutable tag `v0.1.14` identifies that exact source. Its complete tree matches reviewed preparation head `9eb6b40`. Executable sources match accepted runtime `5995c83160506ff3d184c3ab972642a20adf0fdf`, with only testing notes and documentation changed afterward. The final local acceptance results and first interaction failure/correction are recorded above.
+
+The local Release archive and internal App Store Connect export succeeded for **0.1.14 / build 1015**. The archived and exported App, Widget and Share bundles were independently checked for exact identifiers, version/build, distribution signatures, Apple sign-in and the capture App Group. Prototype fixtures are excluded. IPA size is **13,063,588 bytes**, SHA-256 `76a1191ac86a7016a9bc93196de350a3adaa9a79083436a409d90342a113ef7f`. The existing matching distribution identity and profiles were reused. An initial temporary signing helper passed the wrong `usePassword` flag and stopped at an unexpected system dialog before any archive started. That owned attempt was terminated, its original keychain state restored and verified, and the flag corrected against the installed SDK header. Independent review checked the correction. The successful run then restored and read back the original keychain search list and locked state; login ACLs were unchanged. Both attempt/restoration receipts are retained.
+
+Upload succeeded once with no errors. Independent Apple readback at **17:51:36 UTC on November 4** confirmed **VALID**, **INTERNAL_ONLY**, membership in the existing automatic **Private Preview** group and **IN_BETA_TESTING**. The stored English testing notes exactly match the committed notes, SHA-256 `60a34e5c01321a9a59ee65f11cae07b44cb4f70ce14380421e9864406eb44221`. No tester, public link, external beta review or App Store submission was added.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41878795846) reserved sequence 15/build 1015. Cancellation was requested while queued; aggregate API status lagged the completed release job. Final readback confirms **cancelled**, no allocated runner and zero executed steps. Publication used the owner's documented serial local acceptance/signing/upload path, without claiming hosted success or changing billing, protections or existing tags. The incident-owned pause and borrowed Primary iPhone were preserved.
+
+This establishes internal TestFlight availability for the quieter conversation, time reveal, held-message actions, native attachment panel, durable captions and writing entry. The private service was not deployed and still does not advertise `message_reactions`; native reaction controls remain capability-gated until the matching service is rolled out separately. Synthetic Simulator and source acceptance do not establish physical installation, hardware frame pacing, Photos-library permission behavior, VoiceOver speech or real-provider response quality. Connect to the approved private network before signing in.
+
+
+## 0.1.15 photo access and sharing preparation — November 5, 2026
+
+The owner explicitly selected verification and inclusion of [photo access PR #34](https://github.com/getyak/tormie/pull/34) (GET-393) and [composed sharing PR #35](https://github.com/getyak/tormie/pull/35) (GET-394) in the next internal TestFlight release. [GET-395](https://linear.app/getyak/issue/GET-395/publish-photo-access-and-beautiful-sharing-to-testflight) tracks the integrated release. Watch PR #31 is outside this candidate.
+
+The isolated candidate starts from main `81030f3`, integrates photo-access head `189781e` and sharing head `831cfec`, and retains both decision entries after their documentation conflict. English testing notes now cover direct first-use Photos permission, denied/limited/full behavior, local card previews and full-text pagination, selected-message privacy, system sharing recovery and existing original export. There is no server API or private-service deployment change in these two PRs.
+
+Initial integrated static checks and three selected-content/pagination host tests passed. Full service/Web tests, native host suites, the production App/Widget/Share Simulator build, focused Photos/sharing runtime acceptance, independent review, merge, signing, upload and Apple readback remain pending. The global incident pause remains active. Hosted Actions failures must not be reported as passing or silently bypassed; record the actual authorization and evidence before proceeding. This entry is preparation, not publication.
+
+
+The integrated source review subsequently found and fixed a Web text-size/detail-toggle reflow race. Its real Chromium regression failed before the fix and passed afterward; independent patch review found no remaining confirmed P0/P1/P2. Five runner evidence/identity regressions, two signing-profile regressions and three internal-distribution checks passed. The integrated candidate is [draft PR #36](https://github.com/getyak/tormie/pull/36). Full native and service/Web acceptance and publication remain pending. The owner subsequently removed the global AGENTS.md pause-only-light-work restriction and supplied replacement instructions. Serial local acceptance continues under the existing release request, preserving the pause marker, resource floor and device serialization. Hosted checks and repository merge gates remain separate and must retain their actual states.
+
+
+## Apple Watch candidate — November 5, 2026
+
+GET-390 adds a single-target native Watch app (`com.tormie.app.watchkitapp`) to the iPhone release scheme. It is embedded in `Watch/TormieWatch.app` with a matching version/build and the exact iPhone companion identifier. Widget and Share extensions remain in `PlugIns`. The archive validator requires the exact Watch directory and rejects apps misplaced in `PlugIns`.
+
+The Watch target uses its own App Store profile: `TORMIE_WATCH_PROFILE_PATH` locally or encrypted `TORMIE_WATCH_PROFILE_BASE64` in CI. The profile must match the existing team's exact distribution certificate. Unlike the iPhone capture extensions, Watch does not use the iPhone App Group or receive authentication credentials. Provisioning setup is complete locally and the dedicated Watch profile secret was synchronized to the existing hosted release workflow. This configuration does not establish that hosted verification or publication executed. No secret/profile belongs in Git.
+
+Run `sh apps/watch/test.sh` and `sh apps/watch/check-types.sh` alongside the existing native verification. `sh apps/watch/render-gallery.sh <artifact>` produces explicitly labeled synthetic macOS layout previews; it is not Watch Simulator or device evidence. A real paired Watch/iPhone remains necessary for WatchConnectivity file/user-info acceptance.
+
+This checkpoint does not claim an upload or choose a reserved release version/build. See [the Watch implementation record](apple-watch-2026-11-05.md). The incident-owned pause remains in place; the existing Private Preview audience and private service remain unchanged.
+
+## Apple Watch local release gate — November 5, 2026
+
+The owner explicitly authorized continuing full serial acceptance and publication to the existing internal group. The final local run passed 509 native host checks plus four system suites, 114 Watch assertions, seven Simulator Keychain scenarios, three profile tests, three distribution tests, five runner tests, static checks, device SDK types, the generic four-target device build and the production iPhone/Watch Simulator build. The repository suite passed 335 tests, skipped one optional path-discovery check and failed zero. Optimized iPhone UI passed 22 cases with four optional live-service skips; final Watch UI passed all four cases on Series 10 42mm/watchOS 26.5.
+
+Actual Watch screenshots and strict frame assertions verified readable mixed-language captions, a stable Finish action, AX2 paused-text retry, offline recovery and complete connection guidance. Synthetic caption scenes test layout rather than provider or microphone behavior. First failures and corrections remain in [the Watch implementation record](apple-watch-2026-11-05.md). Independent final source and screenshot reviews found no remaining confirmed P0/P1/P2. All four exact App Store profiles use the existing team and distribution certificate.
+
+The initial candidate was 0.1.15/build 1016, tag `v0.1.15` at `b65f764`. Its local archive/export and signature checks passed, but upload failed before a delivery receipt. Explicit Apple validation then returned **90680**, requiring the Watch app under `Watch/` instead of `PlugIns/`. The local embed/signature checks and initial review missed this distribution requirement. The project and archive validator are corrected; five signing/package tests now cover wrong directory, duplicate placement, companion, version and platform. Apple's [bundle structure documentation](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle) confirms the required directory.
+
+The failed immutable tag is retained. The corrected candidate is 0.1.16, with a newly allocated workflow build number. Archive/export, Apple validation, upload and VALID/INTERNAL_ONLY/Private Preview/IN_BETA_TESTING must be verified again. Runtime Swift sources are unchanged by the packaging correction; the final Simulator UI evidence remains scoped to those identical files. Hosted billing failures remain distinct from passing local acceptance; no check status, billing, protection, private service or existing audience is changed. Physical Watch/iPhone installation, transport, audio, provider quality, mirrored notifications, haptics and battery remain device acceptance.
+
+
+## GET-395 preserves the published Watch release
+
+While local sharing/Photos acceptance was running, independent Apple preflight reported 0.1.16/build 1017 as the newest valid build. PR #31 records its Watch publication from immutable source `249fb85`. The next candidate therefore preserves that exact published Watch source and packaging instead of removing the Watch app in a newer iPhone upload. This does not introduce additional Watch feature changes. GET-395 integrates `v0.1.16`, retains both native build-file lists and both release histories, and updates the new testing notes to 0.1.17. The first iPhone UI round had two test-locator failures; its complete first evidence is retained. The final combined source must be reverified before signing/upload. Hosted CI and merge remain separate blocked states.
+
+
+## 0.1.17 accepted combined candidate — November 5, 2026
+
+[GET-395 / PR #36](https://github.com/getyak/tormie/pull/36) combines direct first-use Chat Photos permission (PR #34), composed note/message/conversation sharing (PR #35) and the unchanged Watch runtime and packaging already published as 0.1.16. Accepted executable source is `e9d6b138219bdcbf1240935aed702f5edb3d977d`. Independent integration review verified the published Watch runtime files, preserved Photos/sharing code and the build-file union; there is no new Watch feature change. The full service/Web suite passed **342 tests, one optional local FFmpeg conversion skip, zero failures**. Native host checks passed **509 printed checks plus named sharing/system suites**; Watch host checks passed **114 assertions**. iPhone/extension and Watch device-SDK types, the production four-target Simulator build and **seven Keychain/session scenarios** passed. Five runner regressions, five signing/package regressions, three internal-distribution tests and four local allocation/cleanup helper checks passed.
+
+The final optimized iPhone Simulator run executed **29 cases: 25 passed, four optional real-service cases skipped, zero failures**, in 615.328 seconds. The earlier full round's two locator failures are retained separately: en-SG uses the curly-apostrophe “Don’t Allow”, and XCTest marked a format picker behind the fixed export footer as hittable. The test now identifies the Photos-specific request and scrolls the picker above the footer before tapping; product permission assertions were not removed. The focused combined-source rerun passed four cases before the complete green rerun.
+
+The actual system activity received 1080×1080, 1080×1350 and 1080×1920 PNGs; cancellation removed all three corresponding generated directories and allowed retry. Production renderer acceptance produced 37 PNGs across 18 style/format layouts, preserved every UTF-16 text range and retained one-page short-note composition. Only explicitly synthetic content was used. Limited-photo selection, changing authorization in Settings, physical installation/audio/haptics/VoiceOver/frame pacing and paired-device Watch transport remain outside this evidence. The published Watch runtime remains identical; this session does not claim another Watch UI run.
+
+The owner removed the global pause-only-light-work restriction. The incident marker, shared Primary iPhone and resource floor remain preserved; only completed task-owned rebuildable build data was reclaimed after saving evidence. GitHub's exact-head Web and native checks failed before execution for billing/spending limits. PR #36 and the original PRs remain unmerged; no status, protection or billing setting is altered. The owner-requested internal publication uses a fixed accepted candidate tag. Signing, Apple validation/upload, processing and Private Preview availability remain the next separate gates. No private-service deployment, new tester, public link, external beta review or App Store submission is included.
+
+
+After signing and successful Apple archive validation, the English testing notes were condensed to the current Photos/sharing focus while retaining Watch and original/account checks. This is a testing-metadata-only follow-up; the immutable binary tag remains `v0.1.17` / `d604e10`. No executable source or signed byte changed. The exact committed metadata and its SHA-256 must be checked independently during the final Apple readback.
+
+
+## 0.1.17 verified Private Preview publication — November 5, 2026
+
+Immutable tag `v0.1.17` identifies signed binary source `d604e10a33ad3244a6414d957aea8c4db373d951`. Executable sources match accepted runtime `e9d6b138219bdcbf1240935aed702f5edb3d977d`; only release documentation followed before the tag. The English testing-metadata follow-up is `dba3c79d7aae63cc68591e5a1e3e252838dd3f78`, with notes SHA-256 `56cd7bd9d7c56891825edfa64fe8cb3bc9f335d9cc7dd4ec9c2d166e9020d3ee`. The signed archive/export passed for App, Widget, Share and Watch, using the existing exact distribution identity and profiles. All four bundles are **0.1.17 / 1018**, and Watch remains under `Watch/TormieWatch.app`. Independent actual-product review verified all eight archive/export executable hashes, system-library dependencies and exclusion of prototype/QA fixtures. IPA size is **15,560,559 bytes**, SHA-256 `adaaa443911555f82dfb30785d5fe5c9eff88b7886512ad5d79ff24989c88e18`. Original Keychain search list and locked state were restored; login ACLs were unchanged and the owned archive process group stopped.
+
+Apple archive validation and the single upload returned zero errors. Separate Apple API readback at **2026-11-05T05:07:47.682Z** confirmed **VALID**, **INTERNAL_ONLY**, not expired, membership in the existing automatic **Private Preview** internal group and **IN_BETA_TESTING**. Stored English notes match the committed metadata exactly. The new preview includes direct Chat Photos permission and native composed sharing, and retains the already-published Watch app.
+
+The [tag workflow](https://github.com/getyak/tormie/actions/runs/41970051236) reserved sequence 18/build 1018 but failed with no allocated runner and zero executed steps. Publication used serial local acceptance, signing, Apple validation, upload and independent readback; no hosted success, check-status change or protection bypass is claimed. [PR #36](https://github.com/getyak/tormie/pull/36) is ready for review and remains unmerged because applicable hosted checks fail before execution for billing/spending limits. GET-395 and the related source issues remain In Progress with `need human` for that merge gate. No private-service deployment, new tester, public link, external review or App Store submission occurred. Physical-device acceptance and the explicit limits above remain separate from Apple installability.
+
+## 0.1.16 Apple Watch verified Private Preview publication — November 5, 2026
+
+Immutable tag `v0.1.16` identifies corrected source `249fb85a7f433373418bf83dc803c2e97304525f` from [PR #31](https://github.com/getyak/tormie/pull/31), still open at publication. Clean device and Simulator application products use `Watch/TormieWatch.app`, with only the two appex in `PlugIns`. Five signing/package tests passed, and the full repository suite was rerun with 335 passed, one optional skip and zero failures. Runtime Swift sources match the accepted four Watch UI and 22 iPhone UI cases described above.
+
+Release archive/export, strict signatures, exact four-bundle identity/version/profile/entitlement checks, actual Keychain restoration and independent corrected-product review passed. The IPA is **15,455,649 bytes**, SHA-256 **`f0046c494ce5f0c15ffe5bd67a2674b9f7612e3ad32d5fd33bf8e14ee712d210`**. Apple server validation returned zero errors, resolving the earlier 90680 failure. One upload of **0.1.16 / build 1017** succeeded with zero errors. The failed 0.1.15 candidate/tag remains unchanged and is not counted as a published build.
+
+Independent API readback at **03:43:40 UTC** confirmed **VALID**, **INTERNAL_ONLY**, automatic existing **Private Preview** membership and **IN_BETA_TESTING**. Apple's stored English notes exactly match the committed text. The [tag workflow](https://github.com/getyak/tormie/actions/runs/41962139016) allocated sequence 17/build 1017, then completed cancelled with no runner and zero executed steps. Hosted PR checks were rejected before execution for billing. No hosted status, repository protection, billing configuration, tester audience, public link, external review, App Store submission or private service was changed.
+
+Existing internal testers can update the iPhone build and install its companion using the Watch app, then connect through Tormie Settings → Apple Watch. Actual paired-device transport, microphone/ASR quality, background/lock-screen behavior, mirrored notifications, haptics, VoiceOver speech and battery remain physical-device acceptance. Full evidence and first failures are in [the Watch implementation record](apple-watch-2026-11-05.md).
+
+
+## 0.1.19 merged offline and chat release preparation — November 6, 2026
+
+The owner requested TestFlight publication after the five feature PRs #39–#43 were merged. This candidate starts from main `2c68e6e3c10c3bdbaf72ae440314dc721a9a0da0`, tree `92ac6944c36350d63ec21023af25bc645423ab67`, which exactly matches accepted runtime head `7055232f78f5ffc6d3a85a1f2ef712bf64d1e705`. It includes local-first text/audio/video capture, native Notes Reference, chat time/Reply gestures, the held-voice chat capsule, Unicode Emoji and capability-gated reactions. The existing published Watch implementation remains included.
+
+Accepted feature validation includes exact-head Check, all 13 native stages, Phone 44 unique cases (40 passed, the same four optional cases skipped, zero failures or expected failures), Watch 4/4 and independent source/interaction review. The earlier failures and frozen-M3 supplementary offline/Reply provenance remain explicit in the feature reports. This preparation changes only English testing notes and release documentation; executable sources and the existing private service remain unchanged.
+
+[GET-424](https://linear.app/getyak/issue/GET-424/publish-the-merged-offline-capture-and-chat-improvements-to-testflight) tracks this publication. The new immutable tag and actual workflow-derived build number will be recorded after allocation. Existing matching signing identity/profiles and App Store Connect credentials are reused, with verified Keychain restoration. Signed archive/export, a single upload or existing-build resume, Apple processing and Private Preview installability remain separate pending gates. GitHub's hosted Actions budget block is not reported as successful hosted execution. No new tester, public link, external review, App Store submission, billing/permission change or private-service deployment is included.
+
+## 0.1.19 verified Private Preview publication — November 6, 2026
+
+[PR #44](https://github.com/getyak/tormie/pull/44) merged normally as `d261fd4cc7b0bbf787699efcc43263fd77d72099`; immutable annotated tag `v0.1.19` identifies that source and build **1020**. The accepted release tree matches reviewed preparation head `d2727d910fd82c126aa47cbc245dbf0440a73d6e`. The actual Check run `42205134071` attempt 2 completed 15 steps, and Native run `42205134088` attempt 4 completed all 13 stages. Phone acceptance passed 40 cases, with the same four optional skips and no failures; Watch passed all four cases. Earlier Native failures remain separately retained and tracked, rather than being reclassified as fixes because a later attempt passed.
+
+The serial local signed archive/export and Apple validation passed for all four bundles. One binary upload succeeded: 15,946,567 bytes, SHA-256 `ede816548bf453babd16d12089742928142238e6dd3cd2336bbf277805e8f5d9`. Existing matching signing identity/profiles and the original Keychain state were retained. Independent Apple readback confirmed **VALID**, **INTERNAL_ONLY**, not expired, existing automatic **Private Preview** membership and **IN_BETA_TESTING**; English testing notes exactly matched the committed source. A fresh GET-only readback at 19:12 UTC on November 6 confirmed those same states. The tag workflow's hosted budget rejection had runner zero and no executed steps; it is not reported as a successful hosted publishing run.
+
+This release includes the earlier everyday-chat refinement and merged offline capture, reference, Reply, typing/voice and expressive Emoji improvements. It does not itself deploy the private service or establish physical-device frame pacing, haptics, VoiceOver speech or provider quality. The separately verified subsequent service activation is recorded in [the backend delivery record](private-service-sessions-reactions-2026-11-07.md). Existing internal testers can update through TestFlight and use the approved private network; no new tester, public link, external beta review or App Store submission was created.

@@ -134,6 +134,14 @@
 .card-workspace [data-card-menu] svg { width: 18px; height: 18px; fill: currentColor; }
 .connected-app .card-workspace .card-record .record-body { max-width: none; padding: 0; background: transparent; }
 .connected-app .card-workspace .card-record .record-body p { font-size: 16px; line-height: 1.75; }
+.connected-app .record-tag { color: #375a4b; text-decoration: underline; text-decoration-color: #375a4b55; text-underline-offset: .15em; overflow-wrap: anywhere; }
+.connected-app .record-tag:hover { text-decoration-color: currentColor; }
+.connected-app .record-tag:focus-visible { outline: 2px solid #4e6d5b; outline-offset: 3px; border-radius: 2px; }
+.card-workspace .card-tag-scope { display: flex; align-items: baseline; gap: 12px; min-width: 0; margin: -8px 0 16px; color: #375a4b; font-size: 14px; line-height: 1.6; }
+.card-workspace .card-tag-scope[hidden] { display: none; }
+.card-workspace[data-tag-filtered="true"] .capture { display: none !important; }
+.card-workspace .card-tag-path { min-width: 0; overflow-wrap: anywhere; }
+.card-workspace .card-tag-scope #clearTagFilter { flex: 0 0 auto; margin-left: auto; padding: 8px 2px; min-height: 44px; color: #59645c; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
 .connected-app .card-workspace .card-record .connected-record-actions:empty { display: none; }
 .connected-app .card-workspace .card-record .record-full-note { margin-top: 8px; padding: 4px 0; font-size: 13px; color: #375a4b; }
 .card-workspace .workspace-empty { margin: 0; padding: 40px 22px; border: 1px solid var(--card-line); border-radius: 12px; background: #fff; }

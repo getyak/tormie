@@ -27,6 +27,9 @@ jobs:
       - name: Verify native behavior
         run: |
           bash apps/ios/test.sh
+          sh apps/watch/test.sh
+          sh apps/watch/check-types.sh
+          python3 scripts/release/test_ios_signing.py
           node --test scripts/release/internal-distribution.test.mjs
       - name: Prepare build tools
         run: |
@@ -39,6 +42,9 @@ jobs:
           TORMIE_DIST_CERT_BASE64: ${{ secrets.TORMIE_DIST_CERT_BASE64 }}
           TORMIE_CERT_PASSWORD: ${{ secrets.TORMIE_CERT_PASSWORD }}
           TORMIE_PROFILE_BASE64: ${{ secrets.TORMIE_PROFILE_BASE64 }}
+          TORMIE_WIDGET_PROFILE_BASE64: ${{ secrets.TORMIE_WIDGET_PROFILE_BASE64 }}
+          TORMIE_SHARE_PROFILE_BASE64: ${{ secrets.TORMIE_SHARE_PROFILE_BASE64 }}
+          TORMIE_WATCH_PROFILE_BASE64: ${{ secrets.TORMIE_WATCH_PROFILE_BASE64 }}
           ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

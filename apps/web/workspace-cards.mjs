@@ -1,6 +1,6 @@
 // Card hierarchy and navigation only. Existing originals, composers and handlers
 // remain mounted; routes and exact-version actions belong to the workspace owner.
-export function mountCardWorkspace({ root = document, getState = () => ({}), onRecords = () => {}, onConversation = () => {}, onAccount = () => {}, onOriginal = () => {}, onReference = () => {}, onEdit = () => {} } = {}) {
+export function mountCardWorkspace({ root = document, getState = () => ({}), onRecords = () => {}, onConversation = () => {}, onAccount = () => {}, onOriginal = () => {}, onReference = () => {}, onEdit = () => {}, onShare = () => {}, onClearTag = () => {} } = {}) {
   const doc = root.ownerDocument || root;
   const win = doc.defaultView || window;
   const app = root.nodeType === 9 ? root.querySelector('#application') : root;
@@ -82,6 +82,13 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
   heading.append(title);
   feedToolbar.append(heading);
   records?.prepend(feedToolbar);
+  const tagScope = create('div', 'card-tag-scope', 'Tag filter');
+  tagScope.id = 'tagScope'; tagScope.hidden = true;
+  const tagPath = create('span', 'card-tag-path');
+  const clearTag = create('button', 'quiet-button', 'Clear tag filter');
+  clearTag.id = 'clearTagFilter'; clearTag.type = 'button'; clearTag.textContent = 'Clear';
+  clearTag.addEventListener('click', onClearTag, { signal });
+  tagScope.append(tagPath, clearTag); feedToolbar.after(tagScope);
   move(search, feedToolbar);
   const searchIcon = icon('M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13M16 16l4 4');
   searchIcon.classList.add('card-search-icon'); search?.prepend(searchIcon);
@@ -99,7 +106,7 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
   menu.setAttribute('popover', 'manual'); menu.hidden = true;
   const nativePopover = typeof menu.showPopover === 'function';
   if (!nativePopover) menu.removeAttribute('popover');
-  const actions = [ ['original', 'Open original', onOriginal], ['reference', 'Reference', onReference], ['edit', 'Edit as new version', onEdit] ];
+  const actions = [ ['share', 'Share card', onShare], ['original', 'Open original', onOriginal], ['reference', 'Reference', onReference], ['edit', 'Edit as new version', onEdit] ];
   const actionButtons = actions.map(([action, label, callback]) => {
     const button = create('button', 'card-record-menu-item');
     button.type = 'button'; button.textContent = label;
@@ -262,7 +269,10 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
   function update() {
     if (disposed) return;
     const state = getState() || {};
-    title.textContent = String(state.query || '').trim() ? 'Search results' : 'All records';
+    title.textContent = state.tag ? 'Tagged records' : String(state.query || '').trim() ? 'Search results' : 'All records';
+    tagScope.hidden = !state.tag;
+    tagPath.textContent = state.tag || '';
+    app.dataset.tagFiltered = String(!!state.tag);
     const view = workspace?.dataset.view || 'records';
     buttons.records.toggleAttribute('aria-current', view === 'records' || view === 'split');
     buttons.conversation.toggleAttribute('aria-current', view === 'chat');
@@ -287,9 +297,10 @@ export function mountCardWorkspace({ root = document, getState = () => ({}), onR
       accountHome.remove();
       if (existingHeading) existingHeading.hidden = oldHeadingHidden;
       if (search) { search.hidden = originalSearchHidden; delete search.dataset.persistent; }
-      searchIcon.remove(); feedToolbar.remove(); toggle.remove(); sidebar.remove(); scrim.remove(); frame.remove(); menu.remove();
+      searchIcon.remove(); tagScope.remove(); feedToolbar.remove(); toggle.remove(); sidebar.remove(); scrim.remove(); frame.remove(); menu.remove();
       app.classList.remove('card-workspace');
       delete app.dataset.navigationOpen; delete app.dataset.sidebarCollapsed; delete app.dataset.cardMenuOpen;
+      delete app.dataset.tagFiltered;
     },
   };
 }

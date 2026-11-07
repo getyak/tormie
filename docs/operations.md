@@ -1,5 +1,17 @@
 # Private service operation
 
+## Account isolation — November1,2026
+
+The November 1 historical private release was `20261101-email-isolation-b4db3a552bb0`. The assistant test account and owner-private account now have independent UUIDs. Earlier shared-UUID provider/import observations below are historical and superseded. The old private UUID and all original data/provider subjects were retained; a new test UUID received only the authorized archive. Old mixed sessions were revoked. Cookie data/media/link requests now enforce expected account context, and startup rejects a mismatched identity database. See the [delivery and safe recovery record](account-isolation-2026-11-01.md).
+
+Native0.1.6/build1007 is available in the existing internal Private Preview. Reload Web/update the app and authenticate again. Do not restore a pre-split database directly online or use the private identity for assistant testing.
+
+## Chat tools — October 31, 2026
+
+The October 31 historical owner-private release was `20261031-chat-mcp-092c342cb7e8`, superseding the composer release at that time. It adds conversational onboarding, the shared Agent module and configurable chat MCP tools. A separate `com.getyak.tormie-mcp` LaunchAgent runs pinned Docker MCP Gateway on authenticated loopback port 4184, while the existing Tormie service/HTTPS route remain on 4183/18443. User-controlled remote endpoints cannot use that private-network exception. See the [actual acceptance and rollback boundaries](chat-mcp-tools-2026-10-31.md) and [gateway operation](../ops/mcp-gateway/README.md).
+
+Online backup and independent restore passed before source activation. The prior `20261031-composer-0.1.3` source and private environment backup were retained. All prior original revision hashes and asset hash/size metadata survived reconciliation. Only the new managed MCP URL/token settings were added to private configuration; tokens and backups remain outside Git. A live synthetic Chinese DeepSeek request completed search, exact-argument approval, actual gateway invocation and final reply. Legacy clients do not receive tool calls without the explicit new-client capability header. No TestFlight release or public-network operation is included.
+
 The owner selected a Mac mini shared service. The active private entry is [Tormie](https://smile-m4-minimac-mini.tail25e61f.ts.net:18443/). Tailscale access is required. The host's pre-existing HTTPS root and other services are preserved. No public Funnel, domain/DNS, email-domain, team-sharing or paid infrastructure operation was performed.
 
 ## Runtime and data
@@ -36,7 +48,7 @@ https://smile-m4-minimac-mini.tail25e61f.ts.net:18443/api/v1/auth/callback
 
 Google uses state, nonce, S256 PKCE and signed OIDC verification. Apple uses its documented confidential-client authorization-code flow, signed ID-token verification and `form_post`; the short-lived flow cookie is Secure/SameSite=None while the normal session cookie remains HTTP-only/SameSite=Lax. Apple metadata does not advertise PKCE, so the implementation does not claim Apple PKCE protection. See [Google OIDC](https://developers.google.com/identity/openid-connect/openid-connect), [Apple authorization requests](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server).
 
-To retain the imported workspace, sign in with its existing email account, then link Google/Apple in Account. Linking preserves the canonical Tormie UUID. New provider identities never silently merge by email, including verified email matches or Apple private-relay addresses. Subsequent sign-ins with the linked subject reuse that UUID. Native first sign-in uses `tormie://auth-callback` with a one-use, one-minute exchange code; permanent tokens never enter the callback URL. Native provider linking currently opens the same-service Web account-management flow.
+Provider linking is now limited to the current account's verified email. Authenticate each different email independently; do not link a private provider to the assistant test account. Same-email linking preserves that account's canonical UUID. New provider identities never silently merge by email, including verified email matches or Apple private-relay addresses. Subsequent sign-ins with the linked subject reuse that UUID. Native first sign-in uses `tormie://auth-callback` with a one-use, one-minute exchange code; permanent tokens never enter the callback URL. Native provider linking currently opens the same-service Web account-management flow.
 
 Actual owner linking and signed-out Web sign-ins have passed for both providers. Synthetic checks separately cover cancellation, expired state and identity isolation. Separate private-relay and physical native OAuth/cross-client acceptance remain open; passing a generated-token test is not that acceptance.
 
@@ -68,6 +80,8 @@ node scripts/backup.mjs verify RESTORED_DIRECTORY
 ```
 
 Backup uses SQLite's online backup API and verifies every copied original and revision. Restore verification rewrites paths to the copied media, so it cannot accidentally pass by reading the live service's files. The October 30 post-import backup was copied to an independent private directory and verified with all 190 original media and 4,515 records. These checks are not a host-disk loss, off-site recovery or physical power-loss test. See [Node 22 SQLite](https://nodejs.org/docs/latest-v22.x/api/sqlite.html).
+
+When present, the owner-private 32-byte `connections.key` is copied with mode `0600`; the manifest records `connection_key_copied`. Restore verification fails if a required key is missing or invalid. Keep that key with its private database backup, outside Git; a database-only copy cannot recover encrypted connection credentials.
 
 For unsaved uploaded audio/files, Account → Recover unsaved uploads offers original download or an explicit note save. Browser outbox entries remain account/origin-bound; storage quota and private/unsupported storage failures never claim a successful local save. Native audio drafts have their own account-bound recovery manifests and explicit manual retry. Clearing site data or destroying a device can still remove unsynced local-only data; no end-to-end encryption or universal device-loss recovery is claimed.
 

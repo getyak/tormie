@@ -26,6 +26,7 @@ struct VideoDiarySheet: View {
   @State private var player: AVPlayer?
   @State private var camera = false
   @State private var cameraOwner: WorkspaceIdentity?
+  @State private var cameraLease: UUID?
   @State private var importVideo = false
   @State private var importOwner: WorkspaceIdentity?
   @State private var busy = false
@@ -79,7 +80,7 @@ struct VideoDiarySheet: View {
             Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
               .frame(minHeight: 44)
           }
-          Text("Review your video before saving. Recording starts only when you tap Record in the camera.")
+          Text("Originals stay on this device if sending is interrupted.")
             .font(.footnote).foregroundStyle(.secondary)
         }.padding(24)
       }.navigationTitle("Video diary").navigationBarTitleDisplayMode(.inline)
@@ -88,9 +89,10 @@ struct VideoDiarySheet: View {
     .task(id: owner?.storageKey) {
       camera = false; player?.pause(); player = nil; selected = nil; file = nil; error = nil
       await reload()
+      if UIImagePickerController.isSourceTypeAvailable(.camera) { await openCamera() }
     }
     .fullScreenCover(isPresented: $camera) {
-      VideoDiaryCamera(onCapture: { url in
+      VideoDiaryCamera(microphoneLease: cameraLease, onCapture: { url in
         let capturedOwner = cameraOwner
         work = Task { await retain(url, for: capturedOwner); camera = false }
       }, onCancel: { camera = false })
@@ -102,7 +104,13 @@ struct VideoDiarySheet: View {
         work = Task { await retain(url, for: selectedOwner) }
       }
     }
-    .onDisappear { player?.pause(); work?.cancel() }
+    .onChange(of: camera) { _, shown in
+      if !shown, let lease = cameraLease { CaptureMicrophoneGate.release(lease); cameraLease = nil }
+    }
+    .onDisappear {
+      player?.pause(); work?.cancel()
+      if cameraOwner != owner || !camera, let lease = cameraLease { CaptureMicrophoneGate.release(lease); cameraLease = nil }
+    }
     .tint(liveInk)
   }
   private func openCamera() async {
@@ -119,6 +127,9 @@ struct VideoDiarySheet: View {
     let audio = await AVAudioApplication.requestRecordPermission()
     guard owner == current, !Task.isCancelled else { return }
     guard audio else { permissionDenied = true; error = "Enable microphone access in Settings to record your video’s sound."; return }
+    let lease = UUID()
+    guard CaptureMicrophoneGate.acquire(lease) else { error = "Finish the active recording before opening the video camera."; return }
+    cameraLease = lease
     cameraOwner = current; player?.pause(); camera = true
   }
   private func retain(_ url: URL, for current: WorkspaceIdentity?) async {
@@ -129,6 +140,11 @@ struct VideoDiarySheet: View {
       let draft = try await storage.stage(url, owner: current)
       guard owner == current, !Task.isCancelled else { return }
       await reload(); await select(draft)
+      if draft.canUpload {
+        let file = try await storage.file(draft, owner: current)
+        if await store.queueMediaCapture(file, owner: draft.owner, mime: draft.mime, id: draft.id, createdAt: draft.createdAt,
+          timezone: draft.timezone, videoDiaryID: draft.id) { dismiss() }
+      }
     } catch {
       if owner == current { self.error = "This video couldn’t be retained. Keep its original and try again." }
     }
@@ -138,7 +154,7 @@ struct VideoDiarySheet: View {
     do {
       let values = try await storage.recoverable(owner: current)
       guard owner == current, !Task.isCancelled else { return }
-      drafts = values
+      drafts = values.filter { value in !store.pending.contains { $0.id == value.id } && !store.records.contains { $0.id == value.id.uuidString.lowercased() } }
       if selected == nil, let first = values.first { await select(first) }
     } catch { if owner == current { self.error = "Saved videos couldn’t be listed. Their originals have not been removed." } }
   }
@@ -151,44 +167,22 @@ struct VideoDiarySheet: View {
     } catch { self.error = "The local video couldn’t be opened." }
   }
   private func save(_ draft: VideoDiaryDraft) async {
-    guard owner == draft.owner, let client = store.client, !busy else { return }
+    guard owner == draft.owner, selected?.id == draft.id, let file, !busy else { return }
     busy = true; error = nil; player?.pause()
     defer { busy = false }
-    func assertOwner() throws {
-      try Task.checkCancellation()
-      guard owner == draft.owner else { throw ChatMediaError.wrongOwner }
-    }
-    do {
-      var current = draft
-      if current.asset == nil {
-        let data = try await storage.uploadBytes(current, owner: draft.owner)
-        try assertOwner()
-        let asset = try await client.upload(data: data, filename: draft.filename, contentType: draft.mime, sha256: draft.sha256, id: draft.id)
-        try assertOwner()
-        current = try await storage.checkpointAsset(current, asset: asset, owner: draft.owner)
-      }
-      try assertOwner()
-      if current.pending == nil {
-        let capture = QueuedCapture(id: draft.id, text: "", createdAt: draft.createdAt, kind: "video", asset: current.asset, timezone: draft.timezone)
-        current = try await storage.freeze(current, capture: capture, body: client.captureBody(capture), owner: draft.owner)
-      }
-      try assertOwner()
-      guard let pending = current.pending, let body = current.body else { throw WorkspaceError.storage }
-      let record = try await store.confirmVideoDiary(pending, frozenBody: body, identity: draft.owner)
-      try assertOwner()
-      try await storage.confirm(current, recordID: record.id, owner: draft.owner)
-      try assertOwner()
+    if await store.queueMediaCapture(file, owner: draft.owner, mime: draft.mime, id: draft.id,
+      createdAt: draft.createdAt, timezone: draft.timezone, videoDiaryID: draft.id,
+      recoveredCapture: draft.pending, recoveredBody: draft.body) {
       dismiss()
-    } catch {
-      if owner == draft.owner, !Task.isCancelled {
-        self.error = "Saving didn’t finish. This account’s original video remains on this device. Try again or share it."
-        selected = nil; await reload()
-      }
+    } else if owner == draft.owner {
+      error = "This original is still on this device. Try saving it again or share it."
     }
   }
+
 }
 
 private struct VideoDiaryCamera: UIViewControllerRepresentable {
+  var microphoneLease: UUID?
   var onCapture: (URL) -> Void
   var onCancel: () -> Void
   func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -204,6 +198,10 @@ private struct VideoDiaryCamera: UIViewControllerRepresentable {
     return picker
   }
   func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+  static func dismantleUIViewController(_ controller: UIImagePickerController, coordinator: Coordinator) {
+    controller.stopVideoCapture()
+    if let id = coordinator.parent.microphoneLease { CaptureMicrophoneGate.release(id) }
+  }
   final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     let parent: VideoDiaryCamera
     private var completed = false

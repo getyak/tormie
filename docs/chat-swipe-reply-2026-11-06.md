@@ -1,0 +1,68 @@
+# Chat time reveal and swipe to Reply — November 6
+
+Linear: GET-411. Implementation follows the [approved intent and design](superpowers/specs/2026-11-06-chat-swipe-reply-design.md). Reviewed CI passed and [PR #41](https://github.com/getyak/tormie/pull/41) merged as `d08f411a674015c234d45fc8e028bd1cc4900a2d` (M3), whose tree equals the tested head `0fa94676fc7b2af8d2041eee27a191646f77eaf9`; GET-411 was read back Done.
+
+The native conversation now extends its existing leftward timestamp pan into one progressive interaction. A short drag exposes time; continuing reveals Reply and a prepared state. A normal prepared release attaches an unsent quote once. Retreat, cancellation, inactive selection, row reuse and account changes clear the sequence. Pending local and streaming messages can expose available time or `Time unavailable`, but cannot Reply. Saved messages with missing time retain the shortcut.
+
+The metadata rail is an overlay anchored near the initiating touch. It does not increase a short bubble's height, and remains near a visible portion of a tall bubble. Time precedes the Reply cue. Natural scaled timestamp and Reply widths determine each stage's revealed space, with a compact `HH:mm` time and clipping confined to that space. The row's original horizontal-content exclusion and page-priority rules remain; playback sliders/buttons and their child views own their touches, while ordinary bubble text still supports swiping. Rightward workspace paging is still available. Reduce Motion removes release bounce. Existing menu and accessibility actions remain.
+
+Menu, accessibility and swipe now share an account-bound operation. At actual invocation it verifies the canonical current service origin and signed-in user against the originating owner, rejects in-progress activation, resolves the current saved message and reads the current draft, preserves typed whitespace and attachments, and retains the original-message identity and author. A later deliberate Reply to the same message refocuses the composer without nesting the quote; terminal-sequence consumption prevents duplicate invocation from one gesture. Quoting itself performs no send or model request.
+
+The local audit runner now rejects unknown or prefixed `--only` selectors before acquiring a device or preparing a build. It also reads the actual xcresult summary before reporting a pass: selected runs must execute and pass every unique requested method with no skips, failures or expected failures; the complete run retains the existing four optional real-provider cases. Zero-test success exits are rejected.
+
+## Checks actually performed by the implementation worker
+
+All iOS-related commands ran through `dev-ios-session run`; storage resources/audit were checked first. The latest worker log is `host-origin-final.log` in the registered GET-411 artifact directory; unchanged gesture-source typechecking is recorded in the earlier `host-final.log`. They record:
+
+- Core behavior: **83 checks, 0 failures**.
+- Owner-bound Reply: **19 checks, 0 failures**, including a current-origin change with the same session/cached owner, invalid service address, canonical host spelling and activation suspension.
+- Existing Markdown preservation: **26 checks, 0 failures**.
+- UIKit gesture sources and delegate regression source: Simulator-SDK **typecheck passed**; no delegate execution is claimed from this command.
+- Audit runner host regressions: **9 tests passed**, including invalid selectors, zero/incomplete/skipped selections and failure summaries.
+- `git diff --check`: passed at worker handoff.
+
+The new behavior was preceded by executable assertion failures: seven core failures, four initial owner-helper failures, two additional refocus/account-transition failures, three current-origin/activation failures, three invalid-selector failures and six result-summary failures. The origin regression changes the store's active address while keeping the caller owner, session user and cached state unchanged; merely passing a different owner was not evidence for this boundary. Missing-API compilation diagnostics were recorded separately and are not presented as behavioral red evidence.
+
+## Native and delivery boundaries
+
+Two UI methods were added: `test30ChatTimeThenFullReplyPreservesDraft` and `test31LongChatReplyWithLargeTextAndReducedMotion`. They exercise delivered short/full drags, repeated independent full gestures, exact saved-message selection, retained draft, existing menu, large text/Reduce Motion and no synthetic service/model dispatch. The Task3 source snapshot contains 36 methods, including its existing four optional provider cases. QA-only instrumentation records numeric travel, prepared state, phase, touch location and selected message ID/revision; it does not record message/draft text.
+
+## Root-owned native acceptance
+
+Final production Simulator app build passed. The actual UIKit suite first reproduced three failures in 22 checks for slider/button touch ownership; the single control-ancestor guard then produced **22 passed**. The original direction/RTL-policy checks remained intact.
+
+- `reply-ui1`: 3 passed, 1 failed, 0 skipped. The draft test's setup assumed a trailing caret and retained an earlier synthetic tail; its exact-body assertion correctly failed. Retained mid-drag pictures also exposed clipped time text. Both issues were corrected before acceptance; this run is not a pass claim.
+- `reply-ui2`: keyboard/history and both new Reply methods (03/30/31), **3 passed / 0 failed / 0 skipped**. Native Select All now establishes and restores the precise draft; the original exact-body, once-per-gesture, correct saved ID, focus and unchanged message/run/provider assertions remain.
+- `reply-ui3`: methods 30/31, **2 passed / 0 failed / 0 skipped**. A 56 pt delivered short drag produces raw travel 46, fully reveals time, remains below Reply discovery at 64 and creates no quote. Normal and larger-text/Reduce Motion mid-drag pictures show complete HH:mm before Reply. Repeated full gestures prepare one unsent quote each and retain the exact body.
+- `reply-ui3-navigation`: **1 passed / 0 failed / 0 skipped** for native horizontal navigation (02). It reuses the already compiled UI3 app/test bundle with `test-without-building`; all retained source and binary SHA-256 values are unchanged before/after. A fresh isolated synthetic fixture is used. Its embedded screenshot/event phase is UI3, with a separate result bundle and explicit build-reuse receipt. It is not another full build or a complete suite pass.
+- `npm run check`, three shared-CI summary tests, the 83 core/19 owner-Reply/26 Markdown checks and nine audit-runner regressions passed. CI expects all 36 methods, at least 32 passes and only the four existing optional provider cases.
+
+Synthetic evidence is retained in registered owner-private artifacts outside Git, including original failures, source snapshots, result summaries, native events, images and the cached-navigation receipt. These selected runs are distinct from the later complete reviewed CI below. Source/merge acceptance does not establish distribution.
+
+The public XCTest single-segment drag helper did not establish continuous out-and-back motion. The later independently reviewed REP-03 supplement below supplies actual same-touch retreat and native system cancellation/recovery evidence. Physical-device touch feel, VoiceOver, hardware haptics and TestFlight remain separate; the supplement assigns no new experience score.
+
+The first bounded Simulator phase recorded three passes and one failure. The failure was an invalid test setup: caret-relative deletion left an earlier multiline draft tail; the corrected setup and cleanup use native Select All and assert the entire replacement body before the gesture. Its mid-drag screenshots also exposed clipped normal/large timestamps, prompting natural label measurement and explicit 24-hour formatting. A separate UIKit run recorded 22 cases with three intended failures for slider, slider-child and button-child ownership before adding the control gate. The subsequent selected native runs, full reviewed CI and REP supplements record the actual corrected execution; previous screenshots and failures remain retained.
+
+Independent source review found zero unresolved confirmed P0/P1. The earlier fixed rubric assigned **96/100** to its then-observed synthetic Simulator paths. It recorded deductions for icon discovery and the then-open same-touch/cancellation/nested-media observations. REP-03/REP-04 later closed those required native evidence gaps without assigning a new score. The historical score remains a bounded reviewer judgment, not a product-wide or physical-device measurement.
+
+## Integrated CI follow-up
+
+The actual native CI job at `f462af5` [failed](https://github.com/getyak/tormie/actions/runs/42126082044/job/127604909923): 36 Phone cases produced 31 passes, four optional skips and one failure; Watch did not run. The large-text Reply case stopped during startup while waiting for the original first record fixture. An earlier capture can push that old fixture outside the realized List cells at accessibility text sizes. The QA-only correction lets this chat case require a loaded current record card and a settled Records page; other launches keep the first-fixture check. All Reply, exact saved-ID, draft and no-dispatch assertions remain.
+
+The fresh `ci31-regression-ui2` phase then executed test27 followed by test31 against the same synthetic fixture: **2 passed, 0 skipped, 0 failed**, confirmed by xcresult (41.181 and 19.379 seconds respectively). The original failed CI evidence and both earlier attempts that stopped before Xcode remain retained. This selected regression alone did not establish integrated delivery. The later exact-head CI below executed the complete required suite; the original failed run and pre-Xcode failures remain separate negative evidence.
+
+## Native selection setup follow-up
+
+A native edit menu can represent a selected word: Cut and Copy are available while Select All is absent. The QA draft helper now uses a bounded caret recovery at one fixed physical window point, then requires the real Select All action before replacement or Delete. It checks the original UTF-8 bytes throughout menu recovery and verifies both the final String and its Data UTF-8 bytes. Ordinary selection preparation has one eight-second budget; the optional forced-word witness has its own bounded setup before the selection budget. Earlier selection failures remain retained.
+
+The byte-identical helper was exercised in the separate Emoji `emoji-ui7` synthetic Simulator scope: cases 37/38/39 **3 passed, 0 skipped, 0 failed, 0 expected failures**. Case38 forced a partial 0:9 word selection, recovered the caret by tap/press at the same point, used native Select All and Delete, and passed the exact String/UTF-8 postcondition. This supports the shared setup helper, not a new execution of the Reply cases. The later exact-head Task3 CI passed its full 36-case Phone and four-case Watch gates; this supporting Emoji run is still not relabeled as a Reply rerun.
+
+## Completed reviewed CI and supplemental native acceptance
+
+At exact head `0fa94676fc7b2af8d2041eee27a191646f77eaf9`, [Check attempt 2](https://github.com/getyak/tormie/actions/runs/42142603732/attempts/2) passed all 15 steps. The already-successful Check was verified and reused after an interrupted coordinator; its success was not rerun or fabricated. [Native attempt 2](https://github.com/getyak/tormie/actions/runs/42142603540/attempts/2) then passed the required shared-Mac path: 36 unique Phone methods, 32 passes and exactly the four existing optional skips, plus all four Watch cases, with zero failures or expected failures. Hosted-only alternate steps were intentionally skipped. Formal cleanup confirmed removed owned runners/routes/credentials and absent owned process groups. PR #41 subsequently merged to M3 with the tested tree.
+
+Independent REP-03/REP-04 review passed the required supplementary cases on frozen source `0fa94676fc7b2af8d2041eee27a191646f77eaf9`, whose production tree equals M3, using declared external QA executable `0939d971ae0c5ad421aa27efa63b7dcee54e57e4838a2a0cf55e9c873eff7267`. One real continuous touch armed and then retreated/disarmed before release without a quote. A separate real UIKit system cancellation produced no quote, and the next normal full gesture selected the expected saved message once. Actual finger drags advanced separate code and table viewports without row Reply, and a saved chat audio attachment accepted a real slider seek and more than one second of native playback. Final native draft/cache bytes and no-dispatch counters were independently checked.
+
+The first Home attempt ended normally before background and is retained as a negative cancellation attempt; corrected actual cancellation is separately observed. Original cache-baseline transcription and event-clock interpretation corrections remain explicit evidence. This supplement neither invents a new uninstrumented performance result nor claims a newly executed reverse-code/vertical sequence. It is distinct from CI3/UI7 binaries and is not a Task4/5-head run.
+
+REP-03/REP-04 are closed for the specified M3-equivalent synthetic Simulator scope. OFF-02 has its separate later [offline acceptance](offline-capture-2026-11-06.md#supplemental-off-02-acceptance). No real microphone/provider, physical-device, VoiceOver, haptic or distribution acceptance is inferred. Subsequent feature heads require their own exact-head CI/merge receipts and the combined final workflow audit.

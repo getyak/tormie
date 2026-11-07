@@ -8,6 +8,7 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var phase: String
   var pendingCapture: QueuedCapture?
   var linkedRecordID: String?
+  var transcript: String? = nil
 }
 enum AudioDraftError: LocalizedError {
   case wrongOwner, invalidManifest, pendingMismatch, missingAudio
@@ -89,6 +90,11 @@ struct AudioDraftStore: Sendable {
       throw AudioDraftError.missingAudio
     }
     draft.phase = "ready"
+    try write(draft)
+  }
+  func keepTranscript(identity: WorkspaceIdentity, id: UUID, text: String) throws {
+    var draft = try load(identity: identity, id: id)
+    draft.transcript = text
     try write(draft)
   }
   func keepPending(identity: WorkspaceIdentity, id: UUID, capture: QueuedCapture) throws {

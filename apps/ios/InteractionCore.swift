@@ -1,6 +1,19 @@
 import Foundation
 import Observation
 
+enum LatestScrollThreshold {
+ static func showsArrow(distance: Double, viewport: Double) -> Bool {
+  distance.isFinite && viewport.isFinite && viewport > 0 && distance > viewport
+ }
+}
+@MainActor @Observable final class LatestScrollState {
+ private(set) var visible = false
+ func update(distance: Double, viewport: Double) {
+  let next = LatestScrollThreshold.showsArrow(distance: distance, viewport: viewport)
+  if visible != next { visible = next }
+ }
+}
+
 /// Only the two floating chrome views read this state. The record list and page
 /// controller receive the reference without observing collapse transitions.
 @MainActor @Observable final class ReadingChromeState {
@@ -58,6 +71,31 @@ struct ChatFollowPolicy {
  mutating func resume(){following=true;userScrolling=false}
  mutating func pause(){following=false}
  var mayFollow:Bool{following && !userScrolling}
+ func shouldSettleViewport(from old:Double,to new:Double)->Bool {
+  mayFollow && distance.isFinite && distance>1 && old.isFinite && new.isFinite && new>0 && abs(new-old)>0.5
+ }
+}
+enum ChatSwipePhase: Equatable { case began, changed, ended, cancelled }
+/// Raw touch progress owns commitment; the bounded presentation never does.
+struct ChatSwipeReplyState {
+ private(set) var travel = 0.0
+ private(set) var armed = false
+ private var trackingContext: String?
+ var timeOpacity: Double { min(1, travel / 40) }
+ var replyOpacity: Double { min(1, max(0, (travel - 64) / 32)) }
+ var offset: Double { 128 * (1 - exp(-travel / 120)) }
+ mutating func reset() { travel = 0; armed = false; trackingContext = nil }
+ mutating func update(travel: Double, phase: ChatSwipePhase, context: String, canReply: Bool) -> Bool {
+  if phase == .cancelled { reset(); return false }
+  if phase == .began { reset(); trackingContext = context }
+  guard trackingContext == context, travel.isFinite else { reset(); return false }
+  self.travel = max(0, travel)
+  armed = canReply && self.travel >= (armed ? 96 : 112)
+  guard phase == .ended else { return false }
+  let reply = armed
+  reset() // Consume before a synchronous composer update can reenter.
+  return reply
+ }
 }
 struct ReadingScrollMetrics: Equatable, Sendable {
  var offset:Double
@@ -107,16 +145,10 @@ struct DockPolicy {
 enum CaptureDraft {
  static func merge(existing:String,capture:String)->String {existing.isEmpty ? capture:existing+"\n"+capture}
 }
-struct RecordSwipeDirection {
- var revealed=false
- mutating func begin(x:Double,y:Double)->Bool {
-  let result=Self.prioritizesRow(x:x,y:y,revealed:revealed)
-  revealed=result && x>0
-  return result
- }
- static func prioritizesRow(x:Double,y:Double,revealed:Bool)->Bool {
+enum RecordSwipeDirection {
+ static func prioritizesRow(x:Double,y:Double,revealed:Bool,rightToLeft:Bool=false)->Bool {
   guard x.isFinite,y.isFinite,abs(x)>abs(y)*1.5 else{return false}
-  return revealed || x>0
+  return revealed || (rightToLeft ? x>0 : x<0)
  }
 }
 
@@ -133,4 +165,18 @@ struct RecordEditIntent {
   if time.isFinite { settledAt = time + 0.18 }
  }
  func mayEdit(at time: Double) -> Bool { time.isFinite && !reading && time >= settledAt }
+}
+
+/// No footer-lifecycle requests: automatic paging requires actual downward travel.
+struct RecordPagingPolicy {
+  private var requestedCursor: String?
+  mutating func request(cursor: String?, loading: Bool, offset: Double, previousOffset: Double,
+    viewport: Double, content: Double, bottomInset: Double) -> Bool {
+    guard let cursor, !loading, cursor != requestedCursor,
+      [offset, previousOffset, viewport, content, bottomInset].allSatisfy(\.isFinite),
+      viewport > 0, offset > max(40, viewport * 0.35), offset > previousOffset + 0.5,
+      content + bottomInset - offset - viewport < viewport else { return false }
+    requestedCursor = cursor
+    return true
+  }
 }

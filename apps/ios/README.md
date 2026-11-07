@@ -2,7 +2,7 @@
 
 The default SwiftUI app connects to the shared `/api/v1` service described in [the API contract](../../docs/api-v1.md). Its configured default is the dedicated Tormie origin `https://smile-m4-minimac-mini.tail25e61f.ts.net:18443`; the device needs access to that private network. Connection configuration stays outside the sign-in interface. `TORMIE_SERVICE_URL` can override it for an isolated simulator run; remote services require HTTPS and development HTTP is restricted to loopback.
 
-The local build command below produces a simulator app. A separate [tag-driven release workflow](../../docs/testflight.md) signs and uploads the live app to the existing Private Preview TestFlight group. Version 0.1.4 (1005) has verified distribution; 0.1.5 prepares the direct-capture and editor-dismissal refinement. Provider configuration, live AI and transcription readiness come from the service. A successful native build does not prove those dependencies are available or that Apple has distributed that build.
+The local build command below produces a simulator app. A separate [tag-driven release workflow](../../docs/testflight.md) signs and uploads the live app to the existing Private Preview TestFlight group. Version 0.1.17 (1018) has verified internal distribution with direct Chat Photos permission and composed sharing, while retaining the published Watch app. Provider configuration, live AI and transcription readiness come from the service. A successful native build does not prove those dependencies are available or that Apple has distributed that build.
 
 ## Checks and build
 
@@ -38,11 +38,9 @@ The Keychain check uses a unique synthetic namespace and removes only its own it
 
 The connected views use semantic platform typography, lazy record/message stacks, stable IDs and explicit loading/error/pending states. Scroll following stops when the user leaves the conversation bottom. Local simulator runs exercised real configured image responses and explicit speech transcription using synthetic material; they do not establish physical microphone/speaker, native OAuth, hardware keyboard/IME, VoiceOver speech, every Dynamic Type size, network-transition or long-term recovery acceptance. Local caches are not an independently audited encryption or backup system.
 
-## Continuous reading regression
+## Bounded record read-ahead
 
-The native feed now uses precomputed flat rows and thirty-record data read-ahead without imposing a thirty-view window. Cached content and reading/draft state remain available while page requests run. Automatic failure uses a local history-boundary retry; exact original data and account ownership remain unchanged. See [the continuity record](../../docs/native-continuity-2026-11-03.md) for acceptance scope and remaining physical-device checks.
-
-The optional [optimized component regression](Tests/ReadingPerformance/README.md) runs a separate synthetic app and preserves source hashes and results outside Git. It checks large multi-day feeds, bounded card calculations and viewport/draft continuity; it is distinct from physical gestures and distribution.
+Records request thirty items per page and read ahead near the final thirty cached rows. Inactive or tag-filtered views do not start unfiltered read-ahead. Failed pages keep loaded originals readable and offer an inline retry; cancellation and superseded requests cannot advance another paging context. The mainline flat-row list, tag scope, original-media queue and native actions remain in place. See [the PR reconciliation](../../docs/native-reading-pr50-2026-11-07.md) for current verification and the excluded historical viewport experiment.
 
 ## Optional historical demo
 

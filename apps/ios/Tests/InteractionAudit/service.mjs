@@ -27,12 +27,24 @@ store.transaction(() => {
 const session = store.issueSession(user.id);
 const app = createApplication({ config, store });
 let delay = 0;
+let captureGate = false;
+let captureTexts = [];
+let heldCaptures = [];
+let providerRequests = 0;
+function releaseCaptures() { for (const release of heldCaptures.splice(0)) release(); }
 const server = createServer(async (req, res) => {
   if (req.url === '/synthetic-provider/v1/chat/completions') {
-    for await (const _ of req) { /* Consume synthetic context without logging it. */ }
+    providerRequests += 1;
+    let body = '';
+    for await (const chunk of req) { body += chunk; if (body.length > 2_000_000) { res.writeHead(413).end(); return; } }
+    // Correlate only this request's last user input; never reuse an older reply.
+    const messages = JSON.parse(body).messages ?? [];
+    const latest = messages.findLast(message => message.role === 'user');
+    const marker = JSON.stringify(latest?.content ?? '').match(/TAIL-[0-9a-f-]{36}/i)?.[0];
     res.writeHead(200, {'Content-Type': 'text/event-stream'});
     let index = 0;
     const chunks = ['# Synthetic reply\n\n', ...Array.from({length: 30}, (_, i) => `Generated reply section ${i + 1}. Keep the viewport stable while this grows. `)];
+    if (marker) chunks.push('\n\nSYNTHETIC COMPLETE ' + marker);
     const timer = setInterval(() => {
       if (index < chunks.length) res.write('data: ' + JSON.stringify({choices: [{delta: {content: chunks[index++]}, finish_reason: null}]}) + '\n\n');
       else { clearInterval(timer); res.write('data: ' + JSON.stringify({choices: [{delta: {}, finish_reason: 'stop'}]}) + '\n\ndata: [DONE]\n\n'); res.end(); }
@@ -41,10 +53,26 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (req.url.startsWith('/qa/')) {
+    if (req.url === '/qa/reference-status') {
+      const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;
+      const source = store.db.prepare('SELECT id,version,text FROM records WHERE user_id=? AND id=?').get(user.id, fixtures.find(item => item.index === 0).id);
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({messages: count('messages'), runs: count('runs'), providerRequests, source})); return;
+    }
+    if (req.url === '/qa/capture-gate') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const value = JSON.parse(body); captureGate = value.hold === true;
+      if (Array.isArray(value.texts)) captureTexts = value.texts.filter(text => typeof text === 'string' && text.startsWith('SYNTHETIC ')).slice(0, 2);
+      if (!captureGate) releaseCaptures();
+    }
+    if (req.url === '/qa/capture-status') {
+      const rows = captureTexts.length === 2 ? store.db.prepare('SELECT id,text FROM records WHERE user_id=? AND text IN (?,?)').all(user.id, ...captureTexts) : [];
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({held: heldCaptures.length, records: rows})); return;
+    }
     if (req.url === '/qa/delay') { let body = ''; for await (const chunk of req) body += chunk; delay = Number(JSON.parse(body).milliseconds) || 0; }
     if (req.url === '/qa/message') { let body = ''; for await (const chunk of req) body += chunk; store.insertMessage(user.id, { text: 'SYNTHETIC GET-366 delayed reply. ' + JSON.parse(body).text }, 'assistant'); }
     res.writeHead(200, {'Content-Type': 'application/json'}).end('{"ok":true}'); return;
   }
+  if (captureGate && req.method === 'POST' && req.url === '/api/v1/records') await new Promise(resolve => heldCaptures.push(resolve));
   if (delay && req.url.includes('/sync')) await new Promise(resolve => setTimeout(resolve, delay));
   await app.handle(req, res);
 });
@@ -55,5 +83,5 @@ server.listen(0, '127.0.0.1', () => {
   writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: 5000, messages: 100 }));
   console.log(JSON.stringify({ origin, records: 5000, messages: 100, synthetic: true }));
 });
-const stop = () => server.close(async () => { await app.close(); process.exit(0); });
+const stop = () => { captureGate = false; releaseCaptures(); server.close(async () => { await app.close(); process.exit(0); }); };
 process.once('SIGINT', stop); process.once('SIGTERM', stop);

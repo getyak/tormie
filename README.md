@@ -29,6 +29,12 @@ The public domain **tormie.com** remains registered without a public application
 
 Start with the [product baseline](docs/product.md), [decision record](docs/decisions.md), [design system](DESIGN.md) and [repository map](docs/structure.md). [AGENTS.md](AGENTS.md) is the shared working guidance; [CLAUDE.md](CLAUDE.md) is the Claude entry point.
 
+The [November 7 source integration](docs/source-sync-2026-11-07.md) records recovered onboarding, reviewed chat tools and tag navigation, fresh combined-source checks, and separate deployment limits.
+
+The [iOS system-capture research](docs/research/2026-11-04-ios-system-capture.md) and [proposed experience](docs/superpowers/specs/2026-11-04-ios-system-capture-design.md) explore faster capture, quiet notifications and recording Live Activities. They are design proposals, not shipped integrations.
+
+The [system-capture implementation record](docs/ios-system-capture-2026-11-04.md) describes the later branch implementation, extension packaging and bounded verification. System/device acceptance and distribution are recorded separately.
+
 ## Development
 
 Use Node.js 22 or later:
@@ -57,4 +63,4 @@ Use [user stories](docs/user-stories.md), [active API](docs/api-v1.md), [operati
 
 ## iPhone beta releases
 
-Push a semantic-version tag such as `v0.1.4` to build, sign, upload and distribute the app through internal TestFlight automatically. Version **0.1.4 (1005)** is available in Private Preview after verified signing, upload, Apple processing and internal distribution. It contains the reading and multimedia refinements; the earlier 0.1.2/0.1.3 attempts stopped before upload. See [the release guide](docs/testflight.md) for publication evidence, credentials, retries and physical-device limits.
+The normal internal TestFlight pipeline starts from an annotated semantic-version tag. Version **0.1.17 (1018)** is verified and available in the existing Private Preview group, with direct Chat Photos permission and composed record/conversation image sharing. It retains the published Watch app, quick capture entrances, original-only incoming sharing, recording Live Activities and exact-version reminders. For this release, GitHub billing prevented hosted execution, so publication used the owner's approved serial local verification, signing/export and upload path. Apple processing and internal installability were read back independently. See [the release guide](docs/testflight.md) for source, artifact, workflow and physical-device boundaries. The app uses the approved private-network service.

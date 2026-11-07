@@ -1,5 +1,8 @@
 # Continuous native reading
 
+> Historical November 3 branch record. The November 7 reconciliation retains bounded paging and its host tests but excludes the old viewport/presentation implementation and its obsolete performance runner. Earlier acceptance below applies only to that historical source, not current mainline or this PR's final tree. See [current reconciliation](../../native-reading-pr50-2026-11-07.md).
+
+
 Status: implementation authorized in chat on November 3, 2026. The owner accepted the proposed continuity-first approach and asked whether thirty records is appropriate. The agent interprets thirty as the data page/prefetch batch, not thirty eagerly rendered cards. No further design approval is required by the current instruction to proceed.
 
 Preserve the existing SwiftUI/UIKit, card timestamps, typography, native swipe/settling, exact originals, account isolation, and retained record/chat drafts. Keep reading usable during asynchronous work. The confirmed 0.1.8 bottleneck is whole-library card body calculation on page selection, caused by an unsectioned nested ForEach. Flatten the precomputed feed for a constant single-row ForEach without restoring unwanted date headings.

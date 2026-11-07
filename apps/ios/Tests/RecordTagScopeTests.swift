@@ -1,0 +1,103 @@
+import Foundation
+
+@main @MainActor struct RecordTagScopeTests {
+  static func main() async throws {
+    var checks = 0
+    var failures = 0
+    func check(_ value: Bool, _ name: String) {
+      checks += 1; if !value { failures += 1 }
+      print("\(value ? "PASS" : "FAIL") \(name)")
+    }
+    struct Fixture: Decodable { var port: Int; var owner: UUID; var peer: UUID }
+    let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
+    let origin = URL(string: "http://127.0.0.1:\(fixture.port)")!
+    let owner = try WorkspaceIdentity(baseURL: origin, userID: fixture.owner)
+    let peer = try WorkspaceIdentity(baseURL: origin, userID: fixture.peer)
+    let client = try ServiceClient(baseURL: origin, token: "tms_synthetic-tags-owner")
+    let scope = RecordTagScope()
+    scope.bind(owner: owner, client: client)
+    func loadRemainingPages() async {
+      // Exercise the real cursor until complete, with a finite stalled-page budget.
+      for _ in 0..<4 {
+        guard scope.nextCursor != nil else { return }
+        await scope.loadMore()
+      }
+    }
+    let unrelated = ServiceRecord(id: "cached-sibling", text: "Synthetic unrelated #Workbook", kind: "text",
+      capturedAt: "2026-10-30T01:00:00Z", version: 1, tags: ["#Workbook"])
+    await scope.updateCache([unrelated], calendar: .current)
+    await scope.select("#Work")
+    check(scope.total == 65 && scope.snapshot.count == 30 && scope.nextCursor != nil && !scope.cachedOnly,
+      "Tag scope uses the server total and first page independently of accumulated cache")
+    let scopedOnlyID = scope.snapshot.sections.flatMap(\.records).first!.record.id
+    await scope.updateCache([unrelated], calendar: .current, deleting: [scopedOnlyID])
+    check(scope.snapshot.count == 29 && !scope.snapshot.sections.flatMap(\.records).contains { $0.record.id == scopedOnlyID },
+      "Sync deletions remove filtered-only records even when they were never in the unfiltered cache")
+    await scope.reload()
+    await loadRemainingPages()
+    check(scope.snapshot.count == 65 && scope.nextCursor == nil
+      && !scope.snapshot.sections.flatMap(\.records).contains { $0.record.id == unrelated.id },
+      "Parent pagination includes descendants without sibling records or duplicate pages")
+    scope.query = "needle"
+    await scope.reload()
+    check(scope.total == 61 && scope.snapshot.count == 30, "Search intersects the active server tag scope")
+    await loadRemainingPages()
+    check(scope.snapshot.count == 61, "Combined query pagination retains its exact scope")
+    let oldQuery = Task { await scope.reload() }
+    try await Task.sleep(for: .milliseconds(30))
+    scope.query = "no-match"; await scope.reload(); await oldQuery.value
+    check(scope.total == 0 && scope.snapshot.isEmpty,
+      "A delayed old search cannot overwrite the latest query in the same tag")
+    scope.query = ""
+    await scope.select("#Legacy")
+    check(scope.cachedOnly && scope.total == nil && scope.snapshot.isEmpty
+      && scope.error?.contains("doesn’t support tag filtering") == true,
+      "A legacy server's unfiltered page without a matching tag echo is rejected")
+    let slow = Task { await scope.select("#Slow") }
+    try await Task.sleep(for: .milliseconds(30))
+    await scope.select("#Work")
+    await slow.value
+    check(scope.selectedTag == "#Work" && scope.total == 65 && scope.snapshot.count == 30,
+      "A delayed previous-tag reply cannot overwrite the newly selected scope")
+    let cancelledPage = Task { await scope.loadMore() }
+    try await Task.sleep(for: .milliseconds(30))
+    cancelledPage.cancel(); await cancelledPage.value
+    check(!scope.loading && scope.snapshot.count == 30 && scope.nextCursor != nil,
+      "Cancelling an off-screen pagination task releases loading without losing its retry cursor")
+    await loadRemainingPages()
+    check(scope.snapshot.count == 65, "A cancelled next page can be retried successfully")
+    await scope.select("#Work")
+    let oldPage = Task { await scope.loadMore() }
+    try await Task.sleep(for: .milliseconds(30))
+    scope.clear(); await oldPage.value
+    check(scope.selectedTag == nil && scope.snapshot.isEmpty && scope.total == nil,
+      "Clearing a tag rejects an in-flight next page instead of reopening the scope")
+    let cancelledScope = Task { await scope.select("#Slow") }
+    try await Task.sleep(for: .milliseconds(30))
+    cancelledScope.cancel(); await cancelledScope.value
+    check(!scope.loading && scope.selectedTag == "#Slow",
+      "Cancelling a current reload releases its spinner without reviving another scope")
+    let switched = Task { await scope.select("#Slow") }
+    try await Task.sleep(for: .milliseconds(30))
+    scope.bind(owner: peer, client: try ServiceClient(baseURL: origin, token: "tms_synthetic-tags-peer"))
+    await switched.value
+    check(scope.selectedTag == nil && scope.snapshot.isEmpty && scope.total == nil,
+      "Account binding clears the scope and rejects the previous account's late response")
+    await scope.select("#Work")
+    check(scope.total == 1 && scope.snapshot.count == 1, "Another account sees only its own matching originals")
+    scope.bind(owner: owner, client: nil)
+    var cached = unrelated; cached.id = "cached-work"; cached.text = "Synthetic offline needle #Work/Project"; cached.tags = ["#Work/Project"]
+    await scope.updateCache([unrelated, cached], calendar: .current)
+    await scope.select("#Work")
+    check(scope.cachedOnly && scope.total == nil && scope.snapshot.count == 1 && scope.nextCursor == nil,
+      "Offline tag results explicitly cover only cached matching records and claim no server total")
+    scope.query = "missing"; await scope.reload()
+    check(scope.cachedOnly && scope.snapshot.isEmpty && scope.error != nil,
+      "Offline search has an honest cached-only empty state")
+    scope.clear()
+    check(scope.selectedTag == nil && scope.query.isEmpty && scope.snapshot.isEmpty,
+      "Clear returns to the existing unfiltered feed without retaining tag search")
+    print("\(checks) record tag scope checks, \(failures) failures")
+    if failures > 0 { exit(1) }
+  }
+}

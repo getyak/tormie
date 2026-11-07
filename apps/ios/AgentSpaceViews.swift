@@ -103,6 +103,11 @@ private struct AgentSpaceWorkspace:View {
  }
  private var connections:some View {
   VStack(alignment:.leading,spacing:18) {
+   if store.config?.capabilities.mcpConnections == true {
+    NavigationLink { AgentConnectionsView(store: store, agentID: agentID) } label: {
+      SpaceRowLabel(symbol: "link", title: "Connected services", detail: "Review remote tools and permissions")
+    }.buttonStyle(.plain)
+   }
    Text("Agent runtime").font(.headline)
    VStack(spacing:12) {
     LabeledContent("AI",value:model.runtime?.configured==true ? "Configured":"Not configured")

@@ -6,12 +6,14 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const webFiles = ['index.html', 'app.js', 'boot.js', 'api.mjs', 'workspace.mjs', 'workspace-layout.mjs', 'workspace-composer.mjs', 'workspace-quiet.mjs', 'workspace-motion.mjs', 'workspace-feedback.mjs', 'product-feedback.mjs', 'workspace-cards.mjs', 'outbox.mjs', 'style.css', 'shell.css', 'brand-shell.css', 'components.css', 'finishing.css', 'sw.js', 'companion.js', 'companion.css', 'companion-preview.html', 'companion-preview.css', 'companion-preview.js'];
+const webFiles = ['index.html', 'app.js', 'boot.js', 'api.mjs', 'workspace.mjs', 'workspace-layout.mjs', 'workspace-composer.mjs', 'workspace-quiet.mjs', 'workspace-motion.mjs', 'workspace-feedback.mjs', 'product-feedback.mjs', 'workspace-cards.mjs', 'workspace-onboarding.mjs', 'workspace-connections.mjs', 'workspace-chat-tools.mjs', 'outbox.mjs', 'style.css', 'shell.css', 'brand-shell.css', 'components.css', 'finishing.css', 'sw.js', 'companion.js', 'companion.css', 'companion-preview.html', 'companion-preview.css', 'companion-preview.js'];
 const routes = new Map(webFiles.map(name => ['/' + name, resolve(root, 'apps/web', name)]));
+for (const name of ['share-core.mjs', 'share-studio.mjs']) routes.set('/' + name, resolve(root, 'apps/web', name));
+routes.set('/design/workspace-sharing.css', resolve(root, 'design/workspace-sharing.css'));
 routes.set('/', routes.get('/index.html'));
 routes.set('/design/tokens.css', resolve(root, 'design/tokens.css'));
 routes.set('/design/workspace.css', resolve(root, 'design/workspace.css'));
-for (const name of ['layout', 'records', 'composer', 'quiet', 'auth', 'demo', 'motion', 'feedback', 'cards']) routes.set(`/design/workspace-${name}.css`, resolve(root, `design/workspace-${name}.css`));
+for (const name of ['layout', 'records', 'composer', 'quiet', 'auth', 'demo', 'motion', 'feedback', 'cards', 'onboarding']) routes.set(`/design/workspace-${name}.css`, resolve(root, `design/workspace-${name}.css`));
 routes.set('/companion/', resolve(root, 'apps/web/companion-preview.html'));
 for (const name of ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']) {
   routes.set(`/design/assets/tormie/${name}.png`, resolve(root, `design/assets/tormie/${name}.png`));
@@ -22,7 +24,7 @@ const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript',
 
 // A fixed route table prevents serving repository files or following URL paths on disk.
 export function createPreviewServer({ application = null } = {}) {
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -54,6 +56,17 @@ export function createPreviewServer({ application = null } = {}) {
       }
     }
   });
+  if (application?.upgrade) server.on('upgrade', application.upgrade);
+  return server;
+}
+
+// Stop accepting HTTP work and close upgraded voice sockets together. Waiting
+// for HTTP drain before closing the application can strand an active caption.
+export async function closePreviewServer(server, application) {
+  await Promise.all([
+    new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+    application.close(),
+  ]);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -64,6 +77,6 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const server = createPreviewServer({ application });
   server.on('error', async error => { console.error(error.message); await application.close(); process.exitCode = 1; });
   server.listen(port, '127.0.0.1', () => console.log(`Tormie shared service: http://127.0.0.1:${port}\nBrand specimen: http://127.0.0.1:${port}/brand/`));
-  const shutdown = () => server.close(async () => { await application.close(); process.exit(0); });
+  const shutdown = () => closePreviewServer(server, application).then(() => process.exit(0), () => process.exit(1));
   process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
 }

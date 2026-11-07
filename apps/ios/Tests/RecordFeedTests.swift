@@ -27,8 +27,7 @@ import Foundation
       "Absolute dates group into local days and retain an explicit undated section")
     check(first.snapshot.sections.first?.records.first?.record.id == short.id,
       "Newest originals lead the feed")
-    check(first.snapshot.items.map(\.id) == ["short", "long", "undated"],
-      "Flat rows retain cross-day order and explicit undated originals without nested list discovery")
+    check(first.snapshot.rows.map(\.id) == [short.id, long.id, invalid.id], "Prepared flat rows retain stable chronology including undated originals")
     let readingRecords = (0..<60).map { i in
       ServiceRecord(id: "reading-\(i)", text: "Synthetic reading \(i)", kind: "text",
         capturedAt: Date(timeIntervalSince1970: 1_800_000_000 - Double(i) * 3600).formatted(.iso8601), version: 1)
@@ -53,31 +52,6 @@ import Foundation
       identity: owner, calendar: east)
     check(regrouped.snapshot.sections.count == 2 && regrouped.snapshot.sections.first?.records.count == 2,
       "Changing time zone regroups originals without dropping or rewriting them")
-    check(first.snapshot.isAppending(to: first.snapshot), "An unchanged feed can remain live during native momentum")
-    let addedHistory = ServiceRecord(id: "history", text: "Synthetic earlier original", kind: "text",
-      capturedAt: "2020-01-01T00:00:00Z", version: 1)
-    let history = await RecordFeedBuilder().merge(existing: [long, short], incoming: [addedHistory],
-      deleting: [], identity: owner, calendar: calendar)
-    let historyBase = await RecordFeedBuilder().merge(existing: [], incoming: [short, long],
-      deleting: [], identity: owner, calendar: calendar)
-    var newest = short; newest.id = "newest"; newest.capturedAt = "2030-01-01T00:00:00Z"
-    let prepended = await RecordFeedBuilder().merge(existing: historyBase.records, incoming: [newest],
-      deleting: [], identity: owner, calendar: calendar)
-    check(history.snapshot.isAppending(to: historyBase.snapshot)
-      && !prepended.snapshot.isAppending(to: historyBase.snapshot),
-      "Only unchanged-prefix history may append while a finger is scrolling")
-    let stablePresentation = RecordListPresentation(feed: historyBase.snapshot)
-    var queuedPresentation = stablePresentation
-    queuedPresentation.pending = [QueuedCapture(text: "Synthetic offline original", createdAt: "2030-01-01T00:00:00Z")]
-    check(!queuedPresentation.mayPublishDuringScroll(after: stablePresentation),
-      "Pending sections wait until momentum ends instead of moving the reader")
-    var errorPresentation = stablePresentation; errorPresentation.error = "Synthetic connection error"
-    check(!errorPresentation.mayPublishDuringScroll(after: stablePresentation),
-      "Layout-changing connection status waits until momentum ends")
-    var footerPresentation = RecordListPresentation(feed: history.snapshot)
-    footerPresentation.hasEarlierRecords = true; footerPresentation.loadingRecords = true
-    check(footerPresentation.mayPublishDuringScroll(after: stablePresentation),
-      "Prepared history and its footer can append without stopping native momentum")
     let unchanged = await builder.merge(existing: first.records, incoming: [short], deleting: [],
       identity: owner, calendar: calendar)
     check(unchanged.records == first.records && unchanged.snapshot == first.snapshot,

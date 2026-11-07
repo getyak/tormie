@@ -72,7 +72,7 @@ test('card actions inspect and reference exact originals without sending or repl
   await trigger.click();
   const menu = page.getByRole('menu', { name: 'Record actions' });
   assert.equal(await menu.isVisible(), true);
-  assert.equal(await menu.getByRole('menuitem').count(), 3);
+  assert.equal(await menu.getByRole('menuitem').count(), 4);
   await menu.getByRole('menuitem', { name: 'Open original', exact: true }).click();
   await page.locator('#accountDialog[open] .original-content').waitFor();
   assert.match(await page.locator('#accountDialog .original-content').innerText(), /Synthetic imported note 1/);

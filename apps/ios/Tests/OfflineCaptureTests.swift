@@ -1,0 +1,380 @@
+import Foundation
+import Observation
+
+private final class ReceiptInvalidation: @unchecked Sendable {
+  private let lock = NSLock()
+  private var invalidated = false
+  func mark() { lock.lock(); invalidated = true; lock.unlock() }
+  var wasInvalidated: Bool { lock.lock(); defer { lock.unlock() }; return invalidated }
+}
+
+extension WorkspaceDisk {
+  func holdOfflineSave(ready: AsyncStream<Void>.Continuation, release: DispatchSemaphore) {
+    ready.yield(); release.wait()
+  }
+}
+
+@main @MainActor struct OfflineCaptureTests {
+  static func main() async throws {
+    var checks = 0, failures = 0
+    func check(_ condition: Bool, _ title: String) {
+      checks += 1
+      if !condition { failures += 1; print("FAIL \(title)") }
+    }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("tormie-offline-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let origin = URL(string: CommandLine.arguments[1])!
+    let user = ServiceUser(id: UUID(), email: "synthetic-offline@example.test")
+    let owner = try WorkspaceIdentity(baseURL: origin, userID: user.id)
+    func makeStore(_ name: String, disk: WorkspaceDisk? = nil, files: ChatMediaStore? = nil) -> WorkspaceStore {
+      let result = WorkspaceStore(cache: disk ?? WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(name))), chatFiles: files)
+      result.serverAddress = origin.absoluteString
+      result.session = ServiceSession(user: user, accessToken: "synthetic-offline")
+      result.state = CachedWorkspace(identity: owner)
+      result.aiAfterCapture = false
+      return result
+    }
+    func control(_ path: String) async throws -> [String: Any] {
+      let data = try await URLSession.shared.data(from: origin.appendingPathComponent("qa/" + path)).0
+      return try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    }
+    func eventually(_ test: () async throws -> Bool) async throws -> Bool {
+      for _ in 0..<250 {
+        if try await test() { return true }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      return false
+    }
+    let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("nonblocking")))
+    let store = makeStore("nonblocking", disk: disk)
+    store.recordDraft = "Synthetic held original"
+    var localReturned = false
+    let save = Task { let saved = await store.saveRecord(); localReturned = saved }
+    check(try await eventually { (try await control("status")["attempts"] as? [String])?.contains("Synthetic held original") == true }, "Held network request started")
+    // The service still holds its acknowledgement. A device receipt must already
+    // have returned, without using latency thresholds as a performance claim.
+    for _ in 0..<10 { await Task.yield() }
+    check(localReturned, "Text capture returns while its network acknowledgement is held")
+    check(try await disk.load(identity: owner)?.pending.items.first?.text == "Synthetic held original", "Original is durable before network acknowledgement")
+    _ = try await control("release"); await save.value
+    _ = try await eventually { !store.syncing }
+
+    let slowDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("slow")))
+    let slow = makeStore("slow", disk: slowDisk)
+    let ready = AsyncStream<Void>.makeStream(), release = DispatchSemaphore(value: 0)
+    let blocker = Task.detached { await slowDisk.holdOfflineSave(ready: ready.continuation, release: release) }
+    var iterator = ready.stream.makeAsyncIterator(); _ = await iterator.next()
+    slow.recordDraft = "Synthetic uncommitted original"
+    let pendingSave = Task { await slow.saveRecord() }
+    while slow.pending.isEmpty { await Task.yield() }
+    let uncommittedID = slow.pending[0].id
+    slow.recordDraft = "Synthetic newer typing"
+    let prematureFlush = Task { await slow.flush() }
+    try await Task.sleep(for: .milliseconds(100))
+    check(slow.deliveryStatus(uncommittedID) == "Saving on this device…", "An uncommitted original never claims a saved receipt")
+    check(!(try await control("status")["attempts"] as! [String]).contains("Synthetic uncommitted original"), "Concurrent flush cannot send before local commit")
+    // Hold network delivery so a subsequent upload or queue mutation cannot
+    // accidentally refresh a row whose local receipt did not invalidate it.
+    slow.syncing = true
+    let receipt = ReceiptInvalidation()
+    withObservationTracking { _ = slow.deliveryStatus(uncommittedID) } onChange: { receipt.mark() }
+    release.signal(); await blocker.value
+    check(await pendingSave.value, "Slow local save eventually completes")
+    await prematureFlush.value
+    check(slow.recordDraft == "Synthetic newer typing", "Saving preserves newer words typed during local I/O")
+    check(receipt.wasInvalidated, "A local record commit invalidates its observed delivery status without network activity")
+    check(slow.deliveryStatus(uncommittedID) == "Saved here · waiting to send", "Committed record status leaves Saving while network remains blocked")
+    slow.syncing = false
+
+    let chatReceiptDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("chat-receipt")))
+    let chatReceiptStore = makeStore("chat-receipt", disk: chatReceiptDisk)
+    chatReceiptStore.syncing = true
+    let chatReady = AsyncStream<Void>.makeStream(), chatRelease = DispatchSemaphore(value: 0)
+    let chatBlocker = Task.detached { await chatReceiptDisk.holdOfflineSave(ready: chatReady.continuation, release: chatRelease) }
+    var chatIterator = chatReady.stream.makeAsyncIterator(); _ = await chatIterator.next()
+    chatReceiptStore.messageDraft = "Synthetic observed local message receipt"
+    let chatSave = Task { await chatReceiptStore.sendMessage(deliveryInBackground: true) }
+    while chatReceiptStore.pendingMessages.isEmpty { await Task.yield() }
+    let chatID = chatReceiptStore.pendingMessages[0].id
+    let chatReceipt = ReceiptInvalidation()
+    withObservationTracking { _ = chatReceiptStore.deliveryStatus(chatID) } onChange: { chatReceipt.mark() }
+    chatRelease.signal(); await chatBlocker.value; await chatSave.value
+    check(chatReceipt.wasInvalidated, "A local message commit invalidates its observed delivery status without network activity")
+    check(chatReceiptStore.deliveryStatus(chatID) == "Saved here · waiting to send", "Committed message status leaves Saving while network remains blocked")
+    chatReceiptStore.pause()
+
+    let switchDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("switch")))
+    let switching = makeStore("switch", disk: switchDisk)
+    let switchReady = AsyncStream<Void>.makeStream(), switchRelease = DispatchSemaphore(value: 0)
+    let switchBlocker = Task.detached { await switchDisk.holdOfflineSave(ready: switchReady.continuation, release: switchRelease) }
+    var switchIterator = switchReady.stream.makeAsyncIterator(); _ = await switchIterator.next()
+    switching.recordDraft = "Synthetic previous owner original"
+    let oldSave = Task { await switching.saveRecord() }
+    while switching.pending.isEmpty { await Task.yield() }
+    // Actual sign-out rotates the callback generation while the disk actor is
+    // still held. A late receipt cannot act on the next account's composer.
+    await switching.logout(revoke: false)
+    let nextUser = ServiceUser(id: UUID(), email: "synthetic-next-offline@example.test")
+    let nextOwner = try WorkspaceIdentity(baseURL: origin, userID: nextUser.id)
+    switching.session = ServiceSession(user: nextUser, accessToken: "synthetic-next")
+    switching.state = CachedWorkspace(identity: nextOwner)
+    switching.recordDraft = "Synthetic next owner draft"
+    switchRelease.signal(); await switchBlocker.value
+    check(!(await oldSave.value), "A previous account save cannot return a current-account receipt")
+    check(switching.recordDraft == "Synthetic next owner draft" && switching.pending.isEmpty, "Late local save preserves next account words and queue")
+    check(try await switchDisk.load(identity: owner)?.pending.items.first?.text == "Synthetic previous owner original", "Sign-out retains the previous owner's durable original")
+    check(try await switchDisk.load(identity: nextOwner) == nil, "Previous save does not create a new-owner disk obligation")
+
+    let failedPath = root.appendingPathComponent("not-a-directory")
+    try Data("Synthetic disk failure".utf8).write(to: failedPath)
+    let failed = makeStore("failed", disk: WorkspaceDisk(cache: WorkspaceCache(root: failedPath)))
+    failed.recordDraft = "Synthetic unsaved words"
+    check(!(await failed.saveRecord()), "Local storage failure returns an unsaved result")
+    check(failed.recordDraft == "Synthetic unsaved words" && failed.pending.isEmpty, "Failed local save retains composer and removes unsaved obligation")
+    check(!(try await control("status")["attempts"] as! [String]).contains("Synthetic unsaved words"), "Failed local save sends no network request")
+
+    let freezeFolder = root.appendingPathComponent("freeze-checkpoint")
+    let freezeBackup = root.appendingPathComponent("freeze-checkpoint-backup")
+    let freezeCache = WorkspaceCache(root: freezeFolder)
+    let legacyText = QueuedCapture(text: "Synthetic checkpoint original", createdAt: "2026-11-06T00:00:00Z")
+    let legacyState = CachedWorkspace(identity: owner, pending: CaptureOutbox(items: [legacyText]))
+    try freezeCache.save(legacyState)
+    let freezing = makeStore("freeze-checkpoint", disk: WorkspaceDisk(cache: freezeCache))
+    freezing.state = legacyState
+    try FileManager.default.moveItem(at: freezeFolder, to: freezeBackup)
+    try Data("Synthetic unavailable checkpoint storage".utf8).write(to: freezeFolder)
+    await freezing.flush(); await freezing.flush()
+    check(!(try await control("status")["attempts"] as! [String]).contains("Synthetic checkpoint original"), "Neither first nor repeated flush sends an uncommitted frozen record")
+    check(freezing.pending.first?.frozenBody != nil, "Failed frozen checkpoint retains its candidate in memory")
+    try FileManager.default.removeItem(at: freezeFolder)
+    try FileManager.default.moveItem(at: freezeBackup, to: freezeFolder)
+    let defaultZone = NSTimeZone.default
+    defer { NSTimeZone.default = defaultZone }
+    NSTimeZone.default = TimeZone(identifier: "Pacific/Honolulu")!
+    let relaunched = makeStore("freeze-checkpoint", disk: WorkspaceDisk(cache: freezeCache))
+    relaunched.state = try freezeCache.load(identity: owner)
+    await relaunched.flush() // The service commits once, then loses its acknowledgement.
+    let committedFrozenBody = relaunched.pending.first?.frozenBody
+    check(committedFrozenBody != nil && relaunched.pending.first?.syncBlocked != true, "Restored storage commits the request before the first remote attempt")
+    let savedCheckpoint = try freezeCache.load(identity: owner)
+    check(savedCheckpoint?.pending.items.first?.frozenBody == committedFrozenBody, "Lost acknowledgement leaves the exact wire bytes durable")
+    NSTimeZone.default = TimeZone(identifier: "Asia/Tokyo")!
+    let secondLaunch = makeStore("freeze-checkpoint", disk: WorkspaceDisk(cache: freezeCache))
+    secondLaunch.state = savedCheckpoint
+    await secondLaunch.flush()
+    check(secondLaunch.pending.isEmpty && secondLaunch.records.count == 1, "Relaunch in another timezone retries identical bytes without a duplicate or conflict")
+    NSTimeZone.default = defaultZone
+
+    let wireFolder = root.appendingPathComponent("wire-checkpoint")
+    let wireBackup = root.appendingPathComponent("wire-checkpoint-backup")
+    let wireCache = WorkspaceCache(root: wireFolder)
+    let queuedMessage = QueuedMessage(text: "Synthetic checkpoint message", sources: [], requestAI: false, createdAt: "2026-11-06T00:00:00Z")
+    let wireState = CachedWorkspace(identity: owner, pendingMessages: [queuedMessage])
+    try wireCache.save(wireState)
+    let wiring = makeStore("wire-checkpoint", disk: WorkspaceDisk(cache: wireCache)); wiring.state = wireState
+    try FileManager.default.moveItem(at: wireFolder, to: wireBackup)
+    try Data("Synthetic unavailable message checkpoint storage".utf8).write(to: wireFolder)
+    await wiring.flush(); await wiring.flush()
+    check(!(try await control("status")["attempts"] as! [String]).contains("Synthetic checkpoint message"), "Repeated message flush also requires its frozen body to be durable")
+    check(wiring.pendingMessages.count == 1, "A failed message checkpoint retains its obligation")
+
+    for isMessage in [false, true] {
+      let name = isMessage ? "message-ack" : "record-ack"
+      let words = isMessage ? "Synthetic ack checkpoint message" : "Synthetic ack checkpoint original"
+      let ackFolder = root.appendingPathComponent(name)
+      let ackBackup = root.appendingPathComponent(name + "-backup")
+      let ackCache = WorkspaceCache(root: ackFolder)
+      let ackStore = makeStore(name, disk: WorkspaceDisk(cache: ackCache))
+      if isMessage {
+        ackStore.state?.pendingMessages = [QueuedMessage(text: words, sources: [], requestAI: false, createdAt: "2026-11-06T00:00:00Z")]
+      } else {
+        ackStore.state?.pending.enqueue(QueuedCapture(text: words, createdAt: "2026-11-06T00:00:00Z"))
+      }
+      try ackCache.save(ackStore.state!)
+      let draining = Task { await ackStore.flush() }
+      check(try await eventually { (try await control("status")["attempts"] as! [String]).contains(words) }, "\(name) reaches the held service with a durable frozen body")
+      let checkpoint = try ackCache.load(identity: owner)!
+      try FileManager.default.moveItem(at: ackFolder, to: ackBackup)
+      try Data("Synthetic acknowledgement checkpoint failure".utf8).write(to: ackFolder)
+      _ = try await control(isMessage ? "release-message-ack" : "release-ack")
+      await draining.value
+      check(isMessage ? ackStore.pendingMessages.count == 1 : ackStore.pending.count == 1, "\(name) failure restores the in-memory obligation without an exclusivity crash")
+      check(isMessage ? ackStore.pendingMessages[0].wireBody == checkpoint.pendingMessages[0].wireBody : ackStore.pending[0].frozenBody == checkpoint.pending.items[0].frozenBody, "\(name) rollback retains the exact durable request")
+      try FileManager.default.removeItem(at: ackFolder)
+      try FileManager.default.moveItem(at: ackBackup, to: ackFolder)
+      await ackStore.flush()
+      check(isMessage ? ackStore.pendingMessages.isEmpty && ackStore.messages.count == 1 : ackStore.pending.isEmpty && ackStore.records.count == 1, "\(name) storage recovery acknowledges the same original once")
+      ackStore.pause()
+    }
+
+    let mediaDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("media")))
+    let mediaFiles = ChatMediaStore(root: root.appendingPathComponent("media-files"))
+    let isolated = WorkspaceStore(cache: mediaDisk, chatFiles: mediaFiles)
+    isolated.serverAddress = origin.absoluteString; isolated.session = store.session
+    isolated.state = CachedWorkspace(identity: owner); isolated.aiAfterCapture = false; isolated.syncing = true
+    for ext in ["m4a", "mp4"] {
+      let input = root.appendingPathComponent("synthetic-original." + ext)
+      let bytes = Data(("Explicitly synthetic " + ext + " bytes; no microphone, camera or ASR").utf8)
+      try bytes.write(to: input)
+      check(await isolated.queueMediaCapture(input, owner: owner, mime: ext == "m4a" ? "audio/mp4" : "video/mp4", id: UUID(), createdAt: "2026-11-06T00:00:00Z", timezone: "UTC"), "Offline \(ext) original queues locally")
+      let queued = isolated.pending.last!
+      check(try await mediaFiles.bytes(queued.localMedia!, owner: owner) == bytes, "Offline \(ext) original bytes are retained exactly")
+    }
+    isolated.recordDraft = "Synthetic independent text"
+    check(await isolated.saveRecord(), "Independent text saves behind media")
+    isolated.messageDraft = "Synthetic independent message"
+    await isolated.sendMessage(deliveryInBackground: true)
+    isolated.syncing = false
+    await isolated.flush()
+    check(isolated.records.contains { $0.text == "Synthetic independent text" }, "Failed media upload cannot block independent text")
+    check(isolated.messages.contains { $0.text == "Synthetic independent message" }, "Failed record media cannot block chat")
+    check(isolated.pending.count == 2, "Failed audio and video remain queued")
+    check(try await mediaDisk.load(identity: owner)?.pending.items.count == 2, "Failed originals remain durable after other items sync")
+    let legacyRecovery = makeStore("legacy-recovery")
+    legacyRecovery.syncing = true
+    for ext in ["m4a", "mp4"] {
+      let kind = ext == "m4a" ? "audio" : "video"
+      let oldAsset = ServiceAsset(id: UUID().uuidString.lowercased(), filename: "synthetic-existing." + ext,
+        mimeType: kind + "/mp4", userID: user.id.uuidString.lowercased())
+      let oldCapture = QueuedCapture(text: "Synthetic retained " + kind + " caption", createdAt: "2026-11-05T00:00:00Z",
+        kind: kind, asset: oldAsset, transcriptProvider: ext == "m4a" ? "synthetic-existing-provider" : nil, timezone: "UTC")
+      let oldBody = try legacyRecovery.client!.captureBody(oldCapture)
+      let original = root.appendingPathComponent("synthetic-original." + ext)
+      check(await legacyRecovery.queueMediaCapture(original, owner: owner, mime: kind + "/mp4", id: oldCapture.id,
+        createdAt: oldCapture.createdAt, timezone: "UTC", transcribe: true,
+        recoveredCapture: oldCapture, recoveredBody: oldBody), "Legacy \(kind) recovery returns a local receipt")
+      let adopted = legacyRecovery.pending.last!
+      check(adopted.id == oldCapture.id && adopted.asset == oldAsset && adopted.frozenBody == oldBody && adopted.text == oldCapture.text,
+        "Legacy \(kind) recovery preserves its capture, asset, caption and exact request")
+      check(adopted.localMedia?.transcribeOnSend == false, "Legacy \(kind) recovery never requests new ASR")
+    }
+    await Task.yield() // The queued background attempts see the local exclusion.
+    legacyRecovery.syncing = false
+    let beforeLegacyUploads = (try await control("status")["upload_attempts"] as! [String]).count
+    await legacyRecovery.flush()
+    check(legacyRecovery.pending.isEmpty && legacyRecovery.records.count == 2, "Legacy media sync through the normal durable drain")
+    check((try await control("status")["upload_attempts"] as! [String]).count == beforeLegacyUploads, "Existing legacy assets are reused without a duplicate upload")
+    let mediaUploadIDs = Set(isolated.pending.compactMap { $0.localMedia?.id.uuidString.lowercased() })
+    let blockedUploadKeys = (try await control("status")["upload_keys"] as! [String]).filter { mediaUploadIDs.contains($0) }
+    await isolated.flush()
+    check((try await control("status")["upload_keys"] as! [String]).filter { mediaUploadIDs.contains($0) }.count == blockedUploadKeys.count, "Automatic drains do not repeat confirmed permanent media rejection")
+
+    let outage = makeStore("outage")
+    let outageInput = root.appendingPathComponent("synthetic-outage.m4a")
+    try Data("Synthetic unavailable upload".utf8).write(to: outageInput)
+    outage.syncing = true
+    _ = await outage.queueMediaCapture(outageInput, owner: owner, mime: "audio/mp4", id: UUID(), createdAt: "2026-11-06T00:00:00Z", timezone: "UTC")
+    outage.recordDraft = "Synthetic later outage text"; _ = await outage.saveRecord()
+    outage.messageDraft = "Synthetic later outage message"; await outage.sendMessage(deliveryInBackground: true)
+    outage.syncing = false; await outage.flush()
+    check(outage.pending.count == 2 && outage.pendingMessages.count == 1 && outage.records.isEmpty && outage.messages.isEmpty, "Global 503 preserves FIFO and stops the whole outbound pass")
+    check(!(try await control("status")["attempts"] as! [String]).contains("Synthetic later outage text"), "Later independent items do not jump past a global outage")
+
+    let orderedChat = makeStore("ordered-chat")
+    orderedChat.syncing = true
+    orderedChat.messageDraft = "Synthetic rejected first message"; await orderedChat.sendMessage(deliveryInBackground: true)
+    orderedChat.messageDraft = "Synthetic dependent second message"; await orderedChat.sendMessage(deliveryInBackground: true)
+    orderedChat.syncing = false; await orderedChat.flush()
+    check(orderedChat.pendingMessages.count == 2 && orderedChat.messages.isEmpty, "A rejected chat head preserves dependent message FIFO")
+    check(!(try await control("status")["attempts"] as! [String]).contains("Synthetic dependent second message"), "Later chat never reaches service ahead of a rejected first message")
+
+    let recovered = makeStore("recovered", disk: mediaDisk, files: mediaFiles)
+    recovered.state = try await mediaDisk.load(identity: owner)
+    check(recovered.pending.count == 2, "Relaunch restores both queued originals")
+    await recovered.flush()
+    check(recovered.pending.allSatisfy { $0.syncBlocked == true }, "Relaunch restores explicit needs-attention state")
+    check((try await control("status")["upload_keys"] as! [String]).filter { mediaUploadIDs.contains($0) }.count == blockedUploadKeys.count, "Relaunch does not automatically repeat blocked uploads")
+    let selectedUploadKey = recovered.pending[0].localMedia!.id.uuidString.lowercased()
+    let untouchedUploadKey = recovered.pending[1].localMedia!.id.uuidString.lowercased()
+    await recovered.retryCapture(recovered.pending[0].id)
+    let retriedUploadKeys = try await control("status")["upload_keys"] as! [String]
+    check(retriedUploadKeys.filter { $0 == selectedUploadKey }.count == blockedUploadKeys.filter { $0 == selectedUploadKey }.count + 1, "Explicit retry enables exactly one HTTP attempt for its selected original")
+    check(retriedUploadKeys.filter { $0 == untouchedUploadKey }.count == blockedUploadKeys.filter { $0 == untouchedUploadKey }.count, "Explicit retry leaves the other blocked original untouched")
+    check(recovered.pending.allSatisfy { $0.syncBlocked == true }, "A rejected explicit retry returns to needs-attention without losing originals")
+    recovered.recordDraft = "Synthetic write despite pull failure"
+    recovered.syncing = true; _ = await recovered.saveRecord(); recovered.syncing = false
+    await recovered.synchronize()
+    check(recovered.records.contains { $0.text == "Synthetic write despite pull failure" }, "Unavailable pull endpoint cannot prevent outbound original sync")
+
+    func feedbackReady(_ store: WorkspaceStore) {
+      store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+        capabilities: .init(ai: true, voice: false, sync: true))
+    }
+    func storedFeedbackChoice(_ capture: QueuedCapture) throws -> Bool? {
+      let value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(capture)) as! [String: Any]
+      return value["askFeedback"] as? Bool
+    }
+    let intentCache = WorkspaceCache(root: root.appendingPathComponent("feedback-choice"))
+    let intentDisk = WorkspaceDisk(cache: intentCache)
+    let intentStore = makeStore("feedback-choice", disk: intentDisk)
+    intentStore.syncing = true; intentStore.aiAfterCapture = false
+    intentStore.recordDraft = "Synthetic record A with feedback off"
+    _ = await intentStore.saveRecord(); let recordA = intentStore.pending.last!
+    intentStore.aiAfterCapture = true
+    intentStore.recordDraft = "Synthetic record B with feedback on"
+    _ = await intentStore.saveRecord(); let recordB = intentStore.pending.last!
+    let intentSaved = try await intentDisk.load(identity: owner)!
+    check(try storedFeedbackChoice(intentSaved.pending.items[0]) == false, "Feedback-off choice is durable on its own capture")
+    check(try storedFeedbackChoice(intentSaved.pending.items[1]) == true, "Feedback-on choice is durable on its own capture")
+    let intentRestart = makeStore("feedback-choice", disk: WorkspaceDisk(cache: intentCache))
+    intentRestart.state = intentSaved; intentRestart.aiAfterCapture = true; feedbackReady(intentRestart)
+    await intentRestart.flush()
+    let feedbackAfterRestart = try await control("status")["feedback_record_ids"] as! [String]
+    let firstChoiceIDs = Set([recordA.id.uuidString.lowercased(), recordB.id.uuidString.lowercased()])
+    check(feedbackAfterRestart.filter { firstChoiceIDs.contains($0) } == [recordB.id.uuidString.lowercased()],
+      "Enabling feedback for B cannot dispatch offline A after restart")
+
+    let enabledCache = WorkspaceCache(root: root.appendingPathComponent("feedback-enabled"))
+    let enabledDisk = WorkspaceDisk(cache: enabledCache)
+    let enabledStore = makeStore("feedback-enabled", disk: enabledDisk)
+    enabledStore.syncing = true; enabledStore.aiAfterCapture = true
+    enabledStore.recordDraft = "Synthetic record C explicitly requests feedback"
+    _ = await enabledStore.saveRecord(); let recordC = enabledStore.pending.last!
+    let disabledLater = makeStore("feedback-enabled", disk: WorkspaceDisk(cache: enabledCache))
+    disabledLater.state = try await enabledDisk.load(identity: owner)
+    disabledLater.aiAfterCapture = false; feedbackReady(disabledLater)
+    await disabledLater.flush()
+    check((try await control("status")["feedback_record_ids"] as! [String]).filter { $0 == recordC.id.uuidString.lowercased() }.count == 1,
+      "Changing the default to off preserves C's earlier explicit feedback choice")
+
+    let oldQueue = makeStore("feedback-legacy"); feedbackReady(oldQueue)
+    oldQueue.aiAfterCapture = true
+    let legacyFeedback = QueuedCapture(text: "Synthetic old queue without feedback consent", createdAt: "2026-11-05T00:00:00Z")
+    oldQueue.state?.pending.enqueue(legacyFeedback)
+    await oldQueue.flush()
+    check(!(try await control("status")["feedback_record_ids"] as! [String]).contains(legacyFeedback.id.uuidString.lowercased()),
+      "A legacy queue without a stored feedback choice never acquires permission from the current default")
+
+    let mediaIntentDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("feedback-media")))
+    let mediaIntent = makeStore("feedback-media", disk: mediaIntentDisk); mediaIntent.syncing = true
+    for ext in ["m4a", "mp4"] {
+      let kind = ext == "m4a" ? "audio" : "video"
+      for choice in [false, true] {
+        mediaIntent.aiAfterCapture = choice
+        check(await mediaIntent.queueMediaCapture(root.appendingPathComponent("synthetic-original." + ext), owner: owner,
+          mime: kind + "/mp4", id: UUID(), createdAt: "2026-11-06T00:00:00Z", timezone: "UTC"),
+          "New \(kind) capture queues with feedback choice \(choice)")
+        let stored = try await mediaIntentDisk.load(identity: owner)!.pending.items.last!
+        check(try storedFeedbackChoice(stored) == choice, "New \(kind) captures persist their own feedback choice before delivery")
+      }
+      mediaIntent.aiAfterCapture = true
+      let oldAsset = ServiceAsset(id: UUID().uuidString.lowercased(), mimeType: kind + "/mp4")
+      let oldPending = QueuedCapture(text: "Synthetic recovered media without feedback consent", createdAt: "2026-11-05T00:00:00Z",
+        kind: kind, asset: oldAsset, timezone: "UTC")
+      _ = await mediaIntent.queueMediaCapture(root.appendingPathComponent("synthetic-original." + ext), owner: owner,
+        mime: kind + "/mp4", id: oldPending.id, createdAt: oldPending.createdAt, timezone: "UTC", recoveredCapture: oldPending)
+      check(try storedFeedbackChoice(mediaIntent.pending.last!) == nil, "Recovered \(kind) nil feedback intent is never upgraded by a new default")
+    }
+    intentStore.pause(); intentRestart.pause(); enabledStore.pause(); disabledLater.pause(); oldQueue.pause(); mediaIntent.pause()
+
+    let returning = makeStore("returning")
+    returning.syncing = true; returning.recordDraft = "Synthetic automatic recovery"
+    _ = await returning.saveRecord(); returning.syncing = false
+    await returning.refresh() // First session refresh fails; polling must still start.
+    check(try await eventually { returning.records.contains { $0.text == "Synthetic automatic recovery" } }, "An offline first refresh still starts automatic outbound recovery")
+    returning.pause(); store.pause(); slow.pause(); switching.pause(); isolated.pause(); recovered.pause(); outage.pause(); orderedChat.pause(); freezing.pause(); relaunched.pause(); secondLaunch.pause(); wiring.pause(); legacyRecovery.pause()
+    print("\(checks) offline capture checks, \(failures) failures")
+    if failures > 0 { exit(1) }
+  }
+}

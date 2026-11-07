@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -21,7 +22,38 @@ import binascii
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 GUARD = pathlib.Path.home() / '.local/bin/dev-ios-session'
-QA_BUNDLE = 'com.tormie.qa.get366'
+QA_BUNDLE = os.environ.get('TORMIE_QA_BUNDLE', 'com.tormie.qa.get366')
+if not QA_BUNDLE.startswith('com.tormie.qa.') or not QA_BUNDLE.replace('.', '').isalnum():
+    raise SystemExit('Use an isolated com.tormie.qa.* bundle identifier.')
+
+
+def build_jobs(environment):
+    value = environment.get('TORMIE_QA_XCODE_JOBS', '2')
+    if value not in ['1', '2']:
+        raise ValueError('TORMIE_QA_XCODE_JOBS must be 1 or 2.')
+    return int(value)
+
+
+def validate_selected_tests(selected):
+    if not selected:
+        return
+    methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', (HERE / 'UITests.swift').read_text(), re.MULTILINE))
+    for name in selected:
+        if name not in methods:
+            raise SystemExit(f'Use --only with an existing plain test method name, without a class prefix or parentheses: {name!r}')
+
+
+def validate_test_summary(data, selected):
+    methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', (HERE / 'UITests.swift').read_text(), re.MULTILINE))
+    expected = len(set(selected)) if selected else len(methods)
+    allowed_skips = 0 if selected else 4  # Existing optional real-provider checks only.
+    passed = data.get('passedTests', 0)
+    skipped = data.get('skippedTests', 0)
+    if (expected <= 0 or data.get('result') != 'Passed' or data.get('totalTestCount') != expected
+            or data.get('failedTests') != 0 or data.get('expectedFailures', 0) != 0
+            or passed <= 0 or skipped < 0 or skipped > allowed_skips
+            or passed + skipped != expected):
+        raise ValueError('The native UI run did not execute and pass its required test selection.')
 
 
 def phase_evidence(root, phase):
@@ -139,13 +171,66 @@ def prepare(root, revision, phase):
         text = source_text(name, revision)
         text = text.replace('@Environment(\\.accessibilityReduceMotion) private var reduceMotion', 'private var reduceMotion: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_MOTION"] == "1" || UIAccessibility.isReduceMotionEnabled }')
         if name == 'LiveRecordCard.swift':
+            text = text.replace('private func setExpansion(_ next: Bool) {', 'private func setExpansion(_ next: Bool) {\n    QAMetrics.mark("set-expansion", ["id": record.id, "old": expanded, "next": next])')
+            text = text.replace('longPressedAt = ProcessInfo.processInfo.systemUptime', 'QAMetrics.mark("card-long-press", ["id": record.id]); longPressedAt = ProcessInfo.processInfo.systemUptime')
             text = text.replace('private func toggleExpansion() {', 'private func toggleExpansion() {\n    QAMetrics.mark("expansion-request", ["id": record.id, "expanded": !expanded])')
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap")')
         if name == 'LiveWorkspace.swift':
+            text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in followTail(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); followTail(proxy) }')
+            text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in settleViewport(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); settleViewport(proxy) }')
+            text = text.replace('latest.update(distance: metrics.distance, viewport: metrics.height)', 'QAMetrics.chatGeometry(distance: metrics.distance, height: metrics.height)\n            latest.update(distance: metrics.distance, viewport: metrics.height)')
+            text = text.replace('private func followTail(_ proxy: ScrollViewProxy) {', 'private func followTail(_ proxy: ScrollViewProxy) {\n    QAMetrics.mark("chat-follow-request", ["active": tracker.active, "following": tracker.policy.mayFollow, "distance": tracker.policy.distance])')
+            text = text.replace('latest.update(distance: new.bottomDistance, viewport: new.height)', 'QAMetrics.chatGeometry(distance: new.bottomDistance, height: new.height)\n      latest.update(distance: new.bottomDistance, viewport: new.height)')
+            text = text.replace('private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {', 'private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {\n    QAMetrics.mark("chat-settlement-request", ["afterContent": afterContent])')
+            start = text.find('private func settleViewport(_ proxy: ScrollViewProxy, afterContent: Bool = false) {')
+            end = text.find('private func followTail(_ proxy: ScrollViewProxy) {', start)
+            if start >= 0 and end > start:
+                section = text[start:end].replace('scrollToBottom(proxy)', 'QAMetrics.mark("chat-settlement-execute"); scrollToBottom(proxy)')
+                text = text[:start] + section + text[end:]
+            text = text.replace('Button(action: action) {', 'Button { QAMetrics.mark("return-latest"); action() } label: {')
+            text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.mark("records-scroll", ["offset": new.offset, "height": new.viewportHeight, "top": new.topInset, "bottom": new.bottomInset, "visible": latest.visible])')
             text = text.replace('private func changePage(_ next: Int) {', 'private func changePage(_ next: Int) {\n    QAMetrics.mark("page-request", ["next": next])')
             text = text.replace('.onChange(of: tab) { _, _ in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
+            text = text.replace('.onChange(of: tab) { _, next in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)', '.animation(.spring(duration: 0.18, bounce: 0), value: configuration.isPressed)\n      .onChange(of: configuration.isPressed) { _, next in QAMetrics.mark("press-state", ["pressed": next]) }')
+        if name == 'NativeCaptureControls.swift':
+            text = text.replace('levels.append(capture.microphoneLevel())', 'levels.append(QAMetrics.microphoneLevel(capture.microphoneLevel()))')
+            text = text.replace('view.activation = activation; view.interrupted = interrupted',
+                'view.activation = activation; view.interrupted = interrupted\n    if identifier == "chat-voice" { let rect = view.convert(view.bounds, to: view.window); QAMetrics.mark("chat-voice-update", ["view": String(ObjectIdentifier(view).hashValue), "active": active, "tracking": view.isTracking, "x": rect.midX, "y": rect.midY]) }')
+            text = text.replace('origin = touch.location(in: window)',
+                'origin = touch.location(in: window)\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "begin", "view": String(ObjectIdentifier(self).hashValue)]) }')
+            text = text.replace('override func endTracking(_ touch: UITouch?, with event: UIEvent?) {',
+                'override func endTracking(_ touch: UITouch?, with event: UIEvent?) {\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "end", "view": String(ObjectIdentifier(self).hashValue)]) }')
+            text = text.replace('private func send(_ next: VoicePressIntent.Action) {',
+                'private func send(_ next: VoicePressIntent.Action) {\n    if accessibilityIdentifier == "chat-voice" { QAMetrics.mark("chat-voice-action", ["action": String(describing: next), "view": String(ObjectIdentifier(self).hashValue)]) }')
+        if name == 'VoiceCapture.swift':
+            # Only the generated QA app substitutes permission and the audio engine.
+            # Production attempt/owner guards, manifests, controller, UIKit tracking
+            # and the durable original-message path remain in use.
+            text = text.replace('let permitted = await AVAudioApplication.requestRecordPermission()',
+                'let permitted = await QAMetrics.chatVoicePermission()')
+            text = text.replace('let attempt = startAttempt.begin(ownerKey: owner.storageKey)',
+                'let attempt = startAttempt.begin(ownerKey: owner.storageKey)\n    if QAMetrics.chatVoiceStandIn { QAMetrics.chatVoiceAttempt = attempt }')
+            text = text.replace('try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)',
+                'if QAMetrics.chatVoiceStandIn {\n        try Data(("SYNTHETIC recorder stand-in " + draft.id.uuidString).utf8).write(to: url, options: .atomic)\n        selectedID = draft.id; startedAt = Date(); recording = true; drafts.insert(draft, at: 0)\n        QAMetrics.mark("chat-voice-started", ["id": draft.id.uuidString]); return\n      }\n      try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)')
+            text = text.replace('guard let engine else { return }',
+                'guard let engine else {\n      if QAMetrics.chatVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        try? storage.finish(identity: owner, id: id); reload()\n        let draft = try? storage.load(identity: owner, id: id)\n        let bytes = draft.flatMap { try? Data(contentsOf: storage.audioURL(identity: owner, draft: $0)) }\n        QAMetrics.mark("chat-voice-stopped", ["id": id.uuidString, "recording": recording, "starting": starting, "phase": draft?.phase ?? "missing", "bytesRetained": bytes == Data(("SYNTHETIC recorder stand-in " + id.uuidString).utf8), "attemptAccepted": QAMetrics.chatVoiceAttempt.map { startAttempt.accepts($0, ownerKey: owner.storageKey) } ?? false])\n      }; return\n    }')
+
+        if name == 'ChatComposerMedia.swift':
+            text = text.replace('if capture.savedURL == nil { voice.handsFree(store) }',
+                'if capture.savedURL == nil { voice.handsFree(store) }\n      if QAMetrics.chatVoiceStandIn { QAMetrics.voiceReviewEntry(capture, active: voice.active) }')
+
+        if name == 'WorkspaceStore.swift':
+            # Count each reference invocation in the generated QA client only.
+            # Log identity/version, never the record's original text or draft.
+            text = text.replace('referenceSelectionRevision &+= 1',
+                'referenceSelectionRevision &+= 1\n    QAMetrics.mark("reference-selected", ["id": record.id, "version": record.version, "revision": referenceSelectionRevision])')
+            text = text.replace('messageDraft = next\n    replySelectionRevision &+= 1',
+                'messageDraft = next\n    replySelectionRevision &+= 1\n    QAMetrics.mark("chat-reply-selected", ["id": message.id, "revision": replySelectionRevision])')
+        if name == 'ChatMessageActions.swift':
+            text = text.replace('if !wasArmed, swipe.armed {',
+                'QAMetrics.mark("chat-swipe", ["travel": travel, "armed": swipe.armed, "phase": String(describing: phase), "touchY": anchorY])\n        if !wasArmed, swipe.armed {')
         if name == 'RecordSwipePriority.swift':
             text = text.replace('guard let gate, gate.state == .ended else { return }', 'guard let gate, gate.state == .ended else { return }; QAMetrics.mark("row-pan-ended")')
             if 'revealOwner' in text:
@@ -153,16 +238,38 @@ def prepare(root, revision, phase):
             text = text.replace('@objc private func clearReveal() {', '@objc private func clearReveal() {\n    QAMetrics.mark("row-tap-reset", ["id": recordID ?? ""])')
             text = text.replace('let velocity = pan.velocity(in: pan.view)', 'let velocity = pan.velocity(in: pan.view)\n    QAMetrics.mark("row-gate-begin", ["id": recordID ?? "", "x": velocity.x, "y": velocity.y, "nativeSwiped": cell?.configurationState.isSwiped ?? false])')
             text = text.replace('direction.revealed = cell != nil && revealOwner?.cell === cell', 'direction.revealed = cell != nil && revealOwner?.cell === cell\n      QAMetrics.mark("row-touch", ["id": recordID ?? "", "revealed": direction.revealed])')
+        if name == 'ServiceClient.swift':
+            # QA-only conversation routing keeps real test-account sends in an
+            # explicitly isolated conversation. Release clients are unchanged.
+            text = text.replace('var items = [URLQueryItem(name: "limit", value: "60")]',
+                'var items = [URLQueryItem(name: "limit", value: "60")]\n    if let id = ProcessInfo.processInfo.environment["TORMIE_QA_CONVERSATION"], UUID(uuidString: id) != nil { items.append(URLQueryItem(name: "conversation_id", value: id)) }')
+            text = text.replace('if analyzeImages { value["analyze_images"] = true }',
+                'if let id = ProcessInfo.processInfo.environment["TORMIE_QA_CONVERSATION"], UUID(uuidString: id) != nil { value["conversation_id"] = id }\n    if analyzeImages { value["analyze_images"] = true }')
         write_changed(sources / name, text)
+    if 'WatchPhoneBridge.swift' in names:
+        # Copy only iPhone-facing shared contracts from the same source
+        # revision. Never pull the Watch @main entry into the iPhone host.
+        for name in ['WatchProtocol.swift', 'WatchCaptureJournal.swift', 'WatchMessages.swift']:
+            if revision:
+                text = subprocess.check_output(['git', 'show', f'{revision}:apps/watch/{name}'], cwd=REPO).decode()
+            else:
+                text = (REPO / 'apps/watch' / name).read_text()
+            write_changed(sources / name, text)
     for name, output in [('Host.swift', 'QAHost.swift'), ('UITests.swift', 'UITests.swift')]:
-        text = (HERE / name).read_text().replace('__AUDIT_ROOT__', str(root)).replace('__AUDIT_PHASE__', phase)
+        text = (HERE / name).read_text().replace('__AUDIT_ROOT__', str(root)).replace('__AUDIT_PHASE__', phase).replace('__AUDIT_BUNDLE__', QA_BUNDLE)
         write_changed(root / output, text)
+    evidence_sources = root / f'evidence-source-{phase}'
+    evidence_sources.mkdir(exist_ok=True)
+    for generated in ['QAHost.swift', 'UITests.swift']:
+        shutil.copy2(root / generated, evidence_sources / generated)
+    for harness in ['run.py', 'service.mjs']:
+        shutil.copy2(HERE / harness, evidence_sources / harness)
     info = plistlib.loads((REPO / 'apps/ios/Release/Info.plist').read_bytes())
-    info['CFBundleDisplayName'] = 'Tormie QA GET-366'
+    info['CFBundleDisplayName'] = 'Tormie QA ' + QA_BUNDLE.rsplit('.', 1)[-1].upper()
     info['CFBundleURLTypes'] = []
     info['NSAppTransportSecurity'] = {'NSAllowsLocalNetworking': True}
     write_changed(root / 'Info.plist', plistlib.dumps(info))
-    entitlements = {'application-identifier': 'TORMIETEST.com.tormie.qa.get366', 'com.apple.developer.team-identifier': 'TORMIETEST', 'keychain-access-groups': ['TORMIETEST.com.tormie.qa.get366']}
+    entitlements = {'application-identifier': 'TORMIETEST.' + QA_BUNDLE, 'com.apple.developer.team-identifier': 'TORMIETEST', 'keychain-access-groups': ['TORMIETEST.' + QA_BUNDLE]}
     write_changed(root / 'qa-entitlements.plist', plistlib.dumps(entitlements))
     assets = root / 'TormieAssets'
     assets.mkdir(exist_ok=True)
@@ -173,9 +280,9 @@ def prepare(root, revision, phase):
         'settings': {'base': {'SWIFT_VERSION': '5.0', 'CODE_SIGNING_ALLOWED': 'NO', 'SWIFT_OPTIMIZATION_LEVEL': '-O', 'SWIFT_COMPILATION_MODE': 'wholemodule'}},
         'targets': {
             'InteractionQA': {'type': 'application', 'platform': 'iOS', 'sources': [sources.name, 'QAHost.swift', {'path': 'TormieAssets', 'type': 'folder', 'buildPhase': 'resources'}], 'settings': {'base': {
-                'PRODUCT_BUNDLE_IDENTIFIER': 'com.tormie.qa.get366', 'INFOPLIST_FILE': 'Info.plist', 'GENERATE_INFOPLIST_FILE': 'NO', 'TARGETED_DEVICE_FAMILY': '1', 'MARKETING_VERSION': '0.1.0', 'CURRENT_PROJECT_VERSION': '1',
+                'PRODUCT_BUNDLE_IDENTIFIER': QA_BUNDLE, 'INFOPLIST_FILE': 'Info.plist', 'GENERATE_INFOPLIST_FILE': 'NO', 'TARGETED_DEVICE_FAMILY': '1', 'MARKETING_VERSION': '0.1.0', 'CURRENT_PROJECT_VERSION': '1',
                 'OTHER_LDFLAGS': f'$(inherited) -Wl,-sectcreate,__TEXT,__entitlements,{root}/qa-entitlements.plist'}}},
-            'InteractionQATests': {'type': 'bundle.ui-testing', 'platform': 'iOS', 'sources': ['UITests.swift'], 'dependencies': [{'target': 'InteractionQA'}], 'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': 'com.tormie.qa.get366.tests', 'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'InteractionQA'}}},
+            'InteractionQATests': {'type': 'bundle.ui-testing', 'platform': 'iOS', 'sources': ['UITests.swift'], 'dependencies': [{'target': 'InteractionQA'}], 'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': QA_BUNDLE + '.tests', 'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'InteractionQA'}}},
         },
         'schemes': {'InteractionQA': {'build': {'targets': {'InteractionQA': 'all', 'InteractionQATests': ['test']}}, 'test': {'config': 'Release', 'targets': ['InteractionQATests']}}},
     }
@@ -204,13 +311,18 @@ def seed_image(root, config):
 
 
 def run(args):
+    validate_selected_tests(getattr(args, 'only', []))
+    jobs = build_jobs(os.environ)
     root = pathlib.Path(args.artifact).resolve()
     if not root.is_dir() or any(c in str(root) for c in [' ', ',', '\n', '"', '\\']):
         raise SystemExit('Use an existing registered artifact directory without spaces, commas or escape characters.')
-    if (pathlib.Path.home() / '.agent-pause').exists():
+    exception = getattr(args, 'pause_exception_reason', None)
+    if (pathlib.Path.home() / '.agent-pause').exists() and not exception:
         raise SystemExit('Agent pause is active; heavy native checks were not started.')
-    if shutil.disk_usage(root).free < 30 * 1024**3:
-        raise SystemExit('Below the 30 GiB resource floor; reclaim proven disposable artifacts first.')
+    if exception:
+        print(json.dumps({'owner_approved_pause_exception': exception, 'global_pause_preserved': True}))
+    if shutil.disk_usage(root).free < 10 * 1024**3:
+        raise SystemExit('Below the 10 GiB resource floor; reclaim proven disposable artifacts first.')
     reserve_phase(root, args.phase)
     prepare(root, args.source_ref, args.phase)
     config_path = root / 'synthetic-config.json'
@@ -226,17 +338,32 @@ def run(args):
             if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
             time.sleep(0.1)
         config = json.loads(config_path.read_text()); seed_image(root, config)
-        metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps and weak pager-offset sampling; reduced-motion branch injected locally'}
+        metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps, weak pager sampling, bounded post-reply native viewport probes; reduced-motion branch injected locally; deterministic meter only in the synthetic recorder scene'}
+        metadata['owner_approved_pause_exception'] = exception
+        metadata['qa_bundle'] = QA_BUNDLE
+        metadata['working_tree_diff_sha256'] = hashlib.sha256(subprocess.check_output(['git', 'diff', 'HEAD'], cwd=REPO)).hexdigest()
+        if (root / 'live-chat-config.json').exists():
+            metadata['live_chat_demo'] = {'real_service': True, 'real_provider': True, 'synthetic_content': True,
+                'routing': 'QA-only explicit isolated conversation; product views unchanged',
+                'cases': ['test15RealMarkdownReplyAndQuote', 'test16RealChatKeyboardCycles', 'test17RealMarkdownAccessibilityAndReducedMotion']}
         with (root / f'metadata-{args.phase}.json').open('x') as metadata_file:
             json.dump(metadata, metadata_file, indent=2)
         base = ['-project', root / 'InteractionQA.xcodeproj', '-scheme', 'InteractionQA', '-configuration', 'Release', '-destination', 'id=' + args.device, '-derivedDataPath', root / 'DerivedData', 'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=YES']
         with open(root / f'build-{args.phase}.log', 'x') as log:
-            command(['/usr/bin/xcodebuild', 'build-for-testing', *base, '-jobs', '2'], stdout=log, stderr=subprocess.STDOUT)
+            command(['/usr/bin/xcodebuild', 'build-for-testing', *base, '-jobs', str(jobs)], stdout=log, stderr=subprocess.STDOUT)
         command(['codesign', '--force', '--sign', '-', root / 'DerivedData/Build/Products/Release-iphonesimulator/InteractionQA.app'])
+        if getattr(args, 'fresh_app', False):
+            # This exact invocation's isolated QA app only; never erase a device.
+            subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, QA_BUNDLE], check=True)
         # Replace only this harness's runner so XCTest cannot reuse a loaded
         # test bundle from an earlier source/phase. The QA app/cache is retained.
-        subprocess.run(['xcrun', 'simctl', 'terminate', args.device, 'com.tormie.qa.get366.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, 'com.tormie.qa.get366.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(['xcrun', 'simctl', 'terminate', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        video = None
+        if getattr(args, 'record_video', False):
+            video_log = cleanup.enter_context(open(root / f'video-{args.phase}.log', 'x'))
+            video = subprocess.Popen(['xcrun', 'simctl', 'io', args.device, 'recordVideo', '--codec=h264', str(root / f'video-{args.phase}.mp4')], stdout=video_log, stderr=subprocess.STDOUT)
+            cleanup.callback(finish_process, video, timeout=10, interrupt=True)
         diagnostics = args.trace or args.cpu_sample
         previous_pid = current_qa_pid(args.device) if diagnostics else None
         selected = ['-only-testing:InteractionQATests/InteractionQATests/' + name for name in args.only]
@@ -264,7 +391,12 @@ def run(args):
             finish_process(trace, timeout=15, interrupt=True)
             print(json.dumps({'trace_exit_code': trace.returncode, 'trace_log': str(root / f'trace-{args.phase}.log'), 'trace_requires_inspection': True}))
         if result: raise subprocess.CalledProcessError(result, test.args)
-        print(json.dumps({'phase': args.phase, 'ui_tests': 'passed', 'artifact': str(root)}))
+        summary = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary',
+            '--path', str(root / f'{args.phase}.xcresult'), '--format', 'json']))
+        (root / f'{args.phase}-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+        validate_test_summary(summary, args.only)
+        print(json.dumps({'phase': args.phase, 'ui_tests': 'passed', 'executed': summary['totalTestCount'],
+                         'passed': summary['passedTests'], 'skipped': summary['skippedTests'], 'artifact': str(root)}))
 
 
 if __name__ == '__main__':
@@ -276,9 +408,13 @@ if __name__ == '__main__':
     parser.add_argument('--only', action='append', default=[])
     parser.add_argument('--trace', action='store_true')
     parser.add_argument('--trace-template', default='SwiftUI', choices=['SwiftUI', 'Time Profiler'])
+    parser.add_argument('--record-video', action='store_true', help='Record this isolated QA session; stop only its owned recorder at closeout.')
+    parser.add_argument('--fresh-app', action='store_true', help='Reset only this exact isolated QA app before the first test, preserving prior phase evidence.')
     parser.add_argument('--cpu-sample', action='store_true', help='Capture only the running QA app process with the macOS CPU sampler')
     parser.add_argument('--inside-session', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--pause-exception-reason', help='Only after explicit owner approval: record the one-run exception without changing the global pause marker.')
     options = parser.parse_args()
+    validate_selected_tests(options.only)
     if not options.phase.replace('-', '').isalnum(): parser.error('phase must contain only letters, numbers and hyphens')
     if not options.device: options.device = subprocess.check_output([str(GUARD), 'select', '--profile', 'primary']).decode().strip()
     if not options.inside_session:

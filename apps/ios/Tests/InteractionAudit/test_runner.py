@@ -19,6 +19,71 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    def test_local_result_must_execute_every_selected_case_without_skips(self):
+        selected = ['test01TapAndDoubleTap']
+        passed = {'result': 'Passed', 'totalTestCount': 1, 'passedTests': 1,
+                  'failedTests': 0, 'expectedFailures': 0, 'skippedTests': 0}
+        audit.validate_test_summary(passed, selected)
+        for change in [dict(totalTestCount=0, passedTests=0), dict(skippedTests=1, passedTests=0),
+                       dict(totalTestCount=2, passedTests=2), dict(failedTests=1), dict(expectedFailures=1),
+                       dict(result='Cancelled')]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'did not execute'):
+                audit.validate_test_summary({**passed, **change}, selected)
+
+    def test_unknown_or_prefixed_selectors_fail_before_preparation(self):
+        for selected in ['testDoesNotExist', 'InteractionQATests/test01EntryAndReading', 'test01EntryAndReading()']:
+            with self.subTest(selected=selected), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                args = types.SimpleNamespace(artifact=str(root), phase='invalid-selector', source_ref=None, only=[selected])
+                with mock.patch.object(pathlib.Path, 'home', return_value=root), \
+                     mock.patch.object(audit.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=40 * 1024**3)), \
+                     mock.patch.object(audit, 'prepare', side_effect=AssertionError('Invalid selector reached preparation')) as prepare:
+                    with self.assertRaisesRegex(SystemExit, 'plain test method'):
+                        audit.run(args)
+                    prepare.assert_not_called()
+                self.assertEqual(list(root.iterdir()), [], 'Invalid selection cannot reserve or generate a misleading empty run')
+
+    def test_disk_floor_blocks_only_below_ten_gib_before_preparation(self):
+        for free, blocked in [(10 * 1024**3 - 1, True), (10 * 1024**3, False), (11 * 1024**3, False)]:
+            with self.subTest(free=free), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                args = types.SimpleNamespace(artifact=str(root), phase='disk-boundary', source_ref=None)
+                with mock.patch.object(pathlib.Path, 'home', return_value=root), \
+                     mock.patch.object(audit.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=free)), \
+                     mock.patch.object(audit, 'prepare', side_effect=StopAtPreparation) as prepare:
+                    if blocked:
+                        with self.assertRaises(SystemExit): audit.run(args)
+                        prepare.assert_not_called()
+                    else:
+                        with self.assertRaises(StopAtPreparation): audit.run(args)
+                        prepare.assert_called_once()
+
+    def test_build_jobs_are_bounded_and_can_be_serial_on_shared_host(self):
+        self.assertEqual(audit.build_jobs({}), 2)
+        self.assertEqual(audit.build_jobs({'TORMIE_QA_XCODE_JOBS': '1'}), 1)
+        for value in ['0', '3', '-1', 'unbounded', '1;other']:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                audit.build_jobs({'TORMIE_QA_XCODE_JOBS': value})
+
+    def test_pause_requires_explicit_owner_exception_and_marker_stays_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            marker = root / '.agent-pause'
+            original = b'incident-owned-pause\n'
+            marker.write_bytes(original)
+            args = types.SimpleNamespace(artifact=str(root), phase='owner-approved', source_ref=None)
+            with mock.patch.object(pathlib.Path, 'home', return_value=root), \
+                 mock.patch.object(audit.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=40 * 1024**3)), \
+                 mock.patch.object(audit, 'prepare', side_effect=StopAtPreparation) as prepare:
+                with self.assertRaisesRegex(SystemExit, 'Agent pause is active'):
+                    audit.run(args)
+                prepare.assert_not_called()
+                args.pause_exception_reason = 'GET-372: explicit owner approval in current chat'
+                with self.assertRaises(StopAtPreparation):
+                    audit.run(args)
+                prepare.assert_called_once()
+            self.assertEqual(marker.read_bytes(), original)
+
     def test_legacy_phase_evidence_is_rejected_before_preparation_without_overwrite(self):
         for name in ['service-final.log', 'metadata-final.json', 'build-final.log', 'ui-final.log',
                      'trace-final.log', 'cpu-final.txt', 'profile-final.trace', 'final.xcresult',
@@ -85,12 +150,19 @@ class RunnerBoundaryTests(unittest.TestCase):
             (ios / 'Core.swift').write_text('struct CurrentCore {}\n')
             (ios / 'HistoricalOnly.swift').unlink()
             (ios / 'AgentSpaceCore.swift').write_text('struct CurrentAgent {}\n')
+            (ios / 'WatchPhoneBridge.swift').write_text('struct CurrentWatchBridge {}\n')
+            watch = repo / 'apps/watch'
+            watch.mkdir()
+            for name in ['WatchProtocol.swift', 'WatchCaptureJournal.swift', 'WatchMessages.swift', 'WatchApp.swift']:
+                (watch / name).write_text('// synthetic shared dependency: ' + name + '\n')
             artifact = root / 'artifact'
             artifact.mkdir()
             with mock.patch.object(audit, 'REPO', repo), mock.patch.object(audit, 'command') as generate:
                 audit.prepare(artifact, None, 'current')
                 current_path = artifact / json.loads((artifact / 'project.yml').read_text())['targets']['InteractionQA']['sources'][0]
-                self.assertEqual({path.name for path in current_path.glob('*.swift')}, {'Core.swift', 'AgentSpaceCore.swift'})
+                self.assertEqual({path.name for path in current_path.glob('*.swift')},
+                                 {'Core.swift', 'AgentSpaceCore.swift', 'WatchPhoneBridge.swift',
+                                  'WatchProtocol.swift', 'WatchCaptureJournal.swift', 'WatchMessages.swift'})
                 audit.prepare(artifact, revision, 'baseline')
                 historical_path = artifact / json.loads((artifact / 'project.yml').read_text())['targets']['InteractionQA']['sources'][0]
                 self.assertEqual(generate.call_count, 2)

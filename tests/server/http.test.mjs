@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
-import { Fault } from '../../server/store.mjs';
+import { Fault, sha } from '../../server/store.mjs';
 
 async function fixture(t, { configValues = {}, ...options } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-http-'));
@@ -35,6 +35,138 @@ test('independent API clients share originals, messages and committed sync', asy
   const sent = await request('/messages', { text: 'A durable message.', request_ai: false }, token, 'message');
   assert.equal(sent.response.status, 201);
   assert.equal((await request('/messages', null, peer.data.access_token)).data.messages[0].text, 'A durable message.');
+});
+
+test('interactive sign-in lasts 400 days and legacy browser sessions renew without rotating credentials', async t => {
+  const { app, origin, request, token, user } = await fixture(t);
+  const original = app.store.authenticate(token);
+  assert.ok(Date.parse(original.expires_at) > Date.now() + 399 * 86400000);
+  const legacyExpiry = new Date(Date.now() + 86400000).toISOString();
+  app.store.db.prepare('UPDATE sessions SET expires_at=? WHERE hash=?').run(legacyExpiry, sha(token));
+  const options = { headers: { Cookie: 'tormie_session=' + token, 'X-Tormie-User-ID': user.id } };
+  const results = await Promise.all([fetch(origin + '/api/v1/auth/session', options), fetch(origin + '/api/v1/records', options)]);
+  for (const response of results) assert.equal(response.status, 200);
+  const cookie = results.map(response => response.headers.get('set-cookie')).find(Boolean);
+  assert.ok(cookie.startsWith('tormie_session=' + token + ';'));
+  assert.match(cookie, /HttpOnly; SameSite=Lax; Max-Age=345[0-9]+/);
+  const proof = await request('/auth/session', null, token);
+  assert.ok(Date.parse(proof.data.session.expires_at) > Date.now() + 399 * 86400000);
+  assert.equal(proof.response.headers.get('set-cookie'), null, 'Bearer restoration never changes browser identity');
+  const settled = app.store.authenticate(token).expires_at;
+  await request('/records', null, token);
+  assert.equal(app.store.authenticate(token).expires_at, settled, 'Do not write the session row on every poll');
+  await request('/auth/logout', {}, token);
+  assert.equal((await request('/auth/session', null, token)).data.user, null);
+  assert.equal((await request('/records', null, token)).response.status, 401);
+});
+
+test('renewal does not extend scoped, expired or wrong-account sessions', async t => {
+  const { app, origin, request, token, user } = await fixture(t);
+  const scoped = app.store.issueSession(user.id, { kind: 'api', scopes: ['records:read'], days: 2 });
+  await request('/auth/session', null, scoped.token);
+  await request('/records', null, scoped.token);
+  assert.equal(app.store.authenticate(scoped.token).expires_at, scoped.expires_at);
+  const short = new Date(Date.now() + 86400000).toISOString();
+  app.store.db.prepare('UPDATE sessions SET expires_at=? WHERE hash=?').run(short, sha(token));
+  const wrong = await fetch(origin + '/api/v1/records', { headers: { Cookie: 'tormie_session=' + token, 'X-Tormie-User-ID': '12345678-1234-4234-8234-123456789012' } });
+  assert.equal(wrong.status, 409);
+  assert.equal(wrong.headers.get('set-cookie'), null);
+  assert.equal(app.store.authenticate(token).expires_at, short);
+  app.store.db.prepare('UPDATE sessions SET expires_at=? WHERE hash=?').run('2000-01-01T00:00:00.000Z', sha(token));
+  assert.equal((await request('/auth/session', null, token)).data.user, null);
+  assert.equal(app.store.db.prepare('SELECT expires_at FROM sessions WHERE hash=?').get(sha(token)).expires_at, '2000-01-01T00:00:00.000Z');
+});
+
+test('an expired browser cookie cannot trap email sign-in or a provider entrance', async t => {
+  const { app, origin, token } = await fixture(t);
+  app.store.revoke(token);
+  const response = await fetch(origin + '/api/v1/auth/email/login', { method: 'POST', headers: { Cookie: 'tormie_session=' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'synthetic@example.invalid', password: 'synthetic-pass' }) });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('set-cookie'), /tormie_session=tms_/);
+  const provider = await fetch(origin + '/api/v1/auth/google/start', { headers: { Cookie: 'tormie_session=' + token }, redirect: 'manual' });
+  assert.equal(provider.status, 503, 'Reach provider configuration rather than rejecting an old cookie');
+});
+
+test('a slow old-account response cannot replace the cookie after sign-out and account switching', async t => {
+  const { app, origin, request, token, user } = await fixture(t);
+  app.store.db.prepare('UPDATE sessions SET expires_at=? WHERE hash=?').run(new Date(Date.now() + 86400000).toISOString(), sha(token));
+  let reached;
+  const renewing = new Promise(resolve => { reached = resolve; });
+  const renew = app.store.renewSession.bind(app.store);
+  app.store.renewSession = session => { const result = renew(session); reached(); return result; };
+  const input = JSON.stringify({ text: 'Synthetic delayed request.' });
+  let upload;
+  const completed = new Promise((resolve, reject) => {
+    upload = httpRequest(origin + '/api/v1/records', { method: 'POST', headers: { Cookie: 'tormie_session=' + token, 'X-Tormie-User-ID': user.id, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(input), 'Idempotency-Key': 'synthetic-slow' } }, response => {
+      response.resume(); response.on('end', () => resolve(response));
+    });
+    upload.on('error', reject);
+    upload.write(input.slice(0, 1));
+  });
+  t.after(() => upload.destroy());
+  await renewing;
+  await request('/auth/logout', {}, token);
+  const replacement = await request('/auth/email/register', { email: 'synthetic-peer@example.invalid', password: 'synthetic-pass' });
+  const cookie = replacement.response.headers.get('set-cookie').split(';')[0];
+  upload.end(input.slice(1));
+  assert.equal((await completed).headers['set-cookie'], undefined);
+  const proof = await fetch(origin + '/api/v1/auth/session', { headers: { Cookie: cookie } });
+  assert.equal((await proof.json()).user.id, replacement.data.user.id);
+});
+
+test('HTTP rejects cross-email identity resolution before issuing a session or sharing account data', async t => {
+  let linked = true;
+  const identity = { provider: 'google', subject: 'synthetic-http-email-boundary', email: 'other-http-identity@example.invalid', email_verified: true };
+  // Signed-token verification is covered by oauth.test.mjs; keep the real
+  // resolver and HTTP session-issuance boundary in this integration test.
+  const f = await fixture(t, { oauth: { async callback() { return { user: f.app.store.resolveIdentity(identity, linked ? f.user.id : null), client: 'web' }; } } });
+  const saved = await f.request('/records', { text: 'Synthetic account A boundary record.' }, f.token, 'identity-boundary-record');
+  const sessionCount = f.app.store.db.prepare('SELECT count(*) AS n FROM sessions').get().n;
+  for (const legacyBinding of [false, true]) {
+    if (legacyBinding) {
+      f.app.store.db.prepare('INSERT INTO identities VALUES(?,?,?,?,?)').run('google', identity.subject, 'google', f.user.id, identity.email);
+      linked = false;
+    }
+    const response = await fetch(f.origin + '/api/v1/auth/callback', { redirect: 'manual' });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).error.code, 'identity_email_mismatch');
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM sessions').get().n, sessionCount);
+  }
+  assert.equal((await f.request('/auth/session', null, f.token)).data.user.id, f.user.id);
+  const other = await f.request('/auth/email/register', { email: identity.email, password: 'synthetic-pass', client: 'cli' });
+  assert.notEqual(other.data.user.id, f.user.id);
+  assert.equal((await f.request('/records', null, other.data.access_token)).data.total, 0);
+  assert.equal((await f.request('/records/' + saved.data.record.id, null, other.data.access_token)).response.status, 404);
+});
+
+test('tag catalog and scoped record pages enforce account ownership and read grants', async t => {
+  const { request, token, origin } = await fixture(t);
+  for (const [i, text] of ['needle #Work/One #Work/Two', 'needle #Work', 'needle #Workbook', 'other #Work'].entries()) {
+    assert.equal((await request('/records', { text }, token, 'tag-record-' + i)).response.status, 201);
+  }
+  const first = await request('/records?' + new URLSearchParams({ tag: '#Work', q: 'needle', limit: '1' }), null, token);
+  assert.equal(first.data.total, 2);
+  assert.equal(first.data.tag_scope, '#Work');
+  assert.equal(first.data.records.length, 1);
+  const second = await request('/records?' + new URLSearchParams({ tag: '#Work', q: 'needle', limit: '1', cursor: first.data.next_cursor }), null, token);
+  assert.equal(second.data.total, 2);
+  assert.notEqual(second.data.records[0].id, first.data.records[0].id);
+  const catalog = await request('/tags', null, token);
+  assert.equal(catalog.data.tags.find(x => x.path === '#Work').count, 3);
+  assert.equal((await request('/records?tag=%23work', null, token)).data.total, 0);
+  assert.equal((await request('/records?tag=%23bad%2F%2Fpath', null, token)).response.status, 400);
+  assert.equal((await request('/tags')).response.status, 401);
+  assert.equal((await request('/config')).data.capabilities.record_tags, true);
+  const writer = await request('/tokens', { name: 'Write only', scopes: ['records:write'] }, token, 'tag-write-token');
+  assert.equal((await request('/tags', null, writer.data.token)).response.status, 403);
+  const other = await request('/auth/email/register', { email: 'other-tags-http@example.invalid', password: 'synthetic-pass', client: 'cli' }, null, 'tag-other');
+  assert.equal((await request('/tags', null, other.data.access_token)).data.total, 0);
+  const scoped = await request('/records?tag=%23Work', null, other.data.access_token);
+  assert.equal(scoped.data.total, 0);
+  const detail = await fetch(origin + '/api/v1/records/' + first.data.records[0].id, { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': 'tag-edit' }, body: JSON.stringify({ text: 'edited #New', tags: first.data.records[0].tags, expected_version: 1 }) });
+  assert.equal(detail.status, 200);
+  assert.deepEqual((await detail.json()).record.tags, ['#New']);
 });
 
 test('scoped Agent tokens cannot manage sessions or read another account', async t => {
@@ -151,4 +283,53 @@ test('a second service cannot reset active runs in the same data directory', asy
   const { app, request, token } = await fixture(t);
   assert.throws(() => createApplication({ config: app.config }), /Another Tormie service/);
   assert.equal((await request('/auth/session', null, token)).data.user.id.length, 36);
+});
+
+test('reaction authors are server-bound and require read/write plus Agent grant for tokens', async t => {
+  const {app,origin,request,token,user} = await fixture(t);
+  const original = await request('/messages',{text:'Synthetic reaction target',request_ai:false},token,'reaction-target');
+  const id = original.data.message.id;
+  const react = async (auth,emoji,actor='assistant',key='set') => {
+    const response=await fetch(origin+'/api/v1/messages/'+id+'/reaction',{method:'PUT',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({emoji,actor})});
+    return {status:response.status,data:await response.json()};
+  };
+  const human=await react(token,'👍');
+  assert.equal(human.status,200); assert.equal(human.data.action.actor,'user');
+  const limited=app.store.issueSession(user.id,{kind:'api',scopes:['messages:read','messages:write']});
+  assert.equal((await react(limited.token,'❤️')).status,403);
+  const agent=app.store.issueSession(user.id,{kind:'api',scopes:['messages:read','messages:write','agent:run']});
+  const assistant=await react(agent.token,'❤️','user','agent');
+  assert.equal(assistant.status,200);assert.equal(assistant.data.action.actor,'assistant');
+  assert.equal(assistant.data.message.reactions.length,2);
+  assert.deepEqual((await react(agent.token,'❤️','user','agent')).data,assistant.data);
+  assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0,'Reactions never silently dispatch a model');
+});
+
+test('retrying a saved reaction does not replay an obsolete message snapshot', async t => {
+  const {origin,request,token}=await fixture(t);
+  const original=await request('/messages',{text:'Synthetic mutable reaction state',request_ai:false},token,'mutable-target');
+  const endpoint=origin+'/api/v1/messages/'+original.data.message.id+'/reaction';
+  const put=async(emoji,key)=>{
+    const response=await fetch(endpoint,{method:'PUT',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({emoji})});
+    assert.equal(response.status,200);return response.json();
+  };
+  const first=await put('👍','first');const removed=await put(null,'remove');const retry=await put('👍','first');
+  assert.deepEqual(retry.action,first.action);
+  assert.equal(retry.message.reactions.length,0);
+  assert.equal(retry.message.reaction_version,removed.message.reaction_version);
+  assert.ok(removed.message.reaction_version>first.message.reaction_version);
+});
+
+test('connection management renews interactive sessions only after identity context validation',async t=>{
+ const {app,origin,token,user}=await fixture(t);
+ const legacyExpiry=new Date(Date.now()+86400000).toISOString();
+ const setExpiry=()=>app.store.db.prepare('UPDATE sessions SET expires_at=? WHERE hash=?').run(legacyExpiry,sha(token));
+ for(const path of ['/agents/tormie/connections','/agents/tormie/connection-presets']) {
+  setExpiry();
+  const wrong=await fetch(origin+'/api/v1'+path,{headers:{Cookie:'tormie_session='+token,'X-Tormie-User-ID':'12345678-1234-4234-8234-123456789012'}});
+  assert.equal(wrong.status,409);assert.equal(wrong.headers.get('set-cookie'),null);assert.equal(app.store.authenticate(token).expires_at,legacyExpiry);
+  const valid=await fetch(origin+'/api/v1'+path,{headers:{Cookie:'tormie_session='+token,'X-Tormie-User-ID':user.id}});
+  assert.equal(valid.status,200);assert.equal(valid.headers.get('set-cookie'),null,'Owned requests do not reissue a potentially stale browser identity.');
+  assert.ok(Date.parse(app.store.authenticate(token).expires_at)>Date.now()+399*86400000);
+ }
 });
