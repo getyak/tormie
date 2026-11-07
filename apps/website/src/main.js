@@ -1,4 +1,5 @@
 import "./style.css";
+import { initIPhoneShowcase } from "./iphone.js";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 
@@ -10,6 +11,7 @@ try {
   motionPaused ||= localStorage.getItem("tormie:website:motion") === "paused";
 } catch {}
 let scene;
+let phoneExperience;
 let motionContext;
 const motionButton = $(".motion-toggle");
 function applyMotion() {
@@ -20,6 +22,7 @@ function applyMotion() {
     motionPaused ? "Enable animations" : "Pause animations",
   );
   scene?.setPaused(motionPaused);
+  phoneExperience?.setPaused(motionPaused);
   motionContext?.revert();
   motionContext = null;
   if (motionPaused) return;
@@ -69,14 +72,6 @@ function applyMotion() {
         },
       );
     }
-    gsap.from(".capture-art", {
-      y: 60,
-      rotation: 4,
-      duration: 1.1,
-      ease: "power3.out",
-      scrollTrigger: { trigger: ".capture-art", start: "top 88%", once: true },
-      clearProps: "transform",
-    });
     gsap.from(".demo-workspace", {
       y: 65,
       scale: 0.96,
@@ -107,6 +102,13 @@ reducedQuery.addEventListener("change", () => {
   applyMotion();
 });
 applyMotion();
+function mountPhoneExperience() {
+  if (!phoneExperience)
+    phoneExperience = initIPhoneShowcase($("#iphone-stage"), {
+      paused: motionPaused,
+    });
+}
+mountPhoneExperience();
 let sceneLoading = false;
 let sceneEpoch = 0;
 async function loadScene() {
@@ -187,6 +189,7 @@ function stopAudio() {
 }
 function renderCapture(mode) {
   stopAudio();
+  phoneExperience?.setMode(mode);
   for (const tab of document.querySelectorAll("[data-capture]")) {
     const selected = tab.dataset.capture === mode;
     tab.setAttribute("aria-selected", String(selected));
@@ -239,6 +242,11 @@ function keyboardTabs(selector, vertical, select) {
       tabs[index].focus();
       select(tabs[index]);
     }),
+  );
+}
+for (const button of document.querySelectorAll("[data-phone-capture]")) {
+  button.addEventListener("click", () =>
+    renderCapture(button.dataset.phoneCapture),
   );
 }
 keyboardTabs("[data-capture]", false, (tab) =>
@@ -419,11 +427,16 @@ document.addEventListener("visibilitychange", () => {
 $("#year").textContent = String(new Date().getFullYear());
 window.addEventListener("pagehide", () => {
   stopAudio();
+  phoneExperience?.dispose();
+  phoneExperience = null;
   sceneEpoch++;
   scene?.dispose();
   scene = null;
   sceneLoading = false;
 });
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted && !motionPaused) loadScene();
+  if (event.persisted) {
+    mountPhoneExperience();
+    if (!motionPaused) loadScene();
+  }
 });

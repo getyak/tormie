@@ -179,35 +179,244 @@
               </button>
             </div>
           </div>
-          <div class="capture-art">
-            <div class="capture-shadow" aria-hidden="true"></div>
-            <article
-              class="sample-note"
-              id="capture-example"
-              role="tabpanel"
-              aria-labelledby="capture-voice"
-            >
-              <div class="note-top">
-                <span>Today, a little slower.</span
-                ><svg class="paper-sign" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    d="m3 5 14-2 4 15-10 4-8-5Z"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.2"
-                  />
-                  <path d="m17 3-1 6 5 9" fill="none" stroke="currentColor" />
-                </svg>
+          <div
+            class="capture-art iphone-stage"
+            id="iphone-stage"
+            data-capture-mode="voice"
+          >
+            <div class="iphone-aura" aria-hidden="true"></div>
+            <div class="iphone-ground" aria-hidden="true"></div>
+            <div class="phone-paper phone-paper-back" aria-hidden="true">
+              <span>A THOUGHT, KEPT</span>
+              <p>Some things<br />just need a place<br />to land.</p>
+              <i>the little things ↗</i>
+            </div>
+            <div class="iphone-lift">
+              <div class="iphone-tilt">
+                <div
+                  class="iphone-device"
+                  role="group"
+                  aria-label="Illustrative Tormie iPhone experience"
+                >
+                  <div
+                    class="iphone-button iphone-action-button"
+                    aria-hidden="true"
+                  ></div>
+                  <div
+                    class="iphone-button iphone-volume-up"
+                    aria-hidden="true"
+                  ></div>
+                  <div
+                    class="iphone-button iphone-volume-down"
+                    aria-hidden="true"
+                  ></div>
+                  <div
+                    class="iphone-button iphone-power"
+                    aria-hidden="true"
+                  ></div>
+                  <div class="iphone-screen">
+                    <div class="iphone-status" aria-hidden="true">
+                      <span>9:41</span>
+                      <div class="iphone-island"></div>
+                      <div class="iphone-status-icons">
+                        <svg viewBox="0 0 17 12">
+                          <path
+                            d="M1 11V8h2v3zm4 0V6h2v5zm4 0V3h2v8zm4 0V0h2v11Z"
+                            fill="currentColor"
+                          /></svg
+                        ><svg viewBox="0 0 17 12">
+                          <path
+                            d="M1 4c4-4 11-4 15 0M4 7c3-3 6-3 9 0m-6 3q1.5-1.5 3 0"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.6"
+                            stroke-linecap="round"
+                          /></svg
+                        ><span class="iphone-battery"></span>
+                      </div>
+                    </div>
+                    <div class="iphone-app-header" aria-hidden="true">
+                      <span class="iphone-glass-icon"
+                        ><svg viewBox="0 0 18 18">
+                          <path
+                            d="M4 6h10M4 10h7"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.2"
+                            stroke-linecap="round"
+                          /></svg></span
+                      ><span class="iphone-title"
+                        ><img
+                          src="/assets/companion-small.webp"
+                          alt=""
+                          width="22"
+                          height="22"
+                        />Tormie</span
+                      ><span class="iphone-glass-icon"
+                        ><svg viewBox="0 0 18 18">
+                          <circle
+                            cx="8"
+                            cy="8"
+                            r="4"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.2"
+                          />
+                          <path
+                            d="m11 11 3 3"
+                            stroke="currentColor"
+                            stroke-width="1.2"
+                            stroke-linecap="round"
+                          /></svg
+                      ></span>
+                    </div>
+                    <div class="iphone-feed-heading">
+                      <span>Notes</span><span>Your little space.</span>
+                    </div>
+                    <div class="iphone-note-area">
+                      <article
+                        class="sample-note iphone-note"
+                        id="capture-example"
+                        role="tabpanel"
+                        aria-labelledby="capture-voice"
+                      >
+                        <div class="note-top">
+                          <span>Today, a little slower.</span
+                          ><svg
+                            class="paper-sign"
+                            viewBox="0 0 24 24"
+                            aria-hidden="true"
+                          >
+                            <path
+                              d="m3 5 14-2 4 15-10 4-8-5Z"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="1.2"
+                            />
+                            <path
+                              d="m17 3-1 6 5 9"
+                              fill="none"
+                              stroke="currentColor"
+                            />
+                          </svg>
+                        </div>
+                        <div id="capture-body"></div>
+                        <div class="note-bottom">
+                          <span>#ordinary-days</span
+                          ><span class="tiny-label">SYNTHETIC EXAMPLE</span>
+                        </div>
+                      </article>
+                      <div class="iphone-next-note" aria-hidden="true">
+                        <span>ONE MORE LITTLE THING</span>
+                        <p>
+                          The light through the window.<br />I’m glad I noticed.
+                        </p>
+                        <div class="iphone-next-lines"><i></i><i></i></div>
+                      </div>
+                    </div>
+                    <div
+                      class="iphone-dock"
+                      role="group"
+                      aria-label="Preview capture on iPhone"
+                    >
+                      <button
+                        type="button"
+                        data-phone-capture="text"
+                        aria-label="Preview text capture"
+                        aria-pressed="false"
+                      >
+                        <svg viewBox="0 0 22 22" aria-hidden="true">
+                          <path
+                            d="M5 5h12M11 5v13M8 18h6"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.4"
+                            stroke-linecap="round"
+                          /></svg
+                        ><span>Text</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-phone-capture="voice"
+                        aria-label="Preview voice capture"
+                        aria-pressed="true"
+                      >
+                        <svg viewBox="0 0 22 22" aria-hidden="true">
+                          <rect
+                            x="8"
+                            y="3"
+                            width="6"
+                            height="10"
+                            rx="3"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.4"
+                          />
+                          <path
+                            d="M5 10v1a6 6 0 0 0 12 0v-1M11 17v3m-3 0h6"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.4"
+                            stroke-linecap="round"
+                          /></svg
+                        ><span>Voice</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-phone-capture="photo"
+                        aria-label="Preview photo capture"
+                        aria-pressed="false"
+                      >
+                        <svg viewBox="0 0 22 22" aria-hidden="true">
+                          <rect
+                            x="3"
+                            y="4"
+                            width="16"
+                            height="14"
+                            rx="3"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.4"
+                          />
+                          <circle
+                            cx="14.5"
+                            cy="8.5"
+                            r="1.5"
+                            fill="currentColor"
+                          />
+                          <path
+                            d="m4 16 5-6 5 6 3-3 2 2"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.3"
+                            stroke-linejoin="round"
+                          /></svg
+                        ><span>Photo</span>
+                      </button>
+                    </div>
+                    <div class="iphone-home-indicator" aria-hidden="true"></div>
+                  </div>
+                  <div class="iphone-edge-shine" aria-hidden="true"></div>
+                </div>
               </div>
-              <div id="capture-body"></div>
-              <div class="note-bottom">
-                <span>#ordinary-days</span
-                ><span class="tiny-label">SYNTHETIC EXAMPLE</span>
-              </div>
-            </article>
-            <span class="capture-margin"
-              >A passing thought.<br />A place to stay.</span
-            >
+            </div>
+            <div class="phone-paper phone-paper-front" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path
+                  d="m4 5 13-2 4 15-11 4-7-5Z"
+                  fill="none"
+                  stroke="currentColor"
+                />
+                <path
+                  d="m17 3-1 6 5 9"
+                  fill="none"
+                  stroke="currentColor"
+                /></svg
+              ><span>Always an original.<br />Always yours.</span>
+            </div>
+            <p class="iphone-disclosure">
+              Illustrative iPhone view · synthetic examples
+            </p>
           </div>
         </div>
       </section>
