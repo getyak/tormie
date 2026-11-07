@@ -215,7 +215,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     let response;
-    if (url.hostname === "www.tormie.com") {
+    if (
+      url.hostname === "www.tormie.com" ||
+      (url.hostname === "tormie.com" && url.protocol !== "https:")
+    ) {
       response = new Response(null, {
         status: 308,
         headers: { Location: `https://tormie.com${url.pathname}${url.search}` },

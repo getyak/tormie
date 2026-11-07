@@ -332,7 +332,52 @@ test("API never exposes applications or falls through to website assets", async 
   );
 });
 
-test("redirects only public www hostname and secures preview static responses", async () => {
+test("upgrades public apex HTTP requests before serving any assets", async () => {
+  let assetRequests = 0;
+  const response = await worker.fetch(
+    new Request("http://tormie.com/privacy/?from=home&mode=quiet"),
+    {
+      ASSETS: {
+        async fetch() {
+          assetRequests++;
+          return new Response("insecure asset");
+        },
+      },
+    },
+  );
+  assert.equal(response.status, 308);
+  assert.equal(
+    response.headers.get("Location"),
+    "https://tormie.com/privacy/?from=home&mode=quiet",
+  );
+  assert.equal(assetRequests, 0);
+});
+
+test("upgrades public HTTP submissions before reading or writing applications", async (t) => {
+  const { env, binding } = setup(t);
+  const response = await worker.fetch(
+    request(valid, {
+      url: "http://tormie.com/api/early-access?from=beta",
+      headers: { Origin: "http://tormie.com" },
+    }),
+    env,
+  );
+  assert.equal(response.status, 308);
+  assert.equal(
+    response.headers.get("Location"),
+    "https://tormie.com/api/early-access?from=beta",
+  );
+  assert.equal(
+    binding.db.prepare("SELECT count(*) AS n FROM early_access").get().n,
+    0,
+  );
+  assert.equal(
+    binding.db.prepare("SELECT count(*) AS n FROM early_access_limits").get().n,
+    0,
+  );
+});
+
+test("redirects public www hostname and secures preview static responses", async () => {
   const redirected = await worker.fetch(
     new Request("http://www.tormie.com/path?q=1"),
     {},
@@ -344,7 +389,9 @@ test("redirects only public www hostname and secures preview static responses", 
   );
   for (const url of [
     "https://tormie-preview.workers.dev/",
+    "http://tormie-preview.workers.dev/path?q=1",
     "http://localhost:8787/",
+    "http://127.0.0.1:8787/",
     `${origin}/`,
   ]) {
     const response = await worker.fetch(new Request(url), {
