@@ -34,6 +34,6 @@ WebGL unavailable; mobile GPU load; reduced motion and keyboard operation; API f
 - [x] Inspect authenticated account, domain DNS/routes/certificates and existing deployments; select free website-only resources and keep private credentials out of source/logs.
 - [x] Build, inspect real desktop/mobile screenshots and fix observed issues. Run project checks and relevant browser/worker tests.
 - [x] Independently review source/product claims/security and resolve findings.
-- [ ] Commit and push only website/docs.
-- [ ] Deploy exact built source, connect root/www only after checking conflicts, verify HTTPS/redirect/assets and one synthetic application with cleanup.
-- [ ] Record release evidence and clear remaining acceptance limits; link the live website.
+- [x] Commit and push only website/docs.
+- [x] Deploy exact built source, connect root/www only after checking conflicts, verify HTTPS/redirect/assets and one synthetic application with cleanup.
+- [x] Record release evidence and clear remaining acceptance limits; link the live website.
