@@ -59,3 +59,18 @@ The non-publishing [native verification run](https://github.com/getyak/tormie/ac
 The [0.1.4 publishing run](https://github.com/getyak/tormie/actions/runs/41158445124) succeeded from source `f39dcc7793847c2f45dba0d9f0006590aca0362d`. The signed archive and export passed, build **1005** uploaded without errors, Apple processing reached `VALID`, and automatic Private Preview distribution reached `IN_BETA_TESTING` at 02:11 UTC on October 31. Testing notes identify 0.1.4. The existing internal audience and private-network service remain unchanged; no public link, external beta review or App Store submission was created.
 
 Cloud verification passed 232 Swift checks, the three new Python transport checks and three distribution checks before signing. This release delivers the reading/expansion and double-tap edits, capsule/glass header, conversational personality, Markdown and recoverable multimedia composer. The companion/media/vision service update and canonical retry fix are active on the owner-private service. TestFlight installability is verified; physical installation, microphone/speaker, hardware keyboard/IME and native OAuth completion remain separate acceptance work.
+
+
+## 0.1.5 verified publication — November 1, 2026
+
+The [0.1.5 publishing run](https://github.com/getyak/tormie/actions/runs/41261674779) succeeded from source `6f23ced9efbb15989b88ae94e9b0086fa6afff8d`. The signed archive/export passed and build **1006** uploaded without errors. Apple processing reached `VALID`, then the existing Private Preview group reached `IN_BETA_TESTING` at 01:39 UTC on November 1. The testing notes identify 0.1.5. No public link, audience expansion, external beta review, App Store submission or backend deployment was created.
+
+The [pre-tag cloud native run](https://github.com/getyak/tormie/actions/runs/41261559492) passed on the isolated candidate before publication. Local acceptance passed 293 Swift checks, three Python fixture-server helper checks, three distribution checks, all 239 Node/Web/server tests, repository checks and the simulator build. Source review confirmed that Agent/onboarding/MCP and server/Web changes were excluded; the signed release includes only the native capture/media dependencies and the direct-recording/card-dismissal refinement. [PR #5](https://github.com/getyak/tormie/pull/5) retains the reviewable release diff.
+
+TestFlight installability is verified. Physical installation, microphone/speaker, finger/haptic feel, VoiceOver speech and native OAuth remain separate acceptance work.
+
+## 0.1.6 account security update — November1,2026
+
+[Internal publication](https://github.com/getyak/tormie/actions/runs/41272758249) succeeded from `bfabeb6409e741dc5a5ed8e6a5e3a76d822cfabf`. Build1007 passed signed archive/export/upload, AppleVALID at04:26:31 UTC and Private PreviewIN_BETA_TESTING at04:26:33 UTC. The existing audience/public-link/external-review policy was unchanged. [Pre-tag native verification](https://github.com/getyak/tormie/actions/runs/41271821598) also passed.
+
+This security-only update verifies UUID/email before legacy cache restoration, treats identity loss uniformly, respects explicit sign-out, and prevents late requests/activations from replacing another account. Owner-bound offline originals are retained. Released-source local checks passed314 Swift assertions,3 Python helper checks,3 distribution checks, actual simulator Keychain verification and simulator build. No physical installation or fresh human provider login is claimed. [PR6](https://github.com/getyak/tormie/pull/6) contains only the seven release files. See [online account isolation](account-isolation-2026-11-01.md).

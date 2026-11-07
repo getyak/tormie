@@ -74,10 +74,12 @@ struct ReadingScrollMetrics: Equatable, Sendable {
  }
 }
 struct DockPolicy {
+ var holdsPosition=false
  var collapsed=false
  var travel=0.0
  var direction=0
  mutating func move(from old:Double,to new:Double){
+  guard !holdsPosition else{return}
   if new<20{restore();return}
   let delta=new-old
   guard abs(delta)>0.1 else{return}
@@ -88,7 +90,7 @@ struct DockPolicy {
   if direction<0 && travel>=16{collapsed=false}
  }
  mutating func resetTravel(){travel=0;direction=0}
- mutating func restore(){collapsed=false;travel=0;direction=0}
+ mutating func restore(){guard !holdsPosition else{return};collapsed=false;travel=0;direction=0}
 }
 enum CaptureDraft {
  static func merge(existing:String,capture:String)->String {existing.isEmpty ? capture:existing+"\n"+capture}

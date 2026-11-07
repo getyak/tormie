@@ -41,9 +41,9 @@ async function workspace(t, { signedIn = true, count = 12, ai = true, voice = tr
     const request = route.request(), url = new URL(request.url()), endpoint = url.pathname.replace('/api/v1', '');
     const method = request.method();
     let body; try { body = request.postDataJSON(); } catch {}
-    calls.push({ endpoint, method, body, key: request.headers()['idempotency-key'] });
+    calls.push({ endpoint, method, body, query: Object.fromEntries(url.searchParams), key: request.headers()['idempotency-key'] });
     const reply = (data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
-    if (endpoint === '/config') return reply({ auth: { mode: 'server', providers: { email: true, google: false, apple: false } }, capabilities: { ai, voice, sync: true } });
+    if (endpoint === '/config') return reply({ auth: { mode: 'server', providers: { email: true, google: false, apple: false } }, capabilities: { ai, voice, sync: true, record_tags: true } });
     if (endpoint === '/auth/session') return reply({ user: signedIn ? user : null });
     if (endpoint === '/auth/email/login' || endpoint === '/auth/email/register') { signedIn = true; return reply({ user }); }
     if (endpoint === '/auth/logout') { signedIn = false; return reply({ ok: true }); }
@@ -68,9 +68,11 @@ async function workspace(t, { signedIn = true, count = 12, ai = true, voice = tr
       return reply({ asset, ...(endpoint === '/voice/transcribe' ? { transcript: { text: 'Synthetic derived transcript.', derived: true, provider: 'fixture' } } : {}) });
     }
     if (endpoint === '/records' && method === 'GET') {
-      const filtered = records.filter(record => record.text.toLowerCase().includes((url.searchParams.get('q') || '').toLowerCase()));
+      const tag = url.searchParams.get('tag') || '';
+      const filtered = records.filter(record => record.text.toLowerCase().includes((url.searchParams.get('q') || '').toLowerCase())
+        && (!tag || (record.tags || []).some(path => path === tag || path.startsWith(tag + '/'))));
       const start = Number(url.searchParams.get('cursor') || 0), limit = Number(url.searchParams.get('limit') || 50);
-      return reply({ records: filtered.slice(start, start + limit), total: filtered.length, next_cursor: start + limit < filtered.length ? String(start + limit) : null });
+      return reply({ records: filtered.slice(start, start + limit), total: filtered.length, tag_scope: tag || null, next_cursor: start + limit < filtered.length ? String(start + limit) : null });
     }
     if (endpoint === '/records' && method === 'POST') {
       if (failSave) { failSave = false; return route.abort('failed'); }

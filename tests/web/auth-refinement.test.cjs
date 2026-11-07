@@ -154,15 +154,20 @@ test('phone and reduced-motion sign-in keeps the next action visible and motion 
 });
 
 test('account linking retains explicit link intent and filters unconfigured choices', async t => {
-  const { page } = await workspace(t, { count: 0 });
+  const f = await workspace(t, { count: 0 });
+  const { page } = f;
   await page.route('**/api/v1/config', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { providers: ['email', 'google'] }, capabilities: {} }) }));
   await page.reload();
   await page.getByRole('button', { name: 'Open account', exact: true }).click();
   await page.locator('#accountDetails summary').click();
   assert.equal(await page.locator('#accountDetails [data-provider]').count(), 1);
-  await page.route('**/api/v1/auth/google/start?link=true', route => route.fulfill({ contentType: 'text/html', body: '<p>Synthetic explicit link entrance</p>' }));
+  await page.route(url => url.pathname === '/api/v1/auth/google/start', route => route.fulfill({ contentType: 'text/html', body: '<p>Synthetic explicit link entrance</p>' }));
   await page.getByRole('button', { name: 'Link Google', exact: true }).click();
-  await page.waitForURL('**/api/v1/auth/google/start?link=true');
+  await page.waitForURL(url => url.pathname === '/api/v1/auth/google/start');
+  const linked = new URL(page.url());
+  assert.equal(linked.pathname, '/api/v1/auth/google/start');
+  assert.equal(linked.searchParams.get('link'), 'true');
+  assert.equal(linked.searchParams.get('owner'), f.user.id);
 });
 
 test('registration confirmation is a status and returns to sign-in without clearing details', async t => {

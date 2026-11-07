@@ -22,6 +22,9 @@ targets:
       - path: LiveCore.swift
       - path: ChatMedia.swift
       - path: RecordFeed.swift
+      - path: RecordTags.swift
+      - path: RecordTagScope.swift
+      - path: RecordTaggedText.swift
       - path: LiveRecordCard.swift
       - path: ChatMarkdown.swift
       - path: AssistantMarkdown.swift
@@ -29,14 +32,30 @@ targets:
       - path: ServiceClient.swift
       - path: SecureSession.swift
       - path: WorkspaceStore.swift
+      - path: ConversationOnboarding.swift
+      - path: OnboardingGuidance.swift
+      - path: AgentConnectionsCore.swift
+      - path: AgentConnectionsModel.swift
+      - path: AgentConnectionsViews.swift
       - path: SyncDrain.swift
       - path: AudioDraftStore.swift
       - path: NativeOAuth.swift
       - path: VoiceCapture.swift
       - path: MediaPreviewCore.swift
+      - path: PhotoViewer.swift
+      - path: AgentSpaceCore.swift
+      - path: AgentSpaceModel.swift
+      - path: AgentSpaceViews.swift
+      - path: AgentSpaceEditors.swift
+      - path: AgentSpaceActivity.swift
+      - path: NativeCaptureCore.swift
+      - path: NativeCaptureControls.swift
+      - path: VideoDiaryStore.swift
+      - path: VideoDiaryCapture.swift
       - path: LiveMedia.swift
       - path: LiveWorkspace.swift
       - path: LiveChatComposer.swift
+      - path: ChatToolCard.swift
       - path: ChatComposerMedia.swift
       - path: LiveSheets.swift
       - path: build/release-resources/Assets.xcassets

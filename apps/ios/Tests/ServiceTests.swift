@@ -19,6 +19,9 @@ import Foundation
     check(
       config.auth.mode == "server" && config.capabilities.sync && !config.capabilities.ai,
       "Service readiness comes from its actual capabilities")
+    struct ClientCapabilities: Decodable, Sendable { var chatTools: String? }
+    let advertised: ClientCapabilities = try await signedOut.request("qa-client-capabilities")
+    check(advertised.chatTools == "1", "The approval-capable native client advertises chat tool UI support over HTTP")
     let auth = try await signedOut.signIn(email: "synthetic@example.test", password: " pass ")
     check(
       auth.user?.id.uuidString.lowercased() == "12345678-1234-4234-8234-123456789012"

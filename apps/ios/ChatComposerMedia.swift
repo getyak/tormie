@@ -22,15 +22,36 @@ struct ImportedChatImage: Transferable {
 struct ChatLocalImage: View {
   let store: WorkspaceStore
   let media: ChatMediaDraft
-  var height: CGFloat = 72
+  var height: CGFloat = 60
+  var thumbnail = false
+  var opensViewer = false
+  @Environment(\.verticalSizeClass) private var verticalSize
+  @State private var availableWidth: CGFloat = 280
+  @State private var photoPresentation: PhotoPresentation?
   @State private var image: UIImage?
+  private var fittedHeight: CGFloat {
+    guard opensViewer, let image else { return height }
+    return MediaDisplaySize.fit(pixelWidth: image.size.width, pixelHeight: image.size.height,
+      availableWidth: availableWidth, maximumHeight: verticalSize == .compact ? min(height, 220) : height).height
+  }
   var body: some View {
     ZStack {
       Color(.tertiarySystemFill)
-      if let image { Image(uiImage: image).resizable().scaledToFit() }
+      if let image {
+        if thumbnail { Image(uiImage: image).resizable().scaledToFill() }
+        else { Image(uiImage: image).resizable().scaledToFit() }
+      }
       else { Image(systemName: "photo").foregroundStyle(.secondary) }
-    }.frame(height: height).clipShape(RoundedRectangle(cornerRadius: 12))
+    }.frame(height: fittedHeight).clipShape(RoundedRectangle(cornerRadius: 12))
+      .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { availableWidth = max(1, $0) }
+      .gesture(TapGesture().onEnded {
+        if opensViewer, let image { photoPresentation = PhotoPresentation(image: image) }
+      }, including: opensViewer ? .all : .none)
+      .fullScreenCover(item: $photoPresentation) { PhotoViewer(image: $0.image) }
       .accessibilityLabel("Attached photo, " + media.filename)
+      .modifier(PhotoAccessibility(enabled: opensViewer, open: {
+        if let image { photoPresentation = PhotoPresentation(image: image) }
+      }))
       .task(id: media.id) {
         guard let file = try? await store.chatMediaURL(media) else { return }
         let decoded = await Task.detached(priority: .utility) { () -> UIImage? in
@@ -52,6 +73,7 @@ struct ChatAudioPlayer: View {
   var client: ServiceClient? = nil
   var asset: ServiceAsset? = nil
   var owner: WorkspaceIdentity? = nil
+  var title = "Voice message"
   @State private var playbackID = UUID()
   @State private var player: AVPlayer?
   @State private var loading = false
@@ -77,9 +99,9 @@ struct ChatAudioPlayer: View {
             else { Image(systemName: playing ? "pause.fill" : "play.fill").font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
           }.frame(width: 44, height: 44).foregroundStyle(liveGreen)
         }.buttonStyle(.plain).disabled(loading || (localURL == nil && asset == nil))
-          .accessibilityLabel(playing ? "Pause voice message" : "Play voice message")
+          .accessibilityLabel((playing ? "Pause " : "Play ") + title.lowercased())
         VStack(alignment: .leading, spacing: 4) {
-          Text("Voice message").font(.subheadline.weight(.medium))
+          Text(title).font(.subheadline.weight(.medium))
           if duration > 0 {
             ProgressView(value: min(progress, duration), total: duration).tint(liveGreen)
           }
@@ -88,6 +110,15 @@ struct ChatAudioPlayer: View {
       }
       if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
     }.frame(minHeight: 52)
+      .task(id: key) {
+        release(); progress = 0; duration = 0; error = nil
+        // Read only local metadata before Play. A remote original still waits
+        // for the person's playback action and keeps its authenticated loader.
+        guard let localURL else { return }
+        let length = try? await AVURLAsset(url: localURL).load(.duration).seconds
+        guard !Task.isCancelled, let length, length.isFinite, length > 0 else { return }
+        duration = length
+      }
       .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { _ in
         guard let player else { return }
         let current = player.currentTime().seconds, length = player.currentItem?.duration.seconds ?? 0
@@ -100,7 +131,6 @@ struct ChatAudioPlayer: View {
       }
       .onReceive(NotificationCenter.default.publisher(for: .tormiePauseChatAudio)) { notification in if notification.object as? UUID != playbackID { stop() } }
       .onChange(of: phase) { _, next in if next != .active { stop() } }
-      .task(id: key) { release(); progress = 0; duration = 0; error = nil }
       .onDisappear { release() }
   }
   private func clock(_ seconds: Double) -> String { let s = max(0, Int(seconds)); return String(format: "%d:%02d", s / 60, s % 60) }
@@ -156,9 +186,8 @@ struct ChatAttachmentReference: View {
     VStack(alignment: .leading, spacing: 8) {
       ForEach(store.referenceAssets(for: source)) { asset in
         if asset.mimeType?.hasPrefix("image/") == true {
-          Button(action: onOpen) {
-            LiveImagePreview(client: store.client, identity: store.state?.identity, asset: source.viewingAsset ?? asset, height: 190)
-          }.buttonStyle(.plain).accessibilityLabel("Open attached photo")
+          LiveImagePreview(client: store.client, identity: store.state?.identity,
+            asset: source.viewingAsset ?? asset, height: 360, adaptive: true, opensViewer: true, alignment: .trailing)
         } else if asset.mimeType?.hasPrefix("audio/") == true {
           ChatAudioPlayer(client: store.client, asset: asset, owner: store.state?.identity)
         } else {
@@ -185,18 +214,24 @@ struct ChatDraftMediaTray: View {
         ForEach(store.chatMedia) { media in
           VStack(spacing: 4) {
             Button { preview = media } label: {
-              if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
+              if media.kind == "image" { ChatLocalImage(store: store, media: media, thumbnail: true).frame(width: 60) }
               else {
                 VStack(spacing: 4) {
                   Image(systemName: media.kind == "audio" ? "waveform" : "doc").font(.title3)
                   Text(media.kind == "audio" ? "Voice" : media.filename).font(.caption).lineLimit(1)
-                }.frame(width: 92, height: 72).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
+                }.frame(width: 60, height: 60).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
               }
             }.buttonStyle(.plain).accessibilityLabel("Preview " + media.filename)
+              .overlay(alignment: .bottomLeading) {
+                if media.supportsPhotoUnderstanding, store.analyzeChatImages {
+                  Text("AI").font(.caption2.weight(.semibold)).padding(3).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    .accessibilityLabel("Included for AI when sent")
+                }
+              }
               .overlay(alignment: .topTrailing) {
                 Button { store.removeChatMedia(media.id) } label: {
                   Image(systemName: "xmark.circle.fill").dynamicTypeSize(...DynamicTypeSize.xxxLarge).symbolRenderingMode(.palette).foregroundStyle(liveInk, .white)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 44, height: 44).contentShape(Circle()).offset(x: 12, y: -12)
                 }.buttonStyle(.plain).disabled(store.preparingChatMedia || store.savingMessage)
                   .accessibilityLabel("Remove " + media.filename)
               }
@@ -204,8 +239,9 @@ struct ChatDraftMediaTray: View {
           }
         }
       }.padding(.trailing, 4)
-    }.frame(height: store.chatMedia.contains(where: { $0.transcript != nil }) ? 80 + noteHeight : 80)
+    }.frame(height: store.chatMedia.contains(where: { $0.transcript != nil }) ? 68 + noteHeight : 68)
       .scrollIndicators(.hidden)
+      .scrollClipDisabled()
       .sheet(item: $preview) { media in ChatDraftPreviewSheet(store: store, mediaID: media.id) }
   }
 }
@@ -216,12 +252,21 @@ private struct ChatDraftPreviewSheet: View {
   @State private var work: Task<Void, Never>?
   @Environment(\.dismiss) private var dismiss
   private var media: ChatMediaDraft? { store.chatMedia.first { $0.id == mediaID } }
+  private var photoCount: Int { store.chatMedia.filter { $0.supportsPhotoUnderstanding }.count }
   var body: some View {
     NavigationStack {
       ScrollView {
         if let media {
           VStack(alignment: .leading, spacing: 20) {
-            if media.kind == "image" { ChatLocalImage(store: store, media: media, height: 320) }
+            if media.kind == "image" {
+              ChatLocalImage(store: store, media: media, height: 440, opensViewer: true)
+              if media.supportsPhotoUnderstanding, store.config?.capabilities.vision == true {
+                Toggle(photoCount == 1 ? "Include attached photo for AI" : "Include all \(photoCount) attached photos for AI", isOn: $store.analyzeChatImages)
+                  .tint(liveInk).accessibilityIdentifier("chat-photo-understanding")
+                Text("This applies to all supported photos in this draft, including photos added later. Only smaller viewing copies are shared when you send. Originals stay unchanged.")
+                  .font(.footnote).foregroundStyle(.secondary)
+              }
+            }
             else if media.kind == "audio" { ChatAudioPlayer(localURL: file) }
             else if let file { ShareLink(item: file) { Label("Open original file", systemImage: "doc") } }
             Text(media.filename).font(.footnote).foregroundStyle(.secondary)

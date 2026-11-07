@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, cp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, cp, rm, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -25,4 +25,17 @@ test('an online backup restores original revisions and actual copied media at a 
   assert.equal(restored.getRecord(user.id, original.id).versions[0].text, '\n Original. \n');
   assert.deepEqual(await readFile(restored.asset(user.id, id).path), bytes);
   await assert.rejects(() => backupWorkspace(join(root, 'live'), join(root, 'live/nested')), /outside/);
+});
+
+test('private connection keys survive backup and a missing restore key is detected',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'tormie-connection-backup-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const store=new Store(join(root,'live'));t.after(()=>store.close());
+ const key=Buffer.alloc(32,7);await writeFile(join(root,'live','connections.key'),key,{mode:0o600});
+ const manifest=await backupWorkspace(join(root,'live'),join(root,'backup'));
+ assert.equal(manifest.connection_key_copied,true);
+ assert.deepEqual(await readFile(join(root,'backup','connections.key')),key);
+ assert.equal((await stat(join(root,'backup','connections.key'))).mode&0o777,0o600);
+ await verifyRestoredWorkspace(join(root,'backup'));
+ await rm(join(root,'backup','connections.key'));
+ await assert.rejects(()=>verifyRestoredWorkspace(join(root,'backup')),/connection key/i);
 });

@@ -1,5 +1,17 @@
 # Decisions
 
+## 2026-10-31 — Lazy chat tools and private MCP management
+
+The owner requested real chat MCP execution through `search_tools`, user-configurable services, common presets and recommended MCP management on the Mac mini. Implementation initially exposes only discovery, then loads matching tool definitions. Exact-argument approval is the default; selected-tool automatic grants are explicit and revocable. Tool activity and external results stay separate from original records and human messages. API tokens, feedback, schedules and older clients without approval UI do not silently gain tool authority.
+
+The agent selected an independent Docker MCP Gateway using the host's existing Docker/Colima environment. Its initial managed Time tools have no personal account credentials; other presets use per-user grants. Private staging, verified backup/restore and real-model acceptance preceded service activation. This selects neither a public hosting platform nor a native publication. See the [delivery record](chat-mcp-tools-2026-10-31.md).
+
+## 2026-10-31 — Conversational onboarding and workspace entry
+
+The owner selected Chat for first-use onboarding, with Tormie guiding the first original record and optional third-party/MCP connections. Completed/skipped ordinary new sessions start in Records. Short returns preserve the active page; explicit reply/conversation entry targets that conversation. Finishing the guide does not force a page change.
+
+Local implementation adds account-owned progress and agent-owned remote HTTPS MCP connections. Initial compatibility is Streamable HTTP with no credentials, bearer or compatible dynamic-registration OAuth; reviewed tool calls are deliberate actions in Connections. Automatic model tool invocation, local MCP execution and push delivery remain separate capabilities. See the [delivery and acceptance record](onboarding-and-connections-2026-10-31.md).
+
 ## 2026-10-30 — Email password minimum
 
 The owner requested lowering the Web-only ten-character restriction to six characters. The implementation accepts six or more characters, matching the existing shared server. Web registration, sign-in and password updates use that same threshold and matching copy. Existing identities and record ownership retain their current rules.
@@ -71,3 +83,31 @@ The owner requested smoother dock merging and card expansion, double-tap editing
 ## 2026-10-31 — Conversation composer and multimedia
 
 The owner requested continued deep refinement of message typography, voice and photos. Implementation reuses the existing original-record/version model: originals are kept in Records and sent as explicitly distinguished attachment sources, rather than introducing another media ownership schema. Draft selection stays local. Sending, ASR and image understanding are separate visible actions. The current DeepSeek Flash configuration supports bounded viewing-copy analysis without choosing another model. Raw images and audio are not interpreted automatically; photo consent applies only to current attachments and is reset across accounts and completed drafts. See [the composer refinement](conversation-composer-2026-10-31.md). This remains local work, not a service/TestFlight release.
+
+## 2026-10-31 — Compact native capture and video diaries
+
+The owner selected direction A from the native simulator comparison, requested equal-size side controls with Search on the right, and confirmed that the three capture shortcuts should be configurable. This supersedes the earlier dark identity capsule and three separately tinted capture surfaces. The menu and horizontal paging retain explicit access to both workspace pages.
+
+The owner requested video diaries from Add, defaulting to the front camera, and fitting both portrait and landscape images. Implementation preserves locally recoverable account-bound original video, uses deliberate camera recording and explicit saving, and does not request AI/transcription for video. Photo-AI remains an explicit draft-level choice in photo preview, with its full multi-photo scope stated there. Actual evidence and remaining device gates are tracked in [the native capture delivery](native-capture-2026-10-31.md).
+
+## 2026-10-31 — Tormie's space and the shared Agent module
+
+The owner corrected the Tormie title action: it opens Tormie's own space, while app/account settings move into the left menu. They supplied a companion-profile reference with Soul and Memory, requested agent configuration, links, Skills, Prompt and scheduled tasks, then explicitly requested one module for all future agents.
+
+Implementation uses a common owned-agent interface and isolated versioned spaces/conversations. Tormie remains the default; new agents reuse the same views, configuration and bounded run service. Native sections are Overview, Connections and Activity. Memory is curated with optional immutable sources; Skills are instruction-only. Schedules start paused and require explicit Enable. This is local implementation, not a service deployment, real-user task activation or release. See [the Agent module record](agent-module-2026-10-31.md) and [ADR 0002](adr/0002-shared-agent-module.md).
+
+## 2026-11-01 — Clickable hierarchical record tags
+
+The owner requested flomo-like clickable tags and a lightweight tag-filtered reading view, explicitly asking for design and implementation. The implementation retains inline `#parent/child` paths, scopes Records to exact paths plus slash descendants, supports text search within that scope and provides an explicit Clear action. Inline clicks remain separate from card expansion/editing.
+
+Agent-selected implementation choices are a shared precise parser, a rebuildable account-owned tag index, a server scope echo to reject older services that silently ignore filters, and small Web/SwiftUI additions. Save/edit synchronizes inline tags while preserving source originals and old versions. This does not activate archive import, a private-service deployment or TestFlight distribution. See the [design](superpowers/specs/2026-11-01-clickable-record-tags-design.md) and [implementation plan](superpowers/plans/2026-11-01-clickable-record-tags.md).
+
+## 2026-11-01 — Separate assistant test and owner-private identities
+
+The owner explicitly corrected the account model: `test@cubxxw.com` is for assistant testing, while `3293172751nss@gmail.com` is the owner's private account. Different emails require independent account identities and data workspaces. Multiple login methods for one email do not authorize linking a different email to the test workspace.
+
+Earlier shared-UUID observations and import acceptance describe an erroneous existing binding; they do not establish the approved privacy model. The supplied flomo archive is test data, not a general private-account access grant. The assistant recorded this correction and verified identity metadata only. No live identity, account ownership, credential, session or data reassignment has been performed under this correction. The mixed live workspace must not be used for further testing until isolation is verified.
+
+## 2026-11-01 — Account isolation deployed
+
+The owner explicitly authorized implementation and consistent online deployment after correcting the test/private boundary. The original UUID, all private data and Google/Apple subjects were preserved for the private email. A separate test UUID retains the testing password and receives only the supplied archive. Old mixed authority was revoked; provider and browser-context guards prevent recurrence. The private service/Web and internal native0.1.6/build1007 are verified within the scopes in the [delivery record](account-isolation-2026-11-01.md). Earlier shared-UUID results do not authorize treating the private identity as the assistant's workspace.

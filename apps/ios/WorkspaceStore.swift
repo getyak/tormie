@@ -3,6 +3,10 @@ import Foundation
 import Observation
 
 @MainActor @Observable final class WorkspaceStore {
+  var onboarding = ConversationOnboardingModel()
+  var conversationTargetMessageID: String?
+  var conversationEntryRevision = 0
+  private var pendingConversationEntry: ConversationEntryIntent?
   var serverAddress =
     ProcessInfo.processInfo.environment["TORMIE_SERVICE_URL"] ?? UserDefaults.standard.string(
       forKey: "tormie.live.server") ?? "https://smile-m4-minimac-mini.tail25e61f.ts.net:18443"
@@ -10,6 +14,7 @@ import Observation
   var session: ServiceSession?
   var state: CachedWorkspace?
   private(set) var recordFeed = RecordFeedSnapshot.empty
+  let recordTagScope = RecordTagScope()
   var error: String?
   var notice: String?
   var busy = false
@@ -43,6 +48,10 @@ import Observation
   var aiAfterCapture =
     UserDefaults.standard.object(forKey: "tormie.live.capture-ai") as? Bool ?? true
   var activeRuns: Set<String> = []
+  private(set) var toolRuns: [String: ServiceRun] = [:]
+  private(set) var toolDecisionBusy: Set<String> = []
+  private(set) var toolDecisionErrors: [String: String] = [:]
+  @ObservationIgnored private var toolDecisionKeys: [String: String] = [:]
   var runDrafts: [String: String] = [:]
   var replyRevision = 0
   var query = ""
@@ -60,6 +69,7 @@ import Observation
   }
   @ObservationIgnored private var diskRevision = 0
   @ObservationIgnored private var generation = UUID()
+  @ObservationIgnored private var activation: UUID?
   @ObservationIgnored private var detailRequestID = UUID()
   @ObservationIgnored private var syncTask: Task<Void, Never>?
   @ObservationIgnored private var pollingGeneration: UUID?
@@ -70,8 +80,15 @@ import Observation
   var pending: [QueuedCapture] { state?.pending.items ?? [] }
   var pendingMessages: [QueuedMessage] { state?.pendingMessages ?? [] }
   var client: ServiceClient? {
-    try? ServiceClient(
-      baseURL: URL(string: serverAddress) ?? URL(fileURLWithPath: "/"), token: session?.accessToken)
+    guard activation == nil else { return nil }
+    let snapshot = session, stamp = generation
+    return try? ServiceClient(
+      baseURL: URL(string: serverAddress) ?? URL(fileURLWithPath: "/"), token: snapshot?.accessToken,
+      expectedUserID: snapshot?.user.id,
+      onAuthenticationFailure: { [weak self] in
+        guard let snapshot else { return }
+        await self?.authenticationExpired(snapshot, generation: stamp)
+      })
   }
   var userID: String { session?.user.id.uuidString.lowercased() ?? "" }
   func configure() async {
@@ -83,17 +100,45 @@ import Observation
     error = nil
     busy = true
     defer { busy = false }
+    let stamp = generation
+    let vault = SessionVault(origin: url.absoluteString)
+    var saved: ServiceSession?
+    let requiresSignIn = UserDefaults.standard.bool(forKey: offlineAccessKey(url))
     do {
-      // A known Keychain owner can reopen their local originals while offline.
-      // Network configuration and server authentication still gate all sync.
-      if let saved = try SessionVault(origin: url.absoluteString).read() {
-        try await activate(saved)
-      }
+      // Explicit sign-out gates online restoration too, even if Keychain deletion failed.
+      if !requiresSignIn { saved = try vault.read() }
       let loaded = try await service.config()
+      guard generation == stamp else { return }
       config = loaded
       UserDefaults.standard.set(serverAddress, forKey: "tormie.live.server")
+      if requiresSignIn {
+        if session != nil { await logout(revoke: false) }
+        return
+      }
+      if var next = saved {
+        let proof = try await ServiceClient(baseURL: url, token: next.accessToken).session()
+        guard generation == stamp else { return }
+        guard next.matches(proof.user) else { throw WorkspaceError.notAuthenticated }
+        next.verifiedEmail = ServiceSession.normalizedEmail(next.user.email)
+        try vault.save(next)
+        UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
+        try await activate(next)
+      }
       if session != nil { await refresh() }
-    } catch { self.error = friendly(error) }
+    } catch {
+      guard generation == stamp else { return }
+      if case WorkspaceError.notAuthenticated = error {
+        UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
+        try? vault.clear()
+        if session != nil { await logout(revoke: false) }
+      } else if error is URLError, let saved, saved.canRestoreOffline,
+        !UserDefaults.standard.bool(forKey: offlineAccessKey(url)) {
+        // Only a previously verified UUID/email pair can reopen its own originals offline.
+        do { try await activate(saved) } catch { self.error = friendly(error); return }
+      }
+      self.error = friendly(error)
+      if session != nil { onboarding.allowOfflineEntry() }
+    }
   }
   func login(email: String, password: String, register: Bool) async {
     guard let client else {
@@ -126,18 +171,27 @@ import Observation
     scheduleChatDraftSave(immediate: true)
     guard let url = URL(string: serverAddress) else { throw WorkspaceError.invalidServer }
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
-    let local = try await cache.load(identity: identity) ?? CachedWorkspace(identity: identity)
     generation = UUID()
-    syncing = false
-    savingMessage = false
-    resetRecordDetail()
+    let stamp = generation
+    activation = stamp
+    defer { if activation == stamp { activation = nil } }
     syncTask?.cancel()
     syncTask = nil
     pollTasks.values.forEach { $0.cancel() }
     pollTasks = [:]
+    let local = try await cache.load(identity: identity) ?? CachedWorkspace(identity: identity)
+    guard generation == stamp, activation == stamp,
+      let currentURL = URL(string: serverAddress),
+      (try? WorkspaceIdentity(baseURL: currentURL, userID: next.user.id)) == identity
+    else { throw CancellationError() }
+    syncing = false
+    savingMessage = false
+    resetRecordDetail()
     activeRuns = []
+    toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]
     runDrafts = [:]
     recordFeed = .empty
+    recordTagScope.bind(owner: nil, client: nil)
     publishedRecordCalendar = nil
     clearReference()
     clearSentReferenceAssets()
@@ -152,8 +206,14 @@ import Observation
     session = next
     syncPaused = false
     state = local
+    activation = nil
+    recordTagScope.bind(owner: identity, client: client)
+    conversationTargetMessageID = nil
+    onboarding.bind(owner: identity, service: client)
     try await applyRecords([])
+    guard generation == stamp, state?.identity == identity else { throw CancellationError() }
     await restoreChatDraft()
+    guard generation == stamp, state?.identity == identity else { throw CancellationError() }
   }
   func exchange(code: String) async {
     guard let client else { return }
@@ -164,24 +224,41 @@ import Observation
       await refresh()
     } catch { self.error = friendly(error) }
   }
-  func logout() async {
+  private func offlineAccessKey(_ url: URL) -> String {
+    "tormie.session.requires-sign-in:" + ((try? WorkspaceIdentity(baseURL: url, userID: UUID()).origin) ?? url.absoluteString)
+  }
+  private func authenticationExpired(_ expected: ServiceSession, generation stamp: UUID) async {
+    guard generation == stamp, session?.user.id == expected.user.id,
+      session?.accessToken == expected.accessToken else { return }
+    await logout(revoke: false)
+    if session == nil { error = WorkspaceError.notAuthenticated.localizedDescription }
+  }
+  func logout(revoke: Bool = true) async {
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()
+    activation = nil
     let stamp = generation
+    recordTagScope.bind(owner: nil, client: nil)
     savingMessage = false
     resetRecordDetail()
     syncTask?.cancel()
     syncTask = nil
     pollTasks.values.forEach { $0.cancel() }
     activeRuns = []
+    toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]
     runDrafts = [:]
     do {
       if let url = URL(string: serverAddress) {
-        try SessionVault(origin: url.absoluteString).clear()
+        UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
+        // Hide the old workspace even if secure storage cannot confirm deletion.
+        try? SessionVault(origin: url.absoluteString).clear()
       }
       session = nil
       state = nil
+      pendingConversationEntry = nil
+      conversationTargetMessageID = nil
+      onboarding.bind(owner: nil, service: nil)
       recordFeed = .empty
       publishedRecordCalendar = nil
       await recordFeedBuilder.clear()
@@ -194,7 +271,7 @@ import Observation
       error = nil
       notice = nil
       refreshing = false
-      try await service?.logout()
+      if revoke { try await service?.logout() }
     } catch {
       self.error = "Signed out on this device. The service could not confirm session revocation."
     }
@@ -208,12 +285,27 @@ import Observation
     do {
       let proof = try await client.session()
       guard stamp == generation else { return }
-      guard proof.user?.id == session?.user.id else { throw WorkspaceError.notAuthenticated }
+      guard var verified = session else { return }
+      guard verified.matches(proof.user) else {
+        await authenticationExpired(verified, generation: stamp)
+        return
+      }
+      verified.verifiedEmail = ServiceSession.normalizedEmail(verified.user.email)
+      if let url = URL(string: serverAddress) {
+        let vault = SessionVault(origin: url.absoluteString)
+        if let persisted = try? vault.read(), persisted.accessToken == verified.accessToken {
+          try vault.save(verified)
+          UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
+        }
+      }
+      session = verified
       if config == nil {
         let loaded = try await client.config()
         guard stamp == generation else { return }
         config = loaded
       }
+      await onboarding.load(available: config?.capabilities.onboarding == true, resolveEntry: pendingConversationEntry == nil)
+      guard stamp == generation else { return }
       async let notes = client.records(query: query)
       async let chat = client.messages()
       let (page, conversation) = try await (notes, chat)
@@ -223,9 +315,17 @@ import Observation
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
       applyMessages(conversation.messages)
+      receiveToolRuns(conversation.runs)
       nextMessageCursor = conversation.nextCursor
       hasLoadedWorkspace = true
       try await persist()
+      if let entry = pendingConversationEntry {
+        pendingConversationEntry = nil
+        await openConversationEntry(entry)
+        guard stamp == generation else { return }
+        if config?.capabilities.onboarding == true { onboarding.resolveDefaultEntry() }
+        else if onboarding.page == nil { onboarding.allowOfflineEntry() }
+      }
       error = nil
       notice = "Checking for changes…"
       await flush()
@@ -233,6 +333,42 @@ import Observation
       await synchronize()
       startSync()
     } catch { if stamp == generation { self.error = friendly(error) } }
+  }
+  func receiveConversationEntry(_ url: URL) async {
+    guard let entry = ConversationEntryIntent(url: url) else { return }
+    guard session != nil, hasLoadedWorkspace else { pendingConversationEntry = entry; return }
+    await openConversationEntry(entry)
+  }
+  private func openConversationEntry(_ entry: ConversationEntryIntent) async {
+    guard let client, session != nil else { return }
+    let stamp = generation
+    struct OwnedConversation: Decodable, Sendable {
+      struct Conversation: Decodable, Sendable { var id: String }
+      var conversation: Conversation
+    }
+    do {
+      let target: OwnedConversation = try await client.request("agents/tormie/conversation")
+      guard stamp == generation else { return }
+      guard target.conversation.id.lowercased() == entry.conversationID else {
+        notice = "This conversation isn’t available in the current workspace."
+        return
+      }
+      if let id = entry.messageID {
+        var pages = 0
+        while !messages.contains(where: { $0.id.lowercased() == id }), nextMessageCursor != nil, pages < 20 {
+          await loadOlderMessages(); pages += 1
+          guard stamp == generation else { return }
+        }
+        guard messages.contains(where: { $0.id.lowercased() == id && $0.conversationID?.lowercased() == entry.conversationID }) else {
+          notice = "This reply couldn’t be opened. You can browse the conversation."
+          onboarding.choosePage(1)
+          return
+        }
+      }
+      conversationTargetMessageID = entry.messageID
+      onboarding.choosePage(1)
+      conversationEntryRevision += 1
+    } catch { if stamp == generation { notice = "The conversation link couldn’t be checked. Try again when connected." } }
   }
   func loadMoreRecords() async {
     guard !loadingRecords, let cursor = nextRecordCursor, let client else { return }
@@ -258,6 +394,7 @@ import Observation
       let page = try await client.messages(cursor: cursor)
       guard stamp == generation else { return }
       applyMessages(page.messages)
+      receiveToolRuns(page.runs)
       nextMessageCursor = page.nextCursor
       try await persist()
     } catch { if stamp == generation { self.error = friendly(error) } }
@@ -306,6 +443,8 @@ import Observation
       throw CancellationError()
     }
     notice = "Saved and synced."
+    await onboarding.recordSaved(response.record.id)
+    guard stamp == generation, state?.identity == identity else { throw CancellationError() }
     if aiAfterCapture, config?.capabilities.ai == true {
       do {
         let run = try await client.feedback(response.record, idempotency: capture.id)
@@ -319,6 +458,20 @@ import Observation
         }
       }
     }
+    return response.record
+  }
+  func confirmVideoDiary(_ capture: QueuedCapture, frozenBody: Data, identity: WorkspaceIdentity) async throws -> ServiceRecord {
+    guard state?.identity == identity, capture.kind == "video", let client else { throw ChatMediaError.wrongOwner }
+    let stamp = generation
+    let response = try await client.create(capture, frozenBody: frozenBody)
+    guard stamp == generation, state?.identity == identity, !Task.isCancelled else { throw CancellationError() }
+    try await applyRecords([response.record])
+    guard stamp == generation, state?.identity == identity else { throw CancellationError() }
+    try await persist()
+    guard stamp == generation, state?.identity == identity, !Task.isCancelled else { throw CancellationError() }
+    notice = "Video saved and synced."
+    await onboarding.recordSaved(response.record.id)
+    guard stamp == generation, state?.identity == identity else { throw CancellationError() }
     return response.record
   }
   func saveVoice(_ response: VoiceResponse) async throws {
@@ -394,6 +547,8 @@ import Observation
         try await persist()
         guard stamp == generation else { return }
         notice = "Saved and synced."
+        await onboarding.recordSaved(response.record.id)
+        guard stamp == generation else { return }
         if aiAfterCapture, config?.capabilities.ai == true {
           do {
             let run = try await client.feedback(response.record)
@@ -584,17 +739,43 @@ import Observation
     guard let client else { return }
     do { watch(try await client.feedback(record)) } catch { self.error = friendly(error) }
   }
-  private func watch(_ run: ServiceRun) {
-    guard run.status == "pending" || run.status == "running", let client, let runID = run.id else {
-      return
+  private func receiveToolRuns(_ runs: [ServiceRun]?) {
+    guard config?.capabilities.chatTools == true else { return }
+    for run in runs ?? [] { watch(run) }
+  }
+  func decideTool(runID: String, requestID: String, approved: Bool) async {
+    let identity = runID + ":" + requestID
+    guard config?.capabilities.chatTools == true, let client, session != nil,
+      toolRuns[runID]?.toolRequests?.contains(where: { $0.id == requestID && $0.needsApproval }) == true,
+      !toolDecisionBusy.contains(identity) else { return }
+    let stamp = generation, operation = identity + ":" + String(approved)
+    let key = toolDecisionKeys[operation] ?? UUID().uuidString
+    toolDecisionKeys[operation] = key
+    toolDecisionBusy.insert(identity); toolDecisionErrors[identity] = nil
+    defer { if stamp == generation { toolDecisionBusy.remove(identity) } }
+    do {
+      let run = try await client.decideTool(runID: runID, requestID: requestID, approved: approved, key: key)
+      guard stamp == generation else { return }
+      watch(run)
+      if run.status == "complete" { let page = try await client.messages(); guard stamp == generation else { return }; applyMessages(page.messages); receiveToolRuns(page.runs) }
+    } catch {
+      guard stamp == generation else { return }
+      toolDecisionErrors[identity] = "Decision not confirmed. Refresh to check its current state. Retrying reuses this decision."
     }
+  }
+  private func watch(_ run: ServiceRun) {
+    guard let runID = run.id else { return }
+    if config?.capabilities.chatTools == true, !(run.toolRequests ?? []).isEmpty { toolRuns[runID] = run }
+    guard ["pending", "running", "awaiting_approval"].contains(run.status), let client, pollTasks[runID] == nil else { return }
     activeRuns.insert(runID)
     let stamp = generation
     pollTasks[runID] = Task { @MainActor [weak self] in
       defer {
-        self?.pollTasks[runID] = nil
-        self?.activeRuns.remove(runID)
-        self?.runDrafts[runID] = nil
+        if self?.generation == stamp {
+          self?.pollTasks[runID] = nil
+          self?.activeRuns.remove(runID)
+          self?.runDrafts[runID] = nil
+        }
       }
       do {
         for _ in 0..<90 {
@@ -602,25 +783,25 @@ import Observation
           guard let self, self.generation == stamp, !Task.isCancelled else { return }
           let result = try await client.run(runID)
           guard self.generation == stamp else { return }
+          if self.config?.capabilities.chatTools == true, !(result.toolRequests ?? []).isEmpty { self.toolRuns[runID] = result }
           if let partial = result.partialText, !partial.isEmpty, partial != self.runDrafts[runID] {
             self.runDrafts[runID] = partial
             self.replyRevision += 1
           }
           if result.status == "failed" {
-            self.error =
-              result.error?.message
-              ?? "AI could not finish. Your original and message are retained."
+            self.error = result.error?.message ?? "AI could not finish. Your original and message are retained."
             return
           }
-          if result.status == "complete" || result.status == "cancelled" {
+          if ["complete", "cancelled"].contains(result.status) {
             let page = try await client.messages()
             guard self.generation == stamp else { return }
             self.applyMessages(page.messages)
+            self.receiveToolRuns(page.runs)
             try await self.persist()
             return
           }
         }
-        self?.error = "The reply is taking longer than expected. Refresh to check it again."
+        if self?.generation == stamp, self?.toolRuns[runID]?.status != "awaiting_approval" { self?.error = "The reply is taking longer than expected. Refresh to check it again." }
       } catch {
         if !Task.isCancelled, self?.generation == stamp { self?.error = self?.friendly(error) }
       }
@@ -671,6 +852,11 @@ import Observation
         if progress.caughtUp {
           if error == nil && pending.isEmpty && pendingMessages.isEmpty { notice = "Up to date" }
           await flush()
+          if config?.capabilities.chatTools == true {
+            let messages = try await client.messages()
+            guard generation == stamp, !syncPaused else { return }
+            receiveToolRuns(messages.runs)
+          }
           return
         }
         notice = "Syncing earlier changes…"
@@ -716,6 +902,7 @@ import Observation
         guard generation == stamp, !syncPaused else { throw CancellationError() }
         try Task.checkCancellation()
         applyMessages(messages.messages)
+        receiveToolRuns(messages.runs)
       }
     }
     guard generation == stamp, !syncPaused else { throw CancellationError() }
@@ -754,6 +941,7 @@ import Observation
       if records != prepared.records { state?.records = prepared.records }
       if recordFeed != prepared.snapshot { recordFeed = prepared.snapshot }
       publishedRecordCalendar = calendar
+      await recordTagScope.updateCache(prepared.records, calendar: calendar, deleting: deleting)
       return
     }
   }

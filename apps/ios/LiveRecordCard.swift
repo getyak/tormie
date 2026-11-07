@@ -12,6 +12,9 @@ struct LiveRecordRow: View {
   var onConversation: () -> Void = {}
   @State private var expanded = false
   @State private var overflows = false
+  @State private var tagActivatedAt = -Double.infinity
+  @State private var longPressedAt = -Double.infinity
+  @Environment(\.selectRecordTag) private var selectTag
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private var record: ServiceRecord { item.record }
   private var canExpand: Bool { overflows || item.preview.hasOmittedText }
@@ -62,12 +65,12 @@ struct LiveRecordRow: View {
           HStack(alignment: .top, spacing: 12) {
             originalText
             LiveImagePreview(client: client, identity: identity, asset: imageAsset,
-              height: 76, compact: true).frame(width: 96)
+              height: 76, compact: true, opensViewer: true).frame(width: 96)
           }
         } else { originalText }
       }
       if let imageAsset, record.text.isEmpty {
-        LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 180)
+        LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 340, adaptive: true, opensViewer: true)
       }
       if imageAsset == nil, record.kind != "text" || !(record.assets ?? []).isEmpty {
         Label(attachmentName, systemImage: attachmentSymbol)
@@ -90,13 +93,16 @@ struct LiveRecordRow: View {
       }.contentShape(RoundedRectangle(cornerRadius: 16))
       .background(RecordSwipePriority(recordID: record.id, isActive: isActive,
         onConversation: onConversation))
-      .gesture(TapGesture(count: 2).onEnded { onEdit() }
-        .exclusively(before: TapGesture(count: 1).onEnded {
-          if canExpand || expanded { toggleExpansion() }
-        }))
-      .contextMenu { RecordActions(record: record, onReference: onReference, onOpen: onOpen, onEdit: onEdit) }
+      .simultaneousGesture(TapGesture(count: 2).onEnded { handleCardTap(editing: true) }
+        .exclusively(before: TapGesture(count: 1).onEnded { handleCardTap(editing: false) }))
+      .highPriorityGesture(LongPressGesture(minimumDuration: 0.35, maximumDistance: 12).onEnded { _ in
+        guard isActive, ProcessInfo.processInfo.systemUptime - tagActivatedAt > 0.6 else { return }
+        longPressedAt = ProcessInfo.processInfo.systemUptime
+        setExpansion(true)
+      })
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("record-card-" + record.id)
+      .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
       .accessibilityAction(named: Text("Edit record"), onEdit)
       .accessibilityAction(named: Text("View original and versions"), onOpen)
       .accessibilityAction(named: Text("Reference in conversation"), onReference)
@@ -105,19 +111,37 @@ struct LiveRecordRow: View {
   }
   private var originalText: some View {
     ExpandableRecordText(original: item.displayText, preview: item.preview, expanded: expanded,
-      overflows: $overflows)
+      overflows: $overflows, catalog: record.tags ?? [], onTag: { tag in
+        tagActivatedAt = ProcessInfo.processInfo.systemUptime
+        selectTag(tag)
+      })
+  }
+  private func handleCardTap(editing: Bool) {
+    let attemptedAt = ProcessInfo.processInfo.systemUptime
+    Task { @MainActor in
+      // Native Text delivers link activation independently. Let it finish before
+      // considering the enclosing card gesture; a tag never expands or edits.
+      try? await Task.sleep(for: .milliseconds(30))
+      guard isActive, attemptedAt - tagActivatedAt > 0.6, attemptedAt - longPressedAt > 0.6 else { return }
+      if editing { onEdit() }
+      else if canExpand || expanded { toggleExpansion() }
+    }
   }
   private func toggleExpansion() {
-    guard canExpand || expanded else { return }
+    guard ProcessInfo.processInfo.systemUptime - longPressedAt > 0.6 else { return }
+    setExpansion(!expanded)
+  }
+  private func setExpansion(_ next: Bool) {
+    guard canExpand || expanded, expanded != next else { return }
     // List performs one measured height update. Interpolating a full Unicode
     // paragraph at every spring frame causes repeated text layout and cell work.
     var transaction = Transaction(animation: nil)
     transaction.disablesAnimations = true
-    withTransaction(transaction) { expanded.toggle() }
+    withTransaction(transaction) { expanded = next }
   }
 }
 
-/// Both entrances deliberately offer the same existing operations. Referencing
+/// The explicit menu retains the existing operations. Referencing
 /// is explicit and creates an unsent exact-version context, never a message.
 private struct RecordActions: View {
   let record: ServiceRecord
@@ -137,10 +161,13 @@ private struct ExpandableRecordText: View {
   let preview: RecordTextPreview
   let expanded: Bool
   @Binding var overflows: Bool
+  var catalog: [String]
+  var onTag: (String) -> Void
   @State private var width: CGFloat = 0
   @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
-    Text(expanded ? original : preview.text).font(.body).lineSpacing(3)
+    RecordTaggedText(text: expanded ? original : preview.text, sourceText: original, catalog: catalog, onTag: onTag)
+      .font(.body).lineSpacing(3)
       .lineLimit(expanded ? nil : 6)
       .fixedSize(horizontal: false, vertical: true)
       .foregroundStyle(liveInk).frame(maxWidth: .infinity, alignment: .leading)

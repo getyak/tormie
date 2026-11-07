@@ -111,8 +111,9 @@ struct LiveWorkspace: View {
     .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.24, bounce: 0),
                value: store.session != nil)
     .sensoryFeedback(.success, trigger: store.session != nil) { _, signedIn in signedIn }
-    .tint(liveGreen).preferredColorScheme(.light)
+    .tint(liveInk).preferredColorScheme(.light)
     .task { await store.configure() }
+    .onOpenURL { url in Task { await store.receiveConversationEntry(url) } }
     .onChange(of: phase) { _, next in
       if next == .active, store.session != nil {
         Task { await store.resume() }
@@ -271,7 +272,7 @@ private struct SignInEntrance: ViewModifier {
   }
 }
 private enum WorkspaceSheet: String, Identifiable {
-  case capture, attachment, voice, settings, search
+  case capture, attachment, photos, voice, video, settings, space, search, connections
   var id: String { rawValue }
 }
 // Gesture accumulation is deliberately unobserved. Only visible state changes
@@ -283,12 +284,23 @@ private enum WorkspaceSheet: String, Identifiable {
 }
 struct AccountWorkspace: View {
   @Bindable var store: WorkspaceStore
-  @State private var tab = 0
+  private var tab: Int { store.onboarding.page ?? 0 }
   @State private var sheet: WorkspaceSheet?
   @State private var editingRecord: ServiceRecord?
+  @State private var voiceCapture = VoiceCapture()
+  @State private var voiceStartTask: Task<Void, Never>?
+  @State private var reviewVoice = false
+  @State private var voiceCancelArmed = false
+  @State private var voiceHolding = false
+  @State private var voiceLocked = false
+  @State private var showCaptureAttachments = false
+  @State private var voicePanelHeight: CGFloat = 620
+  @State private var voiceNotice: String?
+  @Environment(\.scenePhase) private var scenePhase
   @State private var controls = ReadingControlsTracker()
   @State private var dockCollapsed = false
   @State private var headerCollapsed = false
+  @AppStorage(CaptureShortcuts.key) private var storedShortcuts = ""
   @Namespace private var captureGlass
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var reading = false
@@ -300,9 +312,16 @@ struct AccountWorkspace: View {
   private var captureCollapsed: Bool { dockCollapsed && !voiceOver }
   private var compactVoice: Bool { captureCollapsed || typeSize >= .xxxLarge }
   private var navigationHidden: Bool { tab == 0 && headerCollapsed && !voiceOver && !reduceMotion }
+  private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   var body: some View {
     NavigationStack {
-      TabView(selection: $tab) {
+      if store.onboarding.page == nil {
+        WorkspaceStateView(kind: store.onboarding.loading ? .loading : .error,
+          title: store.onboarding.loading ? "Opening your workspace…" : "Couldn’t open the guide",
+          message: store.onboarding.error, actionTitle: store.onboarding.loading ? nil : "Try again",
+          action: store.onboarding.loading ? nil : { Task { await store.refresh() } })
+      } else {
+      TabView(selection: Binding(get: { tab }, set: { store.onboarding.choosePage($0) })) {
         LiveRecords(store: store, isActive: tab == 0,
           onReference: reference,
           onOpen: { record in Task { await store.open(record) } },
@@ -312,28 +331,55 @@ struct AccountWorkspace: View {
           onConversation: { changePage(1) },
           onScrollGeometry: scrollGeometry,
           onScrollActivity: scrollActivity)
+          .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voicePanelHeight = max(140, $0 - 80) }
+          .overlay {
+            if voiceActive {
+              Color.black.opacity(0.12).ignoresSafeArea().contentShape(Rectangle()).onTapGesture {}
+                .accessibilityHidden(true)
+            }
+          }
           .overlay(alignment: .bottom) { captureDock.padding(.bottom, 8) }
           .tag(0).accessibilityIdentifier("workspace-records")
-        LiveConversation(store: store, isActive: tab == 1)
+        LiveConversation(store: store, isActive: tab == 1,
+          onCapture: { action in
+            switch action { case .text: sheet = .capture; case .voice: sheet = .voice; case .photo: sheet = .photos }
+          }, onConnections: { sheet = .connections })
           .safeAreaInset(edge: .bottom, spacing: 0) {
             LiveMessageComposer(store: store).padding(.vertical, 8)
           }.tag(1).accessibilityIdentifier("workspace-conversation")
       }.tabViewStyle(.page(indexDisplayMode: .never))
+        // A sheet's keyboard must not resize the background List and pager.
+        // Chat still avoids the keyboard when it is the active workspace page.
+        .ignoresSafeArea(tab == 0 ? .keyboard : [], edges: .bottom)
         // The header floats above content. Hiding it never resizes the List.
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .top) {
           workspaceHeader.opacity(navigationHidden ? 0 : 1)
             .offset(y: navigationHidden ? -12 : 0)
-            .allowsHitTesting(!navigationHidden).accessibilityHidden(navigationHidden)
+            .allowsHitTesting(!navigationHidden && !voiceActive).accessibilityHidden(navigationHidden || voiceActive)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: navigationHidden)
         }
-    }.tint(liveGreen).sheet(item: $sheet) { item in
+      }
+    }.tint(liveInk)
+    .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+    .environment(\.selectRecordTag, { tag in
+      stopVoiceForNavigation()
+      sheet = nil; editingRecord = nil; store.selectedRecord = nil
+      changePage(0)
+      Task { await store.recordTagScope.select(tag) }
+    })
+    .sheet(item: $sheet) { item in
       switch item {
       case .capture:
         LiveCaptureSheet(store: store).presentationDetents([.medium, .large])
       case .attachment:
         LiveCaptureSheet(store: store, startWithAttachment: true).presentationDetents([.medium, .large])
+      case .photos:
+        LiveCaptureSheet(store: store, startWithPhotos: true).presentationDetents([.medium, .large])
+      case .video: VideoDiarySheet(store: store)
       case .voice: LiveVoiceSheet(store: store)
+      case .space: TormieAgentSpace(store: store)
+      case .connections: AgentConnectionsSheet(store: store)
       case .settings: LiveSettings(store: store)
       case .search:
         LiveSearch(store: store, onSelect: { record in
@@ -342,85 +388,162 @@ struct AccountWorkspace: View {
         })
       }
     }
-    .sheet(item: $editingRecord) { record in LiveRecordEditor(store: store, record: record) }
+    .sheet(item: $editingRecord) { record in
+      LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
+    }
     .sheet(item: $store.selectedRecord) { record in LiveRecordDetail(store: store, record: record) }
-    .onChange(of: tab) { _, _ in restoreDock?.cancel(); restoreControls() }
+    .confirmationDialog("Add attachment", isPresented: $showCaptureAttachments, titleVisibility: .visible) {
+      attachmentActions
+    }
+    .sheet(isPresented: $reviewVoice) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
+    .task(id: store.state?.identity.storageKey) { voiceCapture.bind(identity: store.state?.identity) }
+    .onChange(of: tab) { _, _ in stopVoiceForNavigation(); restoreDock?.cancel(); restoreControls() }
+    .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: editingRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: store.selectedRecord?.id) { _, next in if next != nil { stopVoiceForNavigation() } }
+    .onChange(of: voiceActive) { _, active in
+      if !active { controls.dock.holdsPosition = false; voiceHolding = false; voiceLocked = false }
+    }
+    .onChange(of: scenePhase) { _, next in if next != .active { stopVoiceForNavigation() } }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: voiceOver) { _, _ in restoreControls() }
-    .onDisappear { restoreDock?.cancel() }
+    .onDisappear { restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop() }
   }
   private var workspaceHeader: some View {
-    GlassEffectContainer(spacing: 16) {
-      HStack(spacing: 12) {
+    GlassEffectContainer(spacing: 12) {
+      HStack(spacing: 8) {
         Menu {
-          Button("Account", systemImage: "person.crop.circle") { sheet = .settings }
-          Button("Search records", systemImage: "magnifyingglass") { sheet = .search }
+          Button(tab == 0 ? "Open conversation" : "Back to records",
+            systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") { changePage(tab == 0 ? 1 : 0) }
+          Divider()
+          attachmentActions
+          Button("Write a record", systemImage: "keyboard") { sheet = .capture }
+          Button("Voice recording", systemImage: "mic") { sheet = .voice }
+          Divider()
+          Button("App settings", systemImage: "gearshape") { sheet = .settings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
-        } label: {
-          Image(systemName: "line.3.horizontal").font(.body.weight(.medium))
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .frame(width: 48, height: 48).foregroundStyle(liveInk)
-        }.buttonStyle(.plain)
-          .glassEffect(reduceTransparency ? .regular.interactive() : .clear.interactive(), in: .circle)
-          .accessibilityLabel("Open menu")
+        } label: { headerSymbol("line.3.horizontal") }
+          .buttonStyle(.plain).frame(width: 44, height: 44)
+          .accessibilityLabel("Open menu").accessibilityIdentifier("workspace-menu")
         Spacer(minLength: 0)
-        Button { sheet = .settings } label: {
-          HStack(spacing: 7) {
-            TormieMark(size: 24)
-            Text("Tormie").font(.headline.weight(.semibold)).lineLimit(1)
+        Button { sheet = .space } label: {
+          HStack(spacing: 6) {
+            TormieMark(size: 22)
+            Text("Tormie").font(.subheadline.weight(.semibold)).lineLimit(1)
               .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-          }.foregroundStyle(.white).padding(.horizontal, 17).frame(height: 44)
-            .background(Color(red: 0.10, green: 0.12, blue: 0.11), in: Capsule())
-        }.buttonStyle(TormiePressStyle())
-          .accessibilityLabel("Tormie, open account settings")
+          }.foregroundStyle(liveInk).padding(.horizontal, 12).frame(height: 34)
+            .glassEffect(.regular.interactive(), in: .capsule)
+        }.frame(minHeight: 44).buttonStyle(TormiePressStyle())
+          .accessibilityLabel("Open Tormie’s agent space").accessibilityIdentifier("tormie-agent-space")
           .accessibilityValue(tab == 0 ? "Records" : "Conversation")
         Spacer(minLength: 0)
-        Button { changePage(tab == 0 ? 1 : 0) } label: {
-          Image(systemName: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack")
-            .font(.body.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .foregroundStyle(liveInk).frame(width: 48, height: 48)
-        }.buttonStyle(.plain)
-          .glassEffect(reduceTransparency ? .regular.interactive() : .clear.interactive(), in: .circle)
-          .accessibilityLabel(tab == 0 ? "Open conversation" : "Back to records")
-      }.padding(.horizontal, 18).frame(height: 60)
+        Button { sheet = .search } label: { headerSymbol("magnifyingglass") }
+          .buttonStyle(.plain).frame(width: 44, height: 44)
+          .accessibilityLabel("Search records").accessibilityIdentifier("workspace-search")
+      }.padding(.horizontal, 16).frame(height: 56)
     }
   }
+  private func headerSymbol(_ symbol: String) -> some View {
+    Image(systemName: symbol).font(.system(size: 16, weight: .medium))
+      .foregroundStyle(liveInk).frame(width: 34, height: 34)
+      .glassEffect(.regular.interactive(), in: .circle)
+  }
+  @ViewBuilder private var attachmentActions: some View {
+    Button("Photos or videos", systemImage: "photo.on.rectangle") { sheet = .photos }
+    Button("Video diary", systemImage: "video") { sheet = .video }
+    Button("Files", systemImage: "folder") { sheet = .attachment }
+  }
   private var captureDock: some View {
-    // Keep all three native glass surfaces alive. Only their transforms change;
-    // recycling a row and morphing removed glass views must not share a layout pass.
-    GlassEffectContainer(spacing: 16) {
-      ZStack {
-        Button { sheet = .capture } label: {
-          Image(systemName: "keyboard").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .foregroundStyle(liveInk).frame(width: 52, height: 52)
-        }.buttonStyle(.plain)
-          .glassEffect(.regular.interactive(), in: .capsule)
-          .offset(x: captureCollapsed ? 0 : -104).opacity(captureCollapsed ? 0 : 1)
-          .allowsHitTesting(!captureCollapsed).accessibilityHidden(captureCollapsed)
-          .accessibilityLabel("Write a record")
-        Button { sheet = .attachment } label: {
-          Image(systemName: "plus").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .foregroundStyle(liveInk).frame(width: 52, height: 52)
-        }.buttonStyle(.plain)
-          .glassEffect(.regular.interactive(), in: .capsule)
-          .offset(x: captureCollapsed ? 0 : 104).opacity(captureCollapsed ? 0 : 1)
-          .allowsHitTesting(!captureCollapsed).accessibilityHidden(captureCollapsed)
-          .accessibilityLabel("Attach a photo, video or file")
-        Button {
-          controls.dock.restore(); applyControls(); sheet = .voice
-        } label: {
-          ZStack {
-            HStack(spacing: 10) {
-              Image(systemName: "mic.fill").font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-              if !compactVoice { Text("Record").font(.body.weight(.medium)) }
-            }.fixedSize()
-          }.foregroundStyle(.white).frame(width: compactVoice ? 52 : 132, height: 52)
-        }.buttonStyle(.plain)
-          .glassEffect(.regular.tint(liveGreen).interactive(), in: .capsule)
-          .accessibilityLabel("Record original audio")
-      }.frame(width: 300, height: 60)
-    }.frame(maxWidth: .infinity)
+    let shortcuts = CaptureShortcuts.decode(storedShortcuts)
+    return ZStack {
+      shortcut(shortcuts[0]).offset(x: captureCollapsed ? 0 : -52)
+        .opacity(captureCollapsed ? 0 : 1)
+        .allowsHitTesting(!captureCollapsed).accessibilityHidden(captureCollapsed)
+      shortcut(shortcuts[2]).offset(x: captureCollapsed ? 0 : 52)
+        .opacity(captureCollapsed ? 0 : 1)
+        .allowsHitTesting(!captureCollapsed).accessibilityHidden(captureCollapsed)
+      shortcut(shortcuts[1]).background(liveInk.opacity(0.055), in: Circle())
+    }.frame(width: captureCollapsed ? 52 : 164, height: 52)
+      .glassEffect(.regular.interactive(), in: .capsule)
+      .frame(maxWidth: .infinity)
       .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: captureCollapsed)
+      .accessibilityIdentifier("capture-toolbar")
+      .sensoryFeedback(.impact(weight: .light), trigger: voiceCapture.recording) { _, recording in recording }
+      .task(id: voiceNotice) {
+        guard let notice = voiceNotice else { return }
+        do { try await Task.sleep(for: .milliseconds(1600)) } catch { return }
+        if voiceNotice == notice { voiceNotice = nil }
+      }
+      .overlay(alignment: .bottom) {
+        if voiceActive {
+          VoiceRecordingModule(capture: voiceCapture, cancelArmed: voiceCancelArmed,
+            holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, finish: finishVoice, cancel: { handleVoice(.cancel) })
+            .frame(maxWidth: 440).padding(.horizontal, 16).padding(.bottom, 64)
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        } else if let error = voiceCapture.error {
+          VStack(spacing: 4) {
+            Text(error).font(.footnote).fixedSize(horizontal: false, vertical: true)
+            Button("Saved recordings") { sheet = .voice }.frame(minHeight: 44)
+          }.padding(12).frame(width: 280).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .offset(y: -64)
+        } else if let voiceNotice {
+          Text(voiceNotice).font(.footnote).padding(.horizontal, 16).padding(.vertical, 10)
+            .glassEffect(.regular, in: .capsule).offset(y: -64)
+            .accessibilityIdentifier("capture-voice-notice")
+        }
+      }
+      .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: voiceActive)
+  }
+  private func shortcut(_ action: CaptureShortcut) -> some View {
+    DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
+      cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 }, tap: { openShortcut(action) })
+      .frame(width: 52, height: 52)
+  }
+  private func openShortcut(_ action: CaptureShortcut) {
+    guard !voiceActive else { return }
+    restoreControls()
+    switch action {
+    case .write: sheet = .capture
+    case .voice: handleVoice(.start); handleVoice(.lock)
+    case .add: showCaptureAttachments = true
+    case .video: sheet = .video
+    case .conversation: changePage(1)
+    case .search: sheet = .search
+    }
+  }
+  private func handleVoice(_ action: VoicePressIntent.Action) {
+    switch action {
+    case .start:
+      guard !voiceActive else { return }
+      voiceNotice = nil; voiceLocked = false
+      restoreDock?.cancel()
+      controls.dock.holdsPosition = true
+      voiceStartTask = Task {
+        await voiceCapture.start()
+        // A denied/already-resolved permission may complete within one render
+        // transaction, without a visible voiceActive change to unlock the dock.
+        if !voiceCapture.recording, !voiceCapture.starting { controls.dock.holdsPosition = false }
+      }
+    case .cancel:
+      voiceStartTask?.cancel(); voiceCapture.cancel(); voiceCancelArmed = false
+      voiceHolding = false; voiceLocked = false; voiceNotice = "Recording canceled"
+      controls.dock.holdsPosition = false
+    case .finish: finishVoice()
+    case .lock: voiceLocked = true; voiceCancelArmed = false
+    case .none, .shortcut: break
+    }
+  }
+  private func finishVoice() {
+    let hadRecording = voiceCapture.recording
+    voiceStartTask?.cancel(); voiceCapture.stop(); voiceCancelArmed = false
+    voiceHolding = false; voiceLocked = false
+    controls.dock.holdsPosition = false
+    if hadRecording { reviewVoice = true }
+  }
+  private func stopVoiceForNavigation() {
+    voiceStartTask?.cancel(); voiceCapture.stop(); voiceCancelArmed = false
+    voiceHolding = false; voiceLocked = false; voiceNotice = nil
+    controls.dock.holdsPosition = false
   }
   private func applyControls() {
     if dockCollapsed != controls.dock.collapsed { dockCollapsed = controls.dock.collapsed }
@@ -445,8 +568,8 @@ struct AccountWorkspace: View {
   }
   private func changePage(_ next: Int) {
     guard tab != next else { return }
-    if reduceMotion { restoreControls(); tab = next }
-    else { withAnimation { restoreControls(); tab = next } }
+    if reduceMotion { restoreControls(); store.onboarding.choosePage(next) }
+    else { withAnimation { restoreControls(); store.onboarding.choosePage(next) } }
   }
   private func reference(_ record: ServiceRecord) {
     store.referenceRecord(record)
@@ -496,6 +619,10 @@ struct LiveRecords: View {
   var onScrollActivity: (Bool) -> Void = { _ in }
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
+  @Environment(\.selectRecordTag) private var selectTag
+  @State private var returnRecordID: String?
+  private var scope: RecordTagScope { store.recordTagScope }
+  private var feed: RecordFeedSnapshot { scope.selectedTag == nil ? store.recordFeed : scope.snapshot }
 
   private var readingCalendar: Calendar {
     var localCalendar = calendar
@@ -503,18 +630,24 @@ struct LiveRecords: View {
     return localCalendar
   }
   var body: some View {
+    ScrollViewReader { scroll in
     List {
         RecordListStatus(store: store)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-        PendingRecordSection(store: store)
-        ForEach(store.recordFeed.sections) { group in
+        if scope.selectedTag == nil { PendingRecordSection(store: store) }
+        ForEach(feed.sections) { group in
           Section {
             ForEach(group.records) { item in
               LiveRecordRow(
-                item: item, client: store.client, identity: store.recordFeed.identity, isActive: isActive,
+                item: item, client: store.client, identity: feed.identity, isActive: isActive,
                 onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
                 onEdit: { onEdit(item.record) },
                 onConversation: onConversation)
+                .id(item.id)
+                .environment(\.selectRecordTag, { tag in
+                  if scope.selectedTag == nil { returnRecordID = item.id }
+                  selectTag(tag)
+                })
                 .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
                 .listRowSeparator(.hidden).listRowBackground(Color.clear)
                 .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -525,7 +658,21 @@ struct LiveRecords: View {
             }
           } header: { dateHeader(group.date).textCase(nil) }
         }
-        if store.nextRecordCursor != nil {
+        if scope.selectedTag != nil, scope.snapshot.isEmpty, !scope.loading {
+          Text(scope.cachedOnly ? "No cached records match this tag and search." : "No records match this tag and search.")
+            .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 20)
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            .accessibilityIdentifier("record-tag-empty")
+        }
+        if scope.selectedTag != nil, scope.nextCursor != nil {
+          Button {
+            Task { await scope.loadMore() }
+          } label: {
+            HStack { Spacer(); if scope.loading { ProgressView() } else { Text("Load earlier records") }; Spacer() }
+              .frame(minHeight: 48)
+          }.disabled(scope.loading).task { await scope.loadMore() }
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        } else if scope.selectedTag == nil, store.nextRecordCursor != nil {
           Button {
             Task { await store.loadMoreRecords() }
           } label: {
@@ -538,8 +685,14 @@ struct LiveRecords: View {
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
-      .contentMargins(.top, 64, for: .scrollContent)
+      .contentMargins(.top, scope.selectedTag == nil ? 64 : 0, for: .scrollContent)
       .contentMargins(.bottom, 88, for: .scrollContent)
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if scope.selectedTag != nil {
+          RecordTagScopeHeader(scope: scope).padding(.horizontal, 14).padding(.top, 64)
+            .background(Color(.systemBackground))
+        }
+      }
       .task(id: readingCalendar) {
         await store.updateRecordCalendar(calendar, timeZone: timeZone)
       }
@@ -552,9 +705,16 @@ struct LiveRecords: View {
       onScrollGeometry(old, new)
     }.onScrollPhaseChange { _, phase in
       onScrollActivity(phase == .interacting || phase == .decelerating)
-    }.overlay { RecordListPlaceholder(store: store) }
-      .refreshable { await store.refresh() }.scrollDismissesKeyboard(.interactively)
+    }.overlay { if scope.selectedTag == nil { RecordListPlaceholder(store: store) } }
+      .refreshable { if scope.selectedTag != nil { await scope.reload() } else { await store.refresh() } }
+      .scrollDismissesKeyboard(.interactively)
       .background(Color(.systemBackground))
+      .onChange(of: scope.selectedTag) { _, next in
+        DispatchQueue.main.async {
+          if next == nil, let id = returnRecordID { scroll.scrollTo(id, anchor: .top) }
+        }
+      }
+    }
   }
   private func dateHeader(_ date: Date?) -> some View {
     HStack {
@@ -631,6 +791,8 @@ private struct ConversationViewport: Equatable {
 struct LiveConversation: View {
   @Bindable var store: WorkspaceStore
   var isActive = true
+  var onCapture: (OnboardingCaptureAction) -> Void = { _ in }
+  var onConnections: () -> Void = {}
   @State private var tracker = ConversationScrollTracker()
   @State private var position = ScrollPosition(edge: .bottom)
   @State private var source: SourcePresentation?
@@ -701,7 +863,12 @@ struct LiveConversation: View {
           }.padding(14).background(Color(white: 0.97), in: RoundedRectangle(cornerRadius: 17))
             .padding(.trailing, 38)
         }
-        if !store.activeRuns.isEmpty {
+        ForEach(store.toolRuns.keys.sorted(), id: \.self) { runID in
+          ForEach(store.toolRuns[runID]?.toolRequests ?? []) { request in
+            ChatToolCard(runID: runID, request: request, store: store)
+          }
+        }
+        if store.activeRuns.contains(where: { store.toolRuns[$0]?.status != "awaiting_approval" }) {
           HStack(spacing: 9) {
             ProgressView().tint(liveGreen)
             Text("Tormie is replying…").font(.footnote).foregroundStyle(.secondary)
@@ -711,6 +878,8 @@ struct LiveConversation: View {
           Text("Tormie can’t reply right now. Your messages are still saved.")
             .font(.footnote).foregroundStyle(.secondary)
         }
+        OnboardingGuidance(model: store.onboarding, connectionsAvailable: store.config?.capabilities.mcpConnections == true,
+          onCapture: onCapture, onConnections: onConnections)
         Color.clear.frame(height: 1).id("bottom")
       }.scrollTargetLayout().padding(.horizontal, 20).padding(.top, 76).padding(.bottom, 16)
     }
@@ -720,7 +889,7 @@ struct LiveConversation: View {
     .defaultScrollAnchor(nil, for: .sizeChanges)
     .scrollDismissesKeyboard(.interactively)
     .overlay {
-      if store.messages.isEmpty && store.pendingMessages.isEmpty && store.activeRuns.isEmpty {
+      if !store.onboarding.isActive && store.messages.isEmpty && store.pendingMessages.isEmpty && store.activeRuns.isEmpty && store.toolRuns.isEmpty {
         if store.refreshing || (!store.hasLoadedWorkspace && store.error == nil) {
           WorkspaceStateView(kind: .loading, title: "Opening your conversation…")
         } else if let error = store.error {
@@ -773,6 +942,13 @@ struct LiveConversation: View {
       tracker.active = false
       tracker.interactionRevision &+= 1
     }
+    .onChange(of: store.conversationEntryRevision) { _, _ in
+      tracker.interactionRevision &+= 1
+      tracker.policy.pause()
+      if let id = store.conversationTargetMessageID { position.scrollTo(id: id, anchor: .center) }
+      else { position.scrollTo(edge: .bottom) }
+    }
+    .onChange(of: store.onboarding.progress?.step) { _, _ in followTail() }
     .onChange(of: store.replyRevision) { _, _ in followTail() }
     .onChange(of: store.messages.last?.id) { _, _ in followTail() }
     .onChange(of: store.pendingMessages.count) { old, new in
@@ -859,6 +1035,11 @@ struct LiveMessageBubble: View {
   let sourceZoom: Namespace.ID
   var onSource: (SourceReference) -> Void
   private var fromUser: Bool { message.role == "user" }
+  private var photoMessage: Bool {
+    fromUser && (message.sources ?? []).contains { ref in
+      ref.purpose == "attachment" && store.referenceAssets(for: ref).contains { $0.mimeType?.hasPrefix("image/") == true }
+    }
+  }
   var body: some View {
     HStack(alignment: .bottom, spacing: 8) {
       if fromUser { Spacer(minLength: 38) }
@@ -907,8 +1088,8 @@ struct LiveMessageBubble: View {
             }.accessibilityLabel("Reply actions and sources")
           }
         }
-      }.padding(fromUser ? 14 : 0).padding(.vertical, fromUser ? 0 : 8)
-        .background(fromUser ? liveSurface : Color.clear, in: RoundedRectangle(cornerRadius: 20))
+      }.padding(fromUser && !photoMessage ? 14 : 0).padding(.vertical, fromUser ? 0 : 8)
+        .background(fromUser && !photoMessage ? liveSurface : Color.clear, in: RoundedRectangle(cornerRadius: 20))
       if !fromUser { Spacer(minLength: 8) }
     }.accessibilityElement(children: .contain)
   }

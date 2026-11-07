@@ -92,14 +92,57 @@ test('references open immutable versions and cannot quote another owner', t => {
   assert.throws(() => store.createMessage(user.id, { text: 'Bad quote.', sources: [{ record_id: record.id, version: 1, quote: 'Invented quote.' }] }, 'badquote'), /source|quote/i);
 });
 
-test('email verification and authenticated identity linking preserve one canonical UUID', t => {
+test('same-email provider linking preserves one account after email normalization', t => {
   const { store, user } = fixture(t);
   const linked = store.resolveIdentity({ provider: 'google', subject: randomUUID(), email: user.email, email_verified: true }, user.id);
   assert.equal(linked.id, user.id);
   assert.deepEqual(store.publicUser(user.id).providers.sort(), ['email', 'google']);
   assert.throws(() => store.resolveIdentity({ provider: 'apple', subject: randomUUID(), email: user.email, email_verified: true }), /link|verified/i);
-  const apple = store.resolveIdentity({ provider: 'apple', subject: 'private-relay-subject', email: 'relay@example.invalid', email_verified: true }, user.id);
+  const apple = store.resolveIdentity({ provider: 'apple', subject: 'same-email-apple-subject', email: '  SYNTHETIC@EXAMPLE.INVALID  ', email_verified: true }, user.id);
   assert.equal(apple.id, user.id);
+  assert.equal(store.resolveIdentity({ provider: 'apple', subject: 'same-email-apple-subject', email: 'SYNTHETIC@EXAMPLE.INVALID', email_verified: true }).id, user.id);
+  assert.equal(store.db.prepare('SELECT email FROM identities WHERE provider=?').get('apple').email, 'synthetic@example.invalid');
+});
+
+test('different verified provider emails cannot link and keep independent account ownership', t => {
+  const { store, user } = fixture(t);
+  const other = store.createUser('other-identity@example.invalid', 'synthetic-password-456', true);
+  const record = store.createRecord(user.id, { text: 'Synthetic account A original.' }, 'identity-a');
+  for (const [email, target] of [[other.email, user.id], [user.email, other.id], ['relay@example.invalid', user.id]]) {
+    assert.throws(() => store.resolveIdentity({ provider: 'apple', subject: randomUUID(), email, email_verified: true }, target), { status: 409, code: 'identity_email_mismatch' });
+  }
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM identities').get().n, 0);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM users').get().n, 2);
+  assert.deepEqual(store.publicUser(user.id).providers, ['email']);
+  assert.deepEqual(store.publicUser(other.id).providers, ['email']);
+  const relay = store.resolveIdentity({ provider: 'apple', subject: 'independent-relay-subject', email: 'relay@example.invalid', email_verified: true });
+  assert.notEqual(relay.id, user.id);
+  assert.notEqual(relay.id, other.id);
+  assert.throws(() => store.getRecord(relay.id, record.id), { status: 404 });
+  assert.equal(store.listRecords(relay.id).total, 0);
+});
+
+test('existing mismatched provider subjects fail closed without changing ownership', t => {
+  const { store, user } = fixture(t);
+  const identity = { provider: 'google', subject: 'synthetic-legacy-mismatch', email: 'other-identity@example.invalid', email_verified: true };
+  store.db.prepare('INSERT INTO identities VALUES(?,?,?,?,?)').run('google', identity.subject, 'google', user.id, identity.email);
+  const before = store.db.prepare('SELECT * FROM identities').get();
+  for (const linkUser of [null, user.id]) {
+    assert.throws(() => store.resolveIdentity(identity, linkUser), { status: 409, code: 'identity_email_mismatch' });
+    assert.throws(() => store.resolveIdentity({ ...identity, email: user.email }, linkUser), { status: 409, code: 'identity_email_mismatch' });
+  }
+  assert.deepEqual(store.db.prepare('SELECT * FROM identities').get(), before);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM users').get().n, 1);
+});
+
+test('an existing subject cannot change email or move to another account', t => {
+  const { store, user } = fixture(t);
+  const identity = { provider: 'google', subject: 'synthetic-stable-subject', email: user.email, email_verified: true };
+  store.resolveIdentity(identity, user.id);
+  const other = store.createUser('other-stable-subject@example.invalid', 'synthetic-password-456');
+  assert.throws(() => store.resolveIdentity({ ...identity, email: other.email }), { status: 409, code: 'identity_email_mismatch' });
+  assert.throws(() => store.resolveIdentity({ ...identity, email: other.email }, other.id), { status: 409, code: 'identity_in_use' });
+  assert.equal(store.resolveIdentity(identity).id, user.id);
 });
 
 test('a verified email never silently merges a new provider identity', t => {

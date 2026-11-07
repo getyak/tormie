@@ -6,7 +6,7 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { createServer } = require('node:http');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { chromium, webkit } = require('playwright');
 
 async function fixture(t, { quotaFailure = false } = {}) {
@@ -43,6 +43,18 @@ async function fixture(t, { quotaFailure = false } = {}) {
     await page.getByLabel('Email', { exact: true }).fill(account.email);
     await page.getByLabel('Password', { exact: true }).fill('synthetic-outbox-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.locator('#workspace').waitFor();
+    // These tests start from an established workspace. Explicitly skip the
+    // first-use guide through the real API instead of inferring it from records.
+    const progress = await context.request.get(origin + '/api/v1/onboarding', { headers: { 'X-Tormie-User-ID': account.id } });
+    assert.equal(progress.status(), 200);
+    const { onboarding } = await progress.json();
+    if (onboarding.status === 'active') {
+      const skipped = await context.request.put(origin + '/api/v1/onboarding', { headers: { 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': account.id }, data: { expected_version: onboarding.version, status: 'skipped', step: 'finish' } });
+      assert.equal(skipped.status(), 200);
+      await page.reload();
+      await chooseView(page, 'records');
+    }
     await page.locator('#captureForm').waitFor();
   }
   async function signOut() { await page.getByRole('button', { name: 'Open account', exact: true }).click(); await page.getByRole('button', { name: 'Sign out', exact: true }).click(); await page.locator('#authForm').waitFor(); }
@@ -76,7 +88,7 @@ test('offline notes and frozen messages survive actual reload, stay isolated fro
   const cached = await page.evaluate(async () => { const names = await caches.keys(); return (await Promise.all(names.map(async name => (await (await caches.open(name)).keys()).map(request => new URL(request.url).pathname)))).flat(); });
   assert.ok(!cached.some(path => path.startsWith('/api/')), 'the offline shell must never cache authenticated API responses');
   await context.setOffline(false);
-  await context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin, 'Idempotency-Key': 'synthetic-logout-a' }, data: {} });
+  await context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin, 'Idempotency-Key': 'synthetic-logout-a', 'X-Tormie-User-ID': a.id }, data: {} });
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await f.signIn(b);
   await page.getByText('A place for your first note.', { exact: true }).waitFor();
@@ -187,7 +199,7 @@ test('original image and file bytes round-trip with an unchanged caption and sta
   for (const [name, bytes] of [['synthetic-image.png', image], ['synthetic-original.txt', file]]) {
     const asset = records[0].assets.find(item => item.filename === name);
     assert.equal(asset.sha256, createHash('sha256').update(bytes).digest('hex'));
-    assert.deepEqual(await (await f.context.request.get(f.origin + asset.url)).body(), bytes);
+    assert.deepEqual(await (await f.context.request.get(f.origin + asset.url, { headers: { 'X-Tormie-User-ID': f.a.id } })).body(), bytes);
   }
   assert.equal(f.assetWrites.length, 2, 'record retry reuses durably acknowledged asset identities');
   assert.equal(f.writes.length, 2); assert.equal(f.writes[0], f.writes[1]);
@@ -211,7 +223,7 @@ test('offline original media survives reload and account isolation, offers binar
   await f.page.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await f.page.reload(); await f.page.getByText(/You are offline/).waitFor();
   await f.context.setOffline(false);
-  await f.context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin }, data: {} });
+  await f.context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin, 'X-Tormie-User-ID': f.a.id }, data: {} });
   await f.page.getByRole('button', { name: 'Try again', exact: true }).click(); await f.signIn(f.b);
   await new Promise(resolve => setTimeout(resolve, 1700));
   assert.equal(f.assetWrites.length, 0); assert.equal(f.app.store.listRecords(f.a.id).records.length, 0); assert.equal(f.app.store.listRecords(f.b.id).records.length, 0);
@@ -220,7 +232,7 @@ test('offline original media survives reload and account isolation, offers binar
   await f.page.waitForFunction(() => document.querySelector('#outboxSummary').hidden, { timeout: 10000 });
   const record = f.app.store.listRecords(f.a.id).records[0];
   assert.equal(record.text, ''); assert.equal(record.kind, 'file'); assert.equal(record.assets.length, 1);
-  assert.deepEqual(await (await f.context.request.get(f.origin + record.assets[0].url)).body(), bytes);
+  assert.deepEqual(await (await f.context.request.get(f.origin + record.assets[0].url, { headers: { 'X-Tormie-User-ID': f.a.id } })).body(), bytes);
   assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM assets WHERE user_id=?').get(f.a.id).n, 1);
   assert.equal(f.assetWrites.length, 2); assert.equal(f.assetWrites[0], f.assetWrites[1]); assert.equal(f.writes.length, 1);
   assert.equal(f.asrCalls(), 0); assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM runs WHERE user_id=?').get(f.a.id).n, 0);

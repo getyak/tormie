@@ -170,7 +170,7 @@ test('explicit provider linking preserves the existing UUID and never trusts an 
   assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM users').get().n, 1);
 });
 
-test('Apple uses form_post, verifies RS256, signs its ES256 client secret and explicitly links relay identities', async t => {
+test('Apple uses form_post, verifies RS256, signs its ES256 client secret and links the same email', async t => {
   const f = await fixture(t);
   const account = f.store.createUser('synthetic-owner@example.test', 'synthetic-strong-password');
   const flow = f.broker.start('apple', { origin, linkUserId: account.id });
@@ -178,7 +178,7 @@ test('Apple uses form_post, verifies RS256, signs its ES256 client secret and ex
   assert.equal(params.get('response_mode'), 'form_post');
   assert.equal(params.get('scope'), 'email');
   assert.equal(params.has('code_challenge'), false, 'Apple metadata does not advertise PKCE');
-  await f.sign(flow);
+  await f.sign(flow, { email: account.email });
   const linked = await f.callback(flow);
   assert.equal(linked.user.id, account.id);
   assert.ok(linked.user.providers.includes('apple'));
@@ -190,6 +190,35 @@ test('Apple uses form_post, verifies RS256, signs its ES256 client secret and ex
   assert.ok(payload.exp - payload.iat <= 300);
   assert.equal(body.has('code_verifier'), false);
   assert.throws(() => f.broker.start('apple', { origin: 'http://localhost:4173' }), { code: 'apple_requires_https' });
+});
+
+test('Apple private-relay email cannot link to a different email and signs in to an independent account', async t => {
+  const f = await fixture(t);
+  const account = f.store.createUser('synthetic-owner@example.test', 'synthetic-strong-password');
+  let flow = f.broker.start('apple', { origin, linkUserId: account.id });
+  await f.sign(flow);
+  await assert.rejects(f.callback(flow), { status: 409, code: 'identity_email_mismatch' });
+  assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM identities').get().n, 0);
+  assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM users').get().n, 1);
+  flow = f.broker.start('apple', { origin });
+  await f.sign(flow);
+  const independent = await f.callback(flow);
+  assert.notEqual(independent.user.id, account.id);
+  assert.equal(independent.user.email, 'synthetic@privaterelay.appleid.com');
+  assert.deepEqual(f.store.publicUser(account.id).providers, ['email']);
+});
+
+test('signed provider callbacks reject historical cross-email subject bindings', async t => {
+  const f = await fixture(t);
+  const account = f.store.createUser('synthetic-owner@example.test', 'synthetic-strong-password');
+  f.store.db.prepare('INSERT INTO identities VALUES(?,?,?,?,?)').run('google', 'synthetic-subject', 'https://accounts.google.com', account.id, 'synthetic@example.test');
+  for (const linkUserId of [null, account.id]) {
+    const flow = f.broker.start('google', { origin, linkUserId });
+    await f.sign(flow);
+    await assert.rejects(f.callback(flow), { status: 409, code: 'identity_email_mismatch' });
+  }
+  assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM users').get().n, 1);
+  assert.equal(f.store.db.prepare('SELECT user_id FROM identities').get().user_id, account.id);
 });
 
 test('unconfigured providers fail closed before saving a flow', async t => {

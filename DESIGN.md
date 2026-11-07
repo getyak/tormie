@@ -188,3 +188,27 @@ Refine this composition with semantic system text, restrained brand green, nativ
 The October 30 owner continuation uses a floating dark companion capsule with clear native glass side controls. Reading chrome may hide without changing the List viewport. Capture controls keep stable glass identities while compacting. Original cards keep stable image slots, and expansion should avoid interpolating expensive text layout through every spring frame. Double-tap editing is deliberate and unavailable during reading momentum.
 
 Assistant prose has an open reading surface; a user's selected source stays with their message. Assistant source inspection belongs in a quiet action menu rather than repeating a complete source card. Structured Markdown needs real block hierarchy and one aligned horizontal viewport for wide tables. See [the implementation and evidence](docs/reading-conversation-2026-10-30.md); the requested numerical score is not a substitute for the remaining performance checks.
+
+## October 31 compact native capture
+
+The owner selected direction A: a neutral regular-glass identity at 34 pt visual height, with matched 34 pt side circles and 44 pt touch targets. Search replaces the right-hand page switch; the menu and native paging retain both pages. One 164 × 52 pt glass capture toolbar replaces the separately tinted controls. Its three unique shortcuts are configurable; choosing an already used action swaps positions. The middle shortcut stays visible during reading, and VoiceOver keeps all actions available.
+
+Add presents Photos or videos, Video diary and Files. Video diary uses native camera controls and prefers the front camera when present. Recording, local review and service save are separate deliberate stages. Keep recoverable original video and retries separate from transcription or model analysis.
+
+Chat drafts use 60 pt photo tiles and omit repeated attachment explanation paragraphs. Explicit photo-AI scope belongs in preview and is reflected by a small active-state marker on eligible thumbnails. Sent photos have an open media surface, preserving their ratio within a bounded height. Portraits may be narrower; panoramas may be shallow. Original inspection and full-screen viewing use aspect-fit and permit zoom. Device landscape has a smaller preview-height ceiling. These defaults supersede earlier fixed-height-only media presentation; acceptance is recorded separately.
+
+## Tormie's own space
+
+The October 31 owner correction supersedes the title-to-account-settings action: the top Tormie identity opens its agent space; App settings belongs to the left menu. Retain the compact neutral header and configurable capture toolbar.
+
+Borrow the reference's companion portrait and Soul/Memory relationship while keeping Tormie's own artwork and restrained warm/slate surfaces. Overview, Connections and Activity use three explicit text labels. Soul and Memory are distinct, quiet content objects; runtime state comes from actual service configuration, not a decorative Connected badge. Agent identity/role, Prompt, instruction Skills, links, schedules and version history remain deliberate editable destinations. The same views support future agents without mixing their data.
+
+Do not infer Memory from raw imports, imply executable Skills, fabricate previous task runs or present stored links as active integrations. New schedules are paused; Enable and Run now are visible actions. A local draft, acknowledged shared version, unavailable service and version conflict must look and behave differently. See the [delivery record](docs/agent-module-2026-10-31.md).
+
+## October 31 conversational first use
+
+First-use onboarding lives in the actual Chat surface as brief, labeled Tormie guidance and deliberate action cards. Keep ordinary conversation available and first-record saving explicit. Optional remote-service connections use dedicated credential/authorization surfaces, then return to the same context. Only real capability discovery earns Connected. Preserve the current page when finishing; normal fresh sessions subsequently open Records. The guide can be skipped and deliberately reopened. See the [delivery boundaries](docs/onboarding-and-connections-2026-10-31.md).
+
+## November 3 native recording module
+
+The owner's latest request makes bottom-toolbar holds enter a distinct recording module, with stable touch tracking, actual input-level feedback and visible Finish/Cancel actions. Side-slot taps retain their configured shortcut. Upward drag locks hands-free capture; leftward drag arms reversible cancellation. Finishing opens original-audio review before any save or transcription. Large text uses stacked controls and a bounded scrolling surface. Card long press expands the original in place; record actions remain in the ellipsis menu. These defaults supersede the earlier whole-card context-menu and slide-up-to-cancel gestures. See the [implementation and evidence](docs/native-voice-module-2026-11-03.md).

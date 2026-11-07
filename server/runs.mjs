@@ -1,6 +1,9 @@
+import { AgentSpaceStore } from './agent-space.mjs';
+import { AgentModule } from './agents.mjs';
 import {selectedImageParts} from './vision.mjs';
 import { randomUUID } from 'node:crypto';
 import { compileContext } from './context.mjs';
+import { RunTools, publicToolRequests, decideRunTool, reconcileToolDispatch, reconcileOrphanToolRuns } from './run-tools.mjs';
 import { Fault, fail, validateID } from './store.mjs';
 
 const now = () => new Date().toISOString();
@@ -8,7 +11,7 @@ const json = JSON.stringify;
 const MAX_ATTEMPTS = 2;
 const MAX_WIRE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 256000;
-const SUMMARY_FORMAT = 'tormie-context-summary-v2';
+const SUMMARY_FORMAT = 'tormie-context-summary-v3';
 const messageKey = row => [Number(row.causal_sequence), Number(row.role_rank), Number(row.sequence)];
 const compareKeys = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const excerpt = value => { let text = String(value); while (Buffer.byteLength(text) > 240) text = text.slice(0, Math.floor(text.length * 0.85)); return text; };
@@ -17,7 +20,8 @@ class RunFailure extends Error {
 }
 const failure = (code, message, retryable = false) => new RunFailure(code, message, retryable);
 function publicRun(row) {
-  return { id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  const input=JSON.parse(row.input);
+  return { agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 function abortable(promise, signal) {
   if (signal.aborted) return Promise.reject(failure('aborted', 'The run was interrupted.'));
@@ -29,9 +33,13 @@ function abortable(promise, signal) {
 }
 
 export class RunService {
-  constructor({ store, config, fetchImpl = fetch }) {
+  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null }) {
     this.store = store;
+    this.agents = agents || new AgentModule(store,spaces);
+    this.spaces = this.agents.spaces;
     this.config = config;
+    this.onboarding = onboarding;
+    this.connections = connections;
     this.fetch = fetchImpl;
     this.active = new Map();
     this.closed = false;
@@ -48,27 +56,42 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, sources = [], record_id, analyze_images = false } = {}) {
-    if (!['conversation', 'feedback'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
+  insert(user, { kind, conversation_id, message_id, sources = [], record_id, analyze_images = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, tool_session_hash = null, tool_origin = null } = {}) {
+    if (!['conversation', 'feedback', 'scheduled'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
+    this.agents.resolve(user,agent_id);
     let input; let conversation;
-    if (kind === 'feedback') {
+    if (kind === 'scheduled') {
+      validateID(task_id);
+      if (typeof task_prompt !== 'string' || !task_prompt.trim() || Buffer.byteLength(task_prompt) > 8000) fail(400, 'invalid_task', 'Use a bounded task prompt.');
+      conversation = this.agents.conversation(user, agent_id, conversation_id);
+      const latest = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
+      input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:[]};
+    } else if (kind === 'feedback') {
       const { record } = this.store.getRecord(user, record_id);
-      conversation = this.store.conversation(user, conversation_id);
+      conversation = this.agents.conversation(user, agent_id, conversation_id);
       const contextSequence = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
       input = { record_id: record.id, context_sequence: Number(contextSequence), sources: this.store.validateSources(user, [{ record_id: record.id, version: record.version }]) };
     } else {
       validateID(message_id);
       const message = this.store.db.prepare("SELECT rowid AS sequence,* FROM messages WHERE id=? AND user_id=? AND role='user'").get(message_id, user);
       if (!message) fail(404, 'not_found', 'The original user message is unavailable.');
-      conversation = this.store.conversation(user, conversation_id || message.conversation_id);
+      conversation = this.agents.conversation(user, agent_id, conversation_id || message.conversation_id);
       if (conversation.id !== message.conversation_id) fail(400, 'conversation_mismatch', 'The message belongs to another conversation.');
       input = { analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
     }
+    input.agent_id = agent_id;
+    if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true, tool_session_hash, tool_origin });
+    input.space_sources_authorized = space_sources_authorized === true;
+    if(kind==='conversation'&&agent_id==='tormie'&&include_onboarding) {
+      const progress=this.onboarding?.snapshot(user);
+      if(progress)input.onboarding_context=progress;
+    }
+    if (include_space) Object.assign(input,this.agents.snapshot(user,agent_id));
     const id = randomUUID(); const date = now();
     const configured = Boolean(this.config.ai?.enabled && this.config.ai?.key && this.config.ai?.base_url && this.config.ai?.model);
-    const pending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE user_id=? AND status IN ('pending','running')").get(user).n;
-    const globalPending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE status IN ('pending','running')").get().n;
+    const pending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval')").get(user).n;
+    const globalPending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE status IN ('pending','running','awaiting_approval')").get().n;
     const full = pending >= (this.config.ai?.max_pending_per_user || 16) || globalPending >= 100;
     const error = !configured ? json({ code: 'ai_unavailable', message: 'AI is not configured. Your original has been saved.', retryable: false }) : full ? json({ code: 'ai_queue_full', message: 'AI is busy. Your original has been saved; request a reply later.', retryable: true }) : null;
     this.store.db.prepare('INSERT INTO runs(id,user_id,conversation_id,kind,input,status,error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id, user, conversation.id, kind, json(input), error ? 'failed' : 'pending', error, date, date);
@@ -77,17 +100,26 @@ export class RunService {
     return result;
   }
 
+  decideTool(user, runID, requestID, approved, key, sessionHash) { return decideRunTool(this, user, runID, requestID, approved, key, sessionHash); }
+
   start() {
     if (this.closed || this.started) return;
     this.started = true;
     this.store.transaction(() => {
-      for (const row of this.store.db.prepare("SELECT * FROM runs WHERE status='running'").all()) {
+      for (const row of this.store.db.prepare("SELECT * FROM runs WHERE status IN ('running','pending')").all()) {
+        const input = JSON.parse(row.input);
+        if (reconcileToolDispatch(input)) {
+          this.store.db.prepare("UPDATE runs SET input=?,status='failed',lease=NULL,error=?,updated_at=? WHERE id=?").run(json(input),json({code:'tool_outcome_uncertain',message:'The external tool outcome is uncertain. Inspect the service before requesting another call.',retryable:false}),now(),row.id);
+          this.store.event(row.user_id,'run',row.id,this.get(row.user_id,row.id)); continue;
+        }
+        if (row.status !== 'running') continue;
         const exhausted = row.attempt >= MAX_ATTEMPTS;
         const error = exhausted ? json({ code: 'restart_interrupted', message: 'The reply was interrupted and its retry limit has been reached.', retryable: false }) : null;
         this.store.db.prepare("UPDATE runs SET status=?,lease=NULL,partial_text='',error=?,updated_at=? WHERE id=? AND status='running'").run(exhausted ? 'failed' : 'pending', error, now(), row.id);
         this.store.event(row.user_id, 'run', row.id, this.get(row.user_id, row.id));
       }
     });
+    reconcileOrphanToolRuns(this);
     this.wake();
   }
   wake() {
@@ -96,15 +128,16 @@ export class RunService {
     queueMicrotask(() => {
       this.scheduled = false;
       if (this.closed) return;
+      reconcileOrphanToolRuns(this);
       const concurrency = Math.max(1, Math.min(8, this.config.ai?.concurrency || 1));
       while (this.active.size < concurrency) {
         // Serializing one conversation prevents later requests overtaking its
         // earlier reply, while separate conversations can make progress.
         const pending = this.store.db.prepare(`SELECT p.* FROM runs p WHERE p.status='pending' AND NOT EXISTS
-          (SELECT 1 FROM runs r WHERE r.status='running' AND r.user_id=p.user_id AND r.conversation_id=p.conversation_id)
+          (SELECT 1 FROM runs r WHERE r.status IN ('running','awaiting_approval') AND r.user_id=p.user_id AND r.conversation_id=p.conversation_id)
           ORDER BY p.created_at,p.rowid LIMIT 1`).get();
         if (!pending) break;
-        if (pending.attempt >= MAX_ATTEMPTS) {
+        if (pending.attempt >= MAX_ATTEMPTS && !JSON.parse(pending.input).tool_state?.resume) {
           this.store.transaction(() => {
             this.store.db.prepare("UPDATE runs SET status='failed',lease=NULL,error=?,updated_at=? WHERE id=? AND status='pending'").run(json({ code: 'attempts_exhausted', message: 'The reply retry limit has been reached.', retryable: false }), now(), pending.id);
             this.store.event(pending.user_id, 'run', pending.id, this.get(pending.user_id, pending.id));
@@ -113,9 +146,11 @@ export class RunService {
         }
         const lease = randomUUID();
         const claimed = this.store.transaction(() => {
-          const changed = this.store.db.prepare("UPDATE runs SET status='running',attempt=attempt+1,lease=?,error=NULL,partial_text='',updated_at=? WHERE id=? AND status='pending'").run(lease, now(), pending.id).changes;
+          const changed = this.store.db.prepare("UPDATE runs SET status='running',attempt=attempt+CASE WHEN json_extract(input,'$.tool_state.resume')=1 THEN 0 ELSE 1 END,lease=?,error=NULL,partial_text='',updated_at=? WHERE id=? AND status='pending'").run(lease, now(), pending.id).changes;
           if (!changed) return null;
-          const row = this.owned(pending.user_id, pending.id);
+          let row = this.owned(pending.user_id, pending.id);
+          const continuation=JSON.parse(row.input);
+          if(continuation.tool_state?.resume){continuation.tool_state.resume=false;this.store.db.prepare('UPDATE runs SET input=? WHERE id=?').run(json(continuation),row.id);row=this.owned(pending.user_id,pending.id);}
           this.store.event(row.user_id, 'run', row.id, publicRun(row));
           return row;
         });
@@ -139,6 +174,7 @@ export class RunService {
       const validated = this.store.validateSources(row.user_id, input.sources);
       if (validated.some((source, index) => source.source_hash !== input.sources[index].source_hash || source.version !== input.sources[index].version || source.quote !== input.sources[index].quote)) throw new Error('Source changed.');
       if (!this.validReferences(row.user_id, input.context_sources || [])) throw new Error('Historical source changed.');
+      if (!this.validReferences(row.user_id, input.space_references || [])) throw new Error('Memory source changed.');
       return validated;
     } catch {
       throw failure('source_unavailable', 'A selected original source is unavailable. Review its reference before requesting another reply.');
@@ -158,7 +194,8 @@ export class RunService {
     return sources.map(ref => ({ record_id: ref.record_id, version: ref.version, source_hash: ref.source_hash }));
   }
   historyReferences(message) {
-    const inherited = message.context_references ? JSON.parse(message.context_references) : [];
+    const inherited = [...(message.context_references ? JSON.parse(message.context_references) : []),
+      ...(message.space_references ? JSON.parse(message.space_references) : [])];
     const refs = this.references([...JSON.parse(message.sources), ...inherited]);
     return [...new Map(refs.map(ref => [`${ref.record_id}:${ref.version}:${ref.source_hash}`, ref])).values()];
   }
@@ -170,8 +207,9 @@ export class RunService {
     return {
       sql: `WITH eligible AS (
         SELECT m.rowid AS sequence,m.*,json_extract(r.input,'$.context_sources') AS context_references,
+          json_extract(r.input,'$.space_references') AS space_references,
           CASE WHEN m.role='assistant' AND r.kind='conversation' THEN CAST(json_extract(r.input,'$.message_sequence') AS INTEGER)
-               WHEN m.role='assistant' AND r.kind='feedback' THEN COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)
+               WHEN m.role='assistant' AND r.kind IN ('feedback','scheduled') THEN COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)
                ELSE m.rowid END AS causal_sequence,
           CASE WHEN m.role='assistant' AND r.id IS NOT NULL THEN 1 ELSE 0 END AS role_rank
         FROM messages m LEFT JOIN runs r ON r.message_id=m.id AND r.user_id=m.user_id AND r.status='complete'
@@ -179,7 +217,7 @@ export class RunService {
           (m.role='user' AND m.rowid<=?) OR
           (m.role='assistant' AND ((r.id IS NULL AND m.rowid<=?) OR (r.rowid<? AND (
             (r.kind='conversation' AND CAST(json_extract(r.input,'$.message_sequence') AS INTEGER)<=?) OR
-            (r.kind='feedback' AND COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)<=?))))))) `,
+            (r.kind IN ('feedback','scheduled') AND COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)<=?))))))) `,
       args: [row.user_id, row.conversation_id, input.message_sequence, input.message_sequence, Number(sequence), input.message_sequence, input.message_sequence],
     };
   }
@@ -239,9 +277,11 @@ export class RunService {
     // Recompile eligibility on retries/restart rather than trusting a stale
     // previous attempt's historical-source set.
     input.context_sources = [];
+    input.space_references = [];
     const sources = this.sources(row, input);
     let history; let summary = { priorSummary: null, references: [], reused: false, coverage: 0 };
-    if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
+    if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
+    else if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
     else {
       const scope = this.historyScope(row, input);
       const recent = this.store.db.prepare(scope.sql + 'SELECT * FROM eligible ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC LIMIT 20').all(...scope.args).reverse();
@@ -254,8 +294,10 @@ export class RunService {
       }).map(value => this.store.message(value));
     }
     input.context_sources = [...new Map(summary.references.map(ref => [`${ref.record_id}:${ref.version}:${ref.source_hash}`, ref])).values()];
+    const agentSpace = this.agents.context(row.user_id,input);
+    input.space_references = (agentSpace?.memory || []).flatMap(item => item.sources || []).map(({record_id,version,source_hash}) => ({record_id,version,source_hash}));
     this.store.db.prepare("UPDATE runs SET input=? WHERE id=? AND user_id=? AND status='running' AND lease=?").run(json(input), row.id, row.user_id, row.lease);
-    const compiled = compileContext({ messages: history, sources, budget: this.config.ai.input_budget || 36000, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs });
+    const compiled = compileContext({ messages: history, sources, budget: this.config.ai.input_budget || 36000, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, onboardingContext:input.onboarding_context, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
     return { ...compiled, history_messages: history.length, summary_reused: summary.reused, historical_coverage: summary.coverage };
   }
   progress(row, input, text, metrics) {
@@ -270,7 +312,8 @@ export class RunService {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       const sources = this.sources(row, input);
-      const message = this.store.insertMessage(row.user_id, { conversation_id: row.conversation_id, text, sources }, 'assistant');
+      const output = row.kind === 'scheduled' ? 'Scheduled task · ' + input.task_title + '\n\n' + text : text;
+      const message = this.store.insertMessage(row.user_id, { conversation_id: row.conversation_id, text:output, sources }, 'assistant');
       this.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,message_id=?,partial_text=?,metrics=?,error=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?").run(message.id, text, json(metrics), now(), row.id, row.lease);
       this.store.event(row.user_id, 'run', row.id, this.get(row.user_id, row.id));
     });
@@ -292,6 +335,7 @@ export class RunService {
       const images = await selectedImageParts({store: this.store, user: row.user_id,
         sources: input.analyze_images === true ? this.sources(row,{...input,context_sources:[]}) : [], authorized: row.kind === 'conversation' && input.analyze_images === true, config: this.config});
       if (controller.signal.aborted || !this.current(row)) return;
+      if(input.tool_state) this.sources(row,input);
       const context = this.context(row, input, images.recordIDs);
       if(images.parts.length) {
         const userTurn=context.messages.findLast(message=>message.role==='user');
@@ -305,42 +349,52 @@ export class RunService {
       if (endpoint.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) throw failure('provider_configuration', 'A remote model provider requires HTTPS.');
       if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw failure('provider_configuration', 'The model endpoint configuration is invalid.');
       timer = setTimeout(() => controller.abort('timeout'), this.config.ai.timeout_ms || 45000);
-      const requestBody = json({ model: this.config.ai.model, messages: context.messages, stream: true, stream_options: { include_usage: true }, max_tokens: metrics.output_token_limit });
-      if(Buffer.byteLength(requestBody)>48*1024*1024) throw failure('vision_request_limit','Selected photos exceed the model request limit.');
-      const response = await abortable(this.fetch(endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${this.config.ai.key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'Idempotency-Key': `${row.id}:${row.attempt}` }, body: requestBody, redirect: 'error', signal: controller.signal }), controller.signal);
-      if (!response.ok) {
-        response.body?.cancel().catch(() => {});
-        throw failure(response.status === 429 ? 'provider_rate_limit' : 'provider_unavailable', 'The model provider could not complete the reply.', response.status === 429 || response.status >= 500);
+      const toolRuntime = input.tools_authorized === true && row.kind === 'conversation' && this.connections ? new RunTools(this,row,input) : null;
+      if(toolRuntime) { toolRuntime.checkBudget(context,metrics); await toolRuntime.resume(controller.signal); if(!this.current(row))return; }
+      let text = '';
+      while(true) {
+        const toolContext = toolRuntime ? toolRuntime.requestContext(context,metrics) : {messages:context.messages};
+        const requestBody = json({ model: this.config.ai.model, ...toolContext, stream: true, stream_options: { include_usage: true }, max_tokens: metrics.output_token_limit });
+        if(Buffer.byteLength(requestBody)>48*1024*1024) throw failure('vision_request_limit','Selected photos exceed the model request limit.');
+        const response = await abortable(this.fetch(endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${this.config.ai.key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'Idempotency-Key': `${row.id}:${row.attempt}:${toolRuntime?.state.model_turns || 0}` }, body: requestBody, redirect: 'error', signal: controller.signal }), controller.signal);
+        if (!response.ok) {
+          response.body?.cancel().catch(() => {});
+          throw failure(response.status === 429 ? 'provider_rate_limit' : 'provider_unavailable', 'The model provider could not complete the reply.', response.status === 429 || response.status >= 500);
+        }
+        text = ''; let lastFlush = 0;
+        const append = value => {
+          if (typeof value !== 'string') throw failure('provider_protocol', 'The model response could not be read safely.');
+          if (!value) return;
+          if (controller.signal.aborted || !this.current(row)) throw failure('aborted', 'The run was interrupted.');
+          text += value;
+          if (Buffer.byteLength(text) > MAX_OUTPUT_BYTES) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
+          if (metrics.first_token_ms === null) metrics.first_token_ms = Date.now() - began;
+          if (Date.now() - lastFlush >= 250) { this.progress(row, input, text, metrics); lastFlush = Date.now(); }
+        };
+        let calls;
+        if ((response.headers.get('content-type') || '').includes('text/event-stream')) calls = await this.readSse(response, controller.signal, append, metrics, !!toolRuntime);
+        else calls = await this.readJson(response, controller.signal, append, metrics, !!toolRuntime);
+        if(calls?.length) { if(!await toolRuntime.accept(calls,text,controller.signal)) return; if(!this.current(row))return; continue; }
+        if (!text.trim()) throw failure('provider_empty_response', 'The model returned no reply.');
+        if (controller.signal.aborted || !this.current(row)) return;
+        break;
       }
-      let text = ''; let lastFlush = 0;
-      const append = value => {
-        if (typeof value !== 'string') throw failure('provider_protocol', 'The model response could not be read safely.');
-        if (!value) return;
-        if (controller.signal.aborted || !this.current(row)) throw failure('aborted', 'The run was interrupted.');
-        text += value;
-        if (Buffer.byteLength(text) > MAX_OUTPUT_BYTES) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
-        if (metrics.first_token_ms === null) metrics.first_token_ms = Date.now() - began;
-        if (Date.now() - lastFlush >= 250) { this.progress(row, input, text, metrics); lastFlush = Date.now(); }
-      };
-      if ((response.headers.get('content-type') || '').includes('text/event-stream')) await this.readSse(response, controller.signal, append, metrics);
-      else await this.readJson(response, controller.signal, append, metrics);
-      if (!text.trim()) throw failure('provider_empty_response', 'The model returned no reply.');
-      if (controller.signal.aborted || !this.current(row)) return;
       Object.assign(metrics, { duration_ms: Date.now() - began, output_bytes: Buffer.byteLength(text), completed_at: now() });
       this.complete(row, input, text, metrics);
     } catch (error) {
       if (this.closed) return;
       let safe;
-      if (controller.signal.aborted && controller.signal.reason === 'timeout') safe = failure('provider_timeout', 'The model reply timed out. Your original is saved.', true);
+      if (error instanceof Fault && error.code === 'tool_outcome_uncertain') safe = failure(error.code,error.message);
+      else if (controller.signal.aborted && controller.signal.reason === 'timeout') safe = failure('provider_timeout', 'The model reply timed out. Your original is saved.', true);
       else if (controller.signal.aborted) return;
       else if (error instanceof RunFailure) safe = error;
-      else if (error instanceof Fault && ['context_too_large', 'context_budget'].includes(error.code)) safe = failure(error.code, error.message);
+      else if (error instanceof Fault && (['context_too_large', 'context_budget', 'tools_unavailable'].includes(error.code) || error.code.startsWith('tool_'))) safe = failure(error.code, error.message);
       else safe = failure('provider_unavailable', 'The model provider could not complete the reply.', true);
       metrics.duration_ms = Date.now() - began;
       this.failed(row, safe, metrics);
     } finally { clearTimeout(timer); }
   }
-  async readJson(response, signal, append, metrics) {
+  async readJson(response, signal, append, metrics, toolsAllowed = false) {
     let body;
     try { body = await this.readBody(response, signal); }
     catch (error) {
@@ -351,7 +405,11 @@ export class RunService {
     try { value = JSON.parse(body); } catch { throw failure('provider_protocol', 'The model response could not be read safely.'); }
     if (value.error || !Array.isArray(value.choices) || !value.choices[0]?.message) throw failure('provider_protocol', 'The model response could not be read safely.');
     const choice = value.choices[0];
-    if (choice.message.tool_calls || choice.message.function_call) throw failure('provider_tools_unavailable', 'The reply requested a tool that is not available.');
+    if (choice.message.function_call || (choice.message.tool_calls && !toolsAllowed)) throw failure('provider_tools_unavailable', 'The reply requested a tool that is not available.');
+    if(choice.message.tool_calls){
+      if(choice.finish_reason!=='tool_calls')throw failure('provider_incomplete','The model did not finish its tool request.');
+      if(choice.message.content)append(choice.message.content);this.usage(metrics,value.usage);return choice.message.tool_calls;
+    }
     if (choice.finish_reason && choice.finish_reason !== 'stop') throw failure('provider_incomplete', 'The model did not finish a complete reply.');
     append(choice.message.content);
     this.usage(metrics, value.usage);
@@ -375,10 +433,10 @@ export class RunService {
       return body + decoder.decode();
     } finally { reader.cancel().catch(() => {}); }
   }
-  async readSse(response, signal, append, metrics) {
+  async readSse(response, signal, append, metrics, toolsAllowed = false) {
     if (!response.body) throw failure('provider_protocol', 'The model response could not be read safely.');
     const reader = response.body.getReader(); const decoder = new TextDecoder('utf-8', { fatal: true });
-    let pending = ''; let data = []; let bytes = 0; let stopped = false; let done = false;
+    let pending = ''; let data = []; let bytes = 0; let stopped = false; let done = false; const calls = []; let finishedTools = false;
     const dispatch = () => {
       if (!data.length) return;
       const payload = data.join('\n'); data = [];
@@ -390,14 +448,25 @@ export class RunService {
       this.usage(metrics, value.usage);
       const choice = value.choices[0];
       if (!choice) return;
-      if (choice.delta?.tool_calls || choice.delta?.function_call) throw failure('provider_tools_unavailable', 'The reply requested a tool that is not available.');
+      if (choice.delta?.function_call || (choice.delta?.tool_calls && !toolsAllowed)) throw failure('provider_tools_unavailable', 'The reply requested a tool that is not available.');
+      if(choice.delta?.tool_calls){
+        if(stopped || !Array.isArray(choice.delta.tool_calls)) throw failure('provider_protocol','The tool stream is invalid.');
+        for(const chunk of choice.delta.tool_calls){
+          if(chunk.index!==0) throw failure('tool_parallel_unsupported','Only one reviewed tool call can run at a time.');
+          const call=calls[0] ||= {id:'',type:'function',function:{name:'',arguments:''}};
+          for(const [key,value] of Object.entries(chunk.function || {})){ if(!['name','arguments'].includes(key)||typeof value!=='string')throw failure('provider_protocol','The tool stream is invalid.');call.function[key]+=value; }
+          if(chunk.id){if(typeof chunk.id!=='string')throw failure('provider_protocol','The tool stream is invalid.');call.id+=chunk.id;}
+          if(chunk.type && chunk.type!=='function')throw failure('provider_protocol','The tool stream is invalid.');
+          if(Buffer.byteLength(JSON.stringify(call))>12000)throw failure('tool_arguments','The tool request exceeds its supported size.');
+        }
+      }
       if (choice.delta?.content !== undefined && choice.delta.content !== null) {
         if (stopped && choice.delta.content) throw failure('provider_protocol', 'The model stream contained content after completion.');
         append(choice.delta.content);
       }
       if (choice.finish_reason) {
-        if (choice.finish_reason !== 'stop') throw failure('provider_incomplete', 'The model did not finish a complete reply.');
-        stopped = true;
+        if (choice.finish_reason !== 'stop' && !(toolsAllowed && choice.finish_reason === 'tool_calls' && calls.length)) throw failure('provider_incomplete', 'The model did not finish a complete reply.');
+        finishedTools=choice.finish_reason==='tool_calls';stopped = true;
       }
     };
     const consume = line => {
@@ -417,7 +486,8 @@ export class RunService {
       pending += decoder.decode();
       if (pending) consume(pending.replace(/\r$/, ''));
       dispatch();
-      if (!done || !stopped) throw failure('provider_protocol', 'The model stream ended before a complete reply.');
+      if (!done || !stopped || (calls.length && !finishedTools)) throw failure('provider_protocol', 'The model stream ended before a complete reply.');
+      return calls;
     } catch (error) {
       if (error instanceof RunFailure) throw error;
       if (signal.aborted) throw error;
@@ -426,9 +496,14 @@ export class RunService {
   }
   cancel(user, id) {
     const before = this.owned(user, id);
-    if (!['pending', 'running'].includes(before.status)) return publicRun(before);
+    if (!['pending', 'running','awaiting_approval'].includes(before.status)) return publicRun(before);
     const result = this.store.transaction(() => {
-      this.store.db.prepare("UPDATE runs SET status='cancelled',lease=NULL,error=NULL,updated_at=? WHERE id=? AND user_id=? AND status IN ('pending','running')").run(now(), id, user);
+      const input = JSON.parse(before.input);
+      for (const request of input.tool_state?.requests || []) {
+        if(request.status === 'dispatching') { request.status='uncertain';request.error='This run was cancelled after dispatch. Inspect the service to confirm its external outcome.'; }
+        else if(['awaiting_approval','approved'].includes(request.status)) { request.status='cancelled';request.error='This run was cancelled before the tool was dispatched.'; }
+      }
+      this.store.db.prepare("UPDATE runs SET input=?,status='cancelled',lease=NULL,error=NULL,updated_at=? WHERE id=? AND user_id=? AND status IN ('pending','running','awaiting_approval')").run(json(input), now(), id, user);
       const run = this.get(user, id);
       this.store.event(user, 'run', id, run);
       return run;

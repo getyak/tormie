@@ -73,6 +73,18 @@ import Foundation
   check(!resetDock.collapsed,"A genuine reverse gesture restores controls after a travel reset")
   var interruptedDock=DockPolicy();interruptedDock.move(from:80,to:100);interruptedDock.resetTravel();interruptedDock.move(from:100,to:115)
   check(!interruptedDock.collapsed && interruptedDock.travel==15,"Layout changes discard earlier partial collapse distance")
+  var heldDock = DockPolicy()
+  heldDock.holdsPosition = true
+  heldDock.move(from: 100, to: 160)
+  check(!heldDock.collapsed, "Inertial reading cannot move a held side microphone")
+  heldDock.holdsPosition = false
+  heldDock.move(from: 100, to: 160)
+  heldDock.holdsPosition = true
+  heldDock.restore()
+  check(heldDock.collapsed, "Delayed restore cannot move a held center microphone")
+  heldDock.holdsPosition = false
+  heldDock.restore()
+  check(!heldDock.collapsed, "Finishing recording restores normal dock behavior")
   check(CaptureDraft.merge(existing:"已写好的想法",capture:"新语音")=="已写好的想法\n新语音","Saving voice merges with the existing conversation draft")
   check(RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: false),
     "A deliberate rightward swipe belongs to the record")

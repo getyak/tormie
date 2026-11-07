@@ -6,6 +6,9 @@ import { mountQuietWorkspace } from './workspace-quiet.mjs';
 import { motion } from './workspace-motion.mjs';
 import { paintIssue, clearIssue } from './workspace-feedback.mjs';
 import { mountCardWorkspace } from './workspace-cards.mjs';
+import { mountOnboarding } from './workspace-onboarding.mjs';
+import { createConnections } from './workspace-connections.mjs';
+import { createChatTools } from './workspace-chat-tools.mjs';
 
 const api = new TormieAPI();
 const outbox = new Outbox();
@@ -13,8 +16,9 @@ let workspaceLayout;
 let composerControls;
 let quietWorkspace;
 let cardWorkspace;
+let onboardingGuide, connections, chatTools;
 const $ = selector => document.querySelector(selector);
-const state = { user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
+const state = { user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
 let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
 
 const companionTimers = new Map();
@@ -39,6 +43,69 @@ function bodyIsDerivedTranscript(record) {
   return meta.source === 'ios' && record.kind === 'audio' && meta.transcript?.derived === true;
 }
 const sourceTextLabel = source => source.coordinate === 'derived_transcript' ? 'Derived transcript' : 'Source text';
+
+// These source boundaries mirror server/tags.mjs. Only the displayed text gains
+// links; originals, imported HTML and exact-version reference text stay intact.
+const tagEnd = new Set(' \t\r\n#.,;:!?，。、；：！？…()（）【】[]{}<>《》「」“”"\'');
+const tagBoundary = value => value === undefined || /\s/u.test(value) || tagEnd.has(value);
+function canonicalTag(value) {
+  if (typeof value !== 'string') return null;
+  const label = value.startsWith('#') ? value.slice(1) : value.trim();
+  return !label || label.length > 199 || /[#\u0000-\u001f\u007f]/u.test(label) || label.split('/').some(part => !part.trim()) ? null : '#' + label;
+}
+function taggedOriginal(display, record, original = display) {
+  const known = [...new Set((record.tags || []).map(canonicalTag).filter(Boolean))].sort((a, b) => b.length - a.length || a.localeCompare(b));
+  const urls = [...original.matchAll(/(?:[a-z][a-z0-9+.-]{0,31}:\/\/|mailto:|www\.)\S*/giu)].map(match => [match.index, match.index + match[0].length]);
+  let result = '', copied = 0, urlIndex = 0;
+  for (let start = 0; start < original.length && start < display.length; start++) {
+    if (original[start] !== '#' || (start && !tagBoundary(original[start - 1]))) continue;
+    while (urlIndex < urls.length && urls[urlIndex][1] <= start) urlIndex++;
+    if (urlIndex < urls.length && urls[urlIndex][0] <= start) continue;
+    let tag = known.find(value => original.startsWith(value, start) && tagBoundary(original[start + value.length]));
+    let end = tag ? start + tag.length : start + 1;
+    if (!tag) {
+      while (end < original.length && !tagBoundary(original[end])) end++;
+      tag = canonicalTag(original.slice(start, end));
+    }
+    if (tag && end <= display.length && display.slice(start, end) === original.slice(start, end)) {
+      result += esc(display.slice(copied, start)) + `<a class="record-tag" href="?tag=${encodeURIComponent(tag)}" data-record-tag="${esc(tag)}" data-tag-record="${token(recordID(record))}" aria-label="Filter by ${esc(tag)}">${esc(original.slice(start, end))}</a>`;
+      copied = end;
+    }
+    start = Math.max(start, end - 1);
+  }
+  return result + esc(display.slice(copied));
+}
+async function selectTag(event) {
+  const link = event.target.closest?.('[data-record-tag]');
+  if (!link) return;
+  event.preventDefault(); event.stopPropagation();
+  if (event.type === 'dblclick') return;
+  const tag = canonicalTag(link.dataset.recordTag);
+  if (!tag || tag === state.tag) return;
+  clearTimeout(searchTimer);
+  const query = $('#queryInput').value.trim(), pendingSearch = query !== state.query;
+  if (!state.tag) state.tagReturn = { query, cursor: pendingSearch ? null : state.cursor, previous: pendingSearch ? [] : [...state.previous], scrollTop: pendingSearch ? 0 : $('#recordScroller').scrollTop, record: link.dataset.tagRecord, tag };
+  state.tag = tag; state.cursor = null; state.previous = [];
+  state.query = query;
+  if ($('#accountDialog').open) $('#accountDialog').close();
+  workspaceLayout?.setView('records', { focus: false });
+  cardWorkspace?.closeMenu(); cardWorkspace?.update();
+  if (await loadRecords(null)) { $('#recordScroller').scrollTop = 0; $('#clearTagFilter')?.focus({ preventScroll: true }); }
+}
+async function clearTagFilter() {
+  if (!state.tag) return;
+  clearTimeout(searchTimer);
+  const prior = state.tagReturn;
+  state.tag = ''; state.tagReturn = null; state.query = prior?.query || ''; state.cursor = prior?.cursor || null; state.previous = prior?.previous || [];
+  $('#queryInput').value = state.query; $('#clearSearch').hidden = !state.query;
+  cardWorkspace?.update();
+  if (await loadRecords(state.cursor)) {
+    const row = [...document.querySelectorAll('[data-record]')].find(node => node.dataset.record === prior?.record);
+    const entrance = [...(row?.querySelectorAll('[data-record-tag]') || [])].find(node => node.dataset.recordTag === prior?.tag);
+    (entrance || $('#queryInput')).focus({ preventScroll: true });
+    $('#recordScroller').scrollTop = prior?.scrollTop || 0;
+  }
+}
 
 document.body.innerHTML = `<div id="application" class="app-loading" role="status">Opening Tormie…</div><div id="liveNotice" class="toast" role="status" hidden></div><dialog id="accountDialog" aria-labelledby="dialogTitle"><div class="dialog-heading"><h2 id="dialogTitle"></h2><button type="button" id="closeDialog" class="quiet-button" aria-label="Close dialog">Close</button></div><div id="dialogBody"></div></dialog>`;
 $('#closeDialog').onclick = () => { dialogRevision++; motion.closeDialog($('#accountDialog')); };
@@ -94,7 +161,11 @@ function bindProviders(root = document, link = false) {
     const shared = button.hasAttribute('data-shared-provider') ? sharedSignInDetails() : null;
     if (button.hasAttribute('data-shared-provider') && (!shared || link || !shared.providers.includes(button.dataset.provider))) return;
     const url = new URL('/api/v1/auth/' + button.dataset.provider + '/start', shared?.origin || location.origin);
-    if (link) url.searchParams.set('link', 'true');
+    if (link) {
+      if (!state.user) return;
+      url.searchParams.set('link', 'true');
+      url.searchParams.set('owner', state.user.id);
+    }
     location.assign(url.href);
   });
 }
@@ -126,6 +197,16 @@ function beginAuthAttempt() {
   return attempt;
 }
 function authGate(message = '', unavailable = false) {
+  state.epoch++;
+  api.bindUser(null);
+  state.outboxFlushing?.controller?.abort();
+  clearInterval(refreshTimer); clearTimeout(searchTimer);
+  state.runTimers.forEach(clearTimeout); state.runTimers.clear();
+  clearSelectedFiles(); discardVoice();
+  state.user = null; state.records = []; state.messages = []; state.contexts = []; state.queued = [];
+  state.captureMutation = null; state.messageMutation = null;
+  onboardingGuide?.dispose(); onboardingGuide = null;
+  connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
   pendingAuthAttempt?.stop('superseded'); pendingAuthAttempt?.finish();
   quietWorkspace?.dispose(); quietWorkspace = null;
   composerControls?.dispose(); composerControls = null;
@@ -277,13 +358,41 @@ async function boot() {
 }
 async function openSession(result) {
   state.outboxFlushing?.controller?.abort();
+  clearInterval(refreshTimer);
   state.epoch++;
+  const epoch = state.epoch;
+  onboardingGuide?.dispose(); onboardingGuide = null;
+  connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
   state.user = result.user || result.account;
   if (!state.user) { await boot(); return; }
+  api.bindUser(state.user.id);
   clearSelectedFiles(); discardVoice();
-  state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
+  state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
+  state.onboarding = null;
+  if (state.config.capabilities?.onboarding) {
+    $('#application').className = 'app-loading';
+    $('#application').innerHTML = '<p role="status">Opening your workspace…</p>';
+    try { const response = await request('/onboarding', { signal: AbortSignal.timeout(20_000) }); if (epoch !== state.epoch) return; state.onboarding = response.onboarding; }
+    catch (error) {
+      if (epoch !== state.epoch) return;
+      $('#application').innerHTML = '<p role="alert">Your workspace entry could not be loaded.</p><button type="button" id="retryOnboardingEntry" class="solid-button">Try again</button>';
+      $('#retryOnboardingEntry').onclick = () => openSession(result);
+      return;
+    }
+  }
+  if (epoch !== state.epoch) return;
   shell();
   enhanceWorkspace();
+  const isCurrent = () => epoch === state.epoch && !!state.user;
+  if (state.config.capabilities?.chat_tools) chatTools = createChatTools({ root: $('#chatToolEvents'), request, isCurrent, onRun: run => watchRun(run) });
+  if (state.config.capabilities?.mcp_connections) connections = createConnections({ request, dialog, getDialogRevision: () => dialogRevision, isCurrent });
+  if (state.onboarding) onboardingGuide = mountOnboarding({ root: $('#application'), progress: state.onboarding, request, isCurrent,
+    onProgress: progress => { state.onboarding = progress; if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || progress.status === 'active'; },
+    onView: view => { workspaceLayout?.setView(view, { focus: false }); quietWorkspace?.update(); cardWorkspace?.update(); },
+    onSaved: () => loadRecords(),
+    onMedia: kind => { workspaceLayout?.setView('records'); quietWorkspace?.update(); cardWorkspace?.update(); $('#askAfterSave').checked = false; if (kind === 'voice') recordVoice(); else $('#attachmentInput').click(); },
+    onConnections: connections ? () => connections.open() : null
+  });
   await Promise.all([loadRecords(), loadMessages()]);
   await refreshOutbox();
   await flushOutbox();
@@ -299,6 +408,7 @@ function enhanceWorkspace() {
     onOriginal: id => openOriginal(id),
     onReference: id => { const record = state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
     onEdit: id => { const record = state.records.find(item => recordID(item) === id); if (record) editOriginal(record); },
+    onClearTag: clearTagFilter,
   });
   composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => mediaRecorder, getSelectedMedia: () => selectedMedia });
   $('#captureStatus').textContent = '';
@@ -308,6 +418,8 @@ function enhanceWorkspace() {
   clear.onclick = clearSearch;
   $('#queryInput').addEventListener('input', () => { clear.hidden = !$('#queryInput').value; });
   $('#recordList').addEventListener('click', event => { if (event.target.closest('[data-clear-search]')) clearSearch(); });
+  $('#recordList').addEventListener('click', selectTag);
+  $('#recordList').addEventListener('dblclick', selectTag);
   quietWorkspace = mountQuietWorkspace({ root: $('#application'), clearSearch });
 }
 function clearSearch() {
@@ -342,7 +454,7 @@ function shell() {
     </section>
     <div id="splitter" class="connected-divider" role="separator" tabindex="0" aria-label="Resize records and conversation" aria-orientation="vertical" aria-controls="recordsPane conversationPane" aria-valuemin="40" aria-valuemax="76" aria-valuenow="61" hidden></div>
     <aside id="conversationPane" class="companion-pane" aria-label="Conversation" hidden><div class="companion-heading"><div class="companion-identity"><div><h2>With Tormie</h2>${state.config.capabilities?.ai ? '' : '<span class="secondary">AI replies unavailable · messages still save</span>'}</div></div><button id="closeConversation" class="quiet-button" aria-label="Close conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
-      <div id="messageScroller" class="message-scroller"><div id="messagePageControls" class="page-controls"></div><div id="messagesError" class="inline-error" role="alert" hidden></div><div id="messageList"></div></div>
+      <div id="messageScroller" class="message-scroller"><div id="messagePageControls" class="page-controls"></div><div id="messagesError" class="inline-error" role="alert" hidden></div><div id="messageList"></div><div id="chatToolEvents" aria-label="Connected service activity"></div></div>
       <form id="messageForm" class="chat-input-wrap"><div id="contextTray" class="context-tray" hidden></div><div class="chat-input"><label class="visually-hidden" for="chatInput">Conversation input</label><textarea id="chatInput" placeholder="Talk with Tormie…" rows="1" maxlength="30000"></textarea><div class="chat-input-bottom"><div class="companion-input-cue"><tormie-companion id="liveConversationCompanion" state="idle"></tormie-companion><div id="chatStatus" role="status"></div></div><button id="sendButton" class="solid-button" type="submit">Send</button></div></div></form>
     </aside>
   </main>`;
@@ -360,7 +472,7 @@ function shell() {
     if (event.isComposing || event.keyCode === 229) return;
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); id === 'captureInput' ? saveCapture() : sendMessage(); }
   });
-  workspaceLayout = mountWorkspaceLayout({ root: $('#application') });
+  workspaceLayout = mountWorkspaceLayout({ root: $('#application'), ...(state.config.capabilities?.onboarding ? { accountID: state.user.id, initialView: state.onboarding?.status === 'active' ? 'chat' : 'records', entryView: new URLSearchParams(location.search).get('view') === 'chat' ? 'chat' : null } : {}) });
   setStatus();
 }
 function toggleConversation(open) { workspaceLayout?.openConversation(open); quietWorkspace?.update(); cardWorkspace?.update(); }
@@ -368,13 +480,13 @@ async function request(path, options) {
   const epoch = state.epoch;
   try { const result = await api.request(path, options); if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.'); return result; }
   catch (error) {
-    if (error.status === 401 && state.user) {
+    if ((error.status === 401 || (error.status === 409 && ['user_context_required', 'user_context_mismatch'].includes(error.code))) && state.user && epoch === state.epoch) {
       clearInterval(refreshTimer);
       state.epoch++;
       state.user = null; state.records = []; state.messages = []; state.contexts = []; state.queued = [];
       // Keep unsaved words reachable in this tab while reauthentication happens.
       const capture = $('#captureInput')?.value || '', chat = $('#chatInput')?.value || '';
-      authGate('Your session ended. Sign in to continue.');
+      authGate(error.status === 409 ? 'The signed-in account changed. Sign in again before continuing. Queued originals remain with their original account.' : 'Your session ended. Sign in to continue.');
       if (capture || chat) dialog('Unsaved words', `<p>Your session ended before these words were saved. Copy them before signing in.</p>${capture ? `<h3>Record draft</h3><pre class="original-content">${esc(capture)}</pre>` : ''}${chat ? `<h3>Message draft</h3><pre class="original-content">${esc(chat)}</pre>` : ''}`);
     }
     throw error;
@@ -382,20 +494,30 @@ async function request(path, options) {
 }
 async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
   const generation = ++state.request;
+  const tagChanged = state.renderedTag !== state.tag;
   state.busy = true;
+  if (tagChanged) {
+    state.records = []; state.total = 0; state.nextCursor = null;
+    renderRecords();
+    $('#recordList').innerHTML = '<p class="workspace-empty" role="status">Loading records…</p>';
+    $('#recordCount').textContent = 'Loading…';
+    $('#pageControls').hidden = true;
+  }
   if (!silent) $('#recordList')?.setAttribute('aria-busy', 'true');
   if (!silent) setStatus('Loading records…');
   const params = new URLSearchParams({ limit: '50' });
   if (cursor) params.set('cursor', cursor);
   if (state.query) params.set('q', state.query);
+  if (state.tag) params.set('tag', state.tag);
   try {
     const result = await request('/records?' + params);
     if (generation !== state.request || !state.user) return;
+    if (state.tag && result.tag_scope !== state.tag) throw new APIError('Tag filtering is not available on this service. Your records were not changed.', 0, 'tag_scope_unavailable');
     const incoming = list(result).slice(0, 50);
     const signature = records => records.map(record => [recordID(record), version(record), record.updated_at || record.updatedAt || '']);
     const total = result.total ?? result.totalCount ?? incoming.length;
     const nextCursor = result.nextCursor || result.next_cursor || null;
-    const changed = state.renderedQuery !== state.query || state.cursor !== cursor || state.total !== total || state.nextCursor !== nextCursor || JSON.stringify(signature(state.records)) !== JSON.stringify(signature(incoming));
+    const changed = tagChanged || state.renderedQuery !== state.query || state.renderedTag !== state.tag || state.cursor !== cursor || state.total !== total || state.nextCursor !== nextCursor || JSON.stringify(signature(state.records)) !== JSON.stringify(signature(incoming));
     state.records = incoming;
     state.total = total;
     state.cursor = cursor;
@@ -408,6 +530,7 @@ async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
   } catch (error) {
     if (generation !== state.request || !state.user) return false;
     if ($('#recordsError')) {
+      if (!state.records.length) { $('#recordList').replaceChildren(); $('#recordCount').textContent = 'Results unavailable'; }
       paintIssue($('#recordsError'), { title: state.records.length ? 'Your records are still here.' : 'Records did not load.', detail: error.message, action: 'Try records again', actionId: 'retryRecords', retry: () => loadRecords(state.cursor) });
     }
     setStatus('Records did not refresh'); return false;
@@ -440,9 +563,24 @@ function recordAssetType(asset, record) {
   if (mime.startsWith('video/')) return 'Video';
   return 'File';
 }
+async function pageRecords(direction) {
+  if (state.busy || !state.user || (direction === 'newer' ? !state.previous.length : !state.nextCursor)) return;
+  const prior = { cursor: state.cursor, previous: [...state.previous] };
+  const epoch = state.epoch, tag = state.tag, query = state.query;
+  const cursor = direction === 'newer' ? state.previous.pop() : state.nextCursor;
+  if (direction === 'older') state.previous.push(state.cursor);
+  const pending = loadRecords(cursor), generation = state.request;
+  const loaded = await pending;
+  // A later scope, query or session owns its own paging stack. Superseded
+  // requests must never roll that stack back after loadRecords rejects them.
+  if (generation !== state.request || epoch !== state.epoch || tag !== state.tag || query !== state.query || !state.user) return;
+  if (!loaded) { state.cursor = prior.cursor; state.previous = prior.previous; renderRecords(); }
+  else $('#recordScroller').scrollTop = 0;
+}
 function renderRecords() {
   const start = performance.now();
   state.renderedQuery = state.query;
+  state.renderedTag = state.tag;
   $('#recordCount').textContent = state.total.toLocaleString() + (state.total === 1 ? ' record' : ' records');
   $('#recordList').innerHTML = state.records.length ? state.records.map(record => {
     const stamp = timestamp(record);
@@ -451,13 +589,13 @@ function renderRecords() {
     const preview = long ? content.slice(0, 600).split('\n').slice(0, 6).join('\n') + '…' : content;
     const assets = recordAssets(record);
     const attachments = assets.length ? `<ul class="record-attachments" aria-label="Original attachments">${assets.map(asset => `<li><button type="button" class="record-file-open" data-original="${token(recordID(record))}" aria-label="Inspect attachment: ${esc(recordAssetName(asset, record))}"><span class="record-file-name">${esc(recordAssetName(asset, record))}</span><span class="record-file-type">${esc(recordAssetType(asset, record))}</span></button></li>`).join('')}</ul>` : record.kind === 'audio' ? '<span class="record-origin">Original audio</span>' : '';
-    return `<article class="record-row card-record" data-record="${token(recordID(record))}" id="record-${token(recordID(record))}"><div class="record-main"><header class="card-record-header"><time class="record-time card-record-time" datetime="${token(stamp)}" title="${token(recordFullTimestamp(stamp))}">${esc(cardTimestamp(stamp))}</time><button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg></button></header><div class="record-body">${derived ? '<span class="record-origin">Derived transcript</span>' : ''}${content ? `<p${long ? ' class="record-excerpt"' : ''}>${esc(preview)}</p>` : ''}${attachments}</div>${long ? `<button type="button" class="quiet-button record-full-note" data-original="${token(recordID(record))}">Read full note</button>` : ''}</div></article>`;
-  }).join('') : `<div class="workspace-empty"><p>${state.query ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query ? 'Try another phrase.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`;
+    return `<article class="record-row card-record" data-record="${token(recordID(record))}" id="record-${token(recordID(record))}"><div class="record-main"><header class="card-record-header"><time class="record-time card-record-time" datetime="${token(stamp)}" title="${token(recordFullTimestamp(stamp))}">${esc(cardTimestamp(stamp))}</time><button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg></button></header><div class="record-body">${derived ? '<span class="record-origin">Derived transcript</span>' : ''}${content ? `<p${long ? ' class="record-excerpt"' : ''}>${taggedOriginal(preview, record, content)}</p>` : ''}${attachments}</div>${long ? `<button type="button" class="quiet-button record-full-note" data-original="${token(recordID(record))}">Read full note</button>` : ''}</div></article>`;
+  }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`;
   const paged = state.records.length && (state.previous.length || state.nextCursor);
   $('#pageControls').innerHTML = paged ? `<button id="newerPage" class="quiet-button" ${state.previous.length ? '' : 'disabled'}>← Newer</button><span>${state.previous.length * 50 + 1}–${state.previous.length * 50 + state.records.length} shown</span><button id="olderPage" class="quiet-button" ${state.nextCursor ? '' : 'disabled'}>Older →</button>` : '';
   $('#pageControls').hidden = !paged;
-  if ($('#newerPage')) $('#newerPage').onclick = async () => { if (!state.busy && state.previous.length) { const old = state.cursor, cursor = state.previous.pop(); if (!await loadRecords(cursor)) { state.previous.push(cursor); state.cursor = old; renderRecords(); } else $('#recordScroller').scrollTop = 0; } };
-  if ($('#olderPage')) $('#olderPage').onclick = async () => { if (!state.busy && state.nextCursor) { state.previous.push(state.cursor); if (!await loadRecords(state.nextCursor)) { state.previous.pop(); renderRecords(); } else $('#recordScroller').scrollTop = 0; } };
+  if ($('#newerPage')) $('#newerPage').onclick = () => pageRecords('newer');
+  if ($('#olderPage')) $('#olderPage').onclick = () => pageRecords('older');
   document.querySelectorAll('[data-original]').forEach(button => button.onclick = () => openOriginal(button.dataset.original));
   cardWorkspace?.update();
   performance.measure('tormie:records:render', { start, end: performance.now() });
@@ -479,7 +617,7 @@ async function openOriginal(id, citedVersion) {
     if (!record) throw new APIError(citedVersion ? 'The referenced version is unavailable. The current version was not substituted.' : 'The original is unavailable. Try again.');
     const media = recordAssets(record).map(asset => {
       const name = recordAssetName(asset, record);
-      const url = safeMediaURL(asset.url || (asset.id ? '/api/v1/assets/' + asset.id : ''));
+      const url = safeMediaURL(asset.url || (asset.id ? '/api/v1/assets/' + asset.id : ''), state.user?.id);
       const identity = `<p class="original-asset-name">${esc(name)}<span class="muted">${esc(recordAssetType(asset, record))}</span></p>`;
       if (!url) return `<section class="original-asset">${identity}<p class="dialog-note">Original file unavailable · external files are not loaded automatically.</p></section>`;
       if ((asset.mime_type || '').startsWith('audio/') || record.kind === 'audio') return `<section class="original-asset">${identity}<audio aria-label="Original audio" controls preload="none" src="${esc(url)}"></audio><a href="${esc(url)}" download="${esc(name)}">Download original audio</a></section>`;
@@ -490,7 +628,8 @@ async function openOriginal(id, citedVersion) {
     const html = record.meta?.original_html;
     const derived = bodyIsDerivedTranscript(record), attachedTranscript = record.meta?.transcript?.text || (typeof record.meta?.transcript === 'string' ? record.meta.transcript : '');
     const content = text(record);
-    dialog((derived ? 'Derived transcript' : 'Original') + ' · version ' + version(record), `<p class="muted">${esc(date(timestamp(record)))} · ${esc(time(timestamp(record)))}${record.meta?.source === 'flomo' ? ' · imported from flomo' : ''}</p>${content ? `<h3>${derived ? 'Derived transcript' : 'Original words'}</h3><pre class="original-content">${esc(content)}</pre>` : ''}${media}${!derived && attachedTranscript ? `<h3>Derived transcript</h3><pre class="original-content">${esc(attachedTranscript)}</pre>` : ''}<div class="dialog-actions">${version(record) === version(current) ? '<button id="editOriginal" class="quiet-button">Edit as new version</button>' : ''}<button id="referenceOriginal" class="solid-button">Reference this version</button></div>${html ? `<details><summary>Original HTML source</summary><pre class="original-content">${esc(html)}</pre></details>` : ''}${(result.versions || []).length ? `<details><summary>Previous versions</summary>${result.versions.map(item => `<button class="quiet-button" data-open-version="${token(item.version)}">Version ${token(item.version)}</button>`).join('')}</details>` : ''}`);
+    dialog((derived ? 'Derived transcript' : 'Original') + ' · version ' + version(record), `<p class="muted">${esc(date(timestamp(record)))} · ${esc(time(timestamp(record)))}${record.meta?.source === 'flomo' ? ' · imported from flomo' : ''}</p>${content ? `<h3>${derived ? 'Derived transcript' : 'Original words'}</h3><pre class="original-content">${taggedOriginal(content, record)}</pre>` : ''}${media}${!derived && attachedTranscript ? `<h3>Derived transcript</h3><pre class="original-content">${esc(attachedTranscript)}</pre>` : ''}<div class="dialog-actions">${version(record) === version(current) ? '<button id="editOriginal" class="quiet-button">Edit as new version</button>' : ''}<button id="referenceOriginal" class="solid-button">Reference this version</button></div>${html ? `<details><summary>Original HTML source</summary><pre class="original-content">${esc(html)}</pre></details>` : ''}${(result.versions || []).length ? `<details><summary>Previous versions</summary>${result.versions.map(item => `<button class="quiet-button" data-open-version="${token(item.version)}">Version ${token(item.version)}</button>`).join('')}</details>` : ''}`);
+    $('#dialogBody').querySelectorAll('[data-record-tag]').forEach(link => { link.onclick = selectTag; link.ondblclick = selectTag; });
     $('#referenceOriginal').onclick = async () => { if (await motion.closeDialog($('#accountDialog'))) referenceRecord(record); };
     if ($('#editOriginal')) $('#editOriginal').onclick = () => editOriginal(current);
     document.querySelectorAll('[data-open-version]').forEach(button => button.onclick = () => openOriginal(id, button.dataset.openVersion));
@@ -527,7 +666,7 @@ function referenceRecord(record) {
 }
 function renderContexts() {
   $('#contextTray').hidden = !state.contexts.length;
-  if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length;
+  if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents')?.children.length;
   $('#contextTray').innerHTML = `<div class="tray-header">References · not sent</div>${state.contexts.map((source, index) => {
     const display = source.text || source.attachmentLabel || 'Original attachment';
     const long = display.length > 220;
@@ -555,6 +694,7 @@ async function loadMessages(cursor = state.messageCursor) {
   try {
     const params = new URLSearchParams({ limit: '50' }); if (cursor) params.set('cursor', cursor);
     const result = await request('/messages?' + params); if (!state.user || generation !== state.messageRequest) return;
+    if (Array.isArray(result.runs)) chatTools?.replace(result.runs);
     const incoming = list(result).slice(-50);
     const changed = state.messageCursor !== cursor || JSON.stringify(state.messages) !== JSON.stringify(incoming);
     const nextCursor = result.next_cursor || null;
@@ -580,7 +720,7 @@ function conversationSource(source, assistant = false) {
   if (assistant || source.purpose !== 'attachment') return button;
   const media = (source.assets || []).map(asset => {
     const preview = asset.mime_type?.startsWith('image/') ? (source.viewing_asset || asset) : asset;
-    const url = safeMediaURL(preview.url || '/api/v1/assets/' + preview.id);
+    const url = safeMediaURL(preview.url || '/api/v1/assets/' + preview.id, state.user?.id);
     if (!url) return '';
     if (/^image\/(png|jpeg|gif|webp)$/.test(preview.mime_type || '')) return `<img class="chat-original-image" src="${esc(url)}" alt="Attached photo" loading="lazy">`;
     if (preview.mime_type?.startsWith('audio/')) return `<audio controls preload="none" aria-label="Voice message" src="${esc(url)}"></audio>`;
@@ -592,7 +732,7 @@ function renderMessages() {
   $('#messageList').innerHTML = state.messages.length ? state.messages.map(message => `<article data-message-id="${token(message.id)}" class="message ${message.role === 'assistant' ? 'assistant' : 'user'}"><span class="companion-author">${message.role === 'assistant' ? '<tormie-companion state="idle"></tormie-companion>' : ''}<span class="author">${message.role === 'assistant' ? 'Tormie · AI' : 'You'}</span></span><p class="message-body">${esc(messageText(message))}</p>${(message.sources || message.references || []).length ? (message.role === 'assistant' ? `<details class="message-sources"><summary>Sources</summary>${(message.sources || message.references || []).map(source => conversationSource(source, true)).join('')}</details>` : `<div class="message-sources" aria-label="Referenced sources">${(message.sources || message.references || []).map(source => conversationSource(source)).join('')}</div>`) : ''}${message.status === 'failed' ? '<p class="inline-error">The reply did not finish. Your message was saved.</p>' : ''}</article>`).join('') : '<div class="workspace-empty companion-empty"><button type="button" class="quiet-button" id="browseRecords">Browse records</button></div>';
   document.querySelectorAll('[data-source-record]').forEach(button => button.onclick = () => openOriginal(button.dataset.sourceRecord, button.dataset.sourceVersion));
   if ($('#browseRecords')) $('#browseRecords').onclick = () => document.dispatchEvent(new CustomEvent('tormie:browse-records'));
-  if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length;
+  if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents')?.children.length;
 }
 function mediaKind(mime = '') { return mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'file'; }
 function selectFiles(files) {
@@ -677,6 +817,7 @@ async function sha256(blob) {
 }
 function watchRun(run, attempts = 0, origin = {}) {
   if (!run || !state.user) return;
+  chatTools?.update(run);
   const feedback = origin.kind === 'capture';
   function status(message, viewResponse = false) {
     if (!feedback) { if ($('#chatStatus')) $('#chatStatus').textContent = message; return; }
@@ -694,13 +835,13 @@ function watchRun(run, attempts = 0, origin = {}) {
   if (run.status === 'complete') { companionPose('liveConversationCompanion', 'idle'); loadMessages(null); status(feedback ? 'Brief response saved.' : 'Response saved.', true); return; }
   if (['failed', 'cancelled', 'unavailable', 'not_requested'].includes(run.status)) { companionPose('liveConversationCompanion', 'idle'); status((feedback ? 'Brief response unavailable. ' : 'Your message is saved. ') + (run.error?.message || (run.status === 'not_requested' ? 'No AI response was requested.' : 'The AI response is unavailable.'))); return; }
   if (attempts > 120) { companionPose('liveConversationCompanion', 'idle'); status(feedback ? 'Brief response is still pending. Refresh to check later.' : 'Your message is saved. The response is still pending; refresh to check later.'); return; }
-  if (attempts === 0) companionPose('liveConversationCompanion', 'thinking', { motion: 'once' }); status(feedback ? 'Waiting for a brief response…' : 'Saved. Waiting for Tormie…');
-  const owner = state.user.id;
+  if (attempts === 0) companionPose('liveConversationCompanion', 'thinking', { motion: 'once' }); status(run.status === 'awaiting_approval' ? 'Review the connected service request below.' : feedback ? 'Waiting for a brief response…' : 'Saved. Waiting for Tormie…');
+  const owner = state.user.id, epoch = state.epoch;
   const timer = setTimeout(async () => {
     state.runTimers.delete(timer);
-    if (!state.user || state.user.id !== owner) return;
+    if (!state.user || state.user.id !== owner || state.epoch !== epoch) return;
     try { const result = await request('/runs/' + encodeURIComponent(run.id)); watchRun(result.run, attempts + 1, origin); }
-    catch (error) { status('Saved. ' + error.message); }
+    catch (error) { if (state.user?.id === owner && state.epoch === epoch) status('Saved. ' + error.message); }
   }, Math.min(1000 + attempts * 150, 5000));
   state.runTimers.add(timer);
 }
@@ -742,24 +883,26 @@ async function flushOutbox() {
         if (item.stage === 'pending') {
           for (const original of waiting.media || []) {
             if (original.uploaded) continue;
-            const uploaded = await request('/assets', { method: 'POST', body: original.blob, headers: { 'Content-Type': original.mime, 'X-Filename': encodeURIComponent(original.filename), 'X-Content-SHA256': original.sha256 || await sha256(original.blob) }, idempotencyKey: original.key, signal: flight.controller.signal });
+            const uploaded = await request('/assets', { method: 'POST', body: original.blob, headers: { 'Content-Type': original.mime, 'X-Filename': encodeURIComponent(original.filename), 'X-Content-SHA256': original.sha256 || await sha256(original.blob) }, idempotencyKey: original.key, signal: flight.controller.signal, expectedUserID: owner });
             const asset = canonicalAsset(uploaded.asset);
             if (!asset || asset.sha256 !== original.sha256 || asset.size_bytes !== original.blob.size) throw new APIError('The service did not confirm the original file bytes. The device copy is retained.', 502, 'sync_asset_ack_invalid');
             waiting = await outbox.mediaUploaded(owner, item.id, original.id, asset);
             if (!waiting) break;
           }
           if (!waiting) continue;
-          const result = await request(item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: waiting.body, idempotencyKey: item.key, signal: flight.controller.signal });
+          if (!state.user || state.epoch !== epoch) break;
+          const result = await request(item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: waiting.body, idempotencyKey: item.key, signal: flight.controller.signal, expectedUserID: owner });
           if ((item.kind === 'record' ? result.record?.id : result.message?.id) !== item.id) throw new APIError('The service did not confirm this queued item. Its device original is retained.', 502, 'sync_ack_invalid');
           accountAcknowledged = true;
-          if (item.kind === 'record') recordsChanged = true; else messagesChanged = true;
+          if (item.kind === 'record') { recordsChanged = true; onboardingGuide?.recordSaved(item.id); } else messagesChanged = true;
           waiting = await outbox.acknowledge(owner, item.id);
           if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = 'Saved to your account.' + ($('#captureInput').value ? ' Your newer words are still a draft.' : '');
           if (item.id === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = 'Message saved to your account.';
           if (item.kind === 'message') watchRun(result.run);
         }
         if (waiting?.stage === 'feedback') {
-          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: {}, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal });
+          if (!state.user || state.epoch !== epoch) break;
+          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: {}, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
           if (!feedback.run?.id) throw new APIError('The original is saved. The brief response request was not confirmed.', 502, 'sync_feedback_ack_invalid');
           await outbox.remove(owner, waiting.id);
           watchRun(feedback.run, 0, { kind: 'capture', recordId: waiting.id });
@@ -818,6 +961,14 @@ function account() {
   const identities = state.user.identities || (state.user.providers || []).map(provider => ({ provider }));
   dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in here to keep the same account and records. Sign in to this account before linking another provider, including an Apple private-relay address.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${providersMarkup(true)}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', `<button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><details><summary>${identities.some(identity => identity.provider === 'email') ? 'Update email password' : 'Add email password'}</summary><form id="passwordForm"><p class="muted">Changes the password for this account. Your account ID and records stay the same.</p><label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="256" required><button type="submit" id="savePassword" class="solid-button">Save password</button><p id="passwordStatus" role="status"></p></form></details>`);
+  if (onboardingGuide) {
+    $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="restartGuide" class="quiet-button">Open getting started guide</button>');
+    $('#restartGuide').onclick = async () => { const opened = await onboardingGuide.restart(); if (opened && state.user && $('#accountDialog').open) $('#accountDialog').close(); else if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = 'The guide did not reopen. Try again to use the latest account progress.'; } };
+  }
+  if (connections) {
+    $('#accountOutbox').insertAdjacentHTML('beforebegin', '<button type="button" id="accountConnections" class="quiet-button">Tormie’s connections</button>');
+    $('#accountConnections').onclick = () => connections.open();
+  }
   $('#accountOutbox').onclick = showOutbox;
   $('#recoverUploads').onclick = () => recoverUploads();
   $('#recoverUploads').insertAdjacentHTML('afterend', '<button type="button" id="importInstructions" class="quiet-button">Import instructions</button><button type="button" id="accountDiagnostics" class="quiet-button">Connection details</button>');
@@ -845,7 +996,7 @@ async function recoverUploads(cursor = null, previous = []) {
     const result = await request('/assets?' + params);
     if (revision !== dialogRevision || !$('#accountDialog').open) return;
     const assets = (Array.isArray(result.assets) ? result.assets : []).slice(0, 50).map(canonicalAsset).filter(Boolean);
-    $('#recoveryList').innerHTML = assets.length ? assets.map(asset => `<article class="recovery-upload" data-recovery-asset="${token(asset.id)}"><div><strong>${esc(asset.filename || 'Original upload')}</strong><span class="muted">${esc(asset.mime_type || 'File')} · ${Number(asset.size_bytes || 0).toLocaleString()} bytes${asset.created_at ? ' · ' + esc(date(asset.created_at)) : ''}</span></div><div class="recovery-actions"><a href="${esc(safeMediaURL(asset.url))}" download="${esc(asset.filename || 'original')}">Download original</a><button type="button" class="quiet-button" data-recover-upload="${token(asset.id)}">Save as note</button></div><p class="recovery-status muted" role="status">Uploaded original · not yet a note</p></article>`).join('') : '<p>No unsaved uploads were found in this account.</p>';
+    $('#recoveryList').innerHTML = assets.length ? assets.map(asset => `<article class="recovery-upload" data-recovery-asset="${token(asset.id)}"><div><strong>${esc(asset.filename || 'Original upload')}</strong><span class="muted">${esc(asset.mime_type || 'File')} · ${Number(asset.size_bytes || 0).toLocaleString()} bytes${asset.created_at ? ' · ' + esc(date(asset.created_at)) : ''}</span></div><div class="recovery-actions"><a href="${esc(safeMediaURL(asset.url, state.user?.id))}" download="${esc(asset.filename || 'original')}">Download original</a><button type="button" class="quiet-button" data-recover-upload="${token(asset.id)}">Save as note</button></div><p class="recovery-status muted" role="status">Uploaded original · not yet a note</p></article>`).join('') : '<p>No unsaved uploads were found in this account.</p>';
     const next = typeof result.next_cursor === 'string' ? result.next_cursor : null;
     $('#recoveryPages').innerHTML = `<button type="button" id="newerUploads" class="quiet-button" aria-label="Newer uploads" ${previous.length ? '' : 'disabled'}>← Newer</button><span>Up to 50 uploads per page</span><button type="button" id="olderUploads" class="quiet-button" aria-label="Older uploads" ${next ? '' : 'disabled'}>Older →</button>`;
     $('#newerUploads').onclick = () => { if (previous.length) recoverUploads(previous.at(-1), previous.slice(0, -1)); };

@@ -9,6 +9,18 @@ const { createServer } = require('node:http');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
 
+// These acceptance cases exercise the established workspace, after an explicit skip.
+async function skipGuide(context, origin, userID) {
+  const response = await context.request.get(origin + '/api/v1/onboarding', { headers: { 'X-Tormie-User-ID': userID } });
+  assert.equal(response.status(), 200);
+  const { onboarding } = await response.json();
+  if (onboarding.status === 'active') {
+    const skipped = await context.request.put(origin + '/api/v1/onboarding', { headers: { 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': userID }, data: { expected_version: onboarding.version, status: 'skipped', step: 'finish' } });
+    assert.equal(skipped.status(), 200);
+  }
+}
+
+
 test('browser cookies persist real service records and messages across clients with account isolation', async t => {
   const [{ createPreviewServer }, { createApplication }, { configuration }] = await Promise.all([
     import('../../scripts/serve.mjs'), import('../../server/http.mjs'), import('../../server/config.mjs')
@@ -33,6 +45,10 @@ test('browser cookies persist real service records and messages across clients w
     await view.getByLabel('Email', { exact: true }).fill(email);
     await view.getByLabel('Password', { exact: true }).fill(password);
     await view.getByRole('button', { name: register ? 'Create account' : 'Sign in', exact: true }).click();
+    await view.locator('#workspace').waitFor();
+    await skipGuide(view.context(), origin, app.store.db.prepare('SELECT id FROM users WHERE email=?').get(email).id);
+    await view.reload();
+    await chooseView(view, 'records');
     await view.locator('#captureForm').waitFor();
   }
   await signIn(page, 'synthetic-owner@example.test', true);
@@ -67,7 +83,7 @@ test('browser cookies persist real service records and messages across clients w
   assert.equal(await otherPage.locator('.message.user').count(), 0);
   // A failed ASR call retained this synthetic original before a note existed.
   const originalAudio = Buffer.from('RIFF\u0004\u0000\u0000\u0000WAVE-SYNTHETIC-RECOVERY-TEST');
-  const failedASR = await first.request.post(origin + '/api/v1/voice/transcribe', { headers: { Origin: origin, 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-recovery.wav', 'Idempotency-Key': 'synthetic-asr-recovery' }, data: originalAudio });
+  const failedASR = await first.request.post(origin + '/api/v1/voice/transcribe', { headers: { Origin: origin, 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-recovery.wav', 'Idempotency-Key': 'synthetic-asr-recovery', 'X-Tormie-User-ID': owner.id }, data: originalAudio });
   assert.equal(failedASR.status(), 503);
   const partial = await failedASR.json();
   assert.ok(partial.asset?.id);
@@ -128,6 +144,9 @@ test('foreground polling automatically displays independent peer writes within t
   await page.getByLabel('Email', { exact: true }).fill('synthetic-fast-sync@example.test');
   await page.getByLabel('Password', { exact: true }).fill('synthetic-sync-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('#workspace').waitFor();
+  await skipGuide(viewing, origin, owner.id);
+  await chooseView(page, 'records');
   await page.locator('[data-record]').first().waitFor();
   await openSearch(page); await page.getByLabel('Search all your records').fill('SYNC_ARRIVAL_SYNTHETIC');
   await page.getByText('No matching records.', { exact: true }).waitFor();
@@ -138,7 +157,7 @@ test('foreground polling automatically displays independent peer writes within t
   for (let i = 1; i <= 3; i++) {
     const content = 'SYNC_ARRIVAL_SYNTHETIC_' + i;
     const start = performance.now();
-    const saved = await peer.request.post(origin + '/api/v1/records', { headers: { Origin: origin, 'Idempotency-Key': randomUUID() }, data: { text: content, meta: { source: 'cli' } } });
+    const saved = await peer.request.post(origin + '/api/v1/records', { headers: { Origin: origin, 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': owner.id }, data: { text: content, meta: { source: 'cli' } } });
     assert.equal(saved.status(), 201);
     await page.getByText(content, { exact: true }).waitFor({ state: 'visible', timeout: 3000 });
     const elapsed = performance.now() - start; samples.push(Math.round(elapsed));
@@ -168,8 +187,9 @@ test('native transcript bodies keep derived labels and original audio while type
   const user = app.store.createUser('synthetic-provenance@example.test', 'synthetic-provenance-password');
   const login = await context.request.post(origin + '/api/v1/auth/email/login', { data: { email: user.email, password: 'synthetic-provenance-password', client: 'native' } });
   assert.equal(login.status(), 200);
+  await skipGuide(context, origin, user.id);
   const originalAudio = Buffer.from('RIFF\u0000\u0000\u0000\u0000WAVE-SYNTHETIC-ORIGINAL-AUDIO');
-  const upload = await context.request.post(origin + '/api/v1/assets', { headers: { 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-native-original.wav', 'Idempotency-Key': randomUUID() }, data: originalAudio });
+  const upload = await context.request.post(origin + '/api/v1/assets', { headers: { 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-native-original.wav', 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': user.id }, data: originalAudio });
   const asset = (await upload.json()).asset;
   const definitions = [
     { text: 'Synthetic native derived body.', meta: { source: 'ios', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'synthetic-ASR', original_asset_id: asset.id } } },
@@ -178,7 +198,7 @@ test('native transcript bodies keep derived labels and original audio while type
     { text: 'Synthetic explicit original native caption.', meta: { source: 'ios', text_layer: 'original_text', transcript: { derived: true, provider: 'synthetic-ASR' } } }
   ];
   for (const record of definitions) {
-    const saved = await context.request.post(origin + '/api/v1/records', { headers: { 'Idempotency-Key': randomUUID() }, data: { ...record, kind: 'audio', assets: [asset] } });
+    const saved = await context.request.post(origin + '/api/v1/records', { headers: { 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': user.id }, data: { ...record, kind: 'audio', assets: [asset] } });
     assert.equal(saved.status(), 201);
   }
   const page = await context.newPage(), errors = []; page.on('pageerror', error => errors.push(error.message));

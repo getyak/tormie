@@ -6,6 +6,16 @@ async function openWorkspaceOptions(page) {
 }
 async function chooseView(page, view) {
   if (view === 'chat' && await page.locator('.card-workspace').count()) {
+    // CSS can expose the narrow toggle before queued resize handlers have
+    // hidden the previous desktop sidebar. Wait for the actual drawer state
+    // before deciding whether opening navigation is needed.
+    await page.waitForFunction(() => {
+      const navigation = document.querySelector('#cardNavigation');
+      const toggle = document.querySelector('#cardNavigationToggle');
+      if (!navigation || !toggle) return false;
+      const compact = toggle.getClientRects().length > 0;
+      return compact ? navigation.hidden || toggle.getAttribute('aria-expanded') === 'true' : !navigation.hidden;
+    });
     if (!await page.locator('[data-card-nav="conversation"]').isVisible()) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
     await page.locator('[data-card-nav="conversation"]').click();
     return;

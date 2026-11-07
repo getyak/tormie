@@ -8,9 +8,16 @@ import { RunService } from './runs.mjs';
 import { transcribeAudio } from './voice.mjs';
 import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
+import { AgentSpaceStore } from './agent-space.mjs';
+import { AgentTaskService } from './agent-tasks.mjs';
+import { AgentModule } from './agents.mjs';
+import { personalityVersion } from './personality.mjs';
+import { OnboardingStore } from './onboarding.mjs';
+import { createConnectionRoutes } from './connections.mjs';
+import { requireIdentityContext, assertIdentityEmailIntegrity } from './identity-context.mjs';
 
-const SCOPES = ['records:read', 'records:write', 'messages:read', 'messages:write', 'agent:run'];
-const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
+const SCOPES = ['records:read', 'records:write', 'messages:read', 'messages:write', 'agent:run', 'space:read'];
+const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_email_mismatch', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
 const date = () => new Date().toISOString();
 const cookieName = 'tormie_session';
 const json = (response, status, body) => { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' }).end(JSON.stringify(body)); };
@@ -33,14 +40,19 @@ const key = request => request.headers['idempotency-key'] || null;
 
 export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
   const releaseInstance = acquireInstance(config.directory);
-  try { store ||= new Store(config.directory); } catch (error) { releaseInstance(); throw error; }
+  try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
   oauth ||= new OAuthBroker({ store, config, fetchImpl });
-  runs ||= new RunService({ store, config, fetchImpl });
+  const agents = new AgentModule(store);
+  const onboarding = new OnboardingStore(store);
+  const connections = createConnectionRoutes({store,agents,config,fetchImpl});
+  const spaces = agents.spaces;
+  runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections });
+  const tasks = new AgentTaskService({store,runs});
   const discoverSharedSignIn = !config.public_url && config.shared_service_url ? sharedSignIn(config.shared_service_url, fetchImpl) : null;
   // Warm only the public configuration while the local preview starts.
   if (discoverSharedSignIn) void discoverSharedSignIn();
   const rates = new Map(); const metrics = [];
-  try { runs.start(); } catch (error) { store.close(); releaseInstance(); throw error; }
+  try { runs.start(); tasks.start(); } catch (error) { store.close(); releaseInstance(); throw error; }
   const originOf = request => {
     if (config.public_url) return new URL(config.public_url).origin;
     const host = request.headers.host || '127.0.0.1';
@@ -49,6 +61,11 @@ export function createApplication({ config = configuration(), store = null, fetc
   };
   const scope = (session, required) => { if (session.kind === 'api' && !session.scopes.includes(required)) fail(403, 'scope_denied', 'This token does not allow that action.'); };
   const sessionOnly = session => { if (session.kind !== 'session') fail(403, 'session_required', 'Use an interactive sign-in for account administration.'); };
+  const taskView=(session,task)=>{
+    if(session.kind!=='api'||(session.scopes.includes('messages:read')&&session.scopes.includes('records:read')))return task;
+    const latest=task.last_run;
+    return {...task,last_run:latest?{slot:latest.slot,created_at:latest.created_at,output_redacted:true,run:{id:latest.run.id,status:latest.run.status,kind:latest.run.kind,agent_id:latest.run.agent_id,space_version:latest.run.space_version}}:null};
+  };
   function setCookie(response, origin, token, expires) {
     response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, Math.floor((Date.parse(expires) - Date.now()) / 1000))}${origin.startsWith('https:') ? '; Secure' : ''}`);
   }
@@ -78,12 +95,19 @@ export function createApplication({ config = configuration(), store = null, fetc
     const asset = store.asset(user, id); delete asset.path; return asset;
   }
   async function route(request, response) {
-    const origin = originOf(request); const url = new URL(request.url, origin); const path = url.pathname.slice('/api/v1'.length); const method = request.method;
+    const origin = originOf(request); const url = new URL(request.url, origin); let path = url.pathname.slice('/api/v1'.length); const method = request.method;
+    const agentPath = path.match(/^\/agents\/([^/]+)(?:\/(space|tasks|conversation)(.*))?$/);
+    const agentID = agentPath ? agentPath[1] : 'tormie';
+    if(agentPath?.[2]==='space') path='/agent-space'+agentPath[3];
+    if(agentPath?.[2]==='tasks') path='/agent-space/tasks'+agentPath[3];
     const requestID = randomUUID(); response.setHeader('X-Request-ID', requestID); response.setHeader('Cache-Control', 'private, no-store'); response.setHeader('X-Content-Type-Options', 'nosniff'); response.setHeader('Referrer-Policy', 'no-referrer');
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { identity_context: true, record_tags: true, chat_tools: true, onboarding: true, mcp_connections: true, agent_space: true, agent_module: true, scheduled_tasks: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
+    // Connection OAuth is bound to its own state, flow cookie and initiating session.
+    // A stale unrelated browser login must not override a valid native flow.
+    if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
     const supplied = bearer(request); let session = null;
     if (supplied) { try { session = store.authenticate(supplied); } catch (error) { if (path !== '/auth/session') throw error; } }
     if (path === '/auth/callback' && ['GET', 'POST'].includes(method)) {
@@ -100,6 +124,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (method === 'GET' && authStart) {
       limitRate(request, 'oauth');
       const linking = url.searchParams.get('link') === 'true'; if (linking && !session) fail(401, 'session_required', 'Sign in before linking a provider.'); if (linking) sessionOnly(session);
+      if (linking) requireIdentityContext(request, session, path, url);
       const started = oauth.start(authStart[1], { origin, linkUserId: linking ? session.user_id : null, linkSessionHash: linking ? session.hash : null, client: url.searchParams.get('client') || 'web', nativeRedirect: url.searchParams.get('redirect_uri') || null });
       response.setHeader('Set-Cookie', `tormie_flow=${started.state}; Path=/api/v1/auth; HttpOnly; SameSite=${origin.startsWith('https:') ? 'None; Secure' : 'Lax'}; Max-Age=600`);
       response.writeHead(302, { Location: started.url }).end(); return;
@@ -121,8 +146,12 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (!row || Date.parse(row.expires_at) <= Date.now()) fail(401, 'code_expired', 'This one-use code expired or was already used.');
       const token = store.issueSession(row.user_id); return json(response, 200, sessionResult(store.publicUser(row.user_id), token, origin, 'native'));
     }
+    requireIdentityContext(request, session, path, url);
+    if(await connections.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if (!session) fail(401, 'unauthorized', 'Sign in to continue.');
     const user = session.user_id;
+    if(path==='/onboarding'&&method==='GET') {sessionOnly(session);return json(response,200,{onboarding:onboarding.get(user)});}
+    if(path==='/onboarding'&&method==='PUT') {sessionOnly(session);return json(response,200,{onboarding:onboarding.save(user,await data(request),key(request))});}
     if (method === 'POST' && path === '/auth/logout') { store.revoke(supplied); store.db.prepare("DELETE FROM oauth_flows WHERE json_extract(data,'$.linkUserId')=?").run(user); setCookie(response, origin, '', new Date(0).toISOString()); return json(response, 200, { ok: true }); }
     if (method === 'POST' && path === '/auth/refresh') { sessionOnly(session); const token = store.issueSession(user); store.revoke(supplied); setCookie(response, origin, token.token, token.expires_at); return json(response, 200, sessionResult(session.user, token, origin, (await data(request)).client)); }
     if (method === 'POST' && path === '/auth/email/password') { sessionOnly(session); const input = await data(request); return json(response, 200, { user: store.setPassword(user, input.password) }); }
@@ -134,6 +163,39 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (path === '/tokens' && method === 'GET') { sessionOnly(session); return json(response, 200, { tokens: store.db.prepare("SELECT substr(hash,1,24) AS id,name,scopes,expires_at,created_at FROM sessions WHERE user_id=? AND kind='api'").all(user).map(row => ({ ...row, scopes: JSON.parse(row.scopes) })) }); }
     if (path.startsWith('/tokens/') && method === 'DELETE') { sessionOnly(session); store.db.prepare("DELETE FROM sessions WHERE user_id=? AND kind='api' AND substr(hash,1,24)=?").run(user, path.split('/')[2]); return json(response, 200, { ok: true }); }
+    if (path === '/agents' && method === 'GET') {scope(session,'space:read');return json(response,200,{agents:agents.list(user)});}
+    if (path === '/agents' && method === 'POST') {sessionOnly(session);return json(response,201,{agent:agents.create(user,await data(request),key(request))});}
+    if(agentPath) {
+      agents.resolve(user,agentID);
+      if(!agentPath[2]&&method==='GET') {scope(session,'space:read');return json(response,200,{agent:agents.resolve(user,agentID)});}
+      if(agentPath[2]==='conversation'&&method==='GET') {scope(session,'messages:read');return json(response,200,{conversation:agents.conversation(user,agentID)});}
+    }
+    if (path === '/agent-space' && method === 'GET') {
+      scope(session, 'space:read');
+      const document=agents.readSpace(user,agentID);
+      if(document.memory.some(item=>item.sources.length)) scope(session,'records:read');
+      return json(response, 200, {space: document, runtime: {configured: !!config.ai.enabled, provider: config.ai.provider || 'none', model: config.ai.model || null, behavior_version: personalityVersion, skills_mode: 'instructions', external_tools: !!config.ai.enabled, tool_discovery:'search_tools', scheduled_tasks:true}});
+    }
+    if (path === '/agent-space' && method === 'PUT') {
+      sessionOnly(session); const input = await data(request);
+      const space = agents.writeSpace(user, input, key(request),agentID);
+      return json(response, 200, {space});
+    }
+    if (path === '/agent-space/tasks' && method === 'GET') { scope(session,'space:read'); return json(response,200,{tasks:tasks.list(user,agentID).map(task=>taskView(session,task))}); }
+    if (path === '/agent-space/tasks' && method === 'POST') { sessionOnly(session); return json(response,201,{task:tasks.save(user,{...await data(request),agent_id:agentID},key(request))}); }
+    const taskPath=path.match(/^\/agent-space\/tasks\/([0-9a-f-]+)(?:\/(runs|run))?$/i);
+    if(taskPath) {
+      const id=validateID(taskPath[1]);
+      if((tasks.get(user,id).agent_id||'tormie')!==agentID) fail(404,'not_found','Task not found for this agent.');
+      if(method==='GET') {scope(session,'space:read');if(taskPath[2]==='runs'){scope(session,'messages:read');scope(session,'records:read');return json(response,200,{history:tasks.history(user,id)});}return json(response,200,{task:taskView(session,tasks.get(user,id))});}
+      sessionOnly(session);
+      if(method==='PUT'&&!taskPath[2]) return json(response,200,{task:tasks.save(user,{...await data(request),id,agent_id:agentID},key(request))});
+      if(method==='DELETE'&&!taskPath[2]) return json(response,200,tasks.remove(user,id,key(request)));
+      if(method==='POST'&&taskPath[2]==='run') return json(response,202,{run:tasks.runNow(user,id,key(request))});
+    }
+    const spaceVersion = path.match(/^\/agent-space\/versions\/(\d+)$/);
+    if (spaceVersion && method === 'GET') { scope(session, 'space:read');const document=agents.spaceVersion(user, Number(spaceVersion[1]),agentID);if(document.memory.some(x=>x.sources.length))scope(session,'records:read');return json(response, 200, {space:document}); }
+    if (path === '/tags' && method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.listTags(user)); }
     if (path === '/records' && method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.listRecords(user, Object.fromEntries(url.searchParams))); }
     if (path === '/records' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); const record = store.createRecord(user, input, key(request)); return json(response, 201, { record, feedback: { status: 'not_requested', text: null } }); }
     if (path === '/records/import' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); return json(response, 200, store.importRecords(user, input.records, key(request) || input.batch_id)); }
@@ -141,7 +203,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (recordPath) {
       const id = validateID(recordPath[1]);
       if (recordPath[2] && method === 'POST') {
-        scope(session, 'agent:run'); scope(session, 'records:read'); scope(session, 'messages:write'); const run = store.receipt(user, 'feedback:' + id, key(request), { record_id: id }, () => runs.insert(user, { kind: 'feedback', record_id: id })); runs.wake(); return json(response, 202, { run });
+        scope(session, 'agent:run'); scope(session, 'records:read'); scope(session, 'messages:write'); const run = store.receipt(user, 'feedback:' + id, key(request), { record_id: id }, () => runs.insert(user, { kind: 'feedback', record_id: id, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') })); runs.wake(); return json(response, 202, { run });
       }
       if (method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.getRecord(user, id)); }
       if (method === 'PATCH') { scope(session, 'records:write'); return json(response, 200, { record: store.updateRecord(user, id, await data(request), key(request)) }); }
@@ -164,15 +226,30 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (path === '/conversations' && method === 'GET') { scope(session, 'messages:read'); store.transaction(() => store.primaryConversation(user)); return json(response, 200, { conversations: store.db.prepare('SELECT * FROM conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC').all(user) }); }
     if (path === '/conversations' && method === 'POST') { scope(session, 'messages:write'); const input = await data(request); const conversation = store.receipt(user, 'conversations:create', key(request), input, () => { const value = { id: randomUUID(), user_id: user, title: String(input.title || 'With Tormie').slice(0, 200), updated_at: date(), is_primary: 0 }; store.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,0)').run(value.id, user, value.title, value.updated_at); store.event(user, 'conversation', value.id, value); return value; }); return json(response, 201, { conversation }); }
-    if (path === '/messages' && method === 'GET') { scope(session, 'messages:read'); return json(response, 200, store.listMessages(user, Object.fromEntries(url.searchParams))); }
+    if (path === '/messages' && method === 'GET') {
+      scope(session,'messages:read');
+      const input=Object.fromEntries(url.searchParams),result=store.listMessages(user,input);
+      if(session.kind==='session') {
+        const conversation=store.conversation(user,input.conversation_id);
+        result.runs=store.db.prepare("SELECT id FROM runs WHERE user_id=? AND conversation_id=? AND json_extract(input,'$.tools_authorized')=1 ORDER BY created_at DESC,rowid DESC LIMIT 20").all(user,conversation.id).map(row=>runs.get(user,row.id));
+      }
+      return json(response,200,result);
+    }
     if (['/messages', '/agent/run'].includes(path) && method === 'POST') {
       scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false;
       if (input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
-      const result = store.receipt(user, 'messages:withrun', key(request), input, () => { const message = store.insertMessage(user, input); const run = useAI ? runs.insert(user, { kind: 'conversation', conversation_id: message.conversation_id, message_id: message.id, sources: message.sources, analyze_images: input.analyze_images === true }) : { id: null, status: 'not_requested' }; return { message, run }; });
+      const result = store.receipt(user, 'messages:withrun', key(request), input, () => { const conversation=agents.conversation(user,input.agent_id||'tormie',input.conversation_id); const message = store.insertMessage(user, {...input,conversation_id:conversation.id}); const run = useAI ? runs.insert(user, { kind: 'conversation', agent_id:input.agent_id||'tormie', conversation_id: message.conversation_id, message_id: message.id, sources: message.sources, analyze_images: input.analyze_images === true, tools_authorized: session.kind === 'session' && request.headers['x-tormie-chat-tools'] === '1', tool_session_hash: session.kind === 'session' ? session.hash : null, tool_origin: origin, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') }) : { id: null, status: 'not_requested' }; return { message, run }; });
       runs.wake(); return json(response, 201, result);
     }
-    if (path.startsWith('/runs/')) { scope(session, 'agent:run'); const id = validateID(path.split('/')[2]); if (method === 'GET') return json(response, 200, { run: runs.get(user, id) }); if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: runs.cancel(user, id) }); }
+    const toolDecision=path.match(/^\/runs\/([0-9a-f-]+)\/tools\/([0-9a-f-]+)\/decision$/i);
+    if(toolDecision&&method==='POST') {
+      sessionOnly(session);
+      const input=await data(request);if(typeof input.approved!=='boolean')fail(400,'tool_decision_required','Allow or decline this exact tool request.');
+      const run=runs.decideTool(user,validateID(toolDecision[1]),validateID(toolDecision[2]),input.approved,key(request),session.hash);
+      runs.wake();return json(response,200,{run});
+    }
+    if (path.startsWith('/runs/')) { scope(session, 'agent:run'); const id = validateID(path.split('/')[2]); const runInput=JSON.parse(runs.owned(user,id).input);if(runInput.tools_authorized&&session.kind!=='session')fail(403,'session_required','Use an interactive sign-in to inspect tool-enabled runs.');if(Number.isInteger(runInput.space_version)&&runInput.space_version>0){scope(session,'space:read');scope(session,'messages:read');if(runInput.space_references?.length)scope(session,'records:read');} if (method === 'GET') return json(response, 200, { run: runs.get(user, id) }); if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: runs.cancel(user, id) }); }
     if (path === '/voice/transcribe' && method === 'POST') {
       scope(session, 'records:write'); scope(session, 'agent:run'); const asset = await putAsset(user, request);
       const original = store.asset(user, asset.id);
@@ -185,7 +262,19 @@ export function createApplication({ config = configuration(), store = null, fetc
       }
     }
 
-    if (path === '/sync' && method === 'GET') { scope(session, 'records:read'); scope(session, 'messages:read'); return json(response, 200, store.sync(user, url.searchParams.get('cursor') || '0', url.searchParams.get('limit'))); }
+    if (path === '/sync' && method === 'GET') {
+      scope(session,'records:read');scope(session,'messages:read');
+      const result=store.sync(user,url.searchParams.get('cursor')||'0',url.searchParams.get('limit'));
+      if(session.kind==='api')result.changes=result.changes.map(change=>{
+        if(change.entity!=='run')return change;
+        const row=store.db.prepare('SELECT input FROM runs WHERE id=? AND user_id=?').get(change.id,user);
+        if(!(row&&JSON.parse(row.input).tools_authorized)&&!change.data?.tool_requests?.length)return change;
+        const data=change.data||{};
+        return {...change,data:{id:change.id,agent_id:data.agent_id,conversation_id:data.conversation_id,status:data.status,tool_activity_redacted:true}};
+      });
+      // Redaction never changes the page cursor or hides sequence advancement.
+      return json(response,200,result);
+    }
     if (path === '/metrics' && method === 'GET') { sessionOnly(session); return json(response, 200, { samples: metrics, scope: 'process-local API durations; no note or message content' }); }
     fail(404, 'not_found', 'API endpoint not found.');
   }
@@ -204,5 +293,5 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
   };
   let closed = false;
-  return { handle, store, config, runs, async close() { if (closed) return; closed = true; try { await runs.close(); } finally { store.close(); releaseInstance(); } } };
+  return { handle, store, config, agents, runs, tasks, onboarding, async close() { if (closed) return; closed = true; tasks.close(); try { await connections.close?.(); await runs.close(); } finally { store.close(); releaseInstance(); } } };
 }

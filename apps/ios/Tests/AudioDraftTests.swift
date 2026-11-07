@@ -68,6 +68,19 @@ import Foundation
     check(
       try Data(contentsOf: firstURL) == bytes,
       "Pending or failed network saves never change original audio bytes")
+    let canceled = try drafts.begin(identity: owner)
+    let canceledURL = try drafts.audioURL(identity: owner, draft: canceled)
+    try bytes.write(to: canceledURL)
+    try drafts.cancel(identity: owner, id: canceled.id)
+    check(try !reopened.recoverable(identity: owner).contains(where: { $0.id == canceled.id })
+      && Data(contentsOf: canceledURL) == bytes,
+      "Explicit cancel removes only that draft from recovery while retaining its original bytes")
+    do {
+      try drafts.cancel(identity: owner, id: first.id)
+      check(false, "A queued save cannot be canceled as a new recording")
+    } catch { check(true, "A queued save cannot be canceled as a new recording") }
+    check(try reopened.recoverable(identity: owner).contains(where: { $0.id == interrupted.id }),
+      "Cancel leaves other recoverable originals visible")
     let ownerFolder = firstURL.deletingLastPathComponent()
     try FileManager.default.setAttributes(
       [.posixPermissions: 0o500], ofItemAtPath: ownerFolder.path)

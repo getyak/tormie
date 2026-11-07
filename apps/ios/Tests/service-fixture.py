@@ -23,6 +23,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
+        if path == "/api/v1/qa-client-capabilities":
+            return self.reply(200, {"chat_tools": self.headers.get("X-Tormie-Chat-Tools")})
         if path == "/api/v1/config":
             return self.reply(200, {"auth": {"mode": "server", "providers": {"email": True, "google": False, "apple": False}}, "capabilities": {"ai": False, "voice": False, "sync": True}})
         if path == "/api/v1/sync" and self.headers.get("Authorization") == "Bearer synthetic-ordering":
