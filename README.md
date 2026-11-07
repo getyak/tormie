@@ -10,6 +10,10 @@ Tormie now has a real shared service, a live Web client, a SwiftUI iOS client, C
 
 The public domain **tormie.com** remains registered without a public application deployment. Email/password login is active. Google and Apple are configured on the private service; owner linking and repeat Web sign-in were verified against the same account. Public Google availability, separate Apple private-relay cases and physical native sign-in remain unverified. A paper companion is the current visual implementation.
 
+## Public website
+
+The independent [official website source](apps/website/README.md) presents Tormie’s TestFlight stage with an interactive paper-world demonstration and an early-access application. It has its own Cloudflare Worker and application database; it does not expose the private application service or change TestFlight distribution. Actual public domain and deployment acceptance are recorded separately.
+
 ## Working principles
 
 - Capture should require little preparation. A successful save normally needs a brief status, not a long AI response.

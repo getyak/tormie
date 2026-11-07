@@ -9,6 +9,7 @@ This is a lightweight, multi-platform source layout. It is not a framework start
 ```text
 tormie/
   apps/
+    website/         Independent public product site and TestFlight applications
     web/             Live shared-service client and bounded device outbox
     ios/             Live SwiftUI client, Keychain, recovery and platform tests
   server/            Shared API, originals/revisions, auth, sync and providers
@@ -49,3 +50,7 @@ Keep source records, media, transcripts, reference snapshots, later interpretati
 ## Record tag navigation
 
 `server/tags.mjs` parses and normalizes derived tag navigation without rewriting source text. `server/store.mjs` owns current-record index maintenance, account-scoped hierarchy counts and exact paginated filtering; `server/http.mjs` exposes the tag scope echo and catalog. Web integrates in `workspace.mjs`/`workspace-cards.mjs`. Native `RecordTags.swift`/`RecordTaggedText.swift` preserve full-source tag spans, and `RecordTagScope.swift` isolates server results, request identity and cached-only fallback from the accumulated account cache. See the [delivery record](tag-navigation-2026-11-01.md).
+
+## Public website
+
+`apps/website/` builds a separate public marketing site. `src/scene.js` owns progressive 3D presentation; `src/main.js` owns local synthetic demonstrations and the consented application form. `worker/index.mjs` serves public assets and the bounded early-access endpoint. Its D1 schema, tests and deployment template remain within that directory; private application data and account-specific deployment state are excluded.

@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f4f2eb" />
+    <meta
+      name="description"
+      content="Tormie is a memory companion for the things you notice, say and save. Keep your originals. Find a thread. Now testing on TestFlight."
+    />
+    <meta property="og:title" content="Tormie — Your life, in good company." />
+    <meta
+      property="og:description"
+      content="A little place for your thoughts, and a companion to come back to. Explore Tormie and request TestFlight access."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://tormie.com/" />
+    <meta
+      property="og:image"
+      content="https://tormie.com/assets/social-card.png"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href="https://tormie.com/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Tormie — Your life, in good company.</title>
+    <link
+      rel="preload"
+      as="image"
+      href="/assets/companion.webp"
+      fetchpriority="high"
+    />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="header">
+      <a href="#" class="wordmark" aria-label="Tormie home"
+        ><svg viewBox="0 0 36 40" aria-hidden="true">
+          <path d="M5 9 26 3 32 29 16 37 4 29Z" fill="currentColor" />
+          <path
+            d="m26 3-1 11 7 15"
+            fill="none"
+            stroke="#f4f2eb"
+            stroke-width="1.5"
+          />
+          <circle cx="13" cy="21" r="1.5" fill="#f4f2eb" />
+          <circle cx="23" cy="19" r="1.5" fill="#f4f2eb" /></svg
+        ><span>tormie</span></a
+      >
+      <nav aria-label="Main navigation">
+        <a href="#why">The little things</a><a href="#demo">Meet Tormie</a>
+      </nav>
+      <div class="header-actions">
+        <button
+          class="motion-toggle"
+          type="button"
+          aria-label="Pause animations"
+          aria-pressed="false"
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path
+              d="M3 10c2-8 4 8 7 0s5 8 7 0"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+            />
+          </svg></button
+        ><a class="nav-cta" href="#testflight"
+          >Get early access <span aria-hidden="true">↗</span></a
+        >
+      </div>
+    </header>
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">
+            <span class="status-dot"></span>A little place for your thoughts
+          </p>
+          <h1 id="hero-title">
+            Your life,<br />in good<br /><em>company.</em>
+          </h1>
+          <p class="hero-description">
+            For the things you notice, the thoughts you almost lose, and the
+            person you’re becoming.
+          </p>
+          <div class="hero-actions">
+            <a href="#demo" class="button primary"
+              >Meet Tormie <span aria-hidden="true">↗</span></a
+            ><a href="#testflight" class="quiet-link"
+              >Now on TestFlight <span aria-hidden="true">↗</span></a
+            >
+          </div>
+        </div>
+        <div class="hero-art">
+          <div class="scene-halo" aria-hidden="true"></div>
+          <div class="scene" id="hero-scene">
+            <img
+              class="scene-fallback"
+              src="/assets/companion.webp"
+              alt="Tormie, a friendly folded-paper companion"
+              width="630"
+              height="630"
+              fetchpriority="high"
+            />
+          </div>
+          <div class="floating-thought">
+            <span class="tiny-label">A THOUGHT, KEPT</span>
+            <p>“Take the long way<br />home more often.”</p>
+            <span class="thought-scribble" aria-hidden="true"
+              >↳ just for me</span
+            >
+          </div>
+          <button class="scene-action" type="button">
+            <span class="scene-action-icon" aria-hidden="true">✳</span
+            ><span>A little hello</span>
+          </button>
+          <span class="scene-note">An illustrative little paper world</span>
+        </div>
+        <div class="hero-foot">
+          <p>
+            A memory companion.<br /><span>Made to make room for you.</span>
+          </p>
+          <div
+            class="platform-list"
+            aria-label="TestFlight for iPhone, with Apple Watch companion"
+          >
+            <span class="platform-icon" aria-hidden="true">▯</span> iPhone
+            <span class="platform-separator">+</span
+            ><span class="watch-icon" aria-hidden="true"></span> Apple Watch
+          </div>
+        </div>
+      </section>
+
+      <section id="why" class="capture-section section-pad">
+        <div class="section-topline">
+          <span class="chapter">01 — THE LITTLE THINGS</span
+          ><span class="handwritten">Worth keeping.</span>
+        </div>
+        <div class="capture-grid">
+          <div class="capture-copy">
+            <h2>Not everything<br />needs to be<br /><em>a big thing.</em></h2>
+            <p>
+              A sentence on a walk. A photo of the light. Something you’re not
+              ready to make sense of yet.
+            </p>
+            <p>
+              Say it, write it, or save it. Tormie gives it a place to land.
+            </p>
+            <div
+              class="capture-tabs"
+              role="tablist"
+              aria-label="Ways to capture"
+            >
+              <button
+                id="capture-voice"
+                role="tab"
+                aria-selected="true"
+                aria-controls="capture-example"
+                data-capture="voice"
+              >
+                Voice</button
+              ><button
+                id="capture-text"
+                role="tab"
+                aria-selected="false"
+                aria-controls="capture-example"
+                data-capture="text"
+                tabindex="-1"
+              >
+                Text</button
+              ><button
+                id="capture-photo"
+                role="tab"
+                aria-selected="false"
+                aria-controls="capture-example"
+                data-capture="photo"
+                tabindex="-1"
+              >
+                Photo
+              </button>
+            </div>
+          </div>
+          <div class="capture-art">
+            <div class="capture-shadow" aria-hidden="true"></div>
+            <article
+              class="sample-note"
+              id="capture-example"
+              role="tabpanel"
+              aria-labelledby="capture-voice"
+            >
+              <div class="note-top">
+                <span>Today, a little slower.</span
+                ><svg class="paper-sign" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="m3 5 14-2 4 15-10 4-8-5Z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.2"
+                  />
+                  <path d="m17 3-1 6 5 9" fill="none" stroke="currentColor" />
+                </svg>
+              </div>
+              <div id="capture-body"></div>
+              <div class="note-bottom">
+                <span>#ordinary-days</span
+                ><span class="tiny-label">SYNTHETIC EXAMPLE</span>
+              </div>
+            </article>
+            <span class="capture-margin"
+              >A passing thought.<br />A place to stay.</span
+            >
+          </div>
+        </div>
+      </section>
+
+      <section id="demo" class="demo-section section-pad">
+        <div class="section-topline">
+          <span class="chapter">02 — A THREAD TO COME BACK TO</span
+          ><span class="demo-disclosure"
+            >Interactive, scripted demo · stays in this page</span
+          >
+        </div>
+        <div class="demo-heading">
+          <h2>A little distance.<br /><em>A new perspective.</em></h2>
+          <p>
+            Come back to what you saved.<br />Bring a note into the
+            conversation.<br />See the original behind the reply.
+          </p>
+        </div>
+        <div
+          class="demo-workspace"
+          aria-label="Interactive Tormie demonstration"
+        >
+          <div class="demo-sidebar">
+            <div class="demo-brand">
+              <img
+                src="/assets/companion-small.webp"
+                alt=""
+                width="35"
+                height="35"
+              /><span>Your little space</span>
+            </div>
+            <div class="demo-sidebar-label">A FEW MOMENTS</div>
+            <div
+              class="demo-note-list"
+              role="tablist"
+              aria-label="Example original records"
+              aria-orientation="vertical"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected="true"
+                id="record-walk"
+                aria-controls="demo-conversation"
+                data-record="walk"
+              >
+                <span class="demo-note-date">THURSDAY · 18:42</span
+                ><span>The long way home</span
+                ><small>#ordinary-days</small></button
+              ><button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                id="record-work"
+                aria-controls="demo-conversation"
+                data-record="work"
+                tabindex="-1"
+              >
+                <span class="demo-note-date">MONDAY · 09:15</span
+                ><span>Before the noise</span
+                ><small>#a-little-space</small></button
+              ><button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                id="record-make"
+                aria-controls="demo-conversation"
+                data-record="make"
+                tabindex="-1"
+              >
+                <span class="demo-note-date">SATURDAY · 11:03</span
+                ><span>Making something small</span
+                ><small>#things-i-love</small>
+              </button>
+            </div>
+            <div class="demo-sidebar-foot">
+              <span class="status-dot"></span>Examples, never private notes.
+            </div>
+          </div>
+          <div
+            id="demo-conversation"
+            class="demo-conversation"
+            role="tabpanel"
+            aria-labelledby="record-walk"
+          >
+            <div class="conversation-top">
+              <span>With Tormie</span
+              ><span class="tiny-label">EXAMPLE CONVERSATION</span>
+            </div>
+            <div class="conversation-content">
+              <div class="reference-card">
+                <span class="tiny-label">YOUR ORIGINAL · VERSION 1</span>
+                <p id="demo-original"></p>
+                <button class="source-link" type="button" data-open-source>
+                  Read the original <span aria-hidden="true">↗</span>
+                </button>
+              </div>
+              <div class="demo-question" id="demo-question"></div>
+              <div class="companion-reply">
+                <img
+                  src="/assets/companion-small.webp"
+                  alt=""
+                  width="34"
+                  height="34"
+                />
+                <div>
+                  <span class="reply-name"
+                    >Tormie <span>· illustrative interpretation</span></span
+                  >
+                  <p id="demo-answer"></p>
+                  <div class="reply-actions">
+                    <button type="button" data-open-source>
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path
+                          d="M6 3H3v10h10V9M8 2h6v6M7 9l7-7"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.2"
+                        /></svg
+                      >1 original</button
+                    ><button type="button" id="correct-demo">
+                      Correct this
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <form id="correction-form" class="correction-form" hidden>
+                <label for="correction"
+                  >Your correction to this example interpretation</label
+                ><textarea id="correction" rows="3" maxlength="700"></textarea>
+                <div>
+                  <button class="button small" type="submit">
+                    Keep this correction</button
+                  ><button
+                    type="button"
+                    class="text-button"
+                    id="cancel-correction"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+              <p id="demo-notice" class="demo-notice" role="status"></p>
+            </div>
+            <div class="demo-bottom">
+              <span>Choose another moment to follow its thread.</span
+              ><span aria-hidden="true">↖</span>
+            </div>
+          </div>
+        </div>
+        <p class="demo-caption">
+          Your original stays intact. Tormie’s interpretation stays open to you.
+        </p>
+      </section>
+
+      <section
+        class="principles-section section-pad"
+        aria-labelledby="principles-title"
+      >
+        <div class="section-topline">
+          <span class="chapter">03 — A COMPANION, WITH BOUNDARIES</span
+          ><span class="fold-mark" aria-hidden="true">⌑</span>
+        </div>
+        <div class="principles-grid">
+          <div>
+            <h2 id="principles-title">
+              Your words.<br /><em>Still yours.</em>
+            </h2>
+            <img
+              class="principles-companion"
+              src="/assets/companion-wave.webp"
+              alt="Tormie waving"
+              width="260"
+              height="260"
+              loading="lazy"
+            />
+          </div>
+          <div class="principles-list">
+            <details open>
+              <summary>
+                <span>01</span>Your originals come first.<span
+                  class="detail-toggle"
+                  aria-hidden="true"
+                  >+</span
+                >
+              </summary>
+              <p>
+                A record, a transcript, and a later interpretation have
+                different jobs. Tormie keeps them distinguishable, with the
+                original in reach.
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span>02</span>You can change the interpretation.<span
+                  class="detail-toggle"
+                  aria-hidden="true"
+                  >+</span
+                >
+              </summary>
+              <p>
+                An AI interpretation is a perspective, not a verdict. Inspect
+                what it draws on, correct what doesn’t fit, and keep your own
+                words intact.
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span>03</span>Actions need your say.<span
+                  class="detail-toggle"
+                  aria-hidden="true"
+                  >+</span
+                >
+              </summary>
+              <p>
+                Connecting a tool doesn’t give it a free hand. Review the
+                service and exact request before a tool runs, or deliberately
+                grant a specific tool permission.
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span>04</span>Come back on your terms.<span
+                  class="detail-toggle"
+                  aria-hidden="true"
+                  >+</span
+                >
+              </summary>
+              <p>
+                No streak to protect. No guilt for being away. Just a place for
+                the next thought, whenever it comes.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="testflight"
+        class="access-section section-pad"
+        aria-labelledby="access-title"
+      >
+        <div class="access-orbit" aria-hidden="true"></div>
+        <div class="access-copy">
+          <p class="eyebrow">
+            <span class="status-dot"></span>Now testing on TestFlight
+          </p>
+          <h2 id="access-title">A little more<br />room for <em>you.</em></h2>
+          <p>
+            Tormie is taking shape, one thought at a time.<br />Request an
+            invitation to the iPhone beta.
+          </p>
+        </div>
+        <form
+          id="access-form"
+          class="access-form"
+          method="post"
+          action="/api/early-access"
+        >
+          <label for="email">Your email</label>
+          <div class="email-field">
+            <input
+              id="email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              placeholder="you@example.com"
+              maxlength="254"
+              required
+            /><button
+              type="submit"
+              aria-label="Request TestFlight invitation"
+              disabled
+            >
+              <span>Request an invite</span><span aria-hidden="true">↗</span>
+            </button>
+          </div>
+          <div class="honeypot" aria-hidden="true">
+            <label for="website">Leave this field empty</label
+            ><input
+              id="website"
+              name="website"
+              type="text"
+              tabindex="-1"
+              autocomplete="off"
+            />
+          </div>
+          <label class="consent-label"
+            ><input type="checkbox" name="consent" required /><span
+              >Use my email for TestFlight access and essential beta updates.
+              <a href="/privacy/">Privacy details</a></span
+            ></label
+          ><noscript
+            ><p class="form-note">
+              Please enable JavaScript to submit an application securely.
+            </p></noscript
+          >
+          <p class="form-note">
+            An application, not an instant download. Invitations depend on beta
+            availability.
+          </p>
+          <p
+            id="access-status"
+            class="access-status"
+            role="status"
+            aria-live="polite"
+          ></p>
+        </form>
+        <div class="access-bottom">
+          <span>Keep a thought. Find a thread. Come back to yourself.</span
+          ><svg viewBox="0 0 54 60" aria-hidden="true">
+            <path
+              d="m8 12 30-8 9 39-23 12L6 43Z"
+              fill="none"
+              stroke="currentColor"
+            />
+            <path d="m38 4-2 17 11 22" fill="none" stroke="currentColor" />
+          </svg>
+        </div>
+      </section>
+    </main>
+    <footer class="footer">
+      <a href="#" class="wordmark">tormie<span class="footer-period">.</span></a
+      ><span>A memory companion, made personal.</span>
+      <div>
+        <a href="/privacy/">Privacy</a
+        ><a href="#testflight">TestFlight access ↗</a
+        ><span>© <span id="year">2026</span> Tormie</span>
+      </div>
+    </footer>
+    <dialog
+      id="source-dialog"
+      class="source-dialog"
+      aria-labelledby="source-title"
+    >
+      <div class="source-dialog-head">
+        <span class="tiny-label">THE ORIGINAL · VERSION 1</span
+        ><button type="button" id="close-source" aria-label="Close original">
+          ×
+        </button>
+      </div>
+      <h2 id="source-title"></h2>
+      <p id="source-text"></p>
+      <div class="source-provenance">
+        <span>Unchanged synthetic source</span
+        ><span>Separate from the interpretation</span>
+      </div>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
