@@ -42,8 +42,9 @@ export const extractTags = (text, catalog = []) => [...new Set(tagSpans(text, ca
 export function mergeTags(metadata, inline) {
   const values = new Map();
   for (const value of [...metadata, ...inline]) {
-    const key = normalizeTag(value);
-    if (key && !values.has(key)) values.set(key, value);
+    // Accepted metadata stays exact even when it has no navigation path.
+    const key = normalizeTag(value) ?? value;
+    if (!values.has(key)) values.set(key, value);
   }
   return [...values.values()];
 }

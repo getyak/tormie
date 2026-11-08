@@ -302,6 +302,7 @@ export class Store {
       const meta = { ...record.meta, text_layer: 'derived_transcript', transcription_failed: false, transcript: { provider: transcript.provider, derived: true, original_asset_id: assetID }, text_sha256: sha(transcript.text), parent_version: record.version };
       const result = { ...record, text: transcript.text, meta, version: record.version + 1, updated_at: now() };
       this.db.prepare('UPDATE records SET text=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(result.text, json(meta), result.version, result.updated_at, id, user);
+      this.indexTags(result);
       this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, result.version, json(result), sha(json(result)));
       this.event(user, 'record', id, result);
       return result;
