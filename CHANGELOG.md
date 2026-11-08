@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve accepted metadata labels during tag navigation and immediately index explicit voice transcripts inside their existing transaction.
+- Pin patched collection validation so oversized bounded MCP arguments are rejected before element parsing.
 - Separate Notes gestures: swipe left from a closed card to reach the conversation, or right to reveal or fully invoke Reference while preserving the unsent source and draft.
 - Recover historical project plans and curated Memory/Agent research with explicit provenance and current-decision boundaries.
 
