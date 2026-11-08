@@ -1,0 +1,114 @@
+{
+  "status": "design_complete_runtime_unverified",
+  "summary": "建议复用 DayPage 本地采集与版本同步，补不可变来源版本、依赖失效图、发布事务与数据出站授权。已交付中文架构、字典/关系图、JSON Schema、13项接口草案、三条端到端时序、风险验证矩阵与中文复测记录。",
+  "artifacts": [
+    "REPORT.md",
+    "schema.json",
+    "api-events.json",
+    "examples.json",
+    "SEQUENCES.md",
+    "validation.json",
+    "verify.py",
+    "historical-local-source:7df8f048c9699fc1",
+    "historical-local-source:495c009638310e76"
+  ],
+  "checks": {
+    "repository_read_only": {
+      "branch": "codex/design-core-input-refinement",
+      "head": "243e7c537d23eaf0536e1b51b73e4435fb166224",
+      "status_before_after": "same dirty status; no repository writes performed",
+      "private_data_read": false,
+      "environment_or_credentials_read": false
+    },
+    "offline_contracts": {
+      "scope": "offline design-document checks; no runtime simulation or production validation",
+      "checks": [
+        {
+          "name": "JSON Schema draft 2020-12 structure",
+          "status": "passed"
+        },
+        {
+          "name": "synthetic RecordRevision shape",
+          "status": "passed"
+        },
+        {
+          "name": "synthetic SourceRevision shape",
+          "status": "passed"
+        },
+        {
+          "name": "synthetic Claim shape",
+          "status": "passed"
+        },
+        {
+          "name": "synthetic UTF-8 source span and hash resolves exact bytes",
+          "status": "passed"
+        },
+        {
+          "name": "out-of-range confidence negative fixture rejected",
+          "status": "passed"
+        },
+        {
+          "name": "13 endpoint drafts and 3 synthetic scenario definitions present",
+          "status": "passed"
+        },
+        {
+          "name": "20 local source references resolve to files and line bounds",
+          "status": "passed"
+        },
+        {
+          "name": "all delivered JSON parses",
+          "status": "passed"
+        }
+      ],
+      "limitations": [
+        "No repository tests/build",
+        "No database migration/RLS execution",
+        "No actual device/media/sync/authorization/deletion test",
+        "Sequence diagrams reviewed as text; not rendered"
+      ]
+    },
+    "chinese_copy": "before/after detection, 94 semantic candidates individually labeled, 38 local paragraph punctuation edits, source and technical field lists preserved; no claim of statistical authorship detection",
+    "official_docs": "Supabase TUS/storage access, PostgreSQL RLS, Apple background task official Markdown, MDN quota/eviction checked 2026-10-30"
+  },
+  "limitations": [
+    "No DayPage tests/build or deployment executed",
+    "No actual account/database/device/external model connected",
+    "No claim of validated Markdown/database round-trip sync",
+    "No claim of implemented or validated E2EE",
+    "No actual media transcoding/OCR/ASR or deletion run",
+    "Schema is a shape draft; business invariants and tenant composite FKs require implementation",
+    "Mermaid diagrams are source only, not render-verified",
+    "Only assigned delivery directory written"
+  ],
+  "decisionsNeeded": [
+    {
+      "item": "是否接受云端明文处理，或首发坚持仅本地处理",
+      "recommendation": "本地保存默认；云处理按提供方/用途/资料范围显式授权"
+    },
+    {
+      "item": "视频首发限制",
+      "recommendation": "原件+封面先行，自动全视频理解后续；200MB/5分钟为待选限制"
+    },
+    {
+      "item": "备份和删除保留期限",
+      "recommendation": "拟议30天上限需运营与用户确认，不当现有承诺"
+    },
+    {
+      "item": "长期Memory确认粒度",
+      "recommendation": "首发确认指定claim版本，编辑后重新确认"
+    }
+  ],
+  "integrationWarnings": [
+    "不要复用 agentry nil approver 的默认放行行为",
+    "现有 source refs 缺 immutable revision，source hash 未包含版本",
+    "artifact主体与source边目前分事务，Mori需同一发布事务",
+    "agent data plane 默认shadow不证明生产primary",
+    "Supabase direct storage hostname建议与当前same-origin安全约束存在适配差异，不能直接放宽origin"
+  ],
+  "nextImplementation": [
+    "为不可变来源版本和写入协调器建立ADR与隔离迁移计划",
+    "先用虚构fixtures验证原格式与跨端契约",
+    "补出站grant与发布屏障后再授权云编译",
+    "按风险矩阵完成多账户/多设备/删除与迟到任务验收，另行授权上线"
+  ]
+}

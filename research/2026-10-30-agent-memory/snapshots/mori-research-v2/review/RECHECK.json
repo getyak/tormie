@@ -1,0 +1,82 @@
+{
+  "status": "design_builder_check_with_followup_requests",
+  "reviewed": [
+    "../ARCHITECTURE-v2.md",
+    "../CACHE-SPEC.md",
+    "../schema-v2.json",
+    "../contracts-v2.json",
+    "../constraints-draft.sql"
+  ],
+  "scope": "Read-only builder check of retrieved design contents; no implementation, migration or runtime tested. Parent is applying final schema follow-ups, which this file does not claim to have re-verified.",
+  "mechanisms_present": [
+    "All write paths tenant barrier first, transactional counter, append-only immutable events",
+    "Materialized bootstrap list plus matching high watermark",
+    "Source raw/NFC coordinate split and legacy UTF16 explicit state",
+    "Claim versions and separate adoption/eligibility",
+    "Epoch+source-leaf eligibility on reads and publication",
+    "Unknown external outcome and expired dispatch reaper",
+    "Durable obligations separated from evictable cache",
+    "GC checks same-owner live references; journal old/new/foreign hashes"
+  ],
+  "followups_sent": [
+    {
+      "item": "disclosure closure",
+      "request": "Expand all disclosed artifacts, chat messages, arguments and attachments to leaves and require leaf set subset of resolved allowed set; exact grant does not transfer to new revision",
+      "parent_response": "reported incorporated in v2 text and business_validation",
+      "runtime_verified": false
+    },
+    {
+      "item": "GC atomicity",
+      "request": "GC lease and new manifest references serialize on asset identity/version, avoiding check-delete race",
+      "parent_response": "reported incorporated",
+      "runtime_verified": false
+    },
+    {
+      "item": "journal coordinator",
+      "request": "before_hash compare and replace stay within existing NSFileCoordinator boundary",
+      "parent_response": "reported incorporated",
+      "runtime_verified": false
+    },
+    {
+      "item": "ToolIntent shape",
+      "request": "Executable external/disclosing states require grant_id; dispatching needs fence and dispatch_started_at; succeeded needs verification_state",
+      "parent_response": "patch requested/parent applying",
+      "runtime_verified": false
+    },
+    {
+      "item": "processor shape",
+      "request": "Machine transcript/OCR/normalized output has processor version; normalized_text has NFC encoding",
+      "parent_response": "patch requested/parent applying",
+      "runtime_verified": false
+    },
+    {
+      "item": "source authorship and correction lineage",
+      "request": "Keep physical parent asset; separately record supersedes_source_revision_id/correction_id and author_kind so human correction is not mistaken for ASR output",
+      "parent_response": "sent as final follow-up",
+      "runtime_verified": false
+    },
+    {
+      "item": "correction contract",
+      "request": "Bump visibility barrier immediately; reverse closure traversal can be async rather than synchronously locking all descendants",
+      "parent_response": "patch requested/parent applying",
+      "runtime_verified": false
+    }
+  ],
+  "residual_conditions": [
+    "Single-snapshot final content eligibility check or explicit read linearization",
+    "Composite DB FK/DAG and exact source hashes require owning service and DB tests",
+    "SQL is pattern draft only, no migration validation",
+    "No real browser/device/account/production check"
+  ],
+  "artifacts": [
+    "REVIEW.md",
+    "findings.json",
+    "BUILDER-CHECK.md",
+    "invariants.sql",
+    "model_checks.py",
+    "model-check-results.json",
+    "validation.json",
+    "TONE-REVIEW.md",
+    "TONE-COMPARISON.md"
+  ]
+}

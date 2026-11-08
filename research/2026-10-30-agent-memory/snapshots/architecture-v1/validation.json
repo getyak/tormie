@@ -1,0 +1,47 @@
+{
+  "scope": "offline design-document checks; no runtime simulation or production validation",
+  "checks": [
+    {
+      "name": "JSON Schema draft 2020-12 structure",
+      "status": "passed"
+    },
+    {
+      "name": "synthetic RecordRevision shape",
+      "status": "passed"
+    },
+    {
+      "name": "synthetic SourceRevision shape",
+      "status": "passed"
+    },
+    {
+      "name": "synthetic Claim shape",
+      "status": "passed"
+    },
+    {
+      "name": "synthetic UTF-8 source span and hash resolves exact bytes",
+      "status": "passed"
+    },
+    {
+      "name": "out-of-range confidence negative fixture rejected",
+      "status": "passed"
+    },
+    {
+      "name": "13 endpoint drafts and 3 synthetic scenario definitions present",
+      "status": "passed"
+    },
+    {
+      "name": "20 local source references resolve to files and line bounds",
+      "status": "passed"
+    },
+    {
+      "name": "all delivered JSON parses",
+      "status": "passed"
+    }
+  ],
+  "limitations": [
+    "No repository tests/build",
+    "No database migration/RLS execution",
+    "No actual device/media/sync/authorization/deletion test",
+    "Sequence diagrams reviewed as text; not rendered"
+  ]
+}

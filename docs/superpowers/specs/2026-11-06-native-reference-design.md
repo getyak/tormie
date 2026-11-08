@@ -1,5 +1,7 @@
 # Native trailing Reference
 
+Historical direction design. The owner superseded the trailing-action choice on November 8 with [leading Reference and card-origin conversation paging](2026-11-08-reference-paging-direction-design.md). The original task's tradeoffs and verification plan below remain dated evidence.
+
 Status: GET-410 implementation design, November 6, 2026. The task brief supplies the native trailing/full-swipe direction. The implementation details below are builder decisions; verification is recorded separately.
 
 ## Intent and boundaries

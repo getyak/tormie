@@ -1,0 +1,520 @@
+{
+  "schema_version": "1.0",
+  "as_of": "2026-10-30",
+  "safety": {
+    "fictional": true,
+    "executed": false,
+    "contains_credentials": false,
+    "contains_private_user_data": false,
+    "purpose": "字段关系与状态语义的审阅样本；均未发往API，不构成可用密钥或真实执行记录。",
+    "not_a_conformance_test": "缺省字段、模型路由、schema边界和native signature均未实测。"
+  },
+  "examples": [
+    {
+      "id": "chat-tools-first-request",
+      "status": "documented_shape_synthetic_payload",
+      "endpoint": "POST https://api.deepseek.com/chat/completions",
+      "sources": [
+        "S04",
+        "S05",
+        "S06",
+        "S13"
+      ],
+      "request_body": {
+        "model": "deepseek-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "这是虚构演示。仅可读取stub，不执行真实动作。"
+          },
+          {
+            "role": "user",
+            "content": "读取公开stub-01并用一句话转述。"
+          }
+        ],
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "low",
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "read_public_stub",
+              "description": "读取完全虚构的公开研究条目",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "ref": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ref"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "stream": false,
+        "user_id": "tenant_demo_user_001"
+      },
+      "synthetic_assistant_response_message": {
+        "role": "assistant",
+        "content": null,
+        "reasoning_content": "[虚构协议占位，仅展示字段；实际续接必须保留provider原值，不以此替换]",
+        "tool_calls": [
+          {
+            "id": "call_demo_001",
+            "type": "function",
+            "function": {
+              "name": "read_public_stub",
+              "arguments": "{\"ref\":\"stub-01\"}"
+            }
+          }
+        ]
+      },
+      "caller_supplied_tool_message": {
+        "role": "tool",
+        "tool_call_id": "call_demo_001",
+        "content": "{\"status\": \"succeeded\", \"record\": {\"ref\": \"stub-01\", \"text\": \"这是虚构的公开研究条目。\"}, \"origin\": \"fixture\"}"
+      },
+      "rule": "先完整接收并校验call，再由调用方工具执行器处理；tool_call_id成对。"
+    },
+    {
+      "id": "chat-tools-cross-user-turn",
+      "status": "documented_shape_synthetic_payload",
+      "sources": [
+        "S04"
+      ],
+      "request_body": {
+        "model": "deepseek-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "这是虚构演示。仅可读取stub，不执行真实动作。"
+          },
+          {
+            "role": "user",
+            "content": "读取公开stub-01并用一句话转述。"
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "reasoning_content": "[虚构协议占位，仅展示字段；实际续接必须保留provider原值，不以此替换]",
+            "tool_calls": [
+              {
+                "id": "call_demo_001",
+                "type": "function",
+                "function": {
+                  "name": "read_public_stub",
+                  "arguments": "{\"ref\":\"stub-01\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_demo_001",
+            "content": "{\"status\": \"succeeded\", \"record\": {\"ref\": \"stub-01\", \"text\": \"这是虚构的公开研究条目。\"}, \"origin\": \"fixture\"}"
+          },
+          {
+            "role": "assistant",
+            "content": "stub-01是一条虚构的公开研究条目。",
+            "reasoning_content": "[虚构协议占位，仅展示字段；实际续接必须保留provider原值，不以此替换]"
+          },
+          {
+            "role": "user",
+            "content": "继续读取stub-02。"
+          }
+        ],
+        "thinking": {
+          "type": "enabled"
+        },
+        "reasoning_effort": "low",
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "read_public_stub",
+              "description": "读取完全虚构的公开研究条目",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "ref": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ref"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "stream": false,
+        "user_id": "tenant_demo_user_001"
+      },
+      "rule": "包含上一用户turn的全部reasoning_content及最终assistant reasoning_content；禁止把占位字符串当生产替代值。"
+    },
+    {
+      "id": "new-task-epoch",
+      "status": "application_design_inference",
+      "sources": [
+        "S04",
+        "S07",
+        "S08"
+      ],
+      "old_run": {
+        "run_id": "run_demo_old",
+        "epoch": "epoch_001",
+        "state": "invalidated",
+        "resumable": false,
+        "reason": "授权或canonical原文版本变更",
+        "private_continuation_blob": "delete_or_expire_per_local_policy"
+      },
+      "new_run": {
+        "run_id": "run_demo_new",
+        "epoch": "epoch_002",
+        "conversation_built_from": [
+          "current_authorized_source_revision",
+          "currently_valid_memory_entries"
+        ],
+        "prior_provider_continuation_carried": false
+      },
+      "rule": "旧会话作废后开始新的完整conversation，不在原tools链删除reasoning后续接。"
+    },
+    {
+      "id": "responses-json-schema",
+      "status": "documented_shape_synthetic_payload",
+      "endpoint": "POST https://api.deepseek.com/responses",
+      "sources": [
+        "S09"
+      ],
+      "request_body": {
+        "model": "deepseek-flash",
+        "instructions": "输出虚构的stub摘要；不执行真实动作。",
+        "reasoning": {
+          "effort": "low"
+        },
+        "input": [
+          {
+            "role": "user",
+            "content": "用JSON记录stub-01，text只写虚构演示。"
+          }
+        ],
+        "text": {
+          "format": {
+            "type": "json_schema",
+            "name": "stub_summary",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref",
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "max_output_tokens": 2048,
+        "user": "tenant_demo_user_001"
+      },
+      "rule": "schema约束形状，应用仍校验授权与事实。Chat family不能直接套此text.format。"
+    },
+    {
+      "id": "responses-tool-roundtrip",
+      "status": "documented_shape_synthetic_payload",
+      "sources": [
+        "S08",
+        "S09"
+      ],
+      "request_body": {
+        "model": "deepseek-flash",
+        "reasoning": {
+          "effort": "low"
+        },
+        "tools": [
+          {
+            "type": "function",
+            "name": "read_public_stub",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "input": [
+          {
+            "role": "user",
+            "content": "读取stub-01。"
+          },
+          {
+            "type": "reasoning",
+            "content": [
+              {
+                "type": "reasoning_text",
+                "text": "[虚构协议占位，仅展示字段；实际续接必须保留provider原值，不以此替换]"
+              }
+            ]
+          },
+          {
+            "type": "function_call",
+            "call_id": "fc_demo_001",
+            "name": "read_public_stub",
+            "arguments": "{\"ref\":\"stub-01\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "fc_demo_001",
+            "output": "{\"status\": \"succeeded\", \"record\": {\"ref\": \"stub-01\", \"text\": \"这是虚构的公开研究条目。\"}, \"origin\": \"fixture\"}"
+          }
+        ]
+      },
+      "rule": "回填全史，包括原reasoning、function_call与配对output；previous_response_id无效。"
+    },
+    {
+      "id": "messages-native-continuation",
+      "status": "documented_family_plus_pinned_harness_inference",
+      "endpoint": "Messages format; base_url=https://api.deepseek.com/anthropic; SDK messages.create",
+      "sources": [
+        "S10",
+        "S24",
+        "S25"
+      ],
+      "request_body": {
+        "model": "deepseek-flash",
+        "max_tokens": 2048,
+        "thinking": {
+          "type": "enabled"
+        },
+        "output_config": {
+          "effort": "low"
+        },
+        "system": "虚构的stub演示。",
+        "tools": [
+          {
+            "name": "read_public_stub",
+            "description": "读取fixture",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "metadata": {
+          "user_id": "tenant_demo_user_001"
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "读取stub-01。"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "[虚构协议占位，仅展示字段；实际续接必须保留provider原值，不以此替换]",
+                "signature": "[虚构不可用签名占位；生产应回传原值]"
+              },
+              {
+                "type": "tool_use",
+                "id": "tu_demo_001",
+                "name": "read_public_stub",
+                "input": {
+                  "ref": "stub-01"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "tu_demo_001",
+                "content": "{\"status\": \"succeeded\", \"record\": {\"ref\": \"stub-01\", \"text\": \"这是虚构的公开研究条目。\"}, \"origin\": \"fixture\"}"
+              }
+            ]
+          }
+        ]
+      },
+      "rule": "thinking块与signature为形状示意，签名不具真实性；生产保留原block顺序和同模型replay metadata。官方兼容表未承诺signature密码学证明能力。"
+    },
+    {
+      "id": "chat-sse-fragments",
+      "status": "schematic_synthetic_sse",
+      "sources": [
+        "S06",
+        "S13"
+      ],
+      "wire_fragments": [
+        ": keep-alive\n\n",
+        "data: {\"id\": \"chat_demo_001\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \"[虚构协议占位，仅展示字段；实际续接必须保留provider原值，不以此替换]\"}, \"finish_reason\": null}]}\n\n",
+        "data: {\"id\": \"chat_demo_001\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call_demo_001\", \"type\": \"function\", \"function\": {\"name\": \"read_public_stub\", \"arguments\": \"{\\\"ref\\\":\"}}]}, \"finish_reason\": null}]}\n\n",
+        "data: {\"id\": \"chat_demo_001\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"\\\"stub-01\\\"}\"}}]}, \"finish_reason\": null}]}\n\n",
+        "data: {\"id\": \"chat_demo_001\", \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"tool_calls\"}], \"usage\": {\"prompt_tokens\": 100, \"prompt_cache_hit_tokens\": 64, \"prompt_cache_miss_tokens\": 36, \"completion_tokens\": 20, \"total_tokens\": 120}}\n\n",
+        "data: [DONE]\n\n"
+      ],
+      "expected_assembled_arguments": {
+        "ref": "stub-01"
+      },
+      "assertions": [
+        "keep-alive不进入模型文字",
+        "按tool index累积arguments片段后解析",
+        "最终finish_reason=tool_calls代表请求调用，未证明工具执行",
+        "usage位于终结chunk，不能要求独立空choices usage chunk"
+      ]
+    },
+    {
+      "id": "responses-sse-terminal",
+      "status": "schematic_event_sequence",
+      "sources": [
+        "S08",
+        "S09"
+      ],
+      "events": [
+        {
+          "event": "response.created",
+          "sequence_number": 0
+        },
+        {
+          "event": "response.output_item.added",
+          "sequence_number": 1,
+          "item": {
+            "type": "reasoning"
+          }
+        },
+        {
+          "event": "response.reasoning_text.delta",
+          "sequence_number": 2,
+          "delta": "[虚构协议占位，仅展示字段；实际续接必须保留provider原值，不以此替换]"
+        },
+        {
+          "event": "response.output_item.done",
+          "sequence_number": 3,
+          "item": {
+            "type": "reasoning"
+          }
+        },
+        {
+          "event": "response.completed",
+          "sequence_number": 4,
+          "response": {
+            "status": "completed",
+            "output": []
+          }
+        }
+      ],
+      "assertions": [
+        "无data:[DONE]",
+        "还可用response.incomplete/failed终结",
+        "sequence_number不是可远程resume游标",
+        "response.completed不证明应用任务或外部工具成功"
+      ]
+    },
+    {
+      "id": "uncertain-side-effect",
+      "status": "application_design_inference",
+      "sources": [
+        "S05",
+        "S08",
+        "S14"
+      ],
+      "event_log": [
+        {
+          "operation_id": "op_demo_001",
+          "run_id": "run_demo_001",
+          "authorization_revision": "auth_demo_v2",
+          "idempotency_key": "idem_demo_001",
+          "state": "prepared",
+          "tool": "create_fixture_task",
+          "arguments_hash": "[虚构hash占位]"
+        },
+        {
+          "operation_id": "op_demo_001",
+          "state": "dispatched"
+        },
+        {
+          "operation_id": "op_demo_001",
+          "state": "uncertain",
+          "observed": "外部写调用后连接中断，未获得可验证结果",
+          "automatic_write_retry_allowed": false
+        },
+        {
+          "operation_id": "op_demo_001",
+          "state": "reconciliation_required",
+          "next_step": "先按幂等键查询真实工具系统或请求人工核对"
+        }
+      ],
+      "rule": "该台账为应用协议，不是DeepSeek API提供的exactly-once保证。"
+    },
+    {
+      "id": "private-continuation-record",
+      "status": "application_design_inference",
+      "sources": [
+        "S04",
+        "S08",
+        "S10",
+        "S24",
+        "S25"
+      ],
+      "record": {
+        "tenant_id": "tenant_demo",
+        "run_id": "run_demo",
+        "epoch": "epoch_002",
+        "source_revision": "fixture_rev_002",
+        "authorization_revision": "auth_demo_v2",
+        "requested_model": "deepseek-flash",
+        "documented_model_version": "DeepSeek-V4.1-Flash-1017",
+        "protocol_family": "messages",
+        "adapter_revision": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+        "private_blob_reference": "fixture://private-continuation/blob_001",
+        "content_hash": "[虚构hash占位]",
+        "expires_at": "[本地短TTL策略，不代表供应商TTL]",
+        "resumable": true,
+        "excluded_from": [
+          "semantic_memory",
+          "canonical_sources",
+          "user_visible_body",
+          "full_text_audit",
+          "search_index",
+          "training_dataset"
+        ]
+      },
+      "rule": "正文thinking与signature同属私有续接数据；可审计存blob引用/完整性hash，不把生成思考当事实。"
+    }
+  ]
+}

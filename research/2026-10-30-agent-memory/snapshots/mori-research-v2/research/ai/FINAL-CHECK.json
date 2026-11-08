@@ -1,0 +1,61 @@
+{
+  "status": "review_complete_with_minor_clarifications",
+  "reviewed_at": "2026-10-30",
+  "scope": [
+    "outputs/mori-research-v2/REPORT.md",
+    "outputs/mori-research-v2/ARCHITECTURE-v2.md",
+    "outputs/mori-research-v2/CACHE-SPEC.md",
+    "outputs/mori-research-v2/research/ADJACENT.md",
+    "outputs/mori-research-v2/research/ai/REPORT.md",
+    "outputs/mori-research-v2/research/ai/sources.json"
+  ],
+  "method": "只读交叉核对归因、状态边界和已核AI来源；未重跑外部研究，未修改主稿",
+  "blockers_found": 0,
+  "findings": [
+    {
+      "id": "AF-1",
+      "priority": "P2",
+      "file": "ARCHITECTURE-v2.md",
+      "line": 71,
+      "title": "ASR出站措辞应限定为云端ASR",
+      "evidence": "本行写“ASR也属于出站”，同时支持local_only模式。设备内ASR不必出站。",
+      "impact": "容易把语音识别本身和对外传输混同，令local_only模式的能力边界不清。",
+      "recommendation": "改为“云端ASR也属于出站；设备内ASR只在能力与隐私检查通过后可本地运行”。若首发仅支持云端，明确local_only先保存待转写。"
+    },
+    {
+      "id": "AF-2",
+      "priority": "P2",
+      "file": "CACHE-SPEC.md",
+      "line": 15,
+      "title": "Memory缓存键应显式列realm与owner",
+      "evidence": "该行列input closure hash、Skill/model/prompt version与grant fingerprint，未像相邻服务端缓存行显式列tenant。全文禁止跨账户回答复用，方向正确。",
+      "impact": "实现者若逐表抄键，可能依赖grant fingerprint隐式隔离；恢复、迁移和同hash资料场景不够确定。",
+      "recommendation": "Memory/回答缓存键前缀固定realm_id+owner_id，并写入同源fixture负例；原生读模型若vault已独立绑定realm也说明这一前提。"
+    },
+    {
+      "id": "AF-3",
+      "priority": "P2",
+      "file": "ARCHITECTURE-v2.md",
+      "line": 85,
+      "title": "provider accepted需有可表达的验证状态",
+      "evidence": "第83行状态机终态只列succeeded/failed_known/unknown；第85行又要求无法回读时明确provider accepted而非已验证完成。",
+      "impact": "文案区分正确，但状态契约的表达位置不清，实施时可能把accepted错误映射succeeded。",
+      "recommendation": "增加独立verification_status=unverified/verified字段，或provider_accepted状态；succeeded必须与verified约束一致。首发无外部写入，此项可作为后续执行契约澄清。"
+    }
+  ],
+  "positive_checks": [
+    "主报告明确只完成研究、review与设计修订，不宣称应用修复、95分或多端验收",
+    "八款AI产品机制转译未发现把建议冒充其内部实现的归因错误；Reflect Open私密标记例外已保留",
+    "Memory确认状态与live/stale/contested/withdrawn eligibility分开，更正不自动转移确认，内部一致",
+    "缓存失效不依赖TTL，读路径核对叶来源和epoch，出站与撤权共享门槛；保留已发送字节无法追回的边界",
+    "外部动作unknown不盲重试，disconnect/撤销不会被说成撤回既往副作用",
+    "E2EE明确未实现，云端明文处理与传输/静态加密分开",
+    "ADJACENT对Tolan/Meta Muse标为公开工程披露，对Mori均为借鉴，没有冒充本产品部署完成"
+  ],
+  "limitations": [
+    "33款/96网址的汇总计数未在本次快速复核中独立重算",
+    "未重新打开ADJACENT所有官方URL；其事实须由主代理已核资料支撑",
+    "没有检查schema-v2/contracts-v2实际字段，仅检查本次指定文稿",
+    "不构成代码、安全、数据库事务或真实产品验收"
+  ]
+}

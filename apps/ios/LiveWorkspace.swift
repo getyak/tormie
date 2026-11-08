@@ -885,7 +885,7 @@ struct LiveRecords: View {
               })
               .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
               .listRowSeparator(.hidden).listRowBackground(Color.clear)
-              .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+              .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button { onReference(item.record) } label: {
                   Label("Reference", systemImage: "quote.bubble")
                 }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)

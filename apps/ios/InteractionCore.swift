@@ -148,7 +148,7 @@ enum CaptureDraft {
 enum RecordSwipeDirection {
  static func prioritizesRow(x:Double,y:Double,revealed:Bool,rightToLeft:Bool=false)->Bool {
   guard x.isFinite,y.isFinite,abs(x)>abs(y)*1.5 else{return false}
-  return revealed || (rightToLeft ? x>0 : x<0)
+  return revealed || (rightToLeft ? x<0 : x>0)
  }
 }
 

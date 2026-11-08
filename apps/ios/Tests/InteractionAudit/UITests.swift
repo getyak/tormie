@@ -104,14 +104,26 @@ import XCTest
     app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to), withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: duration)
   }
   func pageFromRecordGutter(short: Bool = false) {
-    // Stay outside the card's 14 pt horizontal inset. Card-origin left swipes
-    // intentionally mean Reference; this drag must remain native paging.
+    // Keep coverage for the card-free paging route as well as card-origin drags.
     drag(from: CGVector(dx: 0.985, dy: 0.35),
       to: CGVector(dx: short ? 0.91 : 0.2, dy: 0.35),
       duration: short ? 0.5 : 0.2, velocity: short ? 30 : 500)
   }
+  func pageFromRecordCard(short: Bool = false) {
+    // Keep the card-origin geometry without resolving a live descendant again
+    // while XCTest synthesizes the drag.
+    let card = firstCard.frame
+    let appFrame = app.frame
+    let origin = app.coordinate(withNormalizedOffset: .zero)
+    let y = card.minY + card.height * 0.4 - appFrame.minY
+    let start = origin.withOffset(CGVector(dx: card.minX + card.width * (short ? 0.55 : 0.85) - appFrame.minX, dy: y))
+    let end = origin.withOffset(CGVector(dx: card.minX + card.width * (short ? 0.50 : 0.15) - appFrame.minX, dy: y))
+    start.press(forDuration: 0.05, thenDragTo: end,
+      withVelocity: XCUIGestureVelocity(rawValue: short ? 30 : 500),
+      thenHoldForDuration: short ? 0.5 : 0.2)
+  }
   func revealFirstReference() {
-    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.4))
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4))
       .press(forDuration: 0.05,
         thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.4)),
         withVelocity: .slow, thenHoldForDuration: 0.2)
@@ -200,13 +212,15 @@ import XCTest
   func test02HorizontalNavigation() {
     launch()
     for round in 0..<3 {
-      pageFromRecordGutter()
+      if round == 1 { pageFromRecordGutter() } else { pageFromRecordCard() }
       snapshot("baseline-after-horizontal")
       waitPage("Conversation", target: app.textFields["Message Tormie"])
       if round == 0 { assertFirstDragTrackedBeforeRelease() }
       drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.45))
       waitPage("Records", target: firstCard)
     }
+    pageFromRecordCard(short: true)
+    waitPage("Records", target: firstCard)
     pageFromRecordGutter(short: true)
     waitPage("Records", target: firstCard)
     revealFirstReference()
@@ -318,13 +332,13 @@ import XCTest
     launch()
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.4))
       .press(forDuration: 0.05,
-        thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.61, dy: 0.4)),
+        thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.69, dy: 0.4)),
         withVelocity: XCUIGestureVelocity(rawValue: 30), thenHoldForDuration: 0.6)
     waitPage("Records", target: firstCard)
     XCTAssertFalse(app.buttons["record-reference-" + firstID].isHittable)
     XCTAssertTrue(try referenceSelections().isEmpty, "A short canceled drag must not select a reference")
     snapshot("baseline-canceled-reveal")
-    pageFromRecordGutter()
+    pageFromRecordCard()
     let header = workspaceIdentity
     let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Conversation"), object: header)
     XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 6), .completed)
@@ -358,13 +372,13 @@ import XCTest
     records()
     waitPage("Records", target: firstCard)
     revealFirstReference()
-    // Reverse the partial trailing reveal over the card body, not its action.
+    // Reverse the partial leading reveal over the card body, not its action.
     let y = firstCard.frame.midY / app.frame.height
-    drag(from: CGVector(dx: 0.3, dy: y), to: CGVector(dx: 0.8, dy: y))
+    drag(from: CGVector(dx: 0.8, dy: y), to: CGVector(dx: 0.3, dy: y))
     waitPage("Records", target: firstCard)
     XCTAssertFalse(app.buttons["record-reference-" + firstID].isHittable)
     XCTAssertTrue(try referenceSelections().isEmpty, "Reversing a partial reveal must close it without selection")
-    pageFromRecordGutter()
+    pageFromRecordCard()
     waitPage("Conversation", target: app.textFields["Message Tormie"])
     XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
   }
@@ -1019,9 +1033,9 @@ import XCTest
     let before = try await referenceStatus()
     let initialSelections = try referenceSelections().count
     for attempt in 1...2 {
-      firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.4))
+      firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4))
         .press(forDuration: 0.05,
-          thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.4)),
+          thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.4)),
           withVelocity: .slow, thenHoldForDuration: 0.2)
       waitPage("Conversation", target: input)
       XCTAssertEqual(input.value as? String, draft, "Reference must preserve the typed draft")

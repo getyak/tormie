@@ -1,8 +1,9 @@
-"""Host-only evidence/identity regressions; no service, Xcode or Simulator."""
+"""Host regressions and optional Swift syntax parsing; no service, build or Simulator."""
 import importlib.util
 import pathlib
 import json
 import plistlib
+import shutil
 import subprocess
 import tempfile
 import types
@@ -19,6 +20,25 @@ class StopAtPreparation(Exception):
 
 
 class RunnerBoundaryTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('swiftc'), 'Swift parser is unavailable on this host')
+    def test_instrumented_single_line_tap_closure_remains_valid_swift(self):
+        source = '''struct SyntheticCard {
+  func inspect() {
+    TapGesture(count: 2).exclusively(before: TapGesture(count: 1).onEnded { keepDraft() })
+  }
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            with mock.patch.object(audit, 'source_names', return_value=['LiveRecordCard.swift']), \
+                 mock.patch.object(audit, 'source_text', return_value=source), \
+                 mock.patch.object(audit, 'command'):
+                audit.prepare(root, None, 'single-line')
+            generated = root / 'qa-src-single-line/LiveRecordCard.swift'
+            result = subprocess.run([shutil.which('swiftc'), '-frontend', '-parse', str(generated)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_local_result_must_execute_every_selected_case_without_skips(self):
         selected = ['test01TapAndDoubleTap']
         passed = {'result': 'Passed', 'totalTestCount': 1, 'passedTests': 1,

@@ -1,5 +1,7 @@
 # Native Reference — November 6, 2026
 
+Historical verification record. The owner superseded the trailing direction on November 8; see [the leading-Reference correction](reference-paging-direction-2026-11-08.md). Counts below describe the original trailing implementation, not acceptance of the later correction.
+
 Tracking: GET-410. Implementation, bounded local acceptance and reviewed PR CI completed. [PR #40](https://github.com/getyak/tormie/pull/40) merged as `9f77f9aab7e67bbb83dc0670b8e7f0377829e8f5`, with tested head `12ef495825db6007e2256851a3a0c83441b609e0`; GET-410 was read back Done. Deployment and distribution remain separate.
 
 ## Implemented behavior

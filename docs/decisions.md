@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-08 — Separate Reference from conversation paging
+
+The owner identified the conflicting leftward card gestures and requested rightward Reference. Native Notes rows now use the leading action: in LTR, leftward motion on a closed card belongs to interactive conversation paging, while rightward motion reveals Reference or invokes it with a full native swipe. A revealed row still closes before a separate page gesture. Preserve semantic layout-direction handling, exact-version unsent references, typed drafts and menu/accessibility alternatives. This supersedes only the November 6 trailing-action direction; current evidence and remaining acceptance gates are in [the correction record](reference-paging-direction-2026-11-08.md) and [design](superpowers/specs/2026-11-08-reference-paging-direction-design.md).
+
 ## 2026-11-06 — Unicode Emoji input and bounded reactions
 
 The owner selected Emoji messages and message reactions. Add a 44 pt smile entry and repeated-choice palette to the existing native composer, retaining the keyboard globe and ordinary multiline input. Emoji insertion preserves exact draft/quote/media bytes and current ownership, and rejects marked composition or stale selection/context. Keep user and assistant reactions separate from original text; reuse the existing capability-gated reaction sheet and optional current-message tool, with its one round and atomic final reply. A versioned core instruction respects fewer/no-Emoji preferences without treating a symbol as emotion or permission. See [the design](superpowers/specs/2026-11-06-chat-emoji-design.md) and [actual verification boundaries](chat-emoji-2026-11-06.md).

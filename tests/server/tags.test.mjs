@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Store } from '../../server/store.mjs';
+import { Store, sha } from '../../server/store.mjs';
 
 const tags = await import('../../server/tags.mjs').catch(() => ({}));
 function fixture(t) {
@@ -147,4 +148,74 @@ test('import source tags and markup remain exact while derived navigation gets h
   assert.equal(record.meta.original_html, input.meta.original_html);
   assert.equal(store.listRecords(user.id, { tag: '#parent' }).total, 1);
   assert.deepEqual(store.getRecord(user.id, record.id).versions[0].tags, input.tags);
+});
+
+test('explicit transcription refreshes tag navigation immediately while retaining the original audio and revisions', t => {
+  const { store, user, directory } = fixture(t);
+  const assetID = randomUUID(), original = Buffer.from('Synthetic original audio bytes.');
+  const path = join(directory, 'assets', user.id, sha(original));
+  mkdirSync(join(directory, 'assets', user.id), { recursive: true });
+  writeFileSync(path, original);
+  store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(assetID, user.id, sha(original), 'Synthetic.wav', 'audio/wav', original.length, path, '2026-11-08T00:00:00.000Z');
+  const audio = store.createRecord(user.id, { kind: 'audio', assets: [assetID] }, 'audio');
+  const originalRevision = store.db.prepare('SELECT snapshot,hash FROM revisions WHERE record_id=? AND version=1').get(audio.id);
+  const originalAsset = store.asset(user.id, assetID);
+  const first = store.saveRecordTranscript(user.id, audio.id, 1, { text: 'Synthetic #Work/child', provider: 'whisper', derived: true }, assetID, 'first-transcript');
+  assert.equal(store.listRecords(user.id, { tag: '#Work' }).records[0]?.id, audio.id);
+  assert.deepEqual(store.listTags(user.id).tags.map(tag => tag.path), ['#Work', '#Work/child']);
+  const firstRevision = store.db.prepare('SELECT snapshot,hash FROM revisions WHERE record_id=? AND version=2').get(audio.id);
+  const second = store.saveRecordTranscript(user.id, audio.id, 2, { text: 'Synthetic #Home', provider: 'whisper', derived: true }, assetID, 'second-transcript');
+  assert.equal(store.listRecords(user.id, { tag: '#Work' }).total, 0);
+  assert.equal(store.listRecords(user.id, { tag: '#Home' }).records[0]?.id, audio.id);
+  assert.deepEqual(store.listTags(user.id).tags.map(tag => tag.path), ['#Home']);
+  assert.equal(second.version, 3);
+  assert.equal(second.meta.transcript.original_asset_id, assetID);
+  assert.deepEqual(first.assets, audio.assets);
+  assert.deepEqual(second.assets, audio.assets);
+  assert.deepEqual(store.asset(user.id, assetID), originalAsset);
+  assert.deepEqual(readFileSync(path), original);
+  assert.deepEqual(store.db.prepare('SELECT snapshot,hash FROM revisions WHERE record_id=? AND version=1').get(audio.id), originalRevision);
+  assert.deepEqual(store.db.prepare('SELECT snapshot,hash FROM revisions WHERE record_id=? AND version=2').get(audio.id), firstRevision);
+  assert.deepEqual(store.getRecord(user.id, audio.id).versions.map(record => record.text), ['', 'Synthetic #Work/child', 'Synthetic #Home']);
+});
+
+test('capture preserves opaque metadata labels and the first spelling of equivalent supported paths', t => {
+  const { store, user } = fixture(t);
+  const opaque = ['C#', '#trailing/', 'x'.repeat(200), ''];
+  const record = store.createRecord(user.id, { text: 'Synthetic #Work and #Inline', tags: [...opaque, 'Work', '#Work'] }, 'opaque-capture');
+  assert.deepEqual(record.tags, [...opaque, 'Work', '#Inline']);
+  assert.deepEqual(store.listTags(user.id).tags.map(tag => tag.path), ['#Inline', '#Work']);
+  assert.deepEqual(store.getRecord(user.id, record.id).versions[0].tags, [...opaque, 'Work', '#Inline']);
+});
+
+test('an imported text edit retains opaque metadata without adding unsupported navigation paths', t => {
+  const { store, user } = fixture(t);
+  const labels = ['C#', '#trailing/', 'x'.repeat(200), 'Work'];
+  const input = { text: 'Synthetic imported words.', tags: labels, meta: { source: 'flomo', source_id: 'opaque-import', original_html: '<p>Synthetic imported words.</p>' } };
+  const { record_ids: [id] } = store.importRecords(user.id, [input], 'opaque-import');
+  assert.deepEqual(store.getRecord(user.id, id).record.tags, labels);
+  const previous = store.db.prepare('SELECT snapshot,hash FROM revisions WHERE record_id=? AND version=1').get(id);
+  const edited = store.updateRecord(user.id, id, { text: 'Synthetic edited words.', expected_version: 1 }, 'opaque-import-edit');
+  assert.deepEqual(edited.tags, labels);
+  assert.equal(edited.meta.original_html, input.meta.original_html);
+  assert.deepEqual(store.listTags(user.id).tags.map(tag => tag.path), ['#Work']);
+  assert.deepEqual(store.db.prepare('SELECT snapshot,hash FROM revisions WHERE record_id=? AND version=1').get(id), previous);
+});
+
+test('a legacy text edit preserves accepted opaque metadata and its earlier revision', t => {
+  const { store, user } = fixture(t);
+  const labels = ['C#', '#trailing/', 'x'.repeat(200), 'Work'];
+  const record = store.createRecord(user.id, { text: 'Synthetic legacy words.' }, 'opaque-legacy');
+  // Reconstruct an accepted pre-navigation record without relying on the new merge.
+  record.tags = labels;
+  const snapshot = JSON.stringify(record);
+  store.db.prepare('UPDATE records SET tags=? WHERE id=?').run(JSON.stringify(labels), record.id);
+  store.db.prepare('UPDATE revisions SET snapshot=?,hash=? WHERE record_id=? AND version=1').run(snapshot, sha(snapshot), record.id);
+  const edited = store.updateRecord(user.id, record.id, { text: 'Synthetic legacy words edited.', expected_version: 1 }, 'opaque-legacy-edit');
+  assert.deepEqual(edited.tags, labels);
+  assert.deepEqual(store.listTags(user.id).tags.map(tag => tag.path), ['#Work']);
+  assert.equal(store.getRecord(user.id, record.id).versions[0].tags[0], 'C#');
+  const retained = store.db.prepare('SELECT snapshot,hash FROM revisions WHERE record_id=? AND version=1').get(record.id);
+  assert.equal(retained.snapshot, snapshot);
+  assert.equal(retained.hash, sha(snapshot));
 });

@@ -1,0 +1,87 @@
+{
+  "status": "research_complete_runtime_unverified",
+  "date": "2026-10-30",
+  "scope": "8 AI日记/记忆/Agent参照产品，包含Reflect两条产品线；不是全球全部日记App",
+  "notion_pages_read": [
+    {
+      "product": "Rosebud",
+      "id": "3fea444a6c0081aab2a8ea2cd4d04a9e",
+      "authority": "Draft",
+      "use": "问题索引和历史研究，不作为现版证明"
+    },
+    {
+      "product": "Reflection",
+      "id": "3fea444a6c0081d1a60bfd1ab9734323",
+      "authority": "Draft",
+      "use": "问题索引和历史研究，不作为现版证明"
+    },
+    {
+      "product": "Reflect Open",
+      "id": "3fea444a6c00817ba807ce1e33b5c64e",
+      "authority": "Draft",
+      "use": "问题索引和历史研究，不作为现版证明"
+    },
+    {
+      "product": "Reflect Classic",
+      "id": "3fea444a6c00816cb8c7ceeeafedfc17",
+      "authority": "Draft",
+      "use": "问题索引和历史研究，不作为现版证明"
+    },
+    {
+      "product": "Mem",
+      "id": "3fea444a6c008141a8bdfcbfa49978e7",
+      "authority": "Draft",
+      "use": "问题索引和历史研究，不作为现版证明"
+    },
+    {
+      "product": "Voicenotes",
+      "id": "3fea444a6c00819299bffd23d1fdf855",
+      "authority": "Draft",
+      "use": "问题索引和历史研究，不作为现版证明"
+    },
+    {
+      "product": "Granola",
+      "id": "3fea444a6c008175a608d4a4fa27d4dd",
+      "authority": "Draft",
+      "use": "问题索引和历史研究，不作为现版证明"
+    },
+    {
+      "product": "Nomi",
+      "id": "3fea444a6c0081b3ab90f939d3772a20",
+      "authority": "Draft",
+      "use": "问题索引和历史研究，不作为现版证明"
+    }
+  ],
+  "official_urls_read": 29,
+  "source_counts": {
+    "Rosebud": 5,
+    "Reflection": 3,
+    "Reflect Open": 3,
+    "Reflect Classic": 2,
+    "Mem": 6,
+    "Voicenotes": 3,
+    "Granola": 4,
+    "Nomi": 3
+  },
+  "not_performed": [
+    "第三方登录或订阅",
+    "真实数据输入或云模型调用",
+    "安装包与UI流程操作验收",
+    "抓取私有会话",
+    "性能或疗效评测",
+    "声称内部数据库/模型路由已核实"
+  ],
+  "date_conflicts": [
+    {
+      "product": "Reflection",
+      "finding": "Notion旧研究写2026-10-19，语音页旧记日期10-07；本次MCP/工程文正文显示2026-10-23",
+      "treatment": "以本次页内公开日期陈述，原Notion只作历史索引，不裁定首次发布日期"
+    }
+  ],
+  "source_limitations": [
+    "Reflect Open master分支资料未固定commit，公开文档声明不等于已核发布二进制",
+    "Reflect Classic AI帮助仍把旧模型称latest，型号不作为当前事实",
+    "Nomi图谱说明为2025历史设计，现版等待量/模型不据此推定",
+    "官方营销演示不能证明真实提醒/执行可靠性"
+  ]
+}

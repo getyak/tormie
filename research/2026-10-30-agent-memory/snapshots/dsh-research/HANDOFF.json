@@ -1,0 +1,73 @@
+{
+  "status": "research_prepared_no_implementation",
+  "date": "2026-10-30",
+  "question": "Can DeepSeek Harness implement Mori business Agent Loop, and how should DeepSeek deep thinking be combined with domain state?",
+  "recommendation": "Domain-owned deterministic authority; simple DeepSeek model adapter as A baseline; restricted DSH subprocess worker as B candidate. Do not adopt full coding preset as product authority.",
+  "artifacts": [
+    "REPORT.md",
+    "ADOPTION-ADR.md",
+    "ADAPTER-CONTRACT.json",
+    "POC-GATES.json",
+    "source/REPORT.md",
+    "source/capabilities.json",
+    "source/sources.json",
+    "protocol/REPORT.md",
+    "protocol/matrix.json",
+    "protocol/protocol-examples.json",
+    "protocol/sources.json",
+    "business/REVIEW.md",
+    "business/decision-matrix.json",
+    "business/scenarios.json",
+    "business/FINAL-CHECK.json",
+    "historical-local-source:b7840a041225e54a"
+  ],
+  "checks": {
+    "fixed_source_evidence_checked": 59,
+    "source_versions": [
+      "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e"
+    ],
+    "protocol_official_sources": 25,
+    "protocol_matrix_claims": 33,
+    "prepared_root_poc_cases": 25,
+    "prepared_business_scenarios": 24,
+    "synthetic_protocol_examples": 10,
+    "runtime_experiments": 0,
+    "api_calls": 0,
+    "final_cross_review": "business/FINAL-CHECK.json; protocol sections rechecked",
+    "chinese_copy": "before JSON, semantic labels, local changes, retest and comparison retained"
+  },
+  "limitations": [
+    "No DSH execution or dependency install",
+    "No model API/wire compatibility/effect/latency/cost experiment",
+    "No private diary, credential, keychain or .env read",
+    "DayPage remains unchanged at known dirty checkout",
+    "No production deployment, data migration or provider enrollment",
+    "SDK source support is not production security or durability certification",
+    "Provider training/retention/cache deletion commitments not established",
+    "Prepared cases remain not_run; static source checks not a PoC pass"
+  ],
+  "decisionsNeeded": [
+    {
+      "topic": "Candidate experiment direction",
+      "recommendation": "compare A and restricted B on same synthetic tasks before choosing DSH production runtime"
+    },
+    {
+      "topic": "Provider data terms",
+      "recommendation": "confirm API-specific retention/training/cache/residency before real diary data"
+    },
+    {
+      "topic": "Cancellation and continuation retention",
+      "recommendation": "broker first revocation; dedicated worker shutdown/quiescence strategy and bounded sensitive state"
+    }
+  ],
+  "critical_findings": [
+    "sdk-minimal defaults to coding tools/full access and clear JSONL",
+    "session-log-deepseek default extra egress is independent of model context and telemetry",
+    "current SDK wire no midturn cancel",
+    "unknown tool outcomes require business effect ledger/reconciliation",
+    "Messages and ChatCompletions continuation differ across pinned DSH versions",
+    "thinking/tools continuation includes sensitive historical content, not Memory facts",
+    "Responses compatibility parameters may be ignored; business limits remain host enforced"
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "scope": "synthetic offline contract and counterexample checks only",
+  "probes": [
+    {
+      "probe": "orphan transcript without asset/record parent",
+      "schema": "SourceRevision",
+      "old_schema_accepts": true,
+      "interpretation": "shape gap; owning service may still reject, not a production exploit proof"
+    },
+    {
+      "probe": "approved external intent without grant/connection",
+      "schema": "ToolIntent",
+      "old_schema_accepts": true,
+      "interpretation": "shape gap; owning service may still reject, not a production exploit proof"
+    },
+    {
+      "probe": "inverted source span",
+      "schema": "SourceSpan",
+      "old_schema_accepts": true,
+      "interpretation": "shape gap; owning service may still reject, not a production exploit proof"
+    },
+    {
+      "probe": "inverted claim validity interval",
+      "schema": "Claim",
+      "old_schema_accepts": true,
+      "interpretation": "shape gap; owning service may still reject, not a production exploit proof"
+    },
+    {
+      "probe": "published artifact without source leaves and dangling dependency UUID",
+      "schema": "Artifact",
+      "old_schema_accepts": true,
+      "interpretation": "shape gap; owning service may still reject, not a production exploit proof"
+    },
+    {
+      "probe": "out-of-range confidence control",
+      "schema": "Claim",
+      "old_schema_accepts": false,
+      "interpretation": "negative control rejects as expected"
+    },
+    {
+      "probe": "sequence commit inversion",
+      "schedule": [
+        "A allocates 1, pauses",
+        "B allocates 2, commits",
+        "pull sees 2 and advances",
+        "A commits 1",
+        "next pull >2 misses A"
+      ],
+      "result": "counterexample reproduced in abstract model; no PostgreSQL executed"
+    },
+    {
+      "probe": "mutable-head snapshot drift",
+      "result": "b is absent from the claimed snapshot; append-only versions/materialized snapshot required"
+    },
+    {
+      "probe": "NFC byte offset mismatch",
+      "raw_utf8_bytes": 3,
+      "nfc_utf8_bytes": 2,
+      "result": "same visible glyph, different byte bounds; exact source representation must be explicit"
+    },
+    {
+      "probe": "check-then-revoke TOCTOU",
+      "result": "pre-send check alone leaves race; shared execution-start transaction/gateway needed"
+    }
+  ],
+  "count": 10,
+  "runtime_or_production_validated": false
+}

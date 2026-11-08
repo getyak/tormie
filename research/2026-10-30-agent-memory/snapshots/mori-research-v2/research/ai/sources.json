@@ -1,0 +1,292 @@
+[
+  {
+    "id": "AI-01",
+    "product": "Rosebud",
+    "url": "https://help.rosebud.app/ai-analysis/long-term-memory",
+    "claim": "长期记忆侧重主题而非精确日期；Bloom自动启用",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-02",
+    "product": "Rosebud",
+    "url": "https://help.rosebud.app/tools-for-growth/dig-deeper",
+    "claim": "Interactive给视角与单个追问，Focused给问题选择；不能在日记外行动",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-03",
+    "product": "Rosebud",
+    "url": "https://help.rosebud.app/ai-analysis/learned-preferences",
+    "claim": "广泛反馈自动成为未来偏好，设置或persona中管理并可关闭",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-04",
+    "product": "Rosebud",
+    "url": "https://help.rosebud.app/about-us/privacy-policy",
+    "claim": "2026-09-08政策披露Firestore、云模型处理及机器质量评估；不能推导E2EE",
+    "evidence": "official_policy",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-05",
+    "product": "Rosebud",
+    "url": "https://help.rosebud.app/account/export-data",
+    "claim": "Web单条和全量Markdown导出入口",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-06",
+    "product": "Reflection",
+    "url": "https://www.reflection.app/blog/introducing-reflection-mcp",
+    "claim": "九个MCP工具，没有删除和改写旧条目；新增带MCP标签，默认短预览，每key有活动日志",
+    "evidence": "official_product_doc",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-07",
+    "product": "Reflection",
+    "url": "https://www.reflection.app/blog/building-real-time-voice-ai-with-gemini-live-api-and-flutter",
+    "claim": "Flutter与Gemini Live双向流、VAD调参、检索和读全文工具；结束后生成日记",
+    "evidence": "official_engineering",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-08",
+    "product": "Reflection",
+    "url": "https://www.reflection.app/feature/weekly-and-monthly-reviews",
+    "claim": "周月回顾、导入Day One/CSV、导出PDF/JSON/CSV等公开功能",
+    "evidence": "official_product_doc",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-09",
+    "product": "Reflect Open",
+    "url": "https://raw.githubusercontent.com/team-reflect/reflect-open/master/README.md",
+    "claim": "Markdown文件夹为笔记载体；每日记录、wiki links、本地搜索、可选AI与来源引用",
+    "evidence": "official_repo_doc",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-10",
+    "product": "Reflect Open",
+    "url": "https://raw.githubusercontent.com/team-reflect/reflect-open/master/docs/privacy.md",
+    "claim": "SQLite派生索引；文档声称CloudSafe类型品牌与调用时重读private标记；新音频仍可出站转写与命名",
+    "evidence": "official_repo_doc",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-11",
+    "product": "Reflect Open",
+    "url": "https://raw.githubusercontent.com/team-reflect/reflect-open/master/docs/cli.md",
+    "claim": "CLI只读Markdown与SQLite，读取时重查frontmatter，私密笔记不可见",
+    "evidence": "official_repo_doc",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-12",
+    "product": "Reflect Classic",
+    "url": "https://reflect.academy/artificial-intelligence",
+    "claim": "选文Palette、自定义可看提示词、按搜索结果限定Chat、MCP可写删；帮助中的模型型号陈旧",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-13",
+    "product": "Reflect Classic",
+    "url": "https://reflect.academy/security-and-encryption",
+    "claim": "笔记与附件客户端加密；AI选文或音频处理是出站例外",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-14",
+    "product": "Mem",
+    "url": "https://help.mem.ai/features/chat",
+    "claim": "正在看的笔记可附为Chat上下文；Chat可创建/编辑/组织",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-15",
+    "product": "Mem",
+    "url": "https://help.mem.ai/features/heads-up",
+    "claim": "打开或写笔记时显示相关时间线/主题；当前文档称不可自定义展示内容",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-16",
+    "product": "Mem",
+    "url": "https://get.mem.ai/product/agent",
+    "claim": "产品演示基于笔记、消息、日历跟进，并带相关材料；并非独立验收",
+    "evidence": "official_marketing_demo",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-17",
+    "product": "Mem",
+    "url": "https://help.mem.ai/features/version-history",
+    "claim": "历史版本可查看、比较和恢复",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-18",
+    "product": "Mem",
+    "url": "https://help.mem.ai/features/offline-mode-syncing",
+    "claim": "官方承诺离线本地保存、新建/编辑联网后同步；菜单显示状态",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-19",
+    "product": "Mem",
+    "url": "https://help.mem.ai/guides/bring-ai-context-to-mem-agent",
+    "claim": "审阅另一助手生成的摘要后粘贴，明确不是全量聊天导入或持续连接",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-20",
+    "product": "Voicenotes",
+    "url": "https://help.voicenotes.com/en/articles/10372858-how-to-use-ask-ai-in-voicenotes",
+    "claim": "旧版Ask/Create意图区分及问答历史；2025按钮位置不视为2026当前验收",
+    "evidence": "official_help_historical_ui",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-21",
+    "product": "Voicenotes",
+    "url": "https://help.voicenotes.com/en/articles/14336494-voicenotes-mcp",
+    "claim": "OAuth个人认证，四工具：搜、列表、全文转写、新建文字；无删除或发送工具",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-22",
+    "product": "Voicenotes",
+    "url": "https://help.voicenotes.com/en/articles/9220745-release-notes",
+    "claim": "2026移动改版、转写纠错上下文扩大、单条提问与完成通知",
+    "evidence": "official_changelog",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-23",
+    "product": "Granola",
+    "url": "https://www.granola.ai/security",
+    "claim": "手动录制、云转写/生成；不永久存音频；训练选择与加密边界",
+    "evidence": "official_policy",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-24",
+    "product": "Granola",
+    "url": "https://docs.granola.ai/help-center/getting-more-from-your-notes/chatting-with-your-meetings",
+    "claim": "聊天由会议/文件夹/勾选范围进入；聊天与分享的会议笔记分开",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-25",
+    "product": "Granola",
+    "url": "https://docs.granola.ai/help-center/getting-more-from-your-notes/workflows-in-chat",
+    "claim": "先可编辑草稿再确认发送/建事件，个人连接执行，断开不删除过去动作",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-26",
+    "product": "Granola",
+    "url": "https://docs.granola.ai/help-center/sharing/exporting-notes",
+    "claim": "CSV导出含摘要转写，但无摘要及已删笔记不包含，账户和过期下载限制",
+    "evidence": "official_help",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-27",
+    "product": "Nomi",
+    "url": "https://nomi.ai/updates/mind-map-2-0-bringing-nomi-memory-into-view/",
+    "claim": "2025-10-09版图谱/表格可编辑，高层概览是记忆的一层，按room隔离",
+    "evidence": "official_product_doc_historical",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-28",
+    "product": "Nomi",
+    "url": "https://nomi.ai/privacy-policy/",
+    "claim": "2026-04-27政策收集聊天与设定，不证明端侧或E2EE",
+    "evidence": "official_policy",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  },
+  {
+    "id": "AI-29",
+    "product": "Nomi",
+    "url": "https://nomi.ai/support/",
+    "claim": "支持入口指向Nomipedia并提供恢复已删角色等表单；不证明逐项遗忘完成",
+    "evidence": "official_support",
+    "accessed_at": "2026-10-30",
+    "independent_runtime_verification": false,
+    "internal_database_or_model_assumed": false
+  }
+]

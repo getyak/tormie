@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Preserve accepted metadata labels during tag navigation and immediately index explicit voice transcripts inside their existing transaction.
+- Pin patched collection validation so oversized bounded MCP arguments are rejected before element parsing.
+- Separate Notes gestures: swipe left from a closed card to reach the conversation, or right to reveal or fully invoke Reference while preserving the unsent source and draft.
+- Recover historical project plans and curated Memory/Agent research with explicit provenance and current-decision boundaries.
+
 - Restore conversational first-use guidance with account-owned progress and deliberate connection setup.
 - Add per-Agent remote MCP connections, lazy tool discovery and durable approvals for exact arguments; keep scoped tokens and legacy clients outside tool execution.
 - Make record hashtags open exact, paginated reading scopes with text search and a clearly labeled native cache fallback.

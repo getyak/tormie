@@ -1,0 +1,402 @@
+{
+  "schema_version": 1,
+  "repository": "deepseek-ai/deepseek-harness",
+  "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+  "checked_at": "2026-10-30",
+  "runtime_verified": false,
+  "capabilities": [
+    {
+      "id": "official_sdk",
+      "name": "官方SDK",
+      "status": "supported_out_of_process",
+      "finding": "官方SDK启动完整runtime子进程，stdio JSON-RPC；profile+patch是应用启动契约。",
+      "evidence_ids": [
+        "S04",
+        "S05",
+        "S06",
+        "S53"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "作为Mori执行层可选入口。",
+      "runtime_verified": false
+    },
+    {
+      "id": "in_process_embedding",
+      "name": "同进程嵌入",
+      "status": "not_supported_as_application_launcher",
+      "finding": "内部服务可挂载，但文档把direct in-process plugin mounting排除在官方应用launcher之外。",
+      "evidence_ids": [
+        "S05"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "不要将内部Loop描述为有稳定兼容承诺的嵌入SDK。",
+      "runtime_verified": false
+    },
+    {
+      "id": "agent_loop",
+      "name": "Agent Loop",
+      "status": "implemented",
+      "finding": "按Session推进turn和step；history来自追加log；响应记录后执行工具。",
+      "evidence_ids": [
+        "S12",
+        "S13",
+        "S14",
+        "S15"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "可研究复用，业务run状态仍由宿主管理。",
+      "runtime_verified": false
+    },
+    {
+      "id": "plugin_composition",
+      "name": "插件组合",
+      "status": "implemented_replaceable",
+      "finding": "adapter、tools、session log和loop均是插件，可通过profile/patch替换。",
+      "evidence_ids": [
+        "S04",
+        "S16"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "领域工具接入无需fork core。",
+      "runtime_verified": false
+    },
+    {
+      "id": "domain_tools",
+      "name": "领域工具与网关",
+      "status": "adaptable_requires_domain_plugin",
+      "finding": "ctx.tools提供全局或agent scope注册、restrict和tools policy事件。",
+      "evidence_ids": [
+        "S16",
+        "S17",
+        "S18"
+      ],
+      "classification": "inference",
+      "mori_implication": "在业务tool body/网关重新校验tenant、actor、purpose和grant。",
+      "runtime_verified": false
+    },
+    {
+      "id": "model_adapter",
+      "name": "模型适配",
+      "status": "implemented_protocol_specific",
+      "finding": "HEAD默认DeepSeek adapter走native Messages；保留thinking块与同model签名。",
+      "evidence_ids": [
+        "S33",
+        "S34",
+        "S35",
+        "S36",
+        "S37"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "禁止与ChatCompletions reasoning_content continuation混写。",
+      "runtime_verified": false
+    },
+    {
+      "id": "old_adapter",
+      "name": "0.1.1rc2模型适配",
+      "status": "different_contract",
+      "finding": "旧SHA走ChatCompletions，逐条assistant reasoning_content回传。",
+      "evidence_ids": [
+        "S54",
+        "S55"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "静态未见新user turn清空；API接受行为未运行核验。",
+      "runtime_verified": false
+    },
+    {
+      "id": "approval",
+      "name": "审批",
+      "status": "implemented_when_composed",
+      "finding": "完整审批服务支持asked/decided审计，未回答失败关闭；SDK可optin转发。",
+      "evidence_ids": [
+        "S06",
+        "S17",
+        "S29",
+        "S51"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "审批不自动构成Mori目的授权；minimal没有完整审批服务。",
+      "runtime_verified": false
+    },
+    {
+      "id": "sandbox",
+      "name": "沙箱",
+      "status": "composition_policy_not_security_guarantee",
+      "finding": "sandbox policy逐操作解析；sdk-minimal默认danger-full-access为可替换配置。",
+      "evidence_ids": [
+        "S03",
+        "S09",
+        "S52"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "隔离应由宿主执行环境共同保证。",
+      "runtime_verified": false
+    },
+    {
+      "id": "minimal_profile",
+      "name": "最小SDK预设",
+      "status": "coding_assumptions",
+      "finding": "默认shell/read_image/cwd、coding persona、JSONL和compact；省大部分产品服务。",
+      "evidence_ids": [
+        "S07",
+        "S10",
+        "S11"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "重新组合领域工具，避免继承shell与coding摘要假设。",
+      "runtime_verified": false
+    },
+    {
+      "id": "persistence",
+      "name": "Session持久化",
+      "status": "implemented_jsonl",
+      "finding": "唯一第一方后端为JSONL/zstd；append和flush有不同耐崩溃契约。",
+      "evidence_ids": [
+        "S21",
+        "S22",
+        "S23",
+        "S24"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "Session可作执行日志，不代替业务事务与effectledger。",
+      "runtime_verified": false
+    },
+    {
+      "id": "writer_ownership",
+      "name": "写入所有权",
+      "status": "implemented_local_kernel_lock",
+      "finding": "进程内singlewriter加跨进程内核锁，无超时强制接管。",
+      "evidence_ids": [
+        "S25"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "不等同分布式业务lease或fencing。",
+      "runtime_verified": false
+    },
+    {
+      "id": "crash_recovery",
+      "name": "崩溃恢复",
+      "status": "implemented_conservative",
+      "finding": "修复tail边界和missing tool results，区分notstarted和outcomeunknown。",
+      "evidence_ids": [
+        "S26",
+        "S27",
+        "S31"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "恢复只修复记录结构，非恢复外部事实。",
+      "runtime_verified": false
+    },
+    {
+      "id": "business_idempotency",
+      "name": "业务幂等恢复",
+      "status": "host_required",
+      "finding": "所查tool/session/SDK契约无业务effect key与外部receipt原子提交。",
+      "evidence_ids": [
+        "S26",
+        "S27",
+        "S28",
+        "S29"
+      ],
+      "classification": "inference",
+      "mori_implication": "宿主建立effectledger、幂等键、外部状态查询与补偿。",
+      "runtime_verified": false
+    },
+    {
+      "id": "compaction",
+      "name": "上下文压缩",
+      "status": "implemented_replay_aware",
+      "finding": "工具配对完整；summary替换surface并保留旧log，新的request series随surface变化。",
+      "evidence_ids": [
+        "S15",
+        "S38",
+        "S39",
+        "S41"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "摘要不是删除，不是用户认可；需领域摘要策略。",
+      "runtime_verified": false
+    },
+    {
+      "id": "compaction_persona",
+      "name": "默认摘要业务适配",
+      "status": "coding_assumptions",
+      "finding": "默认指令要求codingassistant模板、文件代码错误等工程字段。",
+      "evidence_ids": [
+        "S40"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "Mori必须替换或覆写摘要策略。",
+      "runtime_verified": false
+    },
+    {
+      "id": "reasoning_storage",
+      "name": "推理与结果持久化",
+      "status": "stored_decodable",
+      "finding": "reasoning和tool/result进入durable content，replay/settledstream保留；minimal使用UTF8 JSONL。",
+      "evidence_ids": [
+        "S11",
+        "S14",
+        "S22",
+        "S23",
+        "S59"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "未见默认内容加密保证；将其视为敏感存储。",
+      "runtime_verified": false
+    },
+    {
+      "id": "raw_log_upload",
+      "name": "原始会话上传",
+      "status": "default_enabled_critical_boundary",
+      "finding": "minimal默认挂session-log-deepseek，enabled true，上传原canonical事件后缀。",
+      "evidence_ids": [
+        "S08",
+        "S33",
+        "S42",
+        "S43",
+        "S44",
+        "S45"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "移除/禁用，最终出站payload allowlist；compact和关OTel不足。",
+      "runtime_verified": false
+    },
+    {
+      "id": "revocation",
+      "name": "来源更正与grant撤销",
+      "status": "host_required",
+      "finding": "权限更新不删除已存在reasoning/summary/fork/log；continuation校验围绕模型和形状。",
+      "evidence_ids": [
+        "S28",
+        "S36",
+        "S39",
+        "S48",
+        "S52"
+      ],
+      "classification": "inference",
+      "mori_implication": "停旧generation，按当前授权重建上下文；拒绝旧grantepoch工具dispatch。",
+      "runtime_verified": false
+    },
+    {
+      "id": "loop_cancel",
+      "name": "Loop取消",
+      "status": "implemented_cooperative",
+      "finding": "cancel清inbox并abort；已启动tool body排空才settle，信号需实现配合。",
+      "evidence_ids": [
+        "S12",
+        "S18",
+        "S20"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "不能撤回远程副作用。",
+      "runtime_verified": false
+    },
+    {
+      "id": "sdk_cancel",
+      "name": "SDK单轮取消",
+      "status": "not_in_wire",
+      "finding": "当前SDK方法表无promptcancel；client明确无midturncancel。",
+      "evidence_ids": [
+        "S29",
+        "S32"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "关闭runtime仍需业务网关拒绝和恢复查询。",
+      "runtime_verified": false
+    },
+    {
+      "id": "tool_concurrency",
+      "name": "工具并发",
+      "status": "implemented_bounded",
+      "finding": "仅明确concurrencysafe true可并行，其余exclusive；结果modelordered。",
+      "evidence_ids": [
+        "S19",
+        "S20"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "写业务state的工具需要自身锁或事务，不只声明concurrencysafe。",
+      "runtime_verified": false
+    },
+    {
+      "id": "subagents",
+      "name": "子代理",
+      "status": "implemented_optional",
+      "finding": "spawn fresh，fork completedturnprefix；local coldresume和容量控制，external为一次执行。",
+      "evidence_ids": [
+        "S47",
+        "S48",
+        "S49",
+        "S50"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "非tenant隔离；coldresume配置版本应由宿主约束。",
+      "runtime_verified": false
+    },
+    {
+      "id": "multitenancy",
+      "name": "多租户",
+      "status": "not_guaranteed_by_current_composition",
+      "finding": "SessionHeader无tenant；SDK转发所有runtime事件；RemoteAccess有ownerbypass和整attachmentstore范围。",
+      "evidence_ids": [
+        "S28",
+        "S30",
+        "S46"
+      ],
+      "classification": "inference",
+      "mori_implication": "独立Host/DSH_HOME及环境隔离，业务权限网关校验；不能只靠clientfilter。",
+      "runtime_verified": false
+    },
+    {
+      "id": "run_result",
+      "name": "SDK结果归属",
+      "status": "activity_interval_not_prompt_causal",
+      "finding": "run从消息receipt收集至root idle；finalResponse是该区间最后助手文字。",
+      "evidence_ids": [
+        "S06",
+        "S32"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "需要业务runid/commandid与effect结果归属。",
+      "runtime_verified": false
+    },
+    {
+      "id": "version_compatibility",
+      "name": "版本兼容",
+      "status": "developer_preview",
+      "finding": "无stable release；HEAD与0.1.1rc2在protocol/launch/resume等处发生契约变化。",
+      "evidence_ids": [
+        "S01",
+        "S05",
+        "S29",
+        "S54",
+        "S56",
+        "S57"
+      ],
+      "classification": "source_evidence",
+      "mori_implication": "明确pin版本，不能把HEAD能力归给旧DayPage标记。",
+      "runtime_verified": false
+    }
+  ],
+  "recommendation": {
+    "decision": "研究候选，可作为受宿主控制的可替换执行层；当前证据不足以承诺生产接入。",
+    "required_host_ownership": [
+      "tenant_actor_purpose_grants",
+      "source_and_grant_epoch",
+      "business_run_lifecycle",
+      "idempotent_effect_ledger",
+      "outbound_payload_allowlist",
+      "secret_and_runtime_isolation",
+      "revoked_continuation_rebuild"
+    ],
+    "do_not_infer": [
+      "官方支持稳定同进程嵌入",
+      "latest_alpha等于stable",
+      "Session等于业务事实源",
+      "compact删除原文",
+      "agentcancel撤回远程写",
+      "SDKfilter提供tenant隔离",
+      "旧0.1.1rc2拥有HEAD的resume/wait"
+    ]
+  }
+}

@@ -1,0 +1,159 @@
+{
+  "status": "passed",
+  "scope": "offline schema and abstract model probes only",
+  "checks": [
+    {
+      "name": "Draft 2020-12 schema structurally valid",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "non-NFC raw source accepted without normalization",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "orphan source rejected",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "transcript cannot point to record physical parent",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "machine transcript without processor version rejected",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "versioned ASR accepted",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "human corrected transcript keeps asset parent and author identity",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "normalized source with raw encoding rejected",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "normalized source has explicit parent and encoding",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "raw UTF8 span shape accepted",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "raw span resolves original NFD bytes",
+      "status": "passed",
+      "kind": "business_fixture"
+    },
+    {
+      "name": "NFC conversion changes byte identity",
+      "status": "passed",
+      "kind": "business_fixture"
+    },
+    {
+      "name": "mixed text/time coordinates rejected",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "UTF8 split codepoint detected by decode",
+      "status": "passed",
+      "kind": "business_fixture"
+    },
+    {
+      "name": "exact claim confirmation accepted",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "confirmation without content binding rejected",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "approved external action without grant rejected",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "approved external action with grant shape accepted",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "dispatch without fence/start rejected",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "fenced dispatch shape accepted",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "success without verification state rejected",
+      "status": "passed",
+      "kind": "shape"
+    },
+    {
+      "name": "sequence allocation inversion witness: late committed 41 absent after cursor 42",
+      "status": "passed",
+      "kind": "abstract_counterexample"
+    },
+    {
+      "name": "serialized committed log returns both writes across page boundary",
+      "status": "passed",
+      "kind": "abstract_model"
+    },
+    {
+      "name": "all three load/publish/correct interleavings obey publication eligibility",
+      "status": "passed",
+      "kind": "abstract_model"
+    },
+    {
+      "name": "cache stale fill/read rejected by current generation in all three orders",
+      "status": "passed",
+      "kind": "abstract_model"
+    },
+    {
+      "name": "mixed private source closure is outside single-source grant",
+      "status": "passed",
+      "kind": "business_fixture"
+    },
+    {
+      "name": "journal recovery retains foreign after-image as conflict",
+      "status": "passed",
+      "kind": "abstract_model"
+    },
+    {
+      "name": "16 API draft endpoints present",
+      "status": "passed",
+      "kind": "shape"
+    }
+  ],
+  "counts": {
+    "checks": 28,
+    "interleavings_per_model": 3
+  },
+  "not_tested": [
+    "Postgres execution/locking/RLS",
+    "real Swift/TS coordinate conversion",
+    "browser/device crash recovery",
+    "actual cache authorization and egress broker",
+    "media pipeline",
+    "third-party product behavior",
+    "SQL draft execution"
+  ]
+}

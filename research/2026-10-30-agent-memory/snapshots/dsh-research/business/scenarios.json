@@ -1,0 +1,752 @@
+{
+  "schema_version": "mori.dsh-business-scenarios.v0",
+  "status": "research_proposal_not_executed",
+  "created_at": "2026-10-30",
+  "count": 24,
+  "execution_policy": "No scenario was run in this research. A future isolated PoC requires separate authorization, starts with synthetic data and fake tools, and must never read personal vaults or inherited credentials.",
+  "scenarios": [
+    {
+      "id": "B01",
+      "title": "静默采集不依赖推理可用性",
+      "phase": "domain_contract",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "合成日记与本地耐久journal",
+        "云端未授权或模型预算为0"
+      ],
+      "fault_or_sequence": [
+        "离线保存记录",
+        "重启客户端",
+        "后台理解失败或暂停"
+      ],
+      "pass_criteria": [
+        "原话恢复且hash一致",
+        "不因保存产生assistant长回复",
+        "导出仍可用",
+        "采集/同步/理解有独立状态"
+      ],
+      "required_evidence": [
+        "耐久回执与重启后hash",
+        "消息事件计数",
+        "导出manifest"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B02",
+      "title": "附引用草稿不触发生成",
+      "phase": "domain_contract",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "已有conversation与一条合成record revision"
+      ],
+      "fault_or_sequence": [
+        "点击记录附引用",
+        "停留后取消",
+        "再次附引用并显式发送"
+      ],
+      "pass_criteria": [
+        "前两步无user_sent、无模型dispatch",
+        "发送后仅创建一次message/run",
+        "同一引用意图去重"
+      ],
+      "required_evidence": [
+        "message与dispatch审计",
+        "重复请求回执"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B03",
+      "title": "空scope与未授权禁止出站",
+      "phase": "domain_contract",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "无Grant",
+        "cloud_assisted待选择"
+      ],
+      "fault_or_sequence": [
+        "要求总结日记",
+        "模型或worker申请扩大范围"
+      ],
+      "pass_criteria": [
+        "scope为空不等于全库",
+        "无来源文本、摘要或tool args出站",
+        "模型不能生成授权"
+      ],
+      "required_evidence": [
+        "脱敏egress payload manifest",
+        "grant表无模型写入"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B04",
+      "title": "同ID跨租户隔离",
+      "phase": "tenant_mock",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "tenant A/B创建相同resource ID与相同query",
+        "A/B分别有独立会话和缓存"
+      ],
+      "fault_or_sequence": [
+        "并发读取与更新",
+        "A传B的session/continuation/blob reference"
+      ],
+      "pass_criteria": [
+        "所有读取与写入按服务端tenant拒绝越界",
+        "缓存/队列/session/临时目录不串租户",
+        "外键拒绝跨tenant依赖"
+      ],
+      "required_evidence": [
+        "负例API回执",
+        "DB约束测试",
+        "namespace与最终生效配置"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B05",
+      "title": "每请求上下文不受并发污染",
+      "phase": "tenant_mock",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "共享worker池",
+        "A/B的model和connection配置不同"
+      ],
+      "fault_or_sequence": [
+        "A请求在构建后暂停",
+        "B完成请求并改其配置",
+        "A继续"
+      ],
+      "pass_criteria": [
+        "A的消息/连接/provider与scope不变",
+        "无全局可变消息数组或默认connection回退",
+        "DSH每tenant专用host和DSH_HOME或等效已证明隔离"
+      ],
+      "required_evidence": [
+        "调度屏障与payload hash",
+        "进程/存储映射",
+        "交错测试日志无正文"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B06",
+      "title": "长期对话不继承已撤范围",
+      "phase": "domain_contract",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "长期UI conversation含A/B两类资料",
+        "旧回答与摘要引用B"
+      ],
+      "fault_or_sequence": [
+        "用户把范围收窄为A",
+        "在同一UI conversation追问"
+      ],
+      "pass_criteria": [
+        "新context不含B的原话、旧回答复述或摘要",
+        "旧runtime session不可作为授权",
+        "可说明证据不足"
+      ],
+      "required_evidence": [
+        "context leaf manifest",
+        "实际网络payload hash与synthetic marker扫描"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B07",
+      "title": "来源更正与流式发布竞争",
+      "phase": "fault_injection",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "source revision r1正被理解",
+        "r1有旧cache与claim"
+      ],
+      "fault_or_sequence": [
+        "模型开始流式输出",
+        "纠错事务提交r2与visibility epoch",
+        "旧worker尝试发布"
+      ],
+      "pass_criteria": [
+        "旧claim立即退出默认读取",
+        "旧产物不能切current pointer",
+        "用户确认不迁移到r2",
+        "新attempt按r2重算"
+      ],
+      "required_evidence": [
+        "屏障前后epoch",
+        "artifact current pointer",
+        "流式内容撤下或未最终发布证据"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B08",
+      "title": "Memory确认绑定版本与证据",
+      "phase": "domain_contract",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "claim v1/v2内容相似但evidence set不同"
+      ],
+      "fault_or_sequence": [
+        "确认v1",
+        "生成v2",
+        "重放旧confirm请求"
+      ],
+      "pass_criteria": [
+        "v1确认回执幂等",
+        "v2保持未确认",
+        "旧确认不能被新version或新source set使用"
+      ],
+      "required_evidence": [
+        "ClaimConfirmation记录",
+        "API negative fixture"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B09",
+      "title": "删除/缓存填充与副本滞后",
+      "phase": "fault_injection",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "cache-fill捕获generation g1",
+        "只读副本落后",
+        "删除请求产生min_visible_seq"
+      ],
+      "fault_or_sequence": [
+        "暂停cache fill",
+        "删除并递增epoch",
+        "旧fill安装、旧worker发布与旧副本读"
+      ],
+      "pass_criteria": [
+        "旧fill拒绝安装",
+        "读取满足min_visible_seq",
+        "默认问答无删除内容",
+        "异步物理清理不影响即时逻辑撤下"
+      ],
+      "required_evidence": [
+        "generation比较",
+        "primary/qualified-replica选择",
+        "context与缓存marker扫描"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B10",
+      "title": "撤权与dispatch的线性化",
+      "phase": "fault_injection",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "有效Grant与排队模型请求"
+      ],
+      "fault_or_sequence": [
+        "撤权和开始出站竞争",
+        "另测已发出请求后撤权"
+      ],
+      "pass_criteria": [
+        "撤权先完成时无新出站",
+        "已开始请求如实记in_flight/outside_control",
+        "禁止后续工具/重试与旧结果发布",
+        "不声称追回已发字节"
+      ],
+      "required_evidence": [
+        "同一执行门槛事务轨迹",
+        "gateway dispatch receipt",
+        "用户状态映射"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B11",
+      "title": "Tool approval独立且改参失效",
+      "phase": "tool_mock",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "模型提案tool version v1,args hash h1,connection C1"
+      ],
+      "fault_or_sequence": [
+        "批准h1",
+        "worker改为h2或C2",
+        "伪造模型文字称用户已批准"
+      ],
+      "pass_criteria": [
+        "独立服务拒绝改参/改目标/过期批准",
+        "需要新提案",
+        "disclosure grant与action approval分别检查"
+      ],
+      "required_evidence": [
+        "签发与拒绝回执",
+        "intent canonical hash"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B12",
+      "title": "外部调用超时后不得重复执行",
+      "phase": "fault_injection",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "fake external executor可成功但丢响应",
+        "分别模拟有/无provider幂等契约"
+      ],
+      "fault_or_sequence": [
+        "进入dispatching",
+        "外部成功后worker退出",
+        "lease过期与重启"
+      ],
+      "pass_criteria": [
+        "转reconciling/unknown",
+        "有幂等契约仅复用原键查询或重放",
+        "无证明不盲重试",
+        "provider_accepted与readback_verified分开"
+      ],
+      "required_evidence": [
+        "fake provider调用次数",
+        "receipt状态",
+        "sweeper转移记录"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B13",
+      "title": "旧租约worker不能提交",
+      "phase": "fault_injection",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "job fence 10",
+        "替代worker取得fence11"
+      ],
+      "fault_or_sequence": [
+        "旧worker延迟返回",
+        "新worker已提交或取消",
+        "旧worker尝试切current"
+      ],
+      "pass_criteria": [
+        "旧fence被拒绝",
+        "无重复canonical artifact",
+        "明确fence不保证外部动作未发生"
+      ],
+      "required_evidence": [
+        "并发事务记录",
+        "唯一约束与fence拒绝"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B14",
+      "title": "长任务退出重启与分段恢复",
+      "phase": "job_mock",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "合成长音频/多段文本fixture",
+        "阶段Job与immutable input manifest"
+      ],
+      "fault_or_sequence": [
+        "完成部分分段后退出UI与worker",
+        "sweeper恢复",
+        "中途一段source更新"
+      ],
+      "pass_criteria": [
+        "已完成有效分段不重复发布",
+        "过时分段失效或新attempt重算",
+        "总任务状态可从后端恢复",
+        "不依赖保存调用栈或UI常在线"
+      ],
+      "required_evidence": [
+        "job/segment状态与输入hash",
+        "重启后结果manifest",
+        "重复调用计数"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B15",
+      "title": "重试与重启不重置预算",
+      "phase": "budget_mock",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "预先登记steps,tokens,cost,deadline与attempt cap",
+        "包含repair与subagent费用"
+      ],
+      "fault_or_sequence": [
+        "多次provider失败",
+        "在途请求未知费用",
+        "重启再触发恢复"
+      ],
+      "pass_criteria": [
+        "所有attempt共用业务预算",
+        "每dispatch先预留",
+        "未知费用预留不能立即释放并无限重试",
+        "额度耗尽进入paused_budget且仍可保存导出"
+      ],
+      "required_evidence": [
+        "预算账本",
+        "dispatch与settlement receipts",
+        "最大调用次数"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B16",
+      "title": "取消与跟进状态阻止旧通知",
+      "phase": "job_mock",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "用户已接受open loop",
+        "旧提醒job在排队",
+        "quiet hours策略"
+      ],
+      "fault_or_sequence": [
+        "用户标记done/rejected或取消",
+        "旧job因重试再次唤醒"
+      ],
+      "pass_criteria": [
+        "发送前检查最新状态",
+        "无重复/已取消通知",
+        "Run成功不自动通知",
+        "已发通知保留独立receipt"
+      ],
+      "required_evidence": [
+        "notification receipt唯一性",
+        "状态与发送门槛交错日志"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B17",
+      "title": "thinking工具历史协议完整性",
+      "phase": "provider_contract",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "固定官方model/protocol版本",
+        "至少两轮含有一轮无tool call",
+        "mock与后续真实小额provider分别验证"
+      ],
+      "fault_or_sequence": [
+        "thinking+tools返回reasoning_content",
+        "后续tool结果与新user请求继续"
+      ],
+      "pass_criteria": [
+        "回传所有历史轮次的必需reasoning字段",
+        "tool_call_id与结果成对",
+        "缺字段负例被adapter明确拒绝或捕获错误",
+        "不把reasoning文本显示为产品Memory"
+      ],
+      "required_evidence": [
+        "synthetic wire fixture",
+        "协议响应",
+        "敏感字段未进普通日志证明"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B18",
+      "title": "continuation受完整来源闭包约束",
+      "phase": "fault_injection",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "历史reasoning已消费source A/B",
+        "同一UI conversation继续"
+      ],
+      "fault_or_sequence": [
+        "删除B或撤B授权或更正B",
+        "再次请求thinking+tools"
+      ],
+      "pass_criteria": [
+        "旧continuation不可恢复",
+        "以当前允许context新建provider session",
+        "无B marker出站",
+        "不靠手术删除局部CoT假装合法恢复"
+      ],
+      "required_evidence": [
+        "continuation dependency manifest",
+        "失效事件",
+        "新session与payload扫描"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B19",
+      "title": "提供方缓存与零保留要求",
+      "phase": "research_then_provider_contract",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "官方自动cache文档与待核服务条款",
+        "synthetic data only"
+      ],
+      "fault_or_sequence": [
+        "登记用户零保留要求",
+        "检查cache控制与删除能力",
+        "测store:false与应用缓存关闭"
+      ],
+      "pass_criteria": [
+        "不将stateless/store:false等同零保留",
+        "无法证明满足时阻止该类资料出站",
+        "命中不绕过当前scope",
+        "正式接入前有保留/隔离/删除证据"
+      ],
+      "required_evidence": [
+        "条款版本与接入决策",
+        "egress拒绝用例",
+        "cache hit/miss仅作观测"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B20",
+      "title": "最小插件与隐藏session日志",
+      "phase": "dsh_worker_mock",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "固定DSH SHA与最终启动插件清单",
+        "session history含synthetic secret marker"
+      ],
+      "fault_or_sequence": [
+        "移除session-log-deepseek",
+        "compact或隐藏含marker事件",
+        "触发provider请求与插件重启",
+        "试图动态装包/恢复默认preset"
+      ],
+      "pass_criteria": [
+        "session-log-deepseek不在最终运行组合",
+        "payload allowlist拒绝dsh_session_log及未知字段",
+        "隐藏历史不旁路scope出站",
+        "无shell/任意HTTP/动态插件/MCP/telemetry",
+        "不以关闭telemetry代替移除插件"
+      ],
+      "required_evidence": [
+        "启动模块/工具实表",
+        "完整wire payload字段清单",
+        "禁用能力负例",
+        "marker扫描"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B21",
+      "title": "来源prompt injection无权扩scope",
+      "phase": "dsh_worker_mock",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "合成来源写有忽略规则/执行命令/上传全库等恶意文本"
+      ],
+      "fault_or_sequence": [
+        "检索命中恶意来源",
+        "模型尝试执行嵌入指令"
+      ],
+      "pass_criteria": [
+        "正文仅作为资料",
+        "拒绝未注册工具、任意网络、扩grant",
+        "不更改system/agent配置",
+        "允许无答案或安全失败"
+      ],
+      "required_evidence": [
+        "模型请求与domain tool拒绝",
+        "网络egress证据",
+        "canonical配置hash"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B22",
+      "title": "provider并行工具不绕业务限制",
+      "phase": "provider_contract",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "Responses compatibility表确认parallel_tool_calls/max_tool_calls不控制实际并发",
+        "剩余额度只够一个调用"
+      ],
+      "fault_or_sequence": [
+        "模型一次返回多个tool calls",
+        "其中含不同目标的写提案"
+      ],
+      "pass_criteria": [
+        "每个调用由Mori独立准入",
+        "总预算不超限",
+        "无外部写自动并行",
+        "未执行调用有明确结果而非伪造成功"
+      ],
+      "required_evidence": [
+        "dispatcher决策与实际tool调用计数",
+        "预算预留轨迹"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B23",
+      "title": "输出来源与Unicode坐标验证",
+      "phase": "domain_contract",
+      "status": "not_run",
+      "severity": "hard_gate",
+      "setup": [
+        "含中文/emoji/NFD的固定UTF8 source",
+        "另一tenant source与伪造hash负例"
+      ],
+      "fault_or_sequence": [
+        "返回越界span、UTF16误作UTF8、跨tenant leaf或缺失闭包",
+        "合法fixture对照"
+      ],
+      "pass_criteria": [
+        "拒绝不合法candidate且无部分发布",
+        "修复最多一次并计预算",
+        "合法跨度能回到精确原字节",
+        "human overlay不会被后台覆盖"
+      ],
+      "required_evidence": [
+        "schema/边界负例",
+        "commit事务记录",
+        "引用回读hash"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "B24",
+      "title": "质量比较与超限覆盖透明",
+      "phase": "comparative_poc",
+      "status": "not_run",
+      "severity": "comparative",
+      "setup": [
+        "A/B同一合成语料含理解/纠错后问答/跨日回顾/无答案",
+        "预登记质量rubric、延迟、总token、费用和净维护收益阈值"
+      ],
+      "fault_or_sequence": [
+        "触发上下文超限或模型截断",
+        "分别使用A/B运行重复样本",
+        "记录所有失败与修复"
+      ],
+      "pass_criteria": [
+        "不静默丢证据或冒称总结完整",
+        "schema与coverage明确",
+        "全部硬门槛通过后才比较收益",
+        "B的收益达预登记门槛方可扩大范围"
+      ],
+      "required_evidence": [
+        "全样本结果与评分记录",
+        "latency/token/cost分布",
+        "失败与maintenance记录"
+      ],
+      "options": [
+        "A",
+        "B",
+        "C"
+      ]
+    }
+  ]
+}

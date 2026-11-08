@@ -1,0 +1,2080 @@
+{
+  "schema_version": 1,
+  "review_date": "2026-11-08",
+  "scope": "Curated publication of the 209 pre-existing untracked files; manifest itself and newly written review/gesture records are not baseline entries. All paths are repository-relative.",
+  "original_files": 209,
+  "original_bytes": 3433199,
+  "published_original_files": 91,
+  "retained_local_files": 118,
+  "original_integrity": "All 181 original import snapshot hashes and byte lengths were checked before publication edits.",
+  "historical_validation_boundary": "Retained snapshot CHECKSUMS/VALIDATION/results describe their original complete source bundles. Only published_sha256/published_bytes below inventory the curated files.",
+  "privacy": "Original bytes retained in private ignored local storage; workstation paths replaced with relative pointers or opaque historical-source identifiers.",
+  "execution_boundary": "Archived Python and SQL are inspected research evidence, not maintained setup, migrations or tests; none was executed.",
+  "files": [
+    {
+      "path": "docs/agent-module-2026-10-31.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 7026,
+      "original_sha256": "d613a76d6e6c09c7d3c09f578dee0c5a6c727911130c9444276905b12a266bd7",
+      "published_bytes": 7321,
+      "published_sha256": "4108bc5bd9438de7bf8c7b800fd38bac1f99ddc817c2d084adb998ef7188fee6",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/ios-polish-2026-10-30.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 11071,
+      "original_sha256": "1dd9f58cb69ebf7327131cad1a70e16fb0222368ae838df74960d485962c85ea",
+      "published_bytes": 11366,
+      "published_sha256": "bdff86f223e081d8738fc282293d7a9e46e518f750e3b0b0adcdae26197aa4f7",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/research/README.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 1094,
+      "original_sha256": "2b79168c13895d4e55a0aa3d1380c4c304b2d50e6457389d0f84bfe8c2d2b786",
+      "published_bytes": 1449,
+      "published_sha256": "54a2853824dc18988beb69d4eb61153b7fd1624856e5b6ae2f87b1cba33c6bc1",
+      "transformations": [
+        "current_authority_or_publication_scope_correction"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-30-card-workspace.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 1931,
+      "original_sha256": "f18254dcdf20993a13a2e7b4ff32f7ba1bdc0850274e213626d3fdfc840bf853",
+      "published_bytes": 2232,
+      "published_sha256": "015475029aff38a1d1ce8d76bb687953582f71b4555e28707d1919d25c7e4ba7",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-30-chat-media-polish.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 1956,
+      "original_sha256": "8a4969b9f8a60a9c74b9e4755cbe249d7332efbdc0638905049f4315eca08aa4",
+      "published_bytes": 2257,
+      "published_sha256": "ec622dedb63fbc61caa53c5d9e376effed82f750e54344aba16bdb18718db7c4",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-30-companion-brand-integration.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 3771,
+      "original_sha256": "daa33d6556eb4909c6b74cc94d2e445e0a4995eee562318c9287f29e195842ed",
+      "published_bytes": 4072,
+      "published_sha256": "d89c6fdba0724d290680ca89e0e8b64d64ad74ff4356f19601394148ed5dbe4e",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-30-ios-polish.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 2744,
+      "original_sha256": "ad8ef17575a60294d73bc8bef453ba6a3380bb31d5478ab489a321eed6cda054",
+      "published_bytes": 3045,
+      "published_sha256": "a54332a6546eb8ef4e5995e0dfd9e614fbf028c105de376ee88aa4fc3631e6e9",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-30-perceived-quality-refinement.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 2684,
+      "original_sha256": "030bd63bb7a68c755d625cfe1a0e51302f621da6172d7f00c81f487b86f22a73",
+      "published_bytes": 2985,
+      "published_sha256": "9e8ece788dedcc11b45e0391fdf4345318d4fbc2c5a4f3d3d7a0097d68d82905",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-30-project-foundation.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 3404,
+      "original_sha256": "32e8b81a8f7717d7b2764a6f139c31251aa3898e486dec8fb7dd2f680d8151b1",
+      "published_bytes": 3705,
+      "published_sha256": "4a759c9ba54a1b0b814d38d6a845daf0f96e3959f944b00a6db981f173db08e8",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-30-quiet-workspace-iteration.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 2900,
+      "original_sha256": "d13376c09647a8ca1cb79dc1b9f3c14effd5724a700188eb330035ecb4be77c7",
+      "published_bytes": 3201,
+      "published_sha256": "d7708059f08e0d4cb4133d4ff17a46e31c7c739ee6d49aedc90dc3382fd4762b",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-30-shared-product.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 2293,
+      "original_sha256": "1e05095a7025778542be0a5abee266fe1707df13c6f642b7f520cf7fe0d315fd",
+      "published_bytes": 2594,
+      "published_sha256": "5f1c91b7d0de955c1351ec98ce0df3c2ad04d2b5e4f88723ed01c4de11e77b85",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-30-shared-sign-in.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 3021,
+      "original_sha256": "eeaa3e9cc7b639a1914ed16bf3d478cd4e98d7df58cbd29ac9ab80bb8fe06cc4",
+      "published_bytes": 3322,
+      "published_sha256": "42dbd66be9d3508d225080a948ba8956e273904ab1740e37a1ede8c91bdd2c72",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-30-workspace-content-polish.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 5152,
+      "original_sha256": "1b2add553474afcc472ff2bed788576a3aab8afb9f436c86f1386828ee792e54",
+      "published_bytes": 5453,
+      "published_sha256": "52b2585cc2497d93633d4ea3d8bd1c48a1842b370508071d07faae2440af2986",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-31-native-compact-capture.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 2847,
+      "original_sha256": "36759572b7830177fd266a421603278e14ac80ca5c62e6b4681e1b9e45227b27",
+      "published_bytes": 3148,
+      "published_sha256": "618303971aa4ebdecf104219a8c6736a2a8d9312e776edd0fcf825f4b4831df1",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-10-31-tormie-space.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 3634,
+      "original_sha256": "9d24062e62b1c75bb6eb3d530ae8fc712d36c7bfabdd993f72dcd72c13f0cf3f",
+      "published_bytes": 3935,
+      "published_sha256": "e2012606a1de91b86dcc433b79cfb8c7fa7c41c84dfa03d8e3d6b6f0303b638c",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-11-01-direct-voice-and-sheet-dismiss.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 2670,
+      "original_sha256": "744bbbf3baddf3f12b20ffa44cb2482f8f746dc3acddf2ec278b804ebd682d25",
+      "published_bytes": 2971,
+      "published_sha256": "10565cf2965e28c5ff78e76425d9addead99abb8528786862f83e6210ece0ed5",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/plans/2026-11-01-native-capture-polish.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 2001,
+      "original_sha256": "92efbba67ca70750550f79915dac3d9084aa8257210ad649ba0a3486f4d5fc39",
+      "published_bytes": 2302,
+      "published_sha256": "4772cff02dfcec67fc9ef7562bc06850f033c250a9b3c75233818e14a9f25750",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/specs/2026-10-30-project-foundation-design.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 3859,
+      "original_sha256": "77475f4a85142c0005bb6bb706c04710c09b0c20de73e3ce64ad49413843f8fd",
+      "published_bytes": 4160,
+      "published_sha256": "cd898f739fc3bb7835231b2d05ffbd82bbc0b352b9ba1ab41d07acbb91a966d2",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/specs/2026-10-31-native-compact-capture-design.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 2040,
+      "original_sha256": "b33a5682740d61131203cb8c7d0404415dc641e76b7db77a0a06782feffeb31e",
+      "published_bytes": 2341,
+      "published_sha256": "746e198ccb4def63da841eeda913ff3981b4fc92fe2883f8c678ddca45e520e9",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "docs/superpowers/specs/2026-10-31-tormie-space-design.md",
+      "category": "historical_project_document",
+      "publish": true,
+      "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
+      "bytes": 3439,
+      "original_sha256": "5a053d62e5682ae78fd1425e6270f4b230382aa8c5dbd7efa13a469e1bb6c026",
+      "published_bytes": 3740,
+      "published_sha256": "47df9535c7a8482fc97d7be141740535aa47f02291a89e6458cab9b4e266492f",
+      "transformations": [
+        "historical_scope_banner"
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/ACCEPTANCE-CHECKLIST.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 1408,
+      "original_sha256": "4fd6696fbd901bbca4ce6db74327a7821e5ad1e0a787fd8482929bd02209ab35",
+      "published_bytes": 1451,
+      "published_sha256": "464e539c33258bbbc6ee512cdf71329cd5f0f6bc3da3dd34f153b1dd5eb2f2bd",
+      "transformations": [
+        "current_authority_or_publication_scope_correction"
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/ASSEMBLED-REVIEW.json",
+      "category": "original_import_administration",
+      "publish": false,
+      "reason": "Original 181-file full-import inventory/review contains obsolete publication assumptions or local artifact metadata; keep as local original and publish a new curated manifest.",
+      "bytes": 13403,
+      "original_sha256": "ef1662feaf9b92c418af35077e97c331d60f11b57538f48f5b3a7805de4c9b89"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/IMPLEMENTATION-GUIDE.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 14988,
+      "original_sha256": "c75aaf5ec04f776ce532aa62de8d61f578206349ad516416ec6bd0fc3a2f16ac",
+      "published_bytes": 15586,
+      "published_sha256": "a9f5aeacbf34f8e65c2ae0e3a19090721eb0ef56ce03b8bae5b2220b789fc64a",
+      "transformations": [
+        "current_authority_or_publication_scope_correction"
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/IMPORT-MANIFEST.json",
+      "category": "original_import_administration",
+      "publish": false,
+      "reason": "Original 181-file full-import inventory/review contains obsolete publication assumptions or local artifact metadata; keep as local original and publish a new curated manifest.",
+      "bytes": 103211,
+      "original_sha256": "e21f479c163c0a9d3a7d5b59dc4c75c93d452d23a708cc7552a791faf2c0ae1a"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/IMPORT-REVIEW.json",
+      "category": "original_import_administration",
+      "publish": false,
+      "reason": "Original 181-file full-import inventory/review contains obsolete publication assumptions or local artifact metadata; keep as local original and publish a new curated manifest.",
+      "bytes": 25121,
+      "original_sha256": "375223c05d91a09280da692a581cb47b3019d2e60709cd499d0ed58dab288727"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/IMPORT-VALIDATION.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 744,
+      "original_sha256": "7cf3e0726fe148bd59dea658fdd71e0a55a68664016c2e75e710ca5db4538802",
+      "published_bytes": 1175,
+      "published_sha256": "32345426258e9dd53620ffadb966a127f47c1c850ff735752e5f5a0def80b63a",
+      "transformations": [
+        "current_authority_or_publication_scope_correction"
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/PROJECT-BRIEF.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 3414,
+      "original_sha256": "ddb344b82cd0d1d869130ca31b6ff337bef99b61d3bca0aa8ce09e1d17dc5004",
+      "published_bytes": 3414,
+      "published_sha256": "ddb344b82cd0d1d869130ca31b6ff337bef99b61d3bca0aa8ce09e1d17dc5004",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/README.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 6801,
+      "original_sha256": "94971586c0db76d724b26dda605197bed569d12cadb17705b67060825f229978",
+      "published_bytes": 7692,
+      "published_sha256": "423cb83739499d7a92a1b5dbd8c2d1f30d4d44fb059679b56e222975a671d092",
+      "transformations": [
+        "current_authority_or_publication_scope_correction"
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/HANDOFF.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 5682,
+      "original_sha256": "758d6aa82b57efc9de5dde44bbb034c748442eb62652be74abc1acefee6e8e52",
+      "published_bytes": 4650,
+      "published_sha256": "8b36f88c99a5713d67bea56e4f0ffc767022ef535a459b26f3dbba7c64b17fec",
+      "transformations": [
+        {
+          "workstation_pointer_sanitization": {
+            "resolved_relative_pointers": 7,
+            "opaque_local_source_pointers": 2
+          }
+        }
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/REPORT.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 29853,
+      "original_sha256": "6053b93cbd2789c3b7fb49d50f8940c2e94a0d1c3092309f73cc082c1016b2c4"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/REPORT.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 29853,
+      "original_sha256": "3b7aaf4c1f5a7c32aced933c9dcf63c5ef1cc61645f8b6d959eb631d014f6e34",
+      "published_bytes": 28677,
+      "published_sha256": "b4a25361347046dd7afd1a5316c2f4b811ae759e6ecee99f410a0b7a73c8f64c",
+      "transformations": [
+        {
+          "workstation_pointer_sanitization": {
+            "resolved_relative_pointers": 0,
+            "opaque_local_source_pointers": 21
+          }
+        }
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/SEQUENCES.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 2936,
+      "original_sha256": "b1bbb9d3fd734997855696819a8ab6b34c2bc5d3509d235ff5da613da1f4c2b8",
+      "published_bytes": 2936,
+      "published_sha256": "b1bbb9d3fd734997855696819a8ab6b34c2bc5d3509d235ff5da613da1f4c2b8",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/TONE-COMPARISON.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 40371,
+      "original_sha256": "98664d02752c89e64b7880382e4f5d7dfd6d6e7ed6b81b5075b8d30ad0bcf2f8"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/TONE-REVIEW.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 2073,
+      "original_sha256": "f71014f5f8c46a4ea6aa6fcc4840e454f70fbadae06da6a590544e5b72bd6c85"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/api-events.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 7109,
+      "original_sha256": "f6a23953b3ee6bbcc70a6345cb3eed8eeded25033176c8d2036193f5cee3d679",
+      "published_bytes": 7109,
+      "published_sha256": "f6a23953b3ee6bbcc70a6345cb3eed8eeded25033176c8d2036193f5cee3d679",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/examples.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 4582,
+      "original_sha256": "65170c05034eb4a77fcd95c699d178ccb50795d65bea73820b19af36130e7569",
+      "published_bytes": 4582,
+      "published_sha256": "65170c05034eb4a77fcd95c699d178ccb50795d65bea73820b19af36130e7569",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/schema.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 17985,
+      "original_sha256": "66d7c7e852ac9af62c3539470baa16fd3f73c6782d2c4ddaf564d27a86b7dd12",
+      "published_bytes": 17985,
+      "published_sha256": "66d7c7e852ac9af62c3539470baa16fd3f73c6782d2c4ddaf564d27a86b7dd12",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/tone-after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 9787,
+      "original_sha256": "c9669c74bad70ff87d87d811b76c3d2313fac842da6a4a261b48684290c0dbb5"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/tone-before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 9788,
+      "original_sha256": "7da27dca4604b5687ead0fb1926b44166754a57ecfc126bc885da2dd79d4fe70"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/tone-candidates-labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 54031,
+      "original_sha256": "0aa3e71776b5df86bf0a937ff96fb30b11bf695a29301583d9e1fe8df840464c"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/tone-candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 37900,
+      "original_sha256": "c8043d96a9f82824c9777d313408c741bddcadd82b0a957ac8af27a3720bbb90"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/tone-changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 36001,
+      "original_sha256": "9977ea1ceae25ed74653f4060308e71705b35484a52d4d18960aa5a22356a8ad"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/tone-hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 22632,
+      "original_sha256": "4fb748df71f38329c167c79e1f4ac268e0607ab34bcf8f94ee221bc1efa0455e"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/validation.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 1204,
+      "original_sha256": "2f179fb7760b61d62d8589930642a005d253f4e214e0a74dea2c716af7c7568f",
+      "published_bytes": 1204,
+      "published_sha256": "2f179fb7760b61d62d8589930642a005d253f4e214e0a74dea2c716af7c7568f",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/architecture-v1/verify.py",
+      "category": "archived_validator",
+      "publish": true,
+      "reason": "Reproducible synthetic research-probe implementation, evidence only; do not run as project setup or claim runtime acceptance.",
+      "bytes": 2683,
+      "original_sha256": "71cd975faff4017d09b0a1eb2aae489de90ec28c576e53e4d51919f658962f15",
+      "published_bytes": 2786,
+      "published_sha256": "4bfdbe111b55eea8e0288bc1302f8306718485dc0bad4bae44f746c481c666a7",
+      "transformations": [
+        "archived_evidence_warning"
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/ADAPTER-CONTRACT.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 6981,
+      "original_sha256": "d637d2f59b9fa741787ddbdeb02de74a4c6a6d9a48769c5fa4bff4acfbda233d",
+      "published_bytes": 6981,
+      "published_sha256": "d637d2f59b9fa741787ddbdeb02de74a4c6a6d9a48769c5fa4bff4acfbda233d",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/ADOPTION-ADR.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 3956,
+      "original_sha256": "d45f73a7a48856e2719bffc4b66bcfabf56bdc0fe71a77a7b1941c9cc9b85e3e",
+      "published_bytes": 3956,
+      "published_sha256": "d45f73a7a48856e2719bffc4b66bcfabf56bdc0fe71a77a7b1941c9cc9b85e3e",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/CHECKSUMS.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 8346,
+      "original_sha256": "f852baca9cff479cf05ad12f2b843c0ca01616f72fa287c0f6edfca5d56c89b7",
+      "published_bytes": 8346,
+      "published_sha256": "f852baca9cff479cf05ad12f2b843c0ca01616f72fa287c0f6edfca5d56c89b7",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/HANDOFF.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 4688,
+      "original_sha256": "98a0d657b1e10cf1f65a7400f95708d46c61085beb28e5bd9bbece8c0afe289c",
+      "published_bytes": 3226,
+      "published_sha256": "ce026950585fde0cbd4bba208e8f749789f60bd0eca7fa039b675344ca1ebeb6",
+      "transformations": [
+        {
+          "workstation_pointer_sanitization": {
+            "resolved_relative_pointers": 15,
+            "opaque_local_source_pointers": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/POC-GATES.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 8346,
+      "original_sha256": "2d6c9fe19d463720b44646366ff6055fd7859d6238a0cafc9dffc2fbe6809bb4",
+      "published_bytes": 8346,
+      "published_sha256": "2d6c9fe19d463720b44646366ff6055fd7859d6238a0cafc9dffc2fbe6809bb4",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/REPORT.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 13062,
+      "original_sha256": "48255262251bd46de153058f70b3e8c770dd532a677ad64e181486d28e40281d",
+      "published_bytes": 13062,
+      "published_sha256": "48255262251bd46de153058f70b3e8c770dd532a677ad64e181486d28e40281d",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/TONE-REVIEW.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1371,
+      "original_sha256": "22703088f0360b7804a6b7d7b367d59a488698e16beb38f789cd1796730dd222"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/VALIDATION.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 302,
+      "original_sha256": "e97f3d8ecdf1aba666c5181a0c9f54730f128484fbe9bfac9e0b7186649cfc6f",
+      "published_bytes": 302,
+      "published_sha256": "e97f3d8ecdf1aba666c5181a0c9f54730f128484fbe9bfac9e0b7186649cfc6f",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/FINAL-CHECK.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 4177,
+      "original_sha256": "893d693bf1e3bfb6667a8480bf7fe2e861610588a9d6b276de99db53f036e135",
+      "published_bytes": 3817,
+      "published_sha256": "158c8266da5199ddfeee7df1ece7621136d170c107c48d35826a3130f5a51fd4",
+      "transformations": [
+        {
+          "workstation_pointer_sanitization": {
+            "resolved_relative_pointers": 4,
+            "opaque_local_source_pointers": 0
+          }
+        }
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/REVIEW.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 24387,
+      "original_sha256": "2f2dccf187006ac5f93f9963696760e4f22109f53c2cadfdbce2cbf944f7fad2"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/REVIEW.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 24382,
+      "original_sha256": "161ac2d6b44827a442484d1b154e7cea2c9ae80de0b4bd228fab6a9c136e5812",
+      "published_bytes": 24382,
+      "published_sha256": "161ac2d6b44827a442484d1b154e7cea2c9ae80de0b4bd228fab6a9c136e5812",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/TONE-REPORT.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 34157,
+      "original_sha256": "c498a5af022c5be862e1ece5fa5e2d8a813aa899b9ed7101043c297dfc930662"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/decision-matrix.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 8648,
+      "original_sha256": "31006cf42a564758e4cd75c60da5ff96b44000fd5435ea41af899f05c8a619f1",
+      "published_bytes": 8648,
+      "published_sha256": "31006cf42a564758e4cd75c60da5ff96b44000fd5435ea41af899f05c8a619f1",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/scenarios.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 20445,
+      "original_sha256": "aad7a64f36c5f07397e24c32ed17078d0eaa65fd8eb6f509e0c320fa7743545b",
+      "published_bytes": 20445,
+      "published_sha256": "aad7a64f36c5f07397e24c32ed17078d0eaa65fd8eb6f509e0c320fa7743545b",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/sources.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 12053,
+      "original_sha256": "d78937542851d87da2e9e48c781c01b31098614d69a1b7c2ef9f2fa0602671b5",
+      "published_bytes": 11592,
+      "published_sha256": "0bffe5c6605a1ddb55e35223f8210abb3f8a34e0e2b906d71242042f76cc450a",
+      "transformations": [
+        {
+          "workstation_pointer_sanitization": {
+            "resolved_relative_pointers": 4,
+            "opaque_local_source_pointers": 2
+          }
+        }
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/tone-after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 8268,
+      "original_sha256": "6168d1f80179fcdb6d1b13fed086646533bc5fd0e99ebceb77a05cf5a4734f5b"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/tone-before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 8660,
+      "original_sha256": "70c4ccaab65c96e6e8f4c0ff0f1d23abf2dfbf311fd2db22ff2be15faf3d9810"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/tone-candidates-labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 36636,
+      "original_sha256": "ef8215629369198ebe898f44b7ea174b0c9e9c1374f16b4c245b6e36f0f39527"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/tone-candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 24208,
+      "original_sha256": "541510ecf172567e8b7f59b66783556929825711ec91f056e055be6714c04d3f"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/business/tone-review-notes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 21728,
+      "original_sha256": "63fd3555fb89be4e047c3c0108f157870d65b64054d0d0f596d3c9b257dc6b51"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/protocol/REPORT.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 14434,
+      "original_sha256": "0224eb86d66fdb9cd6f54f90f04ba45500155ac58234aa843248678da4804ce3",
+      "published_bytes": 14434,
+      "published_sha256": "0224eb86d66fdb9cd6f54f90f04ba45500155ac58234aa843248678da4804ce3",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/protocol/TONE-REVIEW.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 21606,
+      "original_sha256": "6c108dd5647157babba82df5699181e04cdafcd8e6b0a47b43f7fc6e5e201b34"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/protocol/matrix.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 23697,
+      "original_sha256": "a7b1bb6691104627bbe7449cf1add3dcd86b19d97bfdaf49219cf1b9ff6a5893",
+      "published_bytes": 23697,
+      "published_sha256": "a7b1bb6691104627bbe7449cf1add3dcd86b19d97bfdaf49219cf1b9ff6a5893",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/protocol/protocol-examples.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 16981,
+      "original_sha256": "7d58d440b6e1e738e8fbae15f9ad622b81d33a0774d0e85224eade797c7b3da0",
+      "published_bytes": 16981,
+      "published_sha256": "7d58d440b6e1e738e8fbae15f9ad622b81d33a0774d0e85224eade797c7b3da0",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/protocol/sources.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 24729,
+      "original_sha256": "f67b141f76c5d7e3c2c125d1976552a49303262cd284da1662543d052e3fea26",
+      "published_bytes": 24729,
+      "published_sha256": "f67b141f76c5d7e3c2c125d1976552a49303262cd284da1662543d052e3fea26",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/protocol/verification.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 805,
+      "original_sha256": "dd0702ebda0560129160d77810fcd0a5f608d79bedb3b4794d8b028d1213cecd",
+      "published_bytes": 805,
+      "published_sha256": "dd0702ebda0560129160d77810fcd0a5f608d79bedb3b4794d8b028d1213cecd",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/HANDOFF.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 2102,
+      "original_sha256": "981878dc585ed705c16a7e89f344c7d8c7e4d1144165fbb77d2852e4a5cae42b",
+      "published_bytes": 2102,
+      "published_sha256": "981878dc585ed705c16a7e89f344c7d8c7e4d1144165fbb77d2852e4a5cae42b",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/REPORT.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 16655,
+      "original_sha256": "3f943ddccf995d633c84567757ce521e3d6e2372bbbf79a74f69e40aa58227d3"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/REPORT.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 16708,
+      "original_sha256": "b45be3e2cda603a7a527152b702ee5d09a640ad855f8ede43935ca3b4b00597e",
+      "published_bytes": 16708,
+      "published_sha256": "b45be3e2cda603a7a527152b702ee5d09a640ad855f8ede43935ca3b4b00597e",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/TONE-REPORT.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 21039,
+      "original_sha256": "e6a891fb72a8d7dc69d759cd7aab91bd79921050d9f42302d1209dfe7f162b6b"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/capabilities.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 13208,
+      "original_sha256": "a85f69e838b3292c45786572aeeba19d76551a5f93662c6fe263c4e4b99723a8",
+      "published_bytes": 13208,
+      "published_sha256": "a85f69e838b3292c45786572aeeba19d76551a5f93662c6fe263c4e4b99723a8",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/sources.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 36374,
+      "original_sha256": "8576b0984df42146becdfcdb432315f79bb0e3f161ee5a2af98405a07cb927d2",
+      "published_bytes": 36374,
+      "published_sha256": "8576b0984df42146becdfcdb432315f79bb0e3f161ee5a2af98405a07cb927d2",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/tone-after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1641,
+      "original_sha256": "f9f15702b65e93107e91cde769fe679593ea3c3d94863309fa83a466aeba0833"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/tone-before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 2405,
+      "original_sha256": "c22e7a534caaac38588c2e0d299c3c5fb8024ab448b1c8bfa3b8eb30ebe94ec8"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/tone-candidates-labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 41164,
+      "original_sha256": "cf72ae6d0eef8b642e77cd8a5b6d467b7d6e277615fd2a2bb35ec6f71f6b2be0"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/tone-candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 26783,
+      "original_sha256": "4595e4168df860e21aefae1f04afd8676e85a22f93fbcd64151a5cbaeaa7cd7f"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/tone-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 3243,
+      "original_sha256": "45a7f78a58a80b358475b21bcfd6ab8dffe77232d3f70e6957e52f3d1cdffbe2"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/verification.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 482,
+      "original_sha256": "52720c16001ef4f4e9001843c55aa5efb58a00796f869688cc073aac5ab4c4ae",
+      "published_bytes": 482,
+      "published_sha256": "52720c16001ef4f4e9001843c55aa5efb58a00796f869688cc073aac5ab4c4ae",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/source/version-inventory.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 8375,
+      "original_sha256": "62fb154ccd1c79498a99ae403df71fec4f676e76f4e1544808f22f4796e07208",
+      "published_bytes": 8375,
+      "published_sha256": "62fb154ccd1c79498a99ae403df71fec4f676e76f4e1544808f22f4796e07208",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/ADOPTION-ADR.after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 2381,
+      "original_sha256": "3598e33abd4a553a8fd554cf9b7cb374a8cdca256bda0af82983a3ac0bb8e824"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/ADOPTION-ADR.before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 2383,
+      "original_sha256": "a233ea83962477372ae57d5dd07310d25e7ff78c2cad2550eec43118c6655945"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/ADOPTION-ADR.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 3956,
+      "original_sha256": "715b5532264e66d130838882dfe9a7454f4815e9a3ff2e262d8681d9162147e0"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/ADOPTION-ADR.candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 7790,
+      "original_sha256": "b55774fddfebd01c821f697f90f7def2e66f04041ea483664ca7834de9a1d083"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/ADOPTION-ADR.changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 2807,
+      "original_sha256": "f8d737d940a4fa4c10bc22b1ae8f84847c02deafb797a7a0baa3b8082219d04a"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/ADOPTION-ADR.comparison.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 8701,
+      "original_sha256": "0bbac1315cfd8e087875d7a9332f3af03fc98ce447e37b8df73f3eccdce0a8aa"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/ADOPTION-ADR.hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 3167,
+      "original_sha256": "c6ed1716bf48df05ac3a25fad589487155a48a30bd4153abe45dece5866c2eeb"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/ADOPTION-ADR.labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 11744,
+      "original_sha256": "502a5e4a5d087bbe536be29e34ff0cbe93744d84750aceb80f900f5ef2b691b9"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/REPORT.after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 4212,
+      "original_sha256": "7be7b7326f5b3fb9ebb3df05936f0baeff2994ce32d4cdf4ecef3b8424daa9fc"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/REPORT.before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 4206,
+      "original_sha256": "f34076f2d1414fd41bef98946d08fea411bcf978f20a5f8d9b998adac42e8776"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/REPORT.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 12920,
+      "original_sha256": "d98c1ef8356076f5973da8232111a769bbda0aaeee920f76dc423d001ab1d4bf"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/REPORT.candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 19059,
+      "original_sha256": "f0c3f3acf2f978286081a5ff4e68dd56a7f47a50759274841cee91515e585a0b"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/REPORT.changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 14903,
+      "original_sha256": "2797a1c62f4083e8f0abc03a9d14376517496943f7f33d95050d3d06a0dd40d8"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/REPORT.comparison.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 20008,
+      "original_sha256": "336f39b6e014d9e64eca7e037c091de6cbc2edfde55dae6e47f3aa8b57265a80"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/REPORT.hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 8219,
+      "original_sha256": "547defa0a3c60cac25f0735d323466ea30fab5e03f1ee2d9c567aa96c4f3dc87"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/REPORT.labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 27857,
+      "original_sha256": "71adeb6b00f04ef3e0362d4fce9475248641b02ae82555c3f1720010b2f7b843"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/dsh-research/verification/tone-summary.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 680,
+      "original_sha256": "600cf4af0e65596efebcad2c4398c4f93e72e7891f290a0b26d80a930b7bba38"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/ARCHITECTURE-v2.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 16854,
+      "original_sha256": "8055b1368999131ee140b8e202a9f32785f872afb311ef5d4be37004db414827",
+      "published_bytes": 16854,
+      "published_sha256": "8055b1368999131ee140b8e202a9f32785f872afb311ef5d4be37004db414827",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/CACHE-SPEC.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 8242,
+      "original_sha256": "b0a86f542288d1a68beaad04edf72060b49b73ae02ef68c4f634c8059758e188",
+      "published_bytes": 8242,
+      "published_sha256": "b0a86f542288d1a68beaad04edf72060b49b73ae02ef68c4f634c8059758e188",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/CHECKSUMS.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 16711,
+      "original_sha256": "4d7579c7b2f12175f2a96ab63dbe02ada9a935bf998580a89fe71ce2f0699e1b",
+      "published_bytes": 16711,
+      "published_sha256": "4d7579c7b2f12175f2a96ab63dbe02ada9a935bf998580a89fe71ce2f0699e1b",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/HANDOFF.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 4656,
+      "original_sha256": "9e42005c873b978113a0eb5e30ba9d2445d653a77d1f9f96bd226463859b90b2",
+      "published_bytes": 3130,
+      "published_sha256": "aca7ec9d9e2d41464be035eec70382c661a63de9ff8fc07b39012c9b7efadc60",
+      "transformations": [
+        {
+          "workstation_pointer_sanitization": {
+            "resolved_relative_pointers": 15,
+            "opaque_local_source_pointers": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/QUALITY-GATES.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 3056,
+      "original_sha256": "ac26deda1071059fab96082984bdaecf66f406418f1e9ca3d9f02061b65f6785",
+      "published_bytes": 3056,
+      "published_sha256": "ac26deda1071059fab96082984bdaecf66f406418f1e9ca3d9f02061b65f6785",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/REPORT.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 11052,
+      "original_sha256": "59e472302adf874997af63340c26b70a37fc8fc4119f871c59b751101bfc9839",
+      "published_bytes": 11052,
+      "published_sha256": "59e472302adf874997af63340c26b70a37fc8fc4119f871c59b751101bfc9839",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/REVISION-MAP.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 2373,
+      "original_sha256": "6b6e941c53135620c780a57e33fa1aa0ce25a4d7fd2861b7c0d1e7bd2b1e04ff",
+      "published_bytes": 2373,
+      "published_sha256": "6b6e941c53135620c780a57e33fa1aa0ce25a4d7fd2861b7c0d1e7bd2b1e04ff",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/SOURCE-REGISTER.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 36754,
+      "original_sha256": "1bf096ac2d5ad9eccde1f597fbede0bda9bd09d34b9a967b2e0603a93a16f06c",
+      "published_bytes": 36754,
+      "published_sha256": "1bf096ac2d5ad9eccde1f597fbede0bda9bd09d34b9a967b2e0603a93a16f06c",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/TONE-REVIEW.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1588,
+      "original_sha256": "9a206cacd9202b99c21d74f1ec85fc637623fb308301cc4241261bf8875a46c8"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/VALIDATION.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 378,
+      "original_sha256": "28d0f72a686d53e2ff7e9a5b3b4b64d73e934ed33312744d1e0b32441eb0e6fc",
+      "published_bytes": 378,
+      "published_sha256": "28d0f72a686d53e2ff7e9a5b3b4b64d73e934ed33312744d1e0b32441eb0e6fc",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/constraints-draft.sql",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 4617,
+      "original_sha256": "063fa8dc4c5f176d45419b58e8f692ed3bfbbf0576f6c458bbbb813cb327268c",
+      "published_bytes": 4695,
+      "published_sha256": "1c6b312c69cff154e472197693d683ac5952c53fc2a1bd75f652f8409eba790f",
+      "transformations": [
+        "archived_evidence_warning"
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/contracts-v2.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 11907,
+      "original_sha256": "40195750baaaa1a403cb6ecd6f87fda7f26082afcc75910e4811cb70724ef101",
+      "published_bytes": 11907,
+      "published_sha256": "40195750baaaa1a403cb6ecd6f87fda7f26082afcc75910e4811cb70724ef101",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/coverage.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 14948,
+      "original_sha256": "80dc661437b5437a301fd0f806906d3438d581cceefdc1584bafeec428424d7e",
+      "published_bytes": 14948,
+      "published_sha256": "80dc661437b5437a301fd0f806906d3438d581cceefdc1584bafeec428424d7e",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/model-checks.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 4046,
+      "original_sha256": "15b3dc2dafa6e2fb4adf76ef7283a03b87c4974e31dcb93464b53b31171bcf0d",
+      "published_bytes": 4046,
+      "published_sha256": "15b3dc2dafa6e2fb4adf76ef7283a03b87c4974e31dcb93464b53b31171bcf0d",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/notion-reference-index.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 92941,
+      "original_sha256": "34f3a3d3a4611ea70d65c9db1e4db2ee6cf705eb5483d33b797f3f3ef3e6dc71",
+      "published_bytes": 92941,
+      "published_sha256": "34f3a3d3a4611ea70d65c9db1e4db2ee6cf705eb5483d33b797f3f3ef3e6dc71",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ADJACENT.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 6999,
+      "original_sha256": "aedfea67d6cfc829c7c03d7600cc5e80f4ef470cd35d27e45afe9dff5d00b941",
+      "published_bytes": 6999,
+      "published_sha256": "aedfea67d6cfc829c7c03d7600cc5e80f4ef470cd35d27e45afe9dff5d00b941",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/REFERENCE-MAP.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 7265,
+      "original_sha256": "9514f1fd74086207e7ac1faf0ddabb5ddc69ea90d8905c5e84b869d8bdefaac2",
+      "published_bytes": 7265,
+      "published_sha256": "9514f1fd74086207e7ac1faf0ddabb5ddc69ea90d8905c5e84b869d8bdefaac2",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/FINAL-CHECK.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 3701,
+      "original_sha256": "922b2b5a979560e353ecd1e0956ed89d4ca508a3bb606731585393f0f3e9f8fe",
+      "published_bytes": 3701,
+      "published_sha256": "922b2b5a979560e353ecd1e0956ed89d4ca508a3bb606731585393f0f3e9f8fe",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/REPORT.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 19657,
+      "original_sha256": "94a24dc57905f7d64cd1d32776ef07b8d042324ee74ee4a800cafc612f000eb4"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/REPORT.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 19628,
+      "original_sha256": "8f6b876e8becb85ef7efef09f5266115000f43897e9cbd09752c4e3ad6ff7627",
+      "published_bytes": 19628,
+      "published_sha256": "8f6b876e8becb85ef7efef09f5266115000f43897e9cbd09752c4e3ad6ff7627",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/TONE-COMPARISON.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 26279,
+      "original_sha256": "05893314e78aa95c994ef7d70c4864dc19a0e226e096176476ebbb032d29fc94"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/TONE-REVIEW.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1536,
+      "original_sha256": "488e0742ca8525b9b7f73d032e652ae3bd48cc522bf11118d660e6a532ef2de7"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/coverage.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 2835,
+      "original_sha256": "f5fafba5e151a5833ca365d93ff494d40630fb3957825625f740bc2b6ee1640e",
+      "published_bytes": 2835,
+      "published_sha256": "f5fafba5e151a5833ca365d93ff494d40630fb3957825625f740bc2b6ee1640e",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/sources.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 11341,
+      "original_sha256": "095ef1d2947c49fa2531cb7107543b0651e964542b02d666fafb6949e7587b21",
+      "published_bytes": 11341,
+      "published_sha256": "095ef1d2947c49fa2531cb7107543b0651e964542b02d666fafb6949e7587b21",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/tone-after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 3377,
+      "original_sha256": "ef486131a0c9bc643f7397cc19aacbd43ae5bd958c19f5773103bbc8997c7d15"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/tone-before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 3379,
+      "original_sha256": "aaeb11f2ee71bab9a31b113a6bc3092ed821dce8cb27d03f2adffb76c398585c"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/tone-candidates-labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 25887,
+      "original_sha256": "01cebaa122260e0d6d4057553268b485742c8d2bc58decb2c49b345068eda7b3"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/tone-candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 17505,
+      "original_sha256": "a56b11f773e711c60b020559ac92efd7c297c93976f845d42aa5b13e86f22be9"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/tone-changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 11773,
+      "original_sha256": "14aa473c600155486d5dfd029efec9286fba4ae95f88bb30c5b74ed685218380"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/tone-hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 5282,
+      "original_sha256": "0d8602526031b16676afac0dd1f13aa0a10335e759a112cadd233ff4c7738528"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ai/validation.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 782,
+      "original_sha256": "965491a14a6df6119e840a1583edfbbcc91ed60bd8054c20ad24d28dd89457a4",
+      "published_bytes": 782,
+      "published_sha256": "965491a14a6df6119e840a1583edfbbcc91ed60bd8054c20ad24d28dd89457a4",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/REPORT.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 20095,
+      "original_sha256": "1ff7ac85954a97b500c34bfd0223461cb22dda6c0c6c13de06fb6cdb447e0f8a"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/REPORT.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 20095,
+      "original_sha256": "a2f24a0f6117ac3428319c4f45988fc5857112cc06a040dddce396e236df5559",
+      "published_bytes": 20095,
+      "published_sha256": "a2f24a0f6117ac3428319c4f45988fc5857112cc06a040dddce396e236df5559",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/TONE-COMPARISON.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 26353,
+      "original_sha256": "b986b7ffabce59adff36109fa00d244ac41a8976a34f1d53e982b4bda54dda9e"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/TONE-REVIEW.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1679,
+      "original_sha256": "c82afb4cdf7579ae9a86dd573768cbb35f6c3774f69273359b1fd4157214e888"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/coverage.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 5828,
+      "original_sha256": "4f3ca0ffbde026232d2071ac1ee69251d2fc34a2d61e0cc613d202539ca6976a",
+      "published_bytes": 5828,
+      "published_sha256": "4f3ca0ffbde026232d2071ac1ee69251d2fc34a2d61e0cc613d202539ca6976a",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/sources.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 13606,
+      "original_sha256": "d075c0490704b8364368211b080db1ed72a927ff53fda7c5f94ae5fb996ebe28",
+      "published_bytes": 13606,
+      "published_sha256": "d075c0490704b8364368211b080db1ed72a927ff53fda7c5f94ae5fb996ebe28",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/tone-after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 3804,
+      "original_sha256": "d2b2b9be1d2b4cd5c45bc1640e033789360efe768cc707c5c56eef95d738740f"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/tone-before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 3930,
+      "original_sha256": "ef9fa82cfa8bf214ffb69ae39a74e83d4760169776572f666b841dd0dad0b095"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/tone-candidates-labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 32843,
+      "original_sha256": "890d2566ceff6b860d966e526660b57cc52daa7edad96a664e77584e970ef04b"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/tone-candidates-updated.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 32843,
+      "original_sha256": "890d2566ceff6b860d966e526660b57cc52daa7edad96a664e77584e970ef04b"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/tone-candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 22187,
+      "original_sha256": "cc89b09b2be3d20d4d7f4f9bcdf54a2cb82e5ec2c538aecedc5645c7629b4c1a"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/tone-changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 22240,
+      "original_sha256": "f62893e3c08b8259c76d2a286781e1558e68f4d04e422654b6f3aa51c81a2622"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/tone-hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 6295,
+      "original_sha256": "0888cf5d802677f23cb68a7496c3440fb743f4c5c9a2213a249170f145ffa60f"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/traditional/validation.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 560,
+      "original_sha256": "d1b7e0b890ffae9366b184a92586afb2582e80defef227966ac614b36e3eeacc",
+      "published_bytes": 560,
+      "published_sha256": "d1b7e0b890ffae9366b184a92586afb2582e80defef227966ac614b36e3eeacc",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/BUILDER-CHECK.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 2424,
+      "original_sha256": "6d6b54e17eb667219f20dadeb3a5364aff00ea8c4f4338bc9bed5f530dda41a8",
+      "published_bytes": 2424,
+      "published_sha256": "6d6b54e17eb667219f20dadeb3a5364aff00ea8c4f4338bc9bed5f530dda41a8",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/RECHECK.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 3599,
+      "original_sha256": "d49e13a9bde592246800c1b3ebdb7920dbc2b1bbfd0e8fe9054776ceb95c95ea",
+      "published_bytes": 3599,
+      "published_sha256": "d49e13a9bde592246800c1b3ebdb7920dbc2b1bbfd0e8fe9054776ceb95c95ea",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/REVIEW.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 26223,
+      "original_sha256": "3696f0d9f30e998b42422da0093f828e442a65711f084b37c0764dfa55ed04db"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/REVIEW.md",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 26241,
+      "original_sha256": "efd17b207b0c403e47244b192e4976beb6fdc3cf95ea10e4584a32a18c9f6da4",
+      "published_bytes": 22035,
+      "published_sha256": "0f63f8278ae764d96b032bde5dae4dd5c1b94748620709963a325094f668ca82",
+      "transformations": [
+        {
+          "workstation_pointer_sanitization": {
+            "resolved_relative_pointers": 30,
+            "opaque_local_source_pointers": 23
+          }
+        }
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/TONE-COMPARISON.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 35891,
+      "original_sha256": "1fdef9cd8ff87e37fc22643f993866131dcbb608dab0e2c57f375c1e14a22111"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/TONE-REVIEW.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1753,
+      "original_sha256": "8beffdb50880a3bddda4c07a380a840f895858df56fe1d30c0850e3fbda7840d"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/findings.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 27128,
+      "original_sha256": "7717a18b72bc2af035e1ef2fff50f2fe53ca6bcb367f07801505d8b6e8c7120a",
+      "published_bytes": 22892,
+      "published_sha256": "bfc0c7dc28a74c846c8e83bceaa06a268c18aa963e7eec9dce307fafb14b11ee",
+      "transformations": [
+        {
+          "workstation_pointer_sanitization": {
+            "resolved_relative_pointers": 30,
+            "opaque_local_source_pointers": 23
+          }
+        }
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/invariants.sql",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 4554,
+      "original_sha256": "a57f3c7ad7baae9e6540f0a37f259570f7d2c30eb4c0ecca14c0bdfef96b6cb3",
+      "published_bytes": 4632,
+      "published_sha256": "ba855ffc636b86a5abc22e9bf64e3ae09324c7f93a2339b96041c5dc956cc35f",
+      "transformations": [
+        "archived_evidence_warning"
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/model-check-results.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 2406,
+      "original_sha256": "a8469f2d510c006257983d84249e73c950413107a3f85366e8a743dac33dc932",
+      "published_bytes": 2406,
+      "published_sha256": "a8469f2d510c006257983d84249e73c950413107a3f85366e8a743dac33dc932",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/model_checks.py",
+      "category": "archived_validator",
+      "publish": true,
+      "reason": "Reproducible synthetic research-probe implementation, evidence only; do not run as project setup or claim runtime acceptance.",
+      "bytes": 4662,
+      "original_sha256": "7cf459d8708aea435c19dd7d4550531f326c2fd8b839565124d21284e6a67efc",
+      "published_bytes": 4668,
+      "published_sha256": "89de9120b5e3d701fa2195b5ab37c9f95d7c9806b13f09ab85d931cc4e53b1ed",
+      "transformations": [
+        {
+          "workstation_pointer_sanitization": {
+            "resolved_relative_pointers": 0,
+            "opaque_local_source_pointers": 1
+          }
+        },
+        "archived_evidence_warning"
+      ]
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/tone-after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 5184,
+      "original_sha256": "47b557021d67323712dfddca335fc7bdf545656158be27d0fe22ef1bbf1fae91"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/tone-before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 5190,
+      "original_sha256": "86ee5bbc9a44d9649391906909c69c090e545e5d2c973ae4f7e96e7319e32bec"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/tone-candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 54963,
+      "original_sha256": "712a22f8c0796654641fbcc28e197939faba6091f7df633feb36dc5b302dd662"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/tone-changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 32243,
+      "original_sha256": "fb57222ab9ce19167c34cae28afc7c101fb10204ba1a6c5e521da869ec82ff44"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/tone-hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 9816,
+      "original_sha256": "b95f6c03b43ae669938e4109525bdbc2abd7a03acbd0e889acb86f3fc8fa2363"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/tone-labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 80666,
+      "original_sha256": "b31f0cb29ebbaeee1d142da4cab4d2762b23b9e7c4278f29808660acea2265a5"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/review/validation.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 2897,
+      "original_sha256": "1270862c89b1cb4d73037fd84830449e9ac7216503008955b83dd9deb6e07f45",
+      "published_bytes": 2897,
+      "published_sha256": "1270862c89b1cb4d73037fd84830449e9ac7216503008955b83dd9deb6e07f45",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/schema-v2.json",
+      "category": "substantive_research_or_provenance",
+      "publish": true,
+      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "bytes": 43245,
+      "original_sha256": "6e89527c407cbd6e25a9818bc910b49ceae6905ac4f4985ab326dcd856df1831",
+      "published_bytes": 43245,
+      "published_sha256": "6e89527c407cbd6e25a9818bc910b49ceae6905ac4f4985ab326dcd856df1831",
+      "transformations": []
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/screens/ios-before.png",
+      "category": "historical_screenshot",
+      "publish": false,
+      "reason": "Synthetic historical prototype view, no current acceptance value; preserve locally.",
+      "bytes": 640797,
+      "original_sha256": "b4bbe9d194ff01fe342f06a648f18946846c7662003381c2a04542314d13d51a"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/screens/web-before.png",
+      "category": "historical_screenshot",
+      "publish": false,
+      "reason": "Synthetic historical prototype view, no current acceptance value; preserve locally.",
+      "bytes": 164001,
+      "original_sha256": "e409a8a902daba530b4b78c115deefda7a282d45455e88c15fb0be6e18ae773f"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ADJACENT.after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 2794,
+      "original_sha256": "eecd710d6198b3f494721f082f12a63c3d037efef1711c32955d2e8d4766aaeb"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ADJACENT.before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 2796,
+      "original_sha256": "15d35b94c53a41a929f8abff161f143143d9c35ba8f35ac2e075c231cef476b9"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ADJACENT.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 6999,
+      "original_sha256": "e7412687462779d956080e4e25e59e37bd3c65a88cbd4ab903984c9630f85c50"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ADJACENT.candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 4727,
+      "original_sha256": "47d21391b7cfb18d19ffe0e0fecae2c15e3313f62b1ed2e797a98c4a16a7ad83"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ADJACENT.changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 6800,
+      "original_sha256": "89fda6b3696eaa0c654dae48f7d5e62b2d8a314bf7acee4410c60697810e1f59"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ADJACENT.comparison.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 10454,
+      "original_sha256": "34a98b9a5335c82f9a1a18d7db70693565ab074a1b795d12a39213c60f060055"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ADJACENT.hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 3523,
+      "original_sha256": "a1801f1a7db4f5696a33b9b38df5c538f163717db3f4311c5f3632bda14da12c"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ADJACENT.labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 6669,
+      "original_sha256": "6972e2fc554c614491e22d176cdfb1e8e32e8af82b180b063831521692f4ad66"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ARCHITECTURE-v2.after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 4869,
+      "original_sha256": "6d2303f4b278dcb33fd658ff06605d46454e8f59e1544535c4d08b54e6d53cbe"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ARCHITECTURE-v2.before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 4868,
+      "original_sha256": "872cd7bcbcd90987ad77ca4194870e2260097b6fa3b74276c8cff23645675e8c"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ARCHITECTURE-v2.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 16758,
+      "original_sha256": "71091491eb2c18cc824f73656ff48599ba2b39f82ca25eeec80138462dca1a3a"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ARCHITECTURE-v2.candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 28427,
+      "original_sha256": "176c9ab1c8e82464ad4021da130b86b26b1dae3e83838d91c00958011a39aec1"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ARCHITECTURE-v2.changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 20981,
+      "original_sha256": "1686be54852f5cde7586ca15e1d0c01cfba8f590ac08857a9bfe13b3a01798a3"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ARCHITECTURE-v2.comparison.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 25114,
+      "original_sha256": "4b999434aa5133345b4dfe47f8c3fc49b0075d56d9d503cc549721f14247a7d1"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ARCHITECTURE-v2.hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 9254,
+      "original_sha256": "5b158805daaaea4f879e04ad8e58e36099ef0c24dc8eac8619c0a5a5addc3b6a"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/ARCHITECTURE-v2.labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 38604,
+      "original_sha256": "b4bf1abb7cdde44f20c40be639a9165181e0d39c550307e6a209dd29eb75ff60"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/CACHE-SPEC.after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 2206,
+      "original_sha256": "5c1949082e4477d506a0dfb534f4df16ccfd34a7b7455062c7eb553150f86702"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/CACHE-SPEC.before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 2207,
+      "original_sha256": "c406b71712561ca7fef39fb5416a8a6670d683dc2869ecbd6772b2b2907ec120"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/CACHE-SPEC.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 8220,
+      "original_sha256": "02c738a216e7ec160081cc68576ee4b603eacda13a67acad010434de3754476f"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/CACHE-SPEC.candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 11180,
+      "original_sha256": "4522fca57bae23fd922bd19b5bab3e1c6a8bcc81f02ca36f114200e777562cf3"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/CACHE-SPEC.changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 10456,
+      "original_sha256": "7f84e2bfa467510efb6e46719304c22b226ab5ca73fddf1011b6d1471d14a2c5"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/CACHE-SPEC.comparison.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 12787,
+      "original_sha256": "08ec38dfc3c645166dd82ade3538cc102917f0ad50272eaf3fc4480c907da85f"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/CACHE-SPEC.hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1991,
+      "original_sha256": "f806ca1761364bdfb4737e64a23d7d927d0b0466355c165313ca9209110bdb92"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/CACHE-SPEC.labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 15761,
+      "original_sha256": "a236d4f6af6b202074cfe35b19895d26af7184b7e40e9c7bf2a727543e272e5e"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REFERENCE-MAP.after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1618,
+      "original_sha256": "c6220d379f378023e31502f238ccbd682183d12f93747a5447ae434c115b2a28"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REFERENCE-MAP.before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1618,
+      "original_sha256": "965d19dc2465ba2c536f9551a5e01a188f130dcd11b139ceef4788d40689947e"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REFERENCE-MAP.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 7265,
+      "original_sha256": "5672fd66f8c06d79953b7a3237969276bcd31ca61fb55b0bebebb557270e0b3d"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REFERENCE-MAP.candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 918,
+      "original_sha256": "13a61036807545c19bdd5dac57d69f397b04e8dc83dc29eadb2e25420e186dd0"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REFERENCE-MAP.changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1407,
+      "original_sha256": "3cdb488f7e2d048bba83e2ffa2ccdab1e201a816bb7e569f8de1d653c4077073"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REFERENCE-MAP.comparison.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 9849,
+      "original_sha256": "41a3a286cc64b1795aa07e8ad789f7bc794c87949a88f94dcda9d5e5593cbe69"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REFERENCE-MAP.hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1271,
+      "original_sha256": "ba9d8f09486100a73b006d87a9e7f320756ed64e7be371118363055ca7c49837"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REFERENCE-MAP.labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 1250,
+      "original_sha256": "f516c98d503114498740774ca0c909ae8a6c0181bb6b58c64fec99b45b0581ea"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REPORT.after.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 4917,
+      "original_sha256": "d6bf753e6bb9279d24121d2f29ea4ac50e689ace9e19067bc25eb9f0925f955c"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REPORT.before.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 4919,
+      "original_sha256": "d8116b889565bb67376bb9ceb13d77c975cf601df87ff9339253083450453b4f"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REPORT.before.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 11052,
+      "original_sha256": "c2087a0bf92c22e79bb4f4562b0f88150c3e449e4eeb422be1f6710b7085c0ce"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REPORT.candidates.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 9313,
+      "original_sha256": "e329b20ce941dc7a1388f69573e60431e93aa75d98d61dd7ee663b562d7ddb70"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REPORT.changes.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 8020,
+      "original_sha256": "69ae2fa894c5dd028ada65ac0cffec98c5f69c8de11deb23e6f4e696bb693ad6"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REPORT.comparison.md",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 16743,
+      "original_sha256": "c925f82d7abd0a468b9d619f221ea93d1ec6cef0d56142c0a8e24ac5fce1d591"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REPORT.hit-review.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 9565,
+      "original_sha256": "b66ea9bff6475269142ed06f461d4c805d10cb27fcc8e6b1f574c46522e706c8"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/REPORT.labeled.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 13184,
+      "original_sha256": "6f9eb5c11b56867c5a9b04a98531ae4f870cab5e97079d79aa0505d22f7bcb92"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/SUMMARY.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 4795,
+      "original_sha256": "31cb31476966290eba3e72cdedaa1bcc405e84b9c6e11b3347b49e4c37724e09"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verification/tone/final-clarifications.json",
+      "category": "editorial_process",
+      "publish": false,
+      "reason": "Intermediate tone detection/label/rewrite/report artifact; source research and final conclusions retained separately.",
+      "bytes": 869,
+      "original_sha256": "87a7636024c323a458c9a2978c8e81666c0f20fc330f1ffbeab6b19da648e67c"
+    },
+    {
+      "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/verify_design.py",
+      "category": "archived_validator",
+      "publish": true,
+      "reason": "Reproducible synthetic research-probe implementation, evidence only; do not run as project setup or claim runtime acceptance.",
+      "bytes": 7269,
+      "original_sha256": "411b7cbb85aefdc070d436f236eedaf16bce15856ca93a73f7d23be7bb709927",
+      "published_bytes": 7372,
+      "published_sha256": "bfdd38a2c27c627323073fc1d389a4c9c11cee0550881b5bdcdb2af91b5dfb61",
+      "transformations": [
+        "archived_evidence_warning"
+      ]
+    }
+  ]
+}

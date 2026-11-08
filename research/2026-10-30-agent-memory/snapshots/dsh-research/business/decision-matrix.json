@@ -1,0 +1,277 @@
+{
+  "schema_version": "mori.dsh-business-decision-matrix.v0",
+  "status": "recommendation_not_implementation",
+  "date": "2026-10-30",
+  "decision": "A first; B controlled comparison candidate; C not selected on current evidence",
+  "no_numeric_scores": true,
+  "facts_and_assumptions": {
+    "mori_v2": "proposal_not_implemented",
+    "daypage_adrs": "accepted_documents_read; implementation_not_audited",
+    "dsh_commit": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+    "dsh_api_binding": "runtime adapter contract is a Mori proposal, not an assertion of existing DSH API support",
+    "provider_snapshot_date": "2026-10-30"
+  },
+  "ownership_in_all_options": [
+    "raw source and immutable revisions",
+    "tenant identity and current scope",
+    "Memory confirmation and eligibility",
+    "canonical run/attempt/job state",
+    "grants and external action approval",
+    "idempotent outbox and unknown reconciliation",
+    "deletion closure and cache invalidation",
+    "budget ledger and notifications"
+  ],
+  "criteria": [
+    {
+      "id": "isolation",
+      "hard_gate": true,
+      "requires": [
+        "cross-tenant denial across DB/cache/queue/session/temp",
+        "server-derived tenant",
+        "no shared mutable request state"
+      ],
+      "scenarios": [
+        "B04",
+        "B05"
+      ]
+    },
+    {
+      "id": "disclosure",
+      "hard_gate": true,
+      "requires": [
+        "exact current source-leaf subset",
+        "no hidden session log upload",
+        "broker enforces final payload allowlist"
+      ],
+      "scenarios": [
+        "B03",
+        "B06",
+        "B10",
+        "B18",
+        "B20",
+        "B21"
+      ]
+    },
+    {
+      "id": "lifecycle",
+      "hard_gate": true,
+      "requires": [
+        "versioned confirmation",
+        "correction and deletion immediate eligibility barrier",
+        "no stale fill or stale commit"
+      ],
+      "scenarios": [
+        "B07",
+        "B08",
+        "B09",
+        "B13"
+      ]
+    },
+    {
+      "id": "durability",
+      "hard_gate": true,
+      "requires": [
+        "local capture independent",
+        "job stages survive restart",
+        "no duplicate external effects"
+      ],
+      "scenarios": [
+        "B01",
+        "B12",
+        "B14"
+      ]
+    },
+    {
+      "id": "authority",
+      "hard_gate": true,
+      "requires": [
+        "approval independent of model/harness",
+        "changed args require new approval",
+        "cancellation and latest open-loop state rechecked"
+      ],
+      "scenarios": [
+        "B02",
+        "B11",
+        "B16"
+      ]
+    },
+    {
+      "id": "budget_protocol",
+      "hard_gate": true,
+      "requires": [
+        "cumulative budgets across retries/restarts",
+        "protocol continuation completeness without revoked sources",
+        "application dispatcher controls parallel calls"
+      ],
+      "scenarios": [
+        "B15",
+        "B17",
+        "B19",
+        "B22",
+        "B23"
+      ]
+    },
+    {
+      "id": "task_value",
+      "hard_gate": false,
+      "requires": [
+        "same dataset/rubric",
+        "quality/latency/cost/maintenance measured",
+        "decision thresholds preregistered before PoC"
+      ],
+      "scenarios": [
+        "B24"
+      ]
+    }
+  ],
+  "options": [
+    {
+      "id": "A",
+      "title": "保留业务编排，只接DeepSeek模型adapter",
+      "recommendation": "first isolated PoC candidate",
+      "replace": [
+        "model protocol transport and event normalization"
+      ],
+      "retain": "all domain authority remains in Mori",
+      "advantages": [
+        "small replacement scope",
+        "direct model quality/cost comparison",
+        "provider replacement and rollback stay simple"
+      ],
+      "costs": [
+        "own tool loop and job integration",
+        "own continuation handling and usage accounting"
+      ],
+      "entry_gate": [
+        "research evidence fixed",
+        "separate PoC authorization",
+        "synthetic data/fake tools first"
+      ],
+      "promotion_gate": [
+        "all applicable hard gates pass",
+        "schema/source fidelity no regression",
+        "pre-registered model value thresholds met"
+      ],
+      "rollback": "disable adapter/provider route; retain raw data and run history; discard invalid continuation",
+      "confidence": "architecture_fit_supported; runtime_performance_unverified"
+    },
+    {
+      "id": "B",
+      "title": "DSH受限worker，只暴露domain tools",
+      "recommendation": "controlled A/B comparison after minimal composition is proven",
+      "replace": [
+        "bounded planning/tool-loop implementation inside disposable worker"
+      ],
+      "retain": "all domain authority and credentials broker remain in Mori",
+      "advantages": [
+        "may reuse pluggable runtime and session mechanics",
+        "potentially lower harness maintenance",
+        "runtime can be replaced independently"
+      ],
+      "costs": [
+        "Node/subprocess/plugin upgrade surface",
+        "extra tenant storage and sandbox boundary",
+        "hidden payload/session sidechannels require explicit removal",
+        "no product lifecycle guarantees inferred from durable sessions"
+      ],
+      "required_before_execution": [
+        "exact DSH version/dependencies",
+        "minimal composition with session-log-deepseek removed",
+        "deny all undeclared payload fields including dsh_session_log",
+        "no standard/code preset inherited from development",
+        "per-tenant host+DSH_HOME or equivalent proven isolation",
+        "domain tools capability intersection only",
+        "OS/network egress independent of DSH approval"
+      ],
+      "promotion_gate": [
+        "all A gates",
+        "all DSH isolation/composition/upgrade tests",
+        "quality at least matches A on registered rubric",
+        "measured reduction of own harness work or task benefit exceeds threshold registered before experiment"
+      ],
+      "rollback": "stop new worker dispatch; reconcile active effects; drain jobs through retained Mori coordinator; preserve audit, purge expired worker content",
+      "confidence": "conditional_design_candidate; DSH implementation evidence owned by source research"
+    },
+    {
+      "id": "C",
+      "title": "DSH直接成为产品内核",
+      "recommendation": "do_not_select_currently",
+      "replace": [
+        "canonical sessions",
+        "Memory lifecycle",
+        "grants and approvals",
+        "durable business scheduling",
+        "possibly data and plugin authority"
+      ],
+      "advantages": [
+        "single runtime may centralize developer mechanics"
+      ],
+      "costs": [
+        "domain lifecycle still needs implementation and migration",
+        "preview upgrades affect product truth and deletion duties",
+        "session isolation does not establish tenant isolation",
+        "risks moving current business system wholesale into plugins"
+      ],
+      "revisit_only_if": [
+        "specific unmet product requirement remains after A/B",
+        "new ADR and explicit product-kernel replacement authorization",
+        "all hard gates plus schema/state migrations and upgrade/rollback drills",
+        "independent security/retention/isolation evidence for production use",
+        "repeatable benefit on Mori tasks beyond convenience"
+      ],
+      "confidence": "current_evidence_insufficient; not claimed_impossible"
+    }
+  ],
+  "poc_stages": [
+    {
+      "id": "R",
+      "name": "research",
+      "status": "this_delivery",
+      "evidence": [
+        "fixed sources",
+        "contract draft",
+        "scenario matrix",
+        "unknowns"
+      ],
+      "forbidden": [
+        "start DSH",
+        "provider billing calls",
+        "read personal vault",
+        "database changes"
+      ]
+    },
+    {
+      "id": "P0",
+      "name": "adapter and worker contract mocks",
+      "status": "future_not_authorized",
+      "evidence": [
+        "synthetic source fixtures",
+        "fake tools",
+        "egress capture",
+        "fault injection"
+      ]
+    },
+    {
+      "id": "P1",
+      "name": "fixed provider small-budget protocol verification",
+      "status": "future_not_authorized",
+      "evidence": [
+        "dedicated key",
+        "no real diary data",
+        "tool/reasoning continuation wire fixtures",
+        "budget settlement"
+      ]
+    },
+    {
+      "id": "P2",
+      "name": "shadow product evaluation",
+      "status": "requires_new_scope_and_authorization",
+      "evidence": [
+        "current source grants",
+        "isolated draft artifacts",
+        "no external writes",
+        "deletion/recovery audit"
+      ]
+    }
+  ]
+}
