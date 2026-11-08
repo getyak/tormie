@@ -1,6 +1,6 @@
 # Reference and paging direction — November 8, 2026
 
-Status: source correction with native host, UIKit delegate and production Simulator build verification. Actual gesture UI acceptance is deferred on the overloaded local host. Supersedes the trailing-Reference direction in [the November 6 record](native-reference-2026-11-06.md); that record's test counts remain historical.
+Status: source correction with native host, UIKit delegate and production Simulator build verification; follow-up release acceptance is in progress on the managed Mac mini. Supersedes the trailing-Reference direction in [the November 6 record](native-reference-2026-11-06.md); that record's test counts remain historical.
 
 ## Cause and correction
 
@@ -17,7 +17,7 @@ The change retains semantic leading in RTL, menu/held-card/accessibility actions
 - Complete native host suite passed, including **960 printed checks across 37 numbered summaries**, plus the fixture/share checks outside those totals.
 - UIKit delegate/control-ownership suite: **22 passed**. This includes the matching LTR/RTL row directions and unchanged chat control/scroll ownership.
 - Production Simulator app build passed on the local Xcode 26.4 toolchain.
-- Focused synthetic UI: **zero cases executed**. The first QA build failed in the existing generator as described below. The corrected second QA build was deliberately interrupted before UI execution after the host reported a load average near 498 and roughly 23 GiB of swap use. No gesture UI pass is claimed.
+- Initial-workstation focused synthetic UI: **zero cases executed**. The first QA build failed in the existing generator as described below. The corrected second QA build was deliberately interrupted before UI execution after the host reported a load average near 498 and roughly 23 GiB of swap use. That initial attempt grants no gesture UI pass.
 
 UI coverage keeps actual movement before release and final page/cancellation assertions. It adds card-origin paging alongside gutters and changes Reference reveal/full/cancel/reverse gestures to match the leading action. Existing exact source, retained draft and unchanged message/run/provider assertions remain.
 
@@ -40,6 +40,14 @@ The full retry had **457 passed, 6 failed, 1 skipped**. All six failures were br
 
 The logs establish timeouts, not their cause. The later resource snapshot confirms a heavily overloaded host, but does not prove the cause of individual failures or dismiss MCP or sync behavior. No Web/server production code or test deadline was changed. The overall Web suite is not claimed green.
 
+## Follow-up on the Mac mini
+
+The unchanged executable source at `af0a774` passed the complete service/Web suite on the Mac mini: 464 tests, 462 passed and two explicit skips (local FFmpeg and unavailable private source), with no failures. This is a later successful run, not a reclassification of the earlier timeouts.
+
+The first five-case native UI selection built and executed: cases 09, 11, 28 and 29 passed, preserving partial cancellation, close-before-page, exact unsent sources, repeated full Reference and drafts/no-dispatch assertions. Case 02 failed on its first card drag: recorded delivery began and cancelled at the same point, with no gate decision or pager travel. Its test helper now resolves the same card geometry into app-root coordinates before pressing; points, velocity, normal touch-up, pre-release movement and final-page assertions are unchanged.
+
+The focused coordinate retry delivered the first drag normally, recorded intermediate pager movement before release and completed two forward/back cycles. It did not complete as a passing test: a separate `simctl` process explicitly requested shutdown of the selected Simulator, followed by SIGTERM of the test runner and QA app. Captured CoreSimulator/session diagnostics identify the shutdown request; its ultimate caller remains unknown. Neither timeout allowances nor production gesture recognition were changed for this interruption. A fresh complete native CI run remains required before release acceptance.
+
 ## Evidence boundaries
 
-Local checks use synthetic-only services and isolated QA namespaces. The shared-Mac coordination utilities documented by the older audit are absent on this workstation; local native commands ran serially. No pause marker was present. The local booted iPhone 17 Pro Simulator used iOS 26.4. Actual touch acceptance still needs the five selected methods on an available host: `test02HorizontalNavigation`, `test09CancelledRowReveal`, `test11CloseRowBeforePaging`, `test28PartialNativeReferenceStaysUnsent` and `test29FullNativeReferenceOncePreservesDraft`. Source snapshots, metadata and first failures remain outside Git. Physical-device feel/haptics, VoiceOver speech, actual RTL native rendering, service deployment and TestFlight distribution remain separate.
+Checks use synthetic-only services and isolated QA namespaces. The original workstation lacked the shared-Mac coordination utilities; its native commands ran serially, no pause marker was present and its local iPhone 17 Pro Simulator used iOS 26.4. Follow-up Mac mini checks use the existing session guard and Primary iPhone. Four selected methods completed successfully there; case 02 completion and the full native release suite remain separate gates. Source snapshots, metadata and first failures remain outside Git. Physical-device feel/haptics, VoiceOver speech, actual RTL native rendering, service deployment and TestFlight distribution remain separate.

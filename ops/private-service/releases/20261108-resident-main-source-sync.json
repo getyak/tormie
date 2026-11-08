@@ -1,0 +1,215 @@
+{
+  "base_runtime": "20261107-web-session-recovery-68a11dc-overlay",
+  "baseline_manifest_sha256": "eed92da8fd8aff97e7d48d07688c71057702fa305cdb8d2742d554e62deb941b",
+  "upstream_runtime_source": "e240c2779ed83457361affd7e00a4a44e4ba4261",
+  "canonical_prs": {
+    "onboarding-tools-tags": 49,
+    "native-reference-paging": 53
+  },
+  "source_files_before": 238,
+  "source_files_after": 248,
+  "changes": [
+    {
+      "path": "apps/web/index.html",
+      "baseline_sha256": "47da49a7dd419be6c6ec4fa4db68ea3320f46edda729712d16d6eccedd23e9b4",
+      "candidate_sha256": "28839e2ab8ce29f79269aa4418570ee139f698dbcd2ce622e94ff93abf460c3e",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "apps/web/share-core.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "f0dcc55c186635e4b20a543f23cedafe4a95d7c392f8fffa011d1bc5fb2be435",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "apps/web/share-studio.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "2c36b8cba8b94bbcc81f7718726bff8247d3ada5ed4a8576336b58f153002395",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "apps/web/sw.js",
+      "baseline_sha256": "d43df79f9271ca96195d25179a002cc82c3a81da9e0bf9c7fe9db6f1b38d31be",
+      "candidate_sha256": "2bf324935e3c22aedddc511960f4ba10d3b97d5b77bafd85d79576a7bce5aa8e",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "apps/web/workspace-cards.mjs",
+      "baseline_sha256": "48717c0c006786bc63a5b20dc5840e5bb44cb8e5a634ce6c2af91089d4f445fb",
+      "candidate_sha256": "437f449501d007250fbf102651bc3c785db1845a02c5bbddac282416fae85031",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "apps/web/workspace.mjs",
+      "baseline_sha256": "31d31f5c9a1706231152b386dbcb90355a8e88c3be2082fa742d94364aaa7e2c",
+      "candidate_sha256": "e77bf6fbdf5cde1d768fa98b555eec166bed4fdf1f70873ce89000e4e01cdd2a",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "design/workspace-cards.css",
+      "baseline_sha256": "c2e87131e025f66a5d2f63f9b4da5bf385059f764bc1d397d4e3dc2d5f489133",
+      "candidate_sha256": "ad2ff235e836753b78b961b7df7b6a595a4ad124c6dc1d215bc6a6d93f055ead",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "design/workspace-sharing.css",
+      "baseline_sha256": null,
+      "candidate_sha256": "c95646c27e58786f6da2045192c770d22f7a0ac818d8596134ac4175e1854d02",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "scripts/serve.mjs",
+      "baseline_sha256": "20b861114ca246fd2d7f2a7928f163f2ffafefad2b06d6c4febbc4856270100a",
+      "candidate_sha256": "ced38aafeb86da32566a545a10535d0e136d553cb102d7516e595ca236514533",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "server/http.mjs",
+      "baseline_sha256": "2ee0b35cc3bd6982ea4eb902049d5d7ef91c90654b563082e93a50589dd4f2fb",
+      "candidate_sha256": "e9d6b33121caa117d2ab86d2ec319a0ae97f2f5563b2ed97b755d67b467bd0cf",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "server/run-tools.mjs",
+      "baseline_sha256": "f3c2a05d92d43bea05d8dc003a27b801afd503d679aaa35e36150440dd5c94ad",
+      "candidate_sha256": "e79bd1509a9f4c74610aeac289722dcea8387d5683f292261d33dbca00b2e458",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "server/runs.mjs",
+      "baseline_sha256": "a6c1b4393ed2a9836a1d9a99b559a68fd41d190155fc5c44b6db0d94b0c8e8d9",
+      "candidate_sha256": "581034d7089963d316b97918199e5bc50562825048ec3ce843458982fe779888",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "server/store.mjs",
+      "baseline_sha256": "56353c8806a1995ec7f33ae2ad6949a2695fef273f5bace543e9e0fb158e157b",
+      "candidate_sha256": "2db79151b9da243cf96ca7d16bb2c25a279943f551883af7baba99dccf934a86",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "server/tags.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "3a79eda489ca6d01b96ff55109e0888b355c23cf984449940bbbddb87cc45da0",
+      "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "tests/server/chat-tools-http.test.mjs",
+      "baseline_sha256": "490d135c611ae46b1fe2a3784d8fbf133c3b98f282af8ff997df0106c82fda9e",
+      "candidate_sha256": "d731420b8ed3f931bda4592139f69faa3193731347e2db149796fe5cd24fce08",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/server/chat-tools.test.mjs",
+      "baseline_sha256": "8c1f86e5a8c3eed1b9229075bf5e1d71cf69a4688033ed2b30477b97669cb635",
+      "candidate_sha256": "d393aa9ecbdaaf9a05fc093cbc1215e4acc977737c45e8092a51e855e51a4acb",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/server/http.test.mjs",
+      "baseline_sha256": "472a5bc2962855ce0d246f8e00e3fa719028d3b9c61299da60c10a97dd470479",
+      "candidate_sha256": "7b19f0bed391a85eac57bf4a4281729b53078e7cc2ca9193c64d171699ef11f7",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/server/identity-context.test.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "34d475fde843b1389b9c50da4b2656e2567d6733c99954f5433e92bfdc6f980f",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/server/tags.test.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "eef81ad8eb681809a4bba08b192b2527fbcca904e64226593246722211b32796",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/tooling/sharing.test.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "743818cecd88462e7de3513844a50c961b009732b678d4dea877563d99e12c92",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/web/account-context.test.cjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "6ed964bf1544dff5516727c15222cff7a4b77cf0aeb68ef2953d36b27c5846a4",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/web/card-workspace.test.cjs",
+      "baseline_sha256": "525a4ea62a26a49209246e645e7f4eadc8ce941754d51ac88289f04be2a5e946",
+      "candidate_sha256": "4fc0a3e49cd2145d6f9c90dd8a1d537b1774e781bd11b60adbac3d223f76bc84",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/web/helpers/workspace.cjs",
+      "baseline_sha256": "1a5dba3f9ef621c6babc3c73a8f34397b1333595e952e9229b68f4e841b79256",
+      "candidate_sha256": "c3518120d251f2bae882489816281cd6ecac4cdb538e61f4548b75bf93960729",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/web/outbox.test.cjs",
+      "baseline_sha256": "759d6f2299709af5cdc577dc3ffd0a20fbf5bfce0ec3fa42354aee78e13750b5",
+      "candidate_sha256": "7bfe7b4bd458441ba0a127cae5f7841045929e1e6e4c6629897b236ab0c74e35",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/web/sharing.test.cjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "095c26edb75b35c293e1481719d2ed59621e4886aaddb03aa75fb65990ab5d45",
+      "integration": "retained-and-canonical-regression-coverage"
+    },
+    {
+      "path": "tests/web/tag-navigation.test.cjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "5fc6840b6e3cecd1e8fef38bc2f3ea56697b152a31401b65fe255f6afff247a8",
+      "integration": "retained-and-canonical-regression-coverage"
+    }
+  ],
+  "patch": "20261108-resident-main-source-sync.patch",
+  "patch_sha256": "5f0b448cac9a8fbee06e0667110bfcb1d0bba5209593f9399446b0db0b0d3017",
+  "candidate_manifest_sha256": "672b84c71441b32c6575a6e9d87f6649c4d2e157e7cd91b488cf65776c3e2abe",
+  "acceptance": {
+    "status": "locally-verified-source-review-host-browser-migration",
+    "host_tests": 275,
+    "host_minimum_pass": 274,
+    "host_maximum_optional_ffmpeg_skips": 1,
+    "browser_tests": 209,
+    "browser_pass": 209,
+    "browser_skips": 0,
+    "source_reconstruction": "verified-with-git-apply-and-complete-248-source-hashes",
+    "synthetic_migration": "old-new-old-write-new-catchup-idempotence-and-independent-backup-restore-passed",
+    "independent_review": "two-P2-findings-fixed-and-re-reviewed",
+    "provider_or_live_data_used": false,
+    "ci_evidence": "Recorded separately in docs/private-service-source-sync-2026-11-08.md after exact-head execution."
+  },
+  "private_configuration_data_or_dependencies_included": false,
+  "tag_fix_verification": {
+    "red": {
+      "tests": 16,
+      "pass": 12,
+      "fail": 4,
+      "skipped": 0
+    },
+    "green_tag_suite": {
+      "tests": 16,
+      "pass": 16,
+      "fail": 0,
+      "skipped": 0
+    },
+    "canonical_store_tags": {
+      "tests": 30,
+      "pass": 30,
+      "fail": 0,
+      "skipped": 0
+    },
+    "candidate_store_tags": {
+      "tests": 30,
+      "pass": 30,
+      "fail": 0,
+      "skipped": 0
+    },
+    "provider_requests": 0,
+    "whole_suite_status": "local-host-275-browser-209-and-synthetic-migration-passed; exact-head-CI-recorded-separately"
+  }
+}
