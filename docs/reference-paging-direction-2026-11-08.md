@@ -1,6 +1,6 @@
 # Reference and paging direction — November 8, 2026
 
-Status: source correction with native host, UIKit delegate and production Simulator build verification; follow-up release acceptance is in progress on the managed Mac mini. Supersedes the trailing-Reference direction in [the November 6 record](native-reference-2026-11-06.md); that record's test counts remain historical.
+Status: merged after complete native/Phone/Watch acceptance on the managed Mac mini and published as internal TestFlight 0.1.20 / 1021. Earlier preparation failures and interruptions remain historical evidence below. Supersedes the trailing-Reference direction in [the November 6 record](native-reference-2026-11-06.md); that record's test counts remain historical.
 
 ## Cause and correction
 
@@ -51,3 +51,11 @@ The focused coordinate retry delivered the first drag normally, recorded interme
 ## Evidence boundaries
 
 Checks use synthetic-only services and isolated QA namespaces. The original workstation lacked the shared-Mac coordination utilities; its native commands ran serially, no pause marker was present and its local iPhone 17 Pro Simulator used iOS 26.4. Follow-up Mac mini checks use the existing session guard and Primary iPhone. Four selected methods completed successfully there; case 02 completion and the full native release suite remain separate gates. Source snapshots, metadata and first failures remain outside Git. Physical-device feel/haptics, VoiceOver speech, actual RTL native rendering, service deployment and TestFlight distribution remain separate.
+
+## Final merged acceptance
+
+[Native attempt 2](https://github.com/getyak/tormie/actions/runs/42476945422/attempts/2) on accepted head `a78e568628c8cc9bc83c33a8bc2df34676fe57f7` completed all 13 native stages. Phone passed **40** cases with the same **four optional skips**, zero failures and no expected failures; Watch passed **4/4**. Case 02 completed in 46.395 seconds, including actual card-origin movement before release and final page assertions. Cases 09, 10, 11, 28 and 29 also passed. The earlier cancelled run remains an interruption, rather than being reclassified as a pass.
+
+[Check attempt 4](https://github.com/getyak/tormie/actions/runs/42476945463/attempts/4) executed and passed the canonical suite (470/472, two explicit skips), exact resident host suite (274/275, one optional FFmpeg skip), all 209 browser cases and synthetic migration/recovery checks. These fresh full results supersede the pending release gates above while retaining the original failures and timeouts as historical evidence.
+
+[PR #53](https://github.com/getyak/tormie/pull/53) merged as `c28062fad4e0ca7af5a482ba89e87b4020ab5899` with the identical accepted tree. Mac mini service activation and the signed **0.1.20 / 1021** internal TestFlight publication are independently verified in [the release record](testflight.md). A new merged-source Simulator build also passed fresh server/native identity, warm session reuse and relaunch. Physical-device touch/haptics, VoiceOver speech and actual RTL rendering remain separate acceptance work.
