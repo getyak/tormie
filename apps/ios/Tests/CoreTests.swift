@@ -93,13 +93,13 @@ import Foundation
   heldDock.restore()
   check(!heldDock.collapsed, "Finishing recording restores normal dock behavior")
   check(CaptureDraft.merge(existing:"已写好的想法",capture:"新语音")=="已写好的想法\n新语音","Saving voice merges with the existing conversation draft")
-  check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: false),
-    "A deliberate leftward swipe opens the native trailing Reference action")
-  check(!RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: false),
-    "An unrevealed row yields the opposite horizontal direction to the pager")
-  check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: true),
-    "An already revealed action retains a continued trailing swipe")
+  check(RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: false),
+    "A deliberate rightward swipe opens the native leading Reference action")
+  check(!RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: false),
+    "A closed card releases leftward motion to conversation paging")
   check(RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: true),
+    "An already revealed action retains a continued leading swipe")
+  check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: true),
     "An already revealed action retains its reverse closing swipe")
   check(!RecordSwipeDirection.prioritizesRow(x: 30, y: 120, revealed: true),
     "Vertical and diagonal reading gestures remain with the list")
@@ -110,15 +110,15 @@ import Foundation
   check(!RecordSwipeDirection.prioritizesRow(x: -.infinity, y: 0, revealed: false)
       && !RecordSwipeDirection.prioritizesRow(x: -100, y: .nan, revealed: true),
     "Nonfinite direction cannot claim either row state")
-  check(RecordSwipeDirection.prioritizesRow(x: -120, y: 5, revealed: false)
-      && !RecordSwipeDirection.prioritizesRow(x: 120, y: 5, revealed: false),
+  check(RecordSwipeDirection.prioritizesRow(x: 120, y: 5, revealed: false)
+      && !RecordSwipeDirection.prioritizesRow(x: -120, y: 5, revealed: false),
     "A direction decision cannot manufacture reveal state for the next native touch")
-  check(RecordSwipeDirection.prioritizesRow(x: 120, y: 5, revealed: true)
-      && !RecordSwipeDirection.prioritizesRow(x: 120, y: 5, revealed: false),
+  check(RecordSwipeDirection.prioritizesRow(x: -120, y: 5, revealed: true)
+      && !RecordSwipeDirection.prioritizesRow(x: -120, y: 5, revealed: false),
     "A native close resamples the next touch rather than retaining reveal priority")
-  check(RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: false, rightToLeft: true)
-      && !RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: false, rightToLeft: true),
-    "RTL mirrors native trailing Reference instead of keeping a contradictory physical direction")
+  check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: false, rightToLeft: true)
+      && !RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: false, rightToLeft: true),
+    "RTL mirrors native leading Reference instead of keeping a contradictory physical direction")
   check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: true, rightToLeft: true)
       && RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: true, rightToLeft: true),
     "An RTL revealed action retains both closing and continuing horizontal motion")

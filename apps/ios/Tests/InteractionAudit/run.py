@@ -175,7 +175,7 @@ def prepare(root, revision, phase):
             text = text.replace('longPressedAt = ProcessInfo.processInfo.systemUptime', 'QAMetrics.mark("card-long-press", ["id": record.id]); longPressedAt = ProcessInfo.processInfo.systemUptime')
             text = text.replace('private func toggleExpansion() {', 'private func toggleExpansion() {\n    QAMetrics.mark("expansion-request", ["id": record.id, "expanded": !expanded])')
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
-            text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap")')
+            text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap");')
         if name == 'LiveWorkspace.swift':
             text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in followTail(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); followTail(proxy) }')
             text = text.replace('.onChange(of: store.messages.last?.id) { _, _ in settleViewport(proxy) }', '.onChange(of: store.messages.last?.id) { _, _ in QAMetrics.completedReply(store.messages.last); settleViewport(proxy) }')

@@ -17,12 +17,12 @@ import UIKit
     }
     let row = SwipePriorityView()
     let pan = DirectedPan()
-    pan.direction = CGPoint(x: -200, y: 12)
-    check(row.gestureRecognizerShouldBegin(pan),
-      "An unrevealed row retains a left drag for native trailing Reference")
     pan.direction = CGPoint(x: 200, y: 12)
-    check(!row.gestureRecognizerShouldBegin(pan), "An unrevealed row releases the opposite drag to native paging")
+    check(row.gestureRecognizerShouldBegin(pan),
+      "An unrevealed row retains a right drag for native leading Reference")
     pan.direction = CGPoint(x: -200, y: 12)
+    check(!row.gestureRecognizerShouldBegin(pan), "An unrevealed row releases a left drag to conversation paging")
+    pan.direction = CGPoint(x: 200, y: 12)
     check(row.gestureRecognizerShouldBegin(pan), "A previous opposite gesture cannot invert the native row direction")
     pan.direction = CGPoint(x: 200, y: 180)
     check(!row.gestureRecognizerShouldBegin(pan), "A diagonal drag does not steal reading or paging")
@@ -31,9 +31,9 @@ import UIKit
     pan.direction = CGPoint(x: CGFloat.infinity, y: 0)
     check(!row.gestureRecognizerShouldBegin(pan), "Invalid direction cannot claim a gesture")
     row.configure(recordID: "synthetic-rtl", isActive: true, rightToLeft: true, onHold: nil)
-    pan.direction = CGPoint(x: 200, y: 12)
-    check(row.gestureRecognizerShouldBegin(pan), "The UIKit delegate mirrors the trailing action in RTL")
     pan.direction = CGPoint(x: -200, y: 12)
+    check(row.gestureRecognizerShouldBegin(pan), "The UIKit delegate mirrors the leading action in RTL")
+    pan.direction = CGPoint(x: 200, y: 12)
     check(!row.gestureRecognizerShouldBegin(pan), "The RTL delegate yields the opposite physical direction")
     row.configure(recordID: "synthetic-ltr", isActive: true, rightToLeft: false, onHold: nil)
     check(row.gestureRecognizerShouldBegin(pan), "A reused row receives the new layout direction without stale reveal state")

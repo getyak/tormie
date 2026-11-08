@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The workspace pager's horizontal pan can win before a List row's native
-/// trailing action. A direction-only gate lets that row handle opening motion;
+/// leading action. A direction-only gate lets that row handle opening motion;
 /// it never translates content or replaces the system swipe animation.
 struct RecordSwipePriority: UIViewRepresentable {
   let recordID: String
@@ -104,7 +104,7 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
     let velocity = pan.velocity(in: pan.view)
     // Failing here releases the non-opening direction to the native pager.
-    // SwiftUI owns the trailing action's threshold, reversal and invocation.
+    // SwiftUI owns the leading action's threshold, reversal and invocation.
     return RecordSwipeDirection.prioritizesRow(x: Double(velocity.x), y: Double(velocity.y),
       revealed: swipeWasRevealed, rightToLeft: rightToLeft)
   }
