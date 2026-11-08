@@ -1,7 +1,7 @@
 {
   "base_runtime": "20261107-web-session-recovery-68a11dc-overlay",
   "baseline_manifest_sha256": "eed92da8fd8aff97e7d48d07688c71057702fa305cdb8d2742d554e62deb941b",
-  "upstream_runtime_source": "e240c2779ed83457361affd7e00a4a44e4ba4261",
+  "upstream_runtime_source": "bd8ae4b74a2fcc9d4627810df240359388840065",
   "canonical_prs": {
     "onboarding-tools-tags": 49,
     "native-reference-paging": 53
@@ -56,6 +56,18 @@
       "baseline_sha256": null,
       "candidate_sha256": "c95646c27e58786f6da2045192c770d22f7a0ac818d8596134ac4175e1854d02",
       "integration": "resident-main-source-integration"
+    },
+    {
+      "path": "package-lock.json",
+      "baseline_sha256": "81e908cc55c3d0019604e6be2dc443d979b21bab4deaab8dd1fd53fdc6c01720",
+      "candidate_sha256": "69926e8b9c0163155a2ce6114fbac7f4b5cdaefff3ae3c1fdfc8548809e3bcdd",
+      "integration": "controlled-zod-4.6.6-security-fix"
+    },
+    {
+      "path": "package.json",
+      "baseline_sha256": "49a8a68c27461b2a9994fe85349f874b7e718fb979f43d3c80554e62db47166f",
+      "candidate_sha256": "05e13b93857545627403eb23b13b3bba8f5ebb8858e041742e5d4ce7a0386917",
+      "integration": "controlled-zod-4.6.6-security-fix"
     },
     {
       "path": "scripts/serve.mjs",
@@ -167,10 +179,10 @@
     }
   ],
   "patch": "20261108-resident-main-source-sync.patch",
-  "patch_sha256": "5f0b448cac9a8fbee06e0667110bfcb1d0bba5209593f9399446b0db0b0d3017",
-  "candidate_manifest_sha256": "672b84c71441b32c6575a6e9d87f6649c4d2e157e7cd91b488cf65776c3e2abe",
+  "patch_sha256": "c4f56182b1136a3a4d2a3e062cf4059aebc58dcec72473ea35f98d170f48123a",
+  "candidate_manifest_sha256": "5eb047b51f0214696b7d7369b3f72b6f123250aceafafef4e61feacdd841d869",
   "acceptance": {
-    "status": "locally-verified-source-review-host-browser-migration",
+    "status": "locally-verified-source-review-host-browser-migration-zod-4.6.6",
     "host_tests": 275,
     "host_minimum_pass": 274,
     "host_maximum_optional_ffmpeg_skips": 1,
@@ -179,9 +191,10 @@
     "browser_skips": 0,
     "source_reconstruction": "verified-with-git-apply-and-complete-248-source-hashes",
     "synthetic_migration": "old-new-old-write-new-catchup-idempotence-and-independent-backup-restore-passed",
-    "independent_review": "two-P2-findings-fixed-and-re-reviewed",
-    "provider_or_live_data_used": false,
-    "ci_evidence": "Recorded separately in docs/private-service-source-sync-2026-11-08.md after exact-head execution."
+    "dependency_version": "4.6.6",
+    "official_registry_audit_vulnerabilities": 0,
+    "ci_evidence": "Recorded separately in dated service/release delivery record after actual execution.",
+    "provider_or_live_data_used": false
   },
   "private_configuration_data_or_dependencies_included": false,
   "tag_fix_verification": {
@@ -210,6 +223,38 @@
       "skipped": 0
     },
     "provider_requests": 0,
-    "whole_suite_status": "local-host-275-browser-209-and-synthetic-migration-passed; exact-head-CI-recorded-separately"
+    "whole_suite_status": "fresh-isolated-zod-4.6.6-host-275-browser-209-and-synthetic-migration-passed; actual-CI-recorded-separately",
+    "dependency_version_at_execution": "3.25.76"
+  },
+  "prior_dependency_acceptance": {
+    "zod_version": "3.25.76",
+    "scope": "historical evidence before controlled security dependency amendment; not acceptance of Zod 4.6.6",
+    "acceptance": {
+      "status": "locally-verified-source-review-host-browser-migration",
+      "host_tests": 275,
+      "host_minimum_pass": 274,
+      "host_maximum_optional_ffmpeg_skips": 1,
+      "browser_tests": 209,
+      "browser_pass": 209,
+      "browser_skips": 0,
+      "source_reconstruction": "verified-with-git-apply-and-complete-248-source-hashes",
+      "synthetic_migration": "old-new-old-write-new-catchup-idempotence-and-independent-backup-restore-passed",
+      "independent_review": "two-P2-findings-fixed-and-re-reviewed",
+      "provider_or_live_data_used": false,
+      "ci_evidence": "Recorded separately in docs/private-service-source-sync-2026-11-08.md after exact-head execution."
+    }
+  },
+  "dependency_security_amendment": {
+    "name": "zod",
+    "previous_version": "3.25.76",
+    "exact_version": "4.6.6",
+    "advisory": "GHSA-mrhx-c7xc-m3w5",
+    "authorization": "explicit release security amendment; not a general dependency upgrade",
+    "scope": "Only exact package.json pin and package-lock.json Zod resolution/integrity changed. No API source changes.",
+    "installation": "Use a fresh isolated dependency installation. Do not mutate or reuse live/node checkout dependencies as acceptance.",
+    "verification_status": "pending execution against the new installation",
+    "previous_dependency_installation_retained_for_rollback": true,
+    "configuration_unchanged": true,
+    "installed_dependencies_in_source_package": false
   }
 }
