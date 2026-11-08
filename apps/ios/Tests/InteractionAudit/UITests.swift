@@ -110,16 +110,16 @@ import XCTest
       duration: short ? 0.5 : 0.2, velocity: short ? 30 : 500)
   }
   func pageFromRecordCard(short: Bool = false) {
-    // Keep the card-origin geometry without resolving a live descendant again
-    // while XCTest synthesizes the drag.
-    let card = firstCard.frame
-    let appFrame = app.frame
+    // Resolve the entire path before touch-down. A deliberate full-page drag
+    // travels beyond the midpoint even without flick momentum.
+    let card = firstCard.frame, appFrame = app.frame
     let origin = app.coordinate(withNormalizedOffset: .zero)
     let y = card.minY + card.height * 0.4 - appFrame.minY
-    let start = origin.withOffset(CGVector(dx: card.minX + card.width * (short ? 0.55 : 0.85) - appFrame.minX, dy: y))
-    let end = origin.withOffset(CGVector(dx: card.minX + card.width * (short ? 0.50 : 0.15) - appFrame.minX, dy: y))
-    start.press(forDuration: 0.05, thenDragTo: end,
-      withVelocity: XCUIGestureVelocity(rawValue: short ? 30 : 500),
+    let start = origin.withOffset(CGVector(dx: card.minX + card.width * (short ? 0.55 : 0.98) - appFrame.minX, dy: y))
+    let end = origin.withOffset(CGVector(dx: card.minX + card.width * (short ? 0.50 : 0.02) - appFrame.minX, dy: y))
+    _ = start.screenPoint; _ = end.screenPoint
+    start.press(forDuration: 0.01, thenDragTo: end,
+      withVelocity: XCUIGestureVelocity(rawValue: short ? 30 : 300),
       thenHoldForDuration: short ? 0.5 : 0.2)
   }
   func revealFirstReference() {
@@ -182,12 +182,22 @@ import XCTest
     XCTAssertTrue(app.buttons["chat-latest"].isHittable)
     XCTAssertFalse(app.keyboards.firstMatch.exists)
   }
+  func holdFirstCard(x: CGFloat, y: CGFloat) {
+    // Resolve AX geometry before touch-down. Lazy element coordinates can ask
+    // for another app snapshot during the hold and delay its native timer.
+    let card = firstCard.frame, window = app.frame
+    let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+      dx: card.minX + card.width * x - window.minX,
+      dy: card.minY + card.height * y - window.minY))
+    _ = point.screenPoint
+    point.press(forDuration: 0.65)
+  }
   func test01TapAndDoubleTap() {
     launch(); snapshot("baseline-records")
     let expand = app.buttons["record-expand-" + firstID]
     XCTAssertTrue(expand.exists)
     for _ in 0..<3 { expand.tap(); waitLabel(expand, "Collapse"); expand.tap(); waitLabel(expand, "Show More") }
-    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).press(forDuration: 0.65)
+    holdFirstCard(x: 0.3, y: 0.35)
     XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["record-focus-share"].isHittable)
     XCTAssertTrue(app.buttons["record-focus-reference"].isHittable)
@@ -196,7 +206,7 @@ import XCTest
     app.buttons["record-focus-close"].tap()
     waitLabel(expand, "Show More")
     // The timestamp and card padding participate in the same hold.
-    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.08)).press(forDuration: 0.65)
+    holdFirstCard(x: 0.3, y: 0.08)
     XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
     app.buttons["record-focus-close"].tap()
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).tap()
@@ -280,6 +290,18 @@ import XCTest
   }
   func test07DirectButtonRoutingRegression() {
     launch()
+    let search = app.buttons["workspace-search"]
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    XCTAssertGreaterThanOrEqual(search.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(search.frame.height, 44)
+    search.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5), "Outer button area opens a visible search field")
+    XCTAssertTrue(field.isHittable)
+    field.tap(); field.typeText("SYNTHETIC")
+    snapshot("search-reachable")
+    app.buttons["Done"].tap()
+
     let button = app.buttons["record-expand-" + firstID]
     button.tap(); waitLabel(button, "Collapse")
     let path = root + "/events-" + runName + ".jsonl"
@@ -348,8 +370,13 @@ import XCTest
     let preview = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Image preview")).firstMatch
     for _ in 0..<3 { if preview.exists { break }; app.swipeUp(velocity: .slow) }
     XCTAssertTrue(preview.waitForExistence(timeout: 10))
+    for _ in 0..<3 where !preview.isHittable { app.swipeUp(velocity: .slow) }
+    XCTAssertTrue(preview.isHittable)
+    snapshot("image-before-tap")
     preview.tap()
-    XCTAssertTrue(app.navigationBars["Photo"].waitForExistence(timeout: 6))
+    let photoOpened = app.navigationBars["Photo"].waitForExistence(timeout: 6)
+    snapshot("image-open-state")
+    XCTAssertTrue(photoOpened)
     snapshot("baseline-photo-viewer")
     app.buttons["Done"].tap()
     for _ in 0..<4 { if firstCard.isHittable { break }; app.swipeDown(velocity: .fast) }
@@ -653,7 +680,7 @@ import XCTest
     let content = app.scrollViews["record-focus-content"]
     XCTAssertTrue(content.waitForExistence(timeout: 5))
     let original = app.staticTexts["record-full-text"]
-    XCTAssertTrue(original.label.hasSuffix("A calm place to keep an original thought. "))
+    XCTAssertTrue(original.label.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("A calm place to keep an original thought."))
     let focused = app.descendants(matching: .any)["focused-record-card-" + firstID].firstMatch
     XCTAssertFalse(focused.buttons["Show More"].exists)
     XCTAssertFalse(app.buttons["record-focus-transcribe"].exists, "Ordinary text has no audio to transcribe")
@@ -1793,12 +1820,25 @@ import XCTest
     let editor = app.textViews["record-draft"]
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["record-save"].isEnabled)
-    let draft = "SYNTHETIC GET-396 a thought to keep"
+    let draft = "## SYNTHETIC writing\n\n**A thought** to keep\n- Original item"
     editor.tap(); editor.typeText(draft)
     XCTAssertTrue(app.buttons["record-save"].isEnabled)
     XCTAssertTrue(app.buttons["record-attach"].isHittable)
+    XCTAssertTrue(app.buttons["record-insert-image"].isHittable)
+    XCTAssertTrue(app.buttons["record-insert-location"].isHittable)
+    app.buttons["record-insert-location"].tap()
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let deny = system.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Don't Allow", "Don’t Allow")).firstMatch
+    if deny.waitForExistence(timeout: 5) { deny.tap() }
+    XCTAssertTrue(app.staticTexts["record-location-error"].waitForExistence(timeout: 25), "Denied/unavailable location offers recovery without losing writing")
+    XCTAssertEqual(editor.value as? String, draft, "Location permission failure never changes the original")
+    app.buttons["writing-source-mode"].tap()
+    XCTAssertEqual(editor.value as? String, draft, "Source toggle preserves exact Markdown")
+    app.buttons["writing-source-mode"].tap()
+    XCTAssertEqual(editor.value as? String, draft)
     snapshot("capture-text-editor")
     app.buttons["Close"].tap()
+    app.terminate(); launch(requireFirstFixture: false)
     XCTAssertTrue(write.waitForExistence(timeout: 5)); write.tap()
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     XCTAssertTrue((editor.value as? String ?? "").contains(draft))

@@ -60,7 +60,16 @@ private struct SavedVoiceTextKey: Hashable {
   var referenceSelectionRevision = 0
   private var sentReferenceAssets: [String: [ServiceAsset]] = [:]
   @ObservationIgnored private var sentReferenceOrder: [String] = []
-  var recordDraft = ""
+  var recordDraft = "" {
+    didSet {
+      guard recordDraft != oldValue else { return }
+      if let location = recordContext.location, !recordDraft.contains(location.markdown) { recordContext.location = nil }
+      scheduleWritingDraftSave()
+    }
+  }
+  var recordContext = RecordCaptureContext() { didSet { if recordContext != oldValue { scheduleWritingDraftSave() } } }
+  var recordAttachmentID: UUID? { didSet { if recordAttachmentID != oldValue { scheduleWritingDraftSave() } } }
+  @ObservationIgnored private var writingDraftTask: Task<Void, Never>?
   var messageDraft = ""
   var chatMedia: [ChatMediaDraft] = []
   var preparingChatMedia = false
@@ -312,6 +321,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func activate(_ next: ServiceSession) async throws {
+    let writingCheckpoint = checkpointWritingDraft()
     scheduleChatDraftSave(immediate: true)
     guard let url = URL(string: serverAddress) else { throw WorkspaceError.invalidServer }
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
@@ -327,6 +337,7 @@ private struct SavedVoiceTextKey: Hashable {
     syncTask = nil
     pollTasks.values.forEach { $0.cancel() }
     pollTasks = [:]
+    await writingCheckpoint?.value
     let local = try await cache.load(identity: identity) ?? CachedWorkspace(identity: identity)
     guard generation == stamp, activation == stamp,
       let currentURL = URL(string: serverAddress),
@@ -347,7 +358,9 @@ private struct SavedVoiceTextKey: Hashable {
     publishedRecordCalendar = nil
     clearReference()
     clearSentReferenceAssets()
-    recordDraft = ""
+    recordDraft = local.writingDraft?.text ?? ""
+    recordContext = local.writingDraft?.context ?? RecordCaptureContext()
+    recordAttachmentID = local.writingDraft?.attachmentID
     messageDraft = ""
     chatMedia = []; analyzeChatImages = false; restoredChatDraftOwner = nil; composerError = nil; preparingChatMedia = false
     nextRecordCursor = nil
@@ -389,6 +402,7 @@ private struct SavedVoiceTextKey: Hashable {
     if session == nil { error = WorkspaceError.notAuthenticated.localizedDescription }
   }
   func logout(revoke: Bool = true) async {
+    checkpointWritingDraft()
     onIdentityChange?(nil)
     scheduleChatDraftSave(immediate: true)
     let service = client
@@ -427,6 +441,8 @@ private struct SavedVoiceTextKey: Hashable {
       clearReference()
       clearSentReferenceAssets()
       recordDraft = ""
+      recordContext = RecordCaptureContext()
+      recordAttachmentID = nil
       messageDraft = ""
       chatMedia = []; analyzeChatImages = false; restoredChatDraftOwner = nil; composerError = nil; preparingChatMedia = false
       error = nil
@@ -624,24 +640,31 @@ private struct SavedVoiceTextKey: Hashable {
       return []
     }
   }
+  func beginWriting() {
+    guard activation == nil, state != nil, recordDraft.isEmpty, recordAttachmentID == nil else { return }
+    recordContext = RecordCaptureContext()
+  }
   func saveRecord() async -> Bool {
     guard let text = OriginalText.validate(recordDraft), let owner = state?.identity else { return false }
     let stamp = generation
     let capture = QueuedCapture(text: text, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier,
-      askFeedback: aiAfterCapture)
+      askFeedback: aiAfterCapture, captureContext: recordContext)
+    let previousDraft = state?.writingDraft
     // The visible in-memory row is not a saved receipt until its journal commits.
     committingCaptures.insert(capture.id)
     state?.pending.enqueue(capture)
+    state?.writingDraft = nil
     do { try await persist() } catch {
       guard generation == stamp, state?.identity == owner else { return false }
       state?.pending.acknowledge(capture.id)
+      state?.writingDraft = previousDraft
       committingCaptures.remove(capture.id)
       self.error = WorkspaceError.storage.localizedDescription
       return false
     }
     guard generation == stamp, state?.identity == owner else { return false }
     committingCaptures.remove(capture.id)
-    if recordDraft == text { recordDraft = "" }
+    if recordDraft == text { recordDraft = ""; recordContext = RecordCaptureContext(); recordAttachmentID = nil }
     notice = "Saved on this device. Waiting to sync."
     Task { [weak self] in
       guard let self, self.generation == stamp, self.state?.identity == owner else { return }
@@ -660,7 +683,7 @@ private struct SavedVoiceTextKey: Hashable {
         try? await chatFiles.remove(media, owner: owner); return nil
       }
       let draft = QueuedCapture(text: recordDraft, createdAt: media.createdAt, kind: media.kind,
-        timezone: media.timezone, localMedia: media, askFeedback: feedbackChoice)
+        timezone: media.timezone, localMedia: media, askFeedback: feedbackChoice, captureContext: recordContext)
       let drafts = captureDrafts + [draft]
       state?.mediaDrafts = drafts
       do { try await persist() } catch {
@@ -757,21 +780,25 @@ private struct SavedVoiceTextKey: Hashable {
     scheduleCaptureDelivery()
     return capture
   }
-  func resendCapture(_ draft: QueuedCapture, text: String) async -> Bool {
+  func resendCapture(_ draft: QueuedCapture, text: String, context: RecordCaptureContext? = nil, clearsWritingDraft: Bool = false) async -> Bool {
     guard let saved = captureDrafts.first(where: { $0.id == draft.id }), let media = saved.localMedia, media.owner == state?.identity, text.utf8.count <= 256_000,
       !pending.contains(where: { $0.id == draft.id }), !records.contains(where: { $0.id == draft.id.uuidString.lowercased() }) else { return false }
     let stamp = generation
     var capture = saved
+    if let context { capture.captureContext = context }
     capture.text = text
     if text != draft.text, let provider = capture.transcriptProvider, !provider.hasSuffix("-edited") { capture.transcriptProvider = provider + "-edited" }
     capture.notBefore = nil
     committingCaptures.insert(draft.id)
     capture.frozenBody = nil
     state?.pending.enqueue(capture)
+    let previousDraft = state?.writingDraft
+    if clearsWritingDraft { state?.writingDraft = nil }
     state?.mediaDrafts?.removeAll { $0.id == draft.id }
     do { try await persist() } catch {
       if stamp == generation {
         state?.pending.acknowledge(draft.id)
+        state?.writingDraft = previousDraft
         committingCaptures.remove(draft.id)
         let restoredDrafts = captureDrafts + [saved]
         state?.mediaDrafts = restoredDrafts
@@ -784,9 +811,10 @@ private struct SavedVoiceTextKey: Hashable {
     Task { await flush() }
     return true
   }
-  func updateUnsentCapture(_ id: UUID, text: String, immediate: Bool = false) {
+  func updateUnsentCapture(_ id: UUID, text: String, immediate: Bool = false, context: RecordCaptureContext? = nil) {
     guard captureDrafts.contains(where: { $0.id == id }) || unsentMessageDrafts.contains(where: { $0.id == id }) else { return }
     if let index = state?.mediaDrafts?.firstIndex(where: { $0.id == id }) { state?.mediaDrafts?[index].text = text }
+    if let context, let index = state?.mediaDrafts?.firstIndex(where: { $0.id == id }) { state?.mediaDrafts?[index].captureContext = context }
     if let index = state?.messageDrafts?.firstIndex(where: { $0.id == id }) { state?.messageDrafts?[index].text = text }
     let stamp = generation
     undoneDraftTask?.cancel()
@@ -1546,6 +1574,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func pause() {
+    checkpointWritingDraft()
     scheduleChatDraftSave(immediate: true)
     syncPaused = true
     syncTask?.cancel()
@@ -1766,6 +1795,43 @@ private struct SavedVoiceTextKey: Hashable {
     }
     state?.messages = map.values.sorted {
       $0.createdAt < $1.createdAt || ($0.createdAt == $1.createdAt && $0.id < $1.id)
+    }
+  }
+  /// Sign-out must revoke visible authority immediately, even during slow disk
+  /// I/O. Enqueue an immutable old-owner snapshot without awaiting its receipt.
+  @discardableResult private func checkpointWritingDraft() -> Task<Void, Never>? {
+    writingDraftTask?.cancel(); writingDraftTask = nil
+    guard activation == nil, let snapshot = state else { return nil }
+    diskRevision += 1
+    let revision = diskRevision, stamp = generation
+    return Task { [cache, weak self] in
+      do { try await cache.save(snapshot, revision: revision) } catch {
+        guard let self, self.generation == stamp else { return }
+        self.error = "Your latest writing couldn’t be saved on this device."
+      }
+    }
+  }
+  var writingSessionID: UUID { generation }
+  private func scheduleWritingDraftSave() {
+    guard activation == nil, state != nil, recordDraft.utf8.count <= 256_000 else { return }
+    state?.writingDraft = recordDraft.isEmpty && recordContext.location == nil && recordAttachmentID == nil ? nil : RecordWritingDraft(text: recordDraft, context: recordContext, attachmentID: recordAttachmentID)
+    writingDraftTask?.cancel()
+    let stamp = generation
+    writingDraftTask = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+      guard let self, stamp == self.generation, !Task.isCancelled else { return }
+      self.writingDraftTask = nil
+      await self.saveWritingDraft()
+    }
+  }
+  @discardableResult func saveWritingDraft() async -> Bool {
+    writingDraftTask?.cancel(); writingDraftTask = nil
+    guard activation == nil, state != nil, recordDraft.utf8.count <= 256_000 else { return false }
+    state?.writingDraft = recordDraft.isEmpty && recordContext.location == nil && recordAttachmentID == nil ? nil : RecordWritingDraft(text: recordDraft, context: recordContext, attachmentID: recordAttachmentID)
+    let stamp = generation
+    do { try await persist(); return stamp == generation } catch {
+      if stamp == generation { self.error = "Your latest writing couldn’t be saved on this device. Keep the editor open and try again." }
+      return false
     }
   }
   private func persist() async throws {

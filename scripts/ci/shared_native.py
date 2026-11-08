@@ -63,6 +63,7 @@ def phone(root):
     stage(root, 'extensions', ['xcodebuild', '-project', 'apps/ios/Tormie.xcodeproj', '-scheme', 'Tormie',
           '-configuration', 'Debug', '-destination', 'generic/platform=iOS Simulator',
           '-derivedDataPath', root / 'extensions', '-jobs', '1', 'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=YES', 'build'])
+    stage(root, 'writing-editor', ['bash', 'apps/ios/test-markdown-editor.sh', device])
     stage(root, 'keychain', ['bash', 'apps/ios/test-keychain.sh', device])
     try:
         stage(root, 'iphone-ui', ['python3', 'apps/ios/Tests/InteractionAudit/run.py', '--artifact', root,

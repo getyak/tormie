@@ -44,6 +44,13 @@ import Foundation
       "A preview cut through a hashtag cannot invent a shorter clickable tag")
     check(RecordTags.visibleSpans(original: "#Work a longer synthetic original", displayed: "#Work a longer").map(\.tag) == ["#Work"],
       "A complete tag remains interactive when later original text is omitted")
+    let markdown = "## Heading\n\nA **thought** #Work/reading"
+    let rendered = "Heading\nA thought #Work/reading"
+    let mapped = RecordTags.renderedSpans(original: markdown, preview: markdown, rendered: rendered)
+    check(mapped.map(\.tag) == ["#Work/reading"], "Markdown tags stay interactive after punctuation and offsets change")
+    check(mapped.first.map { (rendered as NSString).substring(with: $0.range) } == "#Work/reading", "Rendered tag ranges resolve against the displayed Unicode text")
+    let cut = "## Heading\n#Complete/Long"
+    check(RecordTags.renderedSpans(original: cut, preview: "## Heading\n#Complete", rendered: "Heading\n#Complete").isEmpty, "Formatting cannot turn a truncated source tag into a shorter action")
     print("\(checks) record tag checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

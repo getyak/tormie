@@ -113,6 +113,27 @@ import Foundation
     check(
       RecordMerge.apply(existing: [localTime], incoming: [utcTime]).first?.id == "utc",
       "Record order compares absolute dates with offsets and fractional seconds")
+    let location = CaptureLocationSnapshot(latitude: 1.35208, longitude: 103.81984, horizontalAccuracyMeters: 120,
+      capturedAt: "2026-11-08T12:00:00Z", precision: "reduced")
+    let context = RecordCaptureContext(writingStartedAt: "2026-11-08T11:55:00Z", timezone: "Asia/Singapore", locale: "zh_CN", location: location)
+    var contextual = capture; contextual.captureContext = context
+    let client = try ServiceClient(baseURL: URL(string: "https://service.example")!)
+    let payload = try JSONSerialization.jsonObject(with: client.captureBody(contextual)) as! [String: Any]
+    let metadata = payload["meta"] as! [String: Any]
+    let wire = metadata["capture_context"] as! [String: Any]
+    check(wire["format"] as? String == "markdown" && wire["writing_started_at"] as? String == context.writingStartedAt, "Capture context retains authored format and writing start separately from save time")
+    let decodedMetadata = try decoder.decode(RecordMetadata.self, from: JSONSerialization.data(withJSONObject: metadata))
+    let foreignMetadata = try decoder.decode(RecordMetadata.self, from: Data("{\"capture_context\":{\"future_schema\":2},\"source\":\"another-client\"}".utf8))
+    check(foreignMetadata.captureContext == nil && foreignMetadata.source == "another-client", "Unknown optional capture schemas never hide another client's original")
+    check(decodedMetadata.captureContext == context, "Location precision, time, source and locale survive the service wire format")
+    check(location.markdown.contains("1.35208, 103.81984") && location.markdown.contains("±120 m"), "Visible location includes coordinates, uncertainty and map destination for later source quoting")
+    var writingState = state
+    writingState.writingDraft = RecordWritingDraft(text: "**Original**\n" + location.markdown, context: context, attachmentID: capture.id)
+    try cache.save(writingState)
+    let reopened = try cache.load(identity: first)
+    check(reopened?.writingDraft?.context == context && reopened?.writingDraft?.attachmentID == capture.id, "Writing recovery keeps owner-bound location and original attachment association")
+    check(try cache.load(identity: otherUser) == nil, "Another identity cannot read a writing draft")
+    check(try JSONDecoder().decode(QueuedCapture.self, from: Data("{\"text\":\"legacy\",\"createdAt\":\"2026-11-01\",\"id\":\"00000000-0000-0000-0000-000000000001\"}".utf8)).captureContext == nil, "Legacy queues decode without invented context")
     print("\(checks) live core checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

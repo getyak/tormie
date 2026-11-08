@@ -68,6 +68,13 @@ enum RecordTags {
     return spans(String(original[..<end]), catalog: catalog)
       .filter { NSMaxRange($0.range) <= displayed.utf16.count }
   }
+  /// Reading projections change offsets. Validate whole tags against the raw
+  /// visible source first, then resolve their ranges in the rendered text.
+  static func renderedSpans(original: String, preview: String, rendered: String, catalog: [String] = []) -> [RecordTagSpan] {
+    let eligible = Set(visibleSpans(original: original, displayed: preview, catalog: catalog).map { Data($0.tag.utf8) })
+    guard !eligible.isEmpty else { return [] }
+    return spans(rendered, catalog: catalog).filter { eligible.contains(Data($0.tag.utf8)) }
+  }
   static func url(for tag: String) -> URL? {
     guard let value = normalize(tag) else { return nil }
     var parts = URLComponents()

@@ -1,0 +1,25 @@
+# Native writing and quiet record cards — November 8, 2026
+
+The owner requested reachable search, restrained Markdown cards, in-place live writing, image input and explicit current-location input. This change applies to the native iPhone record composer and versioned record editor. It adds no passive collection or automatic interpretation.
+
+## Interaction
+
+Search keeps a small visual mark inside a real 44-point target; the search sheet presents its field immediately and retains its Done action during active search. Cards use compact headings, emphasis, lists, task states, code and table text. They retain the existing record actions, exact-version reference selection and source text.
+
+The writing surface is a native text view over the original Markdown string. Formatting changes text attributes only. Inactive paragraphs hide supported punctuation; the active paragraph reveals it for editing. A source switch reveals the exact string, and a small formatting menu inserts portable Markdown. Chinese marked text is not restyled until composition commits. This is a focused Markdown writing surface, not complete Typora/CommonMark editing parity: complex nested syntax, table editing and embedded HTML remain source text.
+
+Images use the existing owner-bound original-media journal with a direct Insert image entrance and preview. Each record composer keeps one original attachment; multiple original image blocks and arbitrary inline placement remain outside this implementation. Choosing a different attachment preserves the earlier one in Unsent captures. Markdown and plain-text files up to the existing text limit also append their editable contents without replacing already typed words; the original file remains attached and unchanged. Larger or unsupported encodings stay ordinary original-file attachments. Remote Markdown image syntax never fetches an image automatically.
+
+## Context and preservation
+
+Unsent writing is saved in the existing atomic account cache, scoped by service origin and account UUID. It restores the original text, writing context and selected attachment after relaunch. Closing/backgrounding checkpoints it; sign-out queues an immutable old-owner snapshot without waiting for slow disk I/O. Saving a record journals the capture and clears the corresponding writing draft together. New typing during save remains a separate draft. Storage errors do not claim a successful save.
+
+Optional `meta.capture_context` retains `format`, `writing_started_at`, `timezone`, `locale` and an explicit location snapshot. These describe capture provenance, not an inferred home, habit, emotion or semantic Memory. Existing record timestamp, version history, original filename and asset hashes retain their separate meanings. Older queues/caches decode without invented context; retries retain their frozen request body.
+
+Insert current location requests one fix after a deliberate tap. Permission denial, unavailable/stale fixes and timeout leave the writing intact. The request stops on dismissal, backgrounding or account/session change. Coordinates, accuracy, capture time and a map link appear in the original text, so the user can inspect them before saving and later include them in a selected source quote. Removing that visible location while composing also removes the draft’s structured snapshot. Saved record edits retain their original capture provenance and version history. The optional snapshot records full/reduced authorization accuracy; it does not promise the requested accuracy. No reverse geocoding, background location or additional model dispatch is introduced. The implementation follows Apple's [one-shot request and cancellation contract](https://developer.apple.com/documentation/corelocation/cllocationmanager/requestlocation()).
+
+## Verification
+
+The full native host suite passed 989 checks. The final offline/draft suite passed 85 checks, including two additional writing-start/reopening checks. The final Foundation suites include 40 Markdown, 26 live-core and 16 tag checks. Watch host checks passed 127 assertions and device-SDK type checking passed. Signing-package tests passed five cases; internal-distribution tests passed three. The Node/Web/server suite passed 470 tests with two existing optional skips (472 total) against the locked dependency tree. The interaction-runner tests passed ten cases and the native summary tests passed three. Both location usage plists and whitespace checks passed.
+
+Focused synthetic Simulator checks passed search hit area/edge activation and Done, live/source writing, exact draft recovery across termination/relaunch, denied-location preservation, versioned editing, image viewing and rightward Reference versus leftward page navigation. Final complete Simulator regression and release evidence are recorded below after completion. None of these checks establishes physical-device keyboard/IME, GPS accuracy, haptics or VoiceOver acceptance. The retained 118 local historical research files were checked against their pre-task hashes and excluded from this change.

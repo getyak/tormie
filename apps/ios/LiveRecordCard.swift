@@ -129,7 +129,7 @@ struct LiveRecordRow: View {
   }
   @ViewBuilder private var originalText: some View {
     if showsFullText {
-      Text(item.displayText).font(.body).lineSpacing(4)
+      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? []).font(.body).lineSpacing(4)
         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("record-full-text")
@@ -344,7 +344,7 @@ private struct ExpandableRecordText: View {
     paragraph.lineSpacing = 3
     // Measure only a seventh line to detect six-line overflow. Long text
     // already has an omission flag; neither path lays out a full original here.
-    let height = (preview.text as NSString).boundingRect(
+    let height = (String(RecordMarkdown.cardText(preview.text).characters) as NSString).boundingRect(
       with: CGSize(width: width, height: font.lineHeight * 7 + 3 * 6),
       options: [.usesLineFragmentOrigin, .usesFontLeading],
       attributes: [.font: font, .paragraphStyle: paragraph], context: nil).height

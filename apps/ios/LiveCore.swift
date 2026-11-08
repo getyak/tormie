@@ -67,6 +67,31 @@ struct SourceReference: Codable, Equatable, Sendable {
     case version, quote, purpose, kind, assets, coordinate, viewingAsset
   }
 }
+struct CaptureLocationSnapshot: Codable, Equatable, Sendable {
+  var latitude: Double
+  var longitude: Double
+  var horizontalAccuracyMeters: Double
+  var capturedAt: String
+  var precision: String
+  var source = "device_one_shot"
+  var markdown: String {
+    let coordinate = String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
+    let link = String(format: "https://maps.apple.com/?ll=%.5f,%.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
+    return "Location: [\(coordinate)](\(link)) · ±\(Int(horizontalAccuracyMeters.rounded(.up))) m · \(capturedAt)"
+  }
+}
+struct RecordCaptureContext: Codable, Equatable, Sendable {
+  var format = "markdown"
+  var writingStartedAt = ISO8601DateFormatter().string(from: Date())
+  var timezone = TimeZone.current.identifier
+  var locale = Locale.current.identifier
+  var location: CaptureLocationSnapshot? = nil
+}
+struct RecordWritingDraft: Codable, Sendable {
+  var text: String
+  var context: RecordCaptureContext
+  var attachmentID: UUID? = nil
+}
 struct QueuedCapture: Codable, Identifiable, Sendable {
   var id = UUID()
   var text: String
@@ -85,6 +110,7 @@ struct QueuedCapture: Codable, Identifiable, Sendable {
   // Permission belongs to this capture, never the default at delivery time.
   // Older queues and recovered originals without a choice remain opt-out.
   var askFeedback: Bool? = nil
+  var captureContext: RecordCaptureContext? = nil
   func canUndo(at now: Date) -> Bool { localMedia != nil && notBefore.map { $0 != .distantFuture && now < $0 } == true }
 }
 struct CaptureOutbox: Codable, Sendable {
@@ -103,6 +129,7 @@ struct CachedWorkspace: Codable, Sendable {
   var pendingMessages: [QueuedMessage] = []
   var mediaDrafts: [QueuedCapture]? = nil
   var messageDrafts: [QueuedMessage]? = nil
+  var writingDraft: RecordWritingDraft? = nil
   var syncCursor = "0"
 }
 struct WorkspaceCache: Sendable {

@@ -66,6 +66,7 @@ struct ServiceConfig: Decodable, Sendable {
   var voice: Voice? = nil
 }
 struct RecordMetadata: Codable, Equatable, Sendable {
+  var captureContext: RecordCaptureContext? = nil
   var systemCapture: SystemCaptureProvenance? = nil
   var source: String?
   var sourceID: String?
@@ -79,10 +80,30 @@ struct RecordMetadata: Codable, Equatable, Sendable {
   var transcriptionFailed: Bool? = nil
   var audioDurationSeconds: Double? = nil
   enum CodingKeys: String, CodingKey {
-    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds
+    case source, sourceHash, schemaVersion, textSha256, transcript, textLayer, systemCapture, transcriptionFailed, audioDurationSeconds, captureContext
     case sourceID = "sourceId"
     case timezone
     case originalHTML = "originalHtml"
+  }
+}
+// Arbitrary metadata from another client must not make an original record
+// unreadable merely because its optional capture context is a future schema.
+extension RecordMetadata {
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(captureContext: try? values.decodeIfPresent(RecordCaptureContext.self, forKey: .captureContext),
+      systemCapture: try values.decodeIfPresent(SystemCaptureProvenance.self, forKey: .systemCapture),
+      source: try values.decodeIfPresent(String.self, forKey: .source),
+      sourceID: try values.decodeIfPresent(String.self, forKey: .sourceID),
+      timezone: try values.decodeIfPresent(String.self, forKey: .timezone),
+      originalHTML: try values.decodeIfPresent(String.self, forKey: .originalHTML),
+      sourceHash: try values.decodeIfPresent(String.self, forKey: .sourceHash),
+      schemaVersion: try values.decodeIfPresent(Int.self, forKey: .schemaVersion),
+      textSha256: try values.decodeIfPresent(String.self, forKey: .textSha256),
+      transcript: try values.decodeIfPresent(TranscriptProvenance.self, forKey: .transcript),
+      textLayer: try values.decodeIfPresent(String.self, forKey: .textLayer),
+      transcriptionFailed: try values.decodeIfPresent(Bool.self, forKey: .transcriptionFailed),
+      audioDurationSeconds: try values.decodeIfPresent(Double.self, forKey: .audioDurationSeconds))
   }
 }
 struct SystemCaptureProvenance: Codable, Equatable, Sendable {
@@ -407,6 +428,10 @@ struct ServiceClient: Sendable {
       "source": "ios", "timezone": capture.timezone ?? TimeZone.current.identifier,
       "text_layer": capture.transcriptProvider == nil ? "original_text" : "derived_transcript",
     ]
+    if let context = capture.captureContext {
+      let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
+      metadata["capture_context"] = try JSONSerialization.jsonObject(with: encoder.encode(context))
+    }
     if let provider = capture.transcriptProvider {
       metadata["transcript"] = [
         "provider": provider, "derived": true, "original_asset_id": capture.asset?.id ?? "",

@@ -32,6 +32,8 @@
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Add your current location to a record only when you choose Insert Location.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record original audio for voice notes and video diaries. Transcription starts only when you choose it.</string>
 	<key>NSAppTransportSecurity</key>
