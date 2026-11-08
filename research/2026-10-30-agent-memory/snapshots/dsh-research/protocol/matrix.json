@@ -1,0 +1,590 @@
+{
+  "schema_version": "1.0",
+  "as_of": "2026-10-30",
+  "evidence_status_legend": {
+    "documented": "官方当前文档直接支持，未做API实测",
+    "partly_documented": "部分字段受支持，但关键保证未说明",
+    "documented_absence": "官方明确不支持",
+    "conflicting_official_documents": "同属官方的文档矛盾，保留未决",
+    "documented_and_unpublished": "机制已公开，所需额外控制未在本次公开资料建立",
+    "not_publicly_established": "本次查阅的公开资料不足以建立保证",
+    "official_revision_with_stale_page": "当前更新说明明确修订旧计划，保留旧页不一致",
+    "historical_not_current_contract": "历史版本事实，不用于推定当前API",
+    "design_inference": "应用侧设计建议，并非供应商服务承诺",
+    "pinned_implementation": "固定提交可读源码行为，未执行或实测"
+  },
+  "claims": [
+    {
+      "id": "M01",
+      "capability": "current_model_alias",
+      "evidence_status": "documented",
+      "finding_zh": "deepseek-flash 当前文档映射 DeepSeek-V4.1-Flash-1017；旧 deepseek-v4-flash / deepseek-v4-flash-vision-exp 已退役但别名仍接收并转当前 Flash。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S01",
+        "S02",
+        "S03"
+      ],
+      "direct_locators": [
+        "Model footnote",
+        "MODEL VERSION",
+        "2026-10-17 entry"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "模型名是别名，不是不可变checkpoint；记录请求名、response.model、system_fingerprint、日期、适配器版本。"
+    },
+    {
+      "id": "M02",
+      "capability": "pro_routing",
+      "evidence_status": "official_revision_with_stale_page",
+      "finding_zh": "当前价格表列 deepseek-v4-pro→DeepSeek-V4-Pro-0813；旧发布页原计划9/14转Flash，但当前changelog明确决定9/14后继续Pro且计费不变，修订了旧计划。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S02",
+        "S03",
+        "S15"
+      ],
+      "direct_locators": [
+        "MODEL VERSION and prices",
+        "2026-09-10 API changes: continue Pro after September 14",
+        "stale Sept 14 rerouting notice"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "按明确的继续服务决定和当前价格表理解文档；保留旧页不一致。实际账户路由和计费仍未实测。",
+      "conflict": {
+        "resolution": "explicit continuation decision in current changelog revises earlier retirement plan",
+        "severity": "documentation_staleness_not_standalone_blocker"
+      }
+    },
+    {
+      "id": "M03",
+      "capability": "context_and_output_window",
+      "evidence_status": "documented",
+      "finding_zh": "当前价格表给出1M上下文、最大384K输出；这些是上限声明，不是工作负载质量保证。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S02"
+      ],
+      "direct_locators": [
+        "CONTEXT LENGTH / MAX OUTPUT"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "生产预算应更小，保留模型别名漂移检测。"
+    },
+    {
+      "id": "T01",
+      "capability": "thinking_toggle_effort",
+      "evidence_status": "documented",
+      "finding_zh": "默认启用thinking且high；Chat用thinking.type与reasoning_effort；Messages用thinking.type及output_config.effort；Responses用reasoning.effort。low/high/max有效，none关闭（Chat/Responses参考表）；别名minimal→low、medium/xhigh→high、ultra→max见thinking指南。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S04",
+        "S06",
+        "S09",
+        "S10"
+      ],
+      "direct_locators": [
+        "Effort control",
+        "reasoning_effort",
+        "reasoning.effort",
+        "thinking / output_config"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "不要把effort当预算token或保证执行步骤。两控制参数冲突的优先级未在本次资料明确，不发送矛盾配置。"
+    },
+    {
+      "id": "T02",
+      "capability": "thinking_sampling",
+      "evidence_status": "documented",
+      "finding_zh": "thinking中temperature/presence_penalty/frequency_penalty被忽略；top_p因模型与模式而异；Messages budget_tokens忽略。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S04",
+        "S10"
+      ],
+      "direct_locators": [
+        "Input and Output Parameters",
+        "Simple Fields"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "参数被接收不等于生效，适配器应列明有效配置。"
+    },
+    {
+      "id": "T03",
+      "capability": "reasoning_content_replay_with_tools",
+      "evidence_status": "documented",
+      "finding_zh": "携带tools的后续请求必须完整回传全部历史assistant reasoning_content，包括当轮未调用工具的消息；新用户轮次仍保留；缺失可400。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S04",
+        "S23"
+      ],
+      "direct_locators": [
+        "Tool Calls paragraph and Turn 2 example",
+        "工具调用"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "同一可恢复工具run需持久保存私有provider continuation，不能在每个用户turn结束时直接清空。"
+    },
+    {
+      "id": "T04",
+      "capability": "reasoning_without_tools",
+      "evidence_status": "documented",
+      "finding_zh": "无tools时历史reasoning_content无需回传，传入也忽略且不进上下文。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S04"
+      ],
+      "direct_locators": [
+        "Input and Output Parameters / Multi-turn Conversation"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "不能据此推出带tools时也可丢弃。tools=[]/null边界、切换模式和切换工具集的确切行为未由本次文档明确。"
+    },
+    {
+      "id": "T05",
+      "capability": "messages_thinking_continuation",
+      "evidence_status": "partly_documented",
+      "finding_zh": "Messages thinking块受支持；redacted_thinking不支持。官方兼容表未明确signature的校验、签发与保存时限；不能套用Anthropic原生签名保证。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S10",
+        "S24",
+        "S25"
+      ],
+      "direct_locators": [
+        "Message Fields: thinking / redacted_thinking",
+        "Pinned replayState/readReplay/validateReplay",
+        "Pinned assistant serializer reasoning branch"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "固定Harness源码将reasoning重放为thinking，保留同模型、同块顺序signature metadata；跨目标model不复用metadata。API兼容表未建立其真实性/审计保证。需获准协议测试确认。 replayState只包含native签名等元数据；reasoning文本在durable message content，私有隔离与清除必须覆盖二者。"
+    },
+    {
+      "id": "T06",
+      "capability": "responses_reasoning_continuation",
+      "evidence_status": "documented",
+      "finding_zh": "Responses输入reasoning的纯文本content合入邻接assistant；summary和encrypted_content不支持。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S08",
+        "S09"
+      ],
+      "direct_locators": [
+        "Input Items reasoning",
+        "Request content / output reasoning"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "可恢复history需保留reasoning item的相对位置；不要只保存output_text。"
+    },
+    {
+      "id": "A01",
+      "capability": "persistent_agent_by_api",
+      "evidence_status": "documented_absence",
+      "finding_zh": "Chat和Responses均stateless；Responses previous_response_id/conversation/store/background不支持，store恒false，full history由客户端发送。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S07",
+        "S08",
+        "S09"
+      ],
+      "direct_locators": [
+        "Stateless introduction",
+        "Top-level Request Parameters"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "没有模型API自动持久Agent的协议依据。调度、唤醒、记忆、授权、checkpoint和工具执行由应用/harness负责。"
+    },
+    {
+      "id": "A02",
+      "capability": "tool_execution_authority",
+      "evidence_status": "documented",
+      "finding_zh": "普通函数由调用方执行，模型本身不执行该函数。Responses web_search为特定模型的服务器侧工具；不等于开放任意远程动作。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S05",
+        "S08"
+      ],
+      "direct_locators": [
+        "Non-thinking note",
+        "Tools"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "tool call是提议；授权和副作用事实不能从模型文字或response.completed推出。"
+    },
+    {
+      "id": "A03",
+      "capability": "mid_history_tool_injection",
+      "evidence_status": "documented",
+      "finding_zh": "Messages和Responses可插入非模型生成的历史tool calls及system；Chat不能中途插入tool calls，但支持中途system。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S05"
+      ],
+      "direct_locators": [
+        "Inserting Tool Calls Mid-Conversation"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "补历史与恢复需遵守family差异；不能伪装外部事实为模型已经执行过。"
+    },
+    {
+      "id": "A04",
+      "capability": "responses_compatibility_limits",
+      "evidence_status": "documented",
+      "finding_zh": "Responses developer被当user；parallel_tool_calls忽略且恒启用；max_tool_calls、truncation、context_management不支持；超上下文400；许多不支持参数静默忽略。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S08"
+      ],
+      "direct_locators": [
+        "Top-level Request Parameters / Input Items"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "策略放instructions/system；步数、工具并发、总预算和上下文裁剪在应用强制执行。"
+    },
+    {
+      "id": "A05",
+      "capability": "messages_compatibility_limits",
+      "evidence_status": "documented",
+      "finding_zh": "Messages container、mcp_servers、cache_control、is_error和disable_parallel_tool_use等被忽略，mcp_tool_use/result不支持。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S10"
+      ],
+      "direct_locators": [
+        "Simple Fields / Tool Fields / Message Fields"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "不能靠参数启用沙箱、MCP执行或串行副作用；工具失败状态也应在可见结果payload内显式编码。"
+    },
+    {
+      "id": "J01",
+      "capability": "chat_json_object",
+      "evidence_status": "documented",
+      "finding_zh": "Chat response_format仅列text/json_object；指南要求prompt写json并示例、给够max_tokens；可能空内容或被截断。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S06",
+        "S12"
+      ],
+      "direct_locators": [
+        "response_format",
+        "Notice"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "有效JSON不等于应用schema正确、事实正确或获授权；本地schema和业务约束校验。"
+    },
+    {
+      "id": "J02",
+      "capability": "responses_json_schema",
+      "evidence_status": "documented",
+      "finding_zh": "Responses text.format支持text/json_object/json_schema，json_schema需name和schema。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S09"
+      ],
+      "direct_locators": [
+        "text.format"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "此能力不能反向假设Chat response_format也支持json_schema；本次未实测复杂schema边界。"
+    },
+    {
+      "id": "J03",
+      "capability": "strict_tools_beta",
+      "evidence_status": "documented",
+      "finding_zh": "工具strict模式仍Beta，要求/beta、所有function strict=true；服务端校验schema，object所有属性required且additionalProperties=false。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S05"
+      ],
+      "direct_locators": [
+        "strict Mode / object"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "这约束工具参数形状，不授予执行权，也不保证工具副作用成功。"
+    },
+    {
+      "id": "S01",
+      "capability": "chat_stream_protocol",
+      "evidence_status": "documented",
+      "finding_zh": "Chat SSE data-only，delta可分别含content/reasoning_content/tool_calls；末尾data:[DONE]。usage随最终finish_reason chunk，无独立usage-only chunk，choices恰一项。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S06"
+      ],
+      "direct_locators": [
+        "stream / stream_options / Streaming response"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "分别累积不同字段与各tool index参数片段；不要用OpenAI别的版本的usage-only chunk假设。"
+    },
+    {
+      "id": "S02",
+      "capability": "responses_stream_protocol",
+      "evidence_status": "documented",
+      "finding_zh": "Responses语义SSE含sequence_number，终端为response.completed/incomplete/failed，无[DONE]；推理文本事件reasoning_text与正文output_text不同。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S08",
+        "S09"
+      ],
+      "direct_locators": [
+        "Streaming / response statuses"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "生成完成不等于用户任务完成；function_call仍需执行并回填。"
+    },
+    {
+      "id": "S03",
+      "capability": "stream_completion_failures",
+      "evidence_status": "documented",
+      "finding_zh": "Chat finish_reason包括stop/length/content_filter/tool_calls/insufficient_system_resource/aborted；Responses incomplete有max_output_tokens/content_filter，failed有error。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S06",
+        "S09"
+      ],
+      "direct_locators": [
+        "finish_reason",
+        "incomplete_details / error"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "截断或断线时不把部分JSON/参数当完整动作，不把reasoning流进正文。"
+    },
+    {
+      "id": "S04",
+      "capability": "uncertain_tool_outcome",
+      "evidence_status": "design_inference",
+      "finding_zh": "网络中断发生在动作执行后、结果落盘前，副作用结果可能未知。不能根据模型流或重试推理判断动作没发生。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S05",
+        "S06",
+        "S08",
+        "S14"
+      ],
+      "direct_locators": [
+        "Client executes tools",
+        "finish_reason",
+        "stateless and no server run state",
+        "Retry recommendations apply to inference errors"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "工具台账用operation_id与幂等键、prepared/dispatched/succeeded/failed/uncertain，先向工具状态源对账；未知结果阻断自动重试写操作。"
+    },
+    {
+      "id": "C01",
+      "capability": "automatic_context_cache",
+      "evidence_status": "documented",
+      "finding_zh": "默认磁盘KV缓存；只复用已持久化的完整前缀单元，边界/公共前缀/固定token间隔生成单元；不是任意公共子串缓存。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S11"
+      ],
+      "direct_locators": [
+        "Cache Persistence and Hit Rules"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "请求仍要传完整上下文；缓存与长期产品记忆分开。"
+    },
+    {
+      "id": "C02",
+      "capability": "cache_retention_control",
+      "evidence_status": "documented_and_unpublished",
+      "finding_zh": "缓存best-effort，构建需秒级，不用后通常数小时至数天自动清理；本次资料未公开精确TTL、请求级purge/disable接口或删除完成凭据；Responses prompt_cache_key/retention不支持，Messages cache_control忽略。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S11",
+        "S08",
+        "S10"
+      ],
+      "direct_locators": [
+        "Additional Notes",
+        "prompt_cache_key / retention",
+        "cache_control"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "不能承诺即时provider端清理或零保留；本地清除不能等价供应商清除。"
+    },
+    {
+      "id": "C03",
+      "capability": "cache_usage_pricing",
+      "evidence_status": "documented",
+      "finding_zh": "Chat usage有hit/miss；Responses input_tokens_details.cached_tokens可识别命中；按缓存命中、未命中、输出token分别计费，价格可能随峰谷与未来调整。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S06",
+        "S09",
+        "S02"
+      ],
+      "direct_locators": [
+        "usage",
+        "usage",
+        "Pricing / Deduction Rules"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "费用=(hit×p_hit+miss×p_miss+output×p_output)/1e6；reasoning为输出细分，勿再加一次；额外搜索抓取按独立项目核算。"
+    },
+    {
+      "id": "P01",
+      "capability": "cache_identity_isolation",
+      "evidence_status": "documented",
+      "finding_zh": "官方user_id隔离KVCache与安全/调度；Chat用user_id，Messages metadata.user_id，Responses用user；ID限ASCII字母数字-_、512字符，禁止放隐私信息。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S13",
+        "S09"
+      ],
+      "direct_locators": [
+        "user_id Isolation",
+        "user"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "应用用无直接身份含义的租户/用户隔离标识；它不替代应用鉴权，也不是删除API。"
+    },
+    {
+      "id": "P02",
+      "capability": "provider_data_retention_and_training",
+      "evidence_status": "not_publicly_established",
+      "finding_zh": "本次公开API资料没有建立通用的API输入输出固定保留期、所有日志TTL、默认不训练、企业零保留或逐请求删除保证。隐私政策明确不覆盖开发者下游终端用户数据处理规则。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S20",
+        "S21",
+        "S11"
+      ],
+      "direct_locators": [
+        "3.3 / 5.5",
+        "Introduction scope",
+        "automatic cache retention"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "stateless指会话续接机制；不能推断日志、缓存、训练用途与合约数据处理保证。接入私人资料前应取得适用条款/数据处理保证。"
+    },
+    {
+      "id": "E01",
+      "capability": "rate_limits",
+      "evidence_status": "documented",
+      "finding_zh": "账号级并发Flash2500、Pro500；不同Key合并计算；429也可能QPS。开通过扩容者按user_id还可单独限并发。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S13",
+        "S14"
+      ],
+      "direct_locators": [
+        "Concurrency Limit / user_id",
+        "429"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "数值属2026-10-30文档快照，不能写死成服务保证。"
+    },
+    {
+      "id": "E02",
+      "capability": "keep_alive",
+      "evidence_status": "documented",
+      "finding_zh": "非流式等待期间可能空行；流式可能: keep-alive；10分钟未开始推理会断开。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S13"
+      ],
+      "direct_locators": [
+        "Request Keep-Alive Mechanism"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "心跳只说明连接状态，不能作为进展、工具成功或可永久后台运行证明。"
+    },
+    {
+      "id": "E03",
+      "capability": "error_handling",
+      "evidence_status": "documented",
+      "finding_zh": "400格式、401认证、402余额、422参数、429限速、500服务错误、503过载。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S14"
+      ],
+      "direct_locators": [
+        "Error table"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "改请求/凭据/余额与退避重试分类；重试推理请求不能无条件重试已经发出的工具写动作。"
+    },
+    {
+      "id": "H01",
+      "capability": "old_model_and_thinking_rules",
+      "evidence_status": "historical_not_current_contract",
+      "finding_zh": "R1旧发布文以deepseek-reasoner调用；V3.2参考encoder默认drop_thinking=True并删除最后用户消息之前的reasoning。今日带tools API要求全史回传。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S22",
+        "S18",
+        "S19",
+        "S04",
+        "S03"
+      ],
+      "direct_locators": [
+        "API Access & Pricing",
+        "Chat Template",
+        "drop_thinking_messages",
+        "Tool Calls"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "当前changelog还记录旧deepseek-chat/reasoner于2026-07-24停用；旧模型/自托管编码器不能作为当前托管API兼容契约，旧说法与当前规则并列。"
+    },
+    {
+      "id": "H02",
+      "capability": "weights_license_not_api_contract",
+      "evidence_status": "documented",
+      "finding_zh": "官方1017模型仓库与权重为MIT；recipe负责编码/解析，推理、工具执行与HTTP由调用方承担。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S16",
+        "S17"
+      ],
+      "direct_locators": [
+        "Prompt Encoding / License",
+        "MIT license"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "开源权重许可不自动扩展为托管API隐私、可用性或长期Agent服务保证。"
+    },
+    {
+      "id": "D01",
+      "capability": "private_continuation_lifecycle",
+      "evidence_status": "design_inference",
+      "finding_zh": "每个业务任务创建新epoch/conversation。同一任务工具subround保持完整continuation；完成关闭、取消、撤权、更正来源或转入新任务时作废旧conversation，再从当前获授权原文与有效Memory重建。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S04",
+        "S08",
+        "S10"
+      ],
+      "direct_locators": [
+        "Required passback",
+        "reasoning input",
+        "thinking block"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "不在原tools链中删除reasoning后继续。旧run不可恢复后按本地策略清除私有blob；隔离加密/短TTL/最小读取。Memory与用户正文不索引raw reasoning。"
+    },
+    {
+      "id": "D02",
+      "capability": "thinking_not_memory_or_audit_truth",
+      "evidence_status": "design_inference",
+      "finding_zh": "thinking是模型生成的协议内容；所查官方资料未把它承诺为完整、准确的执行证明或授权证据。",
+      "as_of": "2026-10-30",
+      "source_ids": [
+        "S04",
+        "S05",
+        "S09"
+      ],
+      "direct_locators": [
+        "reasoning_content output",
+        "caller executes tools",
+        "reasoning output / generated arguments"
+      ],
+      "api_tested": false,
+      "design_implication_zh": "长期Memory只收明确来源的用户事实、确认理解与可撤销摘要；审计保存授权、精确工具请求、工具系统回执/结果、版本和时间，思考最多存私有blob引用与完整性hash。"
+    }
+  ]
+}

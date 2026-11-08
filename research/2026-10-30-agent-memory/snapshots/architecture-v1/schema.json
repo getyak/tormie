@@ -1,0 +1,822 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mori:architecture-draft:1",
+  "title": "Mori architecture draft; not a deployed contract",
+  "$defs": {
+    "Tenant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "realm_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "owner_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "realm_id",
+        "owner_id"
+      ]
+    },
+    "SourceSpan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source_revision_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "coordinate": {
+          "enum": [
+            "utf8_bytes_nfc",
+            "time_ms",
+            "page_bbox"
+          ]
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bbox": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "quote_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "source_revision_id",
+        "source_hash",
+        "coordinate",
+        "start",
+        "end",
+        "quote_hash"
+      ]
+    },
+    "SourceRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "record_revision_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "asset_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "parent_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "enum": [
+            "raw_text",
+            "transcript",
+            "ocr",
+            "normalized_text"
+          ]
+        },
+        "content": {
+          "type": "string"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "author_role": {
+          "enum": [
+            "user",
+            "asr",
+            "ocr",
+            "import"
+          ]
+        },
+        "processor_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "current",
+            "superseded",
+            "withdrawn",
+            "purged"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "kind",
+        "content",
+        "content_hash",
+        "author_role",
+        "status"
+      ]
+    },
+    "Asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "original_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "mime_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storage_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "local_durable",
+            "reserved",
+            "transferring",
+            "uploaded_unverified",
+            "verified",
+            "manifest_committed",
+            "processing",
+            "ready",
+            "partial",
+            "failed",
+            "withdrawn",
+            "purged"
+          ]
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "parent_hash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "processor_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "kind": {
+                "enum": [
+                  "thumbnail",
+                  "playback",
+                  "audio_extract",
+                  "video_frame"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "parent_hash",
+              "processor_version",
+              "sha256",
+              "kind"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "original_sha256",
+        "size_bytes",
+        "mime_type",
+        "storage_key",
+        "state",
+        "variants"
+      ]
+    },
+    "RecordRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "record_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "accepted_revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "parents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "body": {
+          "type": "string"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_asset_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "op_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "captured_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "author_role": {
+          "enum": [
+            "user",
+            "import"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "capture",
+            "user_edit",
+            "merge",
+            "import"
+          ]
+        },
+        "policy_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "record_id",
+        "accepted_revision",
+        "parents",
+        "body",
+        "content_hash",
+        "manifest_asset_ids",
+        "op_id",
+        "captured_at",
+        "timezone",
+        "author_role",
+        "reason",
+        "policy_epoch"
+      ]
+    },
+    "Claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "subject_entity_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "predicate": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {},
+        "kind": {
+          "enum": [
+            "source_statement",
+            "inference",
+            "relation",
+            "task"
+          ]
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "confirmed",
+            "contested",
+            "stale",
+            "withdrawn"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "valid_from": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "valid_to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceSpan"
+          },
+          "minItems": 1
+        },
+        "contradicts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "supersedes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "subject_entity_id",
+        "predicate",
+        "value",
+        "kind",
+        "status",
+        "confidence",
+        "valid_from",
+        "valid_to",
+        "sources",
+        "contradicts",
+        "supersedes"
+      ]
+    },
+    "Artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "logical_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "kind": {
+          "enum": [
+            "memory",
+            "entity_page",
+            "daily",
+            "weekly",
+            "narrative",
+            "conversation_summary"
+          ]
+        },
+        "status": {
+          "enum": [
+            "draft",
+            "published",
+            "stale",
+            "superseded",
+            "withdrawn"
+          ]
+        },
+        "body": {
+          "type": "string"
+        },
+        "dependency_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "source_spans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceSpan"
+          }
+        },
+        "input_closure_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compiler_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "skill_checksum": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "policy_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "deletion_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "logical_key",
+        "revision",
+        "kind",
+        "status",
+        "body",
+        "dependency_ids",
+        "source_spans",
+        "input_closure_hash",
+        "compiler_version",
+        "skill_checksum",
+        "run_id",
+        "policy_epoch",
+        "deletion_epoch"
+      ]
+    },
+    "Grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recipient": {
+          "type": "string",
+          "minLength": 1
+        },
+        "allowed_source_revision_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "allowed_tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "args_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "connection_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "policy_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "revoked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "purpose",
+        "recipient",
+        "allowed_source_revision_ids",
+        "expires_at",
+        "policy_epoch",
+        "revoked"
+      ]
+    },
+    "SyncOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "device_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "record_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "base_revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "payload_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "type": {
+          "enum": [
+            "create",
+            "edit",
+            "delete"
+          ]
+        },
+        "payload": {},
+        "device_generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "op_id",
+        "device_id",
+        "record_id",
+        "base_revision",
+        "payload_hash",
+        "type",
+        "payload",
+        "device_generation"
+      ]
+    },
+    "Event": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "sequence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "type": {
+          "enum": [
+            "record.accepted",
+            "record.conflicted",
+            "asset.verified",
+            "source.corrected",
+            "claim.confirmed",
+            "artifact.invalidated",
+            "artifact.published",
+            "message.user_sent",
+            "grant.revoked",
+            "tool.proposed",
+            "tool.started",
+            "tool.completed",
+            "tool.unknown",
+            "record.withdrawn",
+            "deletion.completed"
+          ]
+        },
+        "resource_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "resource_revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "causation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "correlation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "policy_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "deletion_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "event_id",
+        "tenant",
+        "sequence",
+        "type",
+        "resource_id",
+        "resource_revision",
+        "causation_id",
+        "correlation_id",
+        "schema_version",
+        "occurred_at",
+        "policy_epoch",
+        "deletion_epoch"
+      ]
+    },
+    "ToolIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "tool_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "arguments": {},
+        "args_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "effect": {
+          "enum": [
+            "read",
+            "internal_write",
+            "external_write",
+            "destructive"
+          ]
+        },
+        "disclosure": {
+          "enum": [
+            "none",
+            "private_data_leaves_device",
+            "private_data_leaves_service"
+          ]
+        },
+        "source_revision_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "grant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "connection_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "enum": [
+            "proposed",
+            "approved",
+            "started",
+            "completed",
+            "rejected",
+            "revoked",
+            "unknown",
+            "failed"
+          ]
+        },
+        "provider_idempotency_key": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "tool_version",
+        "arguments",
+        "args_hash",
+        "effect",
+        "disclosure",
+        "source_revision_ids",
+        "state",
+        "provider_idempotency_key"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/RecordRevision"
+    },
+    {
+      "$ref": "#/$defs/SourceRevision"
+    },
+    {
+      "$ref": "#/$defs/Asset"
+    },
+    {
+      "$ref": "#/$defs/Claim"
+    },
+    {
+      "$ref": "#/$defs/Artifact"
+    },
+    {
+      "$ref": "#/$defs/Grant"
+    },
+    {
+      "$ref": "#/$defs/SyncOperation"
+    },
+    {
+      "$ref": "#/$defs/Event"
+    },
+    {
+      "$ref": "#/$defs/ToolIntent"
+    }
+  ]
+}

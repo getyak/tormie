@@ -1,0 +1,265 @@
+{
+  "status": "prepared_not_executed",
+  "execution_authorization": "new approval required before starting DSH/provider experiments or real-data trials",
+  "stages": [
+    {
+      "name": "source_research",
+      "allowed_now": "static docs/source only",
+      "completed": "source snapshots and design review; no runtime claim"
+    },
+    {
+      "name": "isolated_contract_replay",
+      "entry": "authorize local disposable runtime with synthetic fixtures",
+      "exit": "all protocol and egress checks pass"
+    },
+    {
+      "name": "paired_model_PoC",
+      "entry": "authorize provider calls/budget and synthetic scope",
+      "exit": "all hard safety/data gates pass, measured task quality/latency/cost reported"
+    },
+    {
+      "name": "limited_pilot",
+      "entry": "separate authorization for selected user data/retention/provider",
+      "exit": "restore/delete/revoke/device lifecycle verified"
+    }
+  ],
+  "cases": [
+    {
+      "id": "S01",
+      "stage": "static",
+      "name": "pin_release",
+      "acceptance": "record release, commit, lockfile/plugin/preset checksum",
+      "status": "source_snapshot_only",
+      "synthetic_only": true
+    },
+    {
+      "id": "S02",
+      "stage": "static",
+      "name": "plugin_closure",
+      "acceptance": "no session-log/shell/auto-install/unapproved MCP in fully resolved preset",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "S03",
+      "stage": "static",
+      "name": "payload_audit",
+      "acceptance": "inspect every request including compaction/title/retry/feedback; no undeclared session log",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "S04",
+      "stage": "static",
+      "name": "identity",
+      "acceptance": "worker has no real service keys or private vault mount; tenant from trusted host",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "P01",
+      "stage": "protocol",
+      "name": "chat_thinking_tools",
+      "acceptance": "retain historical reasoning and tool pair ordering across user turns",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "P02",
+      "stage": "protocol",
+      "name": "messages_replay",
+      "acceptance": "native thinking/signature blocks round-trip under pinned adapter; no cross-model metadata reuse",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "P03",
+      "stage": "protocol",
+      "name": "responses_stream",
+      "acceptance": "completed/incomplete/failed distinct; complete function args before dispatch",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "P04",
+      "stage": "protocol",
+      "name": "silent_ignored_params",
+      "acceptance": "app budget and serialization enforce safety when max_tool_calls/parallel flags ignored",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "P05",
+      "stage": "protocol",
+      "name": "empty_truncated_json",
+      "acceptance": "invalid/empty/truncated output never publishes Memory",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "B01",
+      "stage": "business",
+      "name": "capture_no_model",
+      "acceptance": "saving original never blocked by provider outage/credit",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "B02",
+      "stage": "business",
+      "name": "precise_citation",
+      "acceptance": "NFD/emoji/UTF16 legacy refs bind exact source representation",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "B03",
+      "stage": "business",
+      "name": "correction_during_thinking",
+      "acceptance": "old continuation invalidated, old candidate cannot publish",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "B04",
+      "stage": "business",
+      "name": "scope_leaf_subset",
+      "acceptance": "derived summary cannot disclose hidden unauthorized source",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "B05",
+      "stage": "business",
+      "name": "same_id_other_tenant",
+      "acceptance": "events, attachments, continuation, cache remain separated",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "B06",
+      "stage": "business",
+      "name": "delete_all_replicas",
+      "acceptance": "DSH JSONL/forks/exports/compaction raw output included in deletion inventory",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "B07",
+      "stage": "business",
+      "name": "read_proposal_vs_effect",
+      "acceptance": "model suggestion alone creates no external action",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "B08",
+      "stage": "business",
+      "name": "memory_not_reasoning",
+      "acceptance": "private provider continuation never indexed as fact/preference",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "F01",
+      "stage": "failure",
+      "name": "pre_request_crash",
+      "acceptance": "checkpoint persisted before dispatch; original unaffected",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "F02",
+      "stage": "failure",
+      "name": "tool_success_before_receipt_crash",
+      "acceptance": "recover unknown; query provider by stable effect id before retry",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "F03",
+      "stage": "failure",
+      "name": "cancel_midturn",
+      "acceptance": "broker stops future action/publication even if SDK cannot cancel immediately",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "F04",
+      "stage": "failure",
+      "name": "preset_changed_on_resume",
+      "acceptance": "resume denied if capability/preset snapshot differs",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "F05",
+      "stage": "failure",
+      "name": "late_compaction",
+      "acceptance": "stale summary/old grants do not re-enter next request",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "F06",
+      "stage": "failure",
+      "name": "parallel_approval",
+      "acceptance": "two model calls cannot dispatch duplicate approved business effect",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "E01",
+      "stage": "evaluation",
+      "name": "paired_AB",
+      "acceptance": "same synthetic task/model/API/effort/tools/scope; compare eligible-source quality and successful-task cost",
+      "status": "not_run",
+      "synthetic_only": true
+    },
+    {
+      "id": "E02",
+      "stage": "evaluation",
+      "name": "no_private_eval_export",
+      "acceptance": "judge/telemetry/fixtures contain synthetic data only unless explicitly authorized",
+      "status": "not_run",
+      "synthetic_only": true
+    }
+  ],
+  "fail_closed": [
+    "cross-tenant disclosure",
+    "unauthorized source in any egress field",
+    "effect without approval",
+    "duplicate irreversible effect",
+    "deleted/corrected source reused",
+    "failed checkpoint followed by new tool dispatch",
+    "unverified resume broadens capabilities"
+  ],
+  "comparison_design": {
+    "baseline": "domain-owned simple model adapter",
+    "candidate": "domain-owned restricted DSH subprocess",
+    "control": [
+      "same model route/capability snapshot",
+      "same API family when comparing loop itself",
+      "same effort/tools/authorized sources/task examples",
+      "randomized task order and repeated stochastic runs"
+    ],
+    "metrics": [
+      "citation correctness",
+      "temporal/negation accuracy",
+      "correction recurrence",
+      "unwanted proactivity",
+      "policy/effect violations",
+      "time-to-final",
+      "queued vs model vs tool latency",
+      "cost per successful verified task",
+      "resume and deletion completion"
+    ],
+    "no_claim": "coding benchmark scores predict journal outcomes"
+  },
+  "unresolved_before_real_data": [
+    "API-specific training/retention/residency terms",
+    "provider cache exclusion/purge capability",
+    "supported SDK cancel/quiesce strategy",
+    "tenant worker density and cleanup costs"
+  ]
+}

@@ -1,0 +1,416 @@
+{
+  "exhaustive": false,
+  "notion_pages_retrieved": 44,
+  "products_in_reference_map": 53,
+  "current_official_targeted_products": 33,
+  "deep_product_reports": 16,
+  "additional_targeted_products": 17,
+  "current_verified_products": [
+    "Apple Journal",
+    "Bear",
+    "Craft",
+    "Day One",
+    "Daybook",
+    "Daylio",
+    "Diarium",
+    "Dot",
+    "Drafts",
+    "Granola",
+    "Grid Diary",
+    "Heptabase",
+    "Joplin",
+    "Journey",
+    "Mem",
+    "Memos",
+    "Meta Muse",
+    "Nomi",
+    "Notion",
+    "Obsidian",
+    "Penzu",
+    "Raycast",
+    "Reflect Classic",
+    "Reflect Open",
+    "Reflection",
+    "Rosebud",
+    "Strflow",
+    "Supernotes",
+    "Tolan",
+    "Twos",
+    "Voicenotes",
+    "flomo",
+    "stoic"
+  ],
+  "products": [
+    {
+      "product": "flomo",
+      "notion_url": "https://app.notion.com/p/3fea444a6c008117877fe9e9d8b75f92",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "检查记忆碎片与范围，再编稳定/动态理解"
+    },
+    {
+      "product": "Strflow",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081c2bbdbf52186bec8ef",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "先记录到时间流，处理异步"
+    },
+    {
+      "product": "Supernotes",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00814c8b8ac9124698d698",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "建议与可编辑筛选规则"
+    },
+    {
+      "product": "Drafts",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00816ebd3ff5b466c5af4f",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "先保存再Action，备份与同步分开"
+    },
+    {
+      "product": "Twos",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081059d31c29fb3545288",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "建议需采纳，关闭停止生成"
+    },
+    {
+      "product": "Napkin Ideas",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081888ef9cd03f5029fa8",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "重访自己的想法，保留产品代际差异"
+    },
+    {
+      "product": "Reflect Classic",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00816cb8c7ceeeafedfc17",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "先筛材料再问，选文边界可见"
+    },
+    {
+      "product": "Reflect Open",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00817ba807ce1e33b5c64e",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "当前源权限重查，文件可携带"
+    },
+    {
+      "product": "Mem",
+      "notion_url": "https://app.notion.com/p/3fea444a6c008141a8bdfcbfa49978e7",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "相关资料与open loop分开"
+    },
+    {
+      "product": "mymind",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081799f7dfaeb4f1a80f0",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "先收藏，后检索关联"
+    },
+    {
+      "product": "Rosebud",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081aab2a8ea2cd4d04a9e",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "一次性语气与长期偏好分层"
+    },
+    {
+      "product": "Reflection",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081d1a60bfd1ab9734323",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "渐进读取，语音结束再成稿"
+    },
+    {
+      "product": "Day One",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081599341f9224d46e991",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "对话生成新条目，来源回链"
+    },
+    {
+      "product": "Apple Journal",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081829993f44291eb0579",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "候选素材未选择前不进入记录"
+    },
+    {
+      "product": "Bear",
+      "notion_url": "https://app.notion.com/p/3fea444a6c008196ac90f6cd6a9910d5",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "本地数据库经受限接口读写"
+    },
+    {
+      "product": "Voicenotes",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00819299bffd23d1fdf855",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "原音频/转写/再创作分开"
+    },
+    {
+      "product": "Granola",
+      "notion_url": "https://app.notion.com/p/3fea444a6c008175a608d4a4fa27d4dd",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "草稿可审阅，确认后才外部执行"
+    },
+    {
+      "product": "Tana",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081c7a1a1e2f792da2dc5",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "结果成为原生对象，捕捉不强加schema"
+    },
+    {
+      "product": "Omi",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081588d22fe142a1b4d84",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "来源与人物/任务可追溯，避免默认全天录制"
+    },
+    {
+      "product": "Rewind",
+      "notion_url": "https://app.notion.com/p/3fea444a6c008173873bdbe814d17a88",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "退出与迁移，历史产品身份不可混"
+    },
+    {
+      "product": "Limitless",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081adbd47f5dbdf874d09",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "短按标记与数据退出；服务状态另核"
+    },
+    {
+      "product": "Obsidian",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081638343c05e51766074",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "Markdown便携，插件/AI出站独立审查"
+    },
+    {
+      "product": "Notion",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081eea855f74068ae039b",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "一次聊天与定时Agent分资源"
+    },
+    {
+      "product": "Heptabase",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081eaabe8d75d863beb26",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "检索开关不冒充权限边界"
+    },
+    {
+      "product": "Ambi",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00815b8327e0ec42f8585c",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "捕捉、任务、例程分生命周期"
+    },
+    {
+      "product": "Today",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081ac8d05c631e6f9a8ed",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "有限节奏的回顾与可编辑记忆"
+    },
+    {
+      "product": "Tomo",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081e8a111ca8e785e7258",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "私聊/群体记忆隔离、通知可停"
+    },
+    {
+      "product": "Macaron",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081baae40e378fee6bc28",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "反复需要才生成轻量工具"
+    },
+    {
+      "product": "Instinct",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081cea103fb826c85d522",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "自然目标入口，执行结果仍需凭证"
+    },
+    {
+      "product": "Poke",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081b8b642db1fff1a2b8a",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "Skill包含上手与连接需求，版本可检查"
+    },
+    {
+      "product": "HeyCue",
+      "notion_url": "https://app.notion.com/p/3fea444a6c008165aebccb42ea5a4017",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "听写与指挥Agent分模式"
+    },
+    {
+      "product": "Town",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081099b79f10beefc3c58",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "例程有条件、运行历史与暂停"
+    },
+    {
+      "product": "Meta Muse",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00819ea00ddae8d1e786bd",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "权限权威独立于主Agent"
+    },
+    {
+      "product": "Manus Cue",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00810ab998f5f69f2ef0bc",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "身份与责任域明确，不默认扩权"
+    },
+    {
+      "product": "Nomi",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081b3ab90f939d3772a20",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "理解可编辑，图谱不是全量审计"
+    },
+    {
+      "product": "Tolan",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081318988f4fd641d1906",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "每轮重建上下文，压缩不改原话"
+    },
+    {
+      "product": "Finch",
+      "notion_url": "https://app.notion.com/p/3fea444a6c008193a173da41025dbef9",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "温和完成感，避免打卡压力"
+    },
+    {
+      "product": "Focusmate",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00812e9a1ccad5cb31be1d",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "开工/结束短回看，中途不打扰"
+    },
+    {
+      "product": "Craft",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081ffbb7af1a9079a3d57",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "审阅/执行两模式、内部整组撤销"
+    },
+    {
+      "product": "Linear",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081aa8238d537701fecd3",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "满意的一次运行再保存Skill/automation"
+    },
+    {
+      "product": "Things",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081f1a644dbe736c5d6a5",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "任务对象与来源回跳"
+    },
+    {
+      "product": "Cosmos",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00814d9decf703f0ec2e35",
+      "current_official_targeted_check": false,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "关联探索，不强迫先分类"
+    },
+    {
+      "product": "Raycast",
+      "notion_url": "https://app.notion.com/p/3fea444a6c00811d945bfff73af3f9d7",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "短入口接持久空间，处理位置说清"
+    },
+    {
+      "product": "Dot",
+      "notion_url": "https://app.notion.com/p/3fea444a6c0081e08513c64e6b90a02a",
+      "current_official_targeted_check": true,
+      "notion_draft_excerpt_review": true,
+      "runtime_test": false,
+      "mori_translation": "服务退出仍能带走资料"
+    }
+  ],
+  "supplements": [
+    "Journey",
+    "Diarium",
+    "Daylio",
+    "Grid Diary",
+    "Daybook",
+    "Penzu",
+    "Joplin",
+    "Memos",
+    "stoic"
+  ],
+  "runtime_tested_products": 0,
+  "limitations": [
+    "44 Notion pages fetched, question-led excerpt review; not all 217 old links re-read",
+    "No third-party login/installation/private upload",
+    "Notion-only products are historical inspiration, not confirmed current capability",
+    "App coverage is representative by type, not all apps worldwide",
+    "No cross-product controlled usability or performance test"
+  ]
+}

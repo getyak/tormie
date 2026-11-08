@@ -1,0 +1,407 @@
+[
+  {
+    "product": "Day One",
+    "url": "https://dayoneapp.com/guides/tips-and-tutorials/daily-chat/",
+    "claim": "Today中打开Daily Chat，另行Generate Entry，跨平台入口有文档",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Day One",
+    "url": "https://dayoneapp.com/guides/ai-features/ai-multi-entry-summary/",
+    "claim": "选择条目生成新总结并回链，可关闭不保存，平台路径不同",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Day One",
+    "url": "https://dayoneapp.com/privacy-faqs/",
+    "claim": "官方提供E2EE及导出边界说明",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Day One",
+    "url": "https://dayoneapp.com/guides/tips-and-tutorials/keeping-your-day-one-encryption-key-safe/",
+    "claim": "标准加密与用户持有密钥E2EE有区别",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Apple Journal",
+    "url": "https://www.apple.com/legal/privacy/data/en/journaling-suggestions/",
+    "claim": "设备聚合建议，用户决定分享；iCloud E2EE有条件",
+    "evidence": "A",
+    "reading": "official_privacy_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Strflow",
+    "url": "https://strflow.app/",
+    "claim": "时间流与Markdown导出公开功能",
+    "evidence": "B",
+    "reading": "official_marketing_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Strflow",
+    "url": "https://strflow.app/privacy-policy",
+    "claim": "设备与可选iCloud存储，ADP条件E2EE",
+    "evidence": "A",
+    "reading": "official_privacy_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Strflow",
+    "url": "https://strflow.app/roadmap",
+    "claim": "OCR为planned，录音/智能标签仍considering",
+    "evidence": "A",
+    "reading": "official_roadmap_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "flomo",
+    "url": "https://help.flomoapp.com/ai/memory.html",
+    "claim": "碎片与画像/动态文档，范围选择，手动生成与成对比较",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "flomo",
+    "url": "https://help.flomoapp.com/ai/agent.html",
+    "claim": "熟悉入口、讨论与确认写回",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "flomo",
+    "url": "https://help.flomoapp.com/privacy.html",
+    "claim": "2026-10-28政策已列火山方舟和DeepSeek等处理",
+    "evidence": "A",
+    "reading": "official_privacy_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "flomo",
+    "url": "https://help.flomoapp.com/basic/history.html",
+    "claim": "历史版本仅文字且30天，恢复有确认",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Drafts",
+    "url": "https://docs.getdrafts.com/docs/settings/sync",
+    "claim": "本地数据通过CloudKit同步并非文件同步",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Drafts",
+    "url": "https://docs.getdrafts.com/docs/actions/console",
+    "claim": "临时会话与可选工具集；OS和设备门槛",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Drafts",
+    "url": "https://docs.getdrafts.com/docs/settings/backups",
+    "claim": "周期备份与当前同步不同，内部JSON，可导入恢复",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Drafts",
+    "url": "https://getdrafts.com/support/privacy",
+    "claim": "私有CloudKit，用户执行动作才将必要内容发到服务",
+    "evidence": "A",
+    "reading": "official_privacy_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Twos",
+    "url": "https://twosapp.com/docs/ai/smart-suggestions",
+    "claim": "建议等用户动作；类别/服务/列表关闭；本地日期检测独立",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Twos",
+    "url": "https://twosapp.com/docs/account/privacy",
+    "claim": "美国服务器及设备缓存；传输/静态加密；AI出站范围",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Bear",
+    "url": "https://bear.app/faq/where-are-bears-notes-located/",
+    "claim": "iOS/macOS SQLite，直接改数据库有风险",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Bear",
+    "url": "https://bear.app/faq/command-line-interface/",
+    "claim": "Mac CLI/MCP按标签限定，加密笔记不能读改",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Obsidian",
+    "url": "https://obsidian.md/help/Obsidian%20Sync/Security%20and%20privacy",
+    "claim": "remote vault默认E2EE选项，本地未加密，元数据边界公开",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Obsidian",
+    "url": "https://obsidian.md/help/web-clipper/interpreter",
+    "claim": "用户选模型与模板上下文，外部或本地推理不同",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Journey",
+    "url": "https://support.journey.cloud/en/categories/synchronization-cloud/articles/how-does-encryption-work-in-journey",
+    "claim": "文本加密与媒体云端先处理不同；E2EE关闭搜索，部分元数据例外",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Diarium",
+    "url": "https://diariumapp.com/help",
+    "claim": "离线无账号、可选自己云；.diary备份与可读导出不同",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Diarium",
+    "url": "https://diariumapp.com/privacypolicy",
+    "claim": "默认本地库，云同步用用户云，外部feed需授权",
+    "evidence": "A",
+    "reading": "official_privacy_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Daylio",
+    "url": "https://daylio.net/faq/privacy-policy/",
+    "claim": "本地存储/计算，可备份私人云",
+    "evidence": "A",
+    "reading": "official_privacy_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Daylio",
+    "url": "https://daylio.net/faq/docs/daylio-faq/tutorials/using-multiple-devices/",
+    "claim": "不支持多设备同时使用，推荐单主设备",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Daylio",
+    "url": "https://daylio.net/faq/docs/daylio-faq/about/activity-and-mood-statistics/",
+    "claim": "按活动对比及前后日窗口，有置信度说明",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Daylio",
+    "url": "https://daylio.net/faq/docs/daylio-faq/backup/backup-file-manual-import-and-export/",
+    "claim": "手动备份含entries/moods/activities/settings，可跨平台转移",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Grid Diary",
+    "url": "https://griddiaryapp.com/",
+    "claim": "网格提示与可定制模板、周月年和多格式导出",
+    "evidence": "B",
+    "reading": "official_marketing_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Grid Diary",
+    "url": "https://apps.apple.com/us/app/grid-diary-journal-planner/id1392523148",
+    "claim": "配置导出仅封面与模板，不含条目内容",
+    "evidence": "B",
+    "reading": "official_store_release_notes",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Daybook",
+    "url": "https://daybook.app/",
+    "claim": "语音转文字、引导模板与跨设备云同步",
+    "evidence": "B",
+    "reading": "official_marketing_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Daybook",
+    "url": "https://daybook.app/privacy",
+    "claim": "公开云数据库、处理者及数据流，非内部实现审计",
+    "evidence": "A",
+    "reading": "official_privacy_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Penzu",
+    "url": "https://support.penzu.com/articles/75753-how-to-lock-your-journal-and-locking-settings-explained",
+    "claim": "Basic Lock与Encryption Lock不同，后者遗失密码不可恢复",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Penzu",
+    "url": "https://support.penzu.com/articles/148628-recover-unsynced-ios-entries-with-export-entries",
+    "claim": "未同步记录先导出核对再清本地，文本导出不含照片",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Day One",
+    "url": "https://app.notion.com/p/3fea444a6c0081599341f9224d46e991",
+    "claim": "历史研究线索；Draft/unverified，基线2026-10-19，本轮读取子页",
+    "evidence": "N",
+    "reading": "notion_page_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Apple Journal",
+    "url": "https://app.notion.com/p/3fea444a6c0081829993f44291eb0579",
+    "claim": "历史研究线索；Draft/unverified，基线2026-10-19，本轮读取子页",
+    "evidence": "N",
+    "reading": "notion_page_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Strflow",
+    "url": "https://app.notion.com/p/3fea444a6c0081c2bbdbf52186bec8ef",
+    "claim": "历史研究线索；Draft/unverified，基线2026-10-19，本轮读取子页",
+    "evidence": "N",
+    "reading": "notion_page_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "flomo",
+    "url": "https://app.notion.com/p/3fea444a6c008117877fe9e9d8b75f92",
+    "claim": "历史研究线索；Draft/unverified，基线2026-10-19，本轮读取子页",
+    "evidence": "N",
+    "reading": "notion_page_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Drafts",
+    "url": "https://app.notion.com/p/3fea444a6c00816ebd3ff5b466c5af4f",
+    "claim": "历史研究线索；Draft/unverified，基线2026-10-19，本轮读取子页",
+    "evidence": "N",
+    "reading": "notion_page_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Twos",
+    "url": "https://app.notion.com/p/3fea444a6c0081059d31c29fb3545288",
+    "claim": "历史研究线索；Draft/unverified，基线2026-10-19，本轮读取子页",
+    "evidence": "N",
+    "reading": "notion_page_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Bear",
+    "url": "https://app.notion.com/p/3fea444a6c008196ac90f6cd6a9910d5",
+    "claim": "历史研究线索；Draft/unverified，基线2026-10-19，本轮读取子页",
+    "evidence": "N",
+    "reading": "notion_page_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Obsidian",
+    "url": "https://app.notion.com/p/3fea444a6c0081638343c05e51766074",
+    "claim": "历史研究线索；Draft/unverified，基线2026-10-19，本轮读取子页",
+    "evidence": "N",
+    "reading": "notion_page_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Twos",
+    "url": "https://twosapp.com/docs/account/storage",
+    "claim": "服务器与打开过资料的设备缓存不同；匿名账户唯一副本不能清",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  },
+  {
+    "product": "Twos",
+    "url": "https://twosapp.com/docs/account/export",
+    "claim": "图片默认URL，打包真实文件才自包含；导入先预览确认",
+    "evidence": "A",
+    "reading": "official_help_body",
+    "access_date": "2026-10-30",
+    "runtime_verified": false
+  }
+]

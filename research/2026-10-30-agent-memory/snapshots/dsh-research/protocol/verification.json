@@ -1,0 +1,27 @@
+{
+  "as_of": "2026-10-30",
+  "raw_hits": 16,
+  "effective_hits": 15,
+  "modified_hits": 10,
+  "retained_effective_hits": 5,
+  "false_positives": 1,
+  "local_edits": 9,
+  "dispositions": {
+    "拟改后已改": 10,
+    "保留": 5,
+    "误报": 1
+  },
+  "semantic_candidates": 29,
+  "private_data_used": false,
+  "authenticated_api_calls": 0,
+  "sources": 25,
+  "claims": 33,
+  "examples": 10,
+  "json_reference_checks": "passed",
+  "live_protocol_conformance": "not tested",
+  "final_semantic_candidates": 31,
+  "final_hanzi": 2557,
+  "final_report_sha256": "0224eb86d66fdb9cd6f54f90f04ba45500155ac58234aa843248678da4804ce3",
+  "terminology_correction": "工具系统凭据→工具系统回执",
+  "added_source_caveat": "replayState metadata and reasoning content must both be isolated and deleted"
+}

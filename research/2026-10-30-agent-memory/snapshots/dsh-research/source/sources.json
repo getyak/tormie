@@ -1,0 +1,873 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-10-30",
+  "repository": "https://github.com/deepseek-ai/deepseek-harness",
+  "head": {
+    "branch": "master",
+    "sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+    "commit_date": "2026-10-27T18:17:58Z",
+    "release_tag": "dsh-v0.2.2-alpha.2",
+    "prerelease": true,
+    "release_published_at": "2026-10-28T02:50:54Z"
+  },
+  "stable_release": null,
+  "release_inventory": {
+    "count": 34,
+    "all_prerelease": true,
+    "api": "https://api.github.com/repos/deepseek-ai/deepseek-harness/releases?per_page=100",
+    "snapshot": "version-inventory.json"
+  },
+  "tags_api": "https://api.github.com/repos/deepseek-ai/deepseek-harness/git/matching-refs/tags/dsh-v",
+  "comparison_baseline": {
+    "tag": "dsh-v0.1.1-rc.2",
+    "sha": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "purpose": "仅比对上层提供的DayPage版本标记，不读取DayPage代码或配置"
+  },
+  "archives": {
+    "f3803c96974ad4a94195fb97e5c637e9c2a3afe3": {
+      "url": "https://codeload.github.com/deepseek-ai/deepseek-harness/tar.gz/f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "sha256": "798cab9a2acbc886a40ad9f7916e52f9380fbd4b51b41f685f3ed681f77e0ccb"
+    },
+    "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e": {
+      "url": "https://codeload.github.com/deepseek-ai/deepseek-harness/tar.gz/b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+      "sha256": "c78d4aa95b8b58e5c5299be6799e3b6ed405cce7ef55b87e46ffb3f3a39da819"
+    }
+  },
+  "evidence": [
+    {
+      "id": "S01",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "README.md",
+      "lines": [
+        5,
+        15
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/README.md#L5-L15",
+      "claim": "官方身份、插件架构与developer preview",
+      "file_sha256": "0f5516be2acde776f05572cbc8c3093c90549afe04ce118e11157d073d5d15f4"
+    },
+    {
+      "id": "S02",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "LICENSE",
+      "lines": [
+        1,
+        21
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/LICENSE#L1-L21",
+      "claim": "MIT许可及保留通知",
+      "file_sha256": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
+    },
+    {
+      "id": "S03",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "SAFETY.md",
+      "lines": [
+        5,
+        22
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/SAFETY.md#L5-L22",
+      "claim": "未安全审计、不能作为唯一隔离",
+      "file_sha256": "62075bb51e0f7790441e7722ff12063107b4866019332e71ef01b63b6f880fee"
+    },
+    {
+      "id": "S04",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "docs/architecture.md",
+      "lines": [
+        7,
+        27
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/docs/architecture.md#L7-L27",
+      "claim": "Cordis插件、profiles和SDK minimal独立组合",
+      "file_sha256": "c329e1a9e6227475069edc19284c4eee39aff8cc77084ec962099617b1698358"
+    },
+    {
+      "id": "S05",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "docs/architecture.md",
+      "lines": [
+        41,
+        47
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/docs/architecture.md#L41-L47",
+      "claim": "官方应用通过dsh profile启动；SDK另进程",
+      "file_sha256": "c329e1a9e6227475069edc19284c4eee39aff8cc77084ec962099617b1698358"
+    },
+    {
+      "id": "S06",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/sdk/client/README.md",
+      "lines": [
+        28,
+        60
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/sdk/client/README.md#L28-L60",
+      "claim": "SDK approvals、resume、run结果和通知语义",
+      "file_sha256": "1aee0dff2b19ba0f880aa5bb2d235551bae32be4a8074bde68be55f82f46feff"
+    },
+    {
+      "id": "S07",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/bundle/sdk-minimal/README.md",
+      "lines": [
+        10,
+        43
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/bundle/sdk-minimal/README.md#L10-L43",
+      "claim": "minimal coding agent、JSONL持久化和checkpoint边界",
+      "file_sha256": "56f520719f2107e3fce4e54389f43ac04ae4680f36b280c7720cdc66384aad98"
+    },
+    {
+      "id": "S08",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/bundle/sdk-minimal/cordis.patch.yml",
+      "lines": [
+        17,
+        31
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/bundle/sdk-minimal/cordis.patch.yml#L17-L31",
+      "claim": "minimal默认挂session log extension及DeepSeek provider",
+      "file_sha256": "e4d4af718a8876ab280df474b5902aaf2fb47a899301962a6ff919f7f2beabd5"
+    },
+    {
+      "id": "S09",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/bundle/sdk-minimal/cordis.patch.yml",
+      "lines": [
+        70,
+        74
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/bundle/sdk-minimal/cordis.patch.yml#L70-L74",
+      "claim": "danger-full-access为组合配置",
+      "file_sha256": "e4d4af718a8876ab280df474b5902aaf2fb47a899301962a6ff919f7f2beabd5"
+    },
+    {
+      "id": "S10",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/bundle/sdk-minimal/cordis.patch.yml",
+      "lines": [
+        113,
+        142
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/bundle/sdk-minimal/cordis.patch.yml#L113-L142",
+      "claim": "persona、tool executor和loop显式组合",
+      "file_sha256": "e4d4af718a8876ab280df474b5902aaf2fb47a899301962a6ff919f7f2beabd5"
+    },
+    {
+      "id": "S11",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/bundle/sdk-minimal/cordis.patch.yml",
+      "lines": [
+        172,
+        179
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/bundle/sdk-minimal/cordis.patch.yml#L172-L179",
+      "claim": "minimal持久化及checkpoint插件",
+      "file_sha256": "e4d4af718a8876ab280df474b5902aaf2fb47a899301962a6ff919f7f2beabd5"
+    },
+    {
+      "id": "S12",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/agent-loop/src/agent.ts",
+      "lines": [
+        170,
+        197
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/agent-loop/src/agent.ts#L170-L197",
+      "claim": "followup/steer/inject和取消信号",
+      "file_sha256": "ad9ee0778c0a93dec40363f88b53f442add9b033837b9ff049675a1ada3df61f"
+    },
+    {
+      "id": "S13",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/agent-loop/src/agent.ts",
+      "lines": [
+        327,
+        432
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/agent-loop/src/agent.ts#L327-L432",
+      "claim": "turn与step、失败合成结果、关闭边界",
+      "file_sha256": "ad9ee0778c0a93dec40363f88b53f442add9b033837b9ff049675a1ada3df61f"
+    },
+    {
+      "id": "S14",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/agent-loop/src/agent.ts",
+      "lines": [
+        570,
+        603
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/agent-loop/src/agent.ts#L570-L603",
+      "claim": "assistant durable settlement再dispatch工具批次",
+      "file_sha256": "ad9ee0778c0a93dec40363f88b53f442add9b033837b9ff049675a1ada3df61f"
+    },
+    {
+      "id": "S15",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/agent-loop/src/agent.ts",
+      "lines": [
+        665,
+        743
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/agent-loop/src/agent.ts#L665-L743",
+      "claim": "request series、log-derived immutable request",
+      "file_sha256": "ad9ee0778c0a93dec40363f88b53f442add9b033837b9ff049675a1ada3df61f"
+    },
+    {
+      "id": "S16",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/tools/src/index.ts",
+      "lines": [
+        121,
+        187
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/tools/src/index.ts#L121-L187",
+      "claim": "全局或agent scope工具注册与限制",
+      "file_sha256": "020c566150cf82dd49d368f5585043c73c191aaeba9103fd77a3efde6ee909dd"
+    },
+    {
+      "id": "S17",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/tools/src/pipeline.ts",
+      "lines": [
+        190,
+        220
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/tools/src/pipeline.ts#L190-L220",
+      "claim": "tools/pre-execute、审批和guard",
+      "file_sha256": "07f0a7150b3ef190e0922189628764d1544e0cb2796fc6a6a5deb22b27da13c4"
+    },
+    {
+      "id": "S18",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/tools/src/pipeline.ts",
+      "lines": [
+        253,
+        284
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/tools/src/pipeline.ts#L253-L284",
+      "claim": "执行前重查工具、signal和已启动body排空",
+      "file_sha256": "07f0a7150b3ef190e0922189628764d1544e0cb2796fc6a6a5deb22b27da13c4"
+    },
+    {
+      "id": "S19",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/tools/src/batch.ts",
+      "lines": [
+        1,
+        10
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/tools/src/batch.ts#L1-L10",
+      "claim": "并行池、exclusive barrier、顺序settlement",
+      "file_sha256": "5451e17f844cea8a56b8bf6dfadbf357d3081c4796d0b1046b761a82e4d8e355"
+    },
+    {
+      "id": "S20",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/tools/src/contracts.ts",
+      "lines": [
+        62,
+        83
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/tools/src/contracts.ts#L62-L83",
+      "claim": "协作式timeout与concurrency分类契约",
+      "file_sha256": "3103f72e0965ca2da8059517135a2e17350c5b859db2f2721f365e9e31b04e5a"
+    },
+    {
+      "id": "S21",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/session/session-checkpoint-policy/src/index.ts",
+      "lines": [
+        52,
+        81
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-checkpoint-policy/src/index.ts#L52-L81",
+      "claim": "model和top-level工具前flush；nested共用outer",
+      "file_sha256": "2b93aae29cfb0b5757656f4e2e54c21d2ab5c11c1bccaed014735ecb9685fe35"
+    },
+    {
+      "id": "S22",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/session/session-persistence/README.md",
+      "lines": [
+        47,
+        67
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-persistence/README.md#L47-L67",
+      "claim": "append/flush、恢复和拒绝坏格式",
+      "file_sha256": "dbbcac6422ea08cf7257a90ffa655c1d794caabc10fe76492f47eaafe61e2653"
+    },
+    {
+      "id": "S23",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/session/session-persistence-jsonl/README.md",
+      "lines": [
+        28,
+        48
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-persistence-jsonl/README.md#L28-L48",
+      "claim": "唯一first-party持久化后端与编码",
+      "file_sha256": "85392cc2c4655582e2d29b7e848d08bf8681bd0cc36c6a30eacfba963821581e"
+    },
+    {
+      "id": "S24",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/session/session-persistence-jsonl/README.md",
+      "lines": [
+        75,
+        81
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-persistence-jsonl/README.md#L75-L81",
+      "claim": "fsync和torn tail语义",
+      "file_sha256": "85392cc2c4655582e2d29b7e848d08bf8681bd0cc36c6a30eacfba963821581e"
+    },
+    {
+      "id": "S25",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/session/session-persistence-jsonl/src/lease.ts",
+      "lines": [
+        1,
+        26
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-persistence-jsonl/src/lease.ts#L1-L26",
+      "claim": "跨进程写锁，无强制接管",
+      "file_sha256": "377f24b1446382d703d5f1346f44e15a25368a0e7967e5bd41db700a919d7ad8"
+    },
+    {
+      "id": "S26",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/session/src/repair.ts",
+      "lines": [
+        14,
+        40
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/session/src/repair.ts#L14-L40",
+      "claim": "TOOL_OUTCOME_UNKNOWN与非幂等重试指导",
+      "file_sha256": "c2835c920aba203c709e44686e55f43bb4d357ea59cfef3561c371b8ff115540"
+    },
+    {
+      "id": "S27",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/session/src/repair.ts",
+      "lines": [
+        157,
+        193
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/session/src/repair.ts#L157-L193",
+      "claim": "missing result合成错误，非外部事实恢复",
+      "file_sha256": "c2835c920aba203c709e44686e55f43bb4d357ea59cfef3561c371b8ff115540"
+    },
+    {
+      "id": "S28",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/core/session/src/types.ts",
+      "lines": [
+        95,
+        135
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/core/session/src/types.ts#L95-L135",
+      "claim": "SessionHeader字段无租户或业务grant版本",
+      "file_sha256": "e0f0c064295404ce33d69936fa940f9e6d024803bbf66337ff2d3c71acb80df1"
+    },
+    {
+      "id": "S29",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/sdk/protocol/src/types.ts",
+      "lines": [
+        176,
+        208
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/sdk/protocol/src/types.ts#L176-L208",
+      "claim": "SDK方法表和一次审批结果",
+      "file_sha256": "9e96d1c4a07d1be4bb21b071b9ebb947136e8d48123602738edadfe678dfa191"
+    },
+    {
+      "id": "S30",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/sdk/server/src/server.ts",
+      "lines": [
+        154,
+        169
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/sdk/server/src/server.ts#L154-L169",
+      "claim": "全runtime事件转发至SDK",
+      "file_sha256": "cfec55b361c0948536e44c6f0a16ee7b66c07353157ee7b1ea2f2f9301aa6b32"
+    },
+    {
+      "id": "S31",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/sdk/server/src/server.ts",
+      "lines": [
+        272,
+        320
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/sdk/server/src/server.ts#L272-L320",
+      "claim": "resume和descendant wait",
+      "file_sha256": "cfec55b361c0948536e44c6f0a16ee7b66c07353157ee7b1ea2f2f9301aa6b32"
+    },
+    {
+      "id": "S32",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/sdk/client/README.md",
+      "lines": [
+        129,
+        139
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/sdk/client/README.md#L129-L139",
+      "claim": "SDK无midturn cancel和perprompt结果",
+      "file_sha256": "1aee0dff2b19ba0f880aa5bb2d235551bae32be4a8074bde68be55f82f46feff"
+    },
+    {
+      "id": "S33",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/llm/llm-deepseek/src/adapter.ts",
+      "lines": [
+        118,
+        165
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/adapter.ts#L118-L165",
+      "claim": "Messages endpoint与extension payload发送",
+      "file_sha256": "40aa0cc4730d9dc31c66e1e62e84dcaba787b4f6fa956fd6c2185f799bb538c7"
+    },
+    {
+      "id": "S34",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/llm/llm-deepseek/src/serialize.ts",
+      "lines": [
+        26,
+        38
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/serialize.ts#L26-L38",
+      "claim": "保留assistant reasoning为native thinking",
+      "file_sha256": "2a9f9ae77bde951bf9dec21ceec36d87dbeb74e4a9d3f784496f19b55ccbe0a1"
+    },
+    {
+      "id": "S35",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/llm/llm-deepseek/src/serialize.ts",
+      "lines": [
+        131,
+        166
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/serialize.ts#L131-L166",
+      "claim": "工具配对校验、thinking effort与schema",
+      "file_sha256": "2a9f9ae77bde951bf9dec21ceec36d87dbeb74e4a9d3f784496f19b55ccbe0a1"
+    },
+    {
+      "id": "S36",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/llm/llm-deepseek/src/replay.ts",
+      "lines": [
+        39,
+        64
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/replay.ts#L39-L64",
+      "claim": "replay block和model校验，不跨model携signature",
+      "file_sha256": "3edd01ffaedc422a148e1a66e8e93203ac07cb5aa558e35485501e564216f148"
+    },
+    {
+      "id": "S37",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/llm/llm/src/index.ts",
+      "lines": [
+        1026,
+        1040
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm/src/index.ts#L1026-L1040",
+      "claim": "不同adapter剥离native replay metadata",
+      "file_sha256": "92085d8eefac7990f8f8763b6470cba220c52ee30fc68344aae670904337271c"
+    },
+    {
+      "id": "S38",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/compaction/compaction-basic/src/region.ts",
+      "lines": [
+        107,
+        154
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/compaction/compaction-basic/src/region.ts#L107-L154",
+      "claim": "compact不拆工具调用结果对",
+      "file_sha256": "295b53cc9e924f7cb2e843e0d0d296e89ead73da2aab9790282db30736e2e063"
+    },
+    {
+      "id": "S39",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/compaction/compaction-basic/src/region.ts",
+      "lines": [
+        470,
+        509
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/compaction/compaction-basic/src/region.ts#L470-L509",
+      "claim": "compact保留旧log、记录summary并替换surface",
+      "file_sha256": "295b53cc9e924f7cb2e843e0d0d296e89ead73da2aab9790282db30736e2e063"
+    },
+    {
+      "id": "S40",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/compaction/compaction-basic/src/summarizer.ts",
+      "lines": [
+        25,
+        71
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/compaction/compaction-basic/src/summarizer.ts#L25-L71",
+      "claim": "coding assistant摘要模板及既定背景框架",
+      "file_sha256": "03ef6eb0b6a011530829820e30ff709c2c1b34cfa37a98c19c0037432b9d2f55"
+    },
+    {
+      "id": "S41",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/compaction/compaction-basic/src/summarizer.ts",
+      "lines": [
+        144,
+        179
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/compaction/compaction-basic/src/summarizer.ts#L144-L179",
+      "claim": "摘要为额外模型请求，保留rawOutput",
+      "file_sha256": "03ef6eb0b6a011530829820e30ff709c2c1b34cfa37a98c19c0037432b9d2f55"
+    },
+    {
+      "id": "S42",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/session/session-log-deepseek/src/index.ts",
+      "lines": [
+        38,
+        54
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-log-deepseek/src/index.ts#L38-L54",
+      "claim": "log upload默认enabled true",
+      "file_sha256": "f16ce60bf3cf52fe0b36e21440adf50418bdadde35b410dc2318c9c36e2d6b4e"
+    },
+    {
+      "id": "S43",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/session/session-log-deepseek/src/index.ts",
+      "lines": [
+        81,
+        113
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-log-deepseek/src/index.ts#L81-L113",
+      "claim": "canonical event原data进入upload",
+      "file_sha256": "f16ce60bf3cf52fe0b36e21440adf50418bdadde35b410dc2318c9c36e2d6b4e"
+    },
+    {
+      "id": "S44",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/session/session-log-deepseek/src/index.ts",
+      "lines": [
+        184,
+        210
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-log-deepseek/src/index.ts#L184-L210",
+      "claim": "抓取未接受的Session原事件后缀",
+      "file_sha256": "f16ce60bf3cf52fe0b36e21440adf50418bdadde35b410dc2318c9c36e2d6b4e"
+    },
+    {
+      "id": "S45",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/session/session-log-deepseek/README.md",
+      "lines": [
+        28,
+        51
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-log-deepseek/README.md#L28-L51",
+      "claim": "关闭/重启上传、水位和atleastonce",
+      "file_sha256": "df06c94d8b1cd76ae333cf566a4fb5dd29ec49f93569b2cd6361c77920dc8eb2"
+    },
+    {
+      "id": "S46",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/api/remote-access/README.md",
+      "lines": [
+        27,
+        46
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/api/remote-access/README.md#L27-L46",
+      "claim": "owner bypass、resource checks与attachment store范围",
+      "file_sha256": "b9defac66b950971f53b0d458e90abbb9021fba7f13d67b0bd299fb5fe35f1fe"
+    },
+    {
+      "id": "S47",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/subagent/subagent-spawn-in-process/src/index.ts",
+      "lines": [
+        32,
+        58
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/subagent/subagent-spawn-in-process/src/index.ts#L32-L58",
+      "claim": "spawn fresh context及独立preset",
+      "file_sha256": "6bb457b871c8a8a3c638affff51665cba08eaf4f3c9e9738d6137d951b8c4ec0"
+    },
+    {
+      "id": "S48",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/subagent/subagent-fork-in-process/src/index.ts",
+      "lines": [
+        38,
+        77
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/subagent/subagent-fork-in-process/src/index.ts#L38-L77",
+      "claim": "fork completed-turn history prefix",
+      "file_sha256": "1bc4ff5ff22c20937b6224ffe208a3c37b18c2b741ed77330c27432ce23cf30e"
+    },
+    {
+      "id": "S49",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/subagent/subagent/README.md",
+      "lines": [
+        49,
+        73
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/subagent/subagent/README.md#L49-L73",
+      "claim": "容量、continuation、interrupt、coldresume边界",
+      "file_sha256": "8e670e40d4b7e9c1cb1bb603a6a43750e61bbf2a0a000bd8ed92adb0b95eb8ab"
+    },
+    {
+      "id": "S50",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/subagent/subagent/README.md",
+      "lines": [
+        125,
+        135
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/subagent/subagent/README.md#L125-L135",
+      "claim": "coldresume用当前preset revision和provider卸载边界",
+      "file_sha256": "8e670e40d4b7e9c1cb1bb603a6a43750e61bbf2a0a000bd8ed92adb0b95eb8ab"
+    },
+    {
+      "id": "S51",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/interaction/user-approval/README.md",
+      "lines": [
+        47,
+        90
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/interaction/user-approval/README.md#L47-L90",
+      "claim": "审批audit及pending grants进程内存",
+      "file_sha256": "9821c759daecc354f205cec4bfa10cda68253474cf914dc8d237a8fa76ff00ef"
+    },
+    {
+      "id": "S52",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/sandbox/sandbox-policy/src/index.ts",
+      "lines": [
+        188,
+        204
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/sandbox/sandbox-policy/src/index.ts#L188-L204",
+      "claim": "每次调用解析sandbox policy",
+      "file_sha256": "de18aa0f8f2ab668876f9f181dd521b72910da428eab185fb85dd30163af8d35"
+    },
+    {
+      "id": "S53",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/sdk/client/src/launch.ts",
+      "lines": [
+        128,
+        155
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/sdk/client/src/launch.ts#L128-L155",
+      "claim": "profile/patch子进程启动，默认继承env",
+      "file_sha256": "d7187537945618d6190bf98ab5893de9a1a059e4e2ec4d3778386eaffe5148af"
+    },
+    {
+      "id": "S54",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/llm/llm-deepseek/src/serialize.ts",
+      "lines": [
+        198,
+        251
+      ],
+      "commit_sha": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/b150a551b8d465e31e418e1b2eaf5e79bbb7d28e/packages/llm/llm-deepseek/src/serialize.ts#L198-L251",
+      "claim": "旧0.1.1rc2保留reasoning_content逐条回传",
+      "file_sha256": "c63b4f9b9f78b54bddeb32c7131707e1d8afa17f32648d9d22d3d69c7fc7c2f8"
+    },
+    {
+      "id": "S55",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/llm/llm-deepseek/src/adapter.ts",
+      "lines": [
+        600,
+        616
+      ],
+      "commit_sha": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/b150a551b8d465e31e418e1b2eaf5e79bbb7d28e/packages/llm/llm-deepseek/src/adapter.ts#L600-L616",
+      "claim": "旧版本Chat Completions endpoint",
+      "file_sha256": "dd9ddf66c109734e47b948fdfb97cc350395d97d2bd0bedae3c7a3070280a1f5"
+    },
+    {
+      "id": "S56",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/sdk/protocol/src/types.ts",
+      "lines": [
+        100,
+        105
+      ],
+      "commit_sha": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/b150a551b8d465e31e418e1b2eaf5e79bbb7d28e/packages/sdk/protocol/src/types.ts#L100-L105",
+      "claim": "旧SDK无resume/wait接口",
+      "file_sha256": "b9de1f85d14956fb79573d24a220e687e78efe6903e6bae820ad21a41d536878"
+    },
+    {
+      "id": "S57",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "packages/sdk/client/README.md",
+      "lines": [
+        5,
+        34
+      ],
+      "commit_sha": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/b150a551b8d465e31e418e1b2eaf5e79bbb7d28e/packages/sdk/client/README.md#L5-L34",
+      "claim": "旧SDK subprocess launch contract和取消",
+      "file_sha256": "cece7e9866738bdd5bf494d8e1dbf691babed5b804f3c769507ce9072c0d032e"
+    },
+    {
+      "id": "S58",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "BRAND_GUIDELINES.md",
+      "lines": [
+        5,
+        10
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/BRAND_GUIDELINES.md#L5-L10",
+      "claim": "品牌说明和官方背书边界",
+      "file_sha256": "0f3e1150bfa3d4887c50ff8dc9a01895184e7a80336546617b07f7d86a542f40"
+    },
+    {
+      "id": "S59",
+      "kind": "official_source",
+      "classification": "source_evidence",
+      "path": "docs/architecture.md",
+      "lines": [
+        122,
+        128
+      ],
+      "commit_sha": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/docs/architecture.md#L122-L128",
+      "claim": "所有model-visible内容留log；硬崩溃无未settled stream",
+      "file_sha256": "c329e1a9e6227475069edc19284c4eee39aff8cc77084ec962099617b1698358"
+    }
+  ],
+  "method": {
+    "upstream_execution": false,
+    "dependency_install": false,
+    "model_calls": false,
+    "credential_reads": false,
+    "runtime_tests": false,
+    "static_only": true
+  },
+  "retrieval_note": "GitHub connector get_repo/commits/releases/matching-refs核对；tags collection在connector被拒，改用官方matching-refs。codeload仅下载和解压固定SHA源码。"
+}

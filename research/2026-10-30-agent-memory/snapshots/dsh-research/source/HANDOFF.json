@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "status": "complete_static_research",
+  "deliverables": {
+    "report": "REPORT.md",
+    "capabilities": "capabilities.json",
+    "sources": "sources.json",
+    "tone_report": "TONE-REPORT.md",
+    "tone_before": "tone-before.json",
+    "tone_after": "tone-after.json",
+    "tone_semantic": "tone-candidates-labeled.json",
+    "tone_review": "tone-review.json",
+    "version_inventory": "version-inventory.json"
+  },
+  "critical_findings": [
+    "官方SDK支持完整runtime子进程，直接inprocess不在官方应用launcher契约。",
+    "HEAD=f3803c.../dsh-v0.2.2-alpha.2；34个release全为prerelease，未发现stable。",
+    "sdk-minimal仍有JSONL persistence/checkpoint，fullaccess和shell是可替换组合配置。",
+    "默认session-log-deepseek将canonical原事件随请求上传；compact不删除原log，关闭再开启补传。",
+    "SDK全runtime事件转发，clientfilter不是tenant隔离；attachment grant可覆盖整个store。",
+    "cancel为协作signal；SDK无midturncancel；crash恢复unknown只指导模型先查状态，不提供业务exactlyonce。",
+    "HEAD nativeMessages；旧b150a.../0.1.1rc2为ChatCompletions且逐条回传reasoning_content；旧SDK无resume/wait。"
+  ],
+  "unverified": [
+    "DSH runtime启动",
+    "模型或SDK真实请求",
+    "故障注入与强杀恢复",
+    "沙箱实际隔离",
+    "多租户对抗测试",
+    "Messages签名服务端接受语义",
+    "payload移除后的实测",
+    "任何生产兼容性"
+  ],
+  "prohibitions_observed": {
+    "no_dsh_execution": true,
+    "no_dependency_install": true,
+    "no_model_calls": true,
+    "no_secret_reads": true,
+    "no_daypage_or_old_design_changes": true,
+    "source_only_static_analysis": true
+  },
+  "next_experiments_if_authorized": [
+    "合成来源撤权与在途grant fencing",
+    "工具成功但结果未落盘的effectkey恢复",
+    "compact前后两种协议分别契约测试",
+    "无日志扩展的最终payload白名单",
+    "跨租户事件和附件访问拒绝",
+    "冷恢复preset版本不扩大权限"
+  ]
+}

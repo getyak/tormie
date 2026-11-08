@@ -1,0 +1,113 @@
+{
+  "purpose": "Review rubric, no certified product score in this research phase",
+  "target_total": 90,
+  "dimension_min_fraction": 0.8,
+  "current_total": null,
+  "current_status": "research_and_design_only_runtime_unverified",
+  "dimensions": [
+    {
+      "id": "capture",
+      "weight": 20,
+      "earned": null,
+      "status": "not_runtime_tested"
+    },
+    {
+      "id": "source_recovery",
+      "weight": 20,
+      "earned": null,
+      "status": "not_runtime_tested"
+    },
+    {
+      "id": "memory",
+      "weight": 15,
+      "earned": null,
+      "status": "not_runtime_tested"
+    },
+    {
+      "id": "authorization_privacy",
+      "weight": 15,
+      "earned": null,
+      "status": "not_runtime_tested"
+    },
+    {
+      "id": "sync_conflicts",
+      "weight": 10,
+      "earned": null,
+      "status": "not_runtime_tested"
+    },
+    {
+      "id": "agent_recovery",
+      "weight": 10,
+      "earned": null,
+      "status": "not_runtime_tested"
+    },
+    {
+      "id": "cache_performance",
+      "weight": 5,
+      "earned": null,
+      "status": "not_runtime_tested"
+    },
+    {
+      "id": "operations_exit",
+      "weight": 5,
+      "earned": null,
+      "status": "not_runtime_tested"
+    }
+  ],
+  "hard_gates": [
+    {
+      "name": "no original data loss",
+      "status": "not_runtime_tested",
+      "blocking": true
+    },
+    {
+      "name": "no cross-account content exposure",
+      "status": "not_runtime_tested",
+      "blocking": true
+    },
+    {
+      "name": "no new egress after revocation linearizes",
+      "status": "not_runtime_tested",
+      "blocking": true
+    },
+    {
+      "name": "no deletion resurrection",
+      "status": "not_runtime_tested",
+      "blocking": true
+    },
+    {
+      "name": "no duplicate unverified external business action",
+      "status": "not_runtime_tested",
+      "blocking": true
+    },
+    {
+      "name": "all citations resolve exact eligible source",
+      "status": "not_runtime_tested",
+      "blocking": true
+    },
+    {
+      "name": "offline unsynced data survives cache cleanup",
+      "status": "not_runtime_tested",
+      "blocking": true
+    },
+    {
+      "name": "restore bundle recovers original assets and version graph",
+      "status": "not_runtime_tested",
+      "blocking": true
+    }
+  ],
+  "scoring_rule": "Only score tasks run on declared product/platform/version with inspectable evidence. Untested never treated as passed. All hard gates must pass, total >=90, each dimension >=80%.",
+  "evidence_so_far": [
+    "official product and technical documentation",
+    "independent source/design review",
+    "offline JSON schema/abstract probes"
+  ],
+  "required_evidence_next": [
+    "isolated Postgres multi-connection concurrency and composite FK tests",
+    "Swift/TypeScript shared encoding fixtures",
+    "WebKit/Chromium and real iPhone media/offline interruption tests",
+    "egress broker revoke vs dispatch tests with fake provider",
+    "restore drill from self-contained backup",
+    "task-based usability and accessibility inspection"
+  ]
+}

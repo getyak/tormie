@@ -1,0 +1,1935 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mori:architecture-draft:2",
+  "title": "Mori v2 design contracts, not deployed",
+  "$defs": {
+    "Tenant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "realm_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "owner_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "realm_id",
+        "owner_id"
+      ]
+    },
+    "SourceSpan": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_revision_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "source_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "coordinate": {
+              "enum": [
+                "raw_utf8",
+                "nfc_utf8"
+              ]
+            },
+            "start": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "quote_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "source_revision_id",
+            "source_hash",
+            "coordinate",
+            "start",
+            "end",
+            "quote_hash"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_revision_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "source_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "coordinate": {
+              "enum": [
+                "time_ms"
+              ]
+            },
+            "start_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "end_ms": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "source_revision_id",
+            "source_hash",
+            "coordinate",
+            "start_ms",
+            "end_ms"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_revision_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "source_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "coordinate": {
+              "enum": [
+                "page_bbox"
+              ]
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "bbox": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "text_quote_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "source_revision_id",
+            "source_hash",
+            "coordinate",
+            "page",
+            "bbox",
+            "text_quote_hash"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_revision_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "source_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "coordinate": {
+              "enum": [
+                "legacy_utf16"
+              ]
+            },
+            "start": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "enum": [
+                "legacy_verified",
+                "legacy_unverified"
+              ]
+            }
+          },
+          "required": [
+            "source_revision_id",
+            "source_hash",
+            "coordinate",
+            "start",
+            "end",
+            "status"
+          ]
+        }
+      ]
+    },
+    "SourceRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "parent": {
+          "$ref": "#/$defs/SourceParent"
+        },
+        "source_kind": {
+          "enum": [
+            "raw_text",
+            "transcript",
+            "ocr",
+            "normalized_text"
+          ]
+        },
+        "content": {
+          "type": "string"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "encoding": {
+          "enum": [
+            "utf8_original",
+            "utf8_nfc"
+          ]
+        },
+        "processor_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "current",
+            "superseded",
+            "withdrawn",
+            "purged"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "author_kind": {
+          "enum": [
+            "user",
+            "asr",
+            "ocr",
+            "import",
+            "normalizer"
+          ]
+        },
+        "supersedes_source_revision_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "correction_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "editor_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "parent",
+        "source_kind",
+        "content",
+        "content_hash",
+        "encoding",
+        "status",
+        "created_at",
+        "author_kind"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "source_kind": {
+                "const": "raw_text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parent": {
+                "properties": {
+                  "kind": {
+                    "const": "record_revision"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "source_kind": {
+                "const": "transcript"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parent": {
+                "properties": {
+                  "kind": {
+                    "const": "asset"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "source_kind": {
+                "const": "ocr"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parent": {
+                "properties": {
+                  "kind": {
+                    "const": "asset"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "source_kind": {
+                "const": "normalized_text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parent": {
+                "properties": {
+                  "kind": {
+                    "const": "source_revision"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "author_kind": {
+                "enum": [
+                  "asr",
+                  "ocr",
+                  "normalizer"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "processor_version"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "source_kind": {
+                "const": "normalized_text"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "processor_version"
+            ],
+            "properties": {
+              "encoding": {
+                "const": "utf8_nfc"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "original_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "mime_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storage_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "local_durable",
+            "reserved",
+            "transferring",
+            "uploaded_unverified",
+            "verified",
+            "manifest_committed",
+            "processing",
+            "ready",
+            "partial",
+            "failed",
+            "withdrawn",
+            "purged"
+          ]
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "parent_hash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "processor_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "kind": {
+                "enum": [
+                  "thumbnail",
+                  "playback",
+                  "audio_extract",
+                  "video_frame"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "parent_hash",
+              "processor_version",
+              "sha256",
+              "kind"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "original_sha256",
+        "size_bytes",
+        "mime_type",
+        "storage_key",
+        "state",
+        "variants"
+      ]
+    },
+    "RecordRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "record_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "accepted_revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "parents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "body": {
+          "type": "string"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_asset_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "op_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "captured_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "author_role": {
+          "enum": [
+            "user",
+            "import"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "capture",
+            "user_edit",
+            "merge",
+            "import"
+          ]
+        },
+        "policy_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "record_id",
+        "accepted_revision",
+        "parents",
+        "body",
+        "content_hash",
+        "manifest_asset_ids",
+        "op_id",
+        "captured_at",
+        "timezone",
+        "author_role",
+        "reason",
+        "policy_epoch"
+      ]
+    },
+    "Artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "logical_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "kind": {
+          "enum": [
+            "memory",
+            "entity_page",
+            "daily",
+            "weekly",
+            "narrative",
+            "conversation_summary"
+          ]
+        },
+        "status": {
+          "enum": [
+            "draft",
+            "published",
+            "stale",
+            "superseded",
+            "withdrawn"
+          ]
+        },
+        "body": {
+          "type": "string"
+        },
+        "dependency_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "source_spans": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceSpan"
+          }
+        },
+        "input_closure_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compiler_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "skill_checksum": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "policy_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "deletion_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "leaf_source_revision_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "visibility_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "logical_key",
+        "revision",
+        "kind",
+        "status",
+        "body",
+        "dependency_ids",
+        "source_spans",
+        "input_closure_hash",
+        "compiler_version",
+        "skill_checksum",
+        "run_id",
+        "policy_epoch",
+        "deletion_epoch",
+        "leaf_source_revision_ids",
+        "visibility_epoch"
+      ]
+    },
+    "Grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "purpose": {
+          "enum": [
+            "asr",
+            "ocr",
+            "memory_compile",
+            "conversation",
+            "external_action"
+          ]
+        },
+        "recipient": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "$ref": "#/$defs/ScopeSelector"
+        },
+        "tool_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "args_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "connection_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "policy_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "revoked": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "purpose",
+        "recipient",
+        "scope",
+        "expires_at",
+        "policy_epoch",
+        "revoked",
+        "version"
+      ]
+    },
+    "SyncOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "device_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "record_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "base_revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "payload_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "type": {
+          "enum": [
+            "create",
+            "edit",
+            "delete"
+          ]
+        },
+        "payload": {},
+        "device_generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "op_id",
+        "device_id",
+        "record_id",
+        "base_revision",
+        "payload_hash",
+        "type",
+        "payload",
+        "device_generation"
+      ]
+    },
+    "Event": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "sequence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "type": {
+          "enum": [
+            "record.accepted",
+            "record.conflicted",
+            "asset.verified",
+            "source.corrected",
+            "claim.confirmed",
+            "artifact.invalidated",
+            "artifact.published",
+            "message.user_sent",
+            "grant.revoked",
+            "tool.proposed",
+            "tool.started",
+            "tool.completed",
+            "tool.unknown",
+            "record.withdrawn",
+            "deletion.completed"
+          ]
+        },
+        "resource_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "resource_revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "causation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "correlation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "schema_version": {
+          "const": 2
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "policy_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "deletion_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "revision_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "event_id",
+        "tenant",
+        "sequence",
+        "type",
+        "resource_id",
+        "resource_revision",
+        "causation_id",
+        "correlation_id",
+        "schema_version",
+        "occurred_at",
+        "policy_epoch",
+        "deletion_epoch",
+        "revision_id"
+      ]
+    },
+    "ToolIntent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "tool_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "arguments": {},
+        "args_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "effect": {
+          "enum": [
+            "read",
+            "internal_write",
+            "external_write",
+            "destructive"
+          ]
+        },
+        "disclosure": {
+          "enum": [
+            "none",
+            "private_data_leaves_device",
+            "private_data_leaves_service"
+          ]
+        },
+        "source_revision_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "grant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "connection_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "enum": [
+            "proposed",
+            "approved",
+            "dispatching",
+            "succeeded",
+            "failed_known",
+            "unknown",
+            "rejected",
+            "revoked"
+          ]
+        },
+        "provider_idempotency_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lease_fence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "dispatch_started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "provider_resource_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verification_state": {
+          "enum": [
+            "provider_accepted",
+            "readback_verified",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "tool_version",
+        "arguments",
+        "args_hash",
+        "effect",
+        "disclosure",
+        "source_revision_ids",
+        "state",
+        "provider_idempotency_key"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "approved",
+                  "dispatching",
+                  "succeeded",
+                  "unknown"
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "effect": {
+                        "enum": [
+                          "external_write",
+                          "destructive"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "disclosure": {
+                        "enum": [
+                          "private_data_leaves_device",
+                          "private_data_leaves_service"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "then": {
+            "required": [
+              "grant_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "dispatching"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "lease_fence",
+              "dispatch_started_at"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "succeeded"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "verification_state"
+            ]
+          }
+        }
+      ]
+    },
+    "SourceParent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "record_revision"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "asset"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "source_revision"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        }
+      ]
+    },
+    "ClaimRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "subject_entity_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "predicate": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {},
+        "kind": {
+          "enum": [
+            "source_statement",
+            "inference",
+            "relation",
+            "task"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "valid_from": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "valid_to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceSpan"
+          },
+          "minItems": 1
+        },
+        "contradicts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "supersedes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "claim_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "confirmation": {
+          "enum": [
+            "proposed",
+            "confirmed",
+            "rejected"
+          ]
+        },
+        "eligibility": {
+          "enum": [
+            "live",
+            "stale",
+            "contested",
+            "withdrawn"
+          ]
+        },
+        "recorded_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "confirmed_by": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "temporal": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "expression": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "resolution": {
+              "enum": [
+                "exact",
+                "interval",
+                "unresolved"
+              ]
+            },
+            "precision": {
+              "enum": [
+                "instant",
+                "day",
+                "month",
+                "year",
+                "relative",
+                "unknown"
+              ]
+            },
+            "timezone": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reference_source_revision_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "expression",
+            "resolution",
+            "precision",
+            "timezone",
+            "reference_source_revision_id"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "subject_entity_id",
+        "predicate",
+        "value",
+        "kind",
+        "confidence",
+        "valid_from",
+        "valid_to",
+        "sources",
+        "contradicts",
+        "supersedes",
+        "claim_id",
+        "version",
+        "confirmation",
+        "eligibility",
+        "recorded_at",
+        "content_hash",
+        "temporal"
+      ]
+    },
+    "ScopeSelector": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "fixed_revisions"
+              ]
+            },
+            "source_revision_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "source_revision_ids"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "versioned_rule"
+              ]
+            },
+            "rule_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "rule_version": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "include_future_records": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "rule_id",
+            "rule_version",
+            "include_future_records"
+          ]
+        }
+      ]
+    },
+    "ResolvedScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "grant_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "grant_version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "source_revision_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "manifest_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "policy_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "resolved_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "grant_id",
+        "grant_version",
+        "source_revision_ids",
+        "manifest_hash",
+        "policy_epoch",
+        "resolved_at"
+      ]
+    },
+    "TenantBarrier": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "last_seq": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "acl_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "visibility_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "deletion_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "tenant",
+        "last_seq",
+        "acl_epoch",
+        "visibility_epoch",
+        "deletion_epoch"
+      ]
+    },
+    "ClaimConfirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "claim_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "claim_version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "source_set_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "expected_policy_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "claim_revision_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "claim_id",
+        "claim_version",
+        "source_set_hash",
+        "expected_policy_epoch",
+        "claim_revision_id",
+        "content_hash"
+      ]
+    },
+    "Message": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "conversation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "role": {
+          "enum": [
+            "user",
+            "assistant",
+            "tool"
+          ]
+        },
+        "client_message_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reply_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "segment_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "body": {
+          "type": "string"
+        },
+        "reference_revision_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "state": {
+          "enum": [
+            "draft",
+            "sent",
+            "streaming",
+            "complete",
+            "interrupted",
+            "source_withdrawn"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "conversation_id",
+        "role",
+        "body",
+        "reference_revision_ids",
+        "state",
+        "created_at"
+      ]
+    },
+    "SnapshotManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "high_watermark": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "filter_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "schema_version": {
+          "const": 2
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "resource_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "revision_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "kind",
+              "resource_id",
+              "revision_id"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "high_watermark",
+        "filter_hash",
+        "schema_version",
+        "expires_at",
+        "items"
+      ]
+    },
+    "CacheKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acl_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "visibility_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "query_hmac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "view_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_manifest_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "tenant",
+        "purpose",
+        "acl_epoch",
+        "visibility_epoch",
+        "query_hmac",
+        "view_version",
+        "source_manifest_hash"
+      ]
+    },
+    "Node": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "kind": {
+          "enum": [
+            "source_revision",
+            "claim_revision",
+            "artifact_revision",
+            "message_revision",
+            "record_revision",
+            "asset"
+          ]
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "kind",
+        "content_hash"
+      ]
+    },
+    "DependencyEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "from_node": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "to_node": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "enum": [
+            "evidence",
+            "derives",
+            "cites",
+            "source_parent"
+          ]
+        }
+      },
+      "required": [
+        "tenant",
+        "from_node",
+        "to_node",
+        "kind"
+      ]
+    },
+    "OpenLoop": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "source_revision_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "active",
+            "snoozed",
+            "done",
+            "rejected",
+            "no_longer_relevant"
+          ]
+        },
+        "next_eligible_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "source_revision_id",
+        "status",
+        "next_eligible_at",
+        "version"
+      ]
+    },
+    "ResponsePreference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "instruction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "enum": [
+            "one_turn",
+            "conversation",
+            "agent_global"
+          ]
+        },
+        "source_message_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "expires_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "instruction",
+        "scope",
+        "source_message_id",
+        "confirmed",
+        "expires_at",
+        "version"
+      ]
+    },
+    "DeletionManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenant": {
+          "$ref": "#/$defs/Tenant"
+        },
+        "scope": {
+          "enum": [
+            "forget_understanding",
+            "occurrence",
+            "content_everywhere"
+          ]
+        },
+        "node_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "object_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "deletion_epoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "state": {
+          "enum": [
+            "withdrawn",
+            "purging",
+            "device_pending",
+            "backup_pending",
+            "complete",
+            "failed"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "tenant",
+        "scope",
+        "node_ids",
+        "object_ids",
+        "deletion_epoch",
+        "state",
+        "created_at"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/RecordRevision"
+    },
+    {
+      "$ref": "#/$defs/SourceRevision"
+    },
+    {
+      "$ref": "#/$defs/Asset"
+    },
+    {
+      "$ref": "#/$defs/ClaimRevision"
+    },
+    {
+      "$ref": "#/$defs/Artifact"
+    },
+    {
+      "$ref": "#/$defs/Grant"
+    },
+    {
+      "$ref": "#/$defs/ResolvedScope"
+    },
+    {
+      "$ref": "#/$defs/SyncOperation"
+    },
+    {
+      "$ref": "#/$defs/Event"
+    },
+    {
+      "$ref": "#/$defs/ToolIntent"
+    },
+    {
+      "$ref": "#/$defs/Message"
+    },
+    {
+      "$ref": "#/$defs/SnapshotManifest"
+    },
+    {
+      "$ref": "#/$defs/TenantBarrier"
+    },
+    {
+      "$ref": "#/$defs/ClaimConfirmation"
+    },
+    {
+      "$ref": "#/$defs/CacheKey"
+    },
+    {
+      "$ref": "#/$defs/Node"
+    },
+    {
+      "$ref": "#/$defs/DependencyEdge"
+    },
+    {
+      "$ref": "#/$defs/OpenLoop"
+    },
+    {
+      "$ref": "#/$defs/ResponsePreference"
+    },
+    {
+      "$ref": "#/$defs/DeletionManifest"
+    }
+  ],
+  "$comment": "Shape draft only. Server must enforce composite ownership, source ancestry acyclicity, coordinate bounds, exact hashes, version CAS and policy eligibility. No production migration has run."
+}
