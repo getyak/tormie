@@ -110,11 +110,17 @@ import XCTest
       duration: short ? 0.5 : 0.2, velocity: short ? 30 : 500)
   }
   func pageFromRecordCard(short: Bool = false) {
-    firstCard.coordinate(withNormalizedOffset: CGVector(dx: short ? 0.55 : 0.85, dy: 0.4))
-      .press(forDuration: 0.05,
-        thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: short ? 0.50 : 0.15, dy: 0.4)),
-        withVelocity: XCUIGestureVelocity(rawValue: short ? 30 : 500),
-        thenHoldForDuration: short ? 0.5 : 0.2)
+    // Keep the card-origin geometry without resolving a live descendant again
+    // while XCTest synthesizes the drag.
+    let card = firstCard.frame
+    let appFrame = app.frame
+    let origin = app.coordinate(withNormalizedOffset: .zero)
+    let y = card.minY + card.height * 0.4 - appFrame.minY
+    let start = origin.withOffset(CGVector(dx: card.minX + card.width * (short ? 0.55 : 0.85) - appFrame.minX, dy: y))
+    let end = origin.withOffset(CGVector(dx: card.minX + card.width * (short ? 0.50 : 0.15) - appFrame.minX, dy: y))
+    start.press(forDuration: 0.05, thenDragTo: end,
+      withVelocity: XCUIGestureVelocity(rawValue: short ? 30 : 500),
+      thenHoldForDuration: short ? 0.5 : 0.2)
   }
   func revealFirstReference() {
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4))
