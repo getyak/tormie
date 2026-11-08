@@ -95,7 +95,25 @@ import XCTest
       }
       XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "photo")).firstMatch.exists, "Expected a Photos-specific permission request")
       XCTAssertTrue(deny.exists, "Expected the Photos permission alert")
-      deny.tap()
+      snapshot("photos-permission-before-denial")
+      let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+      func tapDenial() {
+        let frame = deny.frame, window = springboard.frame
+        let point = springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+          dx: frame.midX - window.minX, dy: frame.midY - window.minY))
+        _ = point.screenPoint
+        point.tap()
+      }
+      tapDenial()
+      // The system permission presenter can ignore its first synthesized tap
+      // during transition, as in the full-access case below. Keep one bounded
+      // retry on this same Photos alert and the strict dismissal assertion.
+      if alert.waitForExistence(timeout: 1), deny.exists,
+        alert.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "photo")).firstMatch.exists {
+        snapshot("photos-permission-denial-retry")
+        tapDenial()
+      }
+      snapshot("photos-permission-after-denial")
       XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
     }
     XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)

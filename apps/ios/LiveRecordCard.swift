@@ -344,10 +344,27 @@ private struct ExpandableRecordText: View {
     paragraph.lineSpacing = 3
     // Measure only a seventh line to detect six-line overflow. Long text
     // already has an omission flag; neither path lays out a full original here.
-    let height = (String(RecordMarkdown.cardText(preview.text).characters) as NSString).boundingRect(
+    let reading = RecordMarkdown.cardText(preview.text)
+    let measured = NSMutableAttributedString(string: String(reading.characters),
+      attributes: [.font: font, .paragraphStyle: paragraph])
+    var offset = 0
+    for run in reading.runs {
+      let length = String(reading[run.range].characters).utf16.count
+      let intent = run.inlinePresentationIntent ?? []
+      var face = font
+      if intent.contains(.code) { face = UIFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular) }
+      else {
+        var traits: UIFontDescriptor.SymbolicTraits = []
+        if intent.contains(.stronglyEmphasized) { traits.insert(.traitBold) }
+        if intent.contains(.emphasized) { traits.insert(.traitItalic) }
+        if let descriptor = font.fontDescriptor.withSymbolicTraits(traits) { face = UIFont(descriptor: descriptor, size: 0) }
+      }
+      measured.addAttribute(.font, value: face, range: NSRange(location: offset, length: length))
+      offset += length
+    }
+    let height = measured.boundingRect(
       with: CGSize(width: width, height: font.lineHeight * 7 + 3 * 6),
-      options: [.usesLineFragmentOrigin, .usesFontLeading],
-      attributes: [.font: font, .paragraphStyle: paragraph], context: nil).height
+      options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
     let next = preview.hasOmittedText || height > font.lineHeight * 6 + 3 * 5 + 0.5
     if overflows != next { overflows = next }
   }
