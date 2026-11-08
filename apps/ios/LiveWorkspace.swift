@@ -560,7 +560,7 @@ struct AccountWorkspace: View {
     }
     .onChange(of: scenePhase) { _, next in
       store.setChatVoiceActive(next == .active && tab == 1)
-      if next != .active { stopVoiceForNavigation(); focusedRecord = nil }
+      if next != .active { stopVoiceForNavigation(); focusedRecord = nil; Task { await store.saveWritingDraft() } }
     }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: voiceOver) { _, _ in restoreControls() }
@@ -657,9 +657,10 @@ struct AccountWorkspace: View {
     stopVoiceForNavigation(); remindedRecord = next
   }
   private func headerSymbol(_ symbol: String) -> some View {
-    Image(systemName: symbol).font(.system(size: 16, weight: .medium))
-      .foregroundStyle(liveInk).frame(width: 34, height: 34)
-      .glassEffect(.regular.interactive(), in: .circle)
+    Circle().fill(.clear).frame(width: 34, height: 34)
+      .glassEffect(.regular, in: .circle)
+      .overlay { Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(liveInk) }
+      .frame(width: 44, height: 44).contentShape(Rectangle())
   }
   @ViewBuilder private var attachmentActions: some View {
     Button("Photos or videos", systemImage: "photo.on.rectangle") { sheet = .photos }

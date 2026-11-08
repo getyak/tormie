@@ -19,14 +19,18 @@ struct LiveCaptureSheet: View {
   @State private var chooseFile = false
   @State private var localError: String?
   @State private var stagedAttachment: QueuedCapture?
-  @FocusState private var focused: Bool
+  @State private var focused = false
+  @State private var sourceMode = false
+  @State private var editorControl = WritingEditorControl()
+  @State private var location = CaptureLocation()
+  @Environment(\.scenePhase) private var scenePhase
   var body: some View {
     NavigationStack {
       GeometryReader { geometry in
       ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        TextEditor(text: $store.recordDraft).font(.body).lineSpacing(5).focused($focused)
-          .scrollContentBackground(.hidden).padding(.horizontal, 4)
+        MarkdownEditor(text: $store.recordDraft, focused: $focused, sourceMode: sourceMode, control: editorControl)
+          .padding(.horizontal, 4)
           .overlay(alignment: .topLeading) {
             if store.recordDraft.isEmpty {
               Text("What would you like to keep?").font(.body).foregroundStyle(.tertiary)
@@ -50,24 +54,39 @@ struct LiveCaptureSheet: View {
       }
       }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-          HStack {
+          VStack(spacing: 0) {
+          HStack(spacing: 8) {
+            WritingTools(control: editorControl, sourceMode: $sourceMode, compact: true)
+            Button { focused = false; choosePhoto = true } label: {
+              Image(systemName: "photo").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
             Menu {
-              Button("Photos or videos", systemImage: "photo.on.rectangle") { focused = false; choosePhoto = true }
               Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
             } label: {
-              Label("Attach", systemImage: "paperclip").font(.subheadline.weight(.medium))
-                .padding(.horizontal, 14).frame(minHeight: 44)
-                .background(.quaternary.opacity(0.5), in: Capsule())
-            }.disabled(saving || importing).accessibilityIdentifier("record-attach")
-            Spacer(minLength: 12)
-            Text("Original words, kept intact.").font(.caption).foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-          }.padding(.horizontal, 20).padding(.vertical, 12)
+              Image(systemName: "paperclip").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.disabled(saving || importing).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
+            Button {
+              let owner = store.state?.identity, session = store.writingSessionID
+              location.request { snapshot in
+                guard owner != nil, owner == pickerOwner, owner == store.state?.identity, session == store.writingSessionID else { return }
+                if editorControl.insert("\n\n" + snapshot.markdown + "\n") { store.recordContext.location = snapshot }
+              }
+            } label: {
+              if location.requesting { ProgressView().frame(width: 44, height: 44) }
+              else { Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle()) }
+            }.disabled(location.requesting).accessibilityLabel("Insert current location")
+              .accessibilityIdentifier("record-insert-location")
+            Spacer(minLength: 0)
+          }.buttonStyle(.plain).disabled(saving || importing)
+          if let error = location.error { Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-location-error") }
+          Text("Your original words and files stay intact.").font(.caption).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+          }.padding(.horizontal, 20).padding(.bottom, 4)
         }
         .scrollDismissesKeyboard(.interactively).navigationTitle("New Record").navigationBarTitleDisplayMode(.inline).toolbar
       {
         ToolbarItem(placement: .topBarLeading) {
-          Button("Close", systemImage: "xmark") { cancelImport(); dismiss() }.labelStyle(.iconOnly).disabled(saving)
+          Button("Close", systemImage: "xmark") { cancelImport(); location.cancel(); Task { if await store.saveWritingDraft() { dismiss() } else { localError = store.error } } }.labelStyle(.iconOnly).disabled(saving)
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
@@ -77,8 +96,8 @@ struct LiveCaptureSheet: View {
               let saved: Bool
               if let capture = stagedAttachment {
                 let text = store.recordDraft
-                saved = await store.resendCapture(capture, text: text)
-                if saved, store.recordDraft == text { store.recordDraft = "" }
+                saved = await store.resendCapture(capture, text: text, context: store.recordContext, clearsWritingDraft: true)
+                if saved, store.recordDraft == text { store.recordDraft = ""; store.recordContext = RecordCaptureContext(); store.recordAttachmentID = nil }
               } else { saved = await store.saveRecord() }
               if saved { dismiss() } else {
                 localError = store.error
@@ -87,12 +106,14 @@ struct LiveCaptureSheet: View {
             }
           } label: {
             if saving { ProgressView() } else { Text("Save") }
-          }.disabled(saving || importing || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
+          }.disabled(saving || importing || location.requesting || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
             .buttonStyle(.borderedProminent).tint(liveGreen)
             .accessibilityIdentifier("record-save")
         }
       }.task {
         pickerOwner = store.state?.identity
+        store.beginWriting()
+        if let id = store.recordAttachmentID { stagedAttachment = store.captureDrafts.first { $0.id == id } }
         if startWithPhotos {
           focused = false
           choosePhoto = true
@@ -129,13 +150,16 @@ struct LiveCaptureSheet: View {
             importTask = Task { await attach(url) }
           }
         }
+        .onChange(of: store.state?.identity) { _, _ in cancelImport(); location.cancel(); dismiss() }
+        .onChange(of: scenePhase) { _, next in if next == .background { location.cancel() } }
         .interactiveDismissDisabled(saving)
         .onChange(of: store.recordDraft) { _, value in
-          if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: value) }
+          if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: value, context: store.recordContext) }
         }
         .onDisappear {
-          cancelImport()
-          if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, immediate: true) }
+          cancelImport(); location.cancel()
+          Task { await store.saveWritingDraft() }
+          if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, immediate: true, context: store.recordContext) }
         }
     }
   }
@@ -147,6 +171,15 @@ struct LiveCaptureSheet: View {
     let mime = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType?.preferredMIMEType) ?? "application/octet-stream"
     if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), !Task.isCancelled, store.state?.identity == owner {
       stagedAttachment = draft
+      store.recordAttachmentID = draft.id
+      if let imported = WritingFile.read(url), !imported.isEmpty,
+        store.recordDraft.utf8.count + imported.utf8.count + (store.recordDraft.isEmpty ? 0 : 2) <= 256_000 {
+        // Keep both the original file and its editable text. Appending never
+        // replaces an already typed draft, including its whitespace.
+        store.recordDraft += store.recordDraft.isEmpty ? imported : "\n\n" + imported
+        store.updateUnsentCapture(draft.id, text: store.recordDraft, context: store.recordContext)
+      }
+      focused = true
     } else if !Task.isCancelled { localError = "That original couldn’t be kept on this device. Try again." }
   }
 }
@@ -452,6 +485,7 @@ struct LiveSearch: View {
   @State private var query = ""
   @State private var completedQuery: String?
   @State private var error: String?
+  @FocusState private var searchFocused: Bool
   var body: some View {
     NavigationStack {
       List {
@@ -499,7 +533,11 @@ struct LiveSearch: View {
                 : "Try another word or tag from your original records.")
           }
         }
-      }.searchable(text: $query, prompt: "Search original words or tags")
+      }.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search original words or tags")
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
+        .searchFocused($searchFocused)
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .onAppear { searchFocused = true }
         .navigationTitle("Search records").navigationBarTitleDisplayMode(.inline).toolbar {
           ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
         }.task(id: query) {
@@ -884,7 +922,9 @@ struct LiveRecordEditor: View {
   @State private var saving = false
   @State private var failure: String?
   @State private var confirmDiscard = false
-  @FocusState private var focused: Bool
+  @State private var focused = false
+  @State private var sourceMode = false
+  @State private var editorControl = WritingEditorControl()
   @Environment(\.dismiss) private var dismiss
   init(store: WorkspaceStore, record: ServiceRecord) {
     self.store = store; self.record = record
@@ -895,10 +935,9 @@ struct LiveRecordEditor: View {
   var body: some View {
     NavigationStack {
       VStack(alignment: .leading, spacing: 12) {
-        TextEditor(text: $draft).font(.body).focused($focused)
-          .scrollDismissesKeyboard(.interactively)
-          .scrollContentBackground(.hidden).disabled(saving).accessibilityLabel("Edit original record")
-          .accessibilityIdentifier("record-edit-draft")
+        WritingTools(control: editorControl, sourceMode: $sourceMode)
+        MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl,
+          accessibilityName: "Edit original record", accessibilityID: "record-edit-draft").disabled(saving)
         if let failure {
           Text(failure).font(.footnote).foregroundStyle(.red)
             .fixedSize(horizontal: false, vertical: true)

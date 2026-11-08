@@ -4,34 +4,39 @@ extension EnvironmentValues {
   @Entry var selectRecordTag: (String) -> Void = { _ in }
 }
 
-/// Plain original text with only its hashtag ranges made interactive. No HTML or Markdown parsing.
+/// Restrained Markdown reading projection with interactive original hashtags.
 struct RecordTaggedText: View {
   let text: String
   var sourceText: String? = nil
   var catalog: [String] = []
   var onTag: ((String) -> Void)? = nil
   @Environment(\.selectRecordTag) private var selectTag
-  private var attributed: AttributedString {
-    var value = AttributedString(text)
-    for span in RecordTags.visibleSpans(original: sourceText ?? text, displayed: text, catalog: catalog) {
-      guard let source = Range(span.range, in: text),
+  private var presentation: (text: AttributedString, tags: [RecordTagSpan]) {
+    var value = RecordMarkdown.cardText(text)
+    let displayed = String(value.characters)
+    let tags = RecordTags.renderedSpans(original: sourceText ?? text, preview: text, rendered: displayed, catalog: catalog)
+    for span in tags {
+      guard let source = Range(span.range, in: displayed),
         let start = AttributedString.Index(source.lowerBound, within: value),
         let end = AttributedString.Index(source.upperBound, within: value),
         let url = RecordTags.url(for: span.tag) else { continue }
       value[start..<end].link = url
       value[start..<end].foregroundColor = liveGreen
     }
-    return value
+    return (value, tags)
   }
   var body: some View {
-    Text(attributed).tint(liveGreen)
+    let reading = presentation
+    Text(reading.text).tint(liveGreen)
       .environment(\.openURL, OpenURLAction { url in
-        guard let tag = RecordTags.tag(from: url) else { return .discarded }
+        guard let tag = RecordTags.tag(from: url) else {
+          return ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
+        }
         (onTag ?? selectTag)(tag)
         return .handled
       })
       .accessibilityActions {
-        ForEach(RecordTags.visibleSpans(original: sourceText ?? text, displayed: text, catalog: catalog), id: \.range.location) { span in
+        ForEach(reading.tags, id: \.range.location) { span in
           Button("Filter records by " + span.tag) { (onTag ?? selectTag)(span.tag) }
         }
       }

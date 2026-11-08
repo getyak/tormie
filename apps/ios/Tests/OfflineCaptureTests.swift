@@ -124,7 +124,8 @@ extension WorkspaceDisk {
     check(!(await oldSave.value), "A previous account save cannot return a current-account receipt")
     check(switching.recordDraft == "Synthetic next owner draft" && switching.pending.isEmpty, "Late local save preserves next account words and queue")
     check(try await switchDisk.load(identity: owner)?.pending.items.first?.text == "Synthetic previous owner original", "Sign-out retains the previous owner's durable original")
-    check(try await switchDisk.load(identity: nextOwner) == nil, "Previous save does not create a new-owner disk obligation")
+    let nextOwnerCache = try await switchDisk.load(identity: nextOwner)
+    check(nextOwnerCache == nil || (nextOwnerCache?.pending.items.isEmpty == true && nextOwnerCache?.writingDraft?.text == "Synthetic next owner draft"), "Previous save cannot transfer its obligation into the next owner's own writing cache")
 
     let failedPath = root.appendingPathComponent("not-a-directory")
     try Data("Synthetic disk failure".utf8).write(to: failedPath)
@@ -374,6 +375,31 @@ extension WorkspaceDisk {
     await returning.refresh() // First session refresh fails; polling must still start.
     check(try await eventually { returning.records.contains { $0.text == "Synthetic automatic recovery" } }, "An offline first refresh still starts automatic outbound recovery")
     returning.pause(); store.pause(); slow.pause(); switching.pause(); isolated.pause(); recovered.pause(); outage.pause(); orderedChat.pause(); freezing.pause(); relaunched.pause(); secondLaunch.pause(); wiring.pause(); legacyRecovery.pause()
+    let writing = makeStore("writing-recovery")
+    let exactWriting = "## Synthetic writing\n\n**Original** 中文 👨‍👩‍👧‍👦  \n"
+    writing.recordContext.writingStartedAt = "2000-01-01T00:00:00Z"
+    writing.beginWriting()
+    check(writing.recordContext.writingStartedAt != "2000-01-01T00:00:00Z", "Writing start belongs to opening a fresh editor rather than app launch")
+    writing.recordDraft = exactWriting
+    let writingStarted = writing.recordContext.writingStartedAt
+    writing.beginWriting()
+    check(writing.recordContext.writingStartedAt == writingStarted, "Reopening an existing draft never invents a later writing start")
+    check(await writing.saveWritingDraft(), "Closing writing commits the latest original to disk")
+    let restoredWriting = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("writing-recovery"))))
+    restoredWriting.serverAddress = origin.absoluteString
+    try await restoredWriting.activate(ServiceSession(user: user, accessToken: "synthetic-offline"))
+    check(restoredWriting.recordDraft == exactWriting, "Relaunch restores exact Markdown bytes and whitespace")
+    let otherWriter = ServiceUser(id: UUID(), email: "other-synthetic@example.test")
+    try await restoredWriting.activate(ServiceSession(user: otherWriter, accessToken: "synthetic-other"))
+    check(restoredWriting.recordDraft.isEmpty, "Account switching never exposes the previous writer's draft")
+    try await restoredWriting.activate(ServiceSession(user: user, accessToken: "synthetic-offline"))
+    check(restoredWriting.recordDraft == exactWriting, "Returning to the original identity restores its own writing")
+    let point = CaptureLocationSnapshot(latitude: 1, longitude: 2, horizontalAccuracyMeters: 30, capturedAt: "2026-11-08T12:00:00Z", precision: "full")
+    restoredWriting.recordDraft += point.markdown
+    restoredWriting.recordContext.location = point
+    restoredWriting.recordDraft = exactWriting
+    check(restoredWriting.recordContext.location == nil, "Deleting visible location also removes its structured metadata")
+    writing.pause(); restoredWriting.pause()
     print("\(checks) offline capture checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

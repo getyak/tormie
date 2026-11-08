@@ -168,3 +168,136 @@ struct ChatEmojiAnchor {
   }
 }
 struct ChatEmojiEdit { let draft: String; let caret: Int }
+
+/// Calm reading projection. The source remains the canonical editable/exported
+/// string; cards never load remote Markdown images or execute embedded HTML.
+enum RecordMarkdown {
+  private final class Projection: NSObject {
+    let text: AttributedString
+    init(_ text: AttributedString) { self.text = text }
+  }
+  private static let cards: NSCache<NSString, Projection> = {
+    let cache = NSCache<NSString, Projection>(); cache.countLimit = 128; cache.totalCostLimit = 4 * 1024 * 1024
+    return cache
+  }()
+  static func cardText(_ source: String) -> AttributedString {
+    let key = source as NSString
+    if let cached = cards.object(forKey: key) { return cached.text }
+    // Plain records retain their whitespace and avoid a Markdown parse on the
+    // scrolling hot path. Only syntax-bearing originals need a projection.
+    guard source.contains(where: { "*_`#>[|~\n".contains($0) }) else { return AttributedString(source) }
+    var result = AttributedString()
+    for block in ChatMarkdown.document(source) where !block.isRule {
+      if !result.characters.isEmpty { result.append(AttributedString("\n")) }
+      if let checked = block.taskChecked { result.append(AttributedString(checked ? "☑ " : "☐ ")) }
+      else if let marker = block.marker { result.append(AttributedString(marker + " ")) }
+      var text = block.cells.isEmpty ? block.text : block.cells.enumerated().reduce(into: AttributedString()) { value, cell in
+        if cell.offset > 0 { value.append(AttributedString(" · ")) }; value.append(cell.element)
+      }
+      if block.heading != nil { text.inlinePresentationIntent = .stronglyEmphasized }
+      if block.isCode { text.inlinePresentationIntent = .code }
+      result.append(text)
+    }
+    cards.setObject(Projection(result), forKey: key, cost: max(1, source.utf8.count * 4))
+    return result
+  }
+}
+
+struct WritingSpan: Equatable {
+  enum Kind: Equatable { case heading(Int), strong, emphasis, code, quote, marker }
+  let range: NSRange
+  let kind: Kind
+}
+/// Styling offsets refer to the unchanged UTF-16 source. No HTML round-trip,
+/// syntax normalization, remote image fetch or source replacement is involved.
+enum MarkdownWriting {
+  static func spans(_ source: String) -> [WritingSpan] {
+    let text = source as NSString
+    var spans: [WritingSpan] = []
+    var fenced = false
+    var fence = ""
+    var fenceLength = 0
+    var offset = 0
+    var expressions: [String: NSRegularExpression] = [:]
+    func matches(_ pattern: String, _ body: String) -> [NSTextCheckingResult] {
+      let expression: NSRegularExpression
+      if let cached = expressions[pattern] { expression = cached }
+      else {
+        guard let compiled = try? NSRegularExpression(pattern: pattern) else { return [] }
+        expressions[pattern] = compiled; expression = compiled
+      }
+      return expression.matches(in: body, range: NSRange(location: 0, length: (body as NSString).length))
+    }
+    for line in source.components(separatedBy: "\n") {
+      let count = (line as NSString).length
+      let range = NSRange(location: offset, length: count)
+      let fenceMatch = matches("^ {0,3}(`{3,}|~{3,})(.*)$", line).first
+      let token = fenceMatch.map { (line as NSString).substring(with: $0.range(at: 1)) } ?? ""
+      let ending = fenceMatch.map { (line as NSString).substring(with: $0.range(at: 2)).trimmingCharacters(in: .whitespaces) } ?? ""
+      if fenced {
+        if token.first.map(String.init) == fence && token.count >= fenceLength && ending.isEmpty {
+          fenced = false; spans.append(.init(range: range, kind: .marker))
+        } else { spans.append(.init(range: range, kind: .code)) }
+      } else if !token.isEmpty && !(token.first == "`" && ending.contains("`")) {
+        fenced = true; fence = String(token.prefix(1)); fenceLength = token.count
+        spans.append(.init(range: range, kind: .marker))
+      } else {
+        if let match = matches("^ {0,3}(#{1,6})[ \\t]+", line).first {
+          spans.append(.init(range: range, kind: .heading(match.range(at: 1).length)))
+          spans.append(.init(range: NSRange(location: offset, length: match.range.length), kind: .marker))
+        }
+        if let match = matches("^ {0,3}>[ \\t]?", line).first {
+          spans.append(.init(range: range, kind: .quote))
+          spans.append(.init(range: NSRange(location: offset, length: match.range.length), kind: .marker))
+        }
+        let code = matches("(?<!\\\\)`([^`\\n]+)`", line)
+        for match in code {
+          spans.append(.init(range: NSRange(location: offset + match.range(at: 1).location, length: match.range(at: 1).length), kind: .code))
+          for position in [match.range.location, NSMaxRange(match.range)-1] {
+            spans.append(.init(range: NSRange(location: offset + position, length: 1), kind: .marker))
+          }
+        }
+        for (pattern, kind) in [("(?<!\\\\)(\\*\\*|__)(?=\\S)(.+?\\S|\\S)\\1", WritingSpan.Kind.strong),
+                                ("(?<![\\\\*])\\*(?!\\*)([^*\\n]+?)(?<!\\s)\\*(?!\\*)", .emphasis)] {
+          for match in matches(pattern, line) where !code.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }) {
+            let inner = match.range(at: kind == .strong ? 2 : 1)
+            spans.append(.init(range: NSRange(location: offset + inner.location, length: inner.length), kind: kind))
+            spans.append(.init(range: NSRange(location: offset + match.range.location, length: inner.location - match.range.location), kind: .marker))
+            spans.append(.init(range: NSRange(location: offset + NSMaxRange(inner), length: NSMaxRange(match.range) - NSMaxRange(inner)), kind: .marker))
+          }
+        }
+        for match in matches("(?<!\\\\)\\[([^\\[\\]\\n]+)\\]\\((?:https?://|mailto:)[^\\s)]+\\)", line)
+          where !code.contains(where: { NSIntersectionRange($0.range, match.range).length > 0 }) {
+          let inner = match.range(at: 1)
+          spans.append(.init(range: NSRange(location: offset + match.range.location, length: 1), kind: .marker))
+          spans.append(.init(range: NSRange(location: offset + NSMaxRange(inner), length: NSMaxRange(match.range)-NSMaxRange(inner)), kind: .marker))
+        }
+      }
+      offset += count + 1
+    }
+    return spans.filter { $0.range.length > 0 && NSMaxRange($0.range) <= text.length }
+  }
+  static func activeParagraph(in source: String, selection: NSRange) -> NSRange {
+    let text = source as NSString
+    let safe = NSRange(location: min(text.length, max(0, selection.location)), length: 0)
+    return text.paragraphRange(for: safe)
+  }
+}
+
+/// Import the editable text without ever replacing or deleting its source file.
+enum WritingFile {
+  static func read(_ url: URL) -> String? {
+    guard ["md", "markdown", "txt"].contains(url.pathExtension.lowercased()) else { return nil }
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 256_000,
+      let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    defer { try? handle.close() }
+    guard let data = try? handle.read(upToCount: 256_001), data.count <= 256_000 else { return nil }
+    let text: String?
+    if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) { text = String(data: data, encoding: .utf16) }
+    else { text = String(data: data, encoding: .utf8) }
+    guard let text, !text.contains("\0"), text.utf8.count <= 256_000 else { return nil }
+    return text
+  }
+}

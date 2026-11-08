@@ -47,6 +47,8 @@ targets:
       - path: ShareCardStudio.swift
       - path: ChatMarkdown.swift
       - path: AssistantMarkdown.swift
+      - path: MarkdownEditor.swift
+      - path: CaptureLocation.swift
       - path: RecordSwipePriority.swift
       - path: AgentConnectionsCore.swift
       - path: AgentConnectionsModel.swift

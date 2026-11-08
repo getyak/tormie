@@ -1,17 +1,17 @@
-Tormie 0.1.20 — Private Preview
+Tormie 0.1.21 — Private Preview
 
 New in this preview:
-• Save text, voice and video locally before background synchronization. Try airplane mode, slow acknowledgements, app restarts and reconnection. Originals and unsent work should stay recoverable, with no duplicate records after synchronization.
-• Swipe left from a note card to enter the conversation. Swipe right to reveal Reference, or continue the native full swipe to quote the exact original version. If the action is already revealed, close it before a separate page gesture. Keep an existing draft and try partial, cancelled and repeated full swipes. Referencing must never send automatically.
-• Browse a longer collection with bounded read-ahead. Failed page requests should offer a retry without losing the current reading position. Tap a hashtag to open its paginated scope, search within it and check the explicitly cached-only offline state.
-• Share text into Tormie and verify it is saved once. Keep first-use conversation guidance, deliberate connection setup and exact-argument tool approvals distinct from sending or granting an external action.
-• Drag a conversation message to reveal its time, then continue to Reply. Check long messages, large text, reduced motion, cancellation, horizontal code/table scrolling and playback controls. The reply should preserve your current draft.
-• Try the compact chat capsule with the keyboard open. Hold the microphone to speak and release to send a new original message. Slide left to cancel or up to lock, or tap for hands-free recording. If the draft, account or page changes during capture, keep the original for an explicit Send rather than sending into another context. Typed text, references or attachments should reveal Send; an empty composer should retain its voice entry. Permission changes, page exit and interruptions must preserve recoverable originals.
-• Insert, repeat, select and delete Emoji, including combined characters. Keep Reply, exact-version Reference, attachments and unsent text while changing pages. Emoji insertion alone must never send. Message reactions depend on the connected service's advertised capability. Agent replies may use occasional Emoji and should respect requests to use fewer or none.
+• Tap Search, including the edge of its 44-point target. The search field should appear immediately, stay usable with the keyboard and retain Done.
+• Read Markdown notes as quiet cards: compact headings, emphasis, lists, tasks and code. Original words, source links, hashtags, selection, expansion and exact-version Reference must remain available.
+• Write and edit in one live Markdown surface. Try headings, bold, italic, lists, quotes and code; inactive paragraphs hide supported punctuation, while the active paragraph reveals it. Switch to Source to inspect the exact Markdown. Try Chinese composition, Emoji, selection, undo and larger text. Complex nesting, tables and HTML remain source editing.
+• Insert an image or file from the writing toolbar. Each record keeps one original attachment; selecting another preserves the earlier unsent capture. Small UTF-8/UTF-16 Markdown/text files append editable text while preserving the original file. Existing words must not be replaced.
+• Insert current location deliberately. It should add an inspectable map link, coordinates, time and accuracy to the original. Denying permission or dismissing the sheet must preserve writing. It requests one fix only; no background location or reverse geocoding. Remove the visible location before saving to remove the draft snapshot too.
+• Close, background or restart while writing. The exact text, attachment and capture context should return to the same account. Save once, reconnect and verify one original record; another account must not inherit the draft.
 
 Retained checks:
-• Pairing and automatic Watch connection, default live words for new recordings, offline original recovery and explicit iPhone retranscription should retain their existing behavior. Check the three configurable capture actions, Photos permission/system-picker fallback, composed sharing and account/sign-out isolation.
+• Swipe left from a card to enter the conversation; swipe right for Reference. Short/cancelled drags must retain the current page. An already revealed action closes before a separate page gesture. Referencing must never send automatically.
+• Keep the existing offline text/voice/video journals, image viewer, paginated tags, chat replies, Emoji, native capture controls, Watch transport and account isolation working.
 
-Use synthetic content. Real keyboard composition and partial selections, paired-device transport, microphone/ASR quality, haptics, VoiceOver speech and physical frame pacing still need device acceptance. Previous original words and media must remain inspectable and recoverable.
+Use synthetic content. Physical keyboard/IME, location accuracy, camera/photos, paired Watch, microphone quality, haptics, VoiceOver speech and physical frame pacing still need device acceptance. Existing originals and versions must remain inspectable and recoverable.
 
-Existing Private Preview internal group and approved private-network service only. Connect to the approved private network before signing in. The companion service update has its own deployment and recovery checks; an app upload alone does not establish service activation. No new tester, public link, external beta review or App Store submission.
+Existing Private Preview internal group and approved private-network service only. Connect to that network before signing in. No audience expansion, public link, external beta review or App Store submission.
