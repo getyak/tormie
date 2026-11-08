@@ -35,6 +35,8 @@ Start with the [product baseline](docs/product.md), [decision record](docs/decis
 
 The [November 7 source integration](docs/source-sync-2026-11-07.md) records recovered onboarding, reviewed chat tools and tag navigation, fresh combined-source checks, and separate deployment limits.
 
+The [November 8 archive review](docs/untracked-archive-review-2026-11-08.md) records selected project-history recovery and publication provenance for the [research library](research/2026-10-30-agent-memory/README.md). The separate [native gesture correction](docs/reference-paging-direction-2026-11-08.md) documents leftward conversation paging, rightward Reference and the remaining UI acceptance gates.
+
 The [iOS system-capture research](docs/research/2026-11-04-ios-system-capture.md) and [proposed experience](docs/superpowers/specs/2026-11-04-ios-system-capture-design.md) explore faster capture, quiet notifications and recording Live Activities. They are design proposals, not shipped integrations.
 
 The [system-capture implementation record](docs/ios-system-capture-2026-11-04.md) describes the later branch implementation, extension packaging and bounded verification. System/device acceptance and distribution are recorded separately.
