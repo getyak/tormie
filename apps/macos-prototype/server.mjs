@@ -417,7 +417,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/styles.css': 'styles.css' };
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/styles.css': 'styles.css', '/writing.css': 'writing.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);
