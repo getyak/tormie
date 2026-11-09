@@ -1,0 +1,27 @@
+const paths = {
+  records: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/>',
+  agents: '<path d="M12 2c0 7-3 10-10 10 7 0 10 3 10 10 0-7 3-10 10-10-7 0-10-3-10-10Z"/>',
+  activity: '<path d="M5 21V13M10 21V9M15 21V4M20 21V1"/>',
+  laptop: '<rect x="4" y="4" width="16" height="12" rx="1.5"/><path d="M2 19h20M4 16l-2 3M20 16l2 3"/>',
+  settings: '<path d="m10 3-.5 2-2 .9-1.9-.5-2 3.4L5 10v3l-1.4 1.2 2 3.5 1.9-.5 2 .9.5 2h4l.5-2 2-.9 1.9.5 2-3.5L19 13v-3l1.4-1.2-2-3.4-1.9.5-2-.9L14 3Z"/><circle cx="12" cy="11.5" r="3"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+  plus: '<path d="M12 4v16M4 12h16"/>',
+  down: '<path d="m6 9 6 6 6-6"/>', right: '<path d="m9 5 7 7-7 7"/>', left: '<path d="m15 5-7 7 7 7"/>',
+  close: '<path d="m5 5 14 14M19 5 5 19"/>',
+  send: '<path d="m3 3 18 9-18 9 4-9-4-9ZM7 12h14"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 12h8M8 16h8"/>',
+  folder: '<path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+  open: '<path d="M7 4h13v13M20 4 4 20"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  circleCheck: '<circle cx="12" cy="12" r="9"/><path d="m7 12 3 3 7-7"/>',
+  invite: '<circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 7 0 0 1 14 0v2M19 7v8M15 11h8"/>',
+  more: '<circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="20" cy="12" r="1" fill="currentColor"/>',
+  sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M5.5 8h1M5.5 11h1"/>',
+  logo: '<path d="M5 3h14a2 2 0 0 1 2 2v13l-5 5H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M16 23v-5h5"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',
+  edit: '<path d="m16 3 5 5-12 12-6 1 1-6L16 3ZM13 6l5 5"/>',
+  refresh: '<path d="M20 7a9 9 0 1 0 1 9M20 2v6h-6"/>',
+  warning: '<path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5M12 17v1"/>'
+};
+export function icon(name, size = 20) { return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || paths.file) + '</svg>'; }
