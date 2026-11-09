@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Fault, fail } from './store.mjs';
+import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 
 const stamp = () => new Date().toISOString();
 const activeToolSession = (service, user, hash) => typeof hash === 'string' && !!service.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(hash, user, stamp());
@@ -56,6 +57,12 @@ export class RunTools {
     s.sources(row, input);
   }
   policy(request) {
+    if (request.connection_id === CARD_CONNECTION_ID) {
+      if (!this.service.cardTools) fail(403, 'card_tools_unavailable', 'Card tools are unavailable for this request.');
+      const policy = this.service.cardTools.toolPolicy(this.row.user_id, this.input.agent_id || 'tormie', request.tool, this.input.card_tool_grant);
+      if (request.generation !== policy.generation || request.schema_hash !== policy.schema_hash) fail(409, 'tool_permission_changed', 'The card grant or tool changed. Start a new request.');
+      return policy;
+    }
     const policy = this.service.connections.toolPolicy(this.row.user_id, this.input.agent_id || 'tormie', request.connection_id, request.tool);
     if (!policy?.enabled || (request.generation !== undefined && policy.generation !== request.generation) || (request.schema_hash !== undefined && policy.schema_hash !== request.schema_hash)) fail(409, 'tool_permission_changed', 'This connection or tool changed. Review a new request before continuing.');
     return policy;
@@ -100,7 +107,12 @@ export class RunTools {
     const name = call.function?.name;
     if (name === 'search_tools') {
       if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 500 || Object.keys(args).some(key => !['query', 'limit'].includes(key)) || (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 5))) fail(502, 'tool_arguments', 'Use a short search query and a limit of one to five tools.');
-      const found = await interruptible(this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, args.limit || 5),signal);
+      const limit = args.limit || 5;
+      const [cards, connected] = await interruptible(Promise.all([
+        Promise.resolve(this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, limit, this.input.card_tool_grant) || []),
+        this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, limit),
+      ]),signal);
+      const found = [...cards, ...(Array.isArray(connected) ? connected : [])];
       if (signal.aborted || !this.service.current(this.row)) return false;
       this.authorize();
       const selected = [];
@@ -142,14 +154,24 @@ export class RunTools {
     if (signal.aborted || !this.service.current(this.row)) return;
     request.status = 'dispatching'; this.persist();
     try {
-      const result = await interruptible(this.service.connections.invokeTool({ user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true }),signal);
+      const firstParty = request.connection_id === CARD_CONNECTION_ID;
+      const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true };
+      const result = await interruptible(firstParty
+        ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, approved: request.status === 'dispatching' && request.automatic !== true })
+        : this.service.connections.invokeTool(invocation),signal);
       if (signal.aborted || !this.service.current(this.row)) return;
       this.authorize(); this.policy(request);
-      request.result = boundedResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
+      if (firstParty && bytes(result) > 4000) fail(502, 'card_output_budget', 'The card tool exceeded its structural output budget.');
+      request.result = firstParty ? result : boundedResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
       if(result?.isError === true)request.error = 'The service reported that this tool operation failed.';
       this.state.turns.push(quotedResult(request)); this.persist();
     } catch (error) {
       if (!this.service.current(this.row)) return;
+      if (request.connection_id === CARD_CONNECTION_ID && error instanceof Fault) {
+        request.status = 'failed'; request.error = 'The card tool could not complete under its current source and access limits.';
+        request.result = { error: { code: error.code, message: request.error } };
+        this.state.turns.push(quotedResult(request)); this.persist(); return;
+      }
       if(error instanceof Fault && ['connection_not_ready','unknown_connection_tool','connection_tool_changed','connection_approval_required','invalid_connection_arguments','connection_failed'].includes(error.code)) {
         request.status = 'failed'; request.error = 'The service could not start this tool operation. Review its connection before trying again.';
         this.state.turns.push(quotedResult(request)); this.persist(); return;
