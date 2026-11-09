@@ -40,7 +40,7 @@ export class LocalStore {
       agents: this.data.agents.map(({ skillPaths, ...agent }) => ({ ...agent, skillCount: skillPaths?.length || 0 })),
       recordsRevision: this.recordsRevision, records: this.data.records.slice(0, 80), recordsTotal: this.data.records.length, hasMoreRecords: this.data.records.length > 80,
       threads: this.data.threads.map(({ sessionFile, profile, ...thread }) => thread),
-      runs: this.data.runs.map(({ profile, ...run }) => ({ ...run, model: profile ? { provider: profile.provider, id: profile.model } : undefined,
+      runs: this.data.runs.map(({ profile, ...run }) => ({ ...run, agentRevision: run.agentRevision ?? profile?.revision, model: profile ? { provider: profile.provider, id: profile.model } : undefined,
         artifacts: (run.artifacts || []).map(({ localPath, previewPath, ...artifact }) => artifact)
       }))
     };

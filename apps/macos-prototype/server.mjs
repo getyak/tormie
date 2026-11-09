@@ -5,6 +5,7 @@ import { dirname, join, basename, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { homedir } from 'node:os';
+import { discoverLocalHarnesses } from './local-harnesses.mjs';
 import { AccountSync } from './account-sync.mjs';
 import { LocalStore, readingRecord } from './local-store.mjs';
 import { PiRPC, isolatedArgs, discoverPi } from './pi-rpc.mjs';
@@ -19,13 +20,14 @@ const account = new AccountSync({ directory: dataRoot, activate: switchWorkspace
 const peers = new Set(); const sessions = new Map(); const cookie = randomBytes(32).toString('hex');
 const demoSkill = join(here, 'skills/quiet-planning/SKILL.md');
 let host = { installed: false, connected: false, checking: true }; let origin;
+let harnesses = []; let connectionCheck;
 const activeStates = new Set(['queued', 'starting', 'running', 'cancel_requested']);
 const queue = []; let draining = false;
 
 function snapshot() {
   const visible = account.status === 'demo' || (account.status === 'signed_in' && account.store === store);
   const base = visible ? store.snapshot(host) : { localPrototype: false, host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
-  return { ...base, account: account.public(), workspaceKey: account.workspaceKey };
+  return { ...base, harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt }) => ({ id, kind, displayName, installed, version, status, checkedAt })), account: account.public(), workspaceKey: account.workspaceKey };
 }
 function publish(targetStore = store) {
   targetStore.save(); if (targetStore !== store) return;
@@ -64,8 +66,18 @@ function addActivity(run, label, detail, status = 'completed') {
 }
 
 async function checkConnection() {
+  if (connectionCheck) return connectionCheck;
   host = { ...host, checking: true }; publish();
-  host = await discoverPi(dataRoot); publish(); return host;
+  connectionCheck = (async () => {
+    try {
+      const nextHarnesses = await discoverLocalHarnesses();
+      host = await discoverPi(dataRoot, nextHarnesses.find(item => item.kind === 'pi')?.executable ?? null);
+      harnesses = nextHarnesses;
+    }
+    finally { host.checking = false; publish(); connectionCheck = null; }
+    return host;
+  })();
+  return connectionCheck;
 }
 
 function createAgent(input) {
@@ -119,7 +131,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
   if (store.data.receipts[receipt]) return store.require('runs', store.data.receipts[receipt]);
   if (store.data.runs.some(run => run.threadId === thread.id && activeStates.has(run.status))) throw error('Pi is already working on this record.', 409);
   const followup = mode === 'followup' ? validText(input.text, 'Follow-up', 12000) : null;
-  const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id,
+  const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id, agentRevision: thread.agentRevision,
     kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [],
     profile: structuredClone(thread.profile || agent), followup };
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
@@ -314,7 +326,9 @@ async function route(method, path, input, query, context) {
     if (['manual', 'all', 'tags'].includes(input.routing)) agent.routing = input.routing;
     if (input.tags !== undefined) agent.tags = String(input.tags).split(/[ ,]+/).map(tag => tag.replace(/^#/, '').toLowerCase()).filter(Boolean).slice(0, 12);
     if (agent.routing === 'tags' && !agent.tags.length) throw error('Choose at least one tag.');
-    agent.revision++; Object.assign(current, agent);
+    const profileChanged = ['name', 'instructions', 'model', 'provider', 'routing', 'tags'].some(field => JSON.stringify(agent[field]) !== JSON.stringify(current[field]));
+    if (profileChanged) agent.revision++;
+    Object.assign(current, agent);
     if (!agent.enabled) await Promise.all(store.data.runs.filter(run => run.agentId === agent.id && activeStates.has(run.status)).map(cancel));
     if (context.epoch !== account.epoch || context.store !== store) throw error('The workspace changed before this action finished.', 409);
     for (const [id, rpc] of sessions) { if (store.data.threads.find(t => t.id === id)?.agentId === agent.id && !store.data.runs.some(r => r.threadId === id && activeStates.has(r.status))) { rpc.close(); sessions.delete(id); } }
@@ -417,7 +431,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/styles.css': 'styles.css', '/writing.css': 'writing.css' };
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/styles.css': 'styles.css', '/writing.css': 'writing.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);

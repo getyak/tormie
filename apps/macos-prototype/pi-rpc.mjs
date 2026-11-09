@@ -65,8 +65,7 @@ export class PiRPC {
 
 export const isolatedArgs = ['--no-extensions', '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-approve', '--no-themes', '--offline'];
 
-export async function discoverPi(directory) {
-  const executable = findPi();
+export async function discoverPi(directory, executable = findPi()) {
   if (!executable) return { installed: false, connected: false, error: 'Pi was not found. Install Pi, then check again.' };
   let version = 'unknown';
   try { version = execFileSync(executable, ['--version'], { timeout: 10000, encoding: 'utf8' }).trim(); } catch { /* Still attempt RPC. */ }

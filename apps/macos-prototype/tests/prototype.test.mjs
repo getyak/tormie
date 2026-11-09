@@ -74,6 +74,10 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   }
   async function until(predicate) { for (let i = 0; i < 150; i++) { const { data } = await request('state'); if (predicate(data)) return data; await pause(25); } throw new Error('State did not settle'); }
   await until(state => state.host.connected);
+  const inventory = (await request('state')).data.harnesses;
+  assert.equal(inventory.find(item => item.kind === 'pi').installed, true);
+  assert.equal(inventory.length, 3);
+  for (const item of inventory) { assert.equal(item.executable, undefined); assert.equal(item.realpath, undefined); assert.equal(item.errorCode, undefined); }
   assert.equal((await request('agents', { name: 'Blocked' }, 'POST', { Origin: 'https://unrelated.example' })).status, 403);
   const create = await request('agents', { name: 'Pi fixture', instructions: 'Make useful plans', routing: 'manual', tools: ['read', 'write'] });
   assert.equal(create.status, 200); const agentId = create.data.agentId;
@@ -84,6 +88,11 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   assert.equal((await request('threads/' + first.data.threadId + '/messages', { text: 'Too soon', receipt: 'double' })).status, 409);
   state = await until(state => state.runs.find(run => run.id === first.data.runId)?.status === 'completed');
   const completed = state.runs.find(run => run.id === first.data.runId); assert.equal(completed.artifacts.length, 1); assert.match(completed.text, /\u2028/); assert.equal(state.records.find(item => item.id === record.id).text, original);
+  assert.equal(completed.agentRevision, 1);
+  const paused = await request('agents/' + agentId, { enabled: false }, 'PATCH');
+  assert.equal(paused.data.agents.find(item => item.id === agentId).revision, 1);
+  const resumed = await request('agents/' + agentId, { enabled: true }, 'PATCH');
+  assert.equal(resumed.data.agents.find(item => item.id === agentId).revision, 1);
   const artifact = await request('artifacts/' + completed.artifacts[0].id); assert.match(artifact.data.text, /Synthetic output/); assert.equal(artifact.data.sha256.length, 64);
   const runCount = state.runs.length;
   const edited = await request('records/' + record.id, { text: original + '\nA later edit.', expectedVersion: 1 }, 'PATCH');

@@ -1,0 +1,27 @@
+const working = new Set(['queued', 'starting', 'running', 'cancel_requested']);
+
+// A local connection check is not a successful model request. Keep the current
+// connection, the latest attempt, and previous successful replies distinguishable.
+export function agentReadiness(agent, host = {}, runs = []) {
+  const all = runs.filter(run => run.agentId === agent.id);
+  const own = all.filter(run => run.agentRevision === agent.revision);
+  const latest = own.at(-1);
+  const successful = own.filter(run => run.status === 'completed');
+  const evidence = { replies: successful.length, lastSuccess: successful.at(-1)?.finishedAt || null };
+  const inProgress = all.findLast(run => working.has(run.status));
+  if (inProgress) return { ...evidence, text: inProgress.status === 'cancel_requested' ? 'Stopping…' : inProgress.agentRevision !== agent.revision ? 'Working with earlier setup' : inProgress.status === 'queued' ? 'Waiting' : 'Working', tone: 'running' };
+  if (!agent.enabled) return { ...evidence, text: 'Paused', tone: 'offline' };
+  if (host.checking) return { ...evidence, text: 'Checking connection', tone: 'offline' };
+  if (!host.connected) return { ...evidence, text: 'Needs connection', tone: 'offline' };
+  if (['failed', 'interrupted'].includes(latest?.status)) return { ...evidence, text: 'Last try needs attention', tone: 'failed' };
+  if (latest?.status === 'cancelled') return { ...evidence, text: 'Last try stopped', tone: 'offline' };
+  return { ...evidence, text: successful.length ? 'Last reply succeeded' : 'Ready to try', tone: successful.length ? 'sage' : 'offline' };
+}
+
+export function harnessPresentation(candidate, host = {}) {
+  if (candidate.kind === 'pi' && host.checking) return { text: 'Checking connection', detail: 'Your local sign-in stays on this Mac.' };
+  if (candidate.kind === 'pi' && host.connected) return { text: 'Connection checked', detail: 'Create an Agent, then try one record.' };
+  if (!candidate.installed) return { text: candidate.status === 'invalid' ? 'Check installation' : 'Not found', detail: 'Check again after setting it up on this Mac.' };
+  if (candidate.status === 'probe_error') return { text: 'Found · needs checking', detail: 'The version check did not finish. No record was sent.' };
+  return { text: 'Found on this Mac', detail: candidate.kind === 'pi' ? 'Check its connection before creating an Agent.' : 'Not connected to Tormie yet. Your existing setup stays in place.' };
+}
