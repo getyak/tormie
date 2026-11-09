@@ -15,7 +15,7 @@ function surface() {
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
     querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
-  const context = vm.createContext({document,window,createCaptureEditor,crypto:{randomUUID},location:{search:''},URLSearchParams,Map,Set,console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
+  const context = vm.createContext({document,window,createCaptureEditor,crypto:{randomUUID},location:{search:''},URLSearchParams,Map,Set,structuredClone,console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
   let source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8').replace(/^import .+;\n/gm,'');
   source=source.slice(0,source.lastIndexOf('\nrender();\ntry { const bootstrap'));
   vm.runInContext(source,context);
@@ -88,4 +88,30 @@ test('capture shortcut saves once, prevents an extra newline, and ignores retire
   f.events.get('keydown')(key);assert.equal(f.save.clicks,1);assert.equal(prevented,1);
   f.events.get('compositionstart')({target:input});f.events.get('keydown')({...key,isComposing:true});assert.equal(f.save.clicks,1);
   f.get('resetWorkspace')(owner('account:b',2).account);f.events.get('keydown')(key);assert.equal(f.save.clicks,1);
+});
+
+
+test('editing a resource prevents native form navigation even when a named id field shadows form.id',async()=>{
+ const f=surface();let submitted;let prevented=0;
+ f.get('globalThis').captureForm=form=>{submitted=form;};
+ f.get('submitCapabilityForm=async form=>captureForm(form)');
+ const form={id:{value:'resource-id'},isConnected:true,getAttribute:name=>name==='id'?'cap-skill-form':null};
+ await f.events.get('submit')({target:form,preventDefault(){prevented++;}});
+ assert.equal(prevented,1);assert.equal(submitted,form);
+ form.isConnected=false;submitted=null;
+ await f.events.get('submit')({target:form,preventDefault(){prevented++;}});
+ assert.equal(prevented,2);assert.equal(submitted,null);
+});
+
+
+test('clean abilities rebase on accepted revisions while dirty conflicts require explicit reload',async()=>{
+ const f=surface(),app=f.get('app');app.state=owner('account:a');
+ app.state.library={skills:[],connections:[]};
+ const agent={id:'a',revision:1,capabilities:{skills:[],connections:[]},abilities:{skills:[],connections:[],appliedRevision:1}};app.state.agents=[agent];
+ const first=f.get('abilityDraft')(agent.id);assert.equal(first.expectedRevision,1);
+ agent.revision=2;const second=f.get('abilityDraft')(agent.id);assert.equal(second.expectedRevision,2);assert.notEqual(second,first);
+ second.dirty=true;agent.revision=3;
+ assert.equal(f.get('abilityDraft')(agent.id),second);assert.equal(f.get('capabilityViewState')(agent.id).agents[0].abilities.conflict,true);
+ f.get('render=()=>{}');await f.get('handleCapabilityAction')({dataset:{capAction:'reload-abilities',agentId:agent.id}});
+ assert.equal(f.get('abilityDraft')(agent.id).expectedRevision,3);assert.equal(f.get('abilityDraft')(agent.id).dirty,false);
 });

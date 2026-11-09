@@ -3,11 +3,12 @@ import { markdown } from './markdown.mjs';
 import { icon } from './icons.mjs';
 import { createCaptureEditor } from './capture-editor.mjs';
 import { agentReadiness, harnessPresentation } from './agent-readiness.mjs';
+import { libraryPage, abilitiesPage, capabilityModal } from './capabilities-ui.mjs';
 
 const $ = value => document.querySelector(value);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-const active = run => run && ['queued', 'starting', 'running', 'cancel_requested'].includes(run.status);
-const label = status => ({ queued: 'Waiting', starting: 'Connecting to Pi', running: 'Working', completed: 'Completed', failed: 'Couldn’t finish', cancelled: 'Stopped', cancel_requested: 'Stopping…', interrupted: 'Needs checking' })[status] || status;
+const active = run => run && ['queued', 'starting', 'running', 'cancel_requested', 'awaiting_approval'].includes(run.status);
+const label = status => ({ queued: 'Waiting', starting: 'Connecting to Pi', running: 'Working', awaiting_approval: 'Needs your approval', completed: 'Completed', failed: 'Couldn’t finish', cancelled: 'Stopped', cancel_requested: 'Stopping…', interrupted: 'Needs checking' })[status] || status;
 const time = value => new Date(value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 const date = value => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' · ' + time(value);
 const app = { state: null, page: 'records', selectedRecord: null, selectedThread: null, selectedAgent: null, profileTab: 'overview', capture: '', recipient: 'rules', reply: '', search: '', modal: null, newlyCreated: false, setup: null, busy: false, hideInspector: true, sidebarOpen: false, sidebarHidden: false, quickNote: false, pinned: false, formatting: false };
@@ -17,6 +18,8 @@ let viewRequest = 0; let recordsRevision; let lastRenderedState;
 let events; let workspaceGate = false; let authGeneration = 0; let searchGeneration = 0;
 const draftOwners = new Map();
 const expandedRecords = new Set();
+const capabilityDrafts = new Map(); let capabilitySequence = 0; let capabilityModalKey = 0;
+app.libraryView = {tab:'skills',search:''}; app.capabilityBusy = false;
 let composing = false; let compositionSession = null; let deferredRender = false;
 const native = new URLSearchParams(location.search).get('native') === '1';
 document.documentElement.classList.toggle('native', native);
@@ -31,7 +34,7 @@ const captureEditor = createCaptureEditor({
 async function api(path, data, method = data ? 'POST' : 'GET') {
   const expectedWorkspace = app.state?.workspaceKey; const expectedEpoch = app.state?.account?.generation;
   const response = await fetch('/api/' + path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': app.state?.workspaceKey || 'signed-out', 'X-Tormie-Epoch': String(app.state?.account?.generation ?? '') }, body: data ? JSON.stringify(data) : undefined });
-  const result = await response.json(); if (!path.startsWith('account/') && expectedWorkspace && (expectedWorkspace !== app.state?.workspaceKey || expectedEpoch !== app.state?.account?.generation)) throw new Error('The workspace changed before this request finished.'); if (!response.ok) throw new Error(result.error || 'This action could not finish.'); return result;
+  const result = await response.json(); if (!path.startsWith('account/') && expectedWorkspace && (expectedWorkspace !== app.state?.workspaceKey || expectedEpoch !== app.state?.account?.generation)) throw new Error('The workspace changed before this request finished.'); if (!response.ok) throw Object.assign(new Error(result.error || 'This action could not finish.'),{status:response.status}); return result;
 }
 function toast(text) { $('#toast').textContent = text; $('#toast').classList.add('toast-visible'); clearTimeout(toast.timer); toast.timer = setTimeout(() => $('#toast').classList.remove('toast-visible'), 4500); }
 function agent(id) { return app.state.agents.find(item => item.id === id); }
@@ -50,7 +53,7 @@ function topbar(authorized = true) {
 }
 function sidebar() {
   const selected = app.page === 'setup' || app.page === 'profile' ? 'agents' : app.page;
-  return `<aside class="sidebar"><div class="sidebar-title">Your space</div><nav class="nav" aria-label="Main navigation">${['records','agents','activity'].map(page=>`<button class="${selected===page?'selected':''}" data-action="nav" data-page="${page}">${icon(page,18)}<span>${page==='records'?'Notes':page==='agents'?'Agents':'Activity'}</span>${page==='records'?`<span class="nav-count">${Number(app.state.recordsTotal||0).toLocaleString()}</span>`:''}</button>`).join('')}</nav><div class="agent-group"><p>Your agents</p>${app.state.agents.map(item=>`<button class="agent-nav ${app.page==='profile'&&item.id===app.selectedAgent?'selected':''}" data-action="profile" data-id="${item.id}"><span class="dot ${item.enabled?'':'offline'}"></span><span class="name">${esc(item.name)}</span><span class="local-glyph">${icon('laptop',14)}</span></button>`).join('')}<button class="agent-nav add-agent" data-action="add-agent">${icon('plus',15)}<span>Add an Agent</span></button></div><div class="sidebar-note">A little space for<br>what’s on your mind.</div><div class="sidebar-bottom"><button class="host-state" data-action="host">${icon('laptop',18)}<span>On this Mac<span class="caption">${app.state.host.checking?'Checking Pi…':app.state.host.connected?'Pi connected':'Pi unavailable'}</span></span><span class="dot ${app.state.host.connected?'sage':'offline'}"></span></button>${accountRow(app.state.account)}</div></aside>`;
+  return `<aside class="sidebar"><div class="sidebar-title">Your space</div><nav class="nav" aria-label="Main navigation">${['records','agents','library','activity'].map(page=>`<button class="${selected===page?'selected':''}" data-action="nav" data-page="${page}">${icon(page,18)}<span>${page==='records'?'Notes':page==='agents'?'Agents':page==='library'?'Library':'Activity'}</span>${page==='records'?`<span class="nav-count">${Number(app.state.recordsTotal||0).toLocaleString()}</span>`:''}</button>`).join('')}</nav><div class="agent-group"><p>Your agents</p>${app.state.agents.map(item=>`<button class="agent-nav ${app.page==='profile'&&item.id===app.selectedAgent?'selected':''}" data-action="profile" data-id="${item.id}"><span class="dot ${item.enabled?'':'offline'}"></span><span class="name">${esc(item.name)}</span><span class="local-glyph">${icon('laptop',14)}</span></button>`).join('')}<button class="agent-nav add-agent" data-action="add-agent">${icon('plus',15)}<span>Add an Agent</span></button></div><div class="sidebar-note">A little space for<br>what’s on your mind.</div><div class="sidebar-bottom"><button class="host-state" data-action="host">${icon('laptop',18)}<span>On this Mac<span class="caption">${app.state.host.checking?'Checking Pi…':app.state.host.connected?'Pi connected':'Pi unavailable'}</span></span><span class="dot ${app.state.host.connected?'sage':'offline'}"></span></button>${accountRow(app.state.account)}</div></aside>`;
 }
 function recordCard(item) {
   const threads = app.state.threads.filter(thread=>thread.recordId===item.id&&thread.recordVersion===item.version);
@@ -59,7 +62,7 @@ function recordCard(item) {
   const long = item.text.length>850 || item.text.split('\n').length>15;
   const expanded = expandedRecords.has(item.id);
   const review = ((item.syncState==='conflict'&&!item.pendingEdit)||(item.remoteDeleted&&item.pendingEdit?.status==='conflict')) ? `<button class="pending-edit" data-action="review-original" data-id="${item.id}">Original needs review</button>` : item.pendingEdit ? `<button class="pending-edit" data-action="review-edit" data-id="${item.id}">${item.pendingEdit.status==='conflict'?'Edit needs review':'Edit saved here · waiting to sync'}</button>` : '';
-  return `<article class="record ${!app.hideInspector&&item.id===app.selectedRecord?'selected':''}" tabindex="0" data-record="${item.id}" aria-label="Note from ${esc(date(item.createdAt))}"><div class="record-top"><time datetime="${esc(item.createdAt)}" title="${esc(new Date(item.createdAt).toLocaleString())}">${date(item.createdAt)}</time>${item.synthetic?'<span class="example-label">Example</span>':''}<div class="record-actions">${iconButton('invite-from-card','agents','Ask an Agent',`data-id="${item.id}"`)}${iconButton('record-menu','more','Note actions',`data-id="${item.id}"`)}</div></div><div class="record-body note-markdown ${long&&!expanded?'clamped':''}">${markdown(item.text, {preserveLineBreaks:true})}</div>${long?`<button class="read-note" data-action="expand-note" data-id="${item.id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}</button>`:''}${mediaMarkup(item)}${review}${latest?`<button class="record-feedback" data-action="show-discussion" data-id="${item.id}" data-thread="${latest.threadId}" aria-label="Open ${esc(author?.name||'Pi')} reply"><span class="feedback-meta">${dot(latest,true)}<strong>${esc(author?.name||'Pi')}</strong><span>${label(latest.status)}</span>${icon('right',13)}</span>${latest.text?`<span class="feedback-preview">${esc(latest.text.replace(/[#*`]/g,'').split('\n').filter(Boolean).slice(0,2).join(' '))}</span>`:''}</button>`:item.syncState==='pending'?'<div class="note-save-state">Saved here · waiting to sync</div>':''}</article>`;
+  return `<article class="record ${!app.hideInspector&&item.id===app.selectedRecord?'selected':''}" tabindex="0" data-record="${item.id}" aria-label="Note from ${esc(date(item.createdAt))}"><div class="record-top"><time datetime="${esc(item.createdAt)}" title="${esc(new Date(item.createdAt).toLocaleString())}">${date(item.createdAt)}</time>${item.synthetic?'<span class="example-label">Example</span>':''}<div class="record-actions">${iconButton('invite-from-card','agents','Ask an Agent',`data-id="${item.id}"`)}${iconButton('record-menu','more','Note actions',`data-id="${item.id}"`)}</div></div><div class="record-body note-markdown ${long&&!expanded?'clamped':''}">${markdown(item.text, {preserveLineBreaks:true})}</div>${long?`<button class="read-note" data-action="expand-note" data-id="${item.id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}</button>`:''}${mediaMarkup(item)}${review}${(item.receptionIssues||[]).map(issue=>`<p class="note-save-state">Saved · ${esc(agent(issue.agentId)?.name||'Agent')} needs setup. ${esc(issue.message)}</p>`).join('')}${latest?`<button class="record-feedback" data-action="show-discussion" data-id="${item.id}" data-thread="${latest.threadId}" aria-label="Open ${esc(author?.name||'Pi')} reply"><span class="feedback-meta">${dot(latest,true)}<strong>${esc(author?.name||'Pi')}</strong><span>${label(latest.status)}</span>${icon('right',13)}</span>${latest.text?`<span class="feedback-preview">${esc(latest.text.replace(/[#*`]/g,'').split('\n').filter(Boolean).slice(0,2).join(' '))}</span>`:''}</button>`:item.syncState==='pending'?'<div class="note-save-state">Saved here · waiting to sync</div>':''}</article>`;
 }
 function recordsPane() {
   const available = app.searchResult || [...new Map([...app.state.records,...(app.olderRecords||[])].map(item=>[item.id,item])).values()];
@@ -75,9 +78,17 @@ function messageMarkup(message, thread) {
   const run = app.state.runs.find(item => item.id === message.runId); const author = agent(thread.agentId);
   if (message.role === 'user') return '<div class="message user"><div class="message-head">You<span class="time">' + time(message.at) + '</span></div><div class="markdown">' + markdown(message.text) + '</div></div>';
   const status = active(run) ? '<div class="run-status"><span class="spinner"></span>' + label(run.status) + '<span class="muted">on My Mac</span>' + iconButton('stop', 'stop', 'Stop this run', 'data-id="' + run.id + '"') + '</div>' : '';
+  const approval = run?.toolRequests?.find(item => item.status === 'awaiting_approval');
+  const approvalMarkup = approval ? '<div class="cap-pending-call"><p><strong>' + esc(approval.connectionName) + '</strong> · ' + esc(approval.name) + '</p><button class="button primary" data-cap-action="review-tool" data-run-id="' + run.id + '" data-request-id="' + approval.id + '">Review tool call</button><p class="small muted">Waiting for your decision. This tool call has not been sent.</p></div>' : '';
   const paragraphs = (message.text || '').split(/\n\n+/);
   const replyText = !active(run) && message.text.length > 1000 && paragraphs.length > 2 ? markdown(paragraphs.slice(0, 2).join('\n\n')) + '<details class="full-reply" data-keep="reply-' + message.id + '"><summary>Read full reply</summary>' + markdown(paragraphs.slice(2).join('\n\n')) + '</details>' : markdown(message.text);
-  return '<div class="message"><div class="message-head">' + dot(run) + '<strong>' + esc(author?.name || 'Pi') + '</strong><span class="time">' + label(run?.status) + ' · ' + time(message.at) + '</span></div>' + status + '<div class="markdown">' + (message.text ? replyText : active(run) ? '<p class="muted small">Pi has this record. Its reply will appear here.</p>' : '') + '</div>' + (run?.error ? '<div class="notice error">' + esc(run.error) + '</div>' : '') + (run?.status === 'cancelled' ? '<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>' : '') + (run?.artifacts || []).map(file => '<button class="artifact" data-action="artifact" data-id="' + file.id + '"><span class="file-icon">' + icon('file', 24) + '</span><div><strong>' + esc(file.name) + '</strong><span>Saved in ' + esc(file.workspaceLabel) + '</span></div><span class="arrow">' + icon('open', 17) + '</span></button>').join('') + (run ? activityMarkup(run) : '') + '</div>';
+  return '<div class="message"><div class="message-head">' + dot(run) + '<strong>' + esc(author?.name || 'Pi') + '</strong><span class="time">' + label(run?.status) + ' · ' + time(message.at) + '</span></div>' + status + approvalMarkup + '<div class="markdown">' + (message.text ? replyText : active(run) ? '<p class="muted small">Pi has this record. Its reply will appear here.</p>' : '') + '</div>' + (run?.error ? '<div class="notice error">' + esc(run.error) + '</div>' : '') + (run?.status === 'cancelled' ? '<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>' : '') + (run?.artifacts || []).map(file => '<button class="artifact" data-action="artifact" data-id="' + file.id + '"><span class="file-icon">' + icon('file', 24) + '</span><div><strong>' + esc(file.name) + '</strong><span>Saved in ' + esc(file.workspaceLabel) + '</span></div><span class="arrow">' + icon('open', 17) + '</span></button>').join('') + serviceReceipts(run) + (run ? activityMarkup(run) : '') + '</div>';
+}
+
+function serviceReceipts(run) {
+  if(!run?.toolRequests?.length)return '';
+  const words={completed:'Call completed',declined:'Declined',blocked:'Blocked before dispatch',expired:'Approval expired',interrupted:'Interrupted before dispatch',uncertain:'Outcome needs checking',awaiting_approval:'Waiting for your decision',approved:'Approved',dispatching:'Call sent'};
+  return '<details class="cap-receipts" data-keep="service-receipts-'+run.id+'"><summary>Service calls · '+run.toolRequests.length+'</summary>'+run.toolRequests.map(item=>'<div class="cap-receipt"><strong>'+esc(item.connectionName)+' · '+esc(item.name)+'</strong><p>'+esc(words[item.status]||item.status)+'</p>'+(item.error?'<p class="cap-inline-error">'+esc(item.error)+'</p>':'')+'<details><summary>Exact arguments</summary><pre class="cap-arguments">'+esc(JSON.stringify(item.arguments,null,2))+'</pre></details></div>').join('')+'</details>';
 }
 
 function inspector() {
@@ -86,7 +97,7 @@ function inspector() {
   const allThreads = app.state.threads.filter(value => value.recordId === item.id);
   const content = thread ? (thread.recordVersion !== item.version ? '<div class="notice">Earlier record · version ' + thread.recordVersion + '. Replies keep their original source.</div>' : '') + thread.messages.map(message => messageMarkup(message, thread)).join('') + '<button class="source-link" data-action="source">Based on this record · <u>version ' + thread.recordVersion + '</u></button>' + (!active(latest) ? '<div class="reply-actions">' + button('ask-again', 'Ask again', 'subtle') + button('invite', icon('invite', 14) + ' Invite another', 'subtle') + '</div>' : '') : '<div class="empty-conversation"><div class="empty-mark">' + icon('agents', 23) + '</div><h3>Give this thought some room</h3><p>Invite an Agent to work with this record. Its reply and anything it makes stay here.</p>' + button(app.state.agents.length ? 'invite' : 'add-agent', app.state.agents.length ? 'Ask an Agent' : 'Connect your Pi', 'primary') + '<p class="small">Your original stays unchanged.</p></div>';
   const threadSelect = allThreads.length > 1 ? '<select id="thread-select" aria-label="Record conversation">' + allThreads.map(value => '<option value="' + value.id + '" ' + (value.id === thread?.id ? 'selected' : '') + '>' + esc(agent(value.agentId)?.name) + (value.agentRevision !== agent(value.agentId)?.revision ? ' · earlier setup' : '') + (value.recordVersion !== item.version ? ' · earlier version ' + value.recordVersion : '') + '</option>').join('') + '</select>' : '';
-  return '<aside class="inspector"><div class="inspector-heading"><div class="pane-header"><h2>On this record</h2><span>' + iconButton('source', 'file', 'Inspect original') + iconButton('close-inspector', 'close', 'Close record discussion') + '</span></div><div class="participants">' + (thread ? dot(latest) + '<span>' + esc(recipient?.name) + '</span><span class="location">On My Mac</span>' : '<span class="muted small">A separate space for Agent replies</span>') + '<span style="margin-left:auto">' + iconButton('invite', 'invite', 'Invite an Agent') + '</span></div>' + threadSelect + '</div><div class="conversation" id="conversation">' + content + '</div>' + (thread ? '<div class="reply-wrap"><div class="reply-composer"><div class="reply-target">' + dot() + '<span>Reply to ' + esc(recipient?.name) + '</span></div><textarea id="reply" aria-label="Follow up with ' + esc(recipient?.name) + '" placeholder="Ask a follow-up…" ' + (active(latest) ? 'disabled' : '') + '>' + esc(app.reply) + '</textarea><div class="reply-actions"><span class="reply-hint">' + (active(latest) ? 'You can reply when Pi finishes.' : '⌘ Return to send') + '</span><button class="send" data-action="send-reply" aria-label="Send follow-up" ' + (!app.reply.trim() || active(latest) || app.busy ? 'disabled' : '') + '>' + icon('send', 18) + '</button></div></div></div>' : '') + '</aside>';
+  return '<aside class="inspector"><div class="inspector-heading"><div class="pane-header"><h2>On this record</h2><span>' + iconButton('source', 'file', 'Inspect original') + iconButton('close-inspector', 'close', 'Close record discussion') + '</span></div><div class="participants">' + (thread ? dot(latest) + '<span>' + esc(recipient?.name) + '</span><span class="location">On My Mac</span>' : '<span class="muted small">A separate space for Agent replies</span>') + '<span style="margin-left:auto">' + iconButton('invite', 'invite', 'Invite an Agent') + '</span></div>' + threadSelect + '</div><div class="conversation" id="conversation">' + content + '</div>' + (thread ? '<div class="reply-wrap"><div class="reply-composer"><div class="reply-target">' + dot() + '<span>Reply to ' + esc(recipient?.name) + '</span></div>' + (thread.requiresNewConversation ? '<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>' + button('ask-again','Start with current setup','primary') : '') + '<textarea id="reply" aria-label="Follow up with ' + esc(recipient?.name) + '" placeholder="Ask a follow-up…" ' + (active(latest) || thread.requiresNewConversation ? 'disabled' : '') + '>' + esc(app.reply) + '</textarea><div class="reply-actions"><span class="reply-hint">' + (active(latest) ? 'You can reply when Pi finishes.' : '⌘ Return to send') + '</span><button class="send" data-action="send-reply" aria-label="Send follow-up" ' + (!app.reply.trim() || active(latest) || thread.requiresNewConversation || app.busy ? 'disabled' : '') + '>' + icon('send', 18) + '</button></div></div></div>' : '') + '</aside>';
 }
 
 function harnessCards() {
@@ -116,10 +127,11 @@ function profilePage() {
   const runs = app.state.runs.filter(run => run.agentId === item.id);
   const readiness = agentReadiness(item, app.state.host, app.state.runs);
   let body;
-  if (app.profileTab === 'environment') body = '<div class="profile-grid"><div><div class="detail-row"><label>Execution</label><p>Pi ' + esc(app.state.host.version) + ' · My Mac</p><p class="small muted">Model and sign-in from your existing Pi configuration.</p></div><div class="detail-row"><label>Model</label><p>' + esc(item.model) + '</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p><p class="small muted">' + esc(item.workspace) + '</p></div><div class="detail-row"><label>Enabled tools</label><p>' + item.tools.map(esc).join(' · ') + '</p></div><div class="detail-row"><label>Selected Skills</label><p>' + (item.skills.map(esc).join(' · ') || 'No Skills selected') + '</p></div><div class="detail-row"><label>Other services</label><p class="small muted">Global Pi extensions are not loaded in this prototype. Create another contact to try a different workspace or Skill.</p></div></div></div>';
+  if (app.profileTab === 'abilities') body = abilitiesPage(capabilityViewState(item.id), item.id);
+  else if (app.profileTab === 'environment') body = '<div class="profile-grid"><div><div class="detail-row"><label>Execution</label><p>Pi ' + esc(app.state.host.version) + ' · My Mac</p><p class="small muted">Model and sign-in from your existing Pi configuration.</p></div><div class="detail-row"><label>Model</label><p>' + esc(item.model) + '</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p><p class="small muted">' + esc(item.workspace) + '</p></div><div class="detail-row"><label>Enabled tools</label><p>' + item.tools.map(esc).join(' · ') + '</p></div><div class="detail-row"><label>Selected Skills</label><p>' + (item.skills.map(esc).join(' · ') || 'No Skills selected') + '</p></div><div class="detail-row"><label>Other services</label><p class="small muted">Global Pi extensions are not loaded in this prototype. Create another contact to try a different workspace or Skill.</p></div></div></div>';
   else if (app.profileTab === 'activity') body = runsTable(runs);
   else body = '<div class="profile-grid"><div>' + (app.newlyCreated ? '<div class="test-banner"><h3>' + esc(item.name) + ' is connected</h3><p>Try the example reading record. Pi will use its real model and tools; the result stays on this Mac.</p>' + button('try-record', 'Try a record', 'primary') + '</div>' : '') + '<div class="detail-row"><label>Instructions</label><p>' + esc(item.instructions || 'Use your environment to help with each invited record.') + '</p></div><div class="detail-row"><label>Receives</label><p>' + (item.routing === 'manual' ? 'Only when invited' : item.routing === 'all' ? 'All new records' : item.tags.map(tag => '#' + esc(tag)).join(' ')) + '</p><p class="small muted">Existing records are only processed when you invite this Agent.</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p></div><div class="detail-row"><label>Conversation environment</label><p class="small muted">Each record keeps the setup it started with. Updates apply to new conversations.</p></div></div><aside class="profile-side"><p class="eyebrow">ON THIS MAC</p><div class="run-status"><span class="dot ' + readiness.tone + '"></span>' + esc(readiness.text) + '</div><p class="small muted">' + esc(item.model) + '</p><p class="small muted" style="margin-top:14px">' + runs.filter(run => run.status === 'completed').length + ' confirmed replies</p></aside></div>';
-  return '<section class="full-pane"><button class="back" data-action="nav" data-page="agents">' + icon('left', 15) + 'Agents</button><div class="profile-header"><span class="agent-avatar">' + dot() + '</span><div><h1>' + esc(item.name) + '</h1><p class="small muted" style="margin-top:6px">Pi · On My Mac</p></div><div class="actions">' + button('pause-agent', item.enabled ? 'Pause Agent' : 'Resume Agent', 'subtle') + button('edit-agent', icon('edit', 14) + ' Edit setup') + '</div></div><nav class="tabs" aria-label="Agent details">' + ['overview', 'environment', 'activity'].map(tab => '<button data-action="profile-tab" data-tab="' + tab + '" class="' + (app.profileTab === tab ? 'active' : '') + '">' + tab[0].toUpperCase() + tab.slice(1) + '</button>').join('') + '</nav>' + body + '</section>';
+  return '<section class="full-pane"><button class="back" data-action="nav" data-page="agents">' + icon('left', 15) + 'Agents</button><div class="profile-header"><span class="agent-avatar">' + dot() + '</span><div><h1>' + esc(item.name) + '</h1><p class="small muted" style="margin-top:6px">Pi · On My Mac</p></div><div class="actions">' + button('pause-agent', item.enabled ? 'Pause Agent' : 'Resume Agent', 'subtle') + button('edit-agent', icon('edit', 14) + ' Edit setup') + '</div></div><nav class="tabs" aria-label="Agent details">' + ['overview', 'abilities', 'environment', 'activity'].map(tab => '<button data-action="profile-tab" data-tab="' + tab + '" class="' + (app.profileTab === tab ? 'active' : '') + '">' + tab[0].toUpperCase() + tab.slice(1) + '</button>').join('') + '</nav>' + body + '</section>';
 }
 
 function runsTable(runs) {
@@ -147,7 +159,7 @@ function render() {
   const textareaScrolls = [...document.querySelectorAll('textarea[id]:not(#capture)')].map(el=>[el.id,el.scrollTop]);
   const disclosures = [...document.querySelectorAll('details[open][data-keep]')].map(el => el.dataset.keep);
   if (!app.selectedRecord) app.selectedRecord = app.state.records[0]?.id;
-  const content = app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
+  const content = app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'library' ? libraryPage({...app.state,capabilityBusy:app.capabilityBusy}, app.libraryView) : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
   $('#app').innerHTML = topbar() + '<main class="shell ' + (app.sidebarHidden ? 'sidebar-hidden ' : '') + (app.sidebarOpen ? 'sidebar-open ' : '') + (app.quickNote ? 'quick-note ' : '') + '">' + sidebar() + (app.sidebarOpen ? '<button class="sidebar-scrim" data-action="toggle-sidebar" aria-label="Close sidebar"></button>' : '') + '<div class="workspace ' + (app.hideInspector ? '' : 'discussion-open') + '">' + content + '</div></main>';
   captureEditor.mount($('#capture-slot'), { key: app.state.workspaceKey, generation: app.state.account.generation }, app.capture);
   for (const node of document.querySelectorAll('textarea[id]:not(#capture)')) {
@@ -159,16 +171,19 @@ function render() {
   for (const node of document.querySelectorAll('[data-asset][data-owner]')) { const old = preservedMedia.get(node.dataset.owner + '/' + node.dataset.asset); if (old) node.replaceWith(old); }
   for (const key of disclosures) { const el = document.querySelector('details[data-keep="' + key + '"]'); if (el) el.open = true; }
   for (const [cls, top, atBottom] of scrolls) { const el = [...document.querySelectorAll('.conversation,.records-pane,.full-pane,.setup')].find(item => item.className === cls); if (el) el.scrollTop = cls === 'conversation' && threadChanged ? 0 : cls === 'conversation' && atBottom ? el.scrollHeight : top; }
-  if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && el.setSelectionRange) el.setSelectionRange(...range); }
+  if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
   renderModal();
   for (const [id,top] of textareaScrolls) { const el=document.getElementById(id); if(el) el.scrollTop=top; }
-  if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && el.setSelectionRange) el.setSelectionRange(...range); }
+  if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
 }
 
 function renderModal() {
   const value = app.modal; if (!value) { $('#overlay').innerHTML = ''; return; }
   let title; let body; let footer = ''; let cls = '';
-  if (value.type === 'discover') {
+  const retainedForm = document.querySelector('#overlay form[data-cap-key]');
+  if (value.type.startsWith('cap-')) {
+    ({title,body,footer}=capabilityModal({...app.state,capabilityBusy:app.capabilityBusy},value)); cls='cap-modal';
+  } else if (value.type === 'discover') {
     title = 'Add an Agent'; body = '<p class="muted">Use what is already on this Mac. Give Pi a name and its own workspace.</p>' + harnessCards() + '<p class="helper" style="margin-top:17px">' + (app.state.host.error ? esc(app.state.host.error) : 'A connection check does not send a record or test a model.') + '</p>';
     footer = button('discover-again', icon('refresh', 14) + ' Check again', 'subtle', app.state.host.checking ? 'disabled' : '') + button('continue-pi', 'Continue with Pi', 'primary', app.state.host.connected ? '' : 'disabled');
   } else if (value.type === 'invite') {
@@ -196,6 +211,120 @@ function renderModal() {
     footer = button('discover-again', 'Check connection', 'primary', app.state.host.checking ? 'disabled' : '');
   }
   $('#overlay').innerHTML = '<div class="modal-backdrop"><section class="modal ' + cls + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="modal-head"><h2>' + esc(title) + '</h2>' + iconButton('close-modal', 'close', 'Close dialog') + '</div>' + body + '<div class="modal-footer">' + footer + '</div></section></div>';
+  if (value.type.startsWith('cap-')) {
+    const fresh = document.querySelector('#overlay form');
+    const lease = app.state.workspaceKey + ':' + app.state.account.generation;
+    if (fresh) {
+      if (retainedForm?.dataset.capKey === String(value.capKey) && retainedForm.dataset.capLease === lease && retainedForm.getAttribute('id') === fresh.getAttribute('id')) {
+        for (const fieldset of retainedForm.querySelectorAll('fieldset')) fieldset.disabled = app.capabilityBusy;
+        fresh.replaceWith(retainedForm);
+      } else { fresh.dataset.capKey=String(value.capKey); fresh.dataset.capLease=lease; }
+      refreshCapabilityValidity();
+    }
+  }
+
+}
+
+function abilityDraft(id) {
+  const saved=agent(id); const previous=capabilityDrafts.get(id);
+  if (!previous || !previous.dirty && previous.expectedRevision!==saved.revision) {
+    const item=saved;
+    capabilityDrafts.set(id,{expectedRevision:item.revision,skills:structuredClone(item.capabilities?.skills||[]),connections:structuredClone(item.capabilities?.connections||[]),dirty:false});
+  }
+  return capabilityDrafts.get(id);
+}
+function capabilityViewState(id) {
+  const draft=abilityDraft(id); const source=agent(id); const resources=app.state.library;
+  const skills=draft.skills.map(binding=>{
+    const known=source.abilities?.skills.find(item=>item.id===binding.id&&item.version===binding.version);
+    const latest=resources.skills.find(item=>item.id===binding.id);
+    const detail=known||latest||{}; const missing=(detail.requires||[]).filter(key=>!resources.connections.some(item=>item.id===key&&item.status==='connected')||!draft.connections.some(item=>item.id===key&&item.tools.length));
+    return {...detail,...binding,latestVersion:latest?.version,status:detail.unavailable?'unavailable':missing.length?'needs_connection':'ready',reason:detail.unavailable?'The imported Skill is unavailable. Import its instructions again.':missing.length?'Select the required connection tools below.':''};
+  });
+  return {...app.state,capabilityBusy:app.capabilityBusy,agents:app.state.agents.map(item=>item.id===id?{...item,revision:draft.expectedRevision,capabilities:draft,abilities:{...item.abilities,skills,status:skills.some(x=>x.enabled&&x.status!=='ready')?'needs_setup':'ready',dirty:draft.dirty,conflict:draft.dirty&&draft.expectedRevision!==source.revision,appliedRevision:draft.dirty?null:item.abilities?.appliedRevision}}:item)};
+}
+function readAbilities(form) {
+  const enabled=new Set([...form.querySelectorAll('[name="skillEnabled"]:checked')].map(node=>node.value));
+  const skills=[...form.querySelectorAll('[name="skillVersion"]')].filter(node=>node.dataset.bound==='true'||enabled.has(node.dataset.skillId)).map(node=>({id:node.dataset.skillId,version:Number(node.value),enabled:enabled.has(node.dataset.skillId)}));
+  const connections=[];
+  for(const input of form.querySelectorAll('[name="grantTool"]:checked')) {
+    let grant=connections.find(item=>item.id===input.dataset.connectionId);
+    if(!grant){grant={id:input.dataset.connectionId,tools:[],autoApprovedTools:[]};connections.push(grant);}
+    grant.tools.push(input.value);
+    const approval=[...form.querySelectorAll('[name="toolApproval"]')].find(node=>node.dataset.connectionId===grant.id&&node.dataset.toolName===input.value);
+    if(approval?.value==='auto')grant.autoApprovedTools.push(input.value);
+  }
+  return {expectedRevision:Number(form.elements.expectedRevision.value),skills,connections};
+}
+function rememberAbilities() {
+  const form=document.querySelector('#cap-abilities-form'); if(!form?.matches?.('form'))return;
+  capabilityDrafts.set(form.elements.agentId.value,{...readAbilities(form),dirty:true});
+}
+function rememberCapabilityModal() {
+  const form=document.querySelector('#overlay form'); if(!form?.matches?.('form')||!app.modal?.type.startsWith('cap-'))return;
+  const values={}; for(const [name,value] of new FormData(form)) {if(name==='token')continue;if(name==='requires'){values.requires||=[];values.requires.push(value);}else values[name]=value;}
+  values.requires||=[]; app.modal.values=values;
+}
+function refreshCapabilityValidity() {
+  const form=document.querySelector('#overlay form'); if(!form?.matches?.('form'))return;
+  const valid=[...form.querySelectorAll('[required]')].every(input=>input.value.trim()&&input.validity.valid);
+  const tokenOkay=form.getAttribute('id')!=='cap-connection-form'||new FormData(form).get('authType')!=='bearer'||Boolean(form.elements.token.value.trim());
+  for(const button of document.querySelectorAll('[data-cap-submit]')) if(button.getAttribute('form')===form.getAttribute('id'))button.disabled=app.capabilityBusy||!valid||!tokenOkay;
+}
+function openCapabilityModal(value) {rememberAbilities();app.modal={...value,capKey:++capabilityModalKey};renderModal();}
+async function capabilityMutation(operation,onSuccess) {
+  if(app.capabilityBusy)return;
+  const seq=++capabilitySequence,key=app.state.workspaceKey,generation=app.state.account.generation,modal=app.modal;
+  const current=()=>seq===capabilitySequence&&key===app.state?.workspaceKey&&generation===app.state?.account?.generation;
+  app.capabilityBusy=true;render();
+  try {const next=await operation();if(!current())return;updateState(next);onSuccess?.();if(app.modal===modal)app.modal=null;}
+  catch(error){if(!current())return;if(error.status===409){try{const latest=await api('state');if(current())updateState(latest);}catch{}}if(!current())return;if(modal&&app.modal===modal)modal.error=error.message;else toast(error.message);}
+  finally {if(current()){app.capabilityBusy=false;render();}}
+}
+async function submitCapabilityForm(form) {
+  if(form.getAttribute('id')==='cap-library-search'){app.libraryView.search=form.elements.search?.value||'';render();return;}
+  if(app.capabilityBusy)return;
+  if(form.getAttribute('id')==='cap-abilities-form') {
+    const id=form.elements.agentId.value,input=readAbilities(form);
+    await capabilityMutation(()=>api('agents/'+id+'/capabilities',input,'PATCH'),()=>{capabilityDrafts.delete(id);toast('Abilities saved for new conversations on this Mac.');});return;
+  }
+  rememberCapabilityModal();const values={...app.modal?.values};
+  if(form.getAttribute('id')==='cap-skill-form') {
+    const input={name:values.name,description:values.description||'',instructions:values.instructions,requires:values.requires||[]};
+    if(values.id)input.expectedVersion=Number(values.expectedVersion);
+    await capabilityMutation(()=>api('library/skills'+(values.id?'/'+values.id:''),input,values.id?'PATCH':'POST'),()=>toast(values.id?'New Skill version saved. Agent selections stay unchanged.':'Skill added to Library. Choose its Agents when ready.'));return;
+  }
+  if(form.getAttribute('id')==='cap-connection-form') {
+    const input={name:values.name,url:values.url,location:values.location,authType:values.authType,token:form.elements.token.value,id:values.id,expectedGeneration:values.expectedGeneration?Number(values.expectedGeneration):undefined};form.elements.token.value='';
+    await capabilityMutation(()=>api('library/connections'+(input.id?'/'+input.id:''),input,input.id?'PATCH':'POST'),()=>{toast('Connection checked. Select its tools for an Agent.');});return;
+  }
+  if(form.getAttribute('id')==='cap-import-form')await capabilityMutation(()=>api('library/skills/import',{path:values.path}),()=>toast('Skill instructions imported. Scripts were not installed.'));
+}
+async function handleCapabilityAction(control) {
+  if(app.capabilityBusy)return;
+  const action=control.dataset.capAction;
+  try {
+    if(action==='reload-abilities'){capabilityDrafts.delete(control.dataset.agentId);render();}
+    if(action==='reauthorize-connection')openCapabilityModal({type:'cap-connection',id:control.dataset.id});
+    if(action==='library-tab'){app.libraryView.tab=control.dataset.tab;app.libraryView.search='';render();}
+    if(action==='new-skill')openCapabilityModal({type:'cap-skill'});
+    if(action==='edit-skill')openCapabilityModal({type:'cap-skill',id:control.dataset.id,expectedVersion:Number(control.dataset.version)});
+    if(action==='new-connection')openCapabilityModal({type:'cap-connection'});
+    if(action==='import-skill') {
+      if(native){const key=app.state.workspaceKey,generation=app.state.account.generation;const result=await nativeRequest('chooseSkill');if(key!==app.state.workspaceKey||generation!==app.state.account.generation||!result?.path)return;openCapabilityModal({type:'cap-import',path:result.path});}
+      else openCapabilityModal({type:'cap-import'});
+    }
+    if(action==='check-connection')await capabilityMutation(()=>api('library/connections/'+control.dataset.id+'/check',{}),()=>{toast('Connection check finished.');});
+    if(action==='disconnect-connection')await capabilityMutation(()=>api('library/connections/'+control.dataset.id,undefined,'DELETE'),()=>{toast('Disconnected. Agents can no longer call this service.');});
+    if(action==='update-skill-binding'){rememberAbilities();const draft=abilityDraft(control.dataset.agentId),binding=draft.skills.find(item=>item.id===control.dataset.id);if(binding){binding.version=Number(control.dataset.version);draft.dirty=true;}render();}
+    if(action==='repair-dependency') {
+      rememberAbilities();const section=document.getElementById('cap-connection-'+app.state.library.connections.findIndex(item=>item.id===control.dataset.id));
+      if(section&&app.state.library.connections.find(item=>item.id===control.dataset.id)?.status==='connected'){section.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});section.focus();}
+      else {app.page='library';app.libraryView.tab='connections';app.libraryView.search='';render();}
+    }
+    if(action==='review-tool'){const run=app.state.runs.find(item=>item.id===control.dataset.runId),request=run?.toolRequests.find(item=>item.id===control.dataset.requestId);if(request)openCapabilityModal({type:'cap-approval',runId:run.id,request});}
+    if(action==='allow-tool'||action==='deny-tool')await capabilityMutation(()=>api('runs/'+control.dataset.runId+'/tools/'+control.dataset.requestId+'/decision',{approved:action==='allow-tool'}),()=>toast(action==='allow-tool'?'This exact tool call was approved.':'Tool call declined.'));
+  } catch(error){toast(error.message);}
 }
 
 function startSetup(existing) {
@@ -255,6 +384,8 @@ document.addEventListener('compositionend',event=>{
 });
 document.addEventListener('input', event => {
   const input = event.target; if (!input.isConnected) return;
+  if (input.closest?.('#cap-skill-form,#cap-connection-form,#cap-import-form')) { rememberCapabilityModal(); refreshCapabilityValidity(); return; }
+  if (input.id === 'cap-library-query') { app.libraryView.search=input.value; render(); return; }
   if (input.id === 'auth-email') auth.email = input.value;
   if (input.id === 'edit-record') app.modal.editText = input.value;
   if (input.id === 'local-path') app.modal.pathText = input.value;
@@ -267,6 +398,8 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('change', event => {
   const input = event.target;
+  if (input.closest?.('#cap-abilities-form')) { rememberAbilities(); render(); return; }
+  if (input.closest?.('#cap-skill-form,#cap-connection-form,#cap-import-form')) { rememberCapabilityModal(); refreshCapabilityValidity(); return; }
   if (input.id === 'capture-recipient') app.recipient = input.value;
   if (input.id === 'routing-scope') { app.setup.routing = input.value; render(); }
   if (input.id === 'model-select') app.setup.modelKey = input.value;
@@ -276,6 +409,8 @@ document.addEventListener('change', event => {
 });
 
 document.addEventListener('submit', async event => {
+  const formName = event.target.getAttribute?.('id') || '';
+  if (formName.startsWith('cap-')) { event.preventDefault(); if (event.target.isConnected) await submitCapabilityForm(event.target); return; }
   if (!event.target.isConnected) return;
   if (event.target.id === 'sign-in-form') {
     event.preventDefault(); if (auth.busy) return;
@@ -296,6 +431,8 @@ document.addEventListener('submit', async event => {
 
 document.addEventListener('click', async event => {
   if (!event.target.isConnected) return;
+  const capControl = event.target.closest('[data-cap-action]');
+  if (capControl?.dataset.capAction) { await handleCapabilityAction(capControl); return; }
   const control = event.target.closest('[data-action]');
   if (!control) {
     const card = event.target.closest('[data-record]'); const row = event.target.closest('[data-run]');
@@ -413,6 +550,7 @@ function resetWorkspace(account) {
   app.capture = draftOwners.get(account.workspaceKey)?.capture || ''; app.reply = ''; app.search = ''; app.searchResult = null; app.olderRecords = []; app.olderOffset = 80; app.searchNext = null;
   recordsRevision = undefined; lastRenderedState = undefined; viewRequest++; app.selectedItem = null; app.reviewMode = false; app.viewRefreshing = false;
   app.hideInspector = true; app.sidebarOpen = false; expandedRecords.clear();
+  capabilitySequence++; capabilityDrafts.clear(); app.capabilityBusy=false; app.libraryView={tab:'skills',search:''};
   app.modal = null; app.setup = null; app.page = 'records'; app.selectedRecord = null; app.selectedThread = null; app.selectedAgent = null; app.busy = false; app.recipient = 'rules';
   app.state = emptyState(account); for (const pending of nativeRequests.values()) pending.resolve({cancelled:true}); nativeRequests.clear();
   window.webkit?.messageHandlers?.tormie?.postMessage({kind:'workspaceChanged',workspaceKey:account.workspaceKey,generation:account.generation,id:crypto.randomUUID()});

@@ -20,6 +20,15 @@ process.stdin.on('data', chunk => {
     else if (command.type === 'prompt') {
       appendFileSync(join(process.cwd(), '.fixture-prompts.log'), model + '\n');
       response(); pending = true; emit({ type: 'agent_start' });
+      if (command.message.includes('MCP_FIXTURE')) {
+        const runId = /^\[Tormie run: ([a-f\d-]{36})\]\n/.exec(command.message)?.[1];
+        const service = JSON.parse(process.env.TORMIE_PI_SERVICES || '[]')[0];
+        void fetch(process.env.TORMIE_TOOL_BROKER_URL, { method:'POST', headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.TORMIE_TOOL_BROKER_TOKEN},body:JSON.stringify({runId,callId:'fixture-'+runId,connectionId:service?.id,name:'reading_hint',arguments:{minutes:20}})}).then(async response=>{
+          const result=await response.json();emit({type:'message_end',message:{role:'assistant',stopReason:response.ok?'stop':'error',content:[{type:'text',text:response.ok?result.content[0].text:result.error}]}});emit({type:'agent_settled'});pending=false;
+        }).catch(()=>{emit({type:'message_end',message:{role:'assistant',stopReason:'error',content:[]}});emit({type:'agent_settled'});pending=false;});
+        continue;
+      }
+
       const failure = command.message.includes('FAIL'); const wait = command.message.includes('WAIT');
       setTimeout(() => {
         if (!pending) return;

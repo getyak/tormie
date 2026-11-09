@@ -1,4 +1,5 @@
 const paths = {
+  library: '<path d="M4 4h5v17H4zM10 4h5v17h-5M17 5l3-1 4 16-3 1z"/>',
   hash: '<path d="M9 3 7 21M17 3l-2 18M4 8h17M3 16h17"/>',
   type: '<path d="m3 18 5-13 5 13M5 14h6M17 10h4v8h-4a2 2 0 1 1 0-4h4"/>',
   expand: '<path d="M9 3H3v6M15 21h6v-6M3 3l7 7M21 21l-7-7"/>',

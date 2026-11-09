@@ -36,13 +36,25 @@ Synchronization, restoration and remote/imported records never invoke Pi, captur
 ## Try the complete flow
 
 1. Open Agents → Add an Agent → Continue with Pi.
-2. Give the contact a name, choose its workspace, and leave receiving set to When invited. Environment exposes the model, read/write/edit tool choices, the bundled Quiet planning Skill and an optional selected SKILL.md file. Pi keeps its existing credentials and global default; per-contact model selection does not change it. After successful runs, new contacts prefer the last model that worked here.
+2. Give the contact a name, choose its workspace, and leave receiving set to When invited. Setup exposes the model, read/write/edit tool choices, Quiet planning and an optional selected SKILL.md file. After creation, Abilities manages the contact’s versioned Skills and individual tool grants. Pi keeps its existing credentials and global default; per-contact model selection does not change it. After successful runs, new contacts prefer the last model that worked here.
 3. Create the contact and choose Try a record. The synthetic reading example is shared with Pi as an immutable versioned source. Actual public text and tool events stream into its discussion.
 4. Open the file row to inspect a read-back, hashed, immutable local preview. Reveal on My Mac opens the actual verified file through the native bridge. Files are local; no phone/cloud synchronization is claimed.
 5. Ask for a 45-minute version as a follow-up. The same record/Agent thread keeps its Pi session and original version. A second named Pi contact can use different instructions, tools, Skills and routing.
 6. Set automatic reception to all new records or exact selected tags. Existing records and imports are not replayed. The capture picker can override the rules with Save only or one selected Agent.
 
 Stop remains Stopping until Pi settles. A failed or interrupted run retains its partial reply and confirmed file writes. Changing a contact applies to new conversations, while existing threads retain their environment revision. Editing a record preserves old versions and does not run an Agent automatically. Reopening or re-inviting an already admitted conversation reuses its receipt; Ask again is a deliberate new run. Existing Pi conversations are not read. Signed-in originals come from the selected owned Tormie account; the explicit example workspace remains local.
+
+## Skills and service connections
+
+Library stores reusable Skills and connections for the signed-in workspace on this Mac. Create an instruction Skill or import a selected SKILL.md, then choose it in an Agent’s Abilities. Editing a Skill creates a new version; existing Agent selections and conversations keep their previous versions. Use the explicit Update action and Save abilities to apply a version to new conversations. Imported instructions do not install referenced scripts or global Harness extensions.
+
+Connections use real MCP Streamable HTTP. Local services must use a literal loopback address; remote services require public HTTPS. No authentication and a write-only bearer token are supported. Bearer tokens stay in this app’s Keychain namespace. An existing bearer connection can update its token in place; that resets automatic approval and invalidates earlier run configurations. OAuth and arbitrary local process connections are not implemented.
+
+A connection in Library grants no tools by itself. Select individual tools on each Agent; external tools default to Ask each time. The discussion shows the exact service, tool and arguments before Allow once or Decline, and keeps a service receipt afterward. Disconnecting a service or withdrawing a grant stops future use, including pending calls. A changed schema requires a new selection. An uncertain dispatch is retained without an automatic retry.
+
+The broker checks both the conversation’s frozen configuration and current grants. Required connections block a run while leaving the original capture saved. Older conversations whose Skill provenance cannot be recovered ask for a new conversation. Library and Abilities are local in this slice; they are not yet phone-editable shared-service settings.
+
+For a disposable local service, run `node apps/macos-prototype/tests/synthetic-service.mjs` and add the printed URL as a Local connection with no authentication. Select only `reading_hint` on a test Agent, then explicitly ask it to use the service and save a new Markdown plan. Disconnect it and stop the fixture after acceptance. The fixture only handles synthetic input; it is not a personal-data connector.
 
 ## Checks
 
@@ -55,7 +67,7 @@ npm run check
 
 The focused tests cover path normalization/traversal and symlinks, protected original/storage paths, immutable sources, uncertain recovery, Host/Origin boundaries, duplicate invitation, one active run, environment revision ownership, same-session follow-up, exact tag reception, Save only, cancellation before dispatch and while running, verified partial outputs, and failed model-initialization recovery. Their Pi fixture performs no network/model requests. Real-provider acceptance is recorded separately from fixture checks.
 
-On November 9 the repository-wide `npm test` completed with 468 passed, three failures in `tests/tooling/zod-collection-bounds.test.mjs` and one skipped check with the installed dependencies. These failures predate this isolated prototype and were reproduced without changing that test or its owning code. They are not represented as a passing full suite.
+The final November 9 capability-library run passed all 99 Mac prototype tests. Repository-wide `npm run check` passed, and `npm test` passed 471 checks with one existing owner-private resident-overlay check skipped. Real-provider/native acceptance and the fresh review findings are recorded in [the delivery record](../../docs/macos-capability-library-2026-11-09.md).
 
 ## Boundaries and next integration
 

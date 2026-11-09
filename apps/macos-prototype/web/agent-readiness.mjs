@@ -1,4 +1,4 @@
-const working = new Set(['queued', 'starting', 'running', 'cancel_requested']);
+const working = new Set(['queued', 'starting', 'running', 'cancel_requested', 'awaiting_approval']);
 
 // A local connection check is not a successful model request. Keep the current
 // connection, the latest attempt, and previous successful replies distinguishable.
@@ -9,7 +9,7 @@ export function agentReadiness(agent, host = {}, runs = []) {
   const successful = own.filter(run => run.status === 'completed');
   const evidence = { replies: successful.length, lastSuccess: successful.at(-1)?.finishedAt || null };
   const inProgress = all.findLast(run => working.has(run.status));
-  if (inProgress) return { ...evidence, text: inProgress.status === 'cancel_requested' ? 'Stopping…' : inProgress.agentRevision !== agent.revision ? 'Working with earlier setup' : inProgress.status === 'queued' ? 'Waiting' : 'Working', tone: 'running' };
+  if (inProgress) return { ...evidence, text: inProgress.status === 'awaiting_approval' ? 'Needs your approval' : inProgress.status === 'cancel_requested' ? 'Stopping…' : inProgress.agentRevision !== agent.revision ? 'Working with earlier setup' : inProgress.status === 'queued' ? 'Waiting' : 'Working', tone: 'running' };
   if (!agent.enabled) return { ...evidence, text: 'Paused', tone: 'offline' };
   if (host.checking) return { ...evidence, text: 'Checking connection', tone: 'offline' };
   if (!host.connected) return { ...evidence, text: 'Needs connection', tone: 'offline' };

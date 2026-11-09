@@ -45,3 +45,14 @@ export function checkToolPath(root, tool, input, skills = []) {
   if (tool !== 'read' && rel.split('/').some(part => part.startsWith('.tormie'))) return 'Original input snapshots cannot be changed.';
   return null;
 }
+
+export async function authorizeToolPath({root,tool,input,skills=[],authorize}) {
+ const original=typeof input?.path==='string'?input.path:null;
+ const reason=checkToolPath(root,tool,{...input,path:original},skills);if(reason)return {reason};
+ await authorize?.();
+ // Bind one canonical target after the asynchronous authority check. Never
+ // resolve the original alias again after validating a different target.
+ const path=canonicalPath(resolve(root,original));
+ const finalReason=checkToolPath(root,tool,{...input,path},skills);
+ return finalReason?{reason:finalReason}:{path};
+}

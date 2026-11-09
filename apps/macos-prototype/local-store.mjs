@@ -1,3 +1,4 @@
+import { initializeCapabilities, publicLibrary, agentAbilities } from './capability-library.mjs';
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
@@ -18,10 +19,12 @@ export class LocalStore {
     };
     if (owner && this.data.owner && (this.data.owner.id !== owner.id || this.data.owner.origin !== owner.origin || this.data.owner.email?.trim().toLowerCase() !== owner.email?.trim().toLowerCase())) throw new Error('The saved workspace belongs to another account.');
     for (const run of this.data.runs) {
-      if (['running', 'starting', 'cancel_requested', 'queued'].includes(run.status)) {
+      if (['running', 'starting', 'cancel_requested', 'queued', 'awaiting_approval'].includes(run.status)) {
         run.status = 'interrupted'; run.error = 'The app closed before this run was confirmed. Review the result before asking again.';
       }
     }
+    initializeCapabilities(this);
+    for (const run of this.data.runs) for (const request of run.toolRequests || []) { if (request.status === 'dispatching') request.status = 'uncertain'; else if (['awaiting_approval', 'approved'].includes(request.status)) request.status = 'interrupted'; }
     this.save();
   }
   save() {
@@ -36,10 +39,10 @@ export class LocalStore {
   }
   snapshot(host) {
     return {
-      localPrototype: true, host,
-      agents: this.data.agents.map(({ skillPaths, ...agent }) => ({ ...agent, skillCount: skillPaths?.length || 0 })),
+      localPrototype: true, host, library: publicLibrary(this),
+      agents: this.data.agents.map(({ skillPaths, ...agent }) => ({ ...agent, skills: agentAbilities(this, agent).skills.filter(x => x.enabled).map(x => x.name), abilities: agentAbilities(this, agent), skillCount: agent.capabilities?.skills.filter(x => x.enabled).length ?? skillPaths?.length ?? 0 })),
       recordsRevision: this.recordsRevision, records: this.data.records.slice(0, 80), recordsTotal: this.data.records.length, hasMoreRecords: this.data.records.length > 80,
-      threads: this.data.threads.map(({ sessionFile, profile, ...thread }) => thread),
+      threads: this.data.threads.map(({ sessionFile, profile, ...thread }) => ({...thread,requiresNewConversation:Boolean(profile?.skillPaths?.length&&!profile.capabilitySnapshot)})),
       runs: this.data.runs.map(({ profile, ...run }) => ({ ...run, agentRevision: run.agentRevision ?? profile?.revision, model: profile ? { provider: profile.provider, id: profile.model } : undefined,
         artifacts: (run.artifacts || []).map(({ localPath, previewPath, ...artifact }) => artifact)
       }))
