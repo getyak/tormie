@@ -78,6 +78,17 @@ export class RunTools {
   definitions() {
     return [searchTool, ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
   }
+  validateEvidence() {
+    const cards = this.state.tools.filter(tool => tool.connection_id === CARD_CONNECTION_ID);
+    const requests = this.state.requests.filter(request => request.connection_id === CARD_CONNECTION_ID);
+    if (!cards.length && !requests.length) return;
+    if (!this.service.cardTools) fail(403, 'card_tools_unavailable', 'Card evidence is unavailable for this request.');
+    for (const tool of cards) this.policy({ connection_id: CARD_CONNECTION_ID, tool: tool.name, generation: tool.generation, schema_hash: tool.schema_hash });
+    for (const request of requests) {
+      this.policy(request);
+      this.service.cardTools.validateEvidence(this.row.user_id, this.input.agent_id || 'tormie', this.input.card_tool_grant, request.result);
+    }
+  }
   // Count text, tool schemas, turn envelopes and images before every provider call.
   // Inline image bytes have a separate wire ceiling; each image reserves 1024 tokens.
   checkBudget(context = this.context, metrics = {}, extraTools = this.extraTools || []) {
@@ -93,6 +104,7 @@ export class RunTools {
   }
   requestContext(context, metrics) {
     this.authorize();
+    this.validateEvidence();
     if (this.state.model_turns >= MAX_TURNS) fail(413, 'tool_loop_limit', 'The tool conversation reached its step limit. Start a new request to continue.');
     const request = this.checkBudget(context,metrics);
     this.state.model_turns++; this.persist();
@@ -100,6 +112,7 @@ export class RunTools {
   }
   async accept(calls, text, signal) {
     this.authorize();
+    this.validateEvidence();
     if (!Array.isArray(calls) || calls.length !== 1) fail(502, 'tool_parallel_unsupported', 'Only one reviewed tool call can run at a time.');
     const call = calls[0];
     if (call.type !== 'function' || typeof call.id !== 'string' || !call.id || call.id.length > 200 || this.state.turns.some(turn => turn.tool_calls?.some(prior => prior.id === call.id))) fail(502, 'tool_protocol', 'The requested tool call is invalid.');
@@ -141,6 +154,7 @@ export class RunTools {
   }
   async resume(signal) {
     this.authorize();
+    this.validateEvidence();
     const uncertain = this.state.requests.find(request => ['dispatching', 'uncertain'].includes(request.status));
     if (uncertain) fail(409, 'tool_outcome_uncertain', 'A tool call may have reached its service. Inspect the external outcome before starting another call.');
     for (const request of this.state.requests.filter(request => request.status === 'approved')) await this.dispatch(request, signal);

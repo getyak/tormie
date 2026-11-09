@@ -173,3 +173,69 @@ test('MCP advertises shared card reads with bounded envelopes and omits collecti
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 32 * 1024);
   assert.ok(Buffer.byteLength(JSON.stringify(result.structuredContent.data)) <= 4000);
 });
+
+test('cloud blocks another model handoff when a retrieved candidate is deleted or its grant is revoked', async t => {
+  for (const change of ['candidate_deleted', 'grant_disabled']) await t.test(change, async t => {
+    const f = fixture(t); grant(f, { scope: { kind: 'library' } });
+    const session = f.store.issueSession(f.user.id), service = new RunService({ store: f.store, agents: f.agents, connections: { searchTools: async () => [] }, cardTools: f.cards, config: { ai: { enabled: false, input_budget: 36000 } } });
+    const message = f.store.createMessage(f.user.id, { text: 'Find synthetic evidence.', sources: [{ record_id: f.record.id, version: 1 }] }, 'revalidation-message');
+    const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, tools_authorized: true, tool_session_hash: sha(session.token) });
+    f.store.db.prepare("UPDATE runs SET status='running',lease='revalidation-lease' WHERE id=?").run(run.id);
+    const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+    const context = { messages: [{ role: 'user', content: 'Find synthetic evidence.' }] };
+    const call = (name, args) => [{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+    runtime.checkBudget(context);
+    await runtime.accept(call('search_tools', { query: 'notes search' }), '', new AbortController().signal);
+    await runtime.accept(call('tormie_notes_search', { query: 'SYNTHETIC_OUTSIDE_SELECTED_SCOPE' }), '', new AbortController().signal);
+    assert.match(JSON.stringify(runtime.state.requests[0].result), /SYNTHETIC_OUTSIDE_SELECTED_SCOPE/);
+    assert.notEqual(f.hidden.id, f.record.id, 'the retrieved evidence must differ from the admitted seed');
+    if (change === 'candidate_deleted') f.store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(), f.hidden.id);
+    else grant(f, { enabled: false, scope: { kind: 'library' } });
+    let providerCalls = 0;
+    assert.throws(() => { runtime.requestContext(context); providerCalls++; });
+    assert.equal(providerCalls, 0);
+    await assert.rejects(() => runtime.resume(new AbortController().signal));
+  });
+});
+
+test('evidence revalidation follows nested exact refs and never substitutes current card text', t => {
+  const f = fixture(t); grant(f, { scope: { kind: 'library' } });
+  const frozen = f.cards.snapshot(f.user.id);
+  const ref = f.store.validateSources(f.user.id, [{ record_id: f.hidden.id, version: 1, quote: '' }])[0];
+  const exact = { record_id: ref.record_id, version: ref.version, source_hash: ref.source_hash };
+  const result = { groups: [{ members: [exact] }], context: { evidence: [{ ref: exact, snippet: 'Synthetic exact old evidence.' }] } };
+  assert.equal(f.cards.validateEvidence(f.user.id, 'tormie', frozen, result), true);
+  f.store.updateRecord(f.user.id, f.hidden.id, { text: 'Synthetic edited current text.', expected_version: 1 }, 'edit-revalidation');
+  assert.equal(f.cards.validateEvidence(f.user.id, 'tormie', frozen, result), true, 'an extant historical exact revision remains valid after edit');
+  assert.throws(() => f.cards.validateEvidence(f.user.id, 'tormie', frozen, { evidence: [{ ref: { ...exact, source_hash: 'wrong-hash' } }] }), error => error.code === 'source_hash_mismatch');
+  f.store.db.prepare('DELETE FROM revisions WHERE user_id=? AND record_id=? AND version=1').run(f.user.id, f.hidden.id);
+  assert.throws(() => f.cards.validateEvidence(f.user.id, 'tormie', frozen, result), error => error.code === 'source_version_missing');
+});
+
+test('host card validation checks exact scope and hashes without a tool call or API-token authority', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-card-validate-http-'));
+  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'none' }) });
+  const http = createServer(app.handle); await new Promise(resolve => http.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { await new Promise(resolve => http.close(resolve)); await app.close(); rmSync(directory, { recursive: true, force: true }); });
+  const user = app.store.createUser('synthetic-card-validate@example.invalid', 'synthetic-password');
+  const session = app.store.issueSession(user.id), token = app.store.issueSession(user.id, { kind: 'api', scopes: ['records:read'] });
+  const record = app.store.createRecord(user.id, { text: 'Synthetic exact validation.' }, 'validate-seed');
+  const other = app.store.createRecord(user.id, { text: 'Synthetic unselected validation.' }, 'validate-other');
+  const checked = app.store.validateSources(user.id, [{ record_id: record.id, version: 1, quote: '' }])[0];
+  const ref = { record_id: record.id, version: 1, source_hash: checked.source_hash };
+  const scope = { kind: 'selected', refs: [{ record_id: record.id, version: 1 }] };
+  const request = async (body, credential = session.token) => {
+    const response = await fetch(`http://127.0.0.1:${http.address().port}/api/v1/card-tools/validate`, { method: 'POST', headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+  let toolCalls = 0; app.cardTools.executor.execute = () => { toolCalls++; throw new Error('Validation must not execute a tool.'); };
+  assert.deepEqual(await request({ scope, refs: [ref] }), { status: 200, body: { valid: true } });
+  assert.equal((await request({ scope, refs: [ref] }, token.token)).status, 403);
+  assert.equal((await request({ refs: [ref] })).status, 400);
+  assert.equal((await request({ scope, refs: [{ ...ref, source_hash: 'wrong-hash' }] })).status, 409);
+  assert.equal((await request({ scope, refs: [{ record_id: other.id, version: 1 }] })).status, 403);
+  assert.equal((await request({ scope, refs: Array.from({ length: 101 }, () => ref) })).status, 400);
+  app.store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(), record.id);
+  assert.equal((await request({ scope, refs: [ref] })).status, 404);
+  assert.equal(toolCalls, 0);
+});

@@ -7,6 +7,14 @@ const emptyScope = () => ({ kind: 'selected', refs: [] });
 const schemaHash = definition => sha(JSON.stringify(definition.inputSchema));
 const definitionFor = name => cardToolDefinitions.find(item => item.name === name);
 const validObject = value => value && typeof value === 'object' && !Array.isArray(value);
+function evidenceRefs(value, result = []) {
+  if (Array.isArray(value)) for (const item of value) evidenceRefs(item, result);
+  else if (validObject(value)) {
+    if (Object.hasOwn(value, 'record_id')) result.push({ record_id: value.record_id, version: value.version, ...(value.source_hash === undefined ? {} : { source_hash: value.source_hash }) });
+    for (const child of Object.values(value)) if (child && typeof child === 'object') evidenceRefs(child, result);
+  }
+  return result;
+}
 
 /** Per-Agent grants are separate from the original archive and start empty.
  * This registry does not scan, index, send or copy historical records. */
@@ -72,6 +80,24 @@ export class CardToolRoutes {
     const scope = frozen.current_sources === true && current.scope.kind === 'selected' && current.scope.refs.length === 0 ? frozen.scope : current.scope;
     return { enabled: true, auto_approved: name !== WRITE_TOOL, generation: current.generation, schema_hash: schemaHash(definition), scope };
   }
+  validateReferences(user, rawScope, refs) {
+    const scope = this.scope(user, rawScope);
+    if (!Array.isArray(refs) || refs.length > 100) fail(400, 'invalid_card_reference', 'Validate at most 100 exact card references.');
+    for (const ref of refs) {
+      if (!validObject(ref) || !Number.isInteger(ref.version) || ref.version < 1 || Object.keys(ref).some(key => !['record_id', 'version', 'source_hash'].includes(key)) || (ref.source_hash !== undefined && (typeof ref.source_hash !== 'string' || ref.source_hash.length > 128))) fail(400, 'invalid_card_reference', 'Validate exact saved card versions and optional source hashes.');
+      validateID(ref.record_id);
+      if (scope.kind === 'selected' && !scope.refs.some(allowed => allowed.record_id === ref.record_id && allowed.version === ref.version)) fail(403, 'card_out_of_scope', 'This exact card version is outside the granted scope.');
+      const checked = this.store.validateSources(user, [{ record_id: ref.record_id, version: ref.version, quote: '' }])[0];
+      if (ref.source_hash !== undefined && ref.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The source hash does not match this saved revision.');
+    }
+    return true;
+  }
+  validateEvidence(user, agent, frozen, result) {
+    const current = this.currentPolicy(user, agent, frozen);
+    if (!current.enabled || !frozen.enabled || !current.tools.length || !frozen.tools.length) fail(403, 'card_tool_denied', 'This Agent no longer has access to its card evidence.');
+    const scope = frozen.current_sources === true && current.scope.kind === 'selected' && current.scope.refs.length === 0 ? frozen.scope : this.narrowedScope(user, current.scope, frozen.scope);
+    return this.validateReferences(user, scope, evidenceRefs(result));
+  }
   searchTools(user, agent, query, limit = 5, frozen) {
     let current;
     try { current = this.currentPolicy(user, agent, frozen); } catch { return []; }
@@ -104,9 +130,17 @@ export class CardToolRoutes {
   async handle(request, response, { path, method, session, json, data, key }) {
     const matched = path.match(/^\/agents\/([^/]+)\/card-tools(?:\/(call))?$/);
     const direct = path === '/card-tools/call' && method === 'POST';
-    if (!matched && !direct) return false;
+    const validating = path === '/card-tools/validate' && method === 'POST';
+    if (!matched && !direct && !validating) return false;
     const requireScope = scope => { if (session.kind === 'api' && !session.scopes.includes(scope)) fail(403, 'scope_denied', 'This token does not allow that card action.'); };
     const user = session.user_id, agent = matched?.[1];
+    if (validating) {
+      if (session.kind !== 'session') fail(403, 'session_required', 'The signed-in host must revalidate card access.');
+      requireScope('records:read');
+      const input = await data(request);
+      this.validateReferences(user, input.scope, input.refs);
+      json(response, 200, { valid: true }); return true;
+    }
     if (matched && !matched[2]) {
       if (session.kind !== 'session') fail(403, 'session_required', 'Sign in to review or change an Agent’s card access.');
       if (method === 'GET') { json(response, 200, { grant: this.snapshot(user, agent), tools: cardToolDefinitions }); return true; }
