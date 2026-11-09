@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createCaptureEditor } from '../web/capture-editor.mjs';
 import { markdown } from '../web/markdown.mjs';
+import * as mentions from '../web/mentions.mjs';
+import { agentReadiness } from '../web/agent-readiness.mjs';
 
 // Execute the real client event handlers in a DOM-free harness. No browser, account
 // session, model, or archive is involved in this delayed-input boundary check.
@@ -13,14 +15,14 @@ function surface(search = '') {
   const root = { clears: 0, replaceChildren() { this.clears++; for (const element of elements) element.isConnected=false; } };
   const overlay = { replaceChildren() {} }; const toast = { textContent:'' }; const save={disabled:true,clicks:0,click(){this.clicks++;}};
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
-    querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:save;}, querySelectorAll(){return [];} };
+    querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:elements.find(element=>'#'+element.id===selector)||save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
-  const context = vm.createContext({document,window,createCaptureEditor,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
+  const context = vm.createContext({document,window,createCaptureEditor,...mentions,agentReadiness,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
   let source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8').replace(/^import .+;\n/gm,'');
   source=source.slice(0,source.lastIndexOf('\nrender();\ntry { const bootstrap'));
   vm.runInContext(source,context);
   const get=code=>vm.runInContext(code,context);
-  return {get,events,root,frames,save,historyWrites,input(value){const element={id:'capture',value,isConnected:true,matches:selector=>selector==='input,textarea'};elements.push(element);return element;}};
+  return {get,events,root,frames,save,historyWrites,input(value,id='capture'){const element={id,value,isConnected:true,selectionStart:value.length,selectionEnd:value.length,matches:selector=>selector==='input,textarea',focus(){},setRangeText(text,start,end){this.value=this.value.slice(0,start)+text+this.value.slice(end);this.selectionStart=this.selectionEnd=start+text.length;}};elements.push(element);return element;}};
 }
 function owner(key,generation=1){return {workspaceKey:key,account:{workspaceKey:key,generation,status:'signed_in'},host:{},records:[],agents:[],threads:[],runs:[]};}
 
@@ -141,4 +143,54 @@ test('a filtered list identifies itself and offers a clear path back to the full
  assert.match(html,/<h1>Search results<\/h1>/);assert.match(html,/aria-label="Show all notes"/);assert.ok(!html.includes('An ordinary note.'));
  f.get('clearRecordFilter')();html=f.get('recordsPane')();
  assert.match(html,/<h1>All notes<\/h1>/);assert.ok(html.includes('An ordinary note.'));assert.match(html,/2 of 5,024 notes/);
+});
+
+const testAgents=()=>[{id:'tormie',name:'Tormie',kind:'tormie',enabled:true,accountSetup:{status:'ready'}},{id:'pi-reading',name:'Pi',kind:'pi',enabled:true}];
+function mentionSurface(){const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.agents=testAgents();app.state.host.connected=true;app.recipient='none';f.get('render=()=>{};refreshView=async()=>{};toast=()=>{};');return {...f,app};}
+function click(f,action,extra={}){const control={dataset:{action,...extra}};return f.events.get('click')({target:{isConnected:true,closest:()=>control}});}
+
+test('an authored picker selection freezes an owned ID and exact range without sending',()=>{
+ const f=mentionSurface();let sent=0;f.get('globalThis').sent=()=>{sent++;};f.get('api=()=>sent()');
+ const input=f.input('@Tor Read this','reply');input.selectionStart=input.selectionEnd=4;f.app.reply=input.value;
+ f.get('updateMentionQuery')('reply',{text:input.value,caret:4,collapsed:true,inputType:'insertText'});
+ f.get('chooseMention')('tormie','reply');
+ assert.equal(sent,0);assert.equal(input.value,'@Tormie Read this');assert.equal(f.app.reply,input.value);
+ const envelope=f.get("composerEnvelope('reply')");assert.deepEqual(envelope.recipient_agent_ids,['tormie']);assert.deepEqual(envelope.mentions[0].range_utf16,[0,7]);
+ f.app.state.agents[0].name='Renamed';assert.equal(f.get("composerEnvelope('reply')").mentions[0].display,'Tormie');
+});
+test('paste, email, code and committed IME text never select recipients',()=>{
+ const f=mentionSurface();for(const [text,inputType,isComposing] of [['@Tormie hello','insertFromPaste',false],['x@Tormie','insertText',false],['`@Tormie','insertText',false],['@Tormie','insertText',true]]) {
+  f.get('updateMentionQuery')('reply',{text,caret:text.length,collapsed:true,inputType,isComposing});assert.equal(f.app.mentionQuery,null);assert.equal(f.app.replyEnvelope.recipient_agent_ids.length,0);
+ }
+});
+test('Save only removes dispatch metadata while retaining literal authored mentions',async()=>{
+ const f=mentionSurface();f.app.capture='@Tormie Keep the original';f.app.captureEnvelope={recipient_agent_ids:['tormie'],mentions:[{agent_id:'tormie',display:'Tormie',range_utf16:[0,7]}],dispatch_mode:'single'};f.app.recipient='mentions';
+ await click(f,'save-only');assert.equal(f.app.capture,'@Tormie Keep the original');assert.equal(f.app.captureEnvelope.recipient_agent_ids.length,0);
+ let payload;f.get('globalThis').store=input=>{payload=input;return {state:f.app.state,recordId:'new'};};f.get('api=(path,input)=>store(input)');await click(f,'save-record');
+ assert.equal(payload.text,'@Tormie Keep the original');assert.equal(payload.dispatch_mode,'none');assert.equal(payload.reception,'none');assert.equal(payload.recipient_agent_ids.length,0);
+});
+test('unavailable recipients retain draft and a separate mode is deliberate before multi-send',async()=>{
+ const f=mentionSurface();f.app.capture='A synthetic request';f.app.recipient='mentions';f.app.captureEnvelope={recipient_agent_ids:['tormie','pi-reading'],mentions:[],dispatch_mode:null};
+ let count=0,payload;f.get('globalThis').store=input=>{count++;payload=input;return {state:f.app.state,recordId:'new'};};f.get('api=(path,input)=>store(input)');
+ await click(f,'save-record');assert.equal(count,0);assert.equal(f.app.capture,'A synthetic request');
+ await click(f,'ask-separately',{composer:'capture'});f.app.state.host.connected=false;await click(f,'save-record');assert.equal(count,0);assert.equal(f.app.capture,'A synthetic request');
+ f.app.state.host.connected=true;await click(f,'save-record');assert.equal(count,1);assert.equal(payload.dispatch_mode,'separate');assert.deepEqual(payload.recipient_agent_ids,['tormie','pi-reading']);
+});
+test('followup recipients use the current exact card revision and keep send failures',async()=>{
+ const f=mentionSurface();f.app.state.records=[{id:'card',version:2,text:'Current text'}];f.app.state.threads=[{id:'tormie-thread',recordId:'card',recordVersion:1,agentId:'tormie'}];f.app.selectedRecord='card';f.app.reply='@Pi Read this version';f.app.replyEnvelope={recipient_agent_ids:['pi-reading'],mentions:[{agent_id:'pi-reading',display:'Pi',range_utf16:[0,3]}],dispatch_mode:'single'};
+ let payload,receipt;f.get('globalThis').dispatch=input=>{payload=input;throw new Error('Synthetic offline');};f.get('api=(path,input)=>dispatch(input)');
+ await click(f,'send-reply');assert.equal(payload.record_version,1);assert.equal(payload.recipient_agent_ids[0],'pi-reading');assert.equal(f.app.reply,'@Pi Read this version');receipt=payload.receipt;
+ await click(f,'send-reply');assert.equal(payload.receipt,receipt);
+});
+test('tool results show exact sources and distinguish inferred groups and literal coverage',()=>{
+ const f=mentionSurface(),result={semantic_available:false,groups:[{title:'<An inferred group>',members:[{record_id:'source',version:2}]}],evidence:[{ref:{record_id:'source',version:2},preview:'A synthetic original.'}],coverage:{included:1,omitted:2}};
+ const html=f.get('cardResultMarkup')({name:'tormie_context_build',id:'receipt',result:{structuredContent:{data:result}}},'run');
+ assert.match(html,/Literal search/);assert.match(html,/Inferred group/);assert.match(html,/data-version="2"/);assert.match(html,/Save topic/);assert.match(html,/&lt;An inferred group&gt;/);assert.ok(!html.includes('<An inferred group>'));
+ assert.equal(f.get('cardResultMarkup')({name:'tormie_notes_search',result:{items:{malformed:true}}}), '');
+ assert.match(f.get('cardResultMarkup')({name:'tormie_notes_read',result:{content:[{type:'text',text:JSON.stringify({ref:{record_id:'source',version:1},text:'Synthetic original'})}]}}),/data-version="1"/);
+});
+test('authored metadata is restored only with its own workspace draft',()=>{
+ const f=mentionSurface();f.app.capture='@Tormie Read this';f.app.recipient='mentions';f.app.captureEnvelope={recipient_agent_ids:['tormie'],mentions:[{agent_id:'tormie',display:'Tormie',range_utf16:[0,7]}],dispatch_mode:'single'};
+ f.get('resetWorkspace')(owner('account:b',2).account);assert.equal(f.app.captureEnvelope.recipient_agent_ids.length,0);
+ f.get('resetWorkspace')(owner('account:a',3).account);assert.equal(f.app.capture,'@Tormie Read this');assert.equal(f.app.captureEnvelope.mentions[0].agent_id,'tormie');assert.equal(f.app.recipient,'mentions');
 });

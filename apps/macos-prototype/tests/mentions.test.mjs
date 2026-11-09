@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { validateMentionEnvelope, findMentionQuery, selectMention, reconcileMentions, removeMentionRecipient, mentionPickerMarkup } from '../web/mentions.mjs';
+
+const agents=[{id:'tormie',name:'Tormie',kind:'tormie',enabled:true},{id:'pi-reading',name:'Pi',kind:'pi',enabled:true}];
+const selected={recipient_agent_ids:['tormie'],mentions:[{agent_id:'tormie',display:'Tormie',range_utf16:[3,10]}],dispatch_mode:'single'};
+test('admission validates exact UTF16 authored ranges and stable owned identities',()=>{
+  assert.deepEqual(validateMentionEnvelope('📝 @Tormie Read this',selected,agents),selected);
+  assert.deepEqual(validateMentionEnvelope('📝 @Tormie Read this',selected,[{...agents[0],name:'Renamed'}]),selected);
+  for(const bad of [{...selected,recipient_agent_ids:['foreign']},{...selected,mentions:[{...selected.mentions[0],range_utf16:[2,9]}]},{...selected,mentions:[{...selected.mentions[0],display:'Pi'}]},{...selected,recipient_agent_ids:['tormie','tormie']}]) assert.throws(()=>validateMentionEnvelope('📝 @Tormie Read this',bad,agents));
+});
+test('text alone never supplies a recipient; multiple recipients require deliberate separate mode',()=>{
+  assert.deepEqual(validateMentionEnvelope('@Tormie hello',{},agents),{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'});
+  assert.throws(()=>validateMentionEnvelope('hello',{recipient_agent_ids:['tormie','pi-reading'],dispatch_mode:'single'},agents));
+  assert.equal(validateMentionEnvelope('hello',{recipient_agent_ids:['tormie','pi-reading'],dispatch_mode:'separate'},agents).dispatch_mode,'separate');
+});
+test('code, quotes, escapes and email-like tokens cannot carry routing mentions',()=>{
+  for(const text of ['> @Tormie hello','> quoted line\n@Tormie still quoted','```md\n@Tormie\n```','~~~\n@Tormie\n~~~','`@Tormie`','    @Tormie','me@Tormie.example','\\@Tormie','<blockquote>@Tormie</blockquote>']) {
+    const start=text.indexOf('@Tormie');
+    assert.throws(()=>validateMentionEnvelope(text,{...selected,mentions:[{agent_id:'tormie',display:'Tormie',range_utf16:[start,start+7]}]},agents),text);
+  }
+});
+test('picker suggestions come only from authored non-composing input, never paste or code',()=>{
+  assert.deepEqual(findMentionQuery('Think @Tor',10,{inputType:'insertText'}),{start:6,end:10,query:'Tor'});
+  for(const text of ['mail@Tor','> @Tor','`@Tor','```\n@Tor']) assert.equal(findMentionQuery(text,text.length,{inputType:'insertText'}),null,text);
+  for(const options of [{inputType:'insertFromPaste'},{inputType:'insertFromDrop'},{inputType:'insertText',isComposing:true}]) assert.equal(findMentionQuery('@Tor',4,options),null);
+});
+test('selection snapshots names and ranges; text edits shift intact spans and delete altered authority',()=>{
+  const draft=selectMention('📝 @Tor idea',{start:3,end:7,query:'Tor'},agents[0],{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'});
+  assert.equal(draft.text,'📝 @Tormie idea');assert.deepEqual(draft.mentions[0].range_utf16,[3,10]);
+  const shifted=reconcileMentions(draft.text,'First '+draft.text,draft);
+  assert.deepEqual(shifted.mentions[0].range_utf16,[9,16]);
+  const changed=reconcileMentions(draft.text,'📝 @TormieX idea',draft);
+  assert.deepEqual(changed.recipient_agent_ids,[]);assert.deepEqual(changed.mentions,[]);
+  const quoted=reconcileMentions(draft.text,'> '+draft.text,draft);assert.deepEqual(quoted.recipient_agent_ids,[]);
+  const removed=removeMentionRecipient(draft,'tormie');assert.deepEqual(removed.mentions,[]);assert.equal(removed.dispatch_mode,'none');
+  assert.equal(draft.text,'📝 @Tormie idea');
+});
+test('picker names, locations and unavailable status remain visible and escaped',()=>{
+  const html=mentionPickerMarkup([{...agents[1],name:'<Pi>',availability:'Needs connection',location:'On My Mac'}],0,'capture');
+  assert.match(html,/&lt;Pi&gt;/);assert.match(html,/On My Mac/);assert.match(html,/Needs connection/);assert.match(html,/role="option"/);
+});
+test('selection leaves a real writing space before a paragraph end and advances past an existing space',()=>{
+ for(const suffix of ['','\n',' Read']) {
+  const draft=selectMention('@Tor'+suffix,{start:0,end:4,query:'Tor'},agents[0]);
+  assert.equal(draft.text.slice(0,8),'@Tormie ');assert.equal(draft.caret,8);assert.equal(draft.replace_end,suffix.startsWith(' ')?5:4);
+ }
+});

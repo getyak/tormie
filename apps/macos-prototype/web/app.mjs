@@ -2,6 +2,7 @@ import { loginView, accountRow, accountDetails, syncLabel } from './account-ui.m
 import { markdown } from './markdown.mjs';
 import { icon } from './icons.mjs';
 import { createCaptureEditor } from './capture-editor.mjs';
+import { validateMentionEnvelope, findMentionQuery, selectMention, reconcileMentions, removeMentionRecipient, mentionPickerMarkup } from './mentions.mjs';
 import { agentReadiness, harnessPresentation } from './agent-readiness.mjs';
 import { libraryPage, abilitiesPage, capabilityModal } from './capabilities-ui.mjs';
 import { tormieProfile, agentIdentity, agentAvatar } from './tormie-agent-ui.mjs';
@@ -13,6 +14,10 @@ const label = status => ({ queued: 'Waiting', starting: 'Connecting', running: '
 const time = value => new Date(value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 const date = value => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' · ' + time(value);
 const app = { state: null, page: 'records', selectedRecord: null, selectedThread: null, selectedAgent: null, profileTab: 'overview', capture: '', recipient: 'rules', reply: '', search: '', modal: null, newlyCreated: false, setup: null, busy: false, hideInspector: true, sidebarOpen: false, sidebarHidden: false, quickNote: false, pinned: false, formatting: false };
+app.captureEnvelope = {recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
+app.replyEnvelope = {recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
+app.mentionQuery = null; app.mentionIndex = 0;
+const replyDrafts = new Map();
 const auth = { email: '', showEmail: false, register: false, busy: false, error: null };
 const startupParameters = new URLSearchParams(location.search);
 let initialSearch = startupParameters.get('q') || '';
@@ -32,7 +37,8 @@ const native = new URLSearchParams(location.search).get('native') === '1';
 document.documentElement.classList.toggle('native', native);
 const captureEditor = createCaptureEditor({
   owner: () => ({ key: app.state?.workspaceKey, generation: app.state?.account?.generation }),
-  change: value => { app.capture = value; const save = document.querySelector('[data-action="save-record"]'); if (save) save.disabled = !value.trim() || app.busy; },
+  change: value => { updateComposerText('capture',value); refreshRouting(); },
+  authored: info => updateMentionQuery('capture',info),
   save: () => document.querySelector('[data-action="save-record"]')?.click(),
   modeChanged: (source, ready) => { const toggle = document.querySelector('[data-action="toggle-source"]'); if (toggle) { toggle.setAttribute('aria-pressed', String(source)); toggle.title = ready ? source ? 'Show live Markdown' : 'Show Markdown source' : 'Markdown source · live editor unavailable'; toggle.disabled = !ready; } }
 });
@@ -54,6 +60,60 @@ function runForThread(id) { return app.state.runs.filter(run => run.threadId ===
 function dot(run, sage = false) { return '<span class="dot ' + (run?.status === 'failed' ? 'failed' : active(run) ? 'running' : sage ? 'sage' : '') + '"></span>'; }
 function button(action, text, cls = '', extra = '') { return '<button class="button ' + cls + '" data-action="' + action + '" ' + extra + '>' + text + '</button>'; }
 function iconButton(action, name, title, extra = '') { return '<button class="icon-button" data-action="' + action + '" aria-label="' + title + '" title="' + title + '" ' + extra + '>' + icon(name, 18) + '</button>'; }
+
+function updateComposerText(composer,text) {
+  const key=composer+'Envelope'; app[key]=reconcileMentions(app[composer],text,app[key]); app[composer]=text;
+  if(composer==='capture'&&app.recipient==='mentions'&&!app[key].recipient_agent_ids.length)app.recipient='none';
+}
+function composerRecipients(composer) {return app[composer+'Envelope'].recipient_agent_ids.map(id=>{const item=agent(id);return {id,...item,name:item?.name||app[composer+'Envelope'].mentions.find(value=>value.agent_id===id)?.display||'Unavailable Agent',unavailable:!item||!item.enabled||(item.kind==='tormie'?item.accountSetup?.status!=='ready':!app.state.host.connected)};});}
+function captureSaveLabel() {
+  const recipients=composerRecipients('capture');
+  return recipients.length>1?'Save & ask separately':recipients.length?'Save & ask '+recipients[0].name:app.recipient==='rules'?'Save with rules':'Save only';
+}
+function routingMarkup(composer) {
+  const envelope=app[composer+'Envelope'],recipients=composerRecipients(composer);
+  const version=composer==='reply'?'<span class="mention-source">Based on this card v'+esc(currentThread()?.recordVersion)+'</span>':'';
+  return '<div class="mention-recipients">'+(recipients.length?recipients.map(item=>'<span class="mention-recipient"><span>'+(composer==='reply'?'Reply to ':'')+esc(item.name)+(item.unavailable?'<span class="mention-offline"> · Unavailable</span>':'')+'</span><button data-action="remove-mention" data-composer="'+composer+'" data-id="'+esc(item.id)+'" aria-label="Remove '+esc(item.name)+' recipient">×</button></span>').join(''):(composer==='reply'?'<span class="mention-source">Choose an Agent with @</span>':''))+version+(recipients.length>1?'<button class="mention-separate '+(envelope.dispatch_mode==='separate'?'selected':'')+'" data-action="ask-separately" data-composer="'+composer+'" aria-pressed="'+(envelope.dispatch_mode==='separate')+'">'+(envelope.dispatch_mode==='separate'?'✓ ':'')+'Ask separately</button>':'')+(composer==='capture'&&recipients.length?'<button class="mention-save-only" data-action="save-only">Save only</button>':'')+'</div>';
+}
+function refreshRouting() {
+  if(!app.state)return;
+  for(const composer of ['capture','reply']) {const target=document.querySelector('#'+composer+'-routing');if(target)target.innerHTML=routingMarkup(composer);}
+  const save=document.querySelector('[data-action="save-record"]');if(save){save.textContent=captureSaveLabel();save.setAttribute?.('aria-label',captureSaveLabel());save.title=captureSaveLabel()+' (⌘ Return)';save.disabled=!app.capture.trim()||app.busy;}
+  const picker=document.querySelector('#capture-recipient');if(picker?.tagName==='SELECT'){if(app.recipient==='mentions'&&![...picker.options].some(option=>option.value==='mentions')){const option=document.createElement('option');option.value='mentions';option.textContent='Selected Agents';picker.append(option);}picker.value=app.recipient;}
+  const reply=document.querySelector('[data-action="send-reply"]');if(reply){reply.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length>1?'Ask separately':'Send follow-up');reply.disabled=!app.reply.trim()||!app.replyEnvelope.recipient_agent_ids.length||app.busy||!!active(runForThread(currentThread()?.id));}
+  const replyInput=document.querySelector('#reply');replyInput?.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @');
+}
+function mentionCandidates() {
+  const query=app.mentionQuery?.query.toLocaleLowerCase()||'';
+  return (app.state?.agents||[]).filter(item=>item.name.toLocaleLowerCase().includes(query)).slice(0,8).map(item=>({...item,availability:agentReadiness(item,app.state.host,app.state.runs).text}));
+}
+function refreshMentionPicker() {
+  for(const composer of ['capture','reply']) {const target=document.querySelector('#'+composer+'-mention-picker');if(target)target.innerHTML=app.mentionQuery?.composer===composer?mentionPickerMarkup(mentionCandidates(),app.mentionIndex,composer):'';}
+}
+function updateMentionQuery(composer,info) {
+  const query=info?.collapsed&&!composing?findMentionQuery(info.text,info.caret,info):null;
+  app.mentionQuery=query?{...query,composer,text:info.text}:null;app.mentionIndex=0;refreshMentionPicker();
+}
+function chooseMention(id,composer) {
+  const query=app.mentionQuery;if(!query||query.composer!==composer||query.text!==app[composer])return;
+  const selected=agent(id);if(!selected)return;
+  const next=selectMention(app[composer],query,selected,app[composer+'Envelope']);
+  const inserted=next.replacement;
+  let text;
+  if(composer==='capture')text=captureEditor.replaceMention({...query,replace_end:next.replace_end},inserted);
+  else {const input=$('#reply');if(input?.value!==query.text||input.selectionStart!==query.end||input.selectionEnd!==query.end)return;input.setRangeText(inserted,query.start,next.replace_end,'end');text=input.value;input.focus({preventScroll:true});}
+  if(text===null||text===undefined){app.mentionQuery=null;refreshMentionPicker();toast('Choose Markdown source to select this mention. Your draft is unchanged.');return;}
+  app[composer]=text;app[composer+'Envelope']=reconcileMentions(next.text,text,next);
+  if(composer==='capture')app.recipient='mentions';app.mentionQuery=null;refreshRouting();refreshMentionPicker();
+}
+function composerEnvelope(composer) {
+  const result=validateMentionEnvelope(app[composer],app[composer+'Envelope'],app.state.agents);
+  for(const id of result.recipient_agent_ids) {
+    const item=agent(id);
+    if(!item.enabled||(item.kind==='tormie'?item.accountSetup?.status!=='ready':!app.state.host.connected))throw new Error(item.name+' is unavailable. Your draft is kept. Choose another Agent or Save only.');
+  }
+  return result;
+}
 
 function topbar(authorized = true) {
   return `<header class="topbar"><span class="native-window-space" aria-hidden="true"></span>${authorized && !app.quickNote ? iconButton('toggle-sidebar', 'sidebar', 'Toggle sidebar') : ''}<div class="brand">${icon('logo',17)}<span>${app.quickNote ? 'Quick note' : 'Tormie'}</span></div><div class="titlebar-drag"></div>${authorized ? `<div class="window-actions">${iconButton('toggle-pin','pin',app.pinned ? 'Stop keeping on top' : 'Keep on top',`aria-pressed="${app.pinned}"`)}${iconButton('toggle-quick',app.quickNote ? 'expand' : 'shrink',app.quickNote ? 'Expand window' : 'Quick note',`aria-pressed="${app.quickNote}"`)}</div>` : ''}</header>`;
@@ -78,7 +138,7 @@ function clearRecordFilter() {
 function recordsPane() {
   const available = app.searchResult || [...new Map([...app.state.records,...(app.olderRecords||[])].map(item=>[item.id,item])).values()];
   const records = available.filter(item=>item.text.toLowerCase().includes(app.search.toLowerCase()));
-  return `<section class="records-pane"><div class="feed-column"><div class="pane-header feed-heading"><h1>${app.reviewMode?'Notes to review':app.search?'Search results':'All notes'}</h1><div class="search" role="search">${icon('search',16)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:''}</div></div><div class="capture"><div id="capture-slot"></div><div class="format-menu" ${app.formatting?'':'hidden'}><button data-action="format-note" data-format="heading">Heading</button><button data-action="format-note" data-format="bold">Bold</button><button data-action="format-note" data-format="list">List</button><button data-action="format-note" data-format="task">To-do</button><button data-action="format-note" data-format="quote">Quote</button><button data-action="format-note" data-format="code">Code</button><button data-action="format-note" data-format="table">Table</button></div><div class="capture-footer"><div class="capture-tools">${iconButton('insert-tag','hash','Add a tag')}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">&lt;/&gt;</button></div><span class="capture-key">⌘ ↵</span><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ${app.recipient==='rules'?'selected':''}>Use my rules</option><option value="none" ${app.recipient==='none'?'selected':''}>Just save</option>${app.state.agents.filter(item=>item.enabled).map(item=>`<option value="${item.id}" ${app.recipient===item.id?'selected':''}>Ask ${esc(item.name)}</option>`).join('')}</select><button class="capture-save" data-action="save-record" aria-label="Save note" title="Save note (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${icon('send',18)}</button></div></div><div class="feed-status"><span>${app.state.account.status==='signed_in'?esc(syncLabel(app.state.account)):'Example notes stay on this Mac'}</span><span class="feed-local">${app.reviewMode?records.length.toLocaleString()+' notes to review':app.search?records.length.toLocaleString()+' matching notes loaded':records.length.toLocaleString()+' of '+Number(app.state.recordsTotal||records.length).toLocaleString()+' notes'}</span></div><div class="records-list">${records.length?records.map(recordCard).join(''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${(app.search?app.searchNext!==null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?'<button class="load-records" data-action="load-records">Earlier notes</button>':''}<div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
+  return `<section class="records-pane"><div class="feed-column"><div class="pane-header feed-heading"><h1>${app.reviewMode?'Notes to review':app.search?'Search results':'All notes'}</h1><div class="search" role="search">${icon('search',16)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:''}</div></div><div class="capture"><div id="capture-slot"></div><div class="format-menu" ${app.formatting?'':'hidden'}><button data-action="format-note" data-format="heading">Heading</button><button data-action="format-note" data-format="bold">Bold</button><button data-action="format-note" data-format="list">List</button><button data-action="format-note" data-format="task">To-do</button><button data-action="format-note" data-format="quote">Quote</button><button data-action="format-note" data-format="code">Code</button><button data-action="format-note" data-format="table">Table</button></div><div class="capture-footer"><div class="capture-tools">${iconButton('insert-tag','hash','Add a tag')}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">&lt;/&gt;</button></div><span class="capture-key">⌘ ↵</span><div id="capture-routing">${routingMarkup('capture')}</div><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ${app.recipient==='rules'?'selected':''}>Use my rules</option><option value="none" ${app.recipient==='none'?'selected':''}>Save only</option>${app.recipient==='mentions'?'<option value="mentions" selected>Selected Agents</option>':''}${app.state.agents.map(item=>`<option value="${esc(item.id)}" ${app.recipient===item.id?'selected':''}>Ask ${esc(item.name)}</option>`).join('')}</select><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${esc(captureSaveLabel())}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div><div class="feed-status"><span>${app.state.account.status==='signed_in'?esc(syncLabel(app.state.account)):'Example notes stay on this Mac'}</span><span class="feed-local">${app.reviewMode?records.length.toLocaleString()+' notes to review':app.search?records.length.toLocaleString()+' matching notes loaded':records.length.toLocaleString()+' of '+Number(app.state.recordsTotal||records.length).toLocaleString()+' notes'}</span></div><div class="records-list">${records.length?records.map(recordCard).join(''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${(app.search?app.searchNext!==null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?'<button class="load-records" data-action="load-records">Earlier notes</button>':''}<div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
 
 function activityMarkup(run) {
@@ -100,7 +160,33 @@ function messageMarkup(message, thread) {
 function serviceReceipts(run) {
   if(!run?.toolRequests?.length)return '';
   const words={completed:'Call completed',declined:'Declined',blocked:'Blocked before dispatch',expired:'Approval expired',interrupted:'Interrupted before dispatch',uncertain:'Outcome needs checking',awaiting_approval:'Waiting for your decision',approved:'Approved',dispatching:'Call sent'};
-  return '<details class="cap-receipts" data-keep="service-receipts-'+run.id+'"><summary>Service calls · '+run.toolRequests.length+'</summary>'+run.toolRequests.map(item=>'<div class="cap-receipt"><strong>'+esc(item.connectionName)+' · '+esc(item.name)+'</strong><p>'+esc(words[item.status]||item.status)+'</p>'+(item.error?'<p class="cap-inline-error">'+esc(item.error)+'</p>':'')+'<details><summary>Exact arguments</summary><pre class="cap-arguments">'+esc(JSON.stringify(item.arguments,null,2))+'</pre></details></div>').join('')+'</details>';
+  return '<details class="cap-receipts" data-keep="service-receipts-'+run.id+'"><summary>Service calls · '+run.toolRequests.length+'</summary>'+run.toolRequests.map(item=>'<div class="cap-receipt"><strong>'+esc(item.connectionName)+' · '+esc(item.name)+'</strong><p>'+esc(words[item.status]||item.status)+'</p>'+(item.error?'<p class="cap-inline-error">'+esc(item.error)+'</p>':'')+cardResultMarkup(item,run.id)+'<details><summary>Exact arguments</summary><pre class="cap-arguments">'+esc(JSON.stringify(item.arguments,null,2))+'</pre></details></div>').join('')+'</details>';
+}
+function cardResultData(receipt) {
+  if(!receipt?.name?.startsWith('tormie_')||!receipt.result)return null;
+  let result=receipt.result.structuredContent?.data||receipt.result;
+  if(result.content?.[0]?.type==='text') {try{result=JSON.parse(result.content[0].text);}catch{return null;}}
+  if(!result||typeof result!=='object'||Array.isArray(result))return null;
+  if(['items','evidence','groups'].some(key=>result[key]!==undefined&&!Array.isArray(result[key])))return null;
+  if((result.groups||[]).some(group=>!group||!Array.isArray(group.members)))return null;
+  return result;
+}
+function cardResultMarkup(receipt,runId) {
+  const result=cardResultData(receipt);if(!result)return '';
+  const evidence=[...(result.items||[]),...(result.evidence||[]),...(result.ref?[result]:[]),...(result.groups||[]).flatMap(group=>(group.members||[]).map(ref=>({ref})))];
+  const seen=new Set(),refs=evidence.filter(item=>{const key=item?.ref?.record_id+':'+item?.ref?.version;if(!item?.ref?.record_id||!Number.isInteger(item.ref.version)||seen.has(key))return false;seen.add(key);return true;}).slice(0,30);
+  const coverage=result.coverage?'<p>'+esc(result.coverage.included??result.items?.length??0)+' included · '+esc(result.coverage.omitted??0)+' omitted</p>':'';
+  const mode=result.semantic_available===false?'<p>Literal search · semantic index unavailable</p>':'';
+  const groups=(result.groups||[]).slice(0,10).map(group=>'<p><strong>'+esc(group.title)+'</strong> · Inferred group'+(group.rationale?'<br>'+esc(group.rationale):'')+'</p>').join('');
+  const save=refs.length&&receipt.id&&['tormie_context_build','tormie_groups_preview'].includes(receipt.name)?'<button class="text-button" data-action="review-topic" data-run-id="'+esc(runId)+'" data-receipt-id="'+esc(receipt.id)+'">Save topic…</button>':'';
+  return '<div class="cap-result">'+mode+coverage+groups+refs.map(item=>'<button class="cap-source-link" data-action="research-source" data-id="'+esc(item.ref.record_id)+'" data-version="'+item.ref.version+'" data-source-hash="'+esc(item.ref.source_hash||'')+'">Original · version '+item.ref.version+(item.preview?'<br>'+esc(item.preview):'')+'</button>').join('')+(result.text_truncated?'<p>Excerpt only · open the original to read more.</p>':'')+save+'<details><summary>Result details</summary><pre>'+esc(JSON.stringify(result,null,2).slice(0,12000))+'</pre></details></div>';
+}
+async function openResearchSource(ref,offset=0) {
+  const returnTo=app.modal?.type==='research-topic'?app.modal:app.modal?.returnTo;
+  const modal=app.modal={type:'research-source',ref,loading:true,returnTo};renderModal();
+  try {const response=await api('research/read',{...ref,offset,max_chars:2000});if(app.modal!==modal)return;modal.result=response.result;modal.loading=false;}
+  catch(error){if(app.modal!==modal)return;modal.loading=false;modal.error=error.message;}
+  renderModal();
 }
 
 function inspector() {
@@ -109,7 +195,7 @@ function inspector() {
   const allThreads = app.state.threads.filter(value => value.recordId === item.id);
   const content = thread ? (thread.recordVersion !== item.version ? '<div class="notice">Earlier record · version ' + thread.recordVersion + '. Replies keep their original source.</div>' : '') + thread.messages.map(message => messageMarkup(message, thread)).join('') + '<button class="source-link" data-action="source">Based on this record · <u>version ' + thread.recordVersion + '</u></button>' + (!active(latest) ? '<div class="reply-actions">' + button('ask-again', 'Ask again', 'subtle') + button('invite', icon('invite', 14) + ' Invite another', 'subtle') + '</div>' : '') : '<div class="empty-conversation"><div class="empty-mark">' + icon('agents', 23) + '</div><h3>Give this thought some room</h3><p>Invite an Agent to work with this record. Its reply and anything it makes stay here.</p>' + button(app.state.agents.length ? 'invite' : 'add-agent', app.state.agents.length ? 'Ask an Agent' : 'Connect your Pi', 'primary') + '<p class="small">Your original stays unchanged.</p></div>';
   const threadSelect = allThreads.length > 1 ? '<select id="thread-select" aria-label="Record conversation">' + allThreads.map(value => '<option value="' + value.id + '" ' + (value.id === thread?.id ? 'selected' : '') + '>' + esc(agent(value.agentId)?.name) + (value.agentRevision !== agent(value.agentId)?.revision ? ' · earlier setup' : '') + (value.recordVersion !== item.version ? ' · earlier version ' + value.recordVersion : '') + '</option>').join('') + '</select>' : '';
-  return '<aside class="inspector"><div class="inspector-heading"><div class="pane-header"><h2>On this record</h2><span>' + iconButton('source', 'file', 'Inspect original') + iconButton('close-inspector', 'close', 'Close record discussion') + '</span></div><div class="participants">' + (thread ? dot(latest) + '<span>' + esc(recipient?.name) + '</span><span class="location">' + (recipient?.kind==='tormie'?'Your account':'On My Mac') + '</span>' : '<span class="muted small">A separate space for Agent replies</span>') + '<span style="margin-left:auto">' + iconButton('invite', 'invite', 'Invite an Agent') + '</span></div>' + threadSelect + '</div><div class="conversation" id="conversation">' + content + '</div>' + (thread ? '<div class="reply-wrap"><div class="reply-composer"><div class="reply-target">' + dot() + '<span>Reply to ' + esc(recipient?.name) + '</span></div>' + (thread.requiresNewConversation ? '<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>' + button('ask-again','Start with current setup','primary') : '') + '<textarea id="reply" aria-label="Follow up with ' + esc(recipient?.name) + '" placeholder="Ask a follow-up…" ' + (active(latest) || thread.requiresNewConversation ? 'disabled' : '') + '>' + esc(app.reply) + '</textarea><div class="reply-actions"><span class="reply-hint">' + (active(latest) ? 'You can reply when the Agent finishes.' : '⌘ Return to send') + '</span><button class="send" data-action="send-reply" aria-label="Send follow-up" ' + (!app.reply.trim() || active(latest) || thread.requiresNewConversation || app.busy ? 'disabled' : '') + '>' + icon('send', 18) + '</button></div></div></div>' : '') + '</aside>';
+  return '<aside class="inspector"><div class="inspector-heading"><div class="pane-header"><h2>On this record</h2><span>' + iconButton('source', 'file', 'Inspect original') + iconButton('close-inspector', 'close', 'Close record discussion') + '</span></div><div class="participants">' + (thread ? dot(latest) + '<span>' + esc(recipient?.name) + '</span><span class="location">' + (recipient?.kind==='tormie'?'Your account':'On My Mac') + '</span>' : '<span class="muted small">A separate space for Agent replies</span>') + '<span style="margin-left:auto">' + iconButton('invite', 'invite', 'Invite an Agent') + '</span></div>' + threadSelect + '</div><div class="conversation" id="conversation">' + content + '</div>' + (thread ? '<div class="reply-wrap"><div class="reply-composer"><div id="reply-routing">' + routingMarkup('reply') + '</div>' + (thread.requiresNewConversation ? '<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>' + button('ask-again','Start with current setup','primary') : '') + '<textarea id="reply" aria-label="Follow up with ' + esc(recipient?.name) + '" placeholder="Ask a follow-up…" ' + (active(latest) || thread.requiresNewConversation ? 'disabled' : '') + '>' + esc(app.reply) + '</textarea><div id="reply-mention-picker" class="mention-anchor"></div><div class="reply-actions"><span class="reply-hint">' + (active(latest) ? 'You can reply when the Agent finishes.' : '⌘ Return to send') + '</span><button class="send" data-action="send-reply" aria-label="Send follow-up" ' + (!app.reply.trim() || active(latest) || thread.requiresNewConversation || app.busy ? 'disabled' : '') + '>' + icon('send', 18) + '</button></div></div></div>' : '') + '</aside>';
 }
 
 function harnessCards() {
@@ -137,7 +223,7 @@ function setupPage() {
 function profilePage() {
   const item = agent(app.selectedAgent); if (!item) return agentsPage();
   const runs = app.state.runs.filter(run => run.agentId === item.id);
-  if (item.kind === 'tormie') return tormieProfile(item, runs, app.profileTab);
+  if (item.kind === 'tormie') return tormieProfile(item, runs, app.profileTab, capabilityViewState(item.id));
   const readiness = agentReadiness(item, app.state.host, app.state.runs);
   let body;
   if (app.profileTab === 'abilities') body = abilitiesPage(capabilityViewState(item.id), item.id);
@@ -167,7 +253,7 @@ function render() {
   const preservedEditors = new Map([...document.querySelectorAll('textarea[id]:not(#capture)')].map(node=>[node.id,{node,start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection,top:node.scrollTop,thread:editorContext}]));
   const preservedMedia = new Map([...document.querySelectorAll('[data-asset][data-owner]')].map(node => [node.dataset.owner + '/' + node.dataset.asset, node]));
   const focused = document.activeElement; const focusId = focused?.id; const range = focused && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd] : null;
-  const threadChanged = app.renderedThread !== currentThread()?.id; app.renderedThread = currentThread()?.id; if (threadChanged) app.reply = '';
+  const threadChanged = app.renderedThread !== currentThread()?.id; app.renderedThread = currentThread()?.id; if (threadChanged) { if(editorContext) replyDrafts.set(editorContext,{text:app.reply,envelope:structuredClone(app.replyEnvelope)}); const draft=replyDrafts.get(app.renderedThread); app.reply=draft?.text||''; app.replyEnvelope=draft?.envelope||{recipient_agent_ids:currentThread()?[currentThread().agentId]:[],mentions:[],dispatch_mode:currentThread()?'single':'none'}; app.mentionQuery=null; }
   const scrolls = [...document.querySelectorAll('.conversation,.records-pane,.full-pane,.setup')].map(el => [el.className, el.scrollTop, el.scrollHeight - el.clientHeight - el.scrollTop < 60]);
   const textareaScrolls = [...document.querySelectorAll('textarea[id]:not(#capture)')].map(el=>[el.id,el.scrollTop]);
   const disclosures = [...document.querySelectorAll('details[open][data-keep]')].map(el => el.dataset.keep);
@@ -185,6 +271,7 @@ function render() {
   for (const key of disclosures) { const el = document.querySelector('details[data-keep="' + key + '"]'); if (el) el.open = true; }
   for (const [cls, top, atBottom] of scrolls) { const el = [...document.querySelectorAll('.conversation,.records-pane,.full-pane,.setup')].find(item => item.className === cls); if (el) el.scrollTop = cls === 'conversation' && threadChanged ? 0 : cls === 'conversation' && atBottom ? el.scrollHeight : top; }
   if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
+  refreshRouting(); refreshMentionPicker();
   renderModal();
   for (const [id,top] of textareaScrolls) { const el=document.getElementById(id); if(el) el.scrollTop=top; }
   if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
@@ -196,6 +283,13 @@ function renderModal() {
   const retainedForm = document.querySelector('#overlay form[data-cap-key]');
   if (value.type.startsWith('cap-')) {
     ({title,body,footer}=capabilityModal({...app.state,capabilityBusy:app.capabilityBusy},value)); cls='cap-modal';
+  } else if(value.type==='research-source') {
+    title='Original · version '+esc(value.ref.version);const result=value.result;
+    body=value.loading?'<p class="muted">Reading this exact source…</p>':value.error?'<p class="notice error">'+esc(value.error)+'</p>':'<p class="small muted">'+(result.coordinate==='derived_transcript'?'Derived transcript':'Original text')+' · characters '+esc(result.range_codepoints?.[0])+'–'+esc(result.range_codepoints?.[1])+' of '+esc(result.total_codepoints)+'</p><div class="source-original">'+esc(result.text)+'</div>';
+    if(result?.next_offset!==null&&Number.isInteger(result?.next_offset))footer=button('research-source-next','Next excerpt','subtle');
+    if(value.returnTo)footer+=button('research-back-topic','Back to topic');
+  } else if(value.type==='research-topic') {
+    title='Save topic';body='<p class="muted">Save a derived collection of these exact sources. Originals stay unchanged.</p><label class="helper" for="topic-title">Title</label><input id="topic-title" class="field" maxlength="160" value="'+esc(value.title)+'">'+(value.draft.groups||[]).map(group=>'<p class="small"><strong>'+esc(group.title)+'</strong> · Inferred group</p>').join('')+value.draft.refs.map(ref=>'<button class="cap-source-link" data-action="research-source" data-id="'+esc(ref.record_id)+'" data-version="'+ref.version+'" data-source-hash="'+esc(ref.source_hash||'')+'">Original · version '+ref.version+'</button>').join('')+(value.error?'<p class="notice error">'+esc(value.error)+'</p>':'');footer=button('confirm-topic',value.saving?'Saving…':'Save topic','primary',value.saving?'disabled':'');
   } else if (value.type === 'discover') {
     title = 'Add an Agent'; body = '<p class="muted">Use what is already on this Mac. Give Pi a name and its own workspace.</p>' + harnessCards() + '<p class="helper" style="margin-top:17px">' + (app.state.host.error ? esc(app.state.host.error) : 'A connection check does not send a record or test a model.') + '</p>';
     footer = button('discover-again', icon('refresh', 14) + ' Check again', 'subtle', app.state.host.checking ? 'disabled' : '') + button('continue-pi', 'Continue with Pi', 'primary', app.state.host.connected ? '' : 'disabled');
@@ -271,6 +365,7 @@ function readAbilities(form) {
     const approval=[...form.querySelectorAll('[name="toolApproval"]')].find(node=>node.dataset.connectionId===grant.id&&node.dataset.toolName===input.value);
     if(approval?.value==='auto')grant.autoApprovedTools.push(input.value);
   }
+  for(const grant of connections) { const scope=[...form.querySelectorAll('[name="cardScope"]')].find(node=>node.dataset.connectionId===grant.id); if(scope) {grant.scope=scope.value==='library'?'library':'selected'; const save=[...form.querySelectorAll('[name="cardCollectionSave"]')].find(node=>node.dataset.connectionId===grant.id); grant.allowCollectionSave=!!save?.checked&&grant.tools.includes('tormie_collection_save');} }
   return {expectedRevision:Number(form.elements.expectedRevision.value),skills,connections};
 }
 function rememberAbilities() {
@@ -388,6 +483,7 @@ async function changeWindow(action) {
 window.addEventListener('tormie-window-state',event=>{ const value=event.detail; const changed=app.quickNote!==!!value.compact||app.pinned!==!!value.pinned; app.quickNote=!!value.compact; app.pinned=!!value.pinned; if(changed&&app.state) render(); if(value.focusCapture) { app.page='records'; app.hideInspector=true; render(); captureEditor.focus(); } });
 document.addEventListener('compositionstart',event=>{
   if (!event.target.isConnected || !(event.target.matches('input,textarea') || captureEditor.contains(event.target))) return;
+  app.mentionQuery=null; refreshMentionPicker();
   composing=true; compositionSession={element:event.target,key:app.state?.workspaceKey,generation:app.state?.account?.generation};
 });
 document.addEventListener('compositionend',event=>{
@@ -396,7 +492,8 @@ document.addEventListener('compositionend',event=>{
   composing=false; compositionSession=null;
   if(captureEditor.contains(event.target)) app.capture=captureEditor.read() ?? app.capture;
   else if(event.target.id==='capture') app.capture=event.target.value;
-  if(event.target.id==='reply') app.reply=event.target.value;
+  if(event.target.id==='reply') updateComposerText('reply',event.target.value);
+  app.mentionQuery=null; refreshMentionPicker();
   if(deferredRender) { deferredRender=false; requestAnimationFrame(()=>render()); }
 });
 document.addEventListener('input', event => {
@@ -404,13 +501,14 @@ document.addEventListener('input', event => {
   if (input.closest?.('#cap-skill-form,#cap-connection-form,#cap-import-form')) { rememberCapabilityModal(); refreshCapabilityValidity(); return; }
   if (input.id === 'cap-library-query') { app.libraryView.search=input.value; render(); return; }
   if (input.id === 'auth-email') auth.email = input.value;
+  if (input.id === 'topic-title'&&app.modal?.type==='research-topic') {app.modal.title=input.value;app.modal.receipt=crypto.randomUUID();}
   if (input.id === 'edit-record') app.modal.editText = input.value;
   if (input.id === 'local-path') app.modal.pathText = input.value;
   if (input.id === 'review-original-text') app.modal.draft = input.value;
   if (input.id === 'review-edit-text') app.modal.draft = input.value;
-  if (input.id === 'capture') { app.capture = input.value; document.querySelector('[data-action="save-record"]').disabled = !app.capture.trim(); }
+  if (input.id === 'capture') { updateComposerText('capture',input.value); refreshRouting(); }
   if (input.id === 'tormie-request') app.modal.requestText=input.value;
-  if (input.id === 'reply') { app.reply = input.value; document.querySelector('[data-action="send-reply"]').disabled = !app.reply.trim(); }
+  if (input.id === 'reply') { updateComposerText('reply',input.value); updateMentionQuery('reply',{text:input.value,caret:input.selectionStart,collapsed:input.selectionStart===input.selectionEnd,inputType:event.inputType,isComposing:event.isComposing}); refreshRouting(); }
   if (input.id === 'search') { app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
   if (input.dataset.setup) { app.setup[input.dataset.setup] = input.value; if (input.dataset.setup === 'name') { $('#preview-name').textContent = input.value || 'Pi'; $('#agent-form [type=submit]').textContent = app.setup.agentId ? 'Save setup' : 'Create ' + (input.value || 'Pi'); $('#agent-form [type=submit]').disabled = !input.value.trim(); } }
 });
@@ -418,7 +516,7 @@ document.addEventListener('change', event => {
   const input = event.target;
   if (input.closest?.('#cap-abilities-form')) { rememberAbilities(); render(); return; }
   if (input.closest?.('#cap-skill-form,#cap-connection-form,#cap-import-form')) { rememberCapabilityModal(); refreshCapabilityValidity(); return; }
-  if (input.id === 'capture-recipient') app.recipient = input.value;
+  if (input.id === 'capture-recipient') { app.recipient=input.value; app.captureEnvelope={recipient_agent_ids:['none','rules','mentions'].includes(input.value)?[]:[input.value],mentions:[],dispatch_mode:['none','rules','mentions'].includes(input.value)?'none':'single'}; app.mentionQuery=null; refreshRouting(); refreshMentionPicker(); }
   if (input.id === 'routing-scope') { app.setup.routing = input.value; render(); }
   if (input.id === 'model-select') app.setup.modelKey = input.value;
   if (input.id === 'quiet-planning') app.setup.quietPlanning = input.checked;
@@ -460,6 +558,15 @@ document.addEventListener('click', async event => {
   }
   const action = control.dataset.action;
   try {
+    if(action==='review-topic') {const receipt=app.state.runs.find(item=>item.id===control.dataset.runId)?.toolRequests?.find(item=>item.id===control.dataset.receiptId),result=cardResultData(receipt);if(!result)return;const candidates=[...(result.evidence||[]).map(item=>item.ref),...(result.groups||[]).flatMap(group=>group.members||[])],seen=new Set(),refs=candidates.filter(ref=>{const key=ref.record_id+':'+ref.version;if(seen.has(key))return false;seen.add(key);return true;});app.modal={type:'research-topic',title:result.groups?.[0]?.title||'Related notes',draft:{refs,evidence:result.evidence||[],groups:result.groups||[],task:result.task||''},receipt:crypto.randomUUID()};renderModal();return;}
+    if(action==='research-back-topic'){app.modal=app.modal.returnTo;renderModal();return;}
+    if(action==='confirm-topic'){const modal=app.modal;if(modal?.type!=='research-topic'||modal.saving)return;if(!modal.title.trim())throw new Error('Give this topic a title.');modal.saving=true;modal.error=null;renderModal();try{const result=await api('research/save',{title:modal.title.trim(),draft:modal.draft,expected_revision:0,receipt:modal.receipt});if(app.modal===modal){app.modal=null;toast('Topic saved · '+result.result.collection.source_count+' exact sources.');}}catch(error){if(app.modal===modal)modal.error=error.message;}finally{modal.saving=false;renderModal();}return;}
+    if(action==='research-source'){await openResearchSource({record_id:control.dataset.id,version:Number(control.dataset.version),...(control.dataset.sourceHash?{source_hash:control.dataset.sourceHash}:{})});return;}
+    if(action==='research-source-next'){await openResearchSource(app.modal.ref,app.modal.result.next_offset);return;}
+    if(action==='select-mention'){chooseMention(control.dataset.id,control.dataset.composer);return;}
+    if(action==='ask-separately'){app[control.dataset.composer+'Envelope'].dispatch_mode='separate';refreshRouting();return;}
+    if(action==='remove-mention'){const composer=control.dataset.composer;app[composer+'Envelope']=removeMentionRecipient(app[composer+'Envelope'],control.dataset.id);if(composer==='capture'&&!app.captureEnvelope.recipient_agent_ids.length)app.recipient='none';refreshRouting();return;}
+    if(action==='save-only'){app.captureEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.recipient='none';app.mentionQuery=null;refreshRouting();refreshMentionPicker();return;}
     if (action === 'toggle-sidebar') { if (innerWidth < 980) app.sidebarOpen = !app.sidebarOpen; else app.sidebarHidden = !app.sidebarHidden; render(); }
     if (action === 'toggle-quick') await changeWindow(app.quickNote ? 'expand' : 'quick');
     if (action === 'expand-workspace') { app.page = 'records'; app.hideInspector = true; await changeWindow('expand'); }
@@ -507,14 +614,20 @@ document.addEventListener('click', async event => {
     if (action === 'close-inspector') { app.hideInspector = true; render(); }
     if (action === 'toggle-source') { captureEditor.toggleSource(); return; }
     if (action === 'save-record') {
-      app.capture = captureEditor.read() ?? app.capture;
-      if (!app.capture.trim() || app.busy) return; app.busy = true;
-      const submitted = app.capture;
-      try { const result = await api('records', { text: submitted, receipt: crypto.randomUUID(), reception: app.recipient === 'rules' ? 'rules' : app.recipient === 'none' ? 'none' : 'manual', agentIds: ['rules', 'none'].includes(app.recipient) ? [] : [app.recipient] }); app.state = result.state; app.selectedRecord = result.recordId; app.selectedThread = null; const latestDraft = captureEditor.read() ?? app.capture; if (latestDraft === submitted) { captureEditor.clear(); app.capture = ''; } else app.capture = latestDraft; app.hideInspector = true; void refreshView(); toast(app.state.account.status === 'signed_in' ? 'Original saved. Syncing with your account.' : 'Original saved on this Mac.'); } finally { app.busy = false; render(); }
+      updateComposerText('capture',captureEditor.read() ?? app.capture);
+      if (!app.capture.trim() || app.busy) return;
+      const envelope=composerEnvelope('capture'),submitted=app.capture,signature=JSON.stringify(app.captureEnvelope),reception=app.recipient==='rules'?'rules':envelope.recipient_agent_ids.length?'manual':'none';
+      const key=JSON.stringify([app.state.workspaceKey,submitted,envelope,reception]);
+      if(app.captureSend?.key!==key)app.captureSend={key,receipt:crypto.randomUUID()};
+      app.busy=true;
+      try { const result = await api('records', {text:submitted,receipt:app.captureSend.receipt,idempotency_key:app.captureSend.receipt,reception,agentIds:envelope.recipient_agent_ids,...(reception==='rules'?{}:envelope)}); app.state=result.state;app.selectedRecord=result.recordId;app.selectedThread=null;const latestDraft=captureEditor.read()??app.capture;if(latestDraft===submitted&&JSON.stringify(app.captureEnvelope)===signature){captureEditor.clear();app.capture='';app.captureEnvelope={...envelope,mentions:[]};app.captureSend=null;}else updateComposerText('capture',latestDraft);app.mentionQuery=null;app.hideInspector=true;void refreshView();toast(app.state.account.status==='signed_in'?'Original saved. Syncing with your account.':'Original saved on this Mac.'); } finally {app.busy=false;render();}
     }
     if (action === 'send-reply') {
-      const thread = currentThread(); if (!thread || !app.reply.trim() || app.busy || active(runForThread(thread.id))) return; app.busy = true;
-      try { const result = await api('threads/' + thread.id + '/messages', { text: app.reply, receipt: crypto.randomUUID() }); app.state = result.state; app.reply = ''; } finally { app.busy = false; render(); }
+      const thread=currentThread();if(!thread||!app.reply.trim()||app.busy||active(runForThread(thread.id)))return;
+      const envelope=composerEnvelope('reply');if(!envelope.recipient_agent_ids.length)throw new Error('Choose an Agent with @ before sending.');
+      const submitted=app.reply,signature=JSON.stringify(app.replyEnvelope),key=JSON.stringify([app.state.workspaceKey,thread.id,submitted,envelope]);
+      if(app.replySend?.key!==key)app.replySend={key,receipt:crypto.randomUUID()};app.busy=true;
+      try {const result=await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,...envelope});app.state=result.state;if(app.reply===submitted&&JSON.stringify(app.replyEnvelope)===signature){app.reply='';app.replyEnvelope={...envelope,mentions:[]};app.replySend=null;replyDrafts.delete(thread.id);}if(result.threadId)app.selectedThread=result.threadId;app.mentionQuery=null;}finally{app.busy=false;render();}
     }
     if (action === 'source' || action === 'record-menu') { if (control.dataset.id) { app.selectedRecord = control.dataset.id; app.selectedThread = null; } app.modal = { type: 'source' }; render(); }
     if (action === 'edit-record') { app.modal = { type: 'edit-record', expectedVersion: record()?.version }; renderModal(); }
@@ -530,9 +643,17 @@ document.addEventListener('click', async event => {
   } catch (failure) { app.busy = false; toast(failure.message); render(); }
 });
 
+document.addEventListener('pointerdown',event=>{if(event.target.closest?.('[data-action="select-mention"]'))event.preventDefault();});
+document.addEventListener('paste',event=>{if(event.target.id==='reply'){app.mentionQuery=null;refreshMentionPicker();}});
 document.addEventListener('keydown', event => {
   if (!event.target.isConnected || event.defaultPrevented) return;
   if (event.isComposing || composing || event.keyCode === 229) return;
+  if(app.mentionQuery&&(event.target.id==='reply'||captureEditor.contains(event.target)||event.target.id==='capture')) {
+    if(event.key==='Escape'){event.preventDefault();app.mentionQuery=null;refreshMentionPicker();return;}
+    const candidates=mentionCandidates();
+    if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();app.mentionIndex=(app.mentionIndex+(event.key==='ArrowDown'?1:-1)+Math.max(candidates.length,1))%Math.max(candidates.length,1);refreshMentionPicker();return;}
+    if(event.key==='Enter'&&!event.metaKey&&!event.ctrlKey&&candidates[app.mentionIndex]){event.preventDefault();chooseMention(candidates[app.mentionIndex].id,app.mentionQuery.composer);return;}
+  }
   if (event.key === 'Escape' && app.sidebarOpen) { app.sidebarOpen = false; render(); }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); const focusSearch=()=>{app.page='records';render();$('#search')?.focus();}; if(app.quickNote) void changeWindow('expand').then(focusSearch); else focusSearch(); return; }
   if (event.key === 'Escape' && app.modal) { app.modal = null; renderModal(); }
@@ -564,16 +685,17 @@ function mediaMarkup(item) {
 }
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
-  app.capture = captureEditor.read() ?? app.capture;
+  updateComposerText('capture',captureEditor.read() ?? app.capture);
   captureEditor.dispose();
-  if (app.state?.workspaceKey) draftOwners.set(app.state.workspaceKey, {capture:compositionSession?.key===app.state.workspaceKey && compositionSession.element.id==='capture' ? compositionSession.element.value : app.capture});
+  if (app.state?.workspaceKey) {const capture=compositionSession?.key===app.state.workspaceKey&&compositionSession.element.id==='capture'?compositionSession.element.value:app.capture;draftOwners.set(app.state.workspaceKey,{capture,envelope:reconcileMentions(app.capture,capture,app.captureEnvelope),recipient:app.recipient});}
   composing=false; compositionSession=null; deferredRender=false;
   $('#app').replaceChildren(); $('#overlay').replaceChildren(); $('#toast').textContent='';
   app.capture = draftOwners.get(account.workspaceKey)?.capture || ''; app.reply = ''; app.search = ''; app.searchResult = null; app.olderRecords = []; app.olderOffset = 80; app.searchNext = null;
+  app.captureEnvelope=draftOwners.get(account.workspaceKey)?.envelope||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.replyEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.mentionQuery=null;app.captureSend=null;app.replySend=null;replyDrafts.clear();app.renderedThread=null;
   recordsRevision = undefined; lastRenderedState = undefined; viewRequest++; app.selectedItem = null; app.reviewMode = false; app.viewRefreshing = false;
   app.hideInspector = true; app.sidebarOpen = false; expandedRecords.clear();
   capabilitySequence++; capabilityDrafts.clear(); app.capabilityBusy=false; app.libraryView={tab:'skills',search:''};
-  app.modal = null; app.setup = null; app.page = 'records'; app.selectedRecord = null; app.selectedThread = null; app.selectedAgent = null; app.busy = false; app.recipient = 'rules';
+  app.modal = null; app.setup = null; app.page = 'records'; app.selectedRecord = null; app.selectedThread = null; app.selectedAgent = null; app.busy = false; app.recipient = draftOwners.get(account.workspaceKey)?.recipient || 'rules';
   app.state = emptyState(account); for (const pending of nativeRequests.values()) pending.resolve({cancelled:true}); nativeRequests.clear();
   window.webkit?.messageHandlers?.tormie?.postMessage({kind:'workspaceChanged',workspaceKey:account.workspaceKey,generation:account.generation,id:crypto.randomUUID()});
 }

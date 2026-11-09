@@ -1,5 +1,5 @@
 // One editor per account epoch. Application renders move this node, not its document.
-export function createCaptureEditor({ owner, change, save, modeChanged }) {
+export function createCaptureEditor({ owner, change, save, modeChanged, authored = () => {} }) {
   let session;
   const owned = current => session === current && current.key === owner()?.key && current.generation === owner()?.generation;
   const editable = current => current?.live?.vditor?.ir?.element;
@@ -11,6 +11,31 @@ export function createCaptureEditor({ owner, change, save, modeChanged }) {
   function notify(current) {
     if (!owned(current) || !current.host.isConnected || current.updating) return;
     const value = read(); current.value = value; change(value);
+  }
+  function selectionInfo() {
+    const current=session;if(!current||!owned(current))return null;
+    if(current.source)return {text:read(),caret:current.raw.selectionStart,collapsed:current.raw.selectionStart===current.raw.selectionEnd};
+    const selection=window.getSelection?.(),input=editable(current);
+    if(!selection?.isCollapsed||!selection.anchorNode||!input?.contains(selection.anchorNode))return null;
+    // Convert a detached clone containing a caret marker with the same parser
+    // that produces the authored Markdown. Never guess offsets from innerText.
+    try {
+      const path=[];let node=selection.anchorNode;
+      while(node!==input){path.unshift([...node.parentNode.childNodes].indexOf(node));node=node.parentNode;}
+      const clone=input.cloneNode(true);node=clone;for(const index of path)node=node.childNodes[index];
+      const marker='TORMIECARET'+crypto.randomUUID().replace(/-/g,'');
+      const range=document.createRange();range.setStart(node,selection.anchorOffset);range.collapse(true);range.insertNode(document.createTextNode(marker));
+      const marked=current.live.vditor.lute.VditorIRDOM2Md(clone.innerHTML).replace(/\u00a0/g,' ');
+      const caret=marked.indexOf(marker),text=read();
+      if(caret<0||marked.slice(0,caret)+marked.slice(caret+marker.length)!==text)return null;
+      return {text,caret,collapsed:true};
+    } catch {return null;}
+  }
+  function authoredInput(current,event) {
+    if(!owned(current)||!current.host.isConnected)return;
+    const selection=selectionInfo();
+    authored({...selection,inputType:current.pasted?'insertFromPaste':event?.inputType||current.inputType||'',isComposing:!!(current.composing||event?.isComposing),collapsed:selection?.collapsed??false});
+    current.pasted=false;
   }
   function activateLive(current) {
     if (!owned(current) || current.composing || !current.initialized) return;
@@ -39,9 +64,17 @@ export function createCaptureEditor({ owner, change, save, modeChanged }) {
       const surface = document.createElement('div'); surface.className = 'capture-live';
       host.append(raw, surface);
       const current = session = { ...identity, host, raw, surface, value, source: true, ready: false, updating: false };
-      raw.addEventListener('input', () => notify(current));
+      raw.addEventListener('input', event => {notify(current);authoredInput(current,event);});
       raw.addEventListener('compositionstart', () => { current.composing = true; });
       raw.addEventListener('compositionend', () => { current.composing = false; if (!current.ready) activateLive(current); });
+      host.addEventListener('beforeinput',event=>{current.inputType=event.inputType;},true);
+      host.addEventListener('paste',()=>{current.pasted=true;authored({inputType:'insertFromPaste'});},true);
+      host.addEventListener('compositionstart',()=>{current.composing=true;authored({isComposing:true});},true);
+      host.addEventListener('compositionend',()=>{current.composing=false;},true);
+      host.addEventListener('input',event=>{
+        if(event.target===raw)return;
+        Promise.resolve().then(()=>{if(owned(current)){notify(current);authoredInput(current,event);}});
+      });
       host.addEventListener('keydown', event => {
         if (!owned(current) || !host.isConnected || event.isComposing || event.keyCode === 229) return;
         if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -115,6 +148,21 @@ export function createCaptureEditor({ owner, change, save, modeChanged }) {
     if (session.ready) session.live.setValue('', true);
     session.value = ''; session.updating = false;
   }
+  function replaceMention(query, token) {
+    const current=session,info=selectionInfo();
+    if(!current||!info?.collapsed||info.caret!==query.end||info.text.slice(query.start,query.end)!=='@'+query.query)return null;
+    if(current.source) {
+      current.raw.setRangeText(token,query.start,query.replace_end??query.end,'end');notify(current);return read();
+    }
+    const selection=window.getSelection(),node=selection.anchorNode,offset=selection.anchorOffset,length=query.end-query.start;
+    if(node.nodeType!==3||offset<length||node.textContent.slice(offset-length,offset)!=='@'+query.query)return null;
+    const end=offset+(query.replace_end??query.end)-query.end;if(end>node.length)return null;
+    const range=document.createRange();range.setStart(node,offset-length);range.setEnd(node,end);selection.removeAllRanges();selection.addRange(range);
+    // Markdown insertion trims a terminal space and would join the next word to
+    // the mention. Native text insertion retains both whitespace and undo.
+    if(!document.execCommand('insertText',false,token))return null;
+    notify(current);return read();
+  }
   function insert(kind) {
     const current = session; if (!current || !owned(current)) return;
     focus();
@@ -132,5 +180,5 @@ export function createCaptureEditor({ owner, change, save, modeChanged }) {
     else current.live.insertMD(text);
     notify(current);
   }
-  return { mount, beforeRender, read, focus, toggleSource, insert, clear, dispose, contains: node => !!session?.host.contains(node) };
+  return { mount, beforeRender, read, focus, toggleSource, insert, clear, dispose, selectionInfo, replaceMention, contains: node => !!session?.host.contains(node) };
 }
