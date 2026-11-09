@@ -331,3 +331,13 @@ test('literal tag queries match tag content rather than serialized JSON punctuat
   assert.equal(run('tormie_notes_search', { query: '"Research"' }).items.length, 0);
   assert.deepEqual(run('tormie_notes_search', { query: 'Research' }).items.map(item => item.ref.record_id), [original.id]);
 });
+
+test('paging a selection containing several versions of one card never skips a frozen revision',t=>{
+ const {store,user,add,run}=fixture(t);const first=add('Synthetic Agent first version.');
+ const second=store.updateRecord(user.id,first.id,{text:'Synthetic Agent second version.',expected_version:1},'cursor-version-edit');
+ const scope={kind:'selected',refs:[ref(first),ref(second)]};
+ const page1=run('tormie_notes_search',{query:'Agent',limit:1},{scope});
+ const page2=run('tormie_notes_search',{query:'Agent',limit:1,cursor:page1.next_cursor},{scope});
+ assert.equal(page1.items.length,1);assert.equal(page2.items.length,1);assert.equal(page2.next_cursor,null);
+ assert.deepEqual(new Set([...page1.items,...page2.items].map(x=>x.ref.version)),new Set([1,2]));
+});

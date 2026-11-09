@@ -239,3 +239,16 @@ test('host card validation checks exact scope and hashes without a tool call or 
   assert.equal((await request({ scope, refs: [ref] })).status, 404);
   assert.equal(toolCalls, 0);
 });
+
+test('references retained only in trimmed tool arguments are revalidated before provider reuse',t=>{
+ const f=fixture(t);grant(f,{scope:{kind:'library'},tools:['tormie_groups_preview']});const frozen=f.cards.snapshot(f.user.id);
+ const session=f.store.issueSession(f.user.id),service=new RunService({store:f.store,agents:f.agents,connections:{},cardTools:f.cards,config:{ai:{input_budget:36000}}});
+ const row={id:randomUUID(),user_id:f.user.id,kind:'conversation'};
+ const runtime=new RunTools(service,row,{agent_id:'tormie',tools_authorized:true,tool_session_hash:sha(session.token),card_tool_grant:frozen});
+ const tool=f.cards.searchTools(f.user.id,'tormie','groups preview',5,frozen)[0];
+ runtime.state.tools=[tool];runtime.state.requests=[{connection_id:'tormie_cards',tool:tool.name,generation:tool.generation,schema_hash:tool.schema_hash,status:'complete',arguments:{candidates:[{record_id:f.hidden.id,version:1}]},result:{groups:[],omitted_groups:1}}];
+ f.store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(),f.hidden.id);
+ assert.throws(()=>runtime.validateEvidence(),error=>error.code==='not_found');
+ runtime.state.requests[0].status='failed';runtime.state.requests[0].arguments={candidates:[{record_id:'invalid-model-guess',version:1}]};
+ assert.doesNotThrow(()=>runtime.validateEvidence(),'a rejected malformed call is not retrieved source evidence');
+});

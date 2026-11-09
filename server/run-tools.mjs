@@ -86,7 +86,7 @@ export class RunTools {
     for (const tool of cards) this.policy({ connection_id: CARD_CONNECTION_ID, tool: tool.name, generation: tool.generation, schema_hash: tool.schema_hash });
     for (const request of requests) {
       this.policy(request);
-      this.service.cardTools.validateEvidence(this.row.user_id, this.input.agent_id || 'tormie', this.input.card_tool_grant, request.result);
+      this.service.cardTools.validateEvidence(this.row.user_id, this.input.agent_id || 'tormie', this.input.card_tool_grant, {arguments:request.status==='complete'?request.arguments:undefined,result:request.result});
     }
   }
   // Count text, tool schemas, turn envelopes and images before every provider call.

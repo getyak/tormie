@@ -200,14 +200,14 @@ export class CardTools {
     if (args.cursor != null) {
       let cursor;
       try { if (typeof args.cursor !== 'string' || args.cursor.length > 1200) throw new Error(); cursor = JSON.parse(Buffer.from(args.cursor, 'base64url').toString()); } catch { fail(400, 'invalid_card_cursor', 'The card cursor is invalid.'); }
-      if (!plain(cursor) || cursor.s !== signature || typeof cursor.t !== 'string' || typeof cursor.i !== 'string') fail(409, 'invalid_card_cursor', 'This cursor belongs to another query, scope or data revision.');
-      cursorWhere = ' WHERE (captured_at<? OR (captured_at=? AND id<?))'; parameters.push(cursor.t, cursor.t, cursor.i);
+      if (!plain(cursor) || cursor.s !== signature || typeof cursor.t !== 'string' || typeof cursor.i !== 'string' || !Number.isInteger(cursor.v)) fail(409, 'invalid_card_cursor', 'This cursor belongs to another query, scope or data revision.');
+      cursorWhere = ' WHERE (captured_at<? OR (captured_at=? AND id<?) OR (captured_at=? AND id=? AND version<?))'; parameters.push(cursor.t, cursor.t, cursor.i, cursor.t, cursor.i, cursor.v);
     }
-    const rows = this.store.db.prepare(`${querySQL} SELECT * FROM ${from}${cursorWhere} ORDER BY captured_at DESC,id DESC LIMIT ?`).all(...parameters, limit + 1);
+    const rows = this.store.db.prepare(`${querySQL} SELECT * FROM ${from}${cursorWhere} ORDER BY captured_at DESC,id DESC,version DESC LIMIT ?`).all(...parameters, limit + 1);
     const eligibleCount = this.store.db.prepare(`SELECT count(*) AS count FROM (${eligible.sql})`).get(...eligible.parameters).count;
     const result = { items: [], next_cursor: null, effective_mode: 'literal', semantic_available: false, coverage: { eligible_revisions: eligibleCount, indexed_revisions: 0, exhaustive: false }, ...(excluded ? { excluded, relationships_inferred: false } : {}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : {}) };
     const returnedRows = [];
-    const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id })).toString('base64url');
+    const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version })).toString('base64url');
     for (const row of rows.slice(0, limit)) {
       const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash }, scope);
       const item = this.preview(resolved, words, 180);

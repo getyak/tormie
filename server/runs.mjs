@@ -33,13 +33,14 @@ function abortable(promise, signal) {
 }
 
 export class RunService {
-  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null }) {
+  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null }) {
     this.store = store;
     this.agents = agents || new AgentModule(store,spaces);
     this.spaces = this.agents.spaces;
     this.config = config;
     this.onboarding = onboarding;
     this.connections = connections;
+    this.cardTools = cardTools;
     this.fetch = fetchImpl;
     this.active = new Map();
     this.closed = false;
@@ -81,7 +82,7 @@ export class RunService {
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
     }
     input.agent_id = agent_id;
-    if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true, tool_session_hash, tool_origin });
+    if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true, tool_session_hash, tool_origin, card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
     input.space_sources_authorized = space_sources_authorized === true;
     if(kind==='conversation'&&agent_id==='tormie'&&include_onboarding) {
       const progress=this.onboarding?.snapshot(user);
@@ -405,6 +406,7 @@ export class RunService {
           let calls;
           if ((response.headers.get('content-type') || '').includes('text/event-stream')) calls = await this.readSse(response, controller.signal, append, metrics, !!toolRuntime);
           else calls = await this.readJson(response, controller.signal, append, metrics, !!toolRuntime);
+          toolRuntime?.validateEvidence();
           if(calls?.length) {
             if(input.reaction_action) throw new ReactionToolError();
             if(calls.some(call=>call.function?.name===reactionTool.function.name)) {
