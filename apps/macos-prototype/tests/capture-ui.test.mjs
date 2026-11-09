@@ -8,19 +8,19 @@ import { markdown } from '../web/markdown.mjs';
 
 // Execute the real client event handlers in a DOM-free harness. No browser, account
 // session, model, or archive is involved in this delayed-input boundary check.
-function surface() {
-  const events = new Map(); const elements = []; const frames = [];
+function surface(search = '') {
+  const events = new Map(); const elements = []; const frames = []; const historyWrites = [];
   const root = { clears: 0, replaceChildren() { this.clears++; for (const element of elements) element.isConnected=false; } };
   const overlay = { replaceChildren() {} }; const toast = { textContent:'' }; const save={disabled:true,clicks:0,click(){this.clicks++;}};
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
     querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
-  const context = vm.createContext({document,window,createCaptureEditor,crypto:{randomUUID},location:{search:''},URLSearchParams,Map,Set,structuredClone,console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
+  const context = vm.createContext({document,window,createCaptureEditor,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
   let source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8').replace(/^import .+;\n/gm,'');
   source=source.slice(0,source.lastIndexOf('\nrender();\ntry { const bootstrap'));
   vm.runInContext(source,context);
   const get=code=>vm.runInContext(code,context);
-  return {get,events,root,frames,save,input(value){const element={id:'capture',value,isConnected:true,matches:selector=>selector==='input,textarea'};elements.push(element);return element;}};
+  return {get,events,root,frames,save,historyWrites,input(value){const element={id:'capture',value,isConnected:true,matches:selector=>selector==='input,textarea'};elements.push(element);return element;}};
 }
 function owner(key,generation=1){return {workspaceKey:key,account:{workspaceKey:key,generation,status:'signed_in'},host:{},records:[],agents:[],threads:[],runs:[]};}
 
@@ -114,4 +114,31 @@ test('clean abilities rebase on accepted revisions while dirty conflicts require
  assert.equal(f.get('abilityDraft')(agent.id),second);assert.equal(f.get('capabilityViewState')(agent.id).agents[0].abilities.conflict,true);
  f.get('render=()=>{}');await f.get('handleCapabilityAction')({dataset:{capAction:'reload-abilities',agentId:agent.id}});
  assert.equal(f.get('abilityDraft')(agent.id).expectedRevision,3);assert.equal(f.get('abilityDraft')(agent.id).dirty,false);
+});
+
+
+test('a preview search is consumed from the address so a reload cannot silently reuse the test filter',()=>{
+ const f=surface('?native=1&q=capability-demo');
+ assert.equal(f.get('initialSearch'),'capability-demo');
+ assert.deepEqual(f.historyWrites,['/?native=1']);
+});
+
+test('returning to Notes clears a filter and ignores its delayed result without touching the capture draft',async()=>{
+ const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.recordsRevision='same';app.capture='An unsaved thought';app.search='capability-demo';app.reviewMode=true;app.searchResult=[];
+ f.get('render=()=>{}');let done;
+ f.get('globalThis').fetchPage=()=>new Promise(resolve=>{done=resolve;});f.get('api=()=>fetchPage()');
+ const pending=f.get('searchRecords')();
+ const nav={dataset:{action:'nav',page:'records'}};
+ await f.events.get('click')({target:{isConnected:true,closest:selector=>selector==='[data-action]'?nav:null}});
+ done({revision:'same',records:[{id:'filtered'}],nextOffset:null});await pending;
+ assert.equal(app.search,'');assert.equal(app.searchResult,null);assert.equal(app.reviewMode,false);assert.equal(app.capture,'An unsaved thought');
+});
+
+test('a filtered list identifies itself and offers a clear path back to the full account feed',()=>{
+ const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.account.status='demo';app.state.recordsTotal=5024;
+ app.state.records=[{id:'normal',text:'An ordinary note.',version:1,createdAt:'2026-11-09T10:00:00Z'},{id:'match',text:'capability-demo synthetic note.',version:1,createdAt:'2026-11-09T11:00:00Z'}];
+ app.search='capability-demo';let html=f.get('recordsPane')();
+ assert.match(html,/<h1>Search results<\/h1>/);assert.match(html,/aria-label="Show all notes"/);assert.ok(!html.includes('An ordinary note.'));
+ f.get('clearRecordFilter')();html=f.get('recordsPane')();
+ assert.match(html,/<h1>All notes<\/h1>/);assert.ok(html.includes('An ordinary note.'));assert.match(html,/2 of 5,024 notes/);
 });

@@ -21,6 +21,8 @@ The Mac interface opens as a lightweight note stream, with the composer first an
 
 Quick note shrinks the native window to 420×340; manual resizing can reach 380×280. Expand restores the previous normal frame and the same draft and selection. Keep on top is a reversible native window option. Use Command-Shift-N for Quick note, Command-1 for Expand, Command-2 for Medium, Command-Shift-P for Keep on top, and Command-Return to save. A narrow normal window exposes navigation and account actions in the sidebar drawer. No new system-wide keyboard listener is installed.
 
+The signed-in feed opens with the newest 80 account records and loads earlier records in batches of 60. Its status shows the number currently displayed and the full cached account total. Search is labeled Search results and has a Show all notes control; selecting Notes also clears search/review filters without touching the unsent draft. A preview `q` parameter is consumed once and removed from the address, so refreshing cannot silently restore a QA filter.
+
 The macOS icon now has a dedicated transparent-corner asset and correctly sized native ICNS representations. The app display name is Tormie; the existing local bundle identifier and Keychain namespace remain the prototype's own.
 
 ## Sign in and synchronize
@@ -67,7 +69,7 @@ npm run check
 
 The focused tests cover path normalization/traversal and symlinks, protected original/storage paths, immutable sources, uncertain recovery, Host/Origin boundaries, duplicate invitation, one active run, environment revision ownership, same-session follow-up, exact tag reception, Save only, cancellation before dispatch and while running, verified partial outputs, and failed model-initialization recovery. Their Pi fixture performs no network/model requests. Real-provider acceptance is recorded separately from fixture checks.
 
-The final November 9 capability-library run passed all 99 Mac prototype tests. Repository-wide `npm run check` passed, and `npm test` passed 471 checks with one existing owner-private resident-overlay check skipped. Real-provider/native acceptance and the fresh review findings are recorded in [the delivery record](../../docs/macos-capability-library-2026-11-09.md).
+The latest November 9 run, including the note-list filter fix, passed all 102 Mac prototype tests. Repository-wide `npm run check` passed, and `npm test` passed 471 checks with one existing owner-private resident-overlay check skipped. Real-provider/native acceptance and the fresh review findings are recorded in [the delivery record](../../docs/macos-capability-library-2026-11-09.md).
 
 ## Boundaries and next integration
 

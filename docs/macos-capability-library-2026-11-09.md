@@ -33,3 +33,9 @@ Library, per-Agent grants, the exact approval and verified result were captured 
 ## Current boundaries
 
 Only Pi executes here. OAuth, stdio/process-based MCP, executable Skill packages, other Harness adapters, phone-to-Mac dispatch and shared configuration/reply/file synchronization are not implemented. Library scope is the signed-in account on this local helper. The existing shared account and original-record synchronization continue through their established service contract. No credentials, private records, local account identifiers or screenshots were added to this repository.
+
+## Follow-up: normal account note list
+
+The running acceptance window still had the one-time capability-demo filter after the runtime startup setting was removed. This made a correctly synchronized 5,024-record account look like a test-only list. Clearing the filter immediately restored the newest 80 notes. The fix removes the consumed preview query from the address, identifies Search results, offers Show all notes, and resets filters on Notes navigation. Reset invalidates pending search responses and preserves the capture draft. The feed now shows visible count versus full account total.
+
+Native relaunch restored the dedicated test account, opened with no search query and showed 80 of 5,024 notes. Earlier notes advanced that to 140 of 5,024. The clear-search control returned from the synthetic result to the full feed. No original was changed, no historical card was sent to an Agent, and private note bodies were kept out of evidence artifacts. The follow-up suite passed 102/102 prototype tests; repository checks passed and repository tests passed 471 with the same one existing skipped check.
