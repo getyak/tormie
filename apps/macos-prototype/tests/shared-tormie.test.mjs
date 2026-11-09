@@ -67,3 +67,18 @@ test('account Memory evidence remains distinct from the user-selected card sourc
  f.account.signedInRequest=async(path,input,epoch)=>{const result=await original(path,input,epoch);if(path==='runs/'+f.remoteID)result.run.memory_sources=[ref];return result;};
  await f.bridge.execute(run,f.store,1);assert.deepEqual(run.memorySources,[ref]);assert.equal(run.remoteRequest.sources.length,1);assert.notEqual(run.remoteRequest.sources[0].record_id,ref.record_id);
 });
+
+test('account card grants remain separate and a tool approval is forwarded with its exact remote identity',async()=>{
+ const f=fixture();const request=f.account.signedInRequest.bind(f.account);
+ f.account.signedInRequest=async(path,input,epoch)=>{
+  if(path==='agents/tormie/card-tools')return {grant:{enabled:true,generation:2,tools:['tormie_notes_search'],scope:{kind:'selected',refs:[]},allow_collection_save:false}};
+  if(path.includes('/tools/')){f.calls.push({path,...input});return {run:{id:f.remoteID,agent_id:'tormie',conversation_id:f.conversation,status:'pending'}};}
+  return request(path,input,epoch);
+ };
+ await f.bridge.refresh(f.store,1);const agent=f.store.data.agents.find(x=>x.id==='tormie');assert.equal(agent.accountCardGrant.generation,2);assert.equal(agent.capabilities.connections[0].scope,'selected');
+ const {run}=runFixture(f);await f.bridge.execute(run,f.store,1);assert.equal(f.calls.find(x=>x.path==='messages').chatTools,true);
+ const toolRequest={id:randomUUID(),tool:'tormie_collection_save',service:'Tormie cards',status:'awaiting_approval',arguments:{title:'Synthetic'}};
+ f.bridge.applyReply({partial_text:'',tool_requests:[toolRequest]},run,f.store);assert.equal(run.toolRequests[0].name,'tormie_collection_save');
+ run.status='awaiting_approval';await f.bridge.decide(run,f.store,1,toolRequest.id,true);
+ assert.equal(f.calls.at(-1).path,'runs/'+f.remoteID+'/tools/'+toolRequest.id+'/decision');assert.deepEqual(f.calls.at(-1).body,{approved:true});
+});

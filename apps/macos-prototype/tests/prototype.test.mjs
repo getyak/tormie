@@ -79,9 +79,21 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   assert.equal(inventory.length, 3);
   for (const item of inventory) { assert.equal(item.executable, undefined); assert.equal(item.realpath, undefined); assert.equal(item.errorCode, undefined); }
   assert.equal((await request('agents', { name: 'Blocked' }, 'POST', { Origin: 'https://unrelated.example' })).status, 403);
+  const cardOnly = await request('agents', {name:'Cards only fixture',tools:[],quietPlanning:false});assert.equal(cardOnly.status,200);assert.deepEqual(cardOnly.data.state.agents.find(x=>x.id===cardOnly.data.agentId).tools,[]);
   const create = await request('agents', { name: 'Pi fixture', instructions: 'Make useful plans', routing: 'manual', tools: ['read', 'write'] });
   assert.equal(create.status, 200); const agentId = create.data.agentId;
   let state = create.data.state; const record = state.records[0]; const original = record.text;
+  const literal=await request('records',{text:'A quote says @Pi, but this is save only.',recipient_agent_ids:[],mentions:[],dispatch_mode:'none',reception:'none',receipt:'literal-at'});
+  assert.equal(literal.status,200);assert.equal(literal.data.state.runs.filter(x=>x.recordId===literal.data.recordId).length,0);
+  const invalid=await request('records',{text:'@Unknown ask',recipient_agent_ids:['foreign'],mentions:[],dispatch_mode:'single',receipt:'foreign-mention'});assert.equal(invalid.status,400);
+  const explicitPayload={text:'@Pi A synthetic authored capture.',recipient_agent_ids:[agentId],mentions:[{agent_id:agentId,display:'Pi',range_utf16:[0,3]}],dispatch_mode:'single',reception:'manual',receipt:'authored-at'};
+  const explicit=await request('records',explicitPayload);assert.equal(explicit.status,200);
+  const explicitReplay=await request('records',explicitPayload);assert.equal(explicitReplay.data.recordId,explicit.data.recordId);
+  assert.equal((await request('records',{...explicitPayload,text:explicitPayload.text+' changed'})).status,409);
+  await until(state=>state.runs.some(x=>x.recordId===explicit.data.recordId&&x.status==='completed'));
+  const explicitState=(await request('state')).data;assert.equal(explicitState.records.find(x=>x.id===explicit.data.recordId).text,explicitPayload.text);
+  assert.deepEqual(explicitState.runs.find(x=>x.recordId===explicit.data.recordId).authoredEnvelope.recipient_agent_ids,[agentId]);
+
   const first = await request('records/' + record.id + '/invite', { expectedVersion: 1, agentId, receipt: 'invitation' });
   const duplicate = await request('records/' + record.id + '/invite', { expectedVersion: 1, agentId, receipt: 'another-receipt' });
   assert.equal(first.data.runId, duplicate.data.runId);
@@ -135,6 +147,15 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   assert.equal(state.runs.find(run => run.id === partial.data.runId).artifacts.length, 1, 'Confirmed writes remain inspectable after a model failure.');
   const alternate = await request('agents', { name: 'Alternate Pi', modelKey: 'fixture/fixture-alt', tools: ['read', 'write'] });
   const altId = alternate.data.agentId;
+  const mentionTarget=await request('agents',{name:'Mention recipient',tools:['read','write']});
+  const mentionTargetId=mentionTarget.data.agentId;
+  const switched=await request('threads/'+first.data.threadId+'/messages',{text:'Compare this exact older source.',recipient_agent_ids:[mentionTargetId],mentions:[],dispatch_mode:'single',record_version:1,receipt:'switch-agent'});
+  assert.equal(switched.status,200);assert.notEqual(switched.data.threadId,first.data.threadId);assert.equal(switched.data.state.threads.find(x=>x.id===switched.data.threadId).recordVersion,1);
+  await until(state=>state.runs.find(x=>x.id===switched.data.runId)?.status==='completed');
+  const branchWorkspace=switched.data.state.agents.find(x=>x.id===mentionTargetId).workspace;
+  const firstBranchPrompt=JSON.parse(readFileSync(join(branchWorkspace,'.fixture-full-prompts.log'),'utf8').trim().split('\n')[0]);
+  assert.ok(firstBranchPrompt.includes(original));assert.match(firstBranchPrompt,/Record version: 1/);assert.match(firstBranchPrompt,/Compare this exact older source/);
+
   const selectionFailure = await request('records/' + record.id + '/invite', { expectedVersion: 2, agentId: altId, receipt: 'alt-first' });
   await until(state => state.runs.find(run => run.id === selectionFailure.data.runId)?.status === 'failed');
   const retry = await request('records/' + record.id + '/again', { expectedVersion: 2, agentId: altId, receipt: 'alt-retry' });

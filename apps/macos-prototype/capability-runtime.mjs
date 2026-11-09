@@ -9,8 +9,8 @@ const denied=()=>({isError:true,content:[{type:'text',text:'This service tool ca
  * active run. The public UI decides the immutable request, never a model-supplied
  * approval flag. Frozen grants are always intersected with current authority. */
 export class CapabilityRuntime {
- constructor({current,publish,call,approvalTimeoutMs=90000}) {
-  this.current=current;this.publish=publish;this.call=call;this.approvalTimeoutMs=approvalTimeoutMs;
+ constructor({current,publish,call,validate,approvalTimeoutMs=90000}) {
+  this.current=current;this.publish=publish;this.call=call;this.validate=validate;this.approvalTimeoutMs=approvalTimeoutMs;
   this.tokens=new Map();this.threadTokens=new Map();this.active=new Map();this.pending=new Map();this.calls=new Map();
  }
  register(threadId,context) {
@@ -25,6 +25,7 @@ export class CapabilityRuntime {
   if(!agent?.enabled||!active.store.data.records.some(x=>x.id===active.run.recordId))throw failure('This Agent or original is no longer available.');
   return {...active,profile:active.run.profile||session.profile,agent};
  }
+ async validateContext(token,input){const context=this.context(token,input.runId);try{await this.validate?.(context.store,{run:context.run,epoch:context.epoch,isCurrent:()=>{try{this.context(token,input.runId);return true;}catch{return false;}}});}catch(error){context.run.contextError=error.message;this.publish(context.store);throw error;}this.context(token,input.runId);return {valid:true};}
  authorizeFile(token,{runId,name}) {
   const {profile,agent}=this.context(token,runId);
   const current=agent.capabilities?.connections.find(x=>x.id==='workspace-files')?.tools||[];
@@ -83,7 +84,7 @@ export class CapabilityRuntime {
    if(!initial.autoApproved&&request.status!=='approved')throw failure('This exact tool request has not been approved.');
    if(initial.autoApproved&&!current.autoApproved)throw failure('The automatic tool grant changed. Review this call again.');
    request.status='dispatching';request.dispatchedAt=new Date().toISOString();run.status='running';this.publish(store);
-   const result=await this.call(current.connection,{name:input.name,arguments:request.arguments,expectedSchemaHash:request.schemaHash,signal:current.controller.signal,isCurrent:()=>{try{const latest=this.service(token,input);return !initial.autoApproved||latest.autoApproved;}catch{return false;}}},store);
+   const result=await this.call(current.connection,{name:input.name,arguments:request.arguments,expectedSchemaHash:request.schemaHash,signal:current.controller.signal,isCurrent:()=>{try{const latest=this.service(token,input);return !initial.autoApproved||latest.autoApproved;}catch{return false;}}},store,{run,epoch:current.epoch,reviewed:!initial.autoApproved&&request.status==='dispatching',requestId:request.id});
    this.context(token,input.runId);request.status='completed';request.result=result;request.finishedAt=new Date().toISOString();return result;
   } catch(error) {
    request.status=error.code==='connection_call_uncertain'||request.status==='dispatching'&&!error.code?'uncertain':request.status==='expired'?'expired':'blocked';

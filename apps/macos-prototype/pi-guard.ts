@@ -1,4 +1,5 @@
 import { Type } from '@earendil-works/pi-ai';
+import { guardProviderContext } from './pi-context-guard.mjs';
 import { authorizeToolPath } from './path-guard.mjs';
 
 export default function (pi: any) {
@@ -16,6 +17,10 @@ export default function (pi: any) {
     if (!response.ok) throw new Error(result.error || 'This tool is not available in this run.');
     return result;
   }
+  // Pi compaction uses a separate model path, outside context_with_system.
+  // Research sessions remain bounded; start a fresh thread with selected context.
+  pi.on('session_before_compact',async()=>({cancel:true}));
+  if(endpoint&&token)pi.on('context_with_system',async(event:any,context:any)=>guardProviderContext({authorize:()=>broker({operation:'context-check'},context.signal),abort:()=>context.abort(),messages:event.messages}));
   if (services.length && endpoint && token) pi.registerTool({
     name: 'tormie_service', label: 'Connected service',
     description: 'Use the service tools selected for this Agent. Describe a tool first to get its input schema, then call it. Tormie checks permissions and may wait for the person to approve the exact call. Available tools: ' + JSON.stringify(services),

@@ -83,7 +83,7 @@ export function replaceConnectionDiscovery(store,id,result) {
  return row;
 }
 export function disconnectConnection(store,id) {
- const row=findConnection(store,id);if(row.kind==='workspace')fail('Workspace files are managed on each Agent.');
+ const row=findConnection(store,id);if(['workspace','cards'].includes(row.kind))fail('Built-in connections are managed on each Agent.');
  row.status='disconnected';row.tools=[];row.generation++;row.updatedAt=stamp();row.error=null;return row;
 }
 export function setAgentCapabilities(store,id,input) {
@@ -102,6 +102,11 @@ export function setAgentCapabilities(store,id,input) {
   if(tools.some(name=>!row.tools.some(tool=>tool.name===name)))fail('Choose tools actually discovered from this connection.');
   if(autoApprovedTools.some(name=>!tools.includes(name)))fail('Automatic approval must use selected tools only.');
   if(row.kind==='workspace'&&autoApprovedTools.length)fail('File tool permissions belong to this workspace.');
+  if(row.kind==='cards'){
+   if(binding.scope!==undefined&&!['selected','library'].includes(binding.scope))fail('Choose a supported card scope.');
+   if(autoApprovedTools.includes('tormie_collection_save'))fail('Collection saves always require review.');
+   return {id:row.id,tools,autoApprovedTools,scope:binding.scope||'selected',allowCollectionSave:binding.allowCollectionSave===true&&tools.includes('tormie_collection_save')};
+  }
   return {id:row.id,tools,autoApprovedTools};
  });
  const next={skills,connections};
@@ -109,7 +114,7 @@ export function setAgentCapabilities(store,id,input) {
  return agent;
 }
 export function agentAbilities(store,agent) {
- const connections=(agent.capabilities?.connections||[]).map(binding=>{const row=findConnection(store,binding.id);return {id:row.id,name:row.name,kind:row.kind,status:row.status,location:row.location,tools:binding.tools,autoApprovedTools:binding.autoApprovedTools,availableTools:row.tools};});
+ const connections=(agent.capabilities?.connections||[]).map(binding=>{const row=findConnection(store,binding.id);return {id:row.id,name:row.name,kind:row.kind,status:row.status,location:row.location,tools:binding.tools,autoApprovedTools:binding.autoApprovedTools,scope:binding.scope,allowCollectionSave:binding.allowCollectionSave,availableTools:row.tools};});
  const skills=(agent.capabilities?.skills||[]).map(binding=>{
   const skill=findSkill(store,binding.id),version=skillVersion(skill,binding.version);let reason='';
   if(version.unavailable)reason='The imported Skill is unavailable. Import a new version.';

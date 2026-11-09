@@ -1,6 +1,6 @@
 # Agent mentions and card tools
 
-Status: proposed design requested by the owner on November 10, 2026. This document does not claim implemented mention routing, date filters, semantic search, clustering or a unified cloud/local tool grant. No original records were read for this design, no historical model/index job was dispatched and no service was changed.
+Status: design approved and implementation requested by the owner on November 10, 2026. The implemented slice, actual checks and remaining boundaries are recorded in [the delivery record](../../card-tools-2026-11-10.md). The contracts below retain the full design, including later scope/handoff and semantic-index work.
 
 ## Intent and current foundation
 

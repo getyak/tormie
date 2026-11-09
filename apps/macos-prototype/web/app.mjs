@@ -173,13 +173,14 @@ function cardResultData(receipt) {
 }
 function cardResultMarkup(receipt,runId) {
   const result=cardResultData(receipt);if(!result)return '';
-  const evidence=[...(result.items||[]),...(result.evidence||[]),...(result.ref?[result]:[]),...(result.groups||[]).flatMap(group=>(group.members||[]).map(ref=>({ref})))];
+  const evidence=[...(result.terms||[]).flatMap(term=>(term.occurrences||[]).map(item=>({ref:item.ref}))),...(result.items||[]),...(result.evidence||[]),...(result.ref?[result]:[]),...(result.groups||[]).flatMap(group=>(group.members||[]).map(ref=>({ref})))];
   const seen=new Set(),refs=evidence.filter(item=>{const key=item?.ref?.record_id+':'+item?.ref?.version;if(!item?.ref?.record_id||!Number.isInteger(item.ref.version)||seen.has(key))return false;seen.add(key);return true;}).slice(0,30);
-  const coverage=result.coverage?'<p>'+esc(result.coverage.included??result.items?.length??0)+' included · '+esc(result.coverage.omitted??0)+' omitted</p>':'';
+  const coverage=Array.isArray(result.terms)?'<p>'+esc(result.terms.length)+' literal terms · '+esc(result.coverage?.analyzed_refs??0)+(result.coverage?.analyzed_refs===1?' card analyzed':' cards analyzed')+(result.coverage?.omitted_terms?' · '+esc(result.coverage.omitted_terms)+' terms omitted':'')+'</p>':Number.isInteger(result.coverage?.included)?'<p>'+esc(result.coverage.included)+' included · '+esc(result.coverage.omitted??0)+' omitted</p>':Array.isArray(result.items)?'<p>'+esc(result.items.length)+' candidates shown'+(result.next_cursor?' · more available':'')+'</p>':'';
+  const terms=Array.isArray(result.terms)?'<p class="cap-literal-terms">'+result.terms.slice(0,20).map(item=>esc(item.term)).join(' · ')+'</p>':'';
   const mode=result.semantic_available===false?'<p>Literal search · semantic index unavailable</p>':'';
   const groups=(result.groups||[]).slice(0,10).map(group=>'<p><strong>'+esc(group.title)+'</strong> · Inferred group'+(group.rationale?'<br>'+esc(group.rationale):'')+'</p>').join('');
   const save=refs.length&&receipt.id&&['tormie_context_build','tormie_groups_preview'].includes(receipt.name)?'<button class="text-button" data-action="review-topic" data-run-id="'+esc(runId)+'" data-receipt-id="'+esc(receipt.id)+'">Save topic…</button>':'';
-  return '<div class="cap-result">'+mode+coverage+groups+refs.map(item=>'<button class="cap-source-link" data-action="research-source" data-id="'+esc(item.ref.record_id)+'" data-version="'+item.ref.version+'" data-source-hash="'+esc(item.ref.source_hash||'')+'">Original · version '+item.ref.version+(item.preview?'<br>'+esc(item.preview):'')+'</button>').join('')+(result.text_truncated?'<p>Excerpt only · open the original to read more.</p>':'')+save+'<details><summary>Result details</summary><pre>'+esc(JSON.stringify(result,null,2).slice(0,12000))+'</pre></details></div>';
+  return '<div class="cap-result">'+mode+coverage+terms+groups+refs.map(item=>'<button class="cap-source-link" data-action="research-source" data-id="'+esc(item.ref.record_id)+'" data-version="'+item.ref.version+'" data-source-hash="'+esc(item.ref.source_hash||'')+'">Original · version '+item.ref.version+(item.preview?'<br>'+esc(item.preview):'')+'</button>').join('')+(result.text_truncated?'<p>Excerpt only · open the original to read more.</p>':'')+save+'<details><summary>Result details</summary><pre>'+esc(JSON.stringify(result,null,2).slice(0,12000))+'</pre></details></div>';
 }
 async function openResearchSource(ref,offset=0) {
   const returnTo=app.modal?.type==='research-topic'?app.modal:app.modal?.returnTo;

@@ -171,3 +171,13 @@ test('all renders are pure and a removed Agent has no writable form', () => {
   assert.equal(JSON.stringify(state), before);
   assert.doesNotMatch(abilitiesPage(state, 'removed'), /<form/);
 });
+
+test('card access presents a quiet scope choice, readable tool names and explicit derivative permission',()=>{
+ const state=fixture();state.library.connections.push({id:'tormie-cards',kind:'cards',name:'Tormie cards',status:'connected',tools:[{name:'tormie_notes_search',description:'Find exact originals'},{name:'tormie_collection_save'}]});
+ const html=abilitiesPage(state,'a');
+ assert.match(html,/name="cardScope"/);assert.match(html,/Only this card/);assert.match(html,/Entire library/);assert.match(html,/configured model/);
+ assert.match(html,/Find cards/);assert.match(html,/name="cardCollectionSave"/);
+ const savedTool=html.slice(html.indexOf('data-tool-name="tormie_collection_save"')-160,html.indexOf('data-tool-name="tormie_collection_save"')+200);
+ assert.doesNotMatch(savedTool,/<option value="auto"/);
+ const connectionHTML=libraryPage(state,{tab:'connections',search:'Tormie cards'});assert.doesNotMatch(connectionHTML,/data-cap-action="disconnect-connection"/);
+});

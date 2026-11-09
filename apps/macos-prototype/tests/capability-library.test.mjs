@@ -88,3 +88,14 @@ test('catalog ordering does not invalidate a frozen conversation, but required g
  library.disconnectConnection(store,c.id);assert.throws(()=>library.validateFrozenCapabilities(store,profile,agent),/connection changed/i);
  assert.throws(()=>library.validateFrozenCapabilities(store,{skillPaths:['/legacy/SKILL.md']},agent),/predates versioned Skills/i);
 });
+
+test('card scope is explicit, defaults to selected and collection saves always require a review',t=>{
+ const store=fixture(t);
+ store.data.capabilityLibrary.connections.push({id:'tormie-cards',kind:'cards',status:'connected',generation:1,tools:[{name:'tormie_notes_search'},{name:'tormie_collection_save'}]});
+ const grant=(extra={})=>({expectedRevision:store.data.agents[0].revision,skills:[],connections:[{id:'tormie-cards',tools:['tormie_notes_search','tormie_collection_save'],autoApprovedTools:['tormie_notes_search'],...extra}]});
+ library.setAgentCapabilities(store,'a',grant());assert.equal(store.data.agents[0].capabilities.connections[0].scope,'selected');
+ library.setAgentCapabilities(store,'a',grant({scope:'library',allowCollectionSave:true}));
+ const frozen=library.freezeCapabilities(store,store.data.agents[0]);assert.equal(frozen.capabilitySnapshot.connections[0].scope,'library');assert.equal(frozen.capabilitySnapshot.connections[0].allowCollectionSave,true);
+ assert.throws(()=>library.setAgentCapabilities(store,'a',grant({scope:'all-accounts'})),/scope/i);
+ assert.throws(()=>library.setAgentCapabilities(store,'a',grant({autoApprovedTools:['tormie_collection_save']})),/review|collection/i);
+});

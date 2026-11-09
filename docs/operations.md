@@ -109,3 +109,8 @@ Post-switch acceptance signed into the dedicated test account, verified its UUID
 ## November 10 — Nullable provider reasoning compatibility
 
 The built-in Mac Tormie acceptance exposed a pre-existing provider parser failure on valid optional `reasoning_content: null`. The private service derivative `20261110-tormie-null-reasoning` changes only that parser condition in the previously active source. A live database snapshot and previous release were retained; no shared runs were active at activation. Health, database integrity and the original-revision digest passed. An isolated synthetic reply and follow-up then completed through the native App. The model, private configuration, credentials, account bindings and schema were unchanged. See [the Mac integration evidence](macos-built-in-tormie-2026-11-10.md).
+
+
+## November 10 — Card research tools
+
+The private service now uses the accepted card-tools overlay described in [the source manifest](../ops/private-service/releases/20261110-card-tools.json). It preserves the earlier resident reaction/context/personality overlay and nullable reasoning fix. Independent verified backups precede each activation; source hashes, SQLite integrity, health and original revision digests were checked. The previous immutable releases remain available for rollback. All Agent card grants start disabled; no historical index/model/ASR job follows from activation. Actual checks and remaining native-window/semantic/handoff boundaries are in [the delivery record](card-tools-2026-11-10.md).

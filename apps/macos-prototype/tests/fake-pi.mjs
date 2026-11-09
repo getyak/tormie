@@ -19,6 +19,7 @@ process.stdin.on('data', chunk => {
     }
     else if (command.type === 'prompt') {
       appendFileSync(join(process.cwd(), '.fixture-prompts.log'), model + '\n');
+      appendFileSync(join(process.cwd(), '.fixture-full-prompts.log'), JSON.stringify(command.message) + '\n');
       response(); pending = true; emit({ type: 'agent_start' });
       if (command.message.includes('MCP_FIXTURE')) {
         const runId = /^\[Tormie run: ([a-f\d-]{36})\]\n/.exec(command.message)?.[1];

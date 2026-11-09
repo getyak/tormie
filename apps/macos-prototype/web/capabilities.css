@@ -150,3 +150,9 @@ textarea.cap-field{resize:vertical}
 .cap-pending-call{border:1px solid var(--hairline);border-radius:10px;padding:16px;margin:15px 0;background:#f8faf5}.cap-pending-call p{line-height:1.6;margin:0 0 10px}.cap-pending-call p:last-child{margin:10px 0 0}.cap-pending-call .button{font-size:12px}
 
 .cap-receipts{margin-top:18px;border-top:1px solid var(--hairline);padding-top:12px;font-size:12px;color:var(--secondary)}.cap-receipts summary{cursor:pointer;line-height:1.7}.cap-receipt{padding:12px 0;border-bottom:1px solid var(--hairline)}.cap-receipt strong{color:var(--ink);font-weight:550}.cap-receipt p{line-height:1.6;margin:6px 0}.cap-receipt .cap-arguments{font-size:11px;max-height:180px}
+
+.cap-card-scope { display:grid; gap:9px; padding:16px 0 20px; max-width:550px; }
+.cap-card-scope > label:first-child { font-size:13px; font-weight:550; }
+.cap-card-scope select { max-width:260px; }
+.cap-card-scope .cap-meta { margin:0; line-height:1.6; }
+.cap-card-scope .cap-dependency { margin-top:6px; font-size:13px; }

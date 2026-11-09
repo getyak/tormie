@@ -11,3 +11,12 @@ test('selected instruction Skills remain usable without file tools and retain di
  const body=selectedSkillInstructions({tools:[],capabilitySnapshot:{skills:[{id:'a',name:'阅读',version:1,instructions:'Use twenty minutes.'},{id:'b',name:'写作',version:2,instructions:'Keep one sentence.'}]}});
  assert.match(body,/阅读/);assert.match(body,/写作/);assert.match(body,/twenty minutes/);assert.match(body,/version 2/);
 });
+
+test('an Agent switched into a card discussion receives the frozen source before its first follow-up',async()=>{
+ const {cardRunPrompt}=await import('../pi-environment.mjs');
+ const thread={recordId:'exact-id',recordVersion:3,originalText:'Exact synthetic older original.',messages:[{role:'user',runId:'new',text:'Compare it.'},{role:'assistant',runId:'new',text:''}]};
+ const prompt=cardRunPrompt({id:'new',followup:'Compare it.'},thread,'/synthetic/source.json');
+ assert.match(prompt,/Source reference:.*exact-id/);assert.match(prompt,/Exact synthetic older original/);assert.match(prompt,/version: 3/);assert.match(prompt,/Compare it/);
+ const continued=cardRunPrompt({id:'later',followup:'Make it shorter.'},{...thread,messages:[{role:'assistant',runId:'new',text:'A finished reply.'}]},'/synthetic/source.json');
+ assert.doesNotMatch(continued,/Exact synthetic older original/);assert.match(continued,/Make it shorter/);
+});

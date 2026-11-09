@@ -12,7 +12,7 @@ export function serviceOrigin(value) {
   return url.origin;
 }
 
-export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, range } = {}) {
+export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, range, chatTools = false } = {}) {
   if (!/^[a-z][a-z0-9_/-]*(?:\?[^#]*)?$/i.test(path)) return Promise.reject(new Error('Invalid service path.'));
   const url = new URL('/api/v1/' + path, origin); const bytes = body === undefined ? null : Buffer.from(JSON.stringify(body));
   return new Promise((resolve, reject) => {
@@ -22,6 +22,7 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
     if (owner) headers['X-Tormie-User-ID'] = owner;
     if (receipt) headers['Idempotency-Key'] = receipt;
     if (range) headers.Range = range;
+    if (chatTools === true) headers['X-Tormie-Chat-Tools'] = '1';
     const transport = url.protocol === 'https:' ? https : http;
     const request = transport.request(url, { method, headers, signal }, response => {
       const chunks = []; let length = 0; const limit = binary ? 32 * 1024 * 1024 : 16 * 1024 * 1024;

@@ -1,3 +1,5 @@
+import { CardConnection, installCardConnection, loadCardCatalog } from './card-connection.mjs';
+import { authoredRecipients } from './authored-recipients.mjs';
 import { editorAssetFiles, editorAssetRoot, markdownAssetFiles, markdownAssetRoot } from './editor-assets.mjs';
 import http from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, statSync, lstatSync } from 'node:fs';
@@ -14,10 +16,11 @@ import { SessionVault } from './session-vault.mjs';
 import { AccountSync } from './account-sync.mjs';
 import { LocalStore, readingRecord } from './local-store.mjs';
 import { SharedTormie, defaultCardRequest } from './shared-tormie.mjs';
-import { selectedPiTools, selectedSkillInstructions } from './pi-environment.mjs';
+import { selectedPiTools, selectedSkillInstructions, cardRunPrompt } from './pi-environment.mjs';
 import { PiRPC, isolatedArgs, discoverPi } from './pi-rpc.mjs';
 import { inWorkspace, validateWorkspace, recordTags } from './path-guard.mjs';
 
+const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
 const dataRoot = resolve(process.env.TORMIE_PROTO_DATA || join(homedir(), 'Library/Application Support/Tormie Pi Prototype'));
 const demoStore = new LocalStore(dataRoot);
@@ -41,11 +44,13 @@ function serviceClient(ownerStore) {
   if (!capabilityClients.has(ownerStore)) capabilityClients.set(ownerStore, new MCPService({ secretStore: { read: connection => connection.authType === 'bearer' ? connectionSecret(ownerStore, connection.id, 'read') : {} } }));
   return capabilityClients.get(ownerStore);
 }
-const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) => store === ownerStore && account.epoch === epoch && ['demo','signed_in'].includes(account.status), publish, call: (connection, input, ownerStore) => serviceClient(ownerStore).call(connection, input) });
+const cards = new CardConnection({account,definitions:cardDefinitions});
+const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) => store === ownerStore && account.epoch === epoch && ['demo','signed_in'].includes(account.status), publish, validate:(ownerStore,context)=>cards.validateTurn(ownerStore,context), call: (connection, input, ownerStore, context) => connection.kind === 'cards' ? cards.call(connection,input,ownerStore,context) : serviceClient(ownerStore).call(connection, input) });
 
 const sharedTormie = new SharedTormie({account,publish});
 
 function snapshot() {
+  initializeCapabilities(store); installCardConnection(store,cardDefinitions);
   const visible = account.status === 'demo' || (account.status === 'signed_in' && account.store === store);
   const base = visible ? store.snapshot(host) : { localPrototype: false, host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
   return { ...base, harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt }) => ({ id, kind, displayName, installed, version, status, checkedAt })), account: account.public(), workspaceKey: account.workspaceKey };
@@ -121,7 +126,6 @@ function createAgent(input) {
   const tools = Array.isArray(input.tools) ? [...new Set(input.tools)].filter(t => ['read', 'write', 'edit'].includes(t)) : ['read', 'write'];
   const selectedModel = input.modelKey ? host.models?.find(model => model.provider + '/' + model.id === input.modelKey) : null;
   if (input.modelKey && !selectedModel) throw error('Choose a model available in Pi.');
-  if (!tools.length) throw error('Enable at least one tool.');
   const skillPaths = [];
   if (input.skillPath) {
     const skill = resolve(validText(input.skillPath, 'Skill path', 4096));
@@ -158,12 +162,12 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
   else if (account.status !== 'signed_in' || account.store !== store || agent.accountSetup?.status !== 'ready') throw error('Connect your Tormie account before asking for a reply.');
   const receipt = String(input.receipt || randomUUID());
   if (receipt.length > 150) throw error('Invalid request identity.');
-  if (store.data.receipts[receipt]) return store.require('runs', store.data.receipts[receipt]);
+  if (store.data.receipts[receipt]) { const previous=store.require('runs',store.data.receipts[receipt]); if(previous.recordId!==record.id||previous.recordVersion!==record.version||previous.agentId!==agent.id||(mode==='followup'&&previous.followup!==input.text))throw error('This send identity belongs to another request.',409);return previous; }
   if (store.data.runs.some(run => run.threadId === thread.id && activeStates.has(run.status))) throw error('This Agent is already working on this record.', 409);
   const followup = mode === 'followup' ? validText(input.text, 'Follow-up', 12000) : null;
   const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id, agentRevision: thread.agentRevision,
     kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [],
-    profile: structuredClone(thread.profile || agent), followup, ...(agent.kind === 'tormie' ? {requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
+    profile: structuredClone(thread.profile || agent), followup, ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
   if (agent.kind === 'tormie' && !followup && input.text) thread.messages.push({ id: randomUUID(), role: 'user', text: run.requestText, runId: run.id, at: run.createdAt });
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
   thread.messages.push({ id: randomUUID(), role: 'assistant', text: '', runId: run.id, at: run.createdAt });
@@ -199,7 +203,7 @@ async function execute(run, ownerStore) {
   if (run.profile.kind === 'tormie') return sharedTormie.execute(run, ownerStore, account.epoch);
   const agent = run.profile; const thread = ownerStore.require('threads', run.threadId);
   validateFrozenCapabilities(ownerStore, agent, ownerStore.require('agents', agent.id));
-  run.status = 'starting'; capabilityRuntime.begin(run, ownerStore, account.epoch); publish(ownerStore);
+  run.status = 'starting'; await cards.waitForSource(ownerStore,{run,epoch:account.epoch}); capabilityRuntime.begin(run, ownerStore, account.epoch); publish(ownerStore);
   const rpc = await sessionFor(thread, agent, ownerStore);
   if (run.status !== 'starting') {
     if (run.status === 'cancel_requested') run.status = 'cancelled'; run.finishedAt = new Date().toISOString();
@@ -218,7 +222,7 @@ async function execute(run, ownerStore) {
   const writes = new Set(); let lastMessage; let accepted = false; let settled = false;
   addActivity(run, 'Received this record', 'Original · version ' + thread.recordVersion);
   const assistant = thread.messages.find(message => message.runId === run.id && message.role === 'assistant');
-  const prompt = '[Tormie run: ' + run.id + ']\n' + (run.followup || 'A preserved original record has been shared with you:\n\n' + thread.originalText + '\n\nRecord version: ' + thread.recordVersion + '. The exact source is also available at ' + snapshotPath + '. Use the environment and selected Skills when useful. This record was shared in the local prototype. If you create a useful plan or draft, save a Markdown file in this workspace and explain the result. A preferences.json may be available in this workspace. Service tools may be requested only through selected connections and Tormie’s approval flow.');
+  const prompt = cardRunPrompt(run,thread,snapshotPath);
   let executionFailure;
   try { await new Promise((resolveRun, rejectRun) => {
     const timeout = setTimeout(() => {
@@ -257,7 +261,7 @@ async function execute(run, ownerStore) {
       if (event.type === 'agent_settled') {
         if (!accepted) { accepted = true; } // The settled event itself follows an admitted run.
         if (run.status === 'cancel_requested' || lastMessage?.stopReason === 'aborted') { run.status = 'cancelled'; finish(); }
-        else if (!lastMessage || lastMessage.stopReason === 'error' || !run.text.trim()) finish(error('Pi could not finish this record. Open Pi to check the model connection, then ask again.'));
+        else if (!lastMessage || lastMessage.stopReason === 'error' || !run.text.trim()) finish(error(run.contextError||'Pi could not finish this record. Open Pi to check the model connection, then ask again.'));
         else finish();
       }
       if (event.type === 'process_exit') { run.status = 'interrupted'; finish(error('Pi disconnected before this result was confirmed. Review it before asking again.')); }
@@ -324,6 +328,20 @@ async function route(method, path, input, query, context) {
   if (method === 'POST' && path === '/api/account/oauth/cancel') { await account.oauthCancel(input.attempt); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/sync') { void account.synchronize(); return snapshot(); }
   const current = () => capabilityRuntime.current(context.store, context.epoch);
+  if (method === 'POST' && path === '/api/research/read') {
+    if(account.status!=='signed_in')throw error('Connect your account to inspect this exact source.',409);
+    const args={record_id:input.record_id,version:input.version,offset:input.offset||0,max_chars:input.max_chars||2000,...(input.source_hash?{source_hash:input.source_hash}:{})};
+    const result=await account.signedInRequest('card-tools/call',{method:'POST',body:{name:'tormie_notes_read',arguments:args,scope:{kind:'selected',refs:[{record_id:input.record_id,version:input.version}]}},receipt:'source-read-'+randomUUID()},context.epoch);
+    if(!current())throw error('The workspace changed.',409);return result;
+  }
+  if (method === 'POST' && path === '/api/research/save') {
+    if(account.status!=='signed_in')throw error('Connect your account before saving a topic.',409);
+    const draft=input.draft;if(!draft||typeof draft!=='object'||Array.isArray(draft))throw error('Review a context or topic preview first.');
+    const refs=draft.refs||draft.candidate_refs||draft.candidates||draft.evidence?.map(x=>x.ref)||draft.groups?.flatMap(x=>x.members)||[];
+    if(!Array.isArray(refs)||!refs.length||refs.length>100)throw error('Choose a bounded set of exact original sources.');
+    const result=await account.signedInRequest('card-tools/call',{method:'POST',body:{name:'tormie_collection_save',arguments:{title:input.title,draft,expected_revision:input.expected_revision??0,reviewed:true,...(input.collection_id?{collection_id:input.collection_id}:{})},scope:{kind:'selected',refs:refs.map(({record_id,version})=>({record_id,version}))},approved:true},receipt:validText(input.receipt,'Save identity',150)},context.epoch);
+    if(!current())throw error('The workspace changed.',409);store.data.collections||=[];const collection=result.result?.collection;if(collection){store.data.collections=store.data.collections.filter(x=>x.id!==collection.id);store.data.collections.unshift(collection);publish();}return result;
+  }
   if (method === 'GET' && path === '/api/library') return snapshot();
   if (method === 'POST' && path === '/api/library/skills') { createSkill(store, input); publish(); return snapshot(); }
   if (method === 'POST' && path === '/api/library/skills/import') { importSkill(store, input.path); publish(); return snapshot(); }
@@ -388,9 +406,9 @@ async function route(method, path, input, query, context) {
   }
   if (connectionMatch && method === 'DELETE' && !connectionMatch[2]) { connectionOperations.invalidate(store, connectionMatch[1]); const connection = disconnectConnection(store, connectionMatch[1]); capabilityRuntime.reconcile(store); publish(); if (connection.authType === 'bearer') await connectionSecret(store, connection.id, 'clear'); if (!current()) throw error('The workspace changed.',409); return snapshot(); }
   const abilitiesMatch = path.match(/^\/api\/agents\/([^/]+)\/capabilities$/);
-  if (abilitiesMatch && method === 'PATCH') { if (store.require('agents',abilitiesMatch[1]).kind === 'tormie') throw error('Tormie uses the Skills and permissions saved in your account.'); setAgentCapabilities(store, abilitiesMatch[1], input); capabilityRuntime.reconcile(store); publish(); return snapshot(); }
+  if (abilitiesMatch && method === 'PATCH') { if (store.require('agents',abilitiesMatch[1]).kind === 'tormie') { await sharedTormie.saveCardGrant(store,context.epoch,input); return snapshot(); } setAgentCapabilities(store, abilitiesMatch[1], input); capabilityRuntime.reconcile(store); publish(); return snapshot(); }
   const decisionMatch = path.match(/^\/api\/runs\/([^/]+)\/tools\/([^/]+)\/decision$/);
-  if (decisionMatch && method === 'POST') { capabilityRuntime.decide(store, decisionMatch[1], decisionMatch[2], input.approved); return snapshot(); }
+  if (decisionMatch && method === 'POST') { const run=store.require('runs',decisionMatch[1]); if(store.require('agents',run.agentId).kind==='tormie')await sharedTormie.decide(run,store,context.epoch,decisionMatch[2],input.approved);else capabilityRuntime.decide(store, decisionMatch[1], decisionMatch[2], input.approved); return snapshot(); }
   if (method === 'GET' && path === '/api/records/page') {
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
     const list = store.data.records.filter(record => record.text.toLowerCase().includes(text));
@@ -442,15 +460,19 @@ async function route(method, path, input, query, context) {
     publish(); return snapshot();
   }
   if (method === 'POST' && path === '/api/records') {
+    const authored = Object.hasOwn(input,'recipient_agent_ids') ? authoredRecipients(input.text,input,store.data.agents,{piConnected:host.connected,accountConnected:account.status==='signed_in'}) : null;
     const receipt = String(input.receipt || randomUUID());
-    const existing = store.data.records.find(record => record.receipt === receipt); if (existing) return { recordId: existing.id, state: snapshot() };
-    const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, synthetic: false };
+    if(!receipt||receipt.length>150)throw error('Use a stable capture identity.');
+    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:existing.text!==input.text)throw error('This send identity was used for another draft.',409); return { recordId: existing.id, state: snapshot() }; }
+    const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false };
     store.data.records.unshift(record); if (account.status === 'signed_in') account.queueCapture(record); publish();
-    const recipients = new Set(input.reception === 'none' ? [] : Array.isArray(input.agentIds) ? input.agentIds : []);
-    for (const agent of store.data.agents.filter(agent => agent.enabled && input.reception !== 'none' && input.reception !== 'manual')) {
+    if(authored)record.authoredEnvelope=structuredClone(authored.envelope);
+    const recipients = new Set(authored ? authored.envelope.recipient_agent_ids : input.reception === 'none' ? [] : Array.isArray(input.agentIds) ? input.agentIds : []);
+    for (const agent of store.data.agents.filter(agent => !authored && agent.enabled && input.reception !== 'none' && input.reception !== 'manual')) {
       if (agent.routing === 'all' || (agent.routing === 'tags' && agent.tags.some(tag => recordTags(record.text).has(tag)))) recipients.add(agent.id);
     }
-    for (const id of recipients) { try { admit(record, store.require('agents', id), { receipt: receipt + ':' + id }); } catch (failure) { record.receptionIssues ||= []; record.receptionIssues.push({ agentId: id, message: failure.message }); } }
+    for (const id of recipients) { try { admit(record, store.require('agents', id), { receipt: receipt + ':' + id, ...(authored ? {authoredEnvelope:authored.envelope,text:record.text} : {}) }); } catch (failure) { record.receptionIssues ||= []; record.receptionIssues.push({ agentId: id, message: failure.message }); } }
     publish();
     return { recordId: record.id, state: snapshot() };
   }
@@ -474,8 +496,12 @@ async function route(method, path, input, query, context) {
   const reply = path.match(/^\/api\/threads\/([^/]+)\/messages$/);
   if (method === 'POST' && reply) {
     const thread = store.require('threads', reply[1]); const record = store.require('records', thread.recordId);
+    if(input.record_version!==undefined&&input.record_version!==thread.recordVersion)throw error('This discussion uses another card version.',409);
     const frozen = { ...record, version: thread.recordVersion, text: thread.originalText };
-    const run = admit(frozen, store.require('agents', thread.agentId), input, 'followup', thread); return { runId: run.id, state: snapshot() };
+    const authored = Object.hasOwn(input,'recipient_agent_ids') ? authoredRecipients(input.text,input,store.data.agents,{piConnected:host.connected,accountConnected:account.status==='signed_in'}) : null;
+    const ids=authored?.envelope.recipient_agent_ids.length ? authored.envelope.recipient_agent_ids : [thread.agentId];
+    const results=ids.map(id=>{const target=id===thread.agentId?thread:findThread(frozen,store.require('agents',id));return admit(frozen,store.require('agents',id),{...input,receipt:input.receipt?input.receipt+':'+id:undefined,...(authored?{authoredEnvelope:authored.envelope}:{})},'followup',target);});
+    return { runId: results[0].id, threadId:results[0].threadId, runIds:results.map(x=>x.id), threadIds:results.map(x=>x.threadId), state: snapshot() };
   }
   const stop = path.match(/^\/api\/runs\/([^/]+)\/cancel$/);
   if (method === 'POST' && stop) { await cancel(store.require('runs', stop[1])); return snapshot(); }
@@ -497,7 +523,7 @@ const server = http.createServer(async (req, res) => {
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 48000) throw error('This tool request is too large.', 413); chunks.push(chunk); }
       let input; try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw error('This tool request could not be read.'); }
-      const result = input.operation === 'file-check' ? capabilityRuntime.authorizeFile(token, input) : input.operation === 'describe' ? capabilityRuntime.describe(token, input) : await capabilityRuntime.invoke(token, input);
+      const result = input.operation === 'context-check' ? await capabilityRuntime.validateContext(token,input) : input.operation === 'file-check' ? capabilityRuntime.authorizeFile(token, input) : input.operation === 'describe' ? capabilityRuntime.describe(token, input) : await capabilityRuntime.invoke(token, input);
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } catch (failure) { res.writeHead(failure.status || 500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: failure.status ? failure.message : 'This service tool could not finish.' })); }
     return;
@@ -551,7 +577,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/writing.css': 'writing.css' };
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/writing.css': 'writing.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);
