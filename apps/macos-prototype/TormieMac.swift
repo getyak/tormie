@@ -2,6 +2,11 @@ import Cocoa
 import WebKit
 import AuthenticationServices
 
+final class WindowDragRegion: NSView {
+    override var isOpaque: Bool { false }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate, ASWebAuthenticationPresentationContextProviding {
     var window: NSWindow!
     var webView: WKWebView!
@@ -14,10 +19,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var workspaceGeneration = 0
     var authentication: ASWebAuthenticationSession?
     var activePicker: NSOpenPanel?
+    var regularFrame: NSRect?
+    var lastWindowState = ""
+    var isCompact: Bool { window != nil && window.frame.width <= 600 && window.frame.height <= 480 }
+
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        if let iconURL = Bundle.main.url(forResource: "TormieIcon", withExtension: "png"), let icon = NSImage(contentsOf: iconURL) { NSApp.applicationIconImage = icon }
+        if let iconURL = Bundle.main.url(forResource: "Tormie", withExtension: "icns") ?? Bundle.main.url(forResource: "TormieIcon", withExtension: "png"), let icon = NSImage(contentsOf: iconURL) { NSApp.applicationIconImage = icon }
         buildMenu()
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "tormie")
@@ -25,15 +34,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = false
         let available = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1440, available.width - 50), height: min(900, available.height - 50)), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = "Tormie · Pi Prototype"
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1200, available.width - 80), height: min(820, available.height - 70)), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.title = "Tormie"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = false
-        window.minSize = NSSize(width: 850, height: 640)
-        window.contentView = webView
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = NSColor(calibratedWhite: 0.98, alpha: 1)
+        window.minSize = NSSize(width: 380, height: 280)
+        let root = NSView(frame: window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 1200, height: 820))
+        webView.frame = root.bounds; webView.autoresizingMask = [.width, .height]
+        root.addSubview(webView)
+        let drag = WindowDragRegion(frame: NSRect(x: 200, y: root.bounds.height - 44, width: max(0, root.bounds.width - 306), height: 44))
+        drag.autoresizingMask = [.width, .minYMargin]
+        root.addSubview(drag)
+        window.contentView = root
         window.delegate = self
-        window.center()
+        window.setFrameAutosaveName("TormieCaptureWindow")
+        if !window.setFrameUsingName("TormieCaptureWindow") { window.center() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         startHelper()
@@ -43,9 +60,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let main = NSMenu()
         let appRoot = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Tormie Pi Prototype", action: #selector(about), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About Tormie", action: #selector(about), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Tormie Pi Prototype", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Tormie", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appRoot.submenu = appMenu; main.addItem(appRoot)
         let editRoot = NSMenuItem(); editRoot.title = "Edit"
         let edit = NSMenu(title: "Edit")
@@ -53,14 +70,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         editRoot.submenu = edit; main.addItem(editRoot)
         let windowRoot = NSMenuItem(); windowRoot.title = "Window"
         let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Quick note", action: #selector(quickNote), keyEquivalent: "N")
+        windowMenu.addItem(withTitle: "Expand workspace", action: #selector(expandWorkspace), keyEquivalent: "1")
+        windowMenu.addItem(withTitle: "Medium window", action: #selector(mediumWindow), keyEquivalent: "2")
+        windowMenu.addItem(withTitle: "Keep on top", action: #selector(toggleOnTop), keyEquivalent: "P")
+        windowMenu.addItem(.separator())
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowRoot.submenu = windowMenu; main.addItem(windowRoot)
         NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu
     }
 
+    @objc func quickNote() { setWindowMode("quick", focus: true) }
+    @objc func expandWorkspace() { setWindowMode("expand", focus: true) }
+    @objc func mediumWindow() { setWindowMode("medium", focus: true) }
+    @objc func toggleOnTop() { setWindowMode("pin", focus: false) }
+
+    func setWindowMode(_ action: String, focus: Bool) {
+        if action == "pin" { window.level = window.level == .floating ? .normal : .floating }
+        else {
+            let screen = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
+            var target: NSRect
+            if action == "quick" {
+                if !isCompact { regularFrame = window.frame }
+                target = NSRect(x: window.frame.maxX - 420, y: window.frame.maxY - 340, width: 420, height: 340)
+            } else if action == "medium" {
+                if !isCompact { regularFrame = window.frame }
+                target = NSRect(x: window.frame.midX - 410, y: window.frame.maxY - min(760, screen.height), width: 820, height: min(760, screen.height))
+            } else {
+                target = regularFrame ?? NSRect(x: screen.midX - min(1200, screen.width - 50) / 2, y: screen.midY - min(820, screen.height - 50) / 2, width: min(1200, screen.width - 50), height: min(820, screen.height - 50))
+            }
+            target.size.width = min(target.width, screen.width); target.size.height = min(target.height, screen.height)
+            target.origin.x = min(max(target.minX, screen.minX), screen.maxX - target.width)
+            target.origin.y = min(max(target.minY, screen.minY), screen.maxY - target.height)
+            window.setFrame(target, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
+        reportWindow(focus: focus, force: true)
+    }
+    func reportWindow(focus: Bool = false, force: Bool = false) {
+        let state = "\(isCompact)-\(window.level == .floating)"
+        guard force || state != lastWindowState else { return }; lastWindowState = state
+        let object: [String: Any] = ["compact": isCompact, "pinned": window.level == .floating, "focusCapture": focus]
+        if let data = try? JSONSerialization.data(withJSONObject: object), let text = String(data: data, encoding: .utf8) {
+            webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-window-state',{detail:" + text + "}));", completionHandler: nil)
+        }
+    }
+    func windowDidResize(_ notification: Notification) { reportWindow() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { reportWindow(force: true) }
+
     @objc func about() {
-        let alert = NSAlert(); alert.messageText = "Tormie · Pi Prototype"
+        let alert = NSAlert(); alert.messageText = "Tormie"
         alert.informativeText = "A macOS preview with your Tormie account, synchronized originals, named Pi Agents, real replies and verified local files. Pi replies and files stay on this Mac."
         alert.runModal()
     }
@@ -121,7 +180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let epoch = nativeEpoch
         scopedRequest("api/account/context", key: key, epoch: epoch) { context in
             guard context != nil else { self.reply(id, values: ["cancelled": true]); return }
-            if kind == "chooseFolder" || kind == "chooseSkill" {
+            if kind == "window", let action = body["action"] as? String, ["quick", "expand", "pin"].contains(action) {
+                self.setWindowMode(action, focus: action != "pin")
+                self.reply(id, values: ["ok": true, "compact": self.isCompact, "pinned": self.window.level == .floating])
+            } else if kind == "chooseFolder" || kind == "chooseSkill" {
                 let picker = NSOpenPanel(); self.activePicker = picker
                 picker.canChooseDirectories = kind == "chooseFolder"; picker.canChooseFiles = kind == "chooseSkill"; picker.allowsMultipleSelection = false
                 picker.prompt = kind == "chooseFolder" ? "Use workspace" : "Add Skill"

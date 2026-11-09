@@ -15,6 +15,14 @@ open '/absolute/output/Tormie Pi Prototype.app'
 
 The default dedicated data directory is `~/Library/Application Support/Tormie Pi Prototype`. Override `TORMIE_PROTO_DATA` while building to use another independent local dataset. Do not run two helpers against the same data directory at once. For browser development, launch `node apps/macos-prototype/server.mjs` and open the loopback URL it prints.
 
+## Capture and window sizes
+
+The Mac interface opens as a lightweight note stream, with the composer first and Agent discussion on request. Click a real reply preview to open its discussion; ordinary save and card selection keep the note surface primary. The `#` and formatting controls edit the unsent draft. Original authored line breaks are retained in note presentation.
+
+Quick note shrinks the native window to 420×340; manual resizing can reach 380×280. Expand restores the previous normal frame and the same draft and selection. Keep on top is a reversible native window option. Use Command-Shift-N for Quick note, Command-1 for Expand, Command-2 for Medium, Command-Shift-P for Keep on top, and Command-Return to save. A narrow normal window exposes navigation and account actions in the sidebar drawer. No new system-wide keyboard listener is installed.
+
+The macOS icon now has a dedicated transparent-corner asset and correctly sized native ICNS representations. The app display name is Tormie; the existing local bundle identifier and Keychain namespace remain the prototype's own.
+
 ## Sign in and synchronize
 
 The first window follows iOS: Apple, Google and email entrances come from the same service configuration. Email uses the existing native account contract; Apple/Google open the system authentication session and exchange a one-use callback code. Sessions are stored only in this app’s macOS Keychain namespace. The service origin comes from the existing iOS configuration; override `TORMIE_SERVICE_URL` while building for a different intended service. Normal HTTPS verification remains enabled.

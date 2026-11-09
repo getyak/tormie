@@ -4,7 +4,7 @@ Status: owner-requested runnable local prototype. This is a separate acceptance 
 
 ## Experience
 
-Keep the approved three-column Tormie workspace: fog-sage navigation, paper-white record cards and an authored discussion inspector. Use a full-size native macOS window, real traffic lights, a native folder/skill picker and a small shared HTML/CSS/ES-module frontend. Existing repository Web code uses native modules; the prototype follows that convention rather than adding a framework or database. A Node child manages Pi through its documented RPC interface. The Mac application owns only its own helper and Pi sessions.
+The owner-requested November 9 refinement makes capture primary: neutral navigation, a centered top composer and white note cards, with the authored discussion opened only on request. This supersedes the earlier permanent three-column/fog-sage presentation. Use a full-size native macOS window, real traffic lights, a native folder/skill picker and a small shared HTML/CSS/ES-module frontend. Existing repository Web code uses native modules; the prototype follows that convention rather than adding a framework or database. A Node child manages Pi through its documented RPC interface. The Mac application owns only its own helper and Pi sessions.
 
 The complete slice is discovery, Agent creation, Agent-scoped instructions/workspace/tools/skills, one-record invitation, real streamed execution, verified file result, exact-original inspection and follow-up in the same Pi session. Also support optional automatic reception for new captures, stop, failed/interrupted states and persistence across relaunch. Multiple named Pi contacts use independent settings and sessions. No other harness is advertised as executable in this slice.
 
@@ -12,7 +12,7 @@ The explicit example workspace starts with three synthetic records. A signed-in 
 
 ## Visual contract
 
-Reference concepts are saved outside Git in the current chat's pi-macos-suite/concepts directory. The accepted earlier workspace supplies the three-column structure. The creation and result references supply the two added states. Approximate CSS tokens: paper #ffffff, field #f8f9f7, sidebar #e9efea, ink #202b25, secondary #657169, hairline #dde3dd, accent #46664f. Main text 16px/1.55; UI 13px/1.45; metadata 12px; pane headings 23px semibold. Use the system font, thin consistent outline icons, 12px card/input radii and 8px button radii. No cards around ordinary form labels. Dividers separate genuine objects. Save/Send are disabled when empty. Reduced-motion removes spinner/transition motion.
+Reference concepts are saved outside Git in the current chat's pi-macos-suite/concepts directory. The accepted earlier workspace supplies the three-column structure. The creation and result references supply the two added states. Current Mac tokens: paper #ffffff, field #fafafa, sidebar #f7f7f5, ink #292929, secondary #73736f and line #e9e9e7. Sage is reserved for focus and meaningful state; large navigation fills and vertical rails are removed. Main text 16px/1.55; UI 13px/1.45; metadata 12px; pane headings 23px semibold. Use the system font, thin consistent outline icons, 12px card/input radii and 8px button radii. No cards around ordinary form labels. Dividers separate genuine objects. Save/Send are disabled when empty. Reduced-motion removes spinner/transition motion.
 
 ## State and authority
 
@@ -34,3 +34,12 @@ Create Pi through the UI. Invite it to the synthetic reading record. Its real lo
 The iOS companion and wording anchor a quiet, paper-white sign-in surface. Provider availability comes from the shared service. Keep email beneath a disclosure, use 48px fields, and restore sessions before showing sign-in. The bottom account row opens real identity, count, sync state and sign-out. Never put the service URL or bearer credentials into the product flow.
 
 A recent page opens immediately; earlier records fill the account cache without mounting the whole archive. Search and expanded history refresh on original-record revisions. Inviting or editing requires the version the person actually saw. Each media element is retained across ordinary renders. Upload conflicts are visible through the card and account menu; recovery preserves the failed original and frozen request, creates a fresh card explicitly, and does not invite an Agent. Pi replies and files remain local and are described that way in account details.
+
+
+## Capture-first window refinement
+
+See the [November 9 capture refinement](../../docs/superpowers/specs/2026-11-09-macos-capture-refinement-design.md). The normal window puts a lightweight composer above a centered note stream. Plain card clicks leave discussion closed; real Agent replies have a compact authored preview with an explicit discussion action. Original note line breaks and versions remain inspectable. Incomplete Markdown stays valid note content.
+
+The native window can shrink to 380×280. Quick note (420×340) and Expand share the same editor, draft, receiving choice and selection. The previous normal frame is restored. Resizing reflows without remounting the draft editor. Pinning uses the real reversible native window level. Small-window account access remains available through the expandable sidebar outside quick capture. Native frame autosave and a real drag region are included. Keyboard shortcuts are Command-Shift-N for Quick note, Command-1 for Expand, Command-2 for Medium, Command-Shift-P for Keep on top, and Command-Return to save the focused capture.
+
+Input composition is bound to its owning workspace and session generation. Normal sync updates wait for composition to finish; an account transition immediately clears the prior surface and rejects late events. Formatting and window controls preserve the capture's own selection independently of button focus. New macOS-specific transparent icon art is packaged as an ICNS with native sizes; iOS artwork is unchanged.

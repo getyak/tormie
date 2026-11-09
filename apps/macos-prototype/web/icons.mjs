@@ -1,4 +1,9 @@
 const paths = {
+  hash: '<path d="M9 3 7 21M17 3l-2 18M4 8h17M3 16h17"/>',
+  type: '<path d="m3 18 5-13 5 13M5 14h6M17 10h4v8h-4a2 2 0 1 1 0-4h4"/>',
+  expand: '<path d="M9 3H3v6M15 21h6v-6M3 3l7 7M21 21l-7-7"/>',
+  shrink: '<path d="M3 9h6V3M21 15h-6v6M9 9 3 3M15 15l6 6"/>',
+  pin: '<path d="m16 3 5 5-4 1-4 6-4 1-1-4 6-4 2-5ZM8 16l-5 5"/>',
   records: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/>',
   agents: '<path d="M12 2c0 7-3 10-10 10 7 0 10 3 10 10 0-7 3-10 10-10-7 0-10-3-10-10Z"/>',
   activity: '<path d="M5 21V13M10 21V9M15 21V4M20 21V1"/>',

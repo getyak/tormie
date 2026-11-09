@@ -4,8 +4,8 @@ function inline(text) {
 }
 const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(value => value.trim());
 const list = line => /^\s*(?:[-*]|\d+[.)])\s+/.test(line);
-const heading = line => /^(#{1,6})\s+/.test(line);
-export function markdown(text) {
+const heading = line => /^(#{1,6})[ \t]+\S/.test(line);
+export function markdown(text, { preserveLineBreaks = false } = {}) {
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n'); let i = 0; const html = [];
   while (i < lines.length) {
     const line = lines[i];
@@ -32,7 +32,7 @@ export function markdown(text) {
     if (/^\s*[-*_]{3,}\s*$/.test(line)) { html.push('<hr>'); i++; continue; }
     const paragraph = [line]; i++;
     while (i < lines.length && lines[i].trim() && !heading(lines[i]) && !list(lines[i]) && !/^```/.test(lines[i])) paragraph.push(lines[i++]);
-    html.push('<p>' + inline(paragraph.join(' ')) + '</p>');
+    html.push('<p>' + paragraph.map(inline).join(preserveLineBreaks ? '<br>' : ' ') + '</p>');
   }
   return html.join('');
 }
