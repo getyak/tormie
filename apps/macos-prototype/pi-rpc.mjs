@@ -53,6 +53,14 @@ export class PiRPC {
     if (!this.closed) this.child.stdin.end();
     const timer = setTimeout(() => { if (!this.closed) this.child.kill('SIGTERM'); }, 3000); timer.unref();
   }
+  async terminate() {
+    if (this.closed) return;
+    const exited = new Promise(resolve => { this.child.once('exit', resolve); this.child.once('error', resolve); });
+    this.child.stdin.end();
+    const term = setTimeout(() => { if (!this.closed) this.child.kill('SIGTERM'); }, 300);
+    const kill = setTimeout(() => { if (!this.closed) this.child.kill('SIGKILL'); }, 1500);
+    await exited; clearTimeout(term); clearTimeout(kill);
+  }
 }
 
 export const isolatedArgs = ['--no-extensions', '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-approve', '--no-themes', '--offline'];

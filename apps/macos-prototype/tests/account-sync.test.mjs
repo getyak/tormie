@@ -1,0 +1,158 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { AccountSync } from '../account-sync.mjs';
+import { ServiceError } from '../service-transport.mjs';
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 5));
+async function settled(account) { for (let i = 0; i < 200; i++) { if (!account.syncing) return; await tick(); } throw new Error('Sync did not finish.'); }
+const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
+class MemoryVault {
+  constructor() { this.value = null; this.saves = []; this.failClear = false; this.reads = 0; }
+  async read() { this.reads++; return structuredClone(this.value); }
+  async save(value) { this.value = structuredClone(value); this.saves.push(value.user.email); }
+  async clear() { if (this.failClear) throw new Error('Synthetic Keychain failure'); this.value = null; }
+}
+function fixture(t, options = {}) {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-account-')); const vault = options.vault || new MemoryVault();
+  const users = { 'a@example.test': { id: randomUUID(), email: 'a@example.test' }, 'b@example.test': { id: randomUUID(), email: 'b@example.test' } };
+  const states = new Map(Object.values(users).map(user => [user.id, { records: new Map(), changes: [], receipts: new Map(), inserts: 0 }]));
+  const sessions = new Map(); const calls = []; let offline = false; let gateLogin; let gateProof; let loseAck = false; let rejectText; let activateCalls = [];
+  const record = (user, text, version = 1, id = randomUUID()) => ({ id, user_id: user.id, text, version, kind: 'text', captured_at: '2026-11-09T02:00:00.000Z', created_at: '2026-11-09T02:00:00.000Z', updated_at: '2026-11-09T02:00:00.000Z', assets: [], tags: [] });
+  const add = (user, value) => { const state = states.get(user.id); state.records.set(value.id, value); state.changes.push({ seq: state.changes.length + 1, entity: 'record', id: value.id, operation: 'upsert', data: structuredClone(value) }); };
+  async function request(origin, path, input = {}) {
+    calls.push({ path, owner: input.owner, receipt: input.receipt });
+    if (offline && path !== 'config') throw new Error('Synthetic offline');
+    if (path === 'config') return { auth: { providers: { email: true, apple: true, google: true } } };
+    if (path.startsWith('auth/email/')) {
+      const user = users[input.body.email.toLowerCase()]; if (!user) throw new ServiceError(401, 'unauthorized', 'No match');
+      if (gateLogin?.email === user.email) { const gate = gateLogin; gateLogin = null; await gate.promise; }
+      const token = 'fixture-token-' + randomUUID(); sessions.set(token, user);
+      return { user, access_token: token, expires_at: new Date(Date.now() + 86400000).toISOString() };
+    }
+    if (path === 'auth/exchange') { const user = users['a@example.test']; const token = 'fixture-token-' + randomUUID(); sessions.set(token, user); return { user, access_token: token, expires_at: new Date(Date.now() + 86400000).toISOString() }; }
+    const user = sessions.get(input.token); if (!user || input.owner !== user.id) throw new ServiceError(401, 'session_expired', 'Session expired');
+    if (path === 'auth/session') { if (gateProof) { const gate = gateProof; gateProof = null; await gate.promise; } return { user, session: { expires_at: new Date(Date.now() + 86400000).toISOString() } }; }
+    if (path === 'auth/logout') { sessions.delete(input.token); return { ok: true }; }
+    const state = states.get(user.id);
+    if (path === 'records' && input.method === 'POST') {
+      if (input.body.text === rejectText) throw new ServiceError(400, 'invalid_record', 'Synthetic rejected original');
+      if (state.receipts.has(input.receipt)) return { record: structuredClone(state.receipts.get(input.receipt)) };
+      const value = record(user, input.body.text, 1, input.body.id); add(user, value); state.inserts++; state.receipts.set(input.receipt, value);
+      if (loseAck) { loseAck = false; throw new Error('Synthetic lost acknowledgement'); }
+      return { record: structuredClone(value) };
+    }
+    if (path.startsWith('records/') && input.method === 'PATCH') {
+      const current = state.records.get(path.split('/')[1]);
+      if (!current) throw new ServiceError(404, 'not_found', 'Synthetic removed original');
+      if (current.version !== input.body.expected_version) throw new ServiceError(409, 'version_conflict', 'Changed');
+      const value = { ...current, text: input.body.text, version: current.version + 1 }; add(user, value); return { record: structuredClone(value) };
+    }
+    if (path.startsWith('records?')) return { records: [...state.records.values()].map(value => structuredClone(value)), total: state.records.size, next_cursor: null };
+    if (path.startsWith('sync?')) {
+      const cursor = Number(new URL('http://fixture/' + path).searchParams.get('cursor'));
+      const changes = state.changes.filter(change => change.seq > cursor); return { changes: structuredClone(changes), cursor: String(changes.at(-1)?.seq || cursor), has_more: false };
+    }
+    throw new Error('Unexpected fixture route: ' + path);
+  }
+  const account = new AccountSync({ directory, origin: 'http://127.0.0.1:34567', vault, request, activate: async value => { activateCalls.push(value); }, changed: () => {} });
+  t.after(() => { account.close(); rmSync(directory, { recursive: true, force: true }); });
+  return { account, users, states, record, add, vault, calls, directory, request,
+    offline: value => { offline = value; }, reject: value => { rejectText = value; }, loseAck: () => { loseAck = true; },
+    gateLogin: email => { const gate = deferred(); gateLogin = { email, ...gate }; return gate; },
+    gateProof: () => { const gate = deferred(); gateProof = gate; return gate; }, activated: () => activateCalls };
+}
+
+test('late login and one-use callback cannot resurrect a signed-out/replaced account', async t => {
+  const f = fixture(t); await f.account.start();
+  const gate = f.gateLogin('a@example.test'); const old = f.account.login({ email: 'a@example.test', password: 'synthetic' }); await tick();
+  await f.account.signOut(); gate.resolve(); await assert.rejects(old); assert.equal(f.account.status, 'signed_out'); assert.equal(f.vault.value, null);
+  const gate2 = f.gateLogin('a@example.test'); const stale = f.account.login({ email: 'a@example.test', password: 'synthetic' }); await tick();
+  await f.account.login({ email: 'b@example.test', password: 'synthetic' }); gate2.resolve(); await assert.rejects(stale); await settled(f.account);
+  assert.equal(f.account.session.user.email, 'b@example.test'); assert.equal(f.vault.value.user.email, 'b@example.test');
+  await f.account.signOut(); await f.account.discover();
+  const first = await f.account.oauthStart('apple'); const second = await f.account.oauthStart('google');
+  await assert.rejects(f.account.oauthExchange({ attempt: first.attempt, code: 'fixture-code' }));
+  await f.account.oauthCancel(second.attempt); await assert.rejects(f.account.oauthExchange({ attempt: second.attempt, code: 'fixture-code' })); assert.equal(f.account.status, 'signed_out');
+});
+
+test('latest bootstrap and sync replay preserve newer versions, exact originals and account cursor', async t => {
+  const f = fixture(t); const user = f.users['a@example.test']; const original = f.record(user, '  Original\n\nline\u2028separator  ', 1); f.add(user, original);
+  f.add(user, { ...original, text: 'Explicit version three', version: 3 });
+  await f.account.login({ email: user.email, password: 'synthetic' }); await settled(f.account);
+  const store = f.account.store; assert.equal(store.data.records.length, 1); assert.equal(store.data.records[0].version, 3); assert.equal(store.data.records[0].text, 'Explicit version three');
+  assert.equal(store.data.cloudSync.cursor, '2'); assert.equal(store.data.runs.length, 0); assert.equal(store.data.agents.length, 0);
+  assert.ok(!f.calls.some(call => /feedback|voice|agent\/run/.test(call.path)));
+  const serialized = readFileSync(store.path, 'utf8'); assert.ok(!serialized.includes('fixture-token-')); assert.ok(!readFileSync(join(f.directory, 'account-state.json'), 'utf8').includes('synthetic'));
+});
+
+test('outbox is owner-bound and lost acknowledgements replay one stable creation', async t => {
+  const f = fixture(t); const a = f.users['a@example.test'];
+  await f.account.login({ email: a.email, password: 'synthetic' }); await settled(f.account); const aStore = f.account.store;
+  f.offline(true); const record = { id: randomUUID(), text: 'Local original kept exactly.\n', version: 1, versions: [], createdAt: '2026-11-09T03:00:00Z' }; aStore.data.records.push(record); f.account.queueCapture(record); await settled(f.account);
+  assert.equal(aStore.data.outbox.length, 1); await f.account.signOut();
+  f.offline(false); await f.account.login({ email: 'b@example.test', password: 'synthetic' }); await settled(f.account);
+  assert.equal(f.account.store.data.records.length, 0); assert.equal(f.states.get(f.users['b@example.test'].id).inserts, 0);
+  await f.account.signOut(); f.loseAck(); await f.account.login({ email: a.email, password: 'synthetic' }); await settled(f.account);
+  assert.equal(f.account.store.data.outbox.length, 1); await f.account.synchronize(); await settled(f.account);
+  assert.equal(f.account.store.data.outbox.length, 0); assert.equal(f.states.get(a.id).inserts, 1); assert.equal(f.account.store.data.records[0].text, record.text);
+  const writes = f.calls.filter(call => call.path === 'records' && call.receipt); assert.equal(new Set(writes.map(call => call.receipt)).size, 1); assert.ok(writes.every(call => call.owner === a.id));
+});
+
+test('conflicts retain a separate draft until the person explicitly saves another version', async t => {
+  const f = fixture(t); const user = f.users['a@example.test']; const value = f.record(user, 'Version one'); f.add(user, value);
+  await f.account.login({ email: user.email, password: 'synthetic' }); await settled(f.account);
+  const local = f.account.store.data.records[0];
+  f.add(user, { ...value, text: 'A remote edit', version: 2 });
+  f.account.queueEdit(local, 'My unsent edit'); await settled(f.account);
+  const current = f.account.store.data.records[0]; assert.equal(current.text, 'A remote edit'); assert.equal(current.pendingEdit.text, 'My unsent edit'); assert.equal(current.pendingEdit.status, 'conflict');
+  assert.equal(f.states.get(user.id).records.get(value.id).text, 'A remote edit');
+  f.account.resolveEdit(current, current.pendingEdit.text, 2); await settled(f.account);
+  assert.equal(f.account.store.data.records[0].version, 3); assert.equal(f.account.store.data.records[0].text, 'My unsent edit'); assert.equal(f.account.store.data.outbox.length, 0);
+  assert.equal(f.account.store.data.editHistory[0].text, 'My unsent edit');
+});
+
+test('offline restoration uses only a verified unexpired owner; sign-out stays durable if Keychain clear fails', async t => {
+  const f = fixture(t); const user = f.users['a@example.test']; f.add(user, f.record(user, 'Synthetic cached original'));
+  await f.account.login({ email: user.email, password: 'synthetic' }); await settled(f.account); f.account.close(); f.offline(true);
+  const restored = new AccountSync({ directory: f.directory, origin: f.account.origin, vault: f.vault, request: f.request, activate: async () => {}, changed: () => {} });
+  t.after(() => restored.close()); await restored.start(); await settled(restored);
+  assert.equal(restored.status, 'signed_in'); assert.equal(restored.syncStatus, 'offline'); assert.equal(restored.store.data.records[0].text, 'Synthetic cached original');
+  f.vault.failClear = true; await restored.signOut(); const reads = f.vault.reads;
+  const next = new AccountSync({ directory: f.directory, origin: f.account.origin, vault: f.vault, request: f.request, activate: async () => {}, changed: () => {} }); t.after(() => next.close());
+  await next.start(); assert.equal(next.status, 'signed_out'); assert.equal(f.vault.reads, reads); assert.equal(next.store, null);
+});
+
+
+test('a permanently rejected capture never blocks unrelated sync and can be explicitly recovered without losing its original', async t => {
+  const f = fixture(t); const user = f.users['a@example.test'];
+  await f.account.login({email:user.email,password:'synthetic'}); await settled(f.account);
+  const make = text => ({id:randomUUID(),text,version:1,versions:[],createdAt:new Date().toISOString()});
+  f.reject('Synthetic invalid original'); const rejected = make('Synthetic invalid original');
+  f.account.store.data.records.push(rejected); f.account.queueCapture(rejected); await settled(f.account);
+  assert.equal(f.account.public().needsReview,1); assert.equal(rejected.syncState,'conflict');
+  const allowed = make('Another valid original'); f.account.store.data.records.push(allowed); f.account.queueCapture(allowed); await settled(f.account);
+  f.add(user,f.record(user,'A change from another device')); await f.account.synchronize();
+  assert.equal(f.account.syncStatus,'synced'); assert.equal(f.states.get(user.id).inserts,1); assert.ok(f.account.store.data.records.some(r=>r.text==='A change from another device'));
+  const replacement = f.account.recoverAsNew(rejected,'Explicitly repaired original'); await settled(f.account);
+  assert.notEqual(replacement.id,rejected.id); assert.equal(rejected.text,'Synthetic invalid original');
+  assert.equal(f.account.store.data.outboxHistory[0].payload.text,'Synthetic invalid original');
+  assert.equal(f.account.store.data.outboxHistory[0].replacementId,replacement.id); assert.equal(f.account.public().needsReview,0);
+  assert.equal(f.states.get(user.id).inserts,2); assert.equal(f.account.store.data.runs.length,0);
+});
+
+
+test('a remote deletion retains an offline edit and permits an explicit new card without resurrecting the removed identity', async t => {
+  const f=fixture(t); const user=f.users['a@example.test']; const original=f.record(user,'Original before removal');f.add(user,original);
+  await f.account.login({email:user.email,password:'synthetic'}); await settled(f.account);
+  f.offline(true); f.account.queueEdit(f.account.store.data.records[0],'My separate offline edit'); await settled(f.account);
+  const remote=f.states.get(user.id);remote.records.delete(original.id);remote.changes.push({seq:remote.changes.length+1,entity:'record',operation:'delete',id:original.id,data:{deleted_at:new Date().toISOString()}});
+  f.offline(false);await f.account.synchronize();
+  const kept=f.account.store.data.records.find(r=>r.id===original.id);assert.equal(kept.text,original.text);assert.equal(kept.remoteDeleted,true);assert.equal(kept.pendingEdit.text,'My separate offline edit');
+  const recovered=f.account.recoverAsNew(kept,kept.pendingEdit.text);await settled(f.account);
+  assert.notEqual(recovered.id,original.id);assert.equal(remote.records.has(original.id),false);assert.equal(remote.records.get(recovered.id).text,'My separate offline edit');
+  assert.equal(f.account.store.data.outboxHistory[0].payload.text,'My separate offline edit');assert.equal(f.account.store.data.runs.length,0);
+});

@@ -1,3 +1,4 @@
+import { loginView, accountRow, accountDetails, syncLabel } from './account-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { icon } from './icons.mjs';
 
@@ -8,17 +9,23 @@ const label = status => ({ queued: 'Waiting', starting: 'Connecting to Pi', runn
 const time = value => new Date(value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 const date = value => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' · ' + time(value);
 const app = { state: null, page: 'records', selectedRecord: null, selectedThread: null, selectedAgent: null, profileTab: 'overview', capture: '', recipient: 'rules', reply: '', search: '', modal: null, newlyCreated: false, setup: null, busy: false };
+const auth = { email: '', showEmail: false, register: false, busy: false, error: null };
+let initialSearch = new URLSearchParams(location.search).get('q') || '';
+let viewRequest = 0; let recordsRevision; let lastRenderedState;
+let events; let workspaceGate = false; let authGeneration = 0; let searchGeneration = 0;
+const draftOwners = new Map();
 const native = new URLSearchParams(location.search).get('native') === '1';
 document.documentElement.classList.toggle('native', native);
 
 
 async function api(path, data, method = data ? 'POST' : 'GET') {
-  const response = await fetch('/api/' + path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1' }, body: data ? JSON.stringify(data) : undefined });
-  const result = await response.json(); if (!response.ok) throw new Error(result.error || 'This action could not finish.'); return result;
+  const expectedWorkspace = app.state?.workspaceKey; const expectedEpoch = app.state?.account?.generation;
+  const response = await fetch('/api/' + path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': app.state?.workspaceKey || 'signed-out', 'X-Tormie-Epoch': String(app.state?.account?.generation ?? '') }, body: data ? JSON.stringify(data) : undefined });
+  const result = await response.json(); if (!path.startsWith('account/') && expectedWorkspace && (expectedWorkspace !== app.state?.workspaceKey || expectedEpoch !== app.state?.account?.generation)) throw new Error('The workspace changed before this request finished.'); if (!response.ok) throw new Error(result.error || 'This action could not finish.'); return result;
 }
 function toast(text) { $('#toast').textContent = text; $('#toast').classList.add('toast-visible'); clearTimeout(toast.timer); toast.timer = setTimeout(() => $('#toast').classList.remove('toast-visible'), 4500); }
 function agent(id) { return app.state.agents.find(item => item.id === id); }
-function record() { return app.state.records.find(item => item.id === app.selectedRecord); }
+function record() { return [...app.state.records, ...(app.selectedItem ? [app.selectedItem] : []), ...(app.olderRecords || []), ...(app.searchResult || [])].find(item => item.id === app.selectedRecord); }
 function currentThread() {
   const all = app.state.threads.filter(thread => thread.recordId === app.selectedRecord);
   return all.find(thread => thread.id === app.selectedThread) || [...all].reverse().find(thread => thread.recordVersion === record()?.version) || all.at(-1);
@@ -30,19 +37,20 @@ function iconButton(action, name, title, extra = '') { return '<button class="ic
 
 function sidebar() {
   const selected = app.page === 'setup' || app.page === 'profile' ? 'agents' : app.page;
-  return '<aside class="sidebar"><nav class="nav" aria-label="Main navigation">' + ['records', 'agents', 'activity'].map(page => '<button class="' + (selected === page ? 'selected' : '') + '" data-action="nav" data-page="' + page + '">' + icon(page, 22) + '<span>' + page[0].toUpperCase() + page.slice(1) + '</span></button>').join('') + '</nav><div class="agent-group"><p>Your agents</p>' + app.state.agents.map(item => '<button class="agent-nav ' + (app.page === 'profile' && item.id === app.selectedAgent ? 'selected' : '') + '" data-action="profile" data-id="' + item.id + '">' + '<span class="dot ' + (!item.enabled ? 'offline' : '') + '"></span><span class="name">' + esc(item.name) + '</span><span class="local-glyph">' + icon('laptop', 15) + '</span></button>').join('') + '<button class="agent-nav add-agent" data-action="add-agent">' + icon('plus', 15) + '<span>Add an Agent</span></button></div><div class="sidebar-bottom"><button class="host-state" data-action="host">' + icon('laptop', 25) + '<span>My Mac<span class="caption"><span class="dot ' + (app.state.host.connected ? 'sage' : 'offline') + '"></span>' + (app.state.host.checking ? 'Checking Pi…' : app.state.host.connected ? 'Pi connected' : 'Pi unavailable') + '</span></span></button><div class="prototype-label">' + icon('settings', 18) + '<span>Local prototype</span></div></div></aside>';
+  return '<aside class="sidebar"><nav class="nav" aria-label="Main navigation">' + ['records', 'agents', 'activity'].map(page => '<button class="' + (selected === page ? 'selected' : '') + '" data-action="nav" data-page="' + page + '">' + icon(page, 22) + '<span>' + page[0].toUpperCase() + page.slice(1) + '</span></button>').join('') + '</nav><div class="agent-group"><p>Your agents</p>' + app.state.agents.map(item => '<button class="agent-nav ' + (app.page === 'profile' && item.id === app.selectedAgent ? 'selected' : '') + '" data-action="profile" data-id="' + item.id + '">' + '<span class="dot ' + (!item.enabled ? 'offline' : '') + '"></span><span class="name">' + esc(item.name) + '</span><span class="local-glyph">' + icon('laptop', 15) + '</span></button>').join('') + '<button class="agent-nav add-agent" data-action="add-agent">' + icon('plus', 15) + '<span>Add an Agent</span></button></div><div class="sidebar-bottom"><button class="host-state" data-action="host">' + icon('laptop', 25) + '<span>My Mac<span class="caption"><span class="dot ' + (app.state.host.connected ? 'sage' : 'offline') + '"></span>' + (app.state.host.checking ? 'Checking Pi…' : app.state.host.connected ? 'Pi connected' : 'Pi unavailable') + '</span></span></button>' + accountRow(app.state.account) + '</div></aside>';
 }
 
 function recordCard(item) {
   const threads = app.state.threads.filter(thread => thread.recordId === item.id && thread.recordVersion === item.version);
   const latest = app.state.runs.filter(run => threads.some(thread => thread.id === run.threadId)).at(-1);
   const author = latest && agent(latest.agentId);
-  return '<article class="record ' + (item.id === app.selectedRecord ? 'selected' : '') + '" tabindex="0" data-record="' + item.id + '" aria-label="Record from ' + esc(date(item.createdAt)) + '"><div class="record-top"><span>' + date(item.createdAt) + '</span>' + iconButton('record-menu', 'more', 'Record actions', 'data-id="' + item.id + '"') + '</div><div class="record-body">' + esc(item.text) + '</div>' + (latest ? '<div class="record-footer"><div class="record-receipt">' + dot(latest) + '<span>' + esc(author?.name || 'Pi') + '</span><span class="muted">· ' + label(latest.status) + '</span><span class="end">' + icon('right', 13) + '</span></div>' + (latest.text ? '<p class="record-preview">' + esc(latest.text.replace(/[#*`]/g, '').split('\n').filter(Boolean).slice(0, 2).join(' ')) + '</p>' : '') + '</div>' : '<div class="record-footer"><div class="record-receipt muted">' + icon('circleCheck', 13) + '<span>Original saved</span><span class="end">Ask an Agent ' + icon('right', 13) + '</span></div></div>') + '</article>';
+  return '<article class="record ' + (item.id === app.selectedRecord ? 'selected' : '') + '" tabindex="0" data-record="' + item.id + '" aria-label="Record from ' + esc(date(item.createdAt)) + '"><div class="record-top"><span>' + date(item.createdAt) + '</span>' + iconButton('record-menu', 'more', 'Record actions', 'data-id="' + item.id + '"') + '</div><div class="record-body">' + esc(item.text) + '</div>' + mediaMarkup(item) + (((item.syncState === 'conflict' && !item.pendingEdit) || (item.remoteDeleted && item.pendingEdit?.status === 'conflict')) ? '<button class="pending-edit" data-action="review-original" data-id="' + item.id + '">Original needs review</button>' : item.pendingEdit ? '<button class="pending-edit" data-action="review-edit" data-id="' + item.id + '">' + (item.pendingEdit.status === 'conflict' ? 'Edit needs review' : 'Edit saved here · waiting to sync') + '</button>' : '') + (latest ? '<div class="record-footer"><div class="record-receipt">' + dot(latest) + '<span>' + esc(author?.name || 'Pi') + '</span><span class="muted">· ' + label(latest.status) + '</span><span class="end">' + icon('right', 13) + '</span></div>' + (latest.text ? '<p class="record-preview">' + esc(latest.text.replace(/[#*`]/g, '').split('\n').filter(Boolean).slice(0, 2).join(' ')) + '</p>' : '') + '</div>' : '<div class="record-footer"><div class="record-receipt muted">' + icon('circleCheck', 13) + '<span>' + (item.syncState === 'pending' ? 'Saved here · waiting to sync' : item.syncState === 'conflict' ? 'Saved here · needs review' : item.syncState === 'local-only' ? 'Original kept here' : item.cloud ? 'Synced' : 'Original saved') + '</span><span class="end">Ask an Agent ' + icon('right', 13) + '</span></div></div>') + '</article>';
 }
 
 function recordsPane() {
-  const records = app.state.records.filter(item => item.text.toLowerCase().includes(app.search.toLowerCase()));
-  return '<section class="records-pane"><div class="pane-header"><h1>Records</h1><label class="search">' + icon('search', 17) + '<input id="search" aria-label="Search your records" placeholder="Search your records" value="' + esc(app.search) + '"></label></div><div class="capture"><textarea id="capture" aria-label="New record" placeholder="Leave a thought…">' + esc(app.capture) + '</textarea><div class="capture-footer"><span class="capture-note">' + icon('circleCheck', 14) + 'Save on this Mac</span><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ' + (app.recipient === 'rules' ? 'selected' : '') + '>Use receiving rules</option><option value="none" ' + (app.recipient === 'none' ? 'selected' : '') + '>Save only</option>' + app.state.agents.filter(item => item.enabled).map(item => '<option value="' + item.id + '" ' + (app.recipient === item.id ? 'selected' : '') + '>Ask ' + esc(item.name) + '</option>').join('') + '</select>' + button('save-record', 'Save', 'primary', !app.capture.trim() || app.busy ? 'disabled' : '') + '</div></div><div class="records-list">' + (records.length ? records.map(recordCard).join('') : '<p class="no-records">No records match this search.</p>') + '</div></section>';
+  const availableRecords = app.searchResult || [...new Map([...app.state.records, ...(app.olderRecords || [])].map(item => [item.id, item])).values()];
+  const records = availableRecords.filter(item => item.text.toLowerCase().includes(app.search.toLowerCase()));
+  return '<section class="records-pane"><div class="pane-header"><div><h1>' + (app.reviewMode ? 'Records to review' : 'Records') + '</h1><p class="records-sync-caption">' + (app.state.account.status === 'signed_in' ? esc(syncLabel(app.state.account)) : '') + '</p></div><label class="search">' + icon('search', 17) + '<input id="search" aria-label="Search your records" placeholder="Search your records" value="' + esc(app.search) + '"></label></div><div class="capture"><textarea id="capture" aria-label="New record" placeholder="Leave a thought…">' + esc(app.capture) + '</textarea><div class="capture-footer"><span class="capture-note">' + icon('circleCheck', 14) + (app.state.account.status === 'signed_in' ? 'Syncs across your devices' : 'Save on this Mac') + '</span><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ' + (app.recipient === 'rules' ? 'selected' : '') + '>Use receiving rules</option><option value="none" ' + (app.recipient === 'none' ? 'selected' : '') + '>Save only</option>' + app.state.agents.filter(item => item.enabled).map(item => '<option value="' + item.id + '" ' + (app.recipient === item.id ? 'selected' : '') + '>Ask ' + esc(item.name) + '</option>').join('') + '</select>' + button('save-record', 'Save', 'primary', !app.capture.trim() || app.busy ? 'disabled' : '') + '</div></div><div class="records-list">' + (records.length ? records.map(recordCard).join('') : '<p class="no-records">No records match this search.</p>') + '</div>' + ((app.search ? app.searchNext !== null : app.state.hasMoreRecords && (app.olderOffset || 80) < app.state.recordsTotal) ? '<button class="load-records" data-action="load-records">Load earlier records</button>' : '') + '</section>';
 }
 
 function activityMarkup(run) {
@@ -94,13 +102,23 @@ function runsTable(runs) {
 
 function render() {
   if (!app.state) { $('#app').innerHTML = '<div class="loading">Opening your local workspace…</div>'; return; }
+  if (workspaceGate || !['demo', 'signed_in'].includes(app.state.account?.status)) {
+    const password = document.querySelector('#auth-password')?.value || '';
+    const focusedAuth = document.activeElement?.id;
+    $('#app').innerHTML = '<header class="topbar"><div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div><div class="brand">' + icon('logo', 23) + 'Tormie</div></header>' + loginView(app.state.account, auth, native, workspaceGate);
+    const passwordField = document.querySelector('#auth-password'); if (passwordField && !auth.busy && app.state.account.status !== 'signing_in') passwordField.value = password;
+    if (focusedAuth) document.getElementById(focusedAuth)?.focus({preventScroll:true});
+    $('#overlay').innerHTML = ''; return;
+  }
+  const preservedMedia = new Map([...document.querySelectorAll('[data-asset][data-owner]')].map(node => [node.dataset.owner + '/' + node.dataset.asset, node]));
   const focused = document.activeElement; const focusId = focused?.id; const range = focused && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd] : null;
   const threadChanged = app.renderedThread !== currentThread()?.id; app.renderedThread = currentThread()?.id; if (threadChanged) app.reply = '';
   const scrolls = [...document.querySelectorAll('.conversation,.records-pane,.full-pane,.setup')].map(el => [el.className, el.scrollTop, el.scrollHeight - el.clientHeight - el.scrollTop < 60]);
   const disclosures = [...document.querySelectorAll('details[open][data-keep]')].map(el => el.dataset.keep);
   if (!app.selectedRecord) app.selectedRecord = app.state.records[0]?.id;
   const content = app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
-  $('#app').innerHTML = '<header class="topbar"><div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div><span>' + icon('sidebar', 21) + '</span><div class="brand">' + icon('logo', 23) + 'Tormie</div><span class="topbar-right">Local prototype · ' + (app.state.records.every(item => item.synthetic) ? 'Synthetic records' : 'Saved on this Mac') + '</span></header><main class="shell">' + sidebar() + '<div class="workspace">' + content + '</div></main>';
+  $('#app').innerHTML = '<header class="topbar"><div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div><span>' + icon('sidebar', 21) + '</span><div class="brand">' + icon('logo', 23) + 'Tormie</div><span class="topbar-right">' + (app.state.account.status === 'signed_in' ? esc(syncLabel(app.state.account)) : 'Example workspace · on this Mac') + '</span></header><main class="shell">' + sidebar() + '<div class="workspace">' + content + '</div></main>';
+  for (const node of document.querySelectorAll('[data-asset][data-owner]')) { const old = preservedMedia.get(node.dataset.owner + '/' + node.dataset.asset); if (old) node.replaceWith(old); }
   for (const key of disclosures) { const el = document.querySelector('details[data-keep="' + key + '"]'); if (el) el.open = true; }
   for (const [cls, top, atBottom] of scrolls) { const el = [...document.querySelectorAll('.conversation,.records-pane,.full-pane,.setup')].find(item => item.className === cls); if (el) el.scrollTop = cls === 'conversation' && threadChanged ? 0 : cls === 'conversation' && atBottom ? el.scrollHeight : top; }
   if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && el.setSelectionRange) el.setSelectionRange(...range); }
@@ -122,14 +140,20 @@ function renderModal() {
     body = '<p class="small muted">' + date(item.createdAt) + ' · version ' + (thread?.recordVersion || item.version) + (item.synthetic ? ' · Synthetic example' : '') + '</p><div class="source-original">' + esc(thread?.originalText || item.text) + '</div><p class="helper" style="margin-top:25px">Agent replies and files are kept separately from this original.</p>';
     footer = button('copy-source', icon('copy', 14) + ' Copy original') + button('edit-record', 'Edit record');
   } else if (value.type === 'edit-record') {
-    title = 'Edit record'; body = '<p class="muted">Save a new version. Earlier replies keep their original source.</p><textarea class="field" id="edit-record" style="margin-top:20px;min-height:170px">' + esc(value.editText ?? record().text) + '</textarea>'; footer = button('save-edit', 'Save new version', 'primary');
+    title = 'Edit record'; body = '<p class="muted">Save a new version. Earlier replies keep their original source.</p><textarea class="field" id="edit-record" style="margin-top:20px;min-height:170px">' + esc(value.editText ?? record().pendingEdit?.text ?? record().text) + '</textarea>'; footer = button('save-edit', 'Save new version', 'primary');
+  } else if (value.type === 'review-original') {
+    title = 'Keep this original'; body = '<p class="muted">This original could not sync. Review it and save a new card. The earlier original and failed request stay on this Mac.</p><textarea id="review-original-text" class="field" style="min-height:170px;margin-top:20px">' + esc(value.draft) + '</textarea><p class="helper">This action saves a card only. It does not invite an Agent.</p>'; footer = button('recover-original', 'Save as a new card', 'primary');
+  } else if (value.type === 'review-edit') {
+    title = 'Review your edit'; body = '<p class="small muted">Current saved version ' + value.version + '</p><div class="source-original">' + esc(value.currentText) + '</div><label class="helper" for="review-edit-text">Your edit</label><textarea id="review-edit-text" class="field" style="min-height:150px;margin-top:8px">' + esc(value.draft) + '</textarea><p class="helper">Save another version explicitly. The current original stays in history.</p>'; footer = button('resolve-edit', 'Save my edit as a new version', 'primary');
   } else if (value.type === 'artifact') {
     title = value.name || 'Opening file…'; cls = 'result-modal'; body = value.loading ? '<p class="muted">Reading the verified result…</p>' : '<p class="small muted">Verified local file · immutable preview</p><div class="markdown">' + markdown(value.text) + '</div>';
     footer = value.loading ? '' : button('copy-artifact', icon('copy', 14) + ' Copy text') + button('reveal-artifact', icon('folder', 14) + ' Reveal on My Mac', 'primary');
   } else if (value.type === 'path') {
     title = value.kind === 'folder' ? 'Choose a workspace' : 'Add a Skill'; body = '<p class="muted">' + (native ? 'Choose a path on this Mac.' : 'For browser testing, enter an absolute path on this Mac.') + '</p><input id="local-path" class="field" style="margin-top:20px" value="' + esc(value.pathText || '') + '" placeholder="' + (value.kind === 'folder' ? '/Users/you/Documents/Reading' : '/path/to/SKILL.md') + '">'; footer = button('use-path', 'Use this ' + (value.kind === 'folder' ? 'folder' : 'Skill'), 'primary');
+  } else if (value.type === 'account') {
+    title = app.state.account.status === 'demo' ? 'Example workspace' : 'Your account'; body = accountDetails(app.state.account); footer = app.state.account.status === 'demo' ? button('show-sign-in', 'Sign in', 'primary') : button('sync-now', 'Sync now') + button('sign-out', 'Sign out', 'subtle');
   } else if (value.type === 'host') {
-    title = 'Pi on My Mac'; body = '<div class="detail-row"><label>Connection</label><p>' + (app.state.host.connected ? 'RPC connection checked' : 'Not connected') + '</p></div><div class="detail-row"><label>Pi version</label><p>' + esc(app.state.host.version || 'Not found') + '</p></div><div class="detail-row"><label>Selected model</label><p>' + esc(app.state.host.modelName || 'Unavailable') + '</p></div><p class="helper">Connection checked means Pi responds. A confirmed reply requires a successful model run. This local prototype does not connect to your Tormie account or phone.</p>';
+    title = 'Pi on My Mac'; body = '<div class="detail-row"><label>Connection</label><p>' + (app.state.host.connected ? 'RPC connection checked' : 'Not connected') + '</p></div><div class="detail-row"><label>Pi version</label><p>' + esc(app.state.host.version || 'Not found') + '</p></div><div class="detail-row"><label>Selected model</label><p>' + esc(app.state.host.modelName || 'Unavailable') + '</p></div><p class="helper">Connection checked means Pi responds. A confirmed reply requires a successful model run. Pi replies and files remain local to this workspace.</p>';
     footer = button('discover-again', 'Check connection', 'primary', app.state.host.checking ? 'disabled' : '');
   }
   $('#overlay').innerHTML = '<div class="modal-backdrop"><section class="modal ' + cls + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="modal-head"><h2>' + esc(title) + '</h2>' + iconButton('close-modal', 'close', 'Close dialog') + '</div>' + body + '<div class="modal-footer">' + footer + '</div></section></div>';
@@ -142,20 +166,22 @@ function startSetup(existing) {
   app.page = 'setup'; app.modal = null; render();
 }
 async function inviteAgent(id, again = false) {
+  if (app.viewRefreshing) throw new Error('The record is updating. Review it again in a moment.');
   if (app.busy) return; app.busy = true;
-  try { const result = await api('records/' + app.selectedRecord + (again ? '/again' : '/invite'), { agentId: id, receipt: crypto.randomUUID() }); app.state = result.state; app.selectedThread = result.threadId; app.modal = null; app.hideInspector = false; app.page = 'records'; app.newlyCreated = false; app.reply = ''; }
+  try { const result = await api('records/' + app.selectedRecord + (again ? '/again' : '/invite'), { agentId: id, receipt: crypto.randomUUID(), expectedVersion: record()?.version }); app.state = result.state; app.selectedThread = result.threadId; app.modal = null; app.hideInspector = false; app.page = 'records'; app.newlyCreated = false; app.reply = ''; }
   finally { app.busy = false; render(); }
 }
 const nativeRequests = new Map();
 function nativeRequest(kind, extra = {}) {
   if (!window.webkit?.messageHandlers?.tormie) return Promise.resolve(null);
-  const id = crypto.randomUUID(); return new Promise(resolve => { nativeRequests.set(id, resolve); window.webkit.messageHandlers.tormie.postMessage({ id, kind, ...extra }); });
+  const id = crypto.randomUUID(); return new Promise(resolve => { nativeRequests.set(id, { resolve, workspaceKey: app.state?.workspaceKey, generation: app.state?.account?.generation }); window.webkit.messageHandlers.tormie.postMessage({ id, kind, workspaceKey: app.state?.workspaceKey, generation: app.state?.account?.generation, ...extra }); });
 }
-window.addEventListener('tormie-native-result', event => { nativeRequests.get(event.detail.id)?.(event.detail); nativeRequests.delete(event.detail.id); });
+window.addEventListener('tormie-native-result', event => { const pending = nativeRequests.get(event.detail.id); if (pending && pending.workspaceKey === app.state?.workspaceKey && pending.generation === app.state?.account?.generation) pending.resolve(event.detail); nativeRequests.delete(event.detail.id); });
 async function choosePath(kind) {
+  const draft = app.setup;
   const result = await nativeRequest(kind === 'folder' ? 'chooseFolder' : 'chooseSkill');
   if (!native) { app.modal = { type: 'path', kind }; renderModal(); return; }
-  if (result?.path) setPath(kind, result.path);
+  if (result?.path && app.setup === draft) setPath(kind, result.path);
 }
 function setPath(kind, path) {
   if (kind === 'folder') { app.setup.workspace = path; app.setup.workspaceLabel = path.split('/').filter(Boolean).at(-1); }
@@ -165,11 +191,14 @@ function setPath(kind, path) {
 
 document.addEventListener('input', event => {
   const input = event.target;
+  if (input.id === 'auth-email') auth.email = input.value;
   if (input.id === 'edit-record') app.modal.editText = input.value;
   if (input.id === 'local-path') app.modal.pathText = input.value;
+  if (input.id === 'review-original-text') app.modal.draft = input.value;
+  if (input.id === 'review-edit-text') app.modal.draft = input.value;
   if (input.id === 'capture') { app.capture = input.value; document.querySelector('[data-action="save-record"]').disabled = !app.capture.trim(); }
   if (input.id === 'reply') { app.reply = input.value; document.querySelector('[data-action="send-reply"]').disabled = !app.reply.trim(); }
-  if (input.id === 'search') { app.search = input.value; render(); }
+  if (input.id === 'search') { app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
   if (input.dataset.setup) { app.setup[input.dataset.setup] = input.value; if (input.dataset.setup === 'name') { $('#preview-name').textContent = input.value || 'Pi'; $('#agent-form [type=submit]').textContent = app.setup.agentId ? 'Save setup' : 'Create ' + (input.value || 'Pi'); $('#agent-form [type=submit]').disabled = !input.value.trim(); } }
 });
 document.addEventListener('change', event => {
@@ -183,6 +212,13 @@ document.addEventListener('change', event => {
 });
 
 document.addEventListener('submit', async event => {
+  if (event.target.id === 'sign-in-form') {
+    event.preventDefault(); if (auth.busy) return;
+    const email = $('#auth-email').value; const password = $('#auth-password').value; const attempt = ++authGeneration; auth.email = email; auth.busy = true; auth.error = null; $('#auth-password').value = '';
+    try { const result = await api('account/login', { email, password, register: auth.register }); if (attempt === authGeneration) await adoptWorkspace(result.account); }
+    catch (failure) { if (attempt === authGeneration) auth.error = failure.message; }
+    finally { if (attempt === authGeneration) { auth.busy = false; render(); } } return;
+  }
   if (event.target.id !== 'agent-form') return; event.preventDefault(); if (app.busy) return; app.busy = true; render();
   try {
     const draft = app.setup;
@@ -203,6 +239,16 @@ document.addEventListener('click', async event => {
   }
   const action = control.dataset.action;
   try {
+    if (action === 'toggle-register') { auth.register = !auth.register; auth.showEmail = true; auth.error = null; render(); }
+    if (action === 'retry-account') { const result = await api('account/discover', {}); app.state.account = result.account; render(); }
+    if (action === 'account') { app.modal = {type:'account'}; renderModal(); }
+    if (action === 'review-sync') { const result = await api('records/review'); app.reviewMode = true; app.search = ''; app.searchResult = result.records; app.searchNext = null; app.modal = null; app.page = 'records'; render(); }
+    if (action === 'sync-now') { const result = await api('account/sync', {}); updateState(result); }
+    if (action === 'sign-out' || action === 'show-sign-in') { authGeneration++; const result = await api('account/logout', {}); app.modal = null; await adoptWorkspace(result.account); }
+    if (action === 'open-demo') { authGeneration++; const result = await api('account/demo', {}); await adoptWorkspace(result.account); }
+    if (action === 'adopt-workspace') { const result = await api('account/status'); await adoptWorkspace(result.account); }
+    if (action === 'oauth') await signInProvider(control.dataset.provider);
+    if (action === 'load-records') await searchRecords(true);
     if (action === 'nav') { app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
     if (action === 'profile') { app.selectedAgent = control.dataset.id; app.page = 'profile'; app.profileTab = 'overview'; app.newlyCreated = false; render(); }
     if (action === 'profile-tab') { app.profileTab = control.dataset.tab; render(); }
@@ -218,7 +264,7 @@ document.addEventListener('click', async event => {
     if (action === 'discover-again') { await api('discover', {}); }
     if (action === 'edit-agent') startSetup(agent(app.selectedAgent));
     if (action === 'pause-agent') { const item = agent(app.selectedAgent); app.state = await api('agents/' + item.id, { enabled: !item.enabled }, 'PATCH'); render(); }
-    if (action === 'try-record') { app.selectedRecord = app.state.records.find(item => item.synthetic)?.id || app.state.records[0]?.id; await inviteAgent(app.selectedAgent); }
+    if (action === 'try-record') { const result = await api('agents/' + app.selectedAgent + '/try', {}); app.state = result.state; app.selectedRecord = result.recordId; app.selectedThread = result.threadId; app.page = 'records'; app.hideInspector = false; app.newlyCreated = false; render(); }
     if (action === 'invite') { if (!app.state.agents.filter(item => item.enabled).length) { app.modal = { type: 'discover' }; } else app.modal = { type: 'invite' }; renderModal(); }
     if (action === 'invite-agent') await inviteAgent(control.dataset.id);
     if (action === 'ask-again') await inviteAgent(currentThread().agentId, true);
@@ -226,15 +272,19 @@ document.addEventListener('click', async event => {
     if (action === 'close-inspector') { app.hideInspector = true; render(); }
     if (action === 'save-record') {
       if (!app.capture.trim() || app.busy) return; app.busy = true;
-      try { const result = await api('records', { text: app.capture, receipt: crypto.randomUUID(), reception: app.recipient === 'rules' ? 'rules' : app.recipient === 'none' ? 'none' : 'manual', agentIds: ['rules', 'none'].includes(app.recipient) ? [] : [app.recipient] }); app.state = result.state; app.selectedRecord = result.recordId; app.selectedThread = null; app.capture = ''; app.hideInspector = false; toast('Original saved on this Mac.'); } finally { app.busy = false; render(); }
+      try { const result = await api('records', { text: app.capture, receipt: crypto.randomUUID(), reception: app.recipient === 'rules' ? 'rules' : app.recipient === 'none' ? 'none' : 'manual', agentIds: ['rules', 'none'].includes(app.recipient) ? [] : [app.recipient] }); app.state = result.state; app.selectedRecord = result.recordId; app.selectedThread = null; app.capture = ''; app.hideInspector = false; void refreshView(); toast(app.state.account.status === 'signed_in' ? 'Original saved. Syncing with your account.' : 'Original saved on this Mac.'); } finally { app.busy = false; render(); }
     }
     if (action === 'send-reply') {
       const thread = currentThread(); if (!thread || !app.reply.trim() || app.busy || active(runForThread(thread.id))) return; app.busy = true;
       try { const result = await api('threads/' + thread.id + '/messages', { text: app.reply, receipt: crypto.randomUUID() }); app.state = result.state; app.reply = ''; } finally { app.busy = false; render(); }
     }
     if (action === 'source' || action === 'record-menu') { if (control.dataset.id) { app.selectedRecord = control.dataset.id; app.selectedThread = null; } app.modal = { type: 'source' }; render(); }
-    if (action === 'edit-record') { app.modal = { type: 'edit-record' }; renderModal(); }
-    if (action === 'save-edit') { app.state = await api('records/' + record().id, { text: $('#edit-record').value }, 'PATCH'); app.modal = null; toast('New version saved. Earlier replies retain their source.'); render(); }
+    if (action === 'edit-record') { app.modal = { type: 'edit-record', expectedVersion: record()?.version }; renderModal(); }
+    if (action === 'review-original') { app.selectedRecord = control.dataset.id; const value = record(); app.modal = {type:'review-original',recordId:value.id,draft:value.pendingOriginal ?? value.pendingEdit?.text ?? value.text}; renderModal(); }
+    if (action === 'recover-original') { const result = await api('records/' + app.modal.recordId + '/recover', {text:app.modal.draft}); app.state = result.state; app.selectedRecord = result.recordId; app.modal = null; void refreshView(); render(); }
+    if (action === 'review-edit') { app.selectedRecord = control.dataset.id; const value = record(); if (value.pendingEdit?.status === 'conflict') app.modal = {type:'review-edit',recordId:value.id,version:value.version,currentText:value.text,draft:value.pendingEdit.text}; else app.modal = {type:'source'}; renderModal(); }
+    if (action === 'resolve-edit') { const value = app.modal; app.state = await api('records/' + value.recordId + '/resolve-edit', {text:value.draft,expectedVersion:value.version}); app.modal = null; render(); }
+    if (action === 'save-edit') { app.state = await api('records/' + record().id, { text: $('#edit-record').value, expectedVersion: app.modal.expectedVersion }, 'PATCH'); app.modal = null; toast('New version saved. Earlier replies retain their source.'); render(); }
     if (action === 'copy-source') { await navigator.clipboard.writeText(currentThread()?.originalText || record().text); toast('Original copied.'); }
     if (action === 'artifact') { app.modal = { type: 'artifact', loading: true }; renderModal(); const result = await api('artifacts/' + control.dataset.id); app.modal = { type: 'artifact', ...result }; renderModal(); }
     if (action === 'copy-artifact') { await navigator.clipboard.writeText(app.modal.text); toast('File text copied.'); }
@@ -257,10 +307,81 @@ document.addEventListener('keydown', event => {
   }
 });
 
+function mediaMarkup(item) {
+  if (!item.assets?.length || app.state.account.status !== 'signed_in') return '';
+  const key = encodeURIComponent(app.state.workspaceKey);
+  return '<div class="record-media">' + item.assets.map(asset => {
+    const attributes = ' data-asset="' + esc(asset.id) + '" data-owner="' + esc(app.state.workspaceKey) + '"';
+    const type = asset.mime_type || asset.mimeType || ''; const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + key + '&epoch=' + app.state.account.generation;
+    if (type.startsWith('image/')) return '<img' + attributes + ' loading="lazy" src="' + url + '" alt="' + esc(asset.filename || 'Original image') + '">';
+    if (type.startsWith('audio/')) return '<audio' + attributes + ' controls preload="none" src="' + url + '" aria-label="' + esc(asset.filename || 'Original audio') + '"></audio>';
+    if (type.startsWith('video/')) return '<video' + attributes + ' controls preload="none" src="' + url + '"></video>';
+    return '<a class="original-file" href="' + url + '" target="_blank" rel="noreferrer">' + icon('file',16) + esc(asset.filename || 'Original file') + '</a>';
+  }).join('') + (item.derivedTranscript ? '<span class="small muted">Text derived from the original recording</span>' : '') + '</div>';
+}
+function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
+function resetWorkspace(account) {
+  if (app.state?.workspaceKey) draftOwners.set(app.state.workspaceKey, {capture:app.capture});
+  app.capture = draftOwners.get(account.workspaceKey)?.capture || ''; app.reply = ''; app.search = ''; app.searchResult = null; app.olderRecords = []; app.olderOffset = 80; app.searchNext = null;
+  recordsRevision = undefined; lastRenderedState = undefined; viewRequest++; app.selectedItem = null; app.reviewMode = false; app.viewRefreshing = false;
+  app.modal = null; app.setup = null; app.page = 'records'; app.selectedRecord = null; app.selectedThread = null; app.selectedAgent = null; app.busy = false; app.recipient = 'rules';
+  app.state = emptyState(account); for (const pending of nativeRequests.values()) pending.resolve({cancelled:true}); nativeRequests.clear();
+  window.webkit?.messageHandlers?.tormie?.postMessage({kind:'workspaceChanged',workspaceKey:account.workspaceKey,generation:account.generation,id:crypto.randomUUID()});
+}
+function updateState(next) {
+  if (app.state?.workspaceKey && (app.state.workspaceKey !== next.workspaceKey || app.state.account?.generation !== next.account?.generation)) resetWorkspace(next.account);
+  const changed = recordsRevision !== next.recordsRevision;
+  recordsRevision = next.recordsRevision; app.state = next;
+  const visual = JSON.stringify({...next, account:{...next.account,lastSyncedAt:undefined}});
+  if (changed && (app.search || app.reviewMode || app.olderRecords?.length || app.selectedRecord)) void refreshView();
+  if (visual !== lastRenderedState) { lastRenderedState = visual; render(); }
+}
+async function refreshView() {
+  const request = ++viewRequest; const revision = app.state.recordsRevision; const query = app.search; const selectedId = app.selectedRecord;
+  const key = app.state.workspaceKey; const generation = app.state.account.generation;
+  app.viewRefreshing = true;
+  try {
+    const result = await api('records/view', { query, review:app.reviewMode, searchLimit:Math.max(60,app.searchResult?.length || 0), earlierLimit:app.olderRecords?.length || 0, selectedId });
+    if (result.revision !== revision || request !== viewRequest || key !== app.state.workspaceKey || generation !== app.state.account.generation || revision !== app.state.recordsRevision || query !== app.search) return;
+    app.searchResult = result.records; app.searchNext = result.nextOffset; app.olderRecords = result.earlier; app.olderOffset = 80 + result.earlier.length;
+    if (selectedId === app.selectedRecord) { app.selectedItem = result.selected; if (!result.selected && !app.state.records.some(item=>item.id===selectedId)) { app.selectedRecord = null; app.selectedThread = null; } }
+  } catch (failure) { if (request === viewRequest) toast(failure.message); }
+  finally { if (request === viewRequest) { app.viewRefreshing = false; render(); } }
+}
+function connectEvents() {
+  events?.close(); const key = app.state.workspaceKey; events = new EventSource('/api/events?workspace=' + encodeURIComponent(key) + '&epoch=' + app.state.account.generation);
+  events.addEventListener('state', event => { const next = JSON.parse(event.data); if (next.workspaceKey === app.state.workspaceKey && next.account.generation === app.state.account.generation) updateState(next); });
+  events.addEventListener('workspace_changed', event => { events.close(); const restoring = app.state.account.status === 'restoring'; const next = JSON.parse(event.data); if (restoring && next.account.status === 'signed_in') { void adoptWorkspace(next.account).catch(failure=>toast(failure.message)); return; } resetWorkspace(next.account); workspaceGate = true; render(); });
+  events.onerror = () => { if (app.state.account.status === 'signed_in') $('#toast').textContent = 'The local connection is recovering. Saved records remain here.'; };
+}
+async function adoptWorkspace(account) {
+  events?.close(); resetWorkspace(account); workspaceGate = false; app.state = await api('state'); if (initialSearch && ['signed_in','demo'].includes(account.status)) { app.search = initialSearch; initialSearch = ''; } connectEvents(); render(); if (app.search) void searchRecords();
+}
+async function searchRecords(more = false) {
+  const view = ++viewRequest; const revision = app.state.recordsRevision; app.viewRefreshing = false;
+  const request = ++searchGeneration; const query = app.search; const key = app.state.workspaceKey;
+  const offset = more ? (query ? app.searchNext || 0 : app.olderOffset || 80) : 0;
+  if (!query && !more) { app.searchResult = null; render(); return; }
+  const result = await api('records/page?q=' + encodeURIComponent(query) + '&offset=' + offset);
+  if (request !== searchGeneration || view !== viewRequest || revision !== app.state.recordsRevision || key !== app.state.workspaceKey || app.search !== query) return;
+  if (result.revision !== app.state.recordsRevision) { void refreshView(); return; }
+  if (query) { app.searchResult = more ? [...(app.searchResult || []), ...result.records] : result.records; app.searchNext = result.nextOffset; }
+  else { app.olderRecords = [...(app.olderRecords || []), ...result.records]; app.olderOffset = result.nextOffset ?? app.state.recordsTotal; }
+  render();
+}
+async function signInProvider(provider) {
+  if (auth.busy || !native) return; const generation = ++authGeneration; auth.busy = true; auth.error = null;
+  let attempt;
+  try {
+    const start = await api('account/oauth/start', {provider}); attempt = start.attempt; await adoptWorkspace(start.account);
+    const expectedKey = app.state.workspaceKey; const expectedEpoch = app.state.account.generation;
+    const result = await nativeRequest('oauth', start);
+    if (generation !== authGeneration || expectedKey !== app.state.workspaceKey || expectedEpoch !== app.state.account.generation) return;
+    if (!result?.code) { await api('account/oauth/cancel', {attempt}); auth.busy = false; const status = await api('account/status'); await adoptWorkspace(status.account); return; }
+    const response = await api('account/oauth/exchange', {attempt,code:result.code}); if (generation === authGeneration) await adoptWorkspace(response.account);
+  } catch (failure) { if (generation === authGeneration) auth.error = failure.message; }
+  finally { if (generation === authGeneration) { auth.busy = false; render(); } }
+}
 render();
-try {
-  app.state = await api('state'); render();
-  const events = new EventSource('/api/events');
-  events.addEventListener('state', event => { app.state = JSON.parse(event.data); render(); });
-  events.onerror = () => { $('#toast').textContent = 'The local connection is recovering. Originals remain saved.'; };
-} catch (failure) { $('#app').innerHTML = '<div class="loading">' + esc(failure.message) + '</div>'; }
+try { const bootstrap = await api('account/status'); await adoptWorkspace(bootstrap.account); }
+catch (failure) { $('#app').innerHTML = '<div class="loading">' + esc(failure.message) + '</div>'; }

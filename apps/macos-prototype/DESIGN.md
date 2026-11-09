@@ -8,7 +8,7 @@ Keep the approved three-column Tormie workspace: fog-sage navigation, paper-whit
 
 The complete slice is discovery, Agent creation, Agent-scoped instructions/workspace/tools/skills, one-record invitation, real streamed execution, verified file result, exact-original inspection and follow-up in the same Pi session. Also support optional automatic reception for new captures, stop, failed/interrupted states and persistence across relaunch. Multiple named Pi contacts use independent settings and sessions. No other harness is advertised as executable in this slice.
 
-The dedicated local dataset starts with three synthetic records. No production account, archive, private workspace, login credentials or existing Pi conversation is read. Pi retains its provider/model credentials. We reuse its selected model but explicitly choose this prototype's tools and resources; we do not claim to inherit every installed extension. External service management is left in Pi and is not represented by inert settings.
+The explicit example workspace starts with three synthetic records. A signed-in workspace uses its own verified account cache and shared originals. No existing Pi conversation is read. Synchronizing or restoring records never dispatches Pi or transcription. Native account authentication and session isolation follow the [account synchronization design](../../docs/superpowers/specs/2026-11-09-macos-account-sync-design.md). Pi retains its provider/model credentials. We reuse its selected model but explicitly choose this prototype's tools and resources; we do not claim to inherit every installed extension. External service management is left in Pi and is not represented by inert settings.
 
 ## Visual contract
 
@@ -22,8 +22,15 @@ Agent creation defaults to invitations only. Automatic routing applies only to l
 
 Allow only selected built-in read/write/edit tools. A prototype-owned Pi extension enforces workspace paths and prevents modifying immutable input snapshots. Explicitly selected Skill files are readable. Shell and arbitrary global extensions are outside this first prototype. Only confirmed successful writes become artifact candidates; read each candidate back, copy an immutable bounded text preview and retain its hash. A readable local result is not described as synced to a phone or service.
 
-The loopback server binds 127.0.0.1 only, validates Host and Origin, uses an HttpOnly SameSite cookie and returns no credential fields. No secrets appear in URLs, UI or logs. User-selected file paths stay local. The native bridge accepts only folder/skill pickers, owned-artifact reveal and native window actions.
+The loopback server binds 127.0.0.1 only, validates Host and Origin, uses an HttpOnly SameSite cookie and returns no credential fields. No secrets appear in URLs, UI or logs. User-selected file paths stay local. The native bridge accepts only folder/skill pickers, owned-artifact reveal, same-service native authentication and native window actions. Workspace identity and generation are checked before and after asynchronous native actions.
 
 ## Acceptance
 
 Create Pi through the UI. Invite it to the synthetic reading record. Its real local session reads the supplied synthetic preferences, creates a reading-plan.md file and returns a useful response. Open the verified artifact and send a follow-up in that same thread. Confirm original text/version and session identity remain unchanged. Exercise second Agent creation, automatic routing on a fresh capture, duplicate invitation, cancellation, error, rejected path, relaunch and narrow layout. Capture actual browser and macOS screenshots; compare layout, typography, palette, boundaries and control states with the references. Keep the runnable bundle and evidence outside Git.
+
+
+## Account continuation
+
+The iOS companion and wording anchor a quiet, paper-white sign-in surface. Provider availability comes from the shared service. Keep email beneath a disclosure, use 48px fields, and restore sessions before showing sign-in. The bottom account row opens real identity, count, sync state and sign-out. Never put the service URL or bearer credentials into the product flow.
+
+A recent page opens immediately; earlier records fill the account cache without mounting the whole archive. Search and expanded history refresh on original-record revisions. Inviting or editing requires the version the person actually saw. Each media element is retained across ordinary renders. Upload conflicts are visible through the card and account menu; recovery preserves the failed original and frozen request, creates a fresh card explicitly, and does not invite an Agent. Pi replies and files remain local and are described that way in account details.

@@ -18,9 +18,9 @@ export function inWorkspace(root, target) {
   return !isAbsolute(r) && r !== '..' && !r.startsWith('../');
 }
 
-export function validateWorkspace(workspace, dataRoot, runtimeRoot) {
+export function validateWorkspace(workspace, dataRoot, runtimeRoot, allowedWorkspaces = resolve(dataRoot, 'workspaces')) {
   if (inWorkspace(workspace, dataRoot) || inWorkspace(workspace, runtimeRoot) || inWorkspace(runtimeRoot, workspace)) return 'Choose a dedicated folder outside the prototype’s data and runtime.';
-  if (inWorkspace(dataRoot, workspace) && (!inWorkspace(resolve(dataRoot, 'workspaces'), workspace) || canonicalPath(workspace) === canonicalPath(resolve(dataRoot, 'workspaces')))) return 'Choose a dedicated workspace, not prototype storage.';
+  if (inWorkspace(dataRoot, workspace) && (!inWorkspace(allowedWorkspaces, workspace) || canonicalPath(workspace) === canonicalPath(allowedWorkspaces))) return 'Choose a dedicated workspace, not prototype storage.';
   return null;
 }
 

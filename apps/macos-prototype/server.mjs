@@ -4,23 +4,53 @@ import { dirname, join, basename, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { LocalStore } from './local-store.mjs';
+import { AccountSync } from './account-sync.mjs';
+import { LocalStore, readingRecord } from './local-store.mjs';
 import { PiRPC, isolatedArgs, discoverPi } from './pi-rpc.mjs';
 import { inWorkspace, validateWorkspace, recordTags } from './path-guard.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dataRoot = resolve(process.env.TORMIE_PROTO_DATA || join(homedir(), 'Library/Application Support/Tormie Pi Prototype'));
-const store = new LocalStore(dataRoot);
+const demoStore = new LocalStore(dataRoot);
+let store = demoStore;
+const revokers = new Map();
+const account = new AccountSync({ directory: dataRoot, activate: switchWorkspace, changed: () => publish(), removed: invalidateRecord, startDemo: process.env.TORMIE_START_DEMO === '1' });
 const peers = new Set(); const sessions = new Map(); const cookie = randomBytes(32).toString('hex');
 const demoSkill = join(here, 'skills/quiet-planning/SKILL.md');
 let host = { installed: false, connected: false, checking: true }; let origin;
 const activeStates = new Set(['queued', 'starting', 'running', 'cancel_requested']);
 const queue = []; let draining = false;
 
-function publish() {
+function snapshot() {
+  const visible = account.status === 'demo' || (account.status === 'signed_in' && account.store === store);
+  const base = visible ? store.snapshot(host) : { localPrototype: false, host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
+  return { ...base, account: account.public(), workspaceKey: account.workspaceKey };
+}
+function publish(targetStore = store) {
+  targetStore.save(); if (targetStore !== store) return;
+  const data = snapshot();
+  for (const peer of peers) {
+    if (peer.key !== account.workspaceKey || peer.epoch !== account.epoch) {
+      peer.response.write('event: workspace_changed\ndata: ' + JSON.stringify({ account: account.public() }) + '\n\n'); peer.response.end(); peers.delete(peer); continue;
+    }
+    peer.response.write('event: state\ndata: ' + JSON.stringify(data) + '\n\n');
+  }
+}
+async function switchWorkspace(next, epoch) {
+  if (account.epoch !== epoch) return;
+  for (const revoke of revokers.values()) revoke();
+  queue.length = 0;
+  for (const run of store.data.runs.filter(run => activeStates.has(run.status))) { run.status = 'interrupted'; run.error = 'The workspace changed. This local run was stopped.'; }
   store.save();
-  const chunk = 'event: state\ndata: ' + JSON.stringify(store.snapshot(host)) + '\n\n';
-  for (const peer of peers) peer.write(chunk);
+  await Promise.allSettled([...sessions.values()].map(rpc => rpc.terminate())); sessions.clear();
+  if (account.epoch !== epoch) return;
+  store = next === 'demo' || !next ? demoStore : next;
+}
+async function invalidateRecord(id, ownerStore) {
+  for (const run of ownerStore.data.runs.filter(run => run.recordId === id && activeStates.has(run.status))) {
+    revokers.get(run.id)?.(); run.status = 'interrupted'; run.error = 'The source record was removed from this account.';
+    const rpc = sessions.get(run.threadId); if (rpc) { await rpc.terminate(); sessions.delete(run.threadId); }
+  }
 }
 function textMessage(message) { return (message?.content || []).filter(item => item.type === 'text').map(item => item.text).join('\n'); }
 function error(message, status = 400) { return Object.assign(new Error(message), { status }); }
@@ -40,10 +70,10 @@ async function checkConnection() {
 function createAgent(input) {
   if (!host.connected) throw error('Connect Pi before creating an Agent.');
   const id = randomUUID(); const name = validText(input.name, 'Agent name', 80);
-  const workspace = input.workspace ? resolve(validText(input.workspace, 'Workspace', 4096)) : join(dataRoot, 'workspaces', 'reading-' + id.slice(0, 8));
+  const workspace = input.workspace ? resolve(validText(input.workspace, 'Workspace', 4096)) : join(store.directory, 'workspaces', 'reading-' + id.slice(0, 8));
   mkdirSync(workspace, { recursive: true, mode: 0o700 });
   if (!statSync(workspace).isDirectory()) throw error('Choose a folder for this Agent.');
-  const workspaceError = validateWorkspace(workspace, dataRoot, here);
+  const workspaceError = validateWorkspace(workspace, dataRoot, here, join(store.directory, 'workspaces'));
   if (workspaceError) throw error(workspaceError);
   const tools = Array.isArray(input.tools) ? [...new Set(input.tools)].filter(t => ['read', 'write', 'edit'].includes(t)) : ['read', 'write'];
   const selectedModel = input.modelKey ? host.models?.find(model => model.provider + '/' + model.id === input.modelKey) : null;
@@ -93,14 +123,14 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
     profile: structuredClone(thread.profile || agent), followup };
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
   thread.messages.push({ id: randomUUID(), role: 'assistant', text: '', runId: run.id, at: run.createdAt });
-  store.data.runs.push(run); store.data.receipts[receipt] = run.id; queue.push(run.id); publish();
+  store.data.runs.push(run); store.data.receipts[receipt] = run.id; queue.push({ id: run.id, store }); publish();
   void drain(); return run;
 }
 
-async function sessionFor(thread, agent) {
+async function sessionFor(thread, agent, ownerStore) {
   if (sessions.get(thread.id)?.initialized && !sessions.get(thread.id).closed) return sessions.get(thread.id);
   if (!host.connected || !host.executable) throw error('Pi is not connected. Check its connection, then ask again.');
-  const sessionDir = join(dataRoot, 'sessions', thread.id); mkdirSync(sessionDir, { recursive: true });
+  const sessionDir = join(ownerStore.directory, 'sessions', thread.id); mkdirSync(sessionDir, { recursive: true });
   const args = ['--mode', 'rpc', '--session-dir', sessionDir, ...isolatedArgs, '--tools', agent.tools.join(','), '--extension', join(here, 'pi-guard.ts')];
   if (thread.sessionFile && existsSync(thread.sessionFile)) args.push('--session', thread.sessionFile);
   for (const skill of agent.skillPaths || []) args.push('--skill', skill);
@@ -112,20 +142,20 @@ async function sessionFor(thread, agent) {
     const state = await rpc.command('get_state');
     if (state.model?.id !== agent.model || state.model?.provider !== agent.provider) await rpc.command('set_model', { provider: agent.provider, modelId: agent.model });
     thread.sessionFile = state.sessionFile; thread.sessionId = state.sessionId;
-    rpc.initialized = true; store.save(); return rpc;
+    rpc.initialized = true; ownerStore.save(); return rpc;
   } catch (failure) {
     if (sessions.get(thread.id) === rpc) sessions.delete(thread.id);
     rpc.close(); throw failure;
   }
 }
 
-async function execute(run) {
-  const agent = run.profile; const thread = store.require('threads', run.threadId);
-  run.status = 'starting'; publish();
-  const rpc = await sessionFor(thread, agent);
-  if (run.status === 'cancel_requested') {
-    run.status = 'cancelled'; run.finishedAt = new Date().toISOString();
-    addActivity(run, 'Stopped', 'Stopped before model dispatch'); publish(); return;
+async function execute(run, ownerStore) {
+  const agent = run.profile; const thread = ownerStore.require('threads', run.threadId);
+  run.status = 'starting'; publish(ownerStore);
+  const rpc = await sessionFor(thread, agent, ownerStore);
+  if (run.status !== 'starting') {
+    if (run.status === 'cancel_requested') run.status = 'cancelled'; run.finishedAt = new Date().toISOString();
+    addActivity(run, 'Stopped', 'Stopped before model dispatch'); publish(ownerStore); return;
   }
   const snapshotDir = join(agent.workspace, '.tormie-inputs');
   if (existsSync(snapshotDir) && lstatSync(snapshotDir).isSymbolicLink()) throw error('The original input folder must be a dedicated directory, not an alias.');
@@ -134,7 +164,7 @@ async function execute(run) {
   const snapshotPath = join(snapshotDir, thread.recordId + '-v' + thread.recordVersion + '.json');
   if (existsSync(snapshotPath) && (lstatSync(snapshotPath).isSymbolicLink() || lstatSync(snapshotPath).nlink !== 1)) throw error('The original input snapshot must not be an alias.');
   if (!inWorkspace(agent.workspace, snapshotPath)) throw error('The original input path could not be verified.');
-  const snapshotText = JSON.stringify({ id: thread.recordId, version: thread.recordVersion, text: thread.originalText, synthetic: thread.synthetic ?? store.require('records', thread.recordId).synthetic }, null, 2);
+  const snapshotText = JSON.stringify({ id: thread.recordId, version: thread.recordVersion, text: thread.originalText, synthetic: thread.synthetic ?? ownerStore.require('records', thread.recordId).synthetic }, null, 2);
   if (!existsSync(snapshotPath)) writeFileSync(snapshotPath, snapshotText, { mode: 0o600, flag: 'wx' });
   else { const saved = JSON.parse(readFileSync(snapshotPath, 'utf8')); if (saved.id !== thread.recordId || saved.version !== thread.recordVersion || saved.text !== thread.originalText) throw error('The original input snapshot has changed. Choose a fresh workspace before trying again.'); }
   const writes = new Set(); let lastMessage; let accepted = false; let settled = false;
@@ -148,20 +178,22 @@ async function execute(run) {
       void rpc.command('clear_queue').then(() => rpc.command('abort')).catch(() => {});
       finish(error(run.error)); rpc.close();
     }, 180000);
-    const finish = failure => { if (settled) return; settled = true; clearTimeout(timeout); off(); failure ? rejectRun(failure) : resolveRun(); };
+    const revoke = () => { run.status = 'interrupted'; finish(error('The workspace changed before this result was confirmed.')); };
+    revokers.set(run.id, revoke);
+    const finish = failure => { if (settled) return; settled = true; revokers.delete(run.id); clearTimeout(timeout); off(); failure ? rejectRun(failure) : resolveRun(); };
     const off = rpc.on(event => {
-      if (event.type === 'agent_start') { run.status = run.status === 'cancel_requested' ? 'cancel_requested' : 'running'; publish(); }
+      if (event.type === 'agent_start') { run.status = run.status === 'cancel_requested' ? 'cancel_requested' : 'running'; publish(ownerStore); }
       if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') {
-        run.text += event.assistantMessageEvent.delta; assistant.text = run.text; publish();
+        run.text += event.assistantMessageEvent.delta; assistant.text = run.text; publish(ownerStore);
       }
       if (event.type === 'message_end' && event.message?.role === 'assistant') {
         lastMessage = event.message;
-        const text = textMessage(event.message); if (text) { run.text = text; assistant.text = text; publish(); }
+        const text = textMessage(event.message); if (text) { run.text = text; assistant.text = text; publish(ownerStore); }
       }
       if (event.type === 'tool_execution_start') {
         const name = event.toolName; const path = event.args?.path;
         addActivity(run, name === 'read' ? 'Reading context' : name === 'write' ? 'Creating a file' : 'Updating a file', path ? basename(path) : name, 'running');
-        publish();
+        publish(ownerStore);
       }
       if (event.type === 'tool_execution_end') {
         const activity = [...run.activity].reverse().find(item => item.status === 'running');
@@ -171,7 +203,7 @@ async function execute(run) {
           const args = toolCalls.get(event.toolCallId);
           if (args?.path) writes.add(resolve(agent.workspace, args.path));
         }
-        publish();
+        publish(ownerStore);
       }
       if (event.type === 'tool_execution_start') toolCalls.set(event.toolCallId, event.args);
       if (event.type === 'agent_settled') {
@@ -190,23 +222,23 @@ async function execute(run) {
     try {
       if (!inWorkspace(agent.workspace, path) || !statSync(path).isFile() || statSync(path).size > 256 * 1024 || !['.md', '.txt', '.json', '.csv'].includes(extname(path).toLowerCase())) continue;
       const bytes = readFileSync(path); if (bytes.includes(0)) continue;
-      const id = randomUUID(); const previewDir = join(dataRoot, 'artifacts', run.id); mkdirSync(previewDir, { recursive: true });
+      const id = randomUUID(); const previewDir = join(ownerStore.directory, 'artifacts', run.id); mkdirSync(previewDir, { recursive: true });
       const previewPath = join(previewDir, id); writeFileSync(previewPath, bytes, { mode: 0o600 });
       run.artifacts.push({ id, name: basename(path), size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), localPath: path, previewPath, workspaceLabel: agent.workspaceLabel });
     } catch { addActivity(run, 'File preview unavailable', 'The local file could not be verified.', 'failed'); }
   }
   if (executionFailure) throw executionFailure;
   const stopped = run.status === 'cancelled';
-  run.status = stopped ? 'cancelled' : 'completed'; run.finishedAt = new Date().toISOString(); addActivity(run, stopped ? 'Stopped' : 'Finished', stopped ? 'Cancellation confirmed by Pi' : 'Reply confirmed by Pi'); publish();
+  run.status = stopped ? 'cancelled' : 'completed'; run.finishedAt = new Date().toISOString(); addActivity(run, stopped ? 'Stopped' : 'Finished', stopped ? 'Cancellation confirmed by Pi' : 'Reply confirmed by Pi'); publish(ownerStore);
 }
 
 async function drain() {
   if (draining) return; draining = true;
   while (queue.length) {
-    const run = store.require('runs', queue.shift());
+    const entry = queue.shift(); const ownerStore = entry.store; const run = ownerStore.require('runs', entry.id);
     if (run.status !== 'queued') continue;
-    try { await execute(run); }
-    catch (failure) { if (run.status !== 'interrupted') run.status = 'failed'; run.error = failure.message; run.finishedAt = new Date().toISOString(); publish(); }
+    try { await execute(run, ownerStore); }
+    catch (failure) { if (run.status !== 'interrupted') run.status = 'failed'; run.error = failure.message; run.finishedAt = new Date().toISOString(); publish(ownerStore); }
   }
   draining = false;
 }
@@ -228,10 +260,46 @@ function artifactById(id) {
   throw error('This file was not found.', 404);
 }
 
-async function route(method, path, input) {
-  if (method === 'GET' && path === '/api/state') return store.snapshot(host);
-  if (method === 'POST' && path === '/api/discover') { await checkConnection(); return store.snapshot(host); }
-  if (method === 'POST' && path === '/api/agents') { const agent = createAgent(input); return { agentId: agent.id, state: store.snapshot(host) }; }
+async function route(method, path, input, query, context) {
+  const store = context.store;
+  if (method === 'GET' && path === '/api/account/status') return { account: account.public(), host };
+  if (method === 'GET' && path === '/api/account/context') return { workspaceKey: account.workspaceKey, epoch: account.epoch };
+  if (method === 'POST' && path === '/api/account/discover') { await account.discover(); return { account: account.public() }; }
+  if (method === 'POST' && path === '/api/account/login') { await account.login(input); return { account: account.public() }; }
+  if (method === 'POST' && path === '/api/account/logout') { await account.signOut(); return { account: account.public() }; }
+  if (method === 'POST' && path === '/api/account/demo') { await account.demo(); return { account: account.public() }; }
+  if (method === 'POST' && path === '/api/account/sign-in') { await account.signOut(); return { account: account.public() }; }
+  if (method === 'POST' && path === '/api/account/oauth/start') return account.oauthStart(input.provider);
+  if (method === 'POST' && path === '/api/account/oauth/exchange') { await account.oauthExchange(input); return { account: account.public() }; }
+  if (method === 'POST' && path === '/api/account/oauth/cancel') { await account.oauthCancel(input.attempt); return { account: account.public() }; }
+  if (method === 'POST' && path === '/api/account/sync') { void account.synchronize(); return snapshot(); }
+  if (method === 'GET' && path === '/api/records/page') {
+    const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
+    const list = store.data.records.filter(record => record.text.toLowerCase().includes(text));
+    return { revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length };
+  }
+  if (method === 'POST' && path === '/api/records/view') {
+    const limit = value => Math.max(0, Math.min(10000, Number(value) || 0));
+    const query = String(input.query || '').toLowerCase(); const found = input.review ? store.data.records.filter(record => record.pendingEdit?.status === 'conflict' || record.syncState === 'conflict') : store.data.records.filter(record => record.text.toLowerCase().includes(query));
+    const count = Math.max(60, limit(input.searchLimit)); const earlier = limit(input.earlierLimit);
+    return { revision: store.recordsRevision, records: query || input.review ? found.slice(0, count) : null, nextOffset: count < found.length ? count : null,
+      earlier: store.data.records.slice(80, 80 + earlier), selected: store.data.records.find(record => record.id === input.selectedId) || null };
+  }
+  if (method === 'GET' && path === '/api/records/review') return { records: store.data.records.filter(record => record.pendingEdit?.status === 'conflict' || record.syncState === 'conflict') };
+  const trial = path.match(/^\/api\/agents\/([^/]+)\/try$/);
+  if (method === 'POST' && trial) {
+    const agent = store.require('agents', trial[1]);
+    let sample = agent.exampleRecordId && store.data.records.find(record => record.id === agent.exampleRecordId && record.synthetic && record.text === readingRecord);
+    if (!sample) {
+      sample = { id: randomUUID(), text: readingRecord, version: 1, versions: [], synthetic: true, createdAt: new Date().toISOString() };
+      agent.exampleRecordId = sample.id; store.data.records.unshift(sample); if (account.status === 'signed_in') account.queueCapture(sample, 'macos-example'); publish();
+    }
+    const run = admit(sample, agent, { receipt: 'example-' + agent.id + '-' + sample.id });
+    return { recordId: sample.id, threadId: run.threadId, runId: run.id, state: snapshot() };
+  }
+  if (method === 'GET' && path === '/api/state') return snapshot();
+  if (method === 'POST' && path === '/api/discover') { await checkConnection(); return snapshot(); }
+  if (method === 'POST' && path === '/api/agents') { const agent = createAgent(input); return { agentId: agent.id, state: snapshot() }; }
   const agentMatch = path.match(/^\/api\/agents\/([^/]+)$/);
   if (method === 'PATCH' && agentMatch) {
     const current = store.require('agents', agentMatch[1]);
@@ -247,39 +315,47 @@ async function route(method, path, input) {
     if (agent.routing === 'tags' && !agent.tags.length) throw error('Choose at least one tag.');
     agent.revision++; Object.assign(current, agent);
     if (!agent.enabled) await Promise.all(store.data.runs.filter(run => run.agentId === agent.id && activeStates.has(run.status)).map(cancel));
+    if (context.epoch !== account.epoch || context.store !== store) throw error('The workspace changed before this action finished.', 409);
     for (const [id, rpc] of sessions) { if (store.data.threads.find(t => t.id === id)?.agentId === agent.id && !store.data.runs.some(r => r.threadId === id && activeStates.has(r.status))) { rpc.close(); sessions.delete(id); } }
-    publish(); return store.snapshot(host);
+    publish(); return snapshot();
   }
   if (method === 'POST' && path === '/api/records') {
     const receipt = String(input.receipt || randomUUID());
-    const existing = store.data.records.find(record => record.receipt === receipt); if (existing) return { recordId: existing.id, state: store.snapshot(host) };
+    const existing = store.data.records.find(record => record.receipt === receipt); if (existing) return { recordId: existing.id, state: snapshot() };
     const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, synthetic: false };
-    store.data.records.unshift(record); publish();
+    store.data.records.unshift(record); if (account.status === 'signed_in') account.queueCapture(record); publish();
     const recipients = new Set(input.reception === 'none' ? [] : Array.isArray(input.agentIds) ? input.agentIds : []);
     for (const agent of store.data.agents.filter(agent => agent.enabled && input.reception !== 'none' && input.reception !== 'manual')) {
       if (agent.routing === 'all' || (agent.routing === 'tags' && agent.tags.some(tag => recordTags(record.text).has(tag)))) recipients.add(agent.id);
     }
     for (const id of recipients) admit(record, store.require('agents', id), { receipt: receipt + ':' + id });
-    return { recordId: record.id, state: store.snapshot(host) };
+    return { recordId: record.id, state: snapshot() };
   }
   const recordMatch = path.match(/^\/api\/records\/([^/]+)$/);
+  const recover = path.match(/^\/api\/records\/([^/]+)\/recover$/);
+  if (method === 'POST' && recover) { const replacement = account.recoverAsNew(store.require('records', recover[1]), validText(input.text, 'Original')); return { recordId: replacement.id, state: snapshot() }; }
+  const resolveEdit = path.match(/^\/api\/records\/([^/]+)\/resolve-edit$/);
+  if (method === 'POST' && resolveEdit) { account.resolveEdit(store.require('records', resolveEdit[1]), validText(input.text, 'Edit'), input.expectedVersion); return snapshot(); }
   if (method === 'PATCH' && recordMatch) {
     const record = store.require('records', recordMatch[1]);
-    const text = validText(input.text, 'Record'); record.versions.push({ text: record.text, version: record.version }); record.text = text; record.version++; publish(); return store.snapshot(host);
+    if (input.expectedVersion !== record.version) throw error('This record changed. Review the current version before editing.', 409);
+    const text = validText(input.text, 'Record'); if (account.status === 'signed_in') { account.queueEdit(record, text); return snapshot(); } record.versions.push({ text: record.text, version: record.version }); record.text = text; record.version++; publish(); return snapshot();
   }
   const invite = path.match(/^\/api\/records\/([^/]+)\/(invite|again)$/);
   if (method === 'POST' && invite) {
-    const run = admit(store.require('records', invite[1]), store.require('agents', input.agentId), input, invite[2] === 'again' ? 'again' : 'invite');
-    return { runId: run.id, threadId: run.threadId, state: store.snapshot(host) };
+    const selected = store.require('records', invite[1]);
+    if (input.expectedVersion !== selected.version) throw error('This record changed. Review its current version before inviting an Agent.', 409);
+    const run = admit(selected, store.require('agents', input.agentId), input, invite[2] === 'again' ? 'again' : 'invite');
+    return { runId: run.id, threadId: run.threadId, state: snapshot() };
   }
   const reply = path.match(/^\/api\/threads\/([^/]+)\/messages$/);
   if (method === 'POST' && reply) {
     const thread = store.require('threads', reply[1]); const record = store.require('records', thread.recordId);
     const frozen = { ...record, version: thread.recordVersion, text: thread.originalText };
-    const run = admit(frozen, store.require('agents', thread.agentId), input, 'followup', thread); return { runId: run.id, state: store.snapshot(host) };
+    const run = admit(frozen, store.require('agents', thread.agentId), input, 'followup', thread); return { runId: run.id, state: snapshot() };
   }
   const stop = path.match(/^\/api\/runs\/([^/]+)\/cancel$/);
-  if (method === 'POST' && stop) { await cancel(store.require('runs', stop[1])); return store.snapshot(host); }
+  if (method === 'POST' && stop) { await cancel(store.require('runs', stop[1])); return snapshot(); }
   const artifact = path.match(/^\/api\/artifacts\/([^/]+)$/);
   if (method === 'GET' && artifact) { const item = artifactById(artifact[1]); return { id: item.id, name: item.name, text: readFileSync(item.previewPath, 'utf8'), sha256: item.sha256, localPath: item.localPath }; }
   throw error('This route was not found.', 404);
@@ -288,27 +364,49 @@ async function route(method, path, input) {
 const server = http.createServer(async (req, res) => {
   const hostHeader = req.headers.host;
   if (!origin || hostHeader !== new URL(origin).host) { res.writeHead(403); res.end('Local access only.'); return; }
-  const path = new URL(req.url, origin).pathname;
+  const requestURL = new URL(req.url, origin); const path = requestURL.pathname;
   res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
   const authorized = String(req.headers.cookie || '').split(';').some(value => value.trim() === 'tormie_proto=' + cookie);
   if (path === '/' && req.method === 'GET') res.setHeader('Set-Cookie', 'tormie_proto=' + cookie + '; HttpOnly; SameSite=Strict; Path=/');
   else if (!authorized) { res.writeHead(401); res.end('Open the local app first.'); return; }
   if (path.startsWith('/api/') && !['GET', 'HEAD'].includes(req.method) && (req.headers.origin !== origin || req.headers['x-tormie-prototype'] !== '1')) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Open this action in Tormie.' })); return; }
+  const bootstrap = path === '/api/account/status';
+  const requestEpoch = account.epoch; const requestStore = store;
+  const expected = req.headers['x-tormie-workspace'] || (path === '/api/events' || path.startsWith('/api/account/assets/') ? requestURL.searchParams.get('workspace') : null);
+  const expectedEpoch = req.headers['x-tormie-epoch'] ?? requestURL.searchParams.get('epoch');
+  if (path.startsWith('/api/') && !bootstrap && (expected !== account.workspaceKey || String(expectedEpoch) !== String(account.epoch))) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'The workspace changed. Reopen it before continuing.', code: 'workspace_changed' })); return; }
+  if (path.startsWith('/api/') && !path.startsWith('/api/account/') && !['/api/state', '/api/events', '/api/discover'].includes(path) && !['demo', 'signed_in'].includes(account.status)) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Sign in to open your workspace.' })); return; }
   if (path === '/api/events' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
-    res.write('event: state\ndata: ' + JSON.stringify(store.snapshot(host)) + '\n\n'); peers.add(res);
+    res.write('event: state\ndata: ' + JSON.stringify(snapshot()) + '\n\n');
+    const peer = { response: res, key: expected, epoch: account.epoch }; peers.add(peer);
     const heartbeat = setInterval(() => res.write(': connected\n\n'), 15000);
-    req.on('close', () => { peers.delete(res); clearInterval(heartbeat); }); return;
+    req.on('close', () => { peers.delete(peer); clearInterval(heartbeat); }); return;
   }
   try {
+    const media = path.match(/^\/api\/account\/assets\/([a-f\d-]{36})$/i);
+    if (media && req.method === 'GET') {
+      if (account.status !== 'signed_in' || !store.data.records.some(record => record.assets?.some(asset => asset.id === media[1]))) throw error('This original was not found in this workspace.', 404);
+      const result = await account.signedInRequest('assets/' + media[1], { binary: true });
+      if (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store) throw error('The workspace changed before this original opened.', 409);
+      const safeMedia = /^(?:image\/(?:png|jpeg|webp|gif)|audio\/|video\/)/i.test(result.type);
+      res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+      res.writeHead(200, { 'Content-Type': safeMedia ? result.type : 'application/octet-stream', 'Content-Length': result.bytes.length, 'Content-Disposition': safeMedia ? 'inline' : 'attachment' }); res.end(result.bytes); return;
+    }
     if (path.startsWith('/api/')) {
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 256 * 1024) throw error('This input is too large.', 413); chunks.push(chunk); }
       let input = {}; try { if (size) input = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw error('This input could not be read.'); }
-      const result = await route(req.method, path, input); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
+      if (!bootstrap && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request was received.', 409);
+      const result = await route(req.method, path, input, requestURL.searchParams, { store: requestStore, epoch: requestEpoch });
+      const transition = /^\/api\/account\/(?:login|logout|demo|sign-in|oauth\/)/.test(path);
+      if (!bootstrap && !transition && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request finished.', 409);
+      res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } else {
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/styles.css': 'styles.css' };
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/styles.css': 'styles.css' };
+      if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
+      if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);
       res.writeHead(200, { 'Content-Type': path.endsWith('.css') ? 'text/css' : path.endsWith('.mjs') ? 'text/javascript' : 'text/html' }); res.end(readFileSync(join(here, 'web', files[path])));
     }
@@ -317,12 +415,12 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(Number(process.env.PORT || 0), '127.0.0.1', () => {
   origin = 'http://127.0.0.1:' + server.address().port;
-  console.log(JSON.stringify({ ready: true, url: origin })); void checkConnection();
+  console.log(JSON.stringify({ ready: true, url: origin })); void checkConnection(); void account.start();
 });
 
 function shutdown() {
   for (const run of store.data.runs.filter(run => activeStates.has(run.status))) { run.status = 'interrupted'; run.error = 'The app closed before this result was confirmed.'; }
-  store.save(); for (const rpc of sessions.values()) rpc.close(); for (const peer of peers) peer.end(); server.close();
+  store.save(); for (const rpc of sessions.values()) void rpc.terminate(); for (const peer of peers) peer.response.end(); account.close(); server.close();
   setTimeout(() => process.exit(0), 3500).unref();
 }
 process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);
