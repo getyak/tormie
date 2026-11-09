@@ -1,3 +1,4 @@
+import { editorAssetFiles, editorAssetRoot, markdownAssetFiles, markdownAssetRoot } from './editor-assets.mjs';
 import http from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, statSync, lstatSync } from 'node:fs';
 import { dirname, join, basename, resolve, extname } from 'node:path';
@@ -404,7 +405,19 @@ const server = http.createServer(async (req, res) => {
       if (!bootstrap && !transition && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request finished.', 409);
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } else {
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/styles.css': 'styles.css' };
+      if (path.startsWith('/vendor/markdown-it/')) {
+        const name = path.slice('/vendor/markdown-it/'.length);
+        if (!markdownAssetFiles.has(name)) throw error('Not found.', 404);
+        const bytes = readFileSync(join(markdownAssetRoot(here), name));
+        res.writeHead(200, { 'Content-Type': name.endsWith('.mjs') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
+      }
+      if (path.startsWith('/vendor/vditor/')) {
+        const name = path.slice('/vendor/vditor/'.length);
+        if (!editorAssetFiles.has(name)) throw error('Not found.', 404);
+        const bytes = readFileSync(join(editorAssetRoot(here), name));
+        res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
+      }
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/styles.css': 'styles.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);

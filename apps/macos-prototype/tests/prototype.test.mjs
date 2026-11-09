@@ -60,6 +60,15 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   t.after(async () => { child.kill('SIGTERM'); await Promise.race([once(child, 'exit'), pause(4500)]); rmSync(directory, { recursive: true, force: true }); });
   const url = await new Promise((resolve, reject) => { let text = ''; child.stdout.on('data', bytes => { text += bytes; if (text.includes('\n')) { try { resolve(JSON.parse(text.split('\n')[0]).url); } catch (failure) { reject(failure); } } }); child.on('error', reject); });
   const root = await fetch(url); const cookie = root.headers.get('set-cookie').split(';')[0];
+  assert.match(root.headers.get('content-security-policy'), /script-src 'self';/);
+  for (const path of ['dist/index.min.js','dist/index.css','dist/js/lute/lute.min.js','dist/js/i18n/en_US.js','LICENSE']) {
+    const asset=await fetch(url+'/vendor/vditor/'+path,{headers:{Cookie:cookie}}); assert.equal(asset.status,200); assert.ok((await asset.arrayBuffer()).byteLength>0);
+  }
+  assert.equal((await fetch(url+'/vendor/vditor/package.json',{headers:{Cookie:cookie}})).status,404);
+  assert.equal((await fetch(url+'/vendor/vditor/dist/index.css')).status,401);
+  const parser=await fetch(url+'/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs',{headers:{Cookie:cookie}});
+  assert.equal(parser.status,200); assert.match(parser.headers.get('content-type'),/javascript/);
+  assert.equal((await fetch(url+'/vendor/markdown-it/package.json',{headers:{Cookie:cookie}})).status,404);
   async function request(path, body, method = body ? 'POST' : 'GET', overrides = {}) {
     const response = await fetch(url + '/api/' + path, { method, headers: { Cookie: cookie, Origin: url, 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': 'demo', 'X-Tormie-Epoch': '1', ...overrides }, body: body ? JSON.stringify(body) : undefined }); return { status: response.status, data: await response.json() };
   }

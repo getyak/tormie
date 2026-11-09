@@ -5,20 +5,27 @@ bundle_path="${1:-$source_root/../../outputs/Tormie Pi Prototype.app}"
 node_path="$(command -v node)"
 pi_path="$(command -v pi)"
 mkdir -p "$bundle_path/Contents/MacOS" "$bundle_path/Contents/Resources/prototype"
+"$node_path" "$source_root/package-editor.mjs" "$bundle_path/Contents/Resources/prototype/vendor/vditor"
 swiftc -swift-version 5 -O -framework Cocoa -framework WebKit -framework AuthenticationServices "$source_root/TormieMac.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
 swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift" -o "$bundle_path/Contents/Resources/TormieSessionVault"
 cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"
 cp -R "$source_root/web" "$source_root/skills" "$bundle_path/Contents/Resources/prototype/"
 cp "$source_root/../../design/assets/tormie/macos-icon.png" "$bundle_path/Contents/Resources/TormieIcon.png"
-icon_set="$(mktemp -d)/Tormie.iconset"
-mkdir -p "$icon_set"
-for icon_size in 16 32 128 256 512; do
-  sips -z "$icon_size" "$icon_size" "$bundle_path/Contents/Resources/TormieIcon.png" --out "$icon_set/icon_${icon_size}x${icon_size}.png" >/dev/null
-  double_size=$((icon_size * 2))
-  sips -z "$double_size" "$double_size" "$bundle_path/Contents/Resources/TormieIcon.png" --out "$icon_set/icon_${icon_size}x${icon_size}@2x.png" >/dev/null
-done
-iconutil -c icns "$icon_set" -o "$bundle_path/Contents/Resources/Tormie.icns"
-rm -rf "$(dirname "$icon_set")"
+python3 - "$bundle_path" <<'PYICON'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess, sys
+resources=Path(sys.argv[1])/'Contents/Resources'
+with TemporaryDirectory(prefix='tormie-icon-') as temp:
+    iconset=Path(temp)/'Tormie.iconset'
+    iconset.mkdir()
+    for size in (16,32,128,256,512):
+        for scale in (1,2):
+            suffix='@2x' if scale==2 else ''
+            output=iconset/f'icon_{size}x{size}{suffix}.png'
+            subprocess.run(['sips','-z',str(size*scale),str(size*scale),str(resources/'TormieIcon.png'),'--out',str(output)],check=True,stdout=subprocess.DEVNULL)
+    subprocess.run(['iconutil','-c','icns',str(iconset),'-o',str(resources/'Tormie.icns')],check=True)
+PYICON
 cp "$source_root/../../design/assets/tormie/wave.png" "$bundle_path/Contents/Resources/prototype/web/wave.png"
 python3 - "$bundle_path" "$node_path" "$pi_path" "${TORMIE_PROTO_DATA:-}" "${TORMIE_SERVICE_URL:-https://smile-m4-minimac-mini.tail25e61f.ts.net:18443}" <<'PY'
 import json, plistlib, sys

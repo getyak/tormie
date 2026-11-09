@@ -1,38 +1,36 @@
-const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-function inline(text) {
-  return escape(text).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
+// The same pinned browser parser runs in Node acceptance and the local WebView.
+const { default: MarkdownIt } = await import(typeof window === 'undefined' ? 'markdown-it/browser' : '/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs');
+function parser(breaks) {
+  const md = new MarkdownIt({ html: false, breaks, linkify: false, typographer: false });
+  const validate = md.validateLink;
+  md.validateLink = value => validate(value) && /^(?:https?:\/\/|mailto:|#)/i.test(value);
+  md.renderer.rules.softbreak = () => breaks ? '<br>' : ' ';
+  md.renderer.rules.link_open = (tokens, index, options, env, self) => {
+    tokens[index].attrSet('target', '_blank'); tokens[index].attrSet('rel', 'noopener noreferrer');
+    return self.renderToken(tokens, index, options);
+  };
+  // Remote images never create an automatic request from a private record.
+  md.renderer.rules.image = (tokens, index) => '<span class="markdown-image">Image: ' + md.utils.escapeHtml(tokens[index].content || 'attachment') + '</span>';
+  md.core.ruler.after('inline', 'tormie_tasks', state => {
+    for (let i = 2; i < state.tokens.length; i++) {
+      const inline = state.tokens[i]; const item = state.tokens[i-2];
+      if (inline.type !== 'inline' || item.type !== 'list_item_open' || inline.children?.[0]?.type !== 'text') continue;
+      const first = inline.children[0]; const match = first.content.match(/^\[([ xX])\]\s+/); if (!match) continue;
+      first.content = first.content.slice(match[0].length); item.attrJoin('class', 'task-list-item');
+      const box = new state.Token('html_inline', '', 0);
+      box.content = '<input class="markdown-task" type="checkbox" disabled tabindex="-1" aria-label="' + (match[1] === ' ' ? 'Not completed' : 'Completed') + '"' + (match[1] === ' ' ? '' : ' checked') + '> ';
+      inline.children.unshift(box);
+    }
+  });
+  const tableOpen = md.renderer.rules.table_open || ((tokens,index,options,env,self) => self.renderToken(tokens,index,options));
+  md.renderer.rules.table_open = (...args) => '<div class="markdown-table">' + tableOpen(...args);
+  md.renderer.rules.table_close = () => '</table></div>\n';
+  return md;
 }
-const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(value => value.trim());
-const list = line => /^\s*(?:[-*]|\d+[.)])\s+/.test(line);
-const heading = line => /^(#{1,6})[ \t]+\S/.test(line);
+const ordinary = parser(false); const authored = parser(true);
 export function markdown(text, { preserveLineBreaks = false } = {}) {
-  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n'); let i = 0; const html = [];
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) { i++; continue; }
-    if (/^```/.test(line)) {
-      const block = []; i++; while (i < lines.length && !/^```/.test(lines[i])) block.push(lines[i++]); i++;
-      html.push('<pre><code>' + escape(block.join('\n')) + '</code></pre>'); continue;
-    }
-    if (heading(line)) { const match = line.match(/^(#{1,6})\s+(.+)$/); const level = match[1].length === 1 ? 'h2' : 'h3'; html.push('<' + level + '>' + inline(match[2]) + '</' + level + '>'); i++; continue; }
-    if (line.includes('|') && lines[i + 1] && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1]) && /^[\s|:\-]+$/.test(lines[i + 1])) {
-      const headers = cells(line); i += 2; const rows = [];
-      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) { rows.push(cells(lines[i++])); }
-      html.push('<div class="markdown-table"><table><thead><tr>' + headers.map(cell => '<th>' + inline(cell) + '</th>').join('') + '</tr></thead><tbody>' + rows.map(row => '<tr>' + headers.map((_, index) => '<td>' + inline(row[index] || '') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'); continue;
-    }
-    if (list(line)) {
-      const ordered = /^\s*\d/.test(line); const tag = ordered ? 'ol' : 'ul'; const items = [];
-      while (i < lines.length && list(lines[i]) && /^\s*\d/.test(lines[i]) === ordered) {
-        let item = lines[i++].replace(/^\s*(?:[-*]|\d+[.)])\s+/, '');
-        while (i < lines.length && lines[i].trim() && !list(lines[i]) && !heading(lines[i])) item += ' ' + lines[i++].trim();
-        items.push('<li>' + inline(item) + '</li>');
-      }
-      html.push('<' + tag + '>' + items.join('') + '</' + tag + '>'); continue;
-    }
-    if (/^\s*[-*_]{3,}\s*$/.test(line)) { html.push('<hr>'); i++; continue; }
-    const paragraph = [line]; i++;
-    while (i < lines.length && lines[i].trim() && !heading(lines[i]) && !list(lines[i]) && !/^```/.test(lines[i])) paragraph.push(lines[i++]);
-    html.push('<p>' + paragraph.map(inline).join(preserveLineBreaks ? '<br>' : ' ') + '</p>');
-  }
-  return html.join('');
+  const source = String(text || '');
+  // Keep pathological nesting visible instead of dropping text at the parser's limit.
+  if (/^(?:[ \t]*>[ \t]*){20}/m.test(source)) return '<pre><code>' + ordinary.utils.escapeHtml(source) + '</code></pre>';
+  return (preserveLineBreaks ? authored : ordinary).render(source).trim().replace(/>\n</g, '><');
 }
