@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { SharedTormie } from '../shared-tormie.mjs';
+
+function fixture() {
+ const store={data:{agents:[{id:'pi',kind:'pi',capabilities:{skills:[],connections:[]}}],records:[],runs:[],threads:[]},save(){}};
+ const calls=[];let epoch=1;const conversation=randomUUID(),remoteID=randomUUID();
+ const account={epoch:1,status:'signed_in',store,current:(value,owner)=>value===epoch&&owner===store,async signedInRequest(path,input={}){
+  calls.push({path,...structuredClone(input)});
+  if(path==='agents/tormie/space')return {space:{version:4,profile:{name:'Tormie',tagline:'A familiar thinking companion.'},skills:[{id:'s',name:'Read gently',enabled:true,instructions:'not projected'}],memory:[],links:[],soul:'private setting'},runtime:{configured:true,provider:'fixture',model:'synthetic'}};
+  if(path==='agents/tormie')return {agent:{id:'tormie',name:'Tormie'}};
+  if(path==='agents/tormie/conversation')return {conversation:{id:conversation}};
+  if(path==='conversations')return {conversation:{id:conversation}};
+  if(path==='messages')return {message:{id:input.body.id,conversation_id:input.body.conversation_id,sources:input.body.sources},run:{id:remoteID,agent_id:'tormie',conversation_id:conversation,status:'pending',space_version:4}};
+  if(path==='runs/'+remoteID+'/cancel')return {run:{id:remoteID,agent_id:'tormie',conversation_id:conversation,status:'cancelled',partial_text:''}};
+  if(path==='runs/'+remoteID)return {run:{id:remoteID,agent_id:'tormie',conversation_id:conversation,status:'complete',partial_text:'A synthetic reply.',space_version:4}};
+  throw new Error('Unexpected fixture route '+path);
+ }};
+ const bridge=new SharedTormie({account,publish(){},pollMs:1,timeoutMs:3000});
+ return {bridge,store,account,calls,conversation,remoteID,leave(){epoch++;account.epoch=epoch;account.status='signed_out';}};
+}
+function runFixture(f) {
+ const record={id:randomUUID(),version:2,text:'Synthetic original. Keep it exact.',cloud:true,syncState:'synced'};f.store.data.records.push(record);
+ const thread={id:randomUUID(),recordId:record.id,recordVersion:2,originalText:record.text,messages:[]};f.store.data.threads.push(thread);
+ const run={id:randomUUID(),recordId:record.id,recordVersion:2,threadId:thread.id,profile:{id:'tormie',kind:'tormie'},status:'queued',activity:[],artifacts:[],text:'',followup:null,requestText:'Help me think about this note.'};
+ thread.messages.push({role:'assistant',runId:run.id,text:''});f.store.data.runs.push(run);return {run,thread,record};
+}
+test('account discovery adds one built-in contact without importing private settings or changing Pi',async()=>{
+ const f=fixture(),before=structuredClone(f.store.data.agents[0]);await f.bridge.refresh(f.store,1);await f.bridge.refresh(f.store,1,{force:true});
+ assert.equal(f.store.data.agents.length,2);assert.deepEqual(f.store.data.agents.find(x=>x.id==='pi'),before);
+ const agent=f.store.data.agents.find(x=>x.kind==='tormie');assert.equal(agent.id,'tormie');assert.equal(agent.accountSetup.version,4);assert.equal(agent.accountSetup.skills[0].name,'Read gently');
+ assert.ok(!JSON.stringify(agent).includes('private setting'));assert.ok(!JSON.stringify(agent).includes('not projected'));
+ assert.equal(f.calls.filter(x=>x.path==='messages').length,0);
+});
+test('an explicit cloud request keeps exact source/version and stable payload while follow-ups reuse its account conversation',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run,thread,record}=runFixture(f);await f.bridge.execute(run,f.store,1);
+ const message=f.calls.find(x=>x.path==='messages');assert.equal(message.body.text,'Help me think about this note.');assert.deepEqual(message.body.sources,[{record_id:record.id,version:2,quote:record.text,purpose:'reference'}]);assert.equal(message.body.agent_id,'tormie');assert.equal(message.receipt,'mac-tormie-message-'+run.id);
+ assert.equal(run.status,'completed');assert.equal(run.text,'A synthetic reply.');assert.equal(run.accountSpaceVersion,4);assert.equal(thread.messages[0].text,run.text);assert.equal(record.text,'Synthetic original. Keep it exact.');
+ const second={...run,id:randomUUID(),status:'queued',remoteRunId:null,remoteRequest:null,followup:'A smaller first step?',activity:[],text:''};thread.messages.push({role:'assistant',runId:second.id,text:''});await f.bridge.execute(second,f.store,1);
+ assert.equal(f.calls.filter(x=>x.path==='agents/tormie/conversation').length,1);assert.equal(f.calls.filter(x=>x.path==='messages').at(-1).body.conversation_id,f.conversation);
+});
+test('a late discovery cannot add a contact to a departed account',async()=>{
+ const f=fixture();let finish;f.account.signedInRequest=()=>new Promise(resolve=>{finish=resolve;});const pending=f.bridge.refresh(f.store,1);f.leave();finish({agent:{id:'tormie'}});await pending;assert.equal(f.store.data.agents.length,1);
+});
+test('an unacknowledged cloud message is not silently retried and cancellation targets only the admitted run',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run}=runFixture(f);const request=f.account.signedInRequest.bind(f.account);f.account.signedInRequest=async(path,input)=>{if(path==='messages'){f.calls.push({path,...input});throw new Error('lost acknowledgement');}return request(path,input);};
+ await assert.rejects(f.bridge.execute(run,f.store,1),/not confirmed|uncertain/i);assert.equal(f.calls.filter(x=>x.path==='messages').length,1);assert.ok(run.remoteRequest.id);assert.equal(run.remoteRunId,undefined);
+ f.account.signedInRequest=request;run.remoteRunId=f.remoteID;run.remoteConversationId=f.conversation;await f.bridge.cancel(run,f.store,1);assert.equal(run.status,'cancelled');assert.equal(f.calls.at(-1).path,'runs/'+f.remoteID+'/cancel');
+});
+
+test('a new capture proceeds when synchronization replaces its pending cache object',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run,record}=runFixture(f);record.syncState='pending';let waits=0;
+ f.bridge.wait=async()=>{waits++;if(waits===1)f.store.data.records=[{...record,syncState:'synced'}];else if(!f.calls.some(x=>x.path==='messages'))throw new Error('Still waiting on the replaced pending record');};
+ await f.bridge.execute(run,f.store,1);assert.equal(run.status,'completed');assert.equal(f.calls.filter(x=>x.path==='messages').length,1);assert.equal(record.syncState,'pending');
+});
+
+test('Stop during admission accepts an already-completed authoritative cancellation receipt',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run,thread}=runFixture(f);const original=f.account.signedInRequest.bind(f.account);let resolveAdmission,posted;
+ const reached=new Promise(resolve=>{posted=resolve;});
+ f.account.signedInRequest=async(path,input,epoch)=>{if(path==='messages'){const response=await original(path,input,epoch);posted();return new Promise(resolve=>{resolveAdmission=()=>resolve(response);});}if(path.endsWith('/cancel'))return {run:{id:f.remoteID,agent_id:'tormie',conversation_id:f.conversation,status:'complete',partial_text:'Finished just before Stop.',space_version:4,memory_sources:[]}};return original(path,input,epoch);};
+ const running=f.bridge.execute(run,f.store,1);await reached;await f.bridge.cancel(run,f.store,1);resolveAdmission();await running;
+ assert.equal(run.status,'completed');assert.equal(run.text,'Finished just before Stop.');assert.ok(run.finishedAt);assert.equal(thread.messages[0].text,run.text);
+});
+test('account Memory evidence remains distinct from the user-selected card source',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run}=runFixture(f);const original=f.account.signedInRequest.bind(f.account);const ref={record_id:randomUUID(),version:3,quote:'An explicitly saved synthetic Memory source.',source_hash:'synthetic-hash'};
+ f.account.signedInRequest=async(path,input,epoch)=>{const result=await original(path,input,epoch);if(path==='runs/'+f.remoteID)result.run.memory_sources=[ref];return result;};
+ await f.bridge.execute(run,f.store,1);assert.deepEqual(run.memorySources,[ref]);assert.equal(run.remoteRequest.sources.length,1);assert.notEqual(run.remoteRequest.sources[0].record_id,ref.record_id);
+});

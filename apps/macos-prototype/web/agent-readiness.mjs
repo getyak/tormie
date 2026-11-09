@@ -11,6 +11,11 @@ export function agentReadiness(agent, host = {}, runs = []) {
   const inProgress = all.findLast(run => working.has(run.status));
   if (inProgress) return { ...evidence, text: inProgress.status === 'awaiting_approval' ? 'Needs your approval' : inProgress.status === 'cancel_requested' ? 'Stopping…' : inProgress.agentRevision !== agent.revision ? 'Working with earlier setup' : inProgress.status === 'queued' ? 'Waiting' : 'Working', tone: 'running' };
   if (!agent.enabled) return { ...evidence, text: 'Paused', tone: 'offline' };
+  if (agent.kind === 'tormie') {
+    if (agent.accountSetup?.status !== 'ready') return {...evidence,text:'Needs account connection',tone:'offline'};
+    if (['failed','interrupted'].includes(latest?.status)) return {...evidence,text:'Last try needs attention',tone:'failed'};
+    return {...evidence,text:successful.length?'Last reply succeeded':'Account connected',tone:successful.length?'sage':'offline'};
+  }
   if (host.checking) return { ...evidence, text: 'Checking connection', tone: 'offline' };
   if (!host.connected) return { ...evidence, text: 'Needs connection', tone: 'offline' };
   if (['failed', 'interrupted'].includes(latest?.status)) return { ...evidence, text: 'Last try needs attention', tone: 'failed' };

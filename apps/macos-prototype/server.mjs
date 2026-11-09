@@ -13,6 +13,7 @@ import { MCPService } from './mcp-service.mjs';
 import { SessionVault } from './session-vault.mjs';
 import { AccountSync } from './account-sync.mjs';
 import { LocalStore, readingRecord } from './local-store.mjs';
+import { SharedTormie, defaultCardRequest } from './shared-tormie.mjs';
 import { selectedPiTools, selectedSkillInstructions } from './pi-environment.mjs';
 import { PiRPC, isolatedArgs, discoverPi } from './pi-rpc.mjs';
 import { inWorkspace, validateWorkspace, recordTags } from './path-guard.mjs';
@@ -42,6 +43,8 @@ function serviceClient(ownerStore) {
 }
 const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) => store === ownerStore && account.epoch === epoch && ['demo','signed_in'].includes(account.status), publish, call: (connection, input, ownerStore) => serviceClient(ownerStore).call(connection, input) });
 
+const sharedTormie = new SharedTormie({account,publish});
+
 function snapshot() {
   const visible = account.status === 'demo' || (account.status === 'signed_in' && account.store === store);
   const base = visible ? store.snapshot(host) : { localPrototype: false, host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
@@ -50,6 +53,7 @@ function snapshot() {
 function publish(targetStore = store) {
   targetStore.save(); if (targetStore !== store) return;
   const data = snapshot();
+  if (account.status === 'signed_in' && account.store === store) void sharedTormie.refresh(store, account.epoch);
   for (const peer of peers) {
     if (peer.key !== account.workspaceKey || peer.epoch !== account.epoch) {
       peer.response.write('event: workspace_changed\ndata: ' + JSON.stringify({ account: account.public() }) + '\n\n'); peer.response.end(); peers.delete(peer); continue;
@@ -137,7 +141,7 @@ function createAgent(input) {
 function findThread(record, agent) {
   let thread = store.data.threads.find(t => t.recordId === record.id && t.recordVersion === record.version && t.agentId === agent.id && t.agentRevision === agent.revision && (!t.profile?.skillPaths?.length || t.profile.capabilitySnapshot));
   if (!thread) {
-    thread = { id: randomUUID(), recordId: record.id, recordVersion: record.version, originalText: record.text, synthetic: record.synthetic === true, agentId: agent.id, agentRevision: agent.revision, profile: freezeCapabilities(store, agent), messages: [], sessionFile: null };
+    thread = { id: randomUUID(), recordId: record.id, recordVersion: record.version, originalText: record.text, synthetic: record.synthetic === true, agentId: agent.id, agentRevision: agent.revision, profile: agent.kind === 'tormie' ? structuredClone(agent) : freezeCapabilities(store, agent), messages: [], sessionFile: null };
     store.data.threads.push(thread);
   }
   return thread;
@@ -150,15 +154,17 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
     const old = store.data.runs.find(run => run.threadId === thread.id);
     if (old) return old;
   }
-  validateFrozenCapabilities(store, thread.profile || agent, agent);
+  if (agent.kind !== 'tormie') validateFrozenCapabilities(store, thread.profile || agent, agent);
+  else if (account.status !== 'signed_in' || account.store !== store || agent.accountSetup?.status !== 'ready') throw error('Connect your Tormie account before asking for a reply.');
   const receipt = String(input.receipt || randomUUID());
   if (receipt.length > 150) throw error('Invalid request identity.');
   if (store.data.receipts[receipt]) return store.require('runs', store.data.receipts[receipt]);
-  if (store.data.runs.some(run => run.threadId === thread.id && activeStates.has(run.status))) throw error('Pi is already working on this record.', 409);
+  if (store.data.runs.some(run => run.threadId === thread.id && activeStates.has(run.status))) throw error('This Agent is already working on this record.', 409);
   const followup = mode === 'followup' ? validText(input.text, 'Follow-up', 12000) : null;
   const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id, agentRevision: thread.agentRevision,
     kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [],
-    profile: structuredClone(thread.profile || agent), followup };
+    profile: structuredClone(thread.profile || agent), followup, ...(agent.kind === 'tormie' ? {requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
+  if (agent.kind === 'tormie' && !followup && input.text) thread.messages.push({ id: randomUUID(), role: 'user', text: run.requestText, runId: run.id, at: run.createdAt });
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
   thread.messages.push({ id: randomUUID(), role: 'assistant', text: '', runId: run.id, at: run.createdAt });
   store.data.runs.push(run); store.data.receipts[receipt] = run.id; queue.push({ id: run.id, store }); publish();
@@ -190,6 +196,7 @@ async function sessionFor(thread, agent, ownerStore) {
 }
 
 async function execute(run, ownerStore) {
+  if (run.profile.kind === 'tormie') return sharedTormie.execute(run, ownerStore, account.epoch);
   const agent = run.profile; const thread = ownerStore.require('threads', run.threadId);
   validateFrozenCapabilities(ownerStore, agent, ownerStore.require('agents', agent.id));
   run.status = 'starting'; capabilityRuntime.begin(run, ownerStore, account.epoch); publish(ownerStore);
@@ -288,6 +295,7 @@ async function drain() {
 async function cancel(run) {
   if (!activeStates.has(run.status)) return;
   if (run.status === 'queued') { run.status = 'cancelled'; run.finishedAt = new Date().toISOString(); publish(); return; }
+  if (run.profile?.kind === 'tormie') return sharedTormie.cancel(run, store, account.epoch);
   run.status = 'cancel_requested'; capabilityRuntime.end(run); publish();
   const rpc = sessions.get(run.threadId);
   if (rpc && !rpc.closed) { await rpc.command('clear_queue'); await rpc.command('abort'); }
@@ -380,7 +388,7 @@ async function route(method, path, input, query, context) {
   }
   if (connectionMatch && method === 'DELETE' && !connectionMatch[2]) { connectionOperations.invalidate(store, connectionMatch[1]); const connection = disconnectConnection(store, connectionMatch[1]); capabilityRuntime.reconcile(store); publish(); if (connection.authType === 'bearer') await connectionSecret(store, connection.id, 'clear'); if (!current()) throw error('The workspace changed.',409); return snapshot(); }
   const abilitiesMatch = path.match(/^\/api\/agents\/([^/]+)\/capabilities$/);
-  if (abilitiesMatch && method === 'PATCH') { setAgentCapabilities(store, abilitiesMatch[1], input); capabilityRuntime.reconcile(store); publish(); return snapshot(); }
+  if (abilitiesMatch && method === 'PATCH') { if (store.require('agents',abilitiesMatch[1]).kind === 'tormie') throw error('Tormie uses the Skills and permissions saved in your account.'); setAgentCapabilities(store, abilitiesMatch[1], input); capabilityRuntime.reconcile(store); publish(); return snapshot(); }
   const decisionMatch = path.match(/^\/api\/runs\/([^/]+)\/tools\/([^/]+)\/decision$/);
   if (decisionMatch && method === 'POST') { capabilityRuntime.decide(store, decisionMatch[1], decisionMatch[2], input.approved); return snapshot(); }
   if (method === 'GET' && path === '/api/records/page') {
@@ -407,12 +415,14 @@ async function route(method, path, input, query, context) {
     const run = admit(sample, agent, { receipt: 'example-' + agent.id + '-' + sample.id });
     return { recordId: sample.id, threadId: run.threadId, runId: run.id, state: snapshot() };
   }
+  if (method === 'POST' && path === '/api/agents/tormie/refresh') { await sharedTormie.refresh(store, context.epoch, {force:true}); return snapshot(); }
   if (method === 'GET' && path === '/api/state') return snapshot();
   if (method === 'POST' && path === '/api/discover') { await checkConnection(); return snapshot(); }
   if (method === 'POST' && path === '/api/agents') { const agent = createAgent(input); return { agentId: agent.id, state: snapshot() }; }
   const agentMatch = path.match(/^\/api\/agents\/([^/]+)$/);
   if (method === 'PATCH' && agentMatch) {
     const current = store.require('agents', agentMatch[1]);
+    if (current.kind === 'tormie' && Object.keys(input).some(key => !['enabled'].includes(key))) throw error('Tormie uses your shared account setup. Local Pi settings do not apply to it.');
     const agent = structuredClone(current);
     if (typeof input.enabled === 'boolean') {
       agent.enabled = input.enabled;
@@ -541,7 +551,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/writing.css': 'writing.css' };
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/writing.css': 'writing.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);

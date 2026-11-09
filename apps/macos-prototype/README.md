@@ -1,6 +1,6 @@
 # Tormie Pi macOS prototype
 
-A runnable macOS preview for shared-account records and the record → personal Agent → reply → file → follow-up flow. It uses real Pi RPC, a shared HTML/CSS/ES-module interface and a small native AppKit/WebKit window. No new package dependencies or production API/database migrations are included.
+A runnable macOS preview for the built-in account Tormie, shared-account records and the record → personal Agent → reply → file → follow-up flow. It uses real Pi RPC, a shared HTML/CSS/ES-module interface and a small native AppKit/WebKit window. No new package dependencies or production API/database migrations are included.
 
 ## Run
 
@@ -46,6 +46,14 @@ Synchronization, restoration and remote/imported records never invoke Pi, captur
 
 Stop remains Stopping until Pi settles. A failed or interrupted run retains its partial reply and confirmed file writes. Changing a contact applies to new conversations, while existing threads retain their environment revision. Editing a record preserves old versions and does not run an Agent automatically. Reopening or re-inviting an already admitted conversation reuses its receipt; Ask again is a deliberate new run. Existing Pi conversations are not read. Signed-in originals come from the selected owned Tormie account; the explicit example workspace remains local.
 
+## Built-in account Tormie
+
+A verified signed-in account automatically adds its real Tormie contact before local Pi contacts. It reads identity, model readiness, saved setup version and enabled Skill names from the shared Agent module. Its profile uses the existing companion artwork and says Your account; Pi remains On My Mac. Pausing Tormie here pauses this Mac’s entry only.
+
+From an existing card, choose Tormie and review the editable request before Ask Tormie. The original is attached separately as an exact-version reference. Ordinary requests and follow-ups use the existing account conversation, so they retain the product Agent’s usual account context and saved setup. The service freezes setup for each reply, and the Mac displays that actual version. Source-bearing account Memory is inspectable separately from the selected original. The Mac reads account configuration here; editing it remains available in the existing iPhone/Web account settings. Local Library grants are not copied to the cloud contact, and this adapter does not enable cloud tools.
+
+Try an example creates a new synthetic record and an isolated account conversation. It requires no enabled saved Memory in the test account and refreshes the setup immediately before dispatch. New captures wait for their acknowledged upload. Cloud status and partial text come from the service; cancellation accepts authoritative completed/failed/cancelled outcomes. An uncertain request or status is never silently retried. Closing the Mac during an unfinished cloud reply leaves local evidence unconfirmed; inspect the account conversation before requesting another run.
+
 ## Skills and service connections
 
 Library stores reusable Skills and connections for the signed-in workspace on this Mac. Create an instruction Skill or import a selected SKILL.md, then choose it in an Agent’s Abilities. Editing a Skill creates a new version; existing Agent selections and conversations keep their previous versions. Use the explicit Update action and Save abilities to apply a version to new conversations. Imported instructions do not install referenced scripts or global Harness extensions.
@@ -69,11 +77,11 @@ npm run check
 
 The focused tests cover path normalization/traversal and symlinks, protected original/storage paths, immutable sources, uncertain recovery, Host/Origin boundaries, duplicate invitation, one active run, environment revision ownership, same-session follow-up, exact tag reception, Save only, cancellation before dispatch and while running, verified partial outputs, and failed model-initialization recovery. Their Pi fixture performs no network/model requests. Real-provider acceptance is recorded separately from fixture checks.
 
-The latest November 9 run, including the note-list filter fix, passed all 102 Mac prototype tests. Repository-wide `npm run check` passed, and `npm test` passed 471 checks with one existing owner-private resident-overlay check skipped. Real-provider/native acceptance and the fresh review findings are recorded in [the delivery record](../../docs/macos-capability-library-2026-11-09.md).
+The latest November 9 run, including the note-list filter fix, passed all 112 Mac prototype tests. Repository-wide `npm run check` passed, and `npm test` passed 471 checks with one existing owner-private resident-overlay check skipped. Real-provider/native acceptance and the fresh review findings are recorded in [the delivery record](../../docs/macos-capability-library-2026-11-09.md).
 
 ## Boundaries and next integration
 
-Only Pi is executable in this slice. This Mac preview now shares existing iOS account authentication and original-record synchronization. The existing Web/iPhone application code and shared API/database are unchanged. Built-in cloud Tormie, other harnesses, phone-driven local dispatch and Pi reply/file synchronization remain separate integration work. No unsupported contact is shown as connected. Selected Pi resources are explicit; global Pi extensions, arbitrary shell tools and MCP services are not silently inherited.
+The built-in account Tormie and local Pi are executable in this slice. This Mac preview now shares existing iOS account authentication and original-record synchronization. The existing Web/iPhone application code and shared API/database are unchanged. Other local harnesses, phone-driven local dispatch, cloud-tool approvals from this Mac and Pi reply/file synchronization remain separate integration work. No unsupported contact is shown as connected. Selected Pi resources are explicit; global Pi extensions, arbitrary shell tools and MCP services are not silently inherited.
 
 The native shell hosts a reusable shared workspace UI that can also run at the printed loopback URL. The local helper should then become an account-paired host adapter behind the existing owned Agent module, preserving record-version and thread identities. The prototype’s local JSON is acceptance storage, not a proposed replacement for Tormie’s current shared service.
 

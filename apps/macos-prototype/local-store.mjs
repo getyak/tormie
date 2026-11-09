@@ -40,7 +40,7 @@ export class LocalStore {
   snapshot(host) {
     return {
       localPrototype: true, host, library: publicLibrary(this),
-      agents: this.data.agents.map(({ skillPaths, ...agent }) => ({ ...agent, skills: agentAbilities(this, agent).skills.filter(x => x.enabled).map(x => x.name), abilities: agentAbilities(this, agent), skillCount: agent.capabilities?.skills.filter(x => x.enabled).length ?? skillPaths?.length ?? 0 })),
+      agents: this.data.agents.map(({ skillPaths, ...agent }) => ({ ...agent, skills: agent.kind === 'tormie' ? (agent.accountSetup?.skills || []).filter(x => x.enabled).map(x => x.name) : agentAbilities(this, agent).skills.filter(x => x.enabled).map(x => x.name), abilities: agentAbilities(this, agent), skillCount: agent.kind === 'tormie' ? (agent.accountSetup?.skills || []).filter(x => x.enabled).length : agent.capabilities?.skills.filter(x => x.enabled).length ?? skillPaths?.length ?? 0 })),
       recordsRevision: this.recordsRevision, records: this.data.records.slice(0, 80), recordsTotal: this.data.records.length, hasMoreRecords: this.data.records.length > 80,
       threads: this.data.threads.map(({ sessionFile, profile, ...thread }) => ({...thread,requiresNewConversation:Boolean(profile?.skillPaths?.length&&!profile.capabilitySnapshot)})),
       runs: this.data.runs.map(({ profile, ...run }) => ({ ...run, agentRevision: run.agentRevision ?? profile?.revision, model: profile ? { provider: profile.provider, id: profile.model } : undefined,

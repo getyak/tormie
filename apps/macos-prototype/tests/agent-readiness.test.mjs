@@ -29,3 +29,9 @@ test('editing or pausing never hides an earlier run that can still be working', 
   runs[0].status = 'cancel_requested';
   assert.equal(agentReadiness({ ...agent, enabled: false }, { connected: true }, runs).text, 'Stopping…');
 });
+
+test('the built-in account Agent is independent of local Pi availability',()=>{
+ const agent={id:'tormie',kind:'tormie',revision:1,enabled:true,accountSetup:{status:'ready'}};
+ assert.equal(agentReadiness(agent,{connected:false,checking:true}).text,'Account connected');
+ assert.equal(agentReadiness({...agent,accountSetup:{status:'unavailable'}},{connected:true}).text,'Needs account connection');
+});
