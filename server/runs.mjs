@@ -547,7 +547,7 @@ export class RunService {
       const choice = value.choices[0];
       if (!choice) return;
       if (choice.delta?.function_call || (choice.delta?.tool_calls && !toolsAllowed)) throw failure('provider_tools_unavailable', 'The reply requested a tool that is not available.');
-      if(choice.delta?.reasoning_content!==undefined){
+      if(choice.delta?.reasoning_content!==undefined&&choice.delta.reasoning_content!==null){
         if(typeof choice.delta.reasoning_content!=='string'||Buffer.byteLength(reasoning+choice.delta.reasoning_content)>512000)throw failure('provider_protocol','The model stream could not be read safely.');
         reasoning+=choice.delta.reasoning_content;
       }
