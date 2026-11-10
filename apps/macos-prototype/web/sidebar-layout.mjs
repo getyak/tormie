@@ -120,7 +120,7 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
     const doc = shell.ownerDocument;
     if (doc.querySelector('dialog[open], [aria-modal="true"], .mention-popover:not([hidden]), .mention-menu:not([hidden]), .mention-picker:not([hidden]), [data-mention-popover]:not([hidden])')) return;
     if (!peek && !(mode === 'drawer' && open)) return;
-    event.preventDefault(); const returnFocus = mode === 'drawer' && sidebar.contains(doc.activeElement); dismiss();
+    event.preventDefault(); const returnFocus = mode === 'drawer' && (sidebar.contains(doc.activeElement) || doc.activeElement === scrim); dismiss();
     if (returnFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
   }
   function on(target, name, listener) { target.addEventListener(name, listener); listeners.push(() => target.removeEventListener(name, listener)); }
