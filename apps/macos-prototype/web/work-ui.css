@@ -105,7 +105,7 @@
 
 /* Workspace chrome: hierarchy through type, whitespace and paper surfaces. */
 :root { --field:#f2f4ef; --sidebar:#f8f9f6; --ink:#293127; --secondary:#626d5e; }
-.shell:not(.sidebar-hidden):not(.quick-note) { grid-template-columns:236px minmax(0,1fr); }
+
 .sidebar { display:grid; grid-template-rows:minmax(0,1fr) auto; gap:16px; padding:22px 12px 12px; overflow:hidden; }
 .sidebar-scroll { min-height:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#cbd3c4 transparent; padding:0 2px 12px; }
 .sidebar-scroll:focus-visible { outline-offset:-2px; border-radius:10px; }
@@ -167,7 +167,7 @@
 .record-work .feedback-meta { font-size:12px; }
 @media (hover:none) { .record-actions .icon-button:not(:last-child),.record-actions .icon-button:first-child { opacity:1; } }
 @media (max-width:979px) {
-  .shell:not(.sidebar-hidden):not(.quick-note) { grid-template-columns:minmax(0,1fr); }
+
   .sidebar { display:none; }
   .sidebar-open>.sidebar { display:grid; width:252px; max-width:calc(100vw - 44px); padding-top:20px; box-shadow:12px 0 45px #27331c18; }
 }

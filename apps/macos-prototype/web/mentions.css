@@ -75,3 +75,24 @@
 .cap-source-link{display:block;border:0;background:#eef3ef;color:#375a4b;border-radius:6px;padding:7px 9px;margin:6px 0;text-align:left;font-size:12px;cursor:pointer;width:100%;overflow-wrap:anywhere}
 @media(max-width:650px){.capture.has-recipients #capture-routing{flex-basis:100%;order:3}.capture-key{display:none}.mention-option{gap:9px;padding:9px 8px}.mention-location{display:none}.mention-option-end{max-width:33%;gap:5px}.mention-picker-footer{gap:10px}}
 @media(max-width:420px){.mention-avatar{width:30px;height:30px}.mention-availability{font-size:9px}.mention-enter{display:none}.mention-picker-heading{padding-inline:13px}.mention-recipient-name{max-width:190px}}
+
+/* Stable paper glyphs are decorative; contact names and owned IDs are authoritative. */
+.agent-identity.is-glyph { background:transparent; border-radius:0; box-shadow:none; }
+.agent-identity.is-glyph[data-tone=sage] { --avatar-ink:#5d8d70; }
+.agent-identity.is-glyph[data-tone=clay] { --avatar-ink:#b87942; }
+.agent-identity.is-glyph[data-tone=ink] { --avatar-ink:#54858f; }
+.agent-identity.is-glyph[data-tone=plum] { --avatar-ink:#9d6394; }
+.agent-identity.is-glyph[data-tone=sand] { --avatar-ink:#ad8435; }
+.agent-glyph { width:100%; height:100%; overflow:visible; transition:transform 150ms ease; }
+.agent-nav:hover .agent-glyph { transform:translateY(-1px) rotate(-4deg); }
+.agent-nav:hover .agent-glyph-eyes { transform-box:fill-box; transform-origin:center; animation:agent-glyph-blink 420ms ease 1; }
+@keyframes agent-glyph-blink { 0%,100% { transform:scaleY(1); } 48%,62% { transform:scaleY(.25); } }
+@media(prefers-reduced-motion:reduce) { .agent-glyph { transition:none; } .agent-nav:hover .agent-glyph { transform:none; } .agent-nav:hover .agent-glyph-eyes { animation:none; } }
+
+.agent-identity .agent-glyph,.mention-recipient .agent-glyph { stroke:none; fill:none; }
+.agent-nav-copy { display:flex; flex:1; min-width:0; flex-direction:column; gap:3px; text-align:left; }
+.agent-nav-copy .name { flex:none; font-size:13px; font-weight:550; line-height:1.35; }
+.agent-nav-caption { font-size:11px; line-height:1.3; color:#7b8175; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.agent-group .agent-nav:not(.add-agent) { min-height:52px; gap:11px; padding-block:8px; }
+.agent-nav-avatar { width:31px; height:31px; }
+.agent-nav .local-glyph { opacity:.5; }

@@ -53,8 +53,11 @@ test('contact picker presents shared identity, one-line purpose and honest statu
  const html=mentionPickerMarkup([person],0,'reply');
  assert.match(html,/mention-description/);assert.match(html,/Compare sources &lt;script&gt;/);assert.doesNotMatch(html,/<script>/);
  assert.match(html,/mention-picker-footer/);assert.match(html,/data-availability="attention"/);assert.match(html,/aria-label="Choose an Agent"/);
- const identity=agentIdentityMarkup(person);assert.ok(html.includes(identity));assert.match(identity,/data-tone=/);assert.match(identity,/>R</);
- assert.equal(agentIdentityMarkup({...person,name:'Renamed'}).match(/data-tone="([^"]+)/)[1],identity.match(/data-tone="([^"]+)/)[1]);
+ const identity=agentIdentityMarkup(person);assert.ok(html.includes(identity));assert.match(identity,/data-tone=/);assert.match(identity,/<svg/);assert.match(identity,/agent-glyph/);
+ assert.equal(agentIdentityMarkup({...person,name:'Renamed'}),identity,'a rename must retain the same decorative identity');
+ assert.notEqual(agentIdentityMarkup({...person,id:'another-owned-agent'}),identity);
+ assert.match(agentIdentityMarkup({id:'tormie',kind:'tormie',name:'Tormie'}),/src="\/wave.png"/);
+ assert.doesNotMatch(agentIdentityMarkup({id:'<unsafe>',kind:'<svg onload=x>',name:'<img src=x>'}),/<svg onload|<img src=x>/);
 });
 
 test('selected recipients render as composer-internal identity pills with adjacent switch and remove controls',async()=>{

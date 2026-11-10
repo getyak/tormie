@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {chromium,webkit} from 'playwright';
+import {fixture} from './helpers/mac-surface.mjs';
+
+for(const engine of [chromium,webkit]) {
+  test(`${engine.name()}: full Mac writing grows naturally and keeps raw selection during sync and resizing`,async t=>{
+    const {page,state,errors,mutations}=await fixture(t,engine);
+    const editor=page.getByRole('textbox',{name:'New record',exact:true});
+    await editor.focus();
+    assert.equal(await page.locator('.capture').evaluate(node=>getComputedStyle(node).borderTopColor),'rgb(39, 151, 87)');
+    const empty=await page.locator('.capture').boundingBox();
+    const text=Array.from({length:44},(_,i)=>`Synthetic paragraph ${i}. 你好 🦦 — an original thought with room to grow.`).join('\n\n');
+    await editor.fill(text);
+    await page.waitForFunction(()=>document.querySelector('.capture').getBoundingClientRect().height>1400);
+    const tall=await page.locator('.capture').boundingBox();assert.ok(tall.height>empty.height+1000);
+    assert.equal(await editor.evaluate(node=>getComputedStyle(node).overflowY),'visible');
+    const footer=await page.locator('.capture-footer').boundingBox();assert.ok(footer.y>=44&&footer.y+footer.height<=820);
+    await page.getByRole('button',{name:'Markdown source',exact:true}).click();
+    const source=page.getByRole('textbox',{name:'New record Markdown source',exact:true});
+    const exact=await source.inputValue();assert.match(exact,/Synthetic paragraph 43/);
+    await source.evaluate(node=>{node.focus({preventScroll:true});node.setSelectionRange(55,88,'backward');window.retainedRaw=node;document.querySelector('.records-pane').scrollTop=500;});
+    state.runs[1].text='Synthetic progress without a writing change.';
+    await page.evaluate(next=>window.emitSyntheticState(next),state);
+    await page.setViewportSize({width:1500,height:820});
+    assert.equal(await source.inputValue(),exact);
+    assert.deepEqual(await source.evaluate(node=>[node===window.retainedRaw,node===document.activeElement,node.selectionStart,node.selectionEnd,node.selectionDirection]),[true,true,55,88,'backward']);
+    const wide=await page.locator('.capture').boundingBox();assert.ok(wide.width>1000,'available Mac width is used');
+    await page.setViewportSize({width:900,height:600});
+    const narrow=await page.locator('.capture').boundingBox();assert.ok(wide.width>narrow.width+400);
+    await source.fill('Synthetic short draft.');
+    await page.waitForFunction(()=>document.querySelector('.capture').getBoundingClientRect().height<300);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    state.records.find(item=>item.id==='ordinary').text=text;state.recordsRevision='long-saved-original';
+    await page.evaluate(next=>window.emitSyntheticState(next),state);
+    await page.waitForFunction(()=>document.querySelector('[data-record="ordinary"] .record-body').getBoundingClientRect().height>1400);
+    assert.equal(await page.locator('[data-record="ordinary"] .record-body').evaluate(node=>node.classList.contains('clamped')),false,'saved originals open completely by default');
+    await page.getByRole('button',{name:'Show less',exact:true}).click();
+    assert.equal(await page.locator('[data-record="ordinary"] .record-body').evaluate(node=>node.classList.contains('clamped')),true,'collapsing a note remains deliberate');
+    assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+  });
+
+  test(`${engine.name()}: sidebar drag retains the actual writer and defers sync, then rail preview leaves the content still`,async t=>{
+    const {page,state,errors,mutations}=await fixture(t,engine);
+    const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic draft with exact selection.');
+    await editor.evaluate(node=>{window.retainedLive=node;const range=document.createRange();range.setStart(node.firstChild.firstChild||node.firstChild,3);range.collapse(true);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);});
+    const selection=await editor.evaluate(()=>getSelection().anchorOffset);
+    const separator=page.getByRole('separator',{name:'Resize sidebar',exact:true}),box=await separator.boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+100);await page.mouse.down();await page.mouse.move(320,box.y+100,{steps:8});
+    assert.equal(await page.locator('.shell').getAttribute('data-sidebar-dragging'),'true');
+    state.runs[1].text='Synthetic sync during drag.';await page.evaluate(next=>window.emitSyntheticState(next),state);
+    assert.equal(await editor.evaluate(node=>node===window.retainedLive&&node===document.activeElement),true);
+    await page.mouse.up();await page.waitForFunction(()=>!document.querySelector('.shell').dataset.sidebarDragging);
+    await page.waitForTimeout(60);
+    assert.equal(await editor.evaluate(node=>node===window.retainedLive&&node===document.activeElement),true);
+    assert.equal(await editor.evaluate(()=>getSelection().anchorOffset),selection);
+    assert.equal(await editor.innerText(),'Synthetic draft with exact selection.');
+    assert.ok(Number(await separator.getAttribute('aria-valuenow'))>=315);
+    const next=await separator.boundingBox();await page.mouse.move(next.x+next.width/2,next.y+100);await page.mouse.down();await page.mouse.move(140,next.y+100,{steps:8});await page.mouse.up();
+    await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='rail');
+    const preference=await page.evaluate(()=>JSON.parse(localStorage.getItem('tormie.macos.sidebar.v1')));assert.deepEqual(Object.keys(preference).sort(),['collapsed','width']);assert.equal(preference.collapsed,true);
+    const bounds=await page.locator('.workspace').boundingBox();
+    await page.mouse.move(25,200);await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='peek');
+    assert.deepEqual(await page.locator('.workspace').boundingBox(),bounds);
+    await page.mouse.move(700,300);await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='rail');
+    await page.locator('.nav [data-page="records"]').focus();await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='peek');
+    await page.keyboard.press('Escape');await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='rail');
+    await page.reload();await editor.waitFor();assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'rail');
+    await page.setViewportSize({width:640,height:600});await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarMode==='drawer');
+    await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();await page.getByRole('button',{name:'Open Settings',exact:true}).waitFor();
+    await page.keyboard.press('Escape');await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='closed');
+    assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+  });
+}

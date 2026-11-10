@@ -106,10 +106,17 @@ export function removeMentionRecipient(input, id) {
 export function agentIdentityMarkup(agent = {}) {
   const key=String(agent.id||agent.kind||'agent');let value=2166136261;
   for(const point of key){value^=point.codePointAt(0);value=Math.imul(value,16777619);}
-  const tone=agent.kind==='tormie'?'sage':['sage','clay','ink','plum','sand'][(value>>>0)%5];
-  const name=String(agent.name||'Agent').trim();
-  const initial=/^(?:pi|π)(?:\b|\s|·)/iu.test(name)?'π':Array.from(name)[0]?.toLocaleUpperCase()||'A';
-  return '<span class="agent-identity" data-tone="'+tone+'" data-kind="'+esc(agent.kind||'personal')+'" aria-hidden="true">'+(agent.kind==='tormie'?'<img src="/wave.png" alt="">':esc(initial))+'</span>';
+  const seed=value>>>0,tone=agent.kind==='tormie'?'sage':['sage','clay','ink','plum','sand'][seed%5];
+  if(agent.kind==='tormie')return '<span class="agent-identity" data-tone="sage" data-kind="tormie" aria-hidden="true"><img src="/wave.png" alt=""></span>';
+  const shapes=[
+    'M12 4 28 3q9 0 9 10l-1 15q-1 9-10 9l-15-2q-8-1-8-10l1-12q0-7 8-9Z',
+    'M10 6q9-7 19 0l6 7q7 11-3 20-10 8-22 1l-6-8q-5-10 6-20Z',
+    'M15 3h10q6 0 8 6l4 12q2 7-5 11l-10 6q-7 3-12-5L4 23q-4-9 4-15Z',
+    'M12 4h16q9 0 9 11v11q0 11-12 11H15Q3 37 3 25v-9q0-10 9-12Z',
+    'M13 4q7-3 13 2l9 9q5 6 0 13l-8 8q-6 5-13 0l-9-8q-5-6-1-13Z'
+  ];
+  const shape=shapes[(seed>>>8)%shapes.length];
+  return '<span class="agent-identity is-glyph" data-tone="'+tone+'" data-kind="'+esc(agent.kind||'personal')+'" aria-hidden="true"><svg class="agent-glyph" viewBox="0 0 40 40" fill="none" focusable="false"><path d="'+shape+'" fill="currentColor"/><path d="m27 7 5 6-6-1Z" fill="white" opacity=".28"/><g class="agent-glyph-eyes" fill="white"><rect x="13" y="15" width="4" height="8" rx="2"/><rect x="23" y="15" width="4" height="8" rx="2"/></g></svg></span>';
 }
 
 export function recipientStripMarkup({recipients=[],envelope={},composer='capture',version}={}) {
