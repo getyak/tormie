@@ -32,7 +32,7 @@ async function fixture(t){
 test('internal Account and Records close exit the host, and later pages use a visible clean mount',async t=>{
   const page=await fixture(t);
   await page.evaluate(()=>desktop.open('settings'));
-  await page.locator('[data-close-settings]').click();await page.waitForFunction(()=>!document.querySelector('dialog'));
+  await page.locator('[data-workspace-close]').click();await page.waitForFunction(()=>!document.querySelector('dialog'));
   await page.evaluate(()=>desktop.open('capture'));
   await page.getByRole('textbox',{name:'Note Markdown source',exact:true}).waitFor({state:'visible'});
   assert.equal(await page.locator('.desktop-workspace-content').evaluate(node=>node.hidden||node.classList.contains('account-settings')),false);

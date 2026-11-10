@@ -7,3 +7,12 @@
 .desktop-workspace-content{height:calc(100% - 82px);overflow:auto;padding:24px;box-sizing:border-box}
 .desktop-workspace-content button:focus-visible,.desktop-workspace-heading button:focus-visible{outline:2px solid #52624b;outline-offset:2px}
 @media(max-width:600px){.desktop-workspace-dialog{width:100vw;height:100dvh;border-radius:0}.desktop-workspace-heading{gap:8px;padding:8px;flex-wrap:wrap}.desktop-workspace-heading strong{display:none}.desktop-workspace-heading nav{order:2;width:100%}.desktop-workspace-heading [data-workspace-close]{margin-left:auto}.desktop-workspace-content{padding:16px;height:calc(100% - 105px)}}
+.desktop-workspace-dialog[data-workspace-kind=settings] { width:min(860px,calc(100vw - 40px));height:min(670px,calc(100dvh - 48px));display:flex;flex-direction:column;border:1px solid #e2e7db;border-radius:17px;box-shadow:0 18px 70px #20302024; }
+.desktop-workspace-dialog[data-workspace-kind=settings]::backdrop { background:#25302526; }
+[data-workspace-kind=settings] .desktop-workspace-heading { min-height:52px;flex:none;padding:8px 18px;border:0;background:#f8f9f5;gap:12px; }
+[data-workspace-kind=settings] [data-workspace-title] { display:block;font-size:14px;font-weight:600; }
+[data-workspace-kind=settings] [data-workspace-close] { margin-left:auto;min-height:32px;padding:5px 10px;font-size:12px;color:#687763; }
+.desktop-workspace-heading [hidden] { display:none; }
+[data-workspace-kind=settings] .desktop-workspace-content { flex:1;min-height:0;height:auto;overflow:hidden;padding:0; }
+[data-workspace-kind=settings] .account-settings,[data-workspace-kind=settings] .as-layout { height:100%;min-height:0; }
+@media(max-width:680px) { .desktop-workspace-dialog[data-workspace-kind=settings] { width:calc(100vw - 20px);height:calc(100dvh - 20px);border-radius:13px; }.desktop-workspace-dialog[data-workspace-kind=settings] .desktop-workspace-heading { flex-wrap:nowrap; } }

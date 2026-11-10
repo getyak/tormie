@@ -1,17 +1,20 @@
+import {accountSettingsMarkup,settingsSections} from './account-settings-view.mjs';
 import { escapeHTML as esc } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 
 /** Passwords exist only in the submitted form/request. Provider authorization
  * and native completion are host-owned; this module never handles OAuth tokens. */
-export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal }) {
+export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings }) {
   let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', mutation = null, storage = drafts;
+  let section='account',passwordOpen=false,guideOpen=false;
   const options = () => ({ identity: structuredClone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
   function valid(token = revision) {
     if (disposed || token !== revision) return false;
     if (!identity || identityKey(identity) !== identityKey(workspaceIdentity(getIdentity()))) { revision++; root.replaceChildren(); root.textContent = 'Account changed. Reopen Account.'; return false; }
     return true;
   }
-  const monitor = setInterval(() => { if (identity && !disposed) valid(); }, 500);
+  const monitor = setInterval(() => { if (identity && !disposed&&valid()) updateDevice(); }, 500);
+  function updateDevice(){if(!deviceSettings||!valid())return;const value=deviceSettings.read();const sync=root.querySelector('[data-device-sync]');if(sync)sync.textContent=value.syncLabel||'Status unavailable';const error=root.querySelector('[data-device-error]');if(error){error.textContent=value.error||'';error.hidden=!value.error;}}
   function status(text) { message = text; const node = root.querySelector('[data-settings-status]'); if (node) node.textContent = text; }
   async function call(path, extra = {}, token = revision) {
     if (!valid(token)) throw new Error('Account changed. Reopen Account.');
@@ -42,10 +45,21 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   function render() {
     if (!valid()) return;
     root.hidden = false; root.classList.add('account-settings');
-    const user = session?.user, providers = user?.providers || [];
-    root.innerHTML = `<header class="as-header"><h2>Account</h2><button type="button" data-close-settings>Close</button></header>${user ? `<section aria-label="Current account"><h3>${esc(user.email)}</h3><p>${user.email_verified === true ? 'Verified email' : 'Email verification not confirmed by this service'}</p><p class="as-meta">Account ID: ${esc(user.id)}</p><p>Sign-in methods: ${esc(providers.join(', ') || 'Not reported')}</p></section><section aria-label="Sign-in session"><h3>Sign-in session</h3><p>${session.session?.expires_at ? `Current service session expires ${esc(new Date(session.session.expires_at).toLocaleString())}.` : 'This service did not report an interactive-session expiry.'}</p><p class="as-meta">${session.session?.realm ? `Service: ${esc(session.session.realm)}.` : ''} Session duration and renewal are managed by the service.</p></section><section aria-label="Password"><h3>${providers.includes('email') ? 'Change password' : 'Add a password'}</h3><form data-password-form><label>New password<input name="password" type="password" autocomplete="new-password" minlength="6" maxlength="1024" aria-label="New password" required></label><label>Confirm password<input name="confirmation" type="password" autocomplete="new-password" minlength="6" maxlength="1024" aria-label="Confirm password" required></label><button type="submit" ${busy ? 'disabled' : ''}>Save password</button><p>Uses this account. Passwords are never saved in local drafts.</p></form></section><section aria-label="Linked sign-in methods"><h3>Linked sign-in methods</h3><p>Use the same verified email (${esc(user.email)}). A different email belongs to a separate account.</p>${['google', 'apple'].map(provider => providers.includes(provider) ? `<p>${provider === 'google' ? 'Google' : 'Apple'} linked</p>` : config?.auth?.providers?.[provider] ? `<button type="button" data-link-provider="${provider}" ${busy || !canLink() ? 'disabled' : ''}>Link ${provider === 'google' ? 'Google' : 'Apple'}</button>` : '').join('')}${canLink() ? '' : '<p>Linking is unavailable in this client or service configuration.</p>'}</section><section aria-label="Getting started"><h3>Getting started</h3><p>${onboarding ? `${esc(onboarding.status)} · ${esc(onboarding.step)} · progress version ${onboarding.version}` : 'Progress is unavailable.'}</p><p>Open the guide to save a first note and explore optional connections.</p><button type="button" data-guide-continue ${busy || !onboarding || onboarding.status !== 'active' ? 'disabled' : ''}>Continue getting started</button><button type="button" data-guide-restart ${busy || !onboarding ? 'disabled' : ''}>Restart getting started</button>${onboarding?.status === 'active' ? '<button type="button" data-guide-skip>Skip getting started</button>' : ''}</section>` : message ? '<p>Account settings could not be opened.</p>' : '<p>Loading your account…</p>'}<p role="status" data-settings-status>${esc(message)}</p>`;
+    const focus=root.contains(document.activeElement)?document.activeElement.id:null;
+    const user=session?.user,device=deviceSettings?.read();
+    root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen});
+    if(focus)root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});
+    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});});
+    bind('[data-password-toggle]','click',()=>{passwordOpen=!passwordOpen;render();if(passwordOpen)root.querySelector('[name=password]')?.focus({preventScroll:true});});
+    bind('[data-password-cancel]','click',()=>{passwordOpen=false;message='';render();root.querySelector('#as-password-toggle')?.focus({preventScroll:true});});
+    bind('[data-guide-details]','toggle',(_,node)=>{guideOpen=node.open;});
+    bind('[data-settings-signout]','click',()=>onSignOut?.());
+    const deviceContext=()=>({identity:structuredClone(identity),isCurrent:()=>valid()});
+    bind('[data-device-language]','change',(_,node)=>act(async token=>{await deviceSettings.saveReplyLanguage(node.value,deviceContext());if(valid(token))status('Saved.');}));
+    bind('[data-device-sync-now]','click',()=>act(async token=>{await deviceSettings.synchronize(deviceContext());if(valid(token))updateDevice();}));
+    bind('[data-device-review]','click',()=>deviceSettings.review?.(deviceContext()));
     root.setAttribute('aria-busy', String(busy));
-    if (busy) root.querySelectorAll('button:not([data-close-settings]),input').forEach(node => { node.disabled = true; });
+    if (busy) root.querySelectorAll('button:not([data-close-settings]),input,select').forEach(node => { node.disabled = true; });
     bind('[data-close-settings]', 'click', () => { root.querySelectorAll('input[type=password]').forEach(input => { input.value = ''; }); revision++; if(onClose)onClose();else root.hidden = true; });
     bind('[data-password-form]', 'submit', (event, form) => {
       event.preventDefault(); if (busy) return;
@@ -57,7 +71,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
         const response = await call('/auth/email/password', { method: 'POST', body: { password }, idempotencyKey: crypto.randomUUID() }, token);
         if (!valid(token)) return;
         if (response.user?.id !== identity.userId) throw new Error('The password update was not confirmed for this account.');
-        session = { ...session, user: response.user }; status('Password updated.');
+        session = { ...session, user: response.user };passwordOpen=false;status('Password updated.');
       });
     });
     bind('[data-link-provider]', 'click', (_, node) => act(async token => {
@@ -89,11 +103,11 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
       else throw error;
     }
   }
-  async function open() {
+  async function open(detail={}) {
     if (disposed) return;
     identity = workspaceIdentity(getIdentity()); revision++; const token = revision;
     if (!identity) { root.replaceChildren(); root.textContent = 'Sign in to open Account.'; return; }
-    storage = drafts.forIdentity?.(identity) || drafts; busy = false; message = ''; session = null; config = null; onboarding = null; render();
+    section=settingsSections(deviceSettings).some(([id])=>id===(detail.section||section))?(detail.section||section):'account';passwordOpen=false;guideOpen=false;storage = drafts.forIdentity?.(identity) || drafts; busy = false; message = ''; session = null; config = null; onboarding = null; render();
     try {
       const [configuration, account, progress, retry] = await Promise.all([call('/config', {}, token), call('/auth/session', {}, token), call('/onboarding', {}, token), storage.read('account-settings-onboarding-request')]);
       if (!valid(token)) return;

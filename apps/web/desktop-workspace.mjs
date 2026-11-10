@@ -1,6 +1,6 @@
 import { createWorkspaceReminders } from './workspace-reminders.mjs';
 const fingerprint = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
-const labels = {capture:'New note',conversation:'Conversation',agent:'Agent space',records:'Records',settings:'Account'};
+const labels = {capture:'New note',conversation:'Conversation',agent:'Agent space',records:'Records',settings:'Settings'};
 const cssFiles = ['desktop-workspace.css','capture-workspace.css','writing-editor.css','agent-workspace.css','account-conversation.css','account-records.css','account-settings.css','capture-media.css'];
 export function loadWorkspaceStyles() {
   for (const file of cssFiles) {
@@ -11,7 +11,7 @@ export function loadWorkspaceStyles() {
 
 /** A common account workspace; Mac-only local execution remains in its host. */
 export function createDesktopWorkspace(options) {
-  const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source}=options;
+  const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source,deviceSettings}=options;
   let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null;
   const reminders=createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
   void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
@@ -32,7 +32,7 @@ export function createDesktopWorkspace(options) {
     if(!dialog){
       opener=document.activeElement;owner=expected;
       dialog=document.createElement('dialog');dialog.className='desktop-workspace-dialog';
-      dialog.innerHTML='<header class="desktop-workspace-heading"><strong>Tormie</strong><nav aria-label="Account workspace"></nav><button type="button" data-workspace-more hidden>More settings</button><button type="button" data-workspace-signout hidden>Sign out</button><button type="button" data-workspace-close aria-label="Close workspace">Close</button></header><main class="desktop-workspace-content"></main>';
+      dialog.innerHTML='<header class="desktop-workspace-heading"><strong data-workspace-title>Tormie</strong><nav aria-label="Account workspace"></nav><button type="button" data-workspace-more hidden>More settings</button><button type="button" data-workspace-signout hidden>Sign out</button><button type="button" data-workspace-close aria-label="Close workspace">Close</button></header><main class="desktop-workspace-content"></main>';
       content=dialog.querySelector('main');
       const nav=dialog.querySelector('nav');
       for(const [value,label] of Object.entries(labels)){const button=document.createElement('button');button.type='button';button.dataset.workspacePage=value;button.textContent=label;button.addEventListener('click',()=>open(value).catch(showError));nav.append(button);}
@@ -44,12 +44,12 @@ export function createDesktopWorkspace(options) {
       monitor=setInterval(()=>{if(owner!==fingerprint(getIdentity()))void close().catch(()=>{});},100);
     }
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
-    const token=++generation;
+    const token=++generation;dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':'Tormie';dialog.querySelector('nav').hidden=next==='settings';
     if(controllerKey!==nextKey){await controller?.prepareClose?.();if(token!==generation||owner!==fingerprint(getIdentity()))return;disposeController();controllerKey=nextKey;content.innerHTML='<p role="status">Opening…</p>';}
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
-    dialog.querySelector('[data-workspace-signout]').hidden=next!=='settings'||typeof onSignOut!=='function';
-    dialog.querySelector('[data-workspace-more]').hidden=next!=='settings'||typeof onMoreSettings!=='function';
-      const common={request,getIdentity,drafts,sharing,onSaved,onQueued,onChanged:onSaved,openExternal,getLocation,liveCaptions:typeof liveCaptions==='function'?liveCaptions():liveCaptions,source,onClose:close,reminders,
+    dialog.querySelector('[data-workspace-signout]').hidden=true;
+    dialog.querySelector('[data-workspace-more]').hidden=true;
+      const common={embedded:true,deviceSettings,onSignOut:typeof onSignOut==='function'?async()=>{await close();try{await onSignOut();}catch(error){await open('settings');showError(error);}}:undefined,request,getIdentity,drafts,sharing,onSaved,onQueued,onChanged:onSaved,openExternal,getLocation,liveCaptions:typeof liveCaptions==='function'?liveCaptions():liveCaptions,source,onClose:close,reminders,
       onOriginal:source=>open('records',{source}).catch(showError),
       onReference:async source=>{const selectedIdentity=structuredClone(identity);if(fingerprint(selectedIdentity)!==fingerprint(getIdentity()))return;const conversation=await open('conversation');if(fingerprint(selectedIdentity)===fingerprint(getIdentity()))await conversation?.reference(source,{identity:selectedIdentity});},
       onConversation:agentID=>open('conversation',{agentID}).catch(showError),
