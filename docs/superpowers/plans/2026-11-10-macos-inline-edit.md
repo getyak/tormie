@@ -38,6 +38,6 @@ Files: new web/inline-card.css, web/fluid-writing.css, web/capture-layout.mjs, w
 
 ### Task3: Verify, review and update local app
 
-- [ ] Run repository check/npm suite and complete Mac tests; fresh whole-change review with one scoped fix pass if needed.
-- [ ] Update existing local app after review, preserving runtime/helper/data/login, verify served sources and sync.
-- [ ] Record actual evidence/limits in English, push same branch and update PR57. No merge/deployment/distribution.
+- [x] Run repository check/npm suite and complete Mac tests; fresh whole-change review with one scoped fix pass if needed.
+- [x] Update existing local app after review, preserving runtime/helper/data/login, verify served sources and sync.
+- [x] Record actual evidence/limits in English, push same branch and update PR57. No merge/deployment/distribution.
