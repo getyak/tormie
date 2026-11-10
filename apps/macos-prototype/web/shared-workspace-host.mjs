@@ -16,16 +16,18 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
   const saved=(receipt,item)=>{onSaved(receipt,item);void acknowledgeFirstRecord({request,drafts,getIdentity},receipt,item).catch(onError);};
   const sharing=createMacSharing({getIdentity:()=>getIdentity()||{origin:location.origin,accountId:getState()?.workspaceKey||'demo',generation:getState()?.account?.generation},nativeRequest});
   const external=async url=>{if(nativeRequest){const result=await nativeRequest('openExternal',{url});if(result?.error)throw new Error(result.error);}else window.open(url,'_blank','noopener,noreferrer');};
-  const linkProvider=async(provider,{identity=getIdentity()}={})=>{
+  const linkProvider=async(provider,{identity=getIdentity(),isCurrent=()=>true}={})=>{
     if(!nativeRequest)throw new Error('Open the Mac app to link this sign-in method.');
-    const snapshot=stamp(identity);
+    const snapshot=stamp(identity),ensure=()=>{if(snapshot!==stamp(getIdentity())||!isCurrent())throw new Error('Linking was cancelled. Your current account is kept.');};
+    ensure();
     const result=await request('/auth/link/native',{method:'POST',body:{provider},idempotencyKey:crypto.randomUUID(),identity});
-    if(snapshot!==stamp(getIdentity()))throw new Error('The account changed.');
+    ensure();
     const callback=await nativeRequest('oauth',{url:result.url});
+    ensure();
     if(callback?.cancelled||!callback?.code)throw new Error('Linking was cancelled. Your current account is kept.');
     const completed=await request('/auth/link/native/complete',{method:'POST',body:{code:callback.code},identity});
-    if(snapshot!==stamp(getIdentity()))throw new Error('The account changed.');
-    await onSaved(completed);
+    ensure();
+    await onSaved(completed);ensure();
     return completed;
   };
   linkProvider.native=true;

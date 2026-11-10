@@ -6,7 +6,7 @@ import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
  * and native completion are host-owned; this module never handles OAuth tokens. */
 export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools }) {
   let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', mutation = null, storage = drafts;
-  let section='account',passwordOpen=false,guideOpen=false;
+  let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
   const options = () => ({ identity: structuredClone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
   function clearSecrets(){root.querySelectorAll('input[type=password]').forEach(input=>{input.value='';});}
   function valid(token = revision) {
@@ -15,7 +15,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     return true;
   }
   const monitor = setInterval(() => { if (identity && !disposed&&valid()) updateDevice(); }, 500);
-  function updateDevice(){if(!deviceSettings||!valid())return;const value=deviceSettings.read();const sync=root.querySelector('[data-device-sync]');if(sync)sync.textContent=value.syncLabel||'Status unavailable';const review=root.querySelector('[data-device-review]');if(review){review.hidden=!value.needsReview;review.textContent='Review '+Number(value.needsReview||0)+(value.needsReview===1?' note':' notes');}const error=root.querySelector('[data-device-error]');if(error){error.textContent=value.error||'';error.hidden=!value.error;}}
+  function updateDevice(){if(!deviceSettings||!valid())return;const value=deviceSettings.read();const total=root.querySelector('[data-device-total]');if(total&&Number.isFinite(value.total))total.textContent=Number(value.total).toLocaleString()+(value.total===1?' note':' notes');const sync=root.querySelector('[data-device-sync]');if(sync)sync.textContent=value.syncLabel||'Status unavailable';const review=root.querySelector('[data-device-review]');if(review){review.hidden=!value.needsReview;review.textContent='Review '+Number(value.needsReview||0)+(value.needsReview===1?' note':' notes');}const error=root.querySelector('[data-device-error]');if(error){error.textContent=value.error||'';error.hidden=!value.error;}}
   function status(text) { message = text; const node = root.querySelector('[data-settings-status]'); if (node) node.textContent = text; }
   async function call(path, extra = {}, token = revision) {
     if (!valid(token)) throw new Error('Account changed. Reopen Account.');
@@ -48,12 +48,13 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     root.hidden = false; root.classList.add('account-settings');
     const focus=root.contains(document.activeElement)?document.activeElement.id:null;
     const user=session?.user,device=deviceSettings?.read();
-    clearSecrets();root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function'});
+    clearSecrets();root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady});
     if(focus)root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});
     bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});});
     bind('[data-password-toggle]','click',()=>{passwordOpen=!passwordOpen;render();if(passwordOpen)root.querySelector('[name=password]')?.focus({preventScroll:true});});
     bind('[data-password-cancel]','click',()=>{passwordOpen=false;message='';render();root.querySelector('#as-password-toggle')?.focus({preventScroll:true});});
     bind('[data-guide-details]','toggle',(_,node)=>{guideOpen=node.open;});
+    bind('[data-settings-retry]','click',()=>open({section}));
     bind('[data-device-tools]','click',()=>onDeviceTools?.());
     bind('[data-settings-signout]','click',()=>onSignOut?.());
     const deviceContext=()=>({identity:structuredClone(identity),isCurrent:()=>valid()});
@@ -92,6 +93,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-guide-skip]', 'click', () => act(token => updateGuide({ status: 'skipped', step: 'finish' }, token)));
   }
   async function updateGuide(input, token) {
+    if(!guideReady)throw new Error('Guide recovery is unavailable. Retry account details before changing the guide.');
     const body = { expected_version: onboarding.version, ...input }, signature = JSON.stringify(body);
     if (mutation?.signature !== signature) { mutation = { signature, key: crypto.randomUUID() }; await storage.save('account-settings-onboarding-request', mutation); }
     if (!valid(token)) return;
@@ -109,13 +111,22 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if (disposed) return;
     identity = workspaceIdentity(getIdentity()); revision++; const token = revision;
     if (!identity) { root.replaceChildren(); root.textContent = 'Sign in to open Account.'; return; }
-    section=settingsSections(deviceSettings).some(([id])=>id===(detail.section||section))?(detail.section||section):'account';passwordOpen=false;guideOpen=false;storage = drafts.forIdentity?.(identity) || drafts; busy = false; message = ''; session = null; config = null; onboarding = null; render();
-    try {
-      const [configuration, account, progress, retry] = await Promise.all([call('/config', {}, token), call('/auth/session', {}, token), call('/onboarding', {}, token), storage.read('account-settings-onboarding-request')]);
-      if (!valid(token)) return;
-      if (account.user?.id !== identity.userId || account.session?.realm && new URL(account.session.realm).origin !== identity.origin) throw new Error('The service returned a different account or origin. Sign in to the intended account.');
-      config = configuration; session = account; onboarding = progress.onboarding; mutation = retry; render();
-    } catch (error) { if (valid(token)) { message = error.message || 'Account settings could not be opened.'; render(); } }
+    section=settingsSections(deviceSettings).some(([id])=>id===(detail.section||section))?(detail.section||section):'account';passwordOpen=false;guideOpen=false;storage = drafts.forIdentity?.(identity) || drafts; busy = false; message = '';loadError='';loading=true;guideReady=false;session = null; config = null; onboarding = null; render();
+    const [configuration,account,progress,retry]=await Promise.allSettled([call('/config',{},token),call('/auth/session',{},token),call('/onboarding',{},token),storage.read('account-settings-onboarding-request')]);
+    if(!valid(token))return;
+    const unavailable=[];
+    if(configuration.status==='fulfilled')config=configuration.value;else unavailable.push('Sign-in configuration');
+    if(account.status==='fulfilled'){
+      try{
+        const value=account.value;
+        if(value.user?.id!==identity.userId||value.session?.realm&&new URL(value.session.realm).origin!==identity.origin)throw new Error('The service returned a different account or origin.');
+        session=value;
+      }catch{unavailable.push('Account details');}
+    }else unavailable.push('Account details');
+    if(progress.status==='fulfilled')onboarding=progress.value.onboarding;else unavailable.push('Getting started');
+    guideReady=progress.status==='fulfilled'&&retry.status==='fulfilled';
+    if(retry.status==='fulfilled')mutation=retry.value;else unavailable.push('Guide recovery');
+    loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;render();
   }
   return { open, refresh: open, dispose() { if (disposed) return; disposed = true; revision++; clearInterval(monitor);clearSecrets(); root.replaceChildren(); } };
 }

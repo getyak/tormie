@@ -16,12 +16,18 @@ Security progressively opens the password form and shows only configured sign-in
 
 Advanced owns the exact service/account/session details and guide diagnostics. Session duration remains service-owned; no permanent-login or verification state is invented. Web's existing device outbox, uploaded-original recovery, instruction import, connections, diagnostics, feedback and character gallery remain accessible through Advanced → Data and recovery. That route opens a focused data/support surface after closing Settings, without another account/password form. Existing older-service account entrypoints remain supported.
 
+Healthy local settings remain available when remote account/guide reads fail; account verification is never inferred from those failures. Retry is explicit. The new view is pre-cached with the installed Web application, and native sign-in linking checks its operation lifecycle before external launch and before consuming a callback. The sync note count updates without rebuilding the focused control.
+
 Category navigation and progressive forms work in 380×280 windows and at increased text size. Closing returns focus to the current matching opener, including after same-owner background reconstruction; a replacement owner cannot receive an old opener's delayed focus.
 
 ## Verification
 
-The combined shared account/host and actual Mac entrypoint run passed 42/42. An independent existing-account/host WebKit repeat passed 23/23. The complete Mac suite passed 342/342 before final review. Actual-entrypoint temporary-service integration covers canonical UUIDs, exact note versions/original media, conversations, Agent setup/tasks, shared image cards, aged session renewal, helper restart and distinct-account redaction. Its updated Settings journey inspects technical identity in Advanced and closes the dedicated surface before choosing another workspace module.
+The actual Mac settings, shared account context, quiet surface and real cross-client integration run passed 40/40. An independent existing-account/host WebKit repeat passed 23/23. Actual-entrypoint temporary-service integration covers canonical UUIDs, exact note versions/original media, conversations, Agent setup/tasks, shared image cards, aged session renewal, helper restart and distinct-account redaction. Its updated Settings journey inspects technical identity in Advanced and closes the dedicated surface before choosing another workspace module.
 
 Synthetic screenshots cover Account, General, Security, the explicit empty password form, 390×700 and 380×280. Real AppKit/WKWebView acceptance verified Command-Comma, General/Account/Security navigation, deliberate empty password expansion and Escape back to the unchanged source workspace. No real password or provider method was changed. The temporary native service and its isolated Keychain session were cleaned up.
 
 This iteration changes client presentation and guarded routing. It does not deploy a service, change session policy, alter paid CI or publish an iOS/App Store release. Shared Web source and installed local Mac delivery are distinct evidence stages.
+
+One fresh final review identified four issues across partial-service loading, native authorization lifecycle, offline module packaging and sync metadata. Nine failing regression cases preceded one manual fix pass. The final focused settings/recovery/host run passed 29/29. Synthetic bridge tests exercised cancellation without launching a real provider or changing any real credential.
+
+Final local verification after the review fixes passed: `npm run check`; repository `npm test` 689 passed, zero failures and one existing private resident-overlay test skipped; complete serialized Mac suite 345/345 with zero failures or skips. A pre-fix full Mac run reported a stale-node focus assertion; the final run uses the semantic focus check described in the review record and passes. Actual native writing-node retention coverage is unchanged.

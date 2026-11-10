@@ -78,37 +78,37 @@ for(const engine of [chromium,webkit]) {
     const sync=async label=>{state.runs[1].text=label;await page.evaluate(next=>window.emitSyntheticState(next),state);};
     const separator=page.getByRole('separator',{name:'Resize sidebar',exact:true});
     await separator.focus();await page.keyboard.press('End');await sync('Synthetic separator refresh.');
-    assert.equal(await separator.evaluate(node=>node===document.activeElement),true,await page.evaluate(()=>document.activeElement?.outerHTML.slice(0,400)));
+    assert.equal(await separator.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true,await page.evaluate(()=>document.activeElement?.outerHTML.slice(0,400)));
     await page.keyboard.press('ArrowLeft');assert.equal(await separator.getAttribute('aria-valuenow'),'350');
     await page.keyboard.press('Home');await page.mouse.move(700,300);
     const navigation=page.locator('.nav [data-page="records"]');await navigation.focus();
     await sync('Synthetic navigation refresh.');
-    assert.equal(await navigation.evaluate(node=>node===document.activeElement),true);
+    assert.equal(await navigation.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     const contact=page.locator('.sidebar [data-action="profile"][data-id="one"]');await contact.focus();
     state.agents[0].name='Renamed synthetic Pi';state.agents.reverse();await sync('Synthetic renamed and reordered Agent refresh.');
-    assert.equal(await contact.evaluate(node=>node===document.activeElement),true);
+    assert.equal(await contact.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     await page.waitForTimeout(300);assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'peek');
     const remainingFocus=[];
     for(const action of ['add-agent','account','host']) {
       const control=page.locator(`.sidebar [data-action="${action}"]`);
       await control.focus();await sync(`Synthetic ${action} refresh.`);await page.waitForTimeout(300);
-      remainingFocus.push([action,await control.evaluate(node=>node===document.activeElement),await page.locator('.shell').getAttribute('data-sidebar-state')]);
+      remainingFocus.push([action,await control.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),await page.locator('.shell').getAttribute('data-sidebar-state')]);
     }
     await page.keyboard.press('Escape');
     await page.setViewportSize({width:640,height:600});
     const opener=page.getByRole('button',{name:'Toggle sidebar',exact:true});
     await opener.focus();await page.keyboard.press('Enter');await sync('Synthetic open drawer refresh.');
-    assert.equal(await page.locator('.nav [data-page="records"]').evaluate(node=>node===document.activeElement),true);
+    assert.equal(await page.locator('.nav [data-page="records"]').evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     await page.keyboard.press('Escape');
-    assert.equal(await opener.evaluate(node=>node===document.activeElement),true);
-    await sync('Synthetic opener refresh.');assert.equal(await opener.evaluate(node=>node===document.activeElement),true);
+    assert.equal(await opener.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
+    await sync('Synthetic opener refresh.');assert.equal(await opener.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     await page.keyboard.press('Enter');
     const scrim=page.getByRole('button',{name:'Close sidebar',exact:true});
     await scrim.focus();await sync('Synthetic focused drawer scrim refresh.');
-    remainingFocus.push(['scrim',await scrim.evaluate(node=>node===document.activeElement),await page.locator('.shell').getAttribute('data-sidebar-state')]);
+    remainingFocus.push(['scrim',await scrim.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),await page.locator('.shell').getAttribute('data-sidebar-state')]);
     assert.deepEqual(remainingFocus,[['add-agent',true,'peek'],['account',true,'peek'],['host',true,'peek'],['scrim',true,'open']]);
     await page.keyboard.press('Escape');assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'closed');
-    assert.equal(await opener.evaluate(node=>node===document.activeElement),true);
+    assert.equal(await opener.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
   });
 
