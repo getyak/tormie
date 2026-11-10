@@ -193,10 +193,11 @@ test('MCP pins the verified account even if its client is accidentally given ano
 });
 
 test('MCP-only writes appear in Web and semantic record actions preserve an unsent draft', async t => {
-  const { chromium } = await import('playwright');
+  const { chromium, webkit } = await import('playwright');
+  const engine = process.env.TORMIE_TEST_BROWSER === 'webkit' ? webkit : chromium;
   const f = await fixture(t);
   const mcp = await f.connect({ expectedUserId: f.user.id, expectedEmail: f.user.email });
-  const browser = await chromium.launch({ headless: true });
+  const browser = await engine.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors = [];
@@ -206,7 +207,12 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
-  await page.getByRole('button', { name: 'Records', exact: true }).click();
+  await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
+  await page.locator('[data-card-nav="records"]').click();
+  const session = await (await page.request.get(f.client.origin + '/api/v1/auth/session')).json();
+  assert.equal(session.user.id, f.user.id);
+  const configuration = await (await page.request.get(f.client.origin + '/api/v1/config')).json();
+  assert.equal(configuration.capabilities.shared_workspace, true, 'exercise the actual primary shared workspace');
   const status = await mcp.callTool({ name: 'tormie_workspace_status', arguments: {} });
   assert.equal(status.structuredContent.data.account.id, f.user.id);
   const text = 'Synthetic agent interface acceptance 你好🦦. Original words stay exact.';
@@ -219,14 +225,22 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   await page.getByText(text, { exact: true }).waitFor();
   await page.getByRole('button', { name: /Record actions ·/ }).click();
   await page.getByRole('menuitem', { name: 'Open original', exact: true }).click();
-  await page.getByRole('dialog').getByText(text, { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
-  await page.getByRole('button', { name: 'Conversation', exact: true }).click();
-  await page.getByLabel('Conversation input', { exact: true }).fill('Synthetic unsent draft.');
-  await page.getByRole('button', { name: 'Records', exact: true }).click();
+  await page.locator('.account-records [data-record-text]').waitFor();
+  assert.equal(await page.locator('.account-records [data-record-text]').textContent(), text);
+  await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
+  await page.locator('[data-card-nav="conversation"]').click();
+  await page.locator('.account-conversation').getByRole('textbox', { name: 'Message', exact: true }).fill('Synthetic unsent draft.');
+  await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
+  await page.locator('[data-card-nav="records"]').click();
   await page.getByRole('button', { name: /Record actions ·/ }).click();
   await page.getByRole('menuitem', { name: 'Reference', exact: true }).click();
-  assert.equal(await page.getByLabel('Conversation input', { exact: true }).inputValue(), 'Synthetic unsent draft.');
+  const conversation = page.locator('.account-conversation');
+  await conversation.getByText('Unsent reference', { exact: true }).waitFor();
+  assert.equal(await conversation.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), 'Synthetic unsent draft.');
+  const source = conversation.locator('[data-source-record]');
+  assert.equal(await source.getAttribute('data-source-record'), saved.structuredContent.data.record.id);
+  assert.equal(await source.getAttribute('data-source-version'), '1');
+  assert.equal(await source.locator('.sent-source-excerpt').textContent(), text);
   assert.equal(f.app.store.listRecords(f.user.id).records.length, 1);
   assert.equal(f.app.store.listMessages(f.user.id).messages.length, 0);
   assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n, 0);

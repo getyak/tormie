@@ -64,9 +64,17 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
       const schema = z.fromJSONSchema(definition.inputSchema);
       tool(definition.name, saving ? ['records:read', 'collections:write'] : 'records:read', definition.description + ' Uses the shared owned-card executor and a structural 4,000-byte evidence budget; the complete MCP envelope is separately bounded to 32 KiB.', {
         ...schema.shape,
+        ...(definition.name === 'tormie_notes_read' ? { record_id: schema.shape.record_id.optional(), version: schema.shape.version.optional(), id: id.optional(), max_chars: z.number().int().min(1).max(6000).optional() } : {}),
+        ...(definition.name === 'tormie_notes_search' ? { q: z.string().min(1).max(1000).optional() } : {}),
         ...(saving ? { approved: z.literal(true).describe('Only set after the person intentionally approves this exact collection save.'), idempotency_key: z.string().min(1).max(200) } : {}),
       }, async input => {
         const { approved, idempotency_key, ...args } = input;
+        // Existing saved receipts must retain an executable read-back instruction.
+        if (definition.name === 'tormie_notes_read' && args.id) {
+          if (args.record_id && args.record_id !== args.id) throw new ApiError(400, 'source_identity_mismatch');
+          return noteChunk(await client.note(args.id), args);
+        }
+        if (definition.name === 'tormie_notes_search' && args.q) return adaptivePage(query => client.notes(query), notesPage, args, 20);
         return (await client.callCardTool(definition.name, args, { key: idempotency_key, approved: saving && approved === true })).result;
       }, !saving);
     }

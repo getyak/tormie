@@ -172,16 +172,21 @@ for (const code of ['user_context_required', 'user_context_mismatch']) test(code
   assert.equal(await f.page.getByText('Synthetic account A original.', { exact: true }).count(), 0);
 });
 
-test('all original media and recovery downloads carry the bound account in their DOM URLs', { timeout: 20000 }, async t => {
+test('shared original inspection binds asset requests and legacy recovery download URLs to the current account', { timeout: 30000 }, async t => {
   const f = await fixture(t);
-  const index = await f.page.locator('[data-record]').evaluateAll((rows, id) => rows.findIndex(row => row.dataset.record === id), f.mediaRecord.id);
-  await openOriginal(f.page, index);
-  await f.page.locator('#dialogBody audio').waitFor();
-  const urls = await f.page.locator('#dialogBody img[src], #dialogBody audio[src], #dialogBody video[src], #dialogBody a[download]').evaluateAll(nodes => nodes.map(node => node.src || node.href));
-  assert.equal(urls.length, 6);
-  assert.ok(urls.every(url => new URL(url).searchParams.get('owner') === f.a.id));
-  await f.page.locator('#closeDialog').click();
-  await f.page.locator('#accountButton').click(); await f.page.locator('#recoverUploads').click();
+  const assetRequests=[];f.page.on('request',request=>{if(/\/api\/v1\/assets\/[a-f\d-]+$/.test(new URL(request.url()).pathname))assetRequests.push(request);});
+  await f.page.locator('[data-record="'+f.mediaRecord.id+'"]').locator('[data-card-menu]').click();
+  await f.page.getByRole('menuitem',{name:'Open original',exact:true}).click();
+  await f.page.locator('.desktop-workspace-dialog').waitFor();
+  for(const asset of f.mediaRecord.assets){
+    await f.page.getByRole('button',{name:'Inspect '+asset.filename,exact:true}).click();
+    const viewer=f.page.getByRole('dialog',{name:'Original file viewer',exact:true});await viewer.waitFor();
+    const urls=await viewer.locator('img[src],audio[src],video[src]').evaluateAll(nodes=>nodes.map(node=>node.src));assert.equal(urls.length,1);assert.ok(urls[0].startsWith('blob:'));
+    await viewer.getByRole('button',{name:'Close original',exact:true}).click();
+  }
+  assert.equal(assetRequests.length,3);assert.ok(assetRequests.every(request=>request.headers()['x-tormie-user-id']===f.a.id));
+  await f.page.locator('[data-workspace-close]').click();
+  await f.page.locator('#accountButton').click();await f.page.getByRole('button',{name:'More settings',exact:true}).click();await f.page.locator('#recoverUploads').click();
   const download = f.page.locator('#recoveryList a[download]'); await download.waitFor();
   assert.equal(new URL(await download.getAttribute('href')).searchParams.get('owner'), f.a.id);
 });
@@ -191,7 +196,6 @@ test('explicit provider linking pins the account before browser navigation', { t
   let destination;
   await f.context.route('**/api/v1/auth/google/start?*', async route => { destination = new URL(route.request().url()); await route.fulfill({ contentType: 'text/plain', body: 'Synthetic provider navigation.' }); });
   await f.page.locator('#accountButton').click();
-  await f.page.locator('#accountDetails').locator('summary').click();
   await f.page.getByRole('button', { name: 'Link Google', exact: true }).click();
   await f.page.getByText('Synthetic provider navigation.', { exact: true }).waitFor();
   assert.equal(destination.searchParams.get('link'), 'true');

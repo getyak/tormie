@@ -25,6 +25,6 @@ export function packageConnectionRuntime(destination) {
   const pkg=JSON.parse(readFileSync(join(source,'package.json'),'utf8'));
   for(const dependency of Object.keys(pkg.dependencies||{}))copy(dependency,source);
  }
- copy('@modelcontextprotocol/sdk',project);return {packages:visited.size};
+ copy('@modelcontextprotocol/sdk',project);copy('ws',project);return {packages:visited.size};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){if(!process.argv[2])throw new Error('Choose a dependency output folder.');process.stdout.write(JSON.stringify(packageConnectionRuntime(resolve(process.argv[2])))+'\n');}

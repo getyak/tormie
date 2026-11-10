@@ -40,7 +40,12 @@ async function fixture(page,{records=false,many=false}={}) {
   if(path.startsWith('/vendor/vditor/'))file=new URL('../../../node_modules/vditor/'+path.slice('/vendor/vditor/'.length),import.meta.url);
   else if(path.startsWith('/vendor/markdown-it/'))file=new URL('../../../node_modules/markdown-it/'+path.slice('/vendor/markdown-it/'.length),import.meta.url);
   else if(path.endsWith('.png'))file=new URL('../../../design/assets/tormie/'+path.slice(1),import.meta.url);
-  else file=new URL('../web/'+(path==='/'?'index.html':path.slice(1)),import.meta.url);
+  else {
+      file=new URL('../web/'+(path==='/'?'index.html':path.slice(1)),import.meta.url);
+      if(/^\/[a-z0-9-]+\.(?:mjs|css)$/.test(path)) {
+        try {await readFile(file);} catch {file=new URL('../../web/'+path.slice(1),import.meta.url);}
+      }
+    }
   try {const body=await readFile(file),extension=extname(fileURLToPath(file));return route.fulfill({contentType:extension==='.mjs'||extension==='.js'?'text/javascript':extension==='.css'?'text/css':extension==='.png'?'image/png':'text/html',body});}
   catch{return route.fulfill({status:404,body:'Synthetic fixture asset unavailable'});}
  });
@@ -73,7 +78,12 @@ test('real Vditor authors explicit mentions with exact ranges and deliberate ind
    let file;
    if(path.startsWith('/vendor/vditor/'))file=new URL('../../../node_modules/vditor/'+path.slice('/vendor/vditor/'.length),import.meta.url);
    else if(path.startsWith('/vendor/markdown-it/'))file=new URL('../../../node_modules/markdown-it/'+path.slice('/vendor/markdown-it/'.length),import.meta.url);
-   else file=new URL('../web/'+(path==='/'?'index.html':path.slice(1)),import.meta.url);
+   else {
+      file=new URL('../web/'+(path==='/'?'index.html':path.slice(1)),import.meta.url);
+      if(/^\/[a-z0-9-]+\.(?:mjs|css)$/.test(path)) {
+        try {await readFile(file);} catch {file=new URL('../../web/'+path.slice(1),import.meta.url);}
+      }
+    }
    try {const body=await readFile(file),extension=extname(fileURLToPath(file));return route.fulfill({contentType:extension==='.mjs'||extension==='.js'?'text/javascript':extension==='.css'?'text/css':'text/html',body});}
    catch{return route.fulfill({status:404,body:'Synthetic fixture asset unavailable'});}
   });

@@ -12,7 +12,7 @@
     "predev": "npm run design",
     "dev": "node scripts/serve.mjs",
     "check": "node scripts/check.mjs",
-    "test": "node --test tests/tooling/*.test.mjs tests/web/*.test.cjs tests/server/*.test.mjs tests/importer.test.mjs tests/integration/agent*.test.mjs",
+    "test": "node --test --test-concurrency=2 tests/tooling/*.test.mjs tests/web/*.test.cjs tests/server/*.test.mjs tests/importer.test.mjs tests/integration/agent*.test.mjs tests/integration/client-parity.test.mjs",
     "cli": "node packages/cli/index.mjs",
     "mcp": "node packages/mcp/index.mjs",
     "backup": "node scripts/backup.mjs",

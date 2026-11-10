@@ -8,6 +8,7 @@ const { join } = require('node:path');
 const { createServer } = require('node:http');
 const { createHash, randomUUID } = require('node:crypto');
 const { chromium, webkit } = require('playwright');
+const {useLegacyWorkspace}=require('./helpers/legacy-capabilities.cjs');
 
 async function fixture(t, { quotaFailure = false, serviceWorkers = 'allow' } = {}) {
   const [{ createPreviewServer }, { createApplication }, { configuration }] = await Promise.all([import('../../scripts/serve.mjs'), import('../../server/http.mjs'), import('../../server/config.mjs')]);
@@ -38,6 +39,7 @@ async function fixture(t, { quotaFailure = false, serviceWorkers = 'allow' } = {
   // UnknownError. Exercise disk-backed browser storage for durability proof.
   const browser = process.env.TORMIE_TEST_BROWSER === 'webkit' ? null : await chromium.launch({ headless: true });
   const context = browser ? await browser.newContext({ acceptDownloads: true, serviceWorkers }) : await webkit.launchPersistentContext(join(directory, 'browser-profile'), { headless: true, acceptDownloads: true, serviceWorkers });
+  await useLegacyWorkspace(context);
   if (quotaFailure) await context.addInitScript(() => {
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args) { if (this.name === 'items') throw new DOMException('Synthetic quota rejection', 'QuotaExceededError'); return put.apply(this, args); };

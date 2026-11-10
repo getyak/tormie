@@ -1,3 +1,4 @@
+import { installCaptionProxy } from './caption-proxy.mjs';
 import { CardConnection, installCardConnection, loadCardCatalog } from './card-connection.mjs';
 import { authoredRecipients } from './authored-recipients.mjs';
 import { editorAssetFiles, editorAssetRoot, markdownAssetFiles, markdownAssetRoot } from './editor-assets.mjs';
@@ -20,6 +21,9 @@ import { selectedPiTools, selectedSkillInstructions, cardRunPrompt } from './pi-
 import { PiRPC, isolatedArgs, discoverPi } from './pi-rpc.mjs';
 import { inWorkspace, validateWorkspace, recordTags } from './path-guard.mjs';
 import { readPreferences, validateReplyLanguage } from './web/preferences.mjs';
+import { ClientDraftStore } from './client-drafts.mjs';
+import { DraftRetention } from './draft-retention.mjs';
+import { handleAccountAPI } from './account-api.mjs';
 
 const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
@@ -519,6 +523,7 @@ async function route(method, path, input, query, context) {
   throw error('This route was not found.', 404);
 }
 
+const draftRetention = new DraftRetention({getStore:()=>store});
 const server = http.createServer(async (req, res) => {
   const hostHeader = req.headers.host;
   if (!origin || hostHeader !== new URL(origin).host) { res.writeHead(403); res.end('Local access only.'); return; }
@@ -542,11 +547,12 @@ const server = http.createServer(async (req, res) => {
   else if (!authorized) { res.writeHead(401); res.end('Open the local app first.'); return; }
   if (path.startsWith('/api/') && !['GET', 'HEAD'].includes(req.method) && (req.headers.origin !== origin || req.headers['x-tormie-prototype'] !== '1')) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Open this action in Tormie.' })); return; }
   const bootstrap = path === '/api/account/status';
+  const retainedDraft = req.method === 'PUT' && /^\/api\/client-drafts\/retained(?:\/assets\/[a-f\d-]{36})?$/i.test(path);
   const requestEpoch = account.epoch; const requestStore = store;
   const expected = req.headers['x-tormie-workspace'] || (path === '/api/events' || path.startsWith('/api/account/assets/') ? requestURL.searchParams.get('workspace') : null);
   const expectedEpoch = req.headers['x-tormie-epoch'] ?? requestURL.searchParams.get('epoch');
-  if (path.startsWith('/api/') && !bootstrap && (expected !== account.workspaceKey || String(expectedEpoch) !== String(account.epoch))) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'The workspace changed. Reopen it before continuing.', code: 'workspace_changed' })); return; }
-  if (path.startsWith('/api/') && !path.startsWith('/api/account/') && !['/api/state', '/api/events', '/api/discover'].includes(path) && !['demo', 'signed_in'].includes(account.status)) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Sign in to open your workspace.' })); return; }
+  if (path.startsWith('/api/') && !bootstrap && !retainedDraft && (expected !== account.workspaceKey || String(expectedEpoch) !== String(account.epoch))) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'The workspace changed. Reopen it before continuing.', code: 'workspace_changed' })); return; }
+  if (path.startsWith('/api/') && !retainedDraft && !path.startsWith('/api/account/') && !['/api/state', '/api/events', '/api/discover'].includes(path) && !['demo', 'signed_in'].includes(account.status)) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Sign in to open your workspace.' })); return; }
   if (path === '/api/events' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
     res.write('event: state\ndata: ' + JSON.stringify(snapshot()) + '\n\n');
@@ -555,6 +561,45 @@ const server = http.createServer(async (req, res) => {
     req.on('close', () => { peers.delete(peer); clearInterval(heartbeat); }); return;
   }
   try {
+    if (retainedDraft) {
+      const token=req.headers['x-tormie-draft-retention'];draftRetention.entry(token);
+      const asset=path.match(/^\/api\/client-drafts\/retained\/assets\/([a-f\d-]{36})$/i);
+      const chunks=[];let size=0;const maximum=asset?30*1024*1024:4*1024*1024;
+      for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This draft is too large.',413);chunks.push(chunk);}
+      let result;
+      if(asset)result=draftRetention.putAsset(token,asset[1],Buffer.concat(chunks),req.headers['content-type']||'application/octet-stream');
+      else{let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This draft could not be read.');}result=draftRetention.save(token,body.key,body.value);}
+      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
+    }
+    if (path === '/api/client-drafts' || path.startsWith('/api/client-drafts/assets/')) {
+      const validateKey=key=>{let parts;try{parts=JSON.parse(key);}catch{throw error('The draft identity is invalid.');}const owner=requestStore.data.owner;if(!Array.isArray(parts)||parts.length!==5||parts[0]!=='tormie-workspace-draft-v1'||typeof parts[3]!=='string'||!parts[3]||parts[3].length>200||parts[4]!==expected||!owner||parts[1]!==owner.origin||parts[2]!==owner.id.toLowerCase())throw error('This draft belongs to another workspace.',403);};
+      const local = new ClientDraftStore(requestStore, {validateKey, isCurrent: () => expected === account.workspaceKey && requestEpoch === account.epoch && requestStore === store });
+      const asset = path.match(/^\/api\/client-drafts\/assets\/([a-f\d-]{36})$/i);
+      let result;
+      if (asset && req.method === 'GET') {
+        const original=local.readAsset(asset[1]);res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");
+        res.writeHead(200,{'Content-Type':original.type,'Content-Length':original.bytes.length,'Cache-Control':'no-store'});res.end(original.bytes);return;
+      }
+      const chunks=[];let size=0;const maximum=asset?30*1024*1024:4*1024*1024;
+      for await (const chunk of req) {size+=chunk.length;if(size>maximum)throw error('This draft is too large.',413);chunks.push(chunk);}
+      if (asset && req.method === 'PUT') result=local.putAsset(asset[1],Buffer.concat(chunks),req.headers['content-type']||'application/octet-stream');
+      else if (!asset && req.method === 'GET') {const key=requestURL.searchParams.get('key');result={value:local.read(key),retention:draftRetention.issue(requestStore,key,{fresh:requestURL.searchParams.get('retain')==='1'})};}
+      else if (!asset && req.method === 'DELETE') result=local.remove(requestURL.searchParams.get('key'));
+      else if (!asset && req.method === 'PUT') {let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This draft could not be read.');}const key=requestURL.searchParams.get('key');result={...local.save(key,body.value),retention:draftRetention.issue(requestStore,key)};}
+      else throw error('This draft action is unavailable.',404);
+      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
+    }
+    if (path.startsWith('/api/shared/')) {
+      const chunks=[];let size=0;const binary=!String(req.headers['content-type']||'').startsWith('application/json');
+      const maximum=binary?32*1024*1024:2*1024*1024;
+      for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This account request is too large.',413);chunks.push(chunk);}
+      let input;if(size){if(binary)input=Buffer.concat(chunks);else{try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This account request could not be read.');}}}
+      const headers=Object.fromEntries(['content-type','x-filename','x-content-sha256','idempotency-key','x-tormie-chat-tools'].filter(name=>req.headers[name]!==undefined).map(name=>[name,req.headers[name]]));
+      const result=await handleAccountAPI({account,store:requestStore,epoch:requestEpoch,path:path.slice('/api/shared'.length)+requestURL.search,method:req.method,body:input,headers});
+      if(expected!==account.workspaceKey||requestEpoch!==account.epoch||requestStore!==store)throw error('The workspace changed before this request finished.',409);
+      if(result?.bytes){res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");res.writeHead(200,{'Content-Type':result.type||'application/octet-stream','Content-Length':result.bytes.length,'Cache-Control':'no-store'});res.end(result.bytes);}
+      else{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));}return;
+    }
     const media = path.match(/^\/api\/account\/assets\/([a-f\d-]{36})$/i);
     if (media && req.method === 'GET') {
       if (account.status !== 'signed_in' || !store.data.records.some(record => record.assets?.some(asset => asset.id === media[1]))) throw error('This original was not found in this workspace.', 404);
@@ -574,6 +619,17 @@ const server = http.createServer(async (req, res) => {
       if (!bootstrap && !transition && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request finished.', 409);
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } else {
+      const commonFiles = new Set(['workspace-chat-tools.mjs','workspace-reminders.mjs','api.mjs','live-caption-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','share-core.mjs','share-studio.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','account-records.mjs','account-records.css','account-settings.mjs','account-settings.css','account-onboarding.mjs']);
+      const commonName=path.slice(1);
+      if(commonFiles.has(commonName)){
+        const packaged=join(here,'web',commonName),source=existsSync(packaged)?packaged:join(here,'../web',commonName);
+        if(!existsSync(source))throw error('Not found.',404);
+        res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'});res.end(readFileSync(source));return;
+      }
+      if(path==='/design/workspace-sharing.css'){
+        const packaged=join(here,'web/design/workspace-sharing.css'),source=existsSync(packaged)?packaged:join(here,'../../design/workspace-sharing.css');
+        res.writeHead(200,{'Content-Type':'text/css'});res.end(readFileSync(source));return;
+      }
       if (path.startsWith('/vendor/markdown-it/')) {
         const name = path.slice('/vendor/markdown-it/'.length);
         if (!markdownAssetFiles.has(name)) throw error('Not found.', 404);
@@ -586,14 +642,16 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css' };
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);
       res.writeHead(200, { 'Content-Type': path.endsWith('.css') ? 'text/css' : path.endsWith('.mjs') ? 'text/javascript' : 'text/html' }); res.end(readFileSync(join(here, 'web', files[path])));
     }
-  } catch (failure) { if (!res.headersSent) res.writeHead(failure.status || 500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: failure.status ? failure.message : 'This action could not finish. Your original records are still saved.' })); }
+  } catch (failure) { if (!res.headersSent) res.writeHead(failure.status || 500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: failure.status ? failure.message : 'This action could not finish. Your original records are still saved.', ...(failure.code ? {code:failure.code}:{}), ...(expected===account.workspaceKey&&requestEpoch===account.epoch&&requestStore===store&&failure.asset ? {asset:failure.asset}:{}) })); }
 });
+
+const captionProxy=installCaptionProxy({server,account,getOrigin:()=>origin,cookie});
 
 server.listen(Number(process.env.PORT || 0), '127.0.0.1', () => {
   origin = 'http://127.0.0.1:' + server.address().port;
@@ -601,6 +659,7 @@ server.listen(Number(process.env.PORT || 0), '127.0.0.1', () => {
 });
 
 function shutdown() {
+  captionProxy.close();
   capabilityRuntime.close();
   for (const run of store.data.runs.filter(run => activeStates.has(run.status))) { run.status = 'interrupted'; run.error = 'The app closed before this result was confirmed.'; }
   store.save(); for (const rpc of sessions.values()) void rpc.terminate(); for (const peer of peers) peer.response.end(); account.close(); server.close();

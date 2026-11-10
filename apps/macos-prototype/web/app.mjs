@@ -1,3 +1,4 @@
+import { createMacWorkspaceHost } from './shared-workspace-host.mjs';
 import { loginView, accountRow, accountDetails, syncLabel } from './account-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { icon } from './icons.mjs';
@@ -27,13 +28,26 @@ if (startupParameters.has('q')) {
   history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + location.hash);
 }
 let viewRequest = 0; let recordsRevision; let lastRenderedState;
-let events; let workspaceGate = false; let authGeneration = 0; let searchGeneration = 0;
+let events,eventRecovery; let workspaceGate = false; let authGeneration = 0; let searchGeneration = 0;
 const draftOwners = new Map();
 const expandedRecords = new Set();
 const capabilityDrafts = new Map(); let capabilitySequence = 0; let capabilityModalKey = 0;
 app.libraryView = {tab:'skills',search:''}; app.capabilityBusy = false;
 let composing = false; let compositionSession = null; let deferredRender = false;
 const native = new URLSearchParams(location.search).get('native') === '1';
+
+let sharedWorkspaceHost=null;
+function accountWorkspace() {
+  if(!sharedWorkspaceHost)sharedWorkspaceHost=createMacWorkspaceHost({getState:()=>app.state,nativeRequest:native?nativeRequest:undefined,
+    onMoreSettings:()=>openSettings(),
+    onSaved:async()=>{if(app.state?.account?.status==='signed_in'){app.state=await api('state');void api('account/sync',{});void refreshView();render();}},
+    onQueued:(receipt,item)=>{const text=item?.body?.text;if(typeof text==='string'&&app.capture===text){captureEditor.clear();app.capture='';void sharedWorkspaceHost.keepWritingDraft('',app.captureEnvelope);render();}},
+    onSignOut:async()=>{const result=await api('account/logout',{});await adoptWorkspace(result.account);},
+    onError:error=>toast(error.message||'This draft could not be kept. Keep the editor open.')});
+  return sharedWorkspaceHost;
+}
+async function openAccountWorkspace(kind,detail={}){try{return await accountWorkspace().open(kind,detail);}catch(error){toast(error.message);}}
+
 document.documentElement.classList.toggle('native', native);
 const captureEditor = createCaptureEditor({
   owner: () => ({ key: app.state?.workspaceKey, generation: app.state?.account?.generation }),
@@ -64,6 +78,7 @@ function iconButton(action, name, title, extra = '') { return '<button class="ic
 function updateComposerText(composer,text) {
   const key=composer+'Envelope'; app[key]=reconcileMentions(app[composer],text,app[key]); app[composer]=text;
   if(composer==='capture'&&app.recipient==='mentions'&&!app[key].recipient_agent_ids.length)app.recipient='none';
+  if(composer==='capture'&&app.state?.account?.status==='signed_in')void accountWorkspace().keepWritingDraft(text,app[key]);
 }
 function composerRecipients(composer) {return app[composer+'Envelope'].recipient_agent_ids.map(id=>{const item=agent(id);return {id,...item,name:item?.name||app[composer+'Envelope'].mentions.find(value=>value.agent_id===id)?.display||'Unavailable Agent',unavailable:!item||!item.enabled||(item.kind==='tormie'?item.accountSetup?.status!=='ready':!app.state.host.connected)};});}
 function captureSaveLabel() {
@@ -158,7 +173,7 @@ function topbar(authorized = true) {
 }
 function sidebar() {
   const selected = app.page === 'setup' || app.page === 'profile' ? 'agents' : app.page;
-  return `<aside class="sidebar"><div class="sidebar-title">Your space</div><nav class="nav" aria-label="Main navigation">${['records','agents','library','activity'].map(page=>`<button class="${selected===page?'selected':''}" data-action="nav" data-page="${page}">${icon(page,18)}<span>${page==='records'?'Notes':page==='agents'?'Agents':page==='library'?'Library':'Activity'}</span>${page==='records'?`<span class="nav-count">${Number(app.state.recordsTotal||0).toLocaleString()}</span>`:''}</button>`).join('')}</nav><div class="agent-group"><p>Your agents</p>${app.state.agents.map(item=>`<button class="agent-nav ${app.page==='profile'&&item.id===app.selectedAgent?'selected':''} ${app.page==='records'&&activeRecipientIds().includes(item.id)?'recipient-current':''}" data-action="profile" data-id="${item.id}"><span class="agent-nav-avatar">${agentIdentityMarkup(item)}</span><span class="name" title="${esc(item.name)}">${esc(item.name)}</span><span class="local-glyph">${icon(item.kind==='tormie'?'agents':'laptop',14)}</span></button>`).join('')}<button class="agent-nav add-agent" data-action="add-agent">${icon('plus',15)}<span>Add an Agent</span></button></div><div class="sidebar-note">A little space for<br>what’s on your mind.</div><div class="sidebar-bottom"><button class="host-state" data-action="host">${icon('laptop',18)}<span>On this Mac<span class="caption">${app.state.host.checking?'Checking Pi…':app.state.host.connected?'Pi connected':'Pi unavailable'}</span></span><span class="dot ${app.state.host.connected?'sage':'offline'}"></span></button>${accountRow(app.state.account)}</div></aside>`;
+  return `<aside class="sidebar"><div class="sidebar-title">Your space</div><nav class="nav" aria-label="Main navigation">${['records',...(app.state.account.status==='signed_in'?['conversation','account-agent','tags']:[]),'agents','library','activity'].map(page=>`<button class="${selected===page?'selected':''}" data-action="nav" data-page="${page}">${icon(page,18)}<span>${page==='records'?'Notes':page==='agents'?'Agents':page==='library'?'Library':page==='conversation'?'Conversation':page==='account-agent'?'Account Agent':page==='tags'?'Tags':'Activity'}</span>${page==='records'?`<span class="nav-count">${Number(app.state.recordsTotal||0).toLocaleString()}</span>`:''}</button>`).join('')}</nav><div class="agent-group"><p>Your agents</p>${app.state.agents.map(item=>`<button class="agent-nav ${app.page==='profile'&&item.id===app.selectedAgent?'selected':''} ${app.page==='records'&&activeRecipientIds().includes(item.id)?'recipient-current':''}" data-action="profile" data-id="${item.id}"><span class="agent-nav-avatar">${agentIdentityMarkup(item)}</span><span class="name" title="${esc(item.name)}">${esc(item.name)}</span><span class="local-glyph">${icon(item.kind==='tormie'?'agents':'laptop',14)}</span></button>`).join('')}<button class="agent-nav add-agent" data-action="add-agent">${icon('plus',15)}<span>Add an Agent</span></button></div><div class="sidebar-note">A little space for<br>what’s on your mind.</div><div class="sidebar-bottom"><button class="host-state" data-action="host">${icon('laptop',18)}<span>On this Mac<span class="caption">${app.state.host.checking?'Checking Pi…':app.state.host.connected?'Pi connected':'Pi unavailable'}</span></span><span class="dot ${app.state.host.connected?'sage':'offline'}"></span></button>${accountRow(app.state.account)}</div></aside>`;
 }
 function recordWorkEntries(item) {
   const latestByAgent = new Map();
@@ -196,7 +211,7 @@ function recordCard(item) {
   const long = item.text.length>850 || item.text.split('\n').length>15;
   const expanded = expandedRecords.has(item.id);
   const review = ((item.syncState==='conflict'&&!item.pendingEdit)||(item.remoteDeleted&&item.pendingEdit?.status==='conflict')) ? `<button class="pending-edit" data-action="review-original" data-id="${item.id}">Original needs review</button>` : item.pendingEdit ? `<button class="pending-edit" data-action="review-edit" data-id="${item.id}">${item.pendingEdit.status==='conflict'?'Edit needs review':'Edit saved here · waiting to sync'}</button>` : '';
-  return `<article class="record ${!app.hideInspector&&item.id===app.selectedRecord?'selected':''}" tabindex="0" data-record="${item.id}" aria-label="Note from ${esc(date(item.createdAt))}"><div class="record-top"><time datetime="${esc(item.createdAt)}" title="${esc(new Date(item.createdAt).toLocaleString())}">${date(item.createdAt)}</time>${item.synthetic?'<span class="example-label">Example</span>':''}<div class="record-actions">${iconButton('invite-from-card','agents','Ask an Agent',`data-id="${item.id}"`)}${iconButton('record-menu','more','Note actions',`data-id="${item.id}"`)}</div></div><div class="record-body note-markdown ${long&&!expanded?'clamped':''}">${markdown(item.text, {preserveLineBreaks:true})}</div>${long?`<button class="read-note" data-action="expand-note" data-id="${item.id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}</button>`:''}${mediaMarkup(item)}${review}${(item.receptionIssues||[]).map(issue=>`<p class="note-save-state">Saved · ${esc(agent(issue.agentId)?.name||'Agent')} needs setup. ${esc(issue.message)}</p>`).join('')}${recordWorkMarkup(item)}${item.syncState==='pending'?'<div class="note-save-state">Saved here · waiting to sync</div>':''}</article>`;
+  return `<article class="record ${!app.hideInspector&&item.id===app.selectedRecord?'selected':''}" tabindex="0" data-record="${item.id}" aria-label="Note from ${esc(date(item.createdAt))}"><div class="record-top"><time datetime="${esc(item.createdAt)}" title="${esc(new Date(item.createdAt).toLocaleString())}">${date(item.createdAt)}</time>${item.synthetic?'<span class="example-label">Example</span>':''}<div class="record-actions">${iconButton('invite-from-card','agents','Ask an Agent',`data-id="${item.id}"`)}${iconButton('share-note','open','Share card',`data-id="${item.id}"`)}${iconButton('record-menu','more','Note actions',`data-id="${item.id}"`)}</div></div><div class="record-body note-markdown ${long&&!expanded?'clamped':''}">${markdown(item.text, {preserveLineBreaks:true})}</div>${long?`<button class="read-note" data-action="expand-note" data-id="${item.id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}</button>`:''}${mediaMarkup(item)}${review}${(item.receptionIssues||[]).map(issue=>`<p class="note-save-state">Saved · ${esc(agent(issue.agentId)?.name||'Agent')} needs setup. ${esc(issue.message)}</p>`).join('')}${recordWorkMarkup(item)}${item.syncState==='pending'?'<div class="note-save-state">Saved here · waiting to sync</div>':''}</article>`;
 }
 function clearRecordFilter() {
   clearTimeout(app.searchTimer); searchGeneration++; viewRequest++;
@@ -224,7 +239,7 @@ function restoreRecordScroll() {
 function recordsPane() {
   const available = app.searchResult || [...new Map([...app.state.records,...(app.olderRecords||[])].map(item=>[item.id,item])).values()];
   const records = available.filter(item=>item.text.toLowerCase().includes(app.search.toLowerCase()));
-  return `<section class="records-pane"><div class="feed-column"><div class="capture-dock"><div class="pane-header feed-heading"><h1>${app.reviewMode?'Notes to review':app.search?'Search results':'All notes'}</h1><div class="search" role="search">${icon('search',16)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${!app.search&&!app.reviewMode?'<kbd class="search-key" aria-hidden="true">⌘ K</kbd>':''}${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:''}</div></div><div class="capture"><div id="capture-slot"></div><div class="format-menu" ${app.formatting?'':'hidden'}><button data-action="format-note" data-format="heading">Heading</button><button data-action="format-note" data-format="bold">Bold</button><button data-action="format-note" data-format="list">List</button><button data-action="format-note" data-format="task">To-do</button><button data-action="format-note" data-format="quote">Quote</button><button data-action="format-note" data-format="code">Code</button><button data-action="format-note" data-format="table">Table</button></div><div class="capture-footer"><div class="capture-tools">${iconButton('insert-tag','hash','Add a tag')}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">&lt;/&gt;</button></div><span class="capture-key">⌘ ↵</span><div id="capture-routing">${routingMarkup('capture')}</div><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ${app.recipient==='rules'?'selected':''}>Use my rules</option><option value="none" ${app.recipient==='none'?'selected':''}>Save only</option>${app.recipient==='mentions'?'<option value="mentions" selected>Selected Agents</option>':''}${app.state.agents.map(item=>`<option value="${esc(item.id)}" ${app.recipient===item.id?'selected':''}>Ask ${esc(item.name)}</option>`).join('')}</select><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${esc(captureSaveText())}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div><div class="feed-status"><span>${app.state.account.status==='signed_in'?esc(syncLabel(app.state.account)):'Example notes stay on this Mac'}</span><span class="feed-local">${app.reviewMode?records.length.toLocaleString()+' notes to review':app.search?records.length.toLocaleString()+' matching notes loaded':records.length.toLocaleString()+' of '+Number(app.state.recordsTotal||records.length).toLocaleString()+' notes'}</span></div></div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${(app.search?app.searchNext!==null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?'<button class="load-records" data-action="load-records">Earlier notes</button>':''}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
+  return `<section class="records-pane"><div class="feed-column"><div class="capture-dock"><div class="pane-header feed-heading"><h1>${app.reviewMode?'Notes to review':app.search?'Search results':'All notes'}</h1><div class="search" role="search">${icon('search',16)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${!app.search&&!app.reviewMode?'<kbd class="search-key" aria-hidden="true">⌘ K</kbd>':''}${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:''}</div></div><div class="capture"><div id="capture-slot"></div><div class="format-menu" ${app.formatting?'':'hidden'}><button data-action="format-note" data-format="heading">Heading</button><button data-action="format-note" data-format="bold">Bold</button><button data-action="format-note" data-format="list">List</button><button data-action="format-note" data-format="task">To-do</button><button data-action="format-note" data-format="quote">Quote</button><button data-action="format-note" data-format="code">Code</button><button data-action="format-note" data-format="table">Table</button></div><div class="capture-footer"><div class="capture-tools">${app.state.account.status==='signed_in'?iconButton('shared-capture','plus','Photos, voice and full note'):''}${iconButton('insert-tag','hash','Add a tag')}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">&lt;/&gt;</button></div><span class="capture-key">⌘ ↵</span><div id="capture-routing">${routingMarkup('capture')}</div><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ${app.recipient==='rules'?'selected':''}>Use my rules</option><option value="none" ${app.recipient==='none'?'selected':''}>Save only</option>${app.recipient==='mentions'?'<option value="mentions" selected>Selected Agents</option>':''}${app.state.agents.map(item=>`<option value="${esc(item.id)}" ${app.recipient===item.id?'selected':''}>Ask ${esc(item.name)}</option>`).join('')}</select><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${esc(captureSaveText())}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div><div class="feed-status"><span>${app.state.account.status==='signed_in'?esc(syncLabel(app.state.account)):'Example notes stay on this Mac'}</span><span class="feed-local">${app.reviewMode?records.length.toLocaleString()+' notes to review':app.search?records.length.toLocaleString()+' matching notes loaded':records.length.toLocaleString()+' of '+Number(app.state.recordsTotal||records.length).toLocaleString()+' notes'}</span></div></div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${(app.search?app.searchNext!==null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?'<button class="load-records" data-action="load-records">Earlier notes</button>':''}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
 
 function activityMarkup(run) {
@@ -710,15 +725,18 @@ document.addEventListener('click', async event => {
     if (action === 'invite-from-card') { app.selectedRecord = control.dataset.id; app.selectedThread = null; app.hideInspector = false; app.modal = {type:app.state.agents.some(item=>item.enabled)?'invite':'discover'}; render(); }
     if (action === 'toggle-register') { auth.register = !auth.register; auth.showEmail = true; auth.error = null; render(); }
     if (action === 'retry-account') { const result = await api('account/discover', {}); app.state.account = result.account; render(); }
-    if (action === 'account') openSettings();
+    if (action === 'account') {if(app.state.account.status==='signed_in')await openAccountWorkspace('settings');else openSettings();}
     if (action === 'review-sync') { const result = await api('records/review'); app.reviewMode = true; app.search = ''; app.searchResult = result.records; app.searchNext = null; app.modal = null; app.page = 'records'; render(); }
     if (action === 'sync-now') { const result = await api('account/sync', {}); updateState(result); }
-    if (action === 'sign-out' || action === 'show-sign-in') { authGeneration++; const result = await api('account/logout', {}); app.modal = null; await adoptWorkspace(result.account); }
+    if (action === 'sign-out' || action === 'show-sign-in') { await sharedWorkspaceHost?.prepareBoundary();authGeneration++; const result = await api('account/logout', {}); app.modal = null; await adoptWorkspace(result.account); }
     if (action === 'open-demo') { authGeneration++; const result = await api('account/demo', {}); await adoptWorkspace(result.account); }
     if (action === 'adopt-workspace') { const result = await api('account/status'); await adoptWorkspace(result.account); }
     if (action === 'oauth') await signInProvider(control.dataset.provider);
     if (action === 'load-records') await searchRecords(true);
     if (action === 'clear-note-filter') { clearRecordFilter(); render(); $('#search')?.focus(); }
+    if (action === 'shared-capture') { await openAccountWorkspace('capture',{text:captureEditor.read()??app.capture});return; }
+    if (action === 'share-note') {const value=app.state.records.find(item=>item.id===control.dataset.id)||(app.olderRecords||[]).find(item=>item.id===control.dataset.id);if(value)accountWorkspace().shareNote(value);return;}
+    if (action === 'nav' && ['conversation','account-agent','tags'].includes(control.dataset.page)) {await openAccountWorkspace(control.dataset.page==='conversation'?'conversation':control.dataset.page==='account-agent'?'agent':'records');return;}
     if (action === 'nav') { if (control.dataset.page === 'records') { clearRecordFilter(); app.hideInspector = true; } app.sidebarOpen = false; app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
     if (action === 'profile') { app.sidebarOpen = false; app.selectedAgent = control.dataset.id; app.page = 'profile'; app.profileTab = 'overview'; app.newlyCreated = false; render(); }
     if (action === 'profile-tab') { app.profileTab = control.dataset.tab; render(); }
@@ -829,6 +847,7 @@ function mediaMarkup(item) {
 }
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
+  const priorShared=sharedWorkspaceHost;sharedWorkspaceHost=null;void priorShared?.dispose();
   updateComposerText('capture',captureEditor.read() ?? app.capture);
   captureEditor.dispose();
   if (app.state?.workspaceKey) {const capture=compositionSession?.key===app.state.workspaceKey&&compositionSession.element.id==='capture'?compositionSession.element.value:app.capture;draftOwners.set(app.state.workspaceKey,{capture,envelope:reconcileMentions(app.capture,capture,app.captureEnvelope),recipient:app.recipient});}
@@ -864,13 +883,40 @@ async function refreshView() {
   finally { if (request === viewRequest) { app.viewRefreshing = false; render(); } }
 }
 function connectEvents() {
-  events?.close(); const key = app.state.workspaceKey; events = new EventSource('/api/events?workspace=' + encodeURIComponent(key) + '&epoch=' + app.state.account.generation);
+  clearTimeout(eventRecovery);events?.close(); const key = app.state.workspaceKey; events = new EventSource('/api/events?workspace=' + encodeURIComponent(key) + '&epoch=' + app.state.account.generation);
+  const source=events,epoch=app.state.account.generation;
+  const recover=()=>{clearTimeout(eventRecovery);eventRecovery=setTimeout(async()=>{
+    if(events!==source||app.state.workspaceKey!==key||app.state.account.generation!==epoch)return;
+    try{const {account:next}=await api('account/status');if(events!==source||app.state.workspaceKey!==key||app.state.account.generation!==epoch)return;
+      if(app.state.account.status==='restoring'&&next.status!=='restoring'){await adoptWorkspace(next);return;}
+      if(next.workspaceKey!==key||next.generation!==epoch){source.close();resetWorkspace(next);workspaceGate=true;render();return;}
+    }catch{ /* Keep the cached account and retry only the pending local restore. */ }
+    if(events===source&&app.state.account.status==='restoring')recover();
+  },500);};
   events.addEventListener('state', event => { const next = JSON.parse(event.data); if (next.workspaceKey === app.state.workspaceKey && next.account.generation === app.state.account.generation) updateState(next); });
   events.addEventListener('workspace_changed', event => { events.close(); const restoring = app.state.account.status === 'restoring'; const next = JSON.parse(event.data); if (restoring && next.account.status === 'signed_in') { void adoptWorkspace(next.account).catch(failure=>toast(failure.message)); return; } resetWorkspace(next.account); workspaceGate = true; render(); });
-  events.onerror = () => { if (app.state.account.status === 'signed_in') $('#toast').textContent = 'The local connection is recovering. Saved records remain here.'; };
+  events.onerror = () => { if (app.state.account.status === 'signed_in') $('#toast').textContent = 'The local connection is recovering. Saved records remain here.';recover(); };
+  if(app.state.account.status==='restoring')recover();
 }
 async function adoptWorkspace(account) {
-  events?.close(); resetWorkspace(account); workspaceGate = false; app.state = await api('state'); if (initialSearch && ['signed_in','demo'].includes(account.status)) { app.search = initialSearch; initialSearch = ''; } connectEvents(); render(); if (app.search) void searchRecords();
+  events?.close();clearTimeout(eventRecovery);
+  let opened=false;
+  for(let attempt=0;attempt<4;attempt++){
+    resetWorkspace(account);workspaceGate=false;
+    try{app.state=await api('state');opened=true;break;}
+    catch(failure){
+      if(failure.status!==409)throw failure;
+      const {account:latest}=await api('account/status');
+      if(account.status!=='restoring'&&(account.status!=='signed_in'||latest.status!=='signed_in'||latest.userId!==account.userId||latest.origin!==account.origin)){
+        resetWorkspace(latest);workspaceGate=true;connectEvents();render();return;
+      }
+      account=latest;
+    }
+  }
+  if(!opened)throw new Error('The workspace is still opening. Reopen Tormie to retry.');
+  if(app.state.account.status==='signed_in'&&!app.capture){try{const saved=await accountWorkspace().restoreWritingDraft();if(saved&&!app.capture){app.capture=saved.text||'';if(saved.envelope)app.captureEnvelope=saved.envelope;}}catch(error){toast(error.message);}}
+  if(initialSearch&&['signed_in','demo'].includes(app.state.account.status)){app.search=initialSearch;initialSearch='';}
+  connectEvents();render();if(app.search)void searchRecords();
 }
 async function searchRecords(more = false) {
   const view = ++viewRequest; const revision = app.state.recordsRevision; app.viewRefreshing = false;
@@ -900,3 +946,5 @@ async function signInProvider(provider) {
 render();
 try { const bootstrap = await api('account/status'); await adoptWorkspace(bootstrap.account); }
 catch (failure) { $('#app').innerHTML = '<div class="loading">' + esc(failure.message) + '</div>'; }
+
+window.addEventListener('tormie-reminder-open',event=>{if(app.state?.account?.status==='signed_in')void openAccountWorkspace('records',{source:event.detail});});

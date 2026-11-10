@@ -1,3 +1,4 @@
+import { createBrowserWorkspaceHost } from './browser-workspace-host.mjs';
 import { TormieAPI, APIError, canonicalAsset, escapeHTML as esc, plainOriginal, safeMediaURL } from './api.mjs';
 import { Outbox } from './outbox.mjs';
 import { mountWorkspaceLayout } from './workspace-layout.mjs';
@@ -20,12 +21,23 @@ let composerControls;
 let quietWorkspace;
 let cardWorkspace;
 let shareStudio;
-let onboardingGuide, connections, chatTools;
+let onboardingGuide, connections, chatTools, capabilitySession;
 const $ = selector => document.querySelector(selector);
 const state = { user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
 let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
 
 const companionTimers = new Map();
+let sharedBrowserWorkspace=null;
+function commonWorkspace() {
+  if(!sharedBrowserWorkspace)sharedBrowserWorkspace=createBrowserWorkspaceHost({getState:()=>state,request,
+    onError:error=>notice(error.message),
+    onMoreSettings:()=>account({legacy:true}),
+    onSaved:()=>loadRecords(),
+    onQueued:(receipt,item)=>{const input=$('#captureInput');if(input&&input.value===item?.body?.text){input.value='';composerControls?.update();}},
+    onSignOut:async()=>{await request('/auth/logout',{method:'POST',body:{}});state.outboxFlushing?.controller?.abort();state.epoch++;clearInterval(refreshTimer);state.runTimers.forEach(clearTimeout);state.runTimers.clear();clearSelectedFiles();discardVoice();state.user=null;state.records=[];state.messages=[];state.chatToolRuns=[];state.contexts=[];state.queued=[];api.bindUser(null);const prior=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void prior?.dispose();authGate();}});
+  return sharedBrowserWorkspace;
+}
+async function openCommonWorkspace(kind,detail={}) {try{return await commonWorkspace().open(kind,detail);}catch(error){notice(error.message);}}
 function companionPose(id, pose, { motion = 'none', resetAfter = 0 } = {}) {
   const node = document.getElementById(id); if (!node) return;
   clearTimeout(companionTimers.get(id));
@@ -212,7 +224,7 @@ function authGate(message = '', unavailable = false) {
   clearInterval(refreshTimer); clearTimeout(searchTimer);
   state.runTimers.forEach(clearTimeout); state.runTimers.clear();
   clearSelectedFiles(); discardVoice();
-  state.user = null; state.records = []; state.messages = []; state.contexts = []; state.queued = [];
+  state.user = null; state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = [];
   state.captureMutation = null; state.messageMutation = null;
   onboardingGuide?.dispose(); onboardingGuide = null;
   connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
@@ -378,6 +390,9 @@ async function boot() {
         const label = $('#aiAvailability');
         if (label) label.hidden = !!state.config.capabilities?.ai;
         composerControls?.update();
+        // The verified account may already be usable before discovery returns.
+        // Attach capabilities to that mounted account; never reopen its session.
+        opening.then(() => attachWorkspaceCapabilities(epoch)).catch(error => { if (state.epoch === epoch && state.user) notice(error.message); });
       });
       await opening;
     }
@@ -403,11 +418,13 @@ function bootRecovery(message) {
   $('#retryBoot').onclick = boot;
 }
 async function openSession(result) {
+  const previousShared=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void previousShared?.dispose();
   state.outboxFlushing?.controller?.abort();
   clearInterval(refreshTimer);
   state.epoch++;
   state.saving = false; state.sending = false;
   const epoch = state.epoch;
+  capabilitySession = { epoch, pending: null, onboardingRead: null, layoutAccountBound: false, guideOpened: false };
   onboardingGuide?.dispose(); onboardingGuide = null;
   connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
   state.user = result.user || result.account;
@@ -416,11 +433,11 @@ async function openSession(result) {
   api.bindUser(state.user.id);
   clearSelectedFiles(); discardVoice();
   state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
-  state.onboarding = null;
+  state.onboarding = null; state.chatToolRuns = [];
   if (state.config.capabilities?.onboarding) {
     $('#application').className = 'app-loading';
     $('#application').innerHTML = '<p role="status">Opening your workspace…</p>';
-    try { const response = await request('/onboarding', { signal: AbortSignal.timeout(20_000) }); if (epoch !== state.epoch) return; state.onboarding = response.onboarding; }
+    try { await readOnboardingProgress(capabilitySession); if (epoch !== state.epoch) return; }
     catch (error) {
       if (epoch !== state.epoch) return;
       $('#application').innerHTML = '<p role="alert">Your workspace entry could not be loaded.</p><button type="button" id="retryOnboardingEntry" class="solid-button">Try again</button>';
@@ -431,27 +448,126 @@ async function openSession(result) {
   if (epoch !== state.epoch) return;
   shell();
   enhanceWorkspace();
-  const isCurrent = () => epoch === state.epoch && !!state.user;
-  if (state.config.capabilities?.chat_tools) chatTools = createChatTools({ root: $('#chatToolEvents'), request, isCurrent, onRun: run => watchRun(run) });
-  if (state.config.capabilities?.mcp_connections) connections = createConnections({ request, dialog, getDialogRevision: () => dialogRevision, isCurrent });
-  if (state.onboarding) onboardingGuide = mountOnboarding({ root: $('#application'), progress: state.onboarding, request, isCurrent,
+  capabilitySession.layoutAccountBound = !!state.config.capabilities?.onboarding;
+  await Promise.all([loadRecords(), loadMessages()]);
+  await attachWorkspaceCapabilities(epoch);
+  if (epoch !== state.epoch || !state.user || !$('#workspace')) return;
+  await refreshOutbox();
+  await flushOutbox();
+  startPolling();
+}
+function attachSharedEntrances() {
+  if (!state.config.capabilities?.shared_workspace || !$('#captureForm')) return;
+  for (const [selector, page] of [['#conversationButton','conversation'], ['#accountButton','settings']]) {
+    const entrance = $(selector);
+    if (!entrance || entrance.dataset.sharedEntrance === 'true') continue;
+    entrance.dataset.sharedEntrance = 'true';
+    entrance.addEventListener('click', event => { event.preventDefault(); event.stopImmediatePropagation(); void openCommonWorkspace(page); }, true);
+  }
+  if ($('#captureForm .shared-workspace-entrances')) return;
+  const tools = document.createElement('div'); tools.className = 'shared-workspace-entrances';
+  for (const [kind,label] of [['capture','Write a note'], ['agent','Agent space'], ['records','Tags and versions']]) {
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'quiet-button'; button.textContent = label;
+    button.addEventListener('click', () => void openCommonWorkspace(kind, kind === 'capture' ? { text: $('#captureInput')?.value || '' } : {})); tools.append(button);
+  }
+  $('#captureForm').prepend(tools);
+  void commonWorkspace().flush().catch(error => notice(error.message));
+}
+function currentCapabilities(session) { return session === capabilitySession && session?.epoch === state.epoch && !!state.user; }
+async function readOnboardingProgress(session) {
+  if (!currentCapabilities(session) || state.onboarding) return state.onboarding;
+  if (!session.onboardingRead) session.onboardingRead = request('/onboarding', { signal: AbortSignal.timeout(20_000) }).then(response => {
+    if (currentCapabilities(session)) state.onboarding = response.onboarding;
+    return response.onboarding;
+  }).catch(error => { session.onboardingRead = null; throw error; });
+  return session.onboardingRead;
+}
+function mountLegacyGuide(session) {
+  if (onboardingGuide || !state.onboarding || !currentCapabilities(session)) return;
+  const isCurrent = () => currentCapabilities(session);
+  onboardingGuide = mountOnboarding({ root: $('#application'), progress: state.onboarding, request, isCurrent,
     onProgress: progress => { state.onboarding = progress; if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || progress.status === 'active'; },
     onView: view => { workspaceLayout?.setView(view, { focus: false }); quietWorkspace?.update(); cardWorkspace?.update(); },
     onSaved: () => loadRecords(),
     onMedia: kind => { workspaceLayout?.setView('records'); quietWorkspace?.update(); cardWorkspace?.update(); $('#askAfterSave').checked = false; if (kind === 'voice') recordVoice(); else $('#attachmentInput').click(); },
     onConnections: connections ? () => connections.open() : null
   });
-  await Promise.all([loadRecords(), loadMessages()]);
-  await refreshOutbox();
-  await flushOutbox();
-  startPolling();
+}
+async function attachWorkspaceCapabilities(epoch) {
+  const session = capabilitySession;
+  if (!currentCapabilities(session) || session.epoch !== epoch || !$('#workspace')) return;
+  const isCurrent = () => currentCapabilities(session);
+  attachSharedEntrances();
+  if (state.config.capabilities?.chat_tools && !chatTools) {
+    chatTools = createChatTools({ root: $('#chatToolEvents'), request, isCurrent, onRun: run => watchRun(run) });
+    chatTools.replace(state.chatToolRuns || []);
+    if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents').children.length;
+  }
+  if (state.config.capabilities?.mcp_connections && !connections) connections = createConnections({ request, dialog, getDialogRevision: () => dialogRevision, isCurrent });
+  if (!state.config.capabilities?.onboarding) return;
+  if (session.pending) return session.pending;
+  session.pending = (async () => {
+    try {
+      await readOnboardingProgress(session);
+      if (!isCurrent() || !$('#workspace')) return;
+      $('#lateOnboardingRecovery')?.remove();
+      if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents').children.length;
+      if (!session.layoutAccountBound) {
+        // Replace only layout listeners/preferences. The mounted composers,
+        // references, media and user-authored values remain the same nodes.
+        workspaceLayout?.dispose();
+        workspaceLayout = mountWorkspaceLayout({ root: $('#application'), accountID: state.user.id,
+          initialView: state.onboarding?.status === 'active' ? 'chat' : 'records',
+          entryView: new URLSearchParams(location.search).get('view') === 'chat' ? 'chat' : null });
+        session.layoutAccountBound = true; quietWorkspace?.update(); cardWorkspace?.update();
+      }
+      if (state.config.capabilities?.shared_workspace) {
+        if (state.onboarding?.status === 'active' && !session.guideOpened) { session.guideOpened = true; await openCommonWorkspace('onboarding'); }
+      } else mountLegacyGuide(session);
+    } catch (error) {
+      if (!isCurrent() || !$('#workspace') || $('#lateOnboardingRecovery')) return;
+      const application = $('#application');
+      const hasWork = $('#captureInput').value || $('#chatInput').value || state.contexts.length || selectedMedia.length || voiceBlob || mediaRecorder || state.saving || state.sending || state.transcribing || state.records.length || state.messages.length || state.chatToolRuns?.length || state.queued.length;
+      const recovery = document.createElement('section'); recovery.id = 'lateOnboardingRecovery';
+      const message = document.createElement('p'); message.role = 'alert'; message.textContent = hasWork ? 'Your getting started guide could not be loaded. Your drafts are kept.' : 'Your workspace entry could not be loaded.';
+      const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'quiet-button'; retry.textContent = hasWork ? 'Try getting started again' : 'Try again';
+      let retained;
+      if (!hasWork) {
+        // Keep the empty entry's retry contract while retaining its exact nodes
+        // and account binding. No existing draft or reading surface is removed.
+        clearInterval(refreshTimer);
+        // A response admitted by the mounted shell must not update its cache
+        // after the corresponding DOM is detached. Retry reads fresh history.
+        state.request++; state.messageRequest++; state.busy = false; state.messageLoading = 0;
+        $('#recordList')?.removeAttribute('aria-busy');
+        retained = { nodes: document.createDocumentFragment(), className: application.className };
+        while (application.firstChild) retained.nodes.append(application.firstChild);
+        application.className = 'app-loading'; application.append(recovery);
+      } else application.querySelector('.workspace-alerts').append(recovery);
+      retry.onclick = async () => {
+        if (!isCurrent()) return;
+        recovery.remove();
+        if (retained) {
+          application.className = retained.className; application.append(retained.nodes);
+          renderRecords(); renderMessages(); chatTools?.replace(state.chatToolRuns || []);
+          await Promise.all([loadRecords(state.cursor, { silent: true }), loadMessages()]);
+          if (!isCurrent()) return;
+        }
+        await attachWorkspaceCapabilities(epoch);
+        if (isCurrent() && $('#workspace')) { await refreshOutbox(); await flushOutbox(); startPolling(); }
+      };
+      recovery.append(message, retry);
+    }
+  })().finally(() => { session.pending = null; });
+  return session.pending;
 }
 function enhanceWorkspace() {
+  attachSharedEntrances();
   composerControls?.dispose();
   cardWorkspace = mountCardWorkspace({
     root: $('#application'), getState: () => state,
     onRecords: () => { workspaceLayout?.setView('records', { focus: false }); clearSearch(); $('#recordScroller')?.focus({ preventScroll: true }); cardWorkspace?.update(); },
-    onConversation: () => { workspaceLayout?.setView('chat'); quietWorkspace?.update(); cardWorkspace?.update(); },
+    onConversation: () => { if(state.config.capabilities?.shared_workspace){void openCommonWorkspace('conversation');return;} workspaceLayout?.setView('chat'); quietWorkspace?.update(); cardWorkspace?.update(); },
     onAccount: account,
     onOriginal: id => openOriginal(id),
     onReference: id => { const record = state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
@@ -538,7 +654,7 @@ async function request(path, options) {
     if ((error.status === 401 || (error.status === 409 && ['user_context_required', 'user_context_mismatch'].includes(error.code))) && state.user && epoch === state.epoch) {
       clearInterval(refreshTimer);
       state.epoch++;
-      state.user = null; state.records = []; state.messages = []; state.contexts = []; state.queued = [];
+      state.user = null; state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = [];
       // Keep unsaved words reachable in this tab while reauthentication happens.
       const capture = $('#captureInput')?.value || '', chat = $('#chatInput')?.value || '';
       authGate(error.status === 409 ? 'The signed-in account changed. Sign in again before continuing. Queued originals remain with their original account.' : 'Your session ended. Sign in to continue.');
@@ -548,6 +664,7 @@ async function request(path, options) {
   }
 }
 async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
+  if (!state.user || !$('#workspace')) return false;
   const generation = ++state.request;
   const tagChanged = state.renderedTag !== state.tag;
   state.busy = true;
@@ -662,6 +779,7 @@ function searchRecords() {
   loadRecords(null);
 }
 async function openOriginal(id, citedVersion) {
+  if(state.config.capabilities?.shared_workspace){await openCommonWorkspace('records',{source:{record_id:id,...(citedVersion?{version:Number(citedVersion)}:{})}});return;}
   dialog(citedVersion ? 'Original · version ' + citedVersion : 'Original', '<p class="dialog-note" role="status">Opening original…</p>');
   const revision = dialogRevision;
   try {
@@ -706,6 +824,7 @@ function editOriginal(record) {
   };
 }
 function referenceRecord(record) {
+  if(state.config.capabilities?.shared_workspace){void commonWorkspace().reference({record_id:recordID(record),version:Number(version(record)),quote:text(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',purpose:'reference'}).catch(error=>notice(error.message));return;}
   const id = recordID(record), v = Number(version(record));
   const priorMessage = state.messages.find(message => (message.sources || []).some(source => source.record_id === id && Number(source.version) === v));
   if (priorMessage) {
@@ -744,12 +863,13 @@ function renderContexts() {
   });
 }
 async function loadMessages(cursor = state.messageCursor) {
+  if (!state.user || !$('#workspace')) return;
   const generation = ++state.messageRequest;
   state.messageLoading = generation;
   try {
     const params = new URLSearchParams({ limit: '50' }); if (cursor) params.set('cursor', cursor);
     const result = await request('/messages?' + params); if (!state.user || generation !== state.messageRequest) return;
-    if (Array.isArray(result.runs)) chatTools?.replace(result.runs);
+    if (Array.isArray(result.runs)) { state.chatToolRuns = result.runs; chatTools?.replace(result.runs); }
     const incoming = list(result).slice(-50);
     const changed = state.messageCursor !== cursor || JSON.stringify(state.messages) !== JSON.stringify(incoming);
     const nextCursor = result.next_cursor || null;
@@ -952,11 +1072,11 @@ function watchRun(run, attempts = 0, origin = {}) {
 }
 function startPolling() {
   clearInterval(refreshTimer);
-  if (!state.user || !navigator.onLine || document.visibilityState !== 'visible') return;
+  if (!state.user || !$('#workspace') || !navigator.onLine || document.visibilityState !== 'visible') return;
   refreshTimer = setInterval(() => refresh({ silent: true }), 1500);
 }
 async function refresh({ silent = false } = {}) {
-  if (!state.user || !navigator.onLine || document.visibilityState !== 'visible' || state.busy || state.messageLoading || state.refreshing || state.saving || state.sending || state.transcribing || cardWorkspace?.menuOpen || $('#accountDialog').open) return;
+  if (!state.user || !$('#workspace') || !navigator.onLine || document.visibilityState !== 'visible' || state.busy || state.messageLoading || state.refreshing || state.saving || state.sending || state.transcribing || cardWorkspace?.menuOpen || $('#accountDialog').open) return;
   state.refreshing = true;
   try {
     if (Date.now() - state.sessionVerifiedAt >= 86400000) {
@@ -1072,7 +1192,8 @@ async function showOutbox() {
     };
   } catch (error) { notice(error.message); }
 }
-function account() {
+function account(options={}) {
+  if(state.config.capabilities?.shared_workspace&&!options.legacy){void openCommonWorkspace('settings');return;}
   const identities = state.user.identities || (state.user.providers || []).map(provider => ({ provider }));
   dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in with the same verified email to keep this account and its records. A different email, including an Apple private-relay address, uses a separate account.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${providersMarkup(true)}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', `<button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><details><summary>${identities.some(identity => identity.provider === 'email') ? 'Update email password' : 'Add email password'}</summary><form id="passwordForm"><p class="muted">Changes the password for this account. Your account ID and records stay the same.</p><label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="256" required><button type="submit" id="savePassword" class="solid-button">Save password</button><p id="passwordStatus" role="status"></p></form></details>`);
@@ -1099,8 +1220,8 @@ function account() {
     finally { if ($('#savePassword')) $('#savePassword').disabled = false; }
   };
   $('#signOut').onclick = async () => {
-    $('#signOut').disabled = true;
-    try { await request('/auth/logout', { method: 'POST', body: {} }); state.outboxFlushing?.controller?.abort(); clearSelectedFiles(); state.epoch++; clearInterval(refreshTimer); state.runTimers.forEach(clearTimeout); state.runTimers.clear(); discardVoice(); state.user = null; state.records = []; state.messages = []; state.contexts = []; state.queued = []; state.captureMutation = null; state.messageMutation = null; api.csrf = ''; $('#accountDialog').close(); authGate(); }
+    await sharedBrowserWorkspace?.prepareBoundary(); $('#signOut').disabled = true;
+    try { await request('/auth/logout', { method: 'POST', body: {} }); state.outboxFlushing?.controller?.abort(); clearSelectedFiles(); state.epoch++; clearInterval(refreshTimer); state.runTimers.forEach(clearTimeout); state.runTimers.clear(); discardVoice(); state.user = null; state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = []; state.captureMutation = null; state.messageMutation = null; api.csrf = ''; $('#accountDialog').close(); authGate(); }
     catch (error) { if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = error.message; $('#signOut').disabled = false; } }
   };
 }

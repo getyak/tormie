@@ -30,7 +30,12 @@ async function fixture(t, engine = chromium) {
     let file;
     if(path.startsWith('/vendor/vditor/'))file=new URL('../../../node_modules/vditor/'+path.slice(15),import.meta.url);
     else if(path.startsWith('/vendor/markdown-it/'))file=new URL('../../../node_modules/markdown-it/'+path.slice(20),import.meta.url);
-    else file=new URL('../web/'+(path==='/'?'index.html':path.slice(1)),import.meta.url);
+    else {
+      file=new URL('../web/'+(path==='/'?'index.html':path.slice(1)),import.meta.url);
+      if(/^\/[a-z0-9-]+\.(?:mjs|css)$/.test(path)) {
+        try {await readFile(file);} catch {file=new URL('../../web/'+path.slice(1),import.meta.url);}
+      }
+    }
     try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':'text/html'});}catch{return route.fulfill({status:404});}
   });
   await page.goto('http://localhost:57963/');await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();

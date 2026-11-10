@@ -4,6 +4,10 @@ const {mkdtemp,rm,mkdir}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
 const {join,resolve}=require('node:path');
 const {chromium}=require('playwright');
+const {legacyContext}=require('./helpers/legacy-capabilities.cjs');
+
+// Keep coverage of the retained older-service entry point. Shared account-guide
+// entry/continuity is exercised by desktop-workspace and client-parity tests.
 
 async function fixture(t, {connections,fetchImpl} = {}) {
  const [{createApplication},{configuration},{createPreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
@@ -14,7 +18,7 @@ async function fixture(t, {connections,fetchImpl} = {}) {
  const origin=`http://127.0.0.1:${server.address().port}`;
  const browser=await chromium.launch({headless:true});
  t.after(async()=>{await browser.close();await new Promise(r=>server.close(r));await app.close();await rm(directory,{recursive:true,force:true});});
- const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
+ const context=await legacyContext(browser,{viewport:{width:1280,height:900},serviceWorkers:'block'});
  const signed=await context.request.post(origin+'/api/v1/auth/email/register',{data:{email:'synthetic-onboarding@example.invalid',password:'synthetic-password',client:'web'}});
  assert.equal(signed.status(),201);
  const user=(await signed.json()).user;
@@ -57,7 +61,7 @@ test('first-use skip needs no note or connection, survives a fresh client and do
  assert.equal(result.onboarding.status,'skipped');
  assert.equal(app.store.listRecords(user.id).records.length,0);
  await page.getByRole('button',{name:'Browse records',exact:true}).waitFor();
- const peer=await context.browser().newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+ const peer=await legacyContext(context.browser(),{viewport:{width:390,height:844},serviceWorkers:'block'});
  await peer.addCookies(await context.cookies());const next=await peer.newPage();await next.goto(origin);
  await next.locator('#workspace[data-view="records"]').waitFor();
  assert.equal(await next.evaluate(()=>localStorage.length),0);
