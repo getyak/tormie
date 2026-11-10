@@ -1,6 +1,6 @@
 # Resizable notes and focused Agent discussion
 
-Status: owner-requested implementation, November 10, 2026.
+Status: implemented and locally verified, November 10, 2026. See docs/macos-discussion-2026-11-10.md for evidence and limits.
 
 The notes column and the Agent discussion share the available workspace through a draggable divider. The default is a balanced reading composition: 44% discussion, 56% notes. Persist only the preferred ratio under `tormie.macos.discussion.v1`; no account content enters this preference. A split requires 680px of workspace, leaves at least 320px for notes and 300px for the discussion, and uses an 8px divider. Below that width the discussion becomes a dismissible overlay without discarding either editor. A closed discussion stays closed during window changes. Dragging, keyboard resizing, cancellation, owner transition and focus must behave deliberately.
 

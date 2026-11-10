@@ -43,10 +43,10 @@
 
 **Interfaces:** Consumes Task 1 geometry. Existing action names, thread originalText/recordVersion and run approval/artifact data remain authoritative. Header owns Agent and exact source, Details owns setup/activity/receipts.
 
-- [ ] Add tests for complete long replies, one identity/source presentation, visible pending consent/errors/artifacts, per-thread follow-up preservation and legacy send guard.
-- [ ] Run targeted tests; expect failures for old truncation and lost follow-up.
-- [ ] Implement scoped hierarchy and styling; preserve explicit actions and version boundaries.
-- [ ] Run targeted and complete Mac tests, `npm run check`, `npm test`; expect green suites.
-- [ ] Inspect synthetic screenshots at split, resized, narrow and short dimensions; verify native UI with synthetic data. Commit.
-- [ ] Obtain one fresh final review, apply confirmed important fixes in one TDD pass, run affected suites.
-- [ ] Back up and update the actual local App resources while preserving runtime and secure helper, verify login identity/sync, update the existing draft PR and delivery record.
+- [x] Add tests for complete long replies, one identity/source presentation, visible pending consent/errors/artifacts, per-thread follow-up preservation and legacy send guard.
+- [x] Run targeted tests; expect failures for old truncation and lost follow-up.
+- [x] Implement scoped hierarchy and styling; preserve explicit actions and version boundaries.
+- [x] Run targeted and complete Mac tests, `npm run check`, `npm test`; expect green suites.
+- [x] Inspect synthetic screenshots at split, resized, narrow and short dimensions; verify native UI with synthetic data. Commit.
+- [x] Obtain one fresh final review, apply confirmed important fixes in one TDD pass, run affected suites.
+- [x] Back up and update the actual local App resources while preserving runtime and secure helper, verify login identity/sync, update the existing draft PR and delivery record.

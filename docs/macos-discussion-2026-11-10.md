@@ -23,3 +23,9 @@ Synthetic visual inspection covered balanced columns at 1480×1000, a widened AI
 Physical input-method candidate selection and physical multi-pointer hardware remain unverified. Browser composition/pointer events establish lifecycle behavior only. Existing Web/iOS service contracts and sharing capabilities are unchanged by this Mac presentation iteration; no service deployment, paid CI, TestFlight or App Store release is included.
 
 Final local verification passed: `npm run check`; repository `npm test` 672 passed, zero failures and one existing private resident-overlay test skipped; complete serialized Mac suite 333/333 with zero failures or skips. The focused 33/33 run is included in that Mac coverage. The earlier failing runs are retained as regression evidence, not counted as passes.
+
+## Installed local application
+
+The existing local Mac preview was backed up, updated and reopened after all final checks passed. Eleven served frontend files and the static helper were verified byte-for-byte against the reviewed source. Its original runtime configuration and secure Keychain helper were preserved byte-for-byte; the same canonical dedicated identity restored automatically, retained its saved notes and reached `synced`. The local draft-store source was also verified. No private note content was opened or captured for this installation audit.
+
+Hosted GitHub checks remain subject to the existing zero-spend Actions budget; local passing evidence does not assert hosted execution. The existing draft PR remains the review surface.
