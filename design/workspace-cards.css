@@ -42,7 +42,7 @@
 }
 .card-workspace .card-nav-button svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .card-workspace .card-nav-button:hover { color: #375a4b; background: #e8ede5; }
-.card-workspace .card-nav-button[aria-current="page"] { color: #fff; background: #375a4b; border-color: #375a4b; font-weight: 550; }
+.card-workspace .card-nav-button[aria-current="page"] { color: #294b3a; background: #e0e8db; border-color: transparent; font-weight: 550; }
 .card-workspace .card-sidebar-foot { margin: auto 14px 0; padding-top: 32px; font-size: 12px; line-height: 1.5; color: #677064; }
 .connected-app .connected-workspace.card-workspace .toolbar {
   display: flex;
@@ -88,7 +88,7 @@
 .connected-app .card-workspace #workspace[data-view="split"] > .companion-pane { margin-top: 2px; }
 .card-workspace .card-feed-toolbar { display: flex; align-items: center; gap: 16px; min-height: 44px; flex-shrink: 0; margin-bottom: 20px; }
 .card-workspace .card-feed-heading { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1 1 auto; }
-.card-workspace .card-feed-heading h1 { margin: 0; color: #252a28; font-size: 18px; font-weight: 550; letter-spacing: -.3px; line-height: 1.4; white-space: nowrap; }
+.card-workspace .card-feed-heading h1 { margin: 0; color: #252a28; font-size: 24px; font-weight: 600; letter-spacing: -.55px; line-height: 1.4; white-space: nowrap; }
 .connected-app .card-workspace .connected-search {
   display: flex;
   align-items: center;
@@ -99,12 +99,12 @@
   margin: 0;
   padding: 0 13px;
   border: 1px solid transparent;
-  border-radius: 22px;
-  background: #eaece5;
+  border-radius: 8px;
+  background: #eeefe9;
 }
 .card-workspace .connected-search:focus-within { border-color: #829b8c; background: #fff; }
 .card-workspace .connected-search .card-search-icon { width: 17px; height: 17px; flex: 0 0 auto; fill: none; stroke: #66736b; stroke-width: 1.6; stroke-linecap: round; }
-.connected-app .card-workspace .connected-search input { min-height: 42px; height: 42px; padding: 8px 0; border: 0; background: transparent; color: #252a28; font-size: 13px; line-height: 1.5; }
+.connected-app .card-workspace .connected-search input { min-height: 42px; height: 42px; padding: 8px 0; border: 0; background: transparent; color: #252a28; font-size: 14px; line-height: 1.5; }
 .connected-app .card-workspace .connected-search input::placeholder { color: #59645c; opacity: 1; }
 .connected-app .card-workspace .connected-search input:focus-visible { outline: none; }
 .card-workspace .connected-search #clearSearch { padding-inline: 2px; }
@@ -133,7 +133,7 @@
 .card-workspace [data-card-menu]:hover, .card-workspace [data-card-menu][aria-expanded="true"] { color: #375a4b; background: #eef3ef; }
 .card-workspace [data-card-menu] svg { width: 18px; height: 18px; fill: currentColor; }
 .connected-app .card-workspace .card-record .record-body { max-width: none; padding: 0; background: transparent; }
-.connected-app .card-workspace .card-record .record-body p { font-size: 16px; line-height: 1.75; }
+.connected-app .card-workspace .card-record .record-body p { font-size: 16px; line-height: 1.65; }
 .connected-app .record-tag { color: #375a4b; text-decoration: underline; text-decoration-color: #375a4b55; text-underline-offset: .15em; overflow-wrap: anywhere; }
 .connected-app .record-tag:hover { text-decoration-color: currentColor; }
 .connected-app .record-tag:focus-visible { outline: 2px solid #4e6d5b; outline-offset: 3px; border-radius: 2px; }
@@ -185,10 +185,10 @@
 @media (max-width: 760px) {
   .connected-app .connected-workspace.card-workspace .toolbar { padding: 6px 12px; height: 56px; min-height: 56px; }
   .connected-app .card-workspace #workspace { padding: 0 16px 12px; }
-  .card-workspace .card-feed-toolbar { gap: 12px; min-height: 44px; margin-bottom: 16px; }
-  .card-workspace .card-feed-heading h1 { font-size: 17px; }
-  .connected-app .card-workspace .connected-search { min-width: 0; width: 48%; flex-basis: 48%; padding-inline: 11px; }
-  .connected-app .card-workspace .connected-search input { font-size: 12px; }
+  .card-workspace .card-feed-toolbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr)); gap: 12px; min-height: 44px; margin-bottom: 16px; }
+  .card-workspace .card-feed-heading h1 { font-size: 22px; }
+  .connected-app .card-workspace .connected-search { min-width: 0; width: 100%; grid-column: 1 / -1; padding-inline: 11px; }
+  .connected-app .card-workspace .connected-search input { font-size: 14px; }
   .connected-app .card-workspace #workspace .capture { margin-bottom: 12px; }
   .connected-app .card-workspace #workspace .record-scroller { padding-inline: 0 !important; }
   .connected-app .card-workspace .record-row.card-record { padding: 16px 18px 20px; }
@@ -212,4 +212,19 @@
   .card-workspace .card-feed-heading { flex: 1 1 auto; }
   .card-workspace .card-feed-heading h1 { font-size: 16px; }
   .connected-app .card-workspace .connected-search { width: 48%; min-width: 0; flex: 0 1 48%; }
+}
+
+/* Split panes retain the same hierarchy as a narrow window. */
+.card-workspace .records-pane { container-type: inline-size; }
+@container (max-width: 620px) {
+  .card-workspace .card-feed-toolbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr)); gap: 12px; }
+  .connected-app .card-workspace .connected-search { width: 100%; min-width: 0; grid-column: 1 / -1; }
+  .card-workspace .card-feed-heading h1 { font-size: 22px; white-space: normal; overflow-wrap: anywhere; }
+  .card-workspace #reviewRecords { justify-self: end; max-width: 100%; }
+}
+@media (max-height: 400px) {
+  .card-workspace .card-feed-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .card-workspace .card-feed-heading { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .connected-app .card-workspace .connected-search { grid-column: auto; width: 100%; order: 1; }
+  .card-workspace #reviewRecords { order: 2; }
 }

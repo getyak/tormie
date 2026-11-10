@@ -1,0 +1,82 @@
+/* Work belongs to its source. Ordinary originals reserve no space for AI. */
+.card-workspace [data-record-work]:empty { display: none; }
+.card-workspace .record-review-button,
+.record-result-dialog .record-review-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; min-height: 40px; padding: 8px 13px;
+  border: 1px solid #b2c0b6; border-radius: 7px;
+  background: transparent; color: #375a4b;
+  font: inherit; font-size: 14px; font-weight: 500; line-height: 1.5;
+}
+.record-review-button:not(:disabled):hover { background: #eef3ef; border-color: #789484; }
+.record-review-button:disabled { opacity: .55; cursor: default; }
+.card-workspace .record-work {
+  margin-top: 18px; padding-top: 13px;
+  border-top: 1px solid #d9e3db; color: #425349;
+  font-size: 14px; line-height: 1.6;
+}
+.card-workspace .record-work summary { display: block; cursor: pointer; list-style: none; }
+.card-workspace .record-work summary::-webkit-details-marker { display: none; }
+.card-workspace .record-work-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.card-workspace .record-work-author { color: #375a4b; font-weight: 600; }
+.card-workspace .record-work-state { color: #59665f; font-size: 13px; }
+.card-workspace .record-work-version { color: #66736b; font-size: 12px; }
+.card-workspace .record-work-chevron { margin-left: auto; padding-inline: 3px; color: #375a4b; }
+.card-workspace .record-work[open] .record-work-chevron { transform: rotate(180deg); }
+.card-workspace .record-work-excerpt { display: block; margin-top: 5px; color: #425349; overflow-wrap: anywhere; }
+.card-workspace .record-work[open] .record-work-excerpt { display: none; }
+.card-workspace .record-work-expanded { margin-top: 10px; }
+.card-workspace .record-work-response { max-height: 260px; overflow: auto; overscroll-behavior: contain; }
+.card-workspace .record-work-response p { margin: 0 0 12px; font-size: 15px; line-height: 1.65; white-space: pre-wrap; }
+.card-workspace .record-work-response :is(h2,h3,h4) { margin: 14px 0 8px; color: #252a28; font-size: 16px; line-height: 1.5; }
+.card-workspace .record-work-response > :first-child { margin-top: 0; }
+.card-workspace .record-work-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
+.card-workspace .record-work .quiet-button { min-height: 40px; padding: 6px 0; color: #375a4b; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.card-workspace .record-work-error { margin: 7px 0 0; color: #8c413b; font-size: 13px; }
+.card-workspace .record-work-recovery { align-self: flex-start; margin: -8px 0 12px; color: #8c413b; }
+.card-workspace .record-work summary:focus-visible,
+.record-review-button:focus-visible { outline: 2px solid #4e6d5b; outline-offset: 4px; border-radius: 5px; }
+
+.connected-app :is(.record-result-dialog,.record-review-dialog) {
+  width: min(740px, calc(100vw - 32px)); max-width: none;
+  max-height: calc(100dvh - 48px); padding: 28px;
+  border: 1px solid #dce2da; border-radius: 12px;
+  background: #fff; color: #252a28;
+  box-shadow: 0 12px 60px #252a2826;
+  font: 16px/1.65 var(--tormie-font-sans); overflow: auto;
+}
+.connected-app :is(.record-result-dialog,.record-review-dialog)::backdrop { background: #252a2852; }
+.record-result-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
+.record-result-header h2 { margin: 0; font-size: 23px; font-weight: 600; line-height: 1.35; letter-spacing: -.45px; }
+.record-result-byline { margin: 0 0 7px; color: #375a4b; font-size: 13px; }
+.record-result-header > .quiet-button { flex: 0 0 auto; min-height: 40px; padding: 4px 0; color: #59665f; font-size: 14px; }
+.record-result-body p { margin: 0 0 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.record-result-body :is(h2,h3,h4) { margin: 26px 0 12px; color: #252a28; font-size: 19px; line-height: 1.4; }
+.record-result-body > :first-child { margin-top: 0; }
+.record-result-sources { margin-top: 30px; padding-top: 18px; border-top: 1px solid #e3e8e3; }
+.record-result-sources h3 { margin: 0 0 12px; font-size: 14px; font-weight: 550; }
+.record-result-source { display: block; width: 100%; min-height: 44px; margin: 8px 0; padding: 10px 12px; border: 0; border-left: 2px solid #a9bfae; border-radius: 0; background: #f5f7f5; text-align: left; }
+.record-result-source span { display: block; color: #425349; font: 14px/1.6 var(--tormie-font-sans); overflow-wrap: anywhere; }
+.record-result-source span:first-child { margin-bottom: 3px; color: #375a4b; font-size: 12px; font-weight: 550; }
+.record-result-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+.record-review-intro { max-width: 48ch; margin: 10px 0 0; color: #59665f; font-size: 14px; }
+.record-review-choices { max-height: 32dvh; overflow: auto; overscroll-behavior: contain; border-block: 1px solid #e3e8e3; }
+.record-review-choice { display: flex; align-items: flex-start; gap: 12px; margin: 0; padding: 14px 4px; border-bottom: 1px solid #edf0eb; font-size: 15px; line-height: 1.6; cursor: pointer; }
+.record-review-choice:last-child { border-bottom: 0; }
+.record-review-choice:has(:checked) { background: #f3f7f1; }
+.record-review-choice input { flex: 0 0 18px; width: 18px; height: 18px; margin: 3px 0 0; accent-color: #375a4b; }
+.record-review-choice span { min-width: 0; overflow-wrap: anywhere; }
+.record-review-choice small { display: block; margin-top: 4px; color: #66736b; font-size: 12px; }
+.record-review-question { display: block; margin: 20px 0 8px; font-size: 14px; font-weight: 550; }
+.record-review-dialog textarea { width: 100%; min-height: 108px; padding: 12px; border: 1px solid #b2c0b6; border-radius: 7px; background: #fff; color: #252a28; font: 15px/1.6 var(--tormie-font-sans); resize: vertical; }
+.record-review-dialog .record-result-footer p { margin: 0; color: #59665f; font-size: 13px; }
+.record-review-dialog .solid-button { min-height: 44px; padding: 10px 16px; color: #fff; background: #375a4b; font-size: 14px; }
+.record-review-dialog :is(input,textarea,button):focus-visible,
+.record-result-dialog button:focus-visible { outline: 2px solid #4e6d5b; outline-offset: 3px; }
+@media (max-width: 600px) {
+  .connected-app :is(.record-result-dialog,.record-review-dialog) { padding: 20px; max-height: calc(100dvh - 24px); }
+  .record-result-header { gap: 12px; margin-bottom: 18px; }
+  .record-result-header h2 { font-size: 21px; }
+  .card-workspace .record-work .quiet-button { min-height: 44px; }
+  .record-review-dialog .record-result-footer { align-items: stretch; flex-direction: column; }
+}

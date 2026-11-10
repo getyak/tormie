@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-10 — Quiet Web records with contextual work
+
+The owner requested design and implementation of the discussed UI direction. The implementation keeps the existing single-column Records surface, strengthens control hierarchy, places source-linked Agent work beside originals and adds an independent result reader. Cross-record review preparation selects bounded source snapshots and creates an unsent prompt, preserving existing drafts. Save, reference, feedback and conversation remain distinct actions. The supporting interactive activity read restores actual work after reload; version-guarded feedback retries cannot silently switch to a newer original. The [design](superpowers/specs/2026-11-10-record-work-ui-design.md) records implementation choices; native changes and service deployment are separate.
+
 ## 2026-11-10 — Structured agent access and verifiable retry
 
 The owner requested better agent operability with API/structured tools ahead of accessibility/DOM and vision fallback. The local implementation extends the existing MCP and CLI with fresh workspace identity/capability inspection, optional expected-account checks and account-pinned requests. MCP writes now require a stable caller-supplied retry key; uncertain errors remain distinct from saved receipts, and original ID/version reads verify results. Existing source, scope and explicit-AI boundaries remain in force. See [implementation and actual verification](agent-interface-2026-11-10.md); local acceptance does not imply service deployment or generic background GUI support.

@@ -7,6 +7,7 @@ import { motion } from './workspace-motion.mjs';
 import { openProductFeedback } from './product-feedback.mjs';
 import { paintIssue, clearIssue } from './workspace-feedback.mjs';
 import { mountCardWorkspace } from './workspace-cards.mjs';
+import { mountRecordWork } from './workspace-record-work.mjs';
 import { noteDocument, conversationDocument } from './share-core.mjs';
 import { openShareStudio } from './share-studio.mjs';
 import { mountOnboarding } from './workspace-onboarding.mjs';
@@ -19,10 +20,12 @@ let workspaceLayout;
 let composerControls;
 let quietWorkspace;
 let cardWorkspace;
+let recordWork;
+const conversationDrafts = new Map();
 let shareStudio;
 let onboardingGuide, connections, chatTools;
 const $ = selector => document.querySelector(selector);
-const state = { user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
+const state = { conversationID: null, primaryConversationID: null, conversationAgentID: 'tormie', conversationName: 'Tormie', messageAnchor: null, user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
 let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
 
 const companionTimers = new Map();
@@ -220,6 +223,8 @@ function authGate(message = '', unavailable = false) {
   quietWorkspace?.dispose(); quietWorkspace = null;
   shareStudio?.dispose(); shareStudio = null;
   composerControls?.dispose(); composerControls = null;
+  recordWork?.dispose(); recordWork = null;
+  conversationDrafts.clear();
   cardWorkspace?.dispose(); cardWorkspace = null;
   workspaceLayout?.dispose(); workspaceLayout = null;
   if ($('#accountDialog').open) $('#accountDialog').close();
@@ -406,10 +411,12 @@ async function openSession(result) {
   state.outboxFlushing?.controller?.abort();
   clearInterval(refreshTimer);
   state.epoch++;
+  recordWork?.dispose(); recordWork = null;
   state.saving = false; state.sending = false;
   const epoch = state.epoch;
   onboardingGuide?.dispose(); onboardingGuide = null;
   connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
+  conversationDrafts.clear(); state.conversationID = null; state.primaryConversationID = null; state.conversationAgentID = 'tormie'; state.conversationName = 'Tormie'; state.messageAnchor = null;
   state.user = result.user || result.account;
   state.sessionVerifiedAt = Date.now();
   if (!state.user) { await boot(); return; }
@@ -451,13 +458,21 @@ function enhanceWorkspace() {
   cardWorkspace = mountCardWorkspace({
     root: $('#application'), getState: () => state,
     onRecords: () => { workspaceLayout?.setView('records', { focus: false }); clearSearch(); $('#recordScroller')?.focus({ preventScroll: true }); cardWorkspace?.update(); },
-    onConversation: () => { workspaceLayout?.setView('chat'); quietWorkspace?.update(); cardWorkspace?.update(); },
+    onConversation: () => { if (!switchConversation()) return; loadMessages(null, { around: null }); workspaceLayout?.setView('chat'); quietWorkspace?.update(); cardWorkspace?.update(); },
     onAccount: account,
     onOriginal: id => openOriginal(id),
     onReference: id => { const record = state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
     onEdit: id => { const record = state.records.find(item => recordID(item) === id); if (record) editOriginal(record); },
     onShare: id => { const record = state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },
     onClearTag: clearTagFilter,
+  });
+  const epoch = state.epoch;
+  recordWork = mountRecordWork({ root: $('#application'), getState: () => state, request,
+    isCurrent: () => !!state.user && state.epoch === epoch,
+    onSource: openOriginal, onNotice: notice,
+    onRun: (run, origin) => watchRun(run, 0, origin),
+    onConversation: openWorkConversation,
+    onPrepareReview: prepareReview,
   });
   composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => mediaRecorder, getSelectedMedia: () => selectedMedia });
   $('#captureStatus').textContent = '';
@@ -480,6 +495,7 @@ function shell() {
   shareStudio?.dispose(); shareStudio = null;
   quietWorkspace?.dispose(); quietWorkspace = null;
   composerControls?.dispose(); composerControls = null;
+  recordWork?.dispose(); recordWork = null;
   cardWorkspace?.dispose(); cardWorkspace = null;
   workspaceLayout?.dispose();
   $('#application').className = 'connected-workspace';
@@ -503,7 +519,7 @@ function shell() {
       <section class="capture" aria-label="Capture a record"><form id="captureForm"><label class="visually-hidden" for="captureInput">Record text</label><textarea id="captureInput" placeholder="Leave a thought…" rows="1" maxlength="100000"></textarea><div id="voicePreview" hidden></div><div id="attachmentPreview" class="attachment-preview" hidden></div><input id="attachmentInput" type="file" multiple hidden><div class="capture-controls"><tormie-companion id="liveCaptureCompanion" state="idle"></tormie-companion><button id="voiceButton" class="quiet-button" type="button">Record voice</button><button id="addFiles" class="quiet-button" type="button">Add files</button><label class="ask-option"><input id="askAfterSave" type="checkbox" checked> Brief response to text</label><button id="saveCapture" class="solid-button" type="submit">Save</button></div><div id="captureStatus" class="capture-note" role="status"></div></form></section>
     </section>
     <div id="splitter" class="connected-divider" role="separator" tabindex="0" aria-label="Resize records and conversation" aria-orientation="vertical" aria-controls="recordsPane conversationPane" aria-valuemin="40" aria-valuemax="76" aria-valuenow="61" hidden></div>
-    <aside id="conversationPane" class="companion-pane" aria-label="Conversation" hidden><div class="companion-heading"><div class="companion-identity"><div><h2>With Tormie</h2><span id="aiAvailability" class="secondary" ${state.config.capabilities?.ai ? 'hidden' : ''}>AI replies unavailable · messages still save</span></div></div><button id="closeConversation" class="quiet-button" aria-label="Close conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <aside id="conversationPane" class="companion-pane" aria-label="Conversation" hidden><div class="companion-heading"><div class="companion-identity"><div><h2 id="conversationTitle">With Tormie</h2><span id="aiAvailability" class="secondary" ${state.config.capabilities?.ai ? 'hidden' : ''}>AI replies unavailable · messages still save</span></div></div><button id="closeConversation" class="quiet-button" aria-label="Close conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       <div id="messageScroller" class="message-scroller"><div id="messagePageControls" class="page-controls"></div><div id="messagesError" class="inline-error" role="alert" hidden></div><div id="messageList"></div><div id="chatToolEvents" aria-label="Connected service activity"></div></div>
       <form id="messageForm" class="chat-input-wrap"><div id="contextTray" class="context-tray" hidden></div><div class="chat-input"><label class="visually-hidden" for="chatInput">Conversation input</label><textarea id="chatInput" placeholder="Talk with Tormie…" rows="1" maxlength="30000"></textarea><div class="chat-input-bottom"><div class="companion-input-cue"><tormie-companion id="liveConversationCompanion" state="idle"></tormie-companion><div id="chatStatus" role="status"></div></div><button id="sendButton" class="solid-button" type="submit">Send</button></div></div></form>
     </aside>
@@ -580,6 +596,7 @@ async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
     $('#recordsError').hidden = true;
     clearIssue($('#recordsError'));
     if (changed || !$('#recordList').children.length) renderRecords();
+    recordWork?.refresh();
     setStatus('Up to date');
     return true;
   } catch (error) {
@@ -644,7 +661,7 @@ function renderRecords() {
     const preview = long ? content.slice(0, 600).split('\n').slice(0, 6).join('\n') + '…' : content;
     const assets = recordAssets(record);
     const attachments = assets.length ? `<ul class="record-attachments" aria-label="Original attachments">${assets.map(asset => `<li><button type="button" class="record-file-open" data-original="${token(recordID(record))}" aria-label="Inspect attachment: ${esc(recordAssetName(asset, record))}"><span class="record-file-name">${esc(recordAssetName(asset, record))}</span><span class="record-file-type">${esc(recordAssetType(asset, record))}</span></button></li>`).join('')}</ul>` : record.kind === 'audio' ? '<span class="record-origin">Original audio</span>' : '';
-    return `<article class="record-row card-record" data-record="${token(recordID(record))}" id="record-${token(recordID(record))}"><div class="record-main"><header class="card-record-header"><time class="record-time card-record-time" datetime="${token(stamp)}" title="${token(recordFullTimestamp(stamp))}">${esc(cardTimestamp(stamp))}</time><button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg></button></header><div class="record-body">${derived ? '<span class="record-origin">Derived transcript</span>' : ''}${content ? `<p${long ? ' class="record-excerpt"' : ''}>${taggedOriginal(preview, record, content)}</p>` : ''}${attachments}</div>${long ? `<button type="button" class="quiet-button record-full-note" data-original="${token(recordID(record))}">Read full note</button>` : ''}</div></article>`;
+    return `<article class="record-row card-record" data-record="${token(recordID(record))}" id="record-${token(recordID(record))}"><div class="record-main"><header class="card-record-header"><time class="record-time card-record-time" datetime="${token(stamp)}" title="${token(recordFullTimestamp(stamp))}">${esc(cardTimestamp(stamp))}</time><button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg></button></header><div class="record-body">${derived ? '<span class="record-origin">Derived transcript</span>' : ''}${content ? `<p${long ? ' class="record-excerpt"' : ''}>${taggedOriginal(preview, record, content)}</p>` : ''}${attachments}</div>${long ? `<button type="button" class="quiet-button record-full-note" data-original="${token(recordID(record))}">Read full note</button>` : ''}<div data-record-work="${token(recordID(record))}"></div></div></article>`;
   }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`;
   const paged = state.records.length && (state.previous.length || state.nextCursor);
   $('#pageControls').innerHTML = paged ? `<button id="newerPage" class="quiet-button" ${state.previous.length ? '' : 'disabled'}>← Newer</button><span>${state.previous.length * 50 + 1}–${state.previous.length * 50 + state.records.length} shown</span><button id="olderPage" class="quiet-button" ${state.nextCursor ? '' : 'disabled'}>Older →</button>` : '';
@@ -652,7 +669,7 @@ function renderRecords() {
   if ($('#newerPage')) $('#newerPage').onclick = () => pageRecords('newer');
   if ($('#olderPage')) $('#olderPage').onclick = () => pageRecords('older');
   document.querySelectorAll('[data-original]').forEach(button => button.onclick = () => openOriginal(button.dataset.original));
-  cardWorkspace?.update();
+  cardWorkspace?.update(); recordWork?.update();
   performance.measure('tormie:records:render', { start, end: performance.now() });
 }
 function searchRecords() {
@@ -719,6 +736,62 @@ function referenceRecord(record) {
   renderContexts(); toggleConversation(true);
   if (existing) notice('This version is already referenced.');
 }
+function switchConversation(id = null, agent = 'tormie', name = 'Tormie') {
+  const next = id === state.primaryConversationID ? null : id;
+  if (next === state.conversationID && agent === state.conversationAgentID) return true;
+  if (state.sending) { notice('Your message is still being saved. Try again in a moment.'); return false; }
+  const currentKey = state.conversationID || 'primary';
+  conversationDrafts.set(currentKey, { text: $('#chatInput').value, contexts: state.contexts });
+  const draft = conversationDrafts.get(next || 'primary');
+  state.conversationID = next; state.conversationAgentID = agent; state.conversationName = name;
+  state.messageRequest++; state.messageLoading = 0; state.lastMessageId = null;
+  state.messageCursor = null; state.messageAnchor = null; state.messageNextCursor = null; state.messageMutation = null;
+  chatTools?.replace([]);
+  state.messages = []; state.contexts = draft?.contexts || [];
+  $('#chatInput').value = draft?.text || '';
+  $('#conversationTitle').textContent = 'With ' + name;
+  renderMessages(); renderContexts(); composerControls?.update();
+  return true;
+}
+async function openWorkConversation(entry) {
+  const id = entry.run.conversation_id || entry.message?.conversation_id || null;
+  const agent = entry.run.agent_id || entry.message?.agent_id || 'tormie';
+  if (!switchConversation(id, agent, entry.agent_name || (agent === 'tormie' ? 'Tormie' : 'Agent'))) return;
+  toggleConversation(true);
+  const target = entry.message?.id;
+  const epoch = state.epoch, conversation = state.conversationID;
+  if (target && state.config.capabilities?.message_context) await loadMessages(null, { around: target });
+  else {
+    await loadMessages(null, { around: null });
+    // Compatibility for older services; new services locate the context in one
+    // bounded read. Never leave an unbounded history scan running in the UI.
+    for (let page = 0; target && page < 20 && !state.messages.some(message => message.id === target) && state.messageNextCursor; page++) {
+      if (state.epoch !== epoch || state.conversationID !== conversation) return;
+      await loadMessages(state.messageNextCursor, { around: null });
+    }
+  }
+  if (state.epoch !== epoch || state.conversationID !== conversation) return;
+  if (target) {
+    const row = document.querySelector(`[data-message-id="${CSS.escape(target)}"]`);
+    if (row) { row.scrollIntoView({ block: 'center' }); $('#chatInput').focus({ preventScroll: true }); }
+    else notice('The saved response could not be located in this conversation. Its full result remains available beside the record.');
+  }
+}
+function prepareReview(records, prompt) {
+  if (!switchConversation()) return false;
+  const input = $('#chatInput');
+  const draft = input.value.trim() ? input.value + '\n\n' + prompt : prompt;
+  const additions = records.filter(record => !state.contexts.some(source => source.recordId === recordID(record) && source.version === version(record)));
+  if (draft.length > 30000 || state.contexts.length + additions.length > 20) { notice('Your current draft is kept. Send it or remove references before preparing this review.'); return false; }
+  const bytes = new TextEncoder().encode([...state.contexts.map(source => source.text), ...additions.map(text)].join('')).length;
+  if (bytes > 24000) { notice('Your current draft is kept. Choose fewer or shorter originals.'); return false; }
+  for (const record of additions) state.contexts.push({ recordId: recordID(record), version: version(record), text: text(record), capturedAt: timestamp(record), coordinate: bodyIsDerivedTranscript(record) ? 'derived_transcript' : 'original_text' });
+  input.value = draft;
+  renderContexts(); toggleConversation(true); composerControls?.update();
+  loadMessages(null, { around: null });
+  queueMicrotask(() => input.focus({ preventScroll: true }));
+  return true;
+}
 function renderContexts() {
   $('#contextTray').hidden = !state.contexts.length;
   if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents')?.children.length;
@@ -743,24 +816,28 @@ function renderContexts() {
     ($('#contextTray').querySelector(`[data-remove-reference="${Math.min(index, state.contexts.length - 1)}"]`) || $('#chatInput')).focus();
   });
 }
-async function loadMessages(cursor = state.messageCursor) {
+async function loadMessages(cursor = state.messageCursor, { around = state.messageAnchor } = {}) {
   const generation = ++state.messageRequest;
   state.messageLoading = generation;
   try {
     const params = new URLSearchParams({ limit: '50' }); if (cursor) params.set('cursor', cursor);
+    const anchor = cursor ? null : around;
+    if (anchor) params.set('around', anchor);
+    if (state.conversationID) params.set('conversation_id', state.conversationID);
     const result = await request('/messages?' + params); if (!state.user || generation !== state.messageRequest) return;
     if (Array.isArray(result.runs)) chatTools?.replace(result.runs);
+    if (!state.conversationID && result.conversation_id) state.primaryConversationID = result.conversation_id;
     const incoming = list(result).slice(-50);
-    const changed = state.messageCursor !== cursor || JSON.stringify(state.messages) !== JSON.stringify(incoming);
+    const changed = state.messageAnchor !== anchor || state.messageCursor !== cursor || JSON.stringify(state.messages) !== JSON.stringify(incoming);
     const nextCursor = result.next_cursor || null;
-    const pagesChanged = state.messageCursor !== cursor || state.messageNextCursor !== nextCursor;
-    state.messages = incoming; state.messageCursor = cursor; state.messageNextCursor = nextCursor;
+    const pagesChanged = state.messageAnchor !== anchor || state.messageCursor !== cursor || state.messageNextCursor !== nextCursor;
+    state.messages = incoming; state.messageAnchor = anchor; state.messageCursor = cursor; state.messageNextCursor = nextCursor;
     if (pagesChanged) {
-      $('#messagePageControls').innerHTML = `${state.messageNextCursor ? '<button id="olderMessages" class="quiet-button">Earlier messages</button>' : ''}${state.messageCursor ? '<button id="latestMessages" class="quiet-button">Latest messages</button>' : ''}`;
-      if ($('#olderMessages')) $('#olderMessages').onclick = () => loadMessages(state.messageNextCursor);
-      if ($('#latestMessages')) $('#latestMessages').onclick = () => loadMessages(null);
+      $('#messagePageControls').innerHTML = `${state.messageNextCursor ? '<button id="olderMessages" class="quiet-button">Earlier messages</button>' : ''}${state.messageCursor || state.messageAnchor ? '<button id="latestMessages" class="quiet-button">Latest messages</button>' : ''}`;
+      if ($('#olderMessages')) $('#olderMessages').onclick = () => loadMessages(state.messageNextCursor, { around: null });
+      if ($('#latestMessages')) $('#latestMessages').onclick = () => loadMessages(null, { around: null });
     }
-    if (changed || !$('#messageList').children.length) renderMessages(); $('#messagesError').hidden = true; clearIssue($('#messagesError'));
+    if (changed || !$('#messageList').children.length) renderMessages(); recordWork?.update(); $('#messagesError').hidden = true; clearIssue($('#messagesError'));
   }
   catch (error) {
     if (generation !== state.messageRequest || !state.user) return;
@@ -784,7 +861,7 @@ function conversationSource(source, assistant = false) {
   return `<section class="chat-original">${media}${source.coordinate === 'derived_transcript' && source.quote ? `<details><summary>Transcript · unreviewed</summary><p>${esc(source.quote)}</p></details>` : ''}${button}</section>`;
 }
 function renderMessages() {
-  $('#messageList').innerHTML = state.messages.length ? state.messages.map(message => `<article data-message-id="${token(message.id)}" class="message ${message.role === 'assistant' ? 'assistant' : 'user'}"><span class="companion-author">${message.role === 'assistant' ? '<tormie-companion state="idle"></tormie-companion>' : ''}<span class="author">${message.role === 'assistant' ? 'Tormie · AI' : 'You'}</span></span><p class="message-body">${esc(messageText(message))}</p>${(message.sources || message.references || []).length ? (message.role === 'assistant' ? `<details class="message-sources"><summary>Sources</summary>${(message.sources || message.references || []).map(source => conversationSource(source, true)).join('')}</details>` : `<div class="message-sources" aria-label="Referenced sources">${(message.sources || message.references || []).map(source => conversationSource(source)).join('')}</div>`) : ''}${message.status === 'failed' ? '<p class="inline-error">The reply did not finish. Your message was saved.</p>' : ''}</article>`).join('') : '<div class="workspace-empty companion-empty"><button type="button" class="quiet-button" id="browseRecords">Browse records</button></div>';
+  $('#messageList').innerHTML = state.messages.length ? state.messages.map(message => `<article data-message-id="${token(message.id)}" class="message ${message.role === 'assistant' ? 'assistant' : 'user'}"><span class="companion-author">${message.role === 'assistant' ? '<tormie-companion state="idle"></tormie-companion>' : ''}<span class="author">${message.role === 'assistant' ? esc(state.conversationName + ' · AI') : 'You'}</span></span><p class="message-body">${esc(messageText(message))}</p>${(message.sources || message.references || []).length ? (message.role === 'assistant' ? `<details class="message-sources"><summary>Sources</summary>${(message.sources || message.references || []).map(source => conversationSource(source, true)).join('')}</details>` : `<div class="message-sources" aria-label="Referenced sources">${(message.sources || message.references || []).map(source => conversationSource(source)).join('')}</div>`) : ''}${message.status === 'failed' ? '<p class="inline-error">The reply did not finish. Your message was saved.</p>' : ''}</article>`).join('') : '<div class="workspace-empty companion-empty"><button type="button" class="quiet-button" id="browseRecords">Browse records</button></div>';
   document.querySelectorAll('[data-source-record]').forEach(button => button.onclick = () => openOriginal(button.dataset.sourceRecord, button.dataset.sourceVersion));
   for (const row of document.querySelectorAll('[data-message-id]')) {
     const actions = document.createElement('div'); actions.className = 'share-message-actions';
@@ -793,6 +870,12 @@ function renderMessages() {
     share.onclick = () => shareDocument(conversationDocument(state.messages, new Set([row.dataset.messageId])));
     const select = document.createElement('button'); select.type = 'button'; select.className = 'quiet-button'; select.textContent = 'Select messages';
     select.onclick = () => selectSharingMessages(row.dataset.messageId);
+    const message = state.messages.find(item => item.id === row.dataset.messageId);
+    if (message?.role === 'assistant' && message.sources?.length) {
+      const read = document.createElement('button'); read.type = 'button'; read.className = 'quiet-button'; read.textContent = 'Read response';
+      read.onclick = () => recordWork?.read({ run: { agent_id: message.agent_id || 'tormie' }, agent_name: !message.agent_id || message.agent_id === 'tormie' ? 'Tormie' : 'Agent', sources: message.sources, message }, read);
+      actions.append(read);
+    }
     actions.append(share, select); row.append(actions);
   }
   if ($('#browseRecords')) $('#browseRecords').onclick = () => document.dispatchEvent(new CustomEvent('tormie:browse-records'));
@@ -867,6 +950,7 @@ async function saveCapture() {
     $('#captureStatus').textContent = 'Saved on this device · queued for sync.';
     companionPose('liveCaptureCompanion', 'saved', { motion: 'once', resetAfter: 1700 });
     await refreshOutbox();
+    if (['captureInput', 'saveCapture'].includes(document.activeElement?.id) || document.activeElement === document.body) $('#captureInput')?.focus({ preventScroll: true });
     queued = true;
     performance.measure('tormie:record:save-visible', { start, end: performance.now() });
   } catch (error) {
@@ -890,12 +974,13 @@ async function sendMessage(automaticText) {
   composerControls?.update();
   const sources = state.contexts.map(({ recordId, version, text, coordinate }) => ({ record_id: recordId, version, quote: text, coordinate }));
   try {
-    const fingerprint = JSON.stringify({ input, sources });
+    const conversation = { ...(state.conversationID ? { conversation_id: state.conversationID } : {}), ...(state.conversationAgentID !== 'tormie' ? { agent_id: state.conversationAgentID } : {}) };
+    const fingerprint = JSON.stringify({ input, sources, conversation });
     if (!state.messageMutation || state.messageMutation.fingerprint !== fingerprint) state.messageMutation = { fingerprint, id: crypto.randomUUID(), key: crypto.randomUUID() };
     const mutation = state.messageMutation;
-    await outbox.enqueue(owner, { id: mutation.id, key: mutation.key, kind: 'message', body: { id: mutation.id, text: input, sources, request_ai: true } });
+    await outbox.enqueue(owner, { id: mutation.id, key: mutation.key, kind: 'message', body: { id: mutation.id, text: input, sources, request_ai: true, ...conversation } });
     if (!state.user || state.epoch !== epoch) return;
-    state.lastMessageId = mutation.id;
+    state.lastMessageId = mutation.id; state.messageAnchor = null; state.messageCursor = null;
     if ($('#chatInput').value === input) $('#chatInput').value = '';
     state.contexts = state.contexts.filter(context => !sources.some(source => source.record_id === context.recordId && source.version === context.version));
     state.messageMutation = null; renderContexts();
@@ -918,7 +1003,9 @@ async function sha256(blob) {
 function watchRun(run, attempts = 0, origin = {}) {
   if (!run || !state.user) return;
   const epoch = state.epoch;
-  chatTools?.update(run);
+  const currentConversation = state.conversationID || state.primaryConversationID;
+  if (!run.conversation_id || !currentConversation || run.conversation_id === currentConversation) chatTools?.update(run);
+  recordWork?.track(run, origin);
   const feedback = origin.kind === 'capture';
   function status(message, viewResponse = false) {
     if (state.epoch !== epoch) return;
@@ -931,9 +1018,7 @@ function watchRun(run, attempts = 0, origin = {}) {
     if (viewResponse) {
       $('#captureStatus').insertAdjacentHTML('beforeend', ' <button type="button" class="quiet-button" id="viewCaptureResponse">View response</button>');
       $('#viewCaptureResponse').onclick = async () => {
-        toggleConversation(true);
-        await loadMessages(null);
-        if (run.message_id) document.querySelector(`[data-message-id="${CSS.escape(run.message_id)}"]`)?.scrollIntoView({ block: 'center' });
+        await openWorkConversation({ run, message: { id: run.message_id, conversation_id: run.conversation_id } });
       };
     }
   }
@@ -1012,7 +1097,7 @@ async function flushOutbox() {
           if (!state.user || state.epoch !== epoch) break;
           if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = 'Saved to your account.' + ($('#captureInput').value ? ' Your newer words are still a draft.' : '');
           if (item.id === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = 'Message saved to your account.';
-          if (item.kind === 'message') watchRun(result.run, 0, { kind: 'message', messageId: item.id });
+          if (item.kind === 'message') watchRun(result.run, 0, { kind: 'message', messageId: item.id, sources: waiting?.body?.sources || item.body.sources || [] });
         }
         if (waiting?.stage === 'feedback') {
           if (!state.user || state.epoch !== epoch) break;
