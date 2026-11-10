@@ -1,3 +1,4 @@
+import {webEntryMode,createSharedWorkspaceEntry} from './web-entry.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
@@ -76,11 +77,12 @@ export async function closePreviewServer(server, application) {
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.TORMIE_PORT || 4173);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('TORMIE_PORT must be between 1 and 65535');
-  const { createApplication } = await import('../server/http.mjs');
-  const application = createApplication();
-  const server = createPreviewServer({ application });
-  server.on('error', async error => { console.error(error.message); await application.close(); process.exitCode = 1; });
-  server.listen(port, '127.0.0.1', () => console.log(`Tormie shared service: http://127.0.0.1:${port}\nBrand specimen: http://127.0.0.1:${port}/brand/`));
-  const shutdown = () => closePreviewServer(server, application).then(() => process.exit(0), () => process.exit(1));
+  const {configuration}=await import('../server/config.mjs');
+  const mode=webEntryMode(configuration());
+  const application=mode.kind==='service'?(await import('../server/http.mjs')).createApplication():null;
+  const server=application?createPreviewServer({application}):createSharedWorkspaceEntry(mode.origin);
+  server.on('error',async error=>{console.error(error.message);await application?.close();process.exitCode=1;});
+  server.listen(port,'127.0.0.1',()=>console.log(mode.kind==='shared'?`Tormie Web: http://127.0.0.1:${port} → ${mode.origin}/`:`Tormie account service: http://127.0.0.1:${port}`));
+  const shutdown=()=>Promise.resolve(application?closePreviewServer(server,application):new Promise(resolve=>server.close(resolve))).then(()=>process.exit(0),()=>process.exit(1));
   process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
 }
