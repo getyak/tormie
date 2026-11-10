@@ -1,8 +1,15 @@
-import { escapeHTML as esc } from './api.mjs';
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function resultSources(value) {
+ const containers=[value,value?.structuredContent].filter(value=>value&&typeof value==='object');
+ const candidates=containers.flatMap(item=>[...(Array.isArray(item.sources)?item.sources:[]),...(Array.isArray(item.references)?item.references:[]),...(Array.isArray(item.evidence)?item.evidence:[])]);
+ const sources=candidates.map(item=>item?.ref||item).filter(ref=>UUID.test(ref?.record_id||'')&&Number.isSafeInteger(ref.version)&&ref.version>0).map(ref=>({record_id:ref.record_id,version:ref.version,quote:typeof ref.quote==='string'?ref.quote:'',...(typeof ref.source_hash==='string'?{source_hash:ref.source_hash}:{}),...(typeof ref.coordinate==='string'?{coordinate:ref.coordinate}:{})}));
+ return [...new Map(sources.map(ref=>[ref.record_id+':'+ref.version+':'+ref.quote,ref])).values()];
+}
 
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
-export function createChatTools({ root, request, isCurrent, onRun }) {
+export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, onOriginal }) {
   const runs = new Map(), keys = new Map(), busy = new Set(), errors = new Map();
   let disposed = false;
   const labels = { pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
@@ -10,10 +17,10 @@ export function createChatTools({ root, request, isCurrent, onRun }) {
     if (disposed || !isCurrent()) return;
     const ids = new Set();
     for (const run of runs.values()) for (const item of run.tool_requests || []) {
-      const id = run.id + ':' + item.id; ids.add(id);
+      const id = run.id + ':' + item.id; ids.add(id);const sources=resultSources(item.result);
       let card = [...root.children].find(node => node.dataset.chatTool === id);
       if (!card) { card = document.createElement('article'); card.className = 'chat-tool-event'; card.dataset.chatTool = id; root.append(card); }
-      const markup = `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(item.tool)}</h3><p class="chat-tool-state" role="status">${esc(labels[item.status] || 'Status unavailable')}</p><details class="chat-tool-arguments" ${['pending', 'awaiting_approval'].includes(item.status) ? 'open' : ''}><summary>Arguments</summary><pre>${esc(JSON.stringify(item.arguments, null, 2))}</pre></details>${['pending', 'awaiting_approval'].includes(item.status) ? `<p>Send these exact arguments to ${esc(item.service)} and run this tool once.</p><div class="chat-tool-actions"><button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>Allow once</button><button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>Decline</button></div>` : ''}${item.result !== undefined ? `<details open class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>` : ''}${item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : ''}${errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : ''}`;
+      const markup = `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(item.tool)}</h3><p class="chat-tool-state" role="status">${esc(labels[item.status] || 'Status unavailable')}</p><details class="chat-tool-arguments" ${['pending', 'awaiting_approval'].includes(item.status) ? 'open' : ''}><summary>Arguments</summary><pre>${esc(JSON.stringify(item.arguments, null, 2))}</pre></details>${['pending', 'awaiting_approval'].includes(item.status) ? `<p>Send these exact arguments to ${esc(item.service)} and run this tool once.</p><div class="chat-tool-actions"><button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>Allow once</button><button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>Decline</button></div>` : ''}${item.result !== undefined ? `<details open class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>` : ''}${onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>`<button type="button" class="quiet-button" data-tool-source="${index}">Inspect source · version ${source.version}</button>`).join('')}</div>`:''}${item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : ''}${errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : ''}`;
       if (card._markup === markup) continue;
       const opened = card.querySelector('.chat-tool-arguments')?.open;
       card.innerHTML = markup; card._markup = markup;
@@ -21,22 +28,30 @@ export function createChatTools({ root, request, isCurrent, onRun }) {
       card.querySelectorAll('[data-decision]').forEach(button => button.onclick = async () => {
         if (busy.has(id) || !isCurrent()) return;
         const approved = button.dataset.decision === 'allow', identity = id + ':' + approved;
-        if (!keys.has(identity)) keys.set(identity, crypto.randomUUID());
         busy.add(id); errors.delete(id); render();
         try {
+          if(getDecisionKey)keys.set(identity,await getDecisionKey(run,item,approved));else if(!keys.has(identity))keys.set(identity,crypto.randomUUID());
+          if(disposed||!isCurrent())return;
           const result = await request('/runs/' + encodeURIComponent(run.id) + '/tools/' + encodeURIComponent(item.id) + '/decision', { method: 'POST', body: { approved }, idempotencyKey: keys.get(identity) });
-          if (!disposed && isCurrent()) { runs.set(run.id, result.run); onRun(result.run); }
+          if (!disposed && isCurrent()) { if(result.run?.id!==run.id)throw new Error('The service returned a different tool run. Refresh before deciding again.');accept(result.run);await onRun(result.run); }
         } catch (error) {
           if (!disposed && isCurrent()) errors.set(id, error.message + ' Refresh to check the current decision. Retrying reuses this decision.');
         } finally { busy.delete(id); render(); }
       });
+      card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The source did not open.');render();}}});
     }
     for (const card of [...root.children]) if (!ids.has(card.dataset.chatTool)) card.remove();
     if (ids.size && root.previousElementSibling?.querySelector('.companion-empty')) root.previousElementSibling.querySelector('.companion-empty').hidden = true;
   }
+  function accept(run) {
+    const prior=runs.get(run.id);const previous=new Map((prior?.tool_requests||[]).map(item=>[item.id,item]));
+    const pending=item=>['pending','awaiting_approval'].includes(item.status);
+    const value={...run,tool_requests:(run.tool_requests||[]).map(item=>{const old=previous.get(item.id);return old&&!pending(old)&&pending(item)?old:item;})};
+    runs.set(run.id,value);
+  }
   return {
-    update(run) { if (run?.id) { runs.set(run.id, run); render(); } },
-    replace(values) { runs.clear(); for (const run of values || []) if (run.id) runs.set(run.id, run); render(); },
+    update(run) { if (run?.id) { accept(run); render(); } },
+    replace(values) {const keep=new Set();for (const run of values || []) if (run.id){keep.add(run.id);accept(run);}for(const id of runs.keys())if(!keep.has(id))runs.delete(id);render();},
     dispose() { disposed = true; runs.clear(); keys.clear(); errors.clear(); root.replaceChildren(); }
   };
 }
