@@ -47,7 +47,11 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
     writingQueue=writingQueue.catch(()=>{}).then(async()=>{if(stamp(identity)!==stamp(getIdentity())||token!==revision)return;await drafts.save('mac-inline-record',value);}).catch(onError);
     return writingQueue;
   }
+  const editQueues=new Map();
+  const editAction=(key,operation)=>{const identity=stamp(getIdentity());const pending=(editQueues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>{if(!identity||identity!==stamp(getIdentity()))throw new Error('The account changed. Reopen this edit.');return operation();});editQueues.set(key,pending);return pending;};
+  const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:key=>editAction(key,()=>drafts.remove(key))};
   return {
+    cardEdits,
     open:(kind,detail)=>desktop.open(kind,detail),
     async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;const conversation=await desktop.open('conversation');if(stamp(identity)===stamp(getIdentity()))await conversation?.reference(source,{identity});},
     exportFile:options=>sharing.exportFile(options),
@@ -55,7 +59,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
     keepWritingDraft,
     async restoreWritingDraft(){const identity=stamp(getIdentity());if(!identity)return null;const value=await drafts.read('mac-inline-record');return identity===stamp(getIdentity())?value:null;},
     async flush(){const {WorkspaceDelivery}=await import('./workspace-delivery.mjs');const delivery=new WorkspaceDelivery({drafts,request,getIdentity,onChange:event=>{if(event.type==='saved')saved(event.receipt,event.item);}});try{await delivery.flush();}finally{delivery.dispose();}},
-    async prepareBoundary(){await desktop.close();await writingQueue;},
-    async dispose(){revision++;sharing.dispose();await desktop.dispose();await writingQueue;await drafts.close();},
+    async prepareBoundary(){await desktop.close();await writingQueue;await Promise.allSettled([...editQueues.values()]);},
+    async dispose(){revision++;sharing.dispose();await desktop.dispose();await writingQueue;await Promise.allSettled([...editQueues.values()]);await drafts.close();},
   };
 }

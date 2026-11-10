@@ -85,7 +85,7 @@ export function createCaptureLayout({ getIdentity }) {
     if (disposed) return;
     if (current?.shell === shell && current.identity === getIdentity()) { measure(current); return; }
     reset();
-    const editor = shell?.querySelector('.capture-editor'), pane = shell?.querySelector('.records-pane');
+    const editor = shell?.querySelector('.capture-editor'), pane = shell?.querySelector(shell?.dataset.capturePosition==='pinned'?'.capture-dock':'.records-pane');
     if (!editor || !pane) return;
     const document = shell.ownerDocument, window = document.defaultView;
     const state = current = { shell, pane, editor, footer: shell.querySelector('.capture-footer'), identity: getIdentity(), document, window, frame: 0, reveal: false, listeners: [] };

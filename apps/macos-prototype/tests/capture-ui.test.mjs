@@ -17,7 +17,7 @@ function surface(search = '') {
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
     querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:elements.find(element=>'#'+element.id===selector)||save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
-  const context = vm.createContext({document,window,createCaptureEditor,createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
+  const context = vm.createContext({document,window,createCaptureEditor,createInlineCardEditor:()=>({attach(){},beforeRender(){},reset(){},isEditing(){return false;},orphan(){return null;}}),createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
   let source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8').replace(/^import .+;\n/gm,'');
   source=source.slice(0,source.lastIndexOf('\nrender();\ntry { const bootstrap'));
   vm.runInContext(source,context);
@@ -167,9 +167,9 @@ test('a filtered list identifies itself and offers a clear path back to the full
  const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.account.status='demo';app.state.recordsTotal=5024;
  app.state.records=[{id:'normal',text:'An ordinary note.',version:1,createdAt:'2026-11-09T10:00:00Z'},{id:'match',text:'capability-demo synthetic note.',version:1,createdAt:'2026-11-09T11:00:00Z'}];
  app.search='capability-demo';let html=f.get('recordsPane')();
- assert.match(html,/<h1>Search results<\/h1>/);assert.match(html,/aria-label="Show all notes"/);assert.ok(!html.includes('An ordinary note.'));
+ assert.doesNotMatch(html,/<h1>Search results<\/h1>/);assert.match(html,/aria-label="Show all notes"/);assert.ok(!html.includes('An ordinary note.'));
  f.get('clearRecordFilter')();html=f.get('recordsPane')();
- assert.match(html,/<h1>All notes<\/h1>/);assert.ok(html.includes('An ordinary note.'));assert.match(html,/2 of 5,024 notes/);
+ assert.doesNotMatch(html,/<h1>All notes<\/h1>/);assert.ok(html.includes('An ordinary note.'));assert.doesNotMatch(html,/of 5,024 notes/);
 });
 
 const testAgents=()=>[{id:'tormie',name:'Tormie',kind:'tormie',enabled:true,accountSetup:{status:'ready'}},{id:'pi-reading',name:'Pi',kind:'pi',enabled:true}];

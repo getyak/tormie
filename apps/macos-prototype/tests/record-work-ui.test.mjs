@@ -51,7 +51,7 @@ test('Mac quick capture keeps receiving controls and Save inside a 380 by 280 wi
   assert.deepEqual(errors,[]);
 });
 
-for(const engine of [chromium,webkit])test(`${engine.name()}: browsing older notes uses the whole pane and retains the reading position on updates`,async t=>{
+for(const engine of [chromium,webkit])test(`${engine.name()}: browsing older notes keeps capture pinned and retains the reading position on updates`,async t=>{
   const {page,state,errors,mutations}=await fixture(t,engine);
   state.records.push(...Array.from({length:28},(_,index)=>({id:'history-'+index,text:'Synthetic older note '+index+'.\nA small thought worth keeping.',version:1,createdAt:'2026-11-09T01:00:00Z',synthetic:true})));
   state.recordsTotal=state.records.length;
@@ -62,11 +62,12 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: browsing older not
   const firstHistory=page.locator('[data-record="history-0"]'),start=await firstHistory.boundingBox();
   await page.locator('[data-record="note"] .record-body').hover();await page.mouse.wheel(0,700);
   await page.waitForFunction(top=>document.querySelector('[data-record="history-0"]').getBoundingClientRect().top<top-300,start.y);
-  await page.waitForFunction(()=>document.querySelector('.records-pane').scrollTop>=699);
-  const after=await capture.boundingBox();assert.ok(after.y<before.y-300,'the natural writing surface scrolls with the notes');
-  const visible=await page.locator('[data-record]').evaluateAll(nodes=>{const viewport=document.querySelector('.records-pane').getBoundingClientRect();const node=nodes.find(item=>item.getBoundingClientRect().bottom>viewport.top+1);return {id:node.dataset.record,top:node.getBoundingClientRect().top};});
+  await page.waitForFunction(()=>document.querySelector('.record-scroll').scrollTop>=699);
+  const after=await capture.boundingBox();assert.equal(after.y,before.y,'capture remains pinned while older notes scroll');
+
   await page.locator('[data-record="history-0"] .record-body').click();
   const reading=page.getByRole('region',{name:'Saved notes',exact:true});await reading.evaluate(node=>node.focus({preventScroll:true}));
+  const visible=await page.locator('[data-record]').evaluateAll(nodes=>{const viewport=document.querySelector('.record-scroll').getBoundingClientRect();const node=nodes.find(item=>item.getBoundingClientRect().bottom>viewport.top+1);return {id:node.dataset.record,top:node.getBoundingClientRect().top};});
   state.records.unshift({id:'fresh',text:'A synthetic newly synchronized note.',version:1,createdAt:'2026-11-10T03:00:00Z',synthetic:true});
   state.recordsTotal=state.records.length;state.recordsRevision='fresh-revision';state.runs[1].text='A source check is still running.';
   await page.evaluate(next=>window.emitSyntheticState(next),state);
@@ -74,19 +75,19 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: browsing older not
   const restored=await page.locator(`[data-record="${visible.id}"]`).boundingBox();assert.ok(Math.abs(restored.y-visible.top)<2,'new notes must not displace the reading anchor');
   assert.equal(await reading.evaluate(node=>node===document.activeElement),true,'keyboard reading must retain focus on progress updates');
   assert.equal(await editor.innerText(),'Synthetic draft while browsing.');assert.equal(await editor.evaluate(node=>node===window.retainedCapture),true);
-  await page.locator('.records-pane').evaluate(node=>node.scrollTop=0);
+  await page.locator('.record-scroll').evaluate(node=>node.scrollTop=0);
   await page.locator('[data-action="toggle-format"]').click();await page.getByRole('button',{name:'Heading',exact:true}).waitFor();
   const expanded=await page.locator('.format-menu').boundingBox();assert.ok(expanded.y>44&&expanded.y+expanded.height<820);
   await page.locator('[data-action="toggle-format"]').click();
-  await page.locator('.records-pane').evaluate((node,position)=>node.scrollTop+=document.querySelector(`[data-record="${position.id}"]`).getBoundingClientRect().top-position.top,visible);
+  await page.locator('.record-scroll').evaluate((node,position)=>node.scrollTop+=document.querySelector(`[data-record="${position.id}"]`).getBoundingClientRect().top-position.top,visible);
   await page.getByRole('button',{name:'Quick note',exact:true}).click();await page.setViewportSize({width:420,height:340});
   assert.equal(await editor.innerText(),'Synthetic draft while browsing.');
   await page.getByRole('button',{name:'Expand window',exact:true}).click();await page.setViewportSize({width:1200,height:820});
   await page.waitForFunction(({id,top})=>Math.abs(document.querySelector(`[data-record="${id}"]`).getBoundingClientRect().top-top)<2,visible);
   const expandedAnchor=await page.locator(`[data-record="${visible.id}"]`).boundingBox();assert.ok(Math.abs(expandedAnchor.y-visible.top)<2,'Quick note must retain the reading position');
   await page.keyboard.press('Meta+k');const search=page.getByRole('textbox',{name:'Search your records',exact:true});assert.equal(await search.evaluate(node=>node===document.activeElement),true);
-  await search.fill('older note 2');assert.equal(await page.locator('.records-pane').evaluate(node=>node.scrollTop),0);
-  await page.getByRole('button',{name:'Show all notes',exact:true}).click();assert.equal(await page.locator('.records-pane').evaluate(node=>node.scrollTop),0);
+  await search.fill('older note 2');assert.equal(await page.locator('.record-scroll').evaluate(node=>node.scrollTop),0);
+  await page.getByRole('button',{name:'Show all notes',exact:true}).click();assert.equal(await page.locator('.record-scroll').evaluate(node=>node.scrollTop),0);
   assert.equal(await editor.innerText(),'Synthetic draft while browsing.');
   assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
 });

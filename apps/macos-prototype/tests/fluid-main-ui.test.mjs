@@ -127,7 +127,7 @@ for(const engine of [chromium,webkit]) {
     await page.getByRole('button',{name:'Markdown source',exact:true}).click();
     const source=page.getByRole('textbox',{name:'New record Markdown source',exact:true});
     const exact=await source.inputValue();assert.match(exact,/Synthetic paragraph 43/);
-    await source.evaluate(node=>{node.focus({preventScroll:true});node.setSelectionRange(55,88,'backward');window.retainedRaw=node;document.querySelector('.records-pane').scrollTop=500;});
+    await source.evaluate(node=>{node.focus({preventScroll:true});node.setSelectionRange(55,88,'backward');window.retainedRaw=node;document.querySelector('.capture-dock').scrollTop=500;});
     state.runs[1].text='Synthetic progress without a writing change.';
     await page.evaluate(next=>window.emitSyntheticState(next),state);
     await page.setViewportSize({width:1500,height:820});

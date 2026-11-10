@@ -1,3 +1,4 @@
+import { createInlineCardEditor } from './inline-card-editor.mjs';
 import { createMacWorkspaceHost } from './shared-workspace-host.mjs';
 import { loginView, accountRow, accountDetails, syncLabel } from './account-ui.mjs';
 import { markdown } from './markdown.mjs';
@@ -82,6 +83,7 @@ let cardMenuRequest=0;
 const cardOwner=()=>JSON.stringify([app.state?.workspaceKey,app.state?.account?.generation]);
 const sidebarLayout=createSidebarLayout({getIdentity:cardOwner});
 const captureLayout=createCaptureLayout({getIdentity:cardOwner});
+const inlineEditor=createInlineCardEditor({getIdentity:cardOwner,getRecord:findRecord,saveRecord:(id,payload)=>api('records/'+encodeURIComponent(id),payload,'PATCH'),storage:()=>app.state?.account?.status==='signed_in'?accountWorkspace().cardEdits:null,onChange:()=>render(),onSaved:state=>{if(state.records.some(item=>(findRecord(item.id)?.version||0)>item.version))render();else updateState(state);void api('state').then(updateState).catch(()=>{});void refreshView();toast('Edit saved.');},icon,escape:esc});
 const cardMenu=createCardMenu({getIdentity:cardOwner,icon,onAction:async(action,item,context)=>{
   try{await performCardAction(action,item,context);}catch(error){if(context.isCurrent())toast(error.message);}
 }});
@@ -98,6 +100,7 @@ async function openCardMenu(anchor,id){
 async function performCardAction(action,item,context){
   if(!context.isCurrent())return;
   const shared=app.state.account.status==='signed_in',source=cardSource(item);
+  if(action==='edit'){app.modal=null;renderModal();return inlineEditor.start(item,document.querySelector('[data-record="'+CSS.escape(item.id)+'"] .record-body')?.getBoundingClientRect().height||0);}
   if(action==='share')return accountWorkspace().shareNote(item);
   if(action==='copy-text'||action==='copy-link'){await navigator.clipboard.writeText(action==='copy-link'?recordLink(item):item.text);if(context.isCurrent())toast(action==='copy-link'?'Note link copied.':'Original copied.');return;}
   if(action==='export-markdown')return accountWorkspace().exportFile({blob:new Blob([item.text],{type:'text/markdown;charset=utf-8'}),filename:'tormie-note-v'+item.version+'.md',isCurrent:context.isCurrent});
@@ -276,15 +279,16 @@ function recordWorkMarkup(item) {
 function recordCard(item) {
   const long = item.text.length>850 || item.text.split('\n').length>15;
   const expanded = !collapsedRecords.has(item.id);
+  const editing=inlineEditor.isEditing(item.id),displayText=item.pendingEdit?.status==='pending'?item.pendingEdit.text:item.text;
   const review = ((item.syncState==='conflict'&&!item.pendingEdit)||(item.remoteDeleted&&item.pendingEdit?.status==='conflict')) ? `<button class="pending-edit" data-action="review-original" data-id="${item.id}">Original needs review</button>` : item.pendingEdit ? `<button class="pending-edit" data-action="review-edit" data-id="${item.id}">${item.pendingEdit.status==='conflict'?'Edit needs review':'Edit saved here · waiting to sync'}</button>` : '';
-  return `<article class="record ${!app.hideInspector&&item.id===app.selectedRecord?'selected':''}" tabindex="0" data-record="${item.id}" aria-label="Note from ${esc(date(item.createdAt))}"><div class="record-top"><time datetime="${esc(item.createdAt)}" title="${esc(new Date(item.createdAt).toLocaleString())}">${date(item.createdAt)}</time>${item.synthetic?'<span class="example-label">Example</span>':''}${item.pinned?'<span class="record-pinned">'+icon('pin',12)+' Pinned</span>':''}<div class="record-actions">${iconButton('invite-from-card','agents','Ask an Agent',`data-id="${item.id}"`)}${iconButton('share-note','open','Share card',`data-id="${item.id}"`)}${iconButton('record-menu','more','Note actions',`data-id="${item.id}" aria-haspopup="menu" aria-expanded="false"`)}</div></div><div class="record-body note-markdown ${long&&!expanded?'clamped':''}">${markdown(item.text, {preserveLineBreaks:true})}</div>${long?`<button class="read-note" data-action="expand-note" data-id="${item.id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}</button>`:''}${mediaMarkup(item)}${review}${(item.receptionIssues||[]).map(issue=>`<p class="note-save-state">Saved · ${esc(agent(issue.agentId)?.name||'Agent')} needs setup. ${esc(issue.message)}</p>`).join('')}${recordWorkMarkup(item)}${item.syncState==='pending'?'<div class="note-save-state">Saved here · waiting to sync</div>':''}</article>`;
+  return `<article class="record ${editing?'is-editing':''} ${!app.hideInspector&&item.id===app.selectedRecord?'selected':''}" tabindex="0" data-record="${item.id}" aria-label="Note from ${esc(date(item.createdAt))}"><div class="record-top"><time datetime="${esc(item.createdAt)}" title="${esc(new Date(item.createdAt).toLocaleString())}">${date(item.createdAt)}</time>${item.synthetic?'<span class="example-label">Example</span>':''}${item.pinned?'<span class="record-pinned">'+icon('pin',12)+' Pinned</span>':''}<div class="record-actions">${iconButton('invite-from-card','agents','Ask an Agent',`data-id="${item.id}"`)}${iconButton('share-note','open','Share card',`data-id="${item.id}"`)}${iconButton('record-menu','more','Note actions',`data-id="${item.id}" aria-haspopup="menu" aria-expanded="false"`)}</div></div>${editing?inlineEditor.markup(item.id):`<div class="record-body note-markdown ${long&&!expanded?'clamped':''}">${markdown(displayText, {preserveLineBreaks:true})}</div>`}${long&&!editing?`<button class="read-note" data-action="expand-note" data-id="${item.id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}</button>`:''}${mediaMarkup(item)}${review}${(item.receptionIssues||[]).map(issue=>`<p class="note-save-state">Saved · ${esc(agent(issue.agentId)?.name||'Agent')} needs setup. ${esc(issue.message)}</p>`).join('')}${recordWorkMarkup(item)}${item.syncState==='pending'?'<div class="note-save-state">Saved here · waiting to sync</div>':''}</article>`;
 }
 function clearRecordFilter() {
   clearTimeout(app.searchTimer); searchGeneration++; viewRequest++;
   app.search = ''; app.searchResult = null; app.searchNext = null; app.reviewMode = false; app.viewRefreshing = false;
 }
 function recordReadKey() { return JSON.stringify([app.state.workspaceKey,app.search,app.reviewMode]); }
-function recordViewport(){return document.querySelector('.records-pane');}
+function recordViewport(){return document.querySelector('.record-scroll');}
 function rememberRecordScroll(viewport=recordViewport()) {
   const notes=document.querySelector('.record-scroll');
   if(!viewport||!notes)return;
@@ -308,12 +312,14 @@ function restoreRecordScroll() {
 
 function captureMarkup(){
   const formats=[['heading','Heading'],['bold','Bold'],['list','List'],['task','To-do'],['quote','Quote'],['code','Code'],['table','Table']];
-  return `<div class="capture"><div id="capture-slot"></div><div class="capture-footer"><div class="format-menu" ${app.formatting?'':'hidden'}>${formats.map(([kind,name])=>`<button data-action="format-note" data-format="${kind}">${name}</button>`).join('')}</div><div class="capture-tools" role="toolbar" aria-label="Note tools">${iconButton('insert-tag','hash','Add a tag')}${app.state.account.status==='signed_in'?iconButton('shared-capture','image','Photos, voice and full note'):''}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">${icon('code',18)}</button><button class="icon-button" data-action="insert-mention" aria-label="Choose an Agent with @" title="Choose an Agent with @"><span aria-hidden="true">@</span></button></div><div id="capture-routing">${routingMarkup('capture')}</div><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ${app.recipient==='rules'?'selected':''}>Use my rules</option><option value="none" ${app.recipient==='none'?'selected':''}>Save only</option>${app.recipient==='mentions'?'<option value="mentions" selected>Selected Agents</option>':''}${app.state.agents.map(item=>`<option value="${esc(item.id)}" ${app.recipient===item.id?'selected':''}>Ask ${esc(item.name)}</option>`).join('')}</select><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${captureSaveMarkup()}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div>`;
+  return `<div class="capture"><div id="capture-slot"></div><div class="capture-footer"><div class="format-menu" ${app.formatting?'':'hidden'}>${formats.map(([kind,name])=>`<button data-action="format-note" data-format="${kind}">${name}</button>`).join('')}</div><div class="capture-tools" role="toolbar" aria-label="Note tools">${iconButton('insert-tag','hash','Add a tag')}${app.state.account.status==='signed_in'?iconButton('shared-capture','image','Photos, voice and full note'):''}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">${icon('code',18)}</button><button class="icon-button" data-action="insert-mention" aria-label="Choose an Agent with @" title="Choose an Agent with @"><span aria-hidden="true">@</span></button></div>${captureSearchMarkup()}<div id="capture-routing">${routingMarkup('capture')}</div><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ${app.recipient==='rules'?'selected':''}>Use my rules</option><option value="none" ${app.recipient==='none'?'selected':''}>Save only</option>${app.recipient==='mentions'?'<option value="mentions" selected>Selected Agents</option>':''}${app.state.agents.map(item=>`<option value="${esc(item.id)}" ${app.recipient===item.id?'selected':''}>Ask ${esc(item.name)}</option>`).join('')}</select><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${captureSaveMarkup()}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div>`;
 }
+function captureSearchMarkup(){return `<div class="search" role="search">${icon('search',15)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:'<kbd aria-hidden="true">⌘ K</kbd>'}</div>`;}
 function recordsPane() {
-  const available = app.searchResult || [...new Map([...app.state.records,...(app.olderRecords||[])].map(item=>[item.id,item])).values()];
-  const records = available.filter(item=>item.text.toLowerCase().includes(app.search.toLowerCase()));
-  return `<section class="records-pane" data-read-key="${esc(recordReadKey())}"><div class="feed-column"><div class="capture-dock"><div class="pane-header feed-heading"><h1>${app.reviewMode?'Notes to review':app.search?'Search results':'All notes'}</h1><div class="search" role="search">${icon('search',16)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${!app.search&&!app.reviewMode?'<kbd class="search-key" aria-hidden="true">⌘ K</kbd>':''}${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:''}</div></div>${captureMarkup()}<div class="feed-status"><span>${app.state.account.status==='signed_in'?esc(app.state.account.syncStatus==='synced'&&!app.state.account.needsReview&&!app.state.account.pendingUploads?'Saved notes':syncLabel(app.state.account)):'Example notes · on this Mac'}</span><span class="feed-local">${app.reviewMode?records.length.toLocaleString()+' notes to review':app.search?records.length.toLocaleString()+' matching notes loaded':records.length.toLocaleString()+' of '+Number(app.state.recordsTotal||records.length).toLocaleString()+' notes'}</span></div></div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${(app.search?app.searchNext!==null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?'<button class="load-records" data-action="load-records">Earlier notes</button>':''}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
+  const available=app.searchResult||[...new Map([...app.state.records,...(app.olderRecords||[])].map(item=>[item.id,item])).values()];
+  const records=available.filter(item=>item.text.toLowerCase().includes(app.search.toLowerCase()));
+  const unavailable=inlineEditor.orphan?.();if(unavailable&&!app.search)records.push(unavailable);
+  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${captureMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${(app.search?app.searchNext!==null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?'<button class="load-records" data-action="load-records">Earlier notes</button>':''}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
 
 function activityMarkup(run) {
@@ -419,29 +425,30 @@ function render() {
   if (workspaceGate || !['demo', 'signed_in'].includes(app.state.account?.status)) {
     const password = document.querySelector('#auth-password')?.value || '';
     const focusedAuth = document.activeElement?.id;
-    sidebarLayout.reset();captureLayout.reset();
+    sidebarLayout.reset();captureLayout.reset();inlineEditor.reset();
     $('#app').innerHTML = topbar(false) + loginView(app.state.account, auth, native, workspaceGate);
     const passwordField = document.querySelector('#auth-password'); if (passwordField && !auth.busy && app.state.account.status !== 'signing_in') passwordField.value = password;
     if (focusedAuth) document.getElementById(focusedAuth)?.focus({preventScroll:true});
     $('#overlay').innerHTML = ''; return;
   }
   rememberRecordScroll();
-  captureEditor.beforeRender();
+  captureEditor.beforeRender();inlineEditor.beforeRender();
   const editorContext = app.renderedThread;
-  const preservedEditors = new Map([...document.querySelectorAll('textarea[id]:not(#capture)')].map(node=>[node.id,{node,start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection,top:node.scrollTop,thread:editorContext}]));
+  const preservedEditors = new Map([...document.querySelectorAll('textarea[id]:not(#capture):not([data-inline-editor] textarea)')].map(node=>[node.id,{node,start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection,top:node.scrollTop,thread:editorContext}]));
   const preservedMedia = new Map([...document.querySelectorAll('[data-asset][data-owner]')].map(node => [node.dataset.owner + '/' + node.dataset.asset, node]));
   const focused = document.activeElement; const focusId = focused?.id; const range = focused && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
   const threadChanged = app.renderedThread !== currentThread()?.id; app.renderedThread = currentThread()?.id; if (threadChanged) { if(editorContext) replyDrafts.set(editorContext,{text:app.reply,envelope:structuredClone(app.replyEnvelope)}); const draft=replyDrafts.get(app.renderedThread); app.reply=draft?.text||''; app.replyEnvelope=draft?.envelope||{recipient_agent_ids:currentThread()?[currentThread().agentId]:[],mentions:[],dispatch_mode:currentThread()?'single':'none'}; app.mentionQuery=null; }
-  const scrolls = [...document.querySelectorAll('.conversation,.records-pane,.full-pane,.setup,.sidebar-scroll')].map(el => [el.className, el.scrollTop, el.scrollHeight - el.clientHeight - el.scrollTop < 60]);
+  const scrolls = [...document.querySelectorAll('.conversation,.records-pane,.record-scroll,.capture-dock,.full-pane,.setup,.sidebar-scroll')].map(el => [el.className, el.scrollTop, el.scrollHeight - el.clientHeight - el.scrollTop < 60]);
   const textareaScrolls = [...document.querySelectorAll('textarea[id]')].map(el=>[el.id,el.scrollTop]);
   const disclosures = [...document.querySelectorAll('details[open][data-keep]')].map(el => el.dataset.keep);
   if (!app.selectedRecord) app.selectedRecord = app.state.records[0]?.id;
   const content = app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'library' ? libraryPage({...app.state,capabilityBusy:app.capabilityBusy}, app.libraryView) : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
-  $('#app').innerHTML = topbar() + '<main class="shell '+(app.quickNote?'quick-note':'')+'">'+sidebar()+'<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin="60" aria-valuemax="360" aria-valuenow="252" tabindex="0" style="position:absolute"></div><button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sidebar"></button><div class="workspace '+(app.hideInspector?'':'discussion-open')+'">'+content+'</div></main>';
+  $('#app').innerHTML = topbar() + '<main data-capture-position="pinned" class="shell '+(app.quickNote?'quick-note':'')+'">'+sidebar()+'<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin="60" aria-valuemax="360" aria-valuenow="252" tabindex="0" style="position:absolute"></div><button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sidebar"></button><div class="workspace '+(app.hideInspector?'':'discussion-open')+'">'+content+'</div></main>';
   captureEditor.mount($('#capture-slot'), { key: app.state.workspaceKey, generation: app.state.account.generation }, app.capture);
   sidebarLayout.attach(document.querySelector('.shell'));
   captureLayout.attach(document.querySelector('.shell'));
-  for (const node of document.querySelectorAll('textarea[id]:not(#capture)')) {
+  inlineEditor.attach();
+  for (const node of document.querySelectorAll('textarea[id]:not(#capture):not([data-inline-editor] textarea)')) {
     const old=preservedEditors.get(node.id);
     if(old && old.node.value===node.value && old.node.getAttribute('aria-label')===node.getAttribute('aria-label') && (node.id!=='reply'||old.thread===app.renderedThread)) {
       old.node.disabled=node.disabled; node.replaceWith(old.node); old.node.setSelectionRange(old.start,old.end,old.direction); old.node.scrollTop=old.top;
@@ -449,7 +456,7 @@ function render() {
   }
   for (const node of document.querySelectorAll('[data-asset][data-owner]')) { const old = preservedMedia.get(node.dataset.owner + '/' + node.dataset.asset); if (old) node.replaceWith(old); }
   for (const key of disclosures) { const el = document.querySelector('details[data-keep="' + key + '"]'); if (el) el.open = true; }
-  for (const [cls, top, atBottom] of scrolls) { const el = [...document.querySelectorAll('.conversation,.records-pane,.full-pane,.setup,.sidebar-scroll')].find(item => item.className === cls); if (el) el.scrollTop = cls === 'conversation' && threadChanged ? 0 : cls === 'conversation' && atBottom ? el.scrollHeight : top; }
+  for (const [cls, top, atBottom] of scrolls) { const el = [...document.querySelectorAll('.conversation,.records-pane,.record-scroll,.capture-dock,.full-pane,.setup,.sidebar-scroll')].find(item => item.className === cls); if (el) el.scrollTop = cls === 'conversation' && threadChanged ? 0 : cls === 'conversation' && atBottom ? el.scrollHeight : top; }
   if(app.revealReply){const pane=$('#conversation'),message=pane&&[...pane.querySelectorAll('[data-reply-run]')].find(node=>node.dataset.replyRun===app.revealReply);if(message)pane.scrollTop=Math.max(0,pane.scrollTop+message.getBoundingClientRect().top-pane.getBoundingClientRect().top-12);app.revealReply=null;}
   if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
   restoreRecordScroll();
@@ -699,7 +706,7 @@ function insertWriting(kind) {
 }
 
 async function changeWindow(action) {
-  if(action==='quick'){rememberRecordScroll();app.quickReturnReading=(recordViewport()?.scrollTop||0)>(document.querySelector('.capture-dock')?.offsetHeight||0);}
+  if(action==='quick'){rememberRecordScroll();app.quickReturnReading=(recordViewport()?.scrollTop||0)>0;}
   if(action!=='pin')sidebarLayout.dismiss();
   if (native) { const result=await nativeRequest('window',{action}); if (!result?.ok) return; app.quickNote=!!result.compact; app.pinned=!!result.pinned; }
   else if (action==='pin') { toast('Keep on top is available in the Mac app.'); return; }
@@ -711,7 +718,7 @@ async function changeWindow(action) {
 }
 window.addEventListener('tormie-window-state',event=>{
   const value=event.detail;
-  if(value.compact&&!app.quickNote){rememberRecordScroll();app.quickReturnReading=(recordViewport()?.scrollTop||0)>(document.querySelector('.capture-dock')?.offsetHeight||0);}
+  if(value.compact&&!app.quickNote){rememberRecordScroll();app.quickReturnReading=(recordViewport()?.scrollTop||0)>0;}
   const changed=app.quickNote!==!!value.compact||app.pinned!==!!value.pinned;
   app.quickNote=!!value.compact;app.pinned=!!value.pinned;
   if(changed&&app.state)render();
@@ -785,13 +792,13 @@ document.addEventListener('submit', async event => {
 });
 
 document.addEventListener('click', async event => {
-  if (!event.target.isConnected) return;
+  if (!event.target.isConnected||event.target.closest?.('[data-inline-editor]')?.dataset?.inlineEditor) return;
   const capControl = event.target.closest('[data-cap-action]');
   if (capControl?.dataset.capAction) { await handleCapabilityAction(capControl); return; }
   const control = event.target.closest('[data-action]');
   if (!control) {
     const card = event.target.closest('[data-record]'); const row = event.target.closest('[data-run]');
-    if (card && !event.target.closest('audio,video,a') && !window.getSelection()?.toString()) { app.selectedRecord = card.dataset.record; app.selectedThread = null; app.reply = ''; render(); }
+    if (card && !event.target.closest('.record-body,audio,video,a') && !window.getSelection()?.toString()) { app.selectedRecord = card.dataset.record; app.selectedThread = null; app.reply = ''; render(); }
     if (row) { const run = app.state.runs.find(item => item.id === row.dataset.run); app.selectedRecord = run.recordId; app.selectedThread = run.threadId; app.page = 'records'; app.hideInspector = false; render(); }
     return;
   }
@@ -886,7 +893,7 @@ document.addEventListener('click', async event => {
       try {const result=await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,...envelope});app.state=result.state;if(app.reply===submitted&&JSON.stringify(app.replyEnvelope)===signature){app.reply='';app.replyEnvelope={...envelope,mentions:[]};app.replySend=null;replyDrafts.delete(thread.id);}if(result.threadId)app.selectedThread=result.threadId;app.revealReply=result.runId;app.mentionQuery=null;}finally{app.busy=false;render();}
     }
     if (action === 'source') { if (control.dataset.id) { app.selectedRecord = control.dataset.id; app.selectedThread = null; } app.modal = { type: 'source' }; render(); }
-    if (action === 'edit-record') { app.modal = { type: 'edit-record', expectedVersion: record()?.version }; renderModal(); }
+    if (action === 'edit-record') { const selected=record();app.modal=null;renderModal();void inlineEditor.start(selected); }
     if (action === 'review-original') { app.selectedRecord = control.dataset.id; const value = record(); app.modal = {type:'review-original',recordId:value.id,draft:value.pendingOriginal ?? value.pendingEdit?.text ?? value.text}; renderModal(); }
     if (action === 'recover-original') { const result = await api('records/' + app.modal.recordId + '/recover', {text:app.modal.draft}); app.state = result.state; app.selectedRecord = result.recordId; app.modal = null; void refreshView(); render(); }
     if (action === 'review-edit') { app.selectedRecord = control.dataset.id; const value = record(); if (value.pendingEdit?.status === 'conflict') app.modal = {type:'review-edit',recordId:value.id,version:value.version,currentText:value.text,draft:value.pendingEdit.text}; else app.modal = {type:'source'}; renderModal(); }
@@ -899,12 +906,17 @@ document.addEventListener('click', async event => {
   } catch (failure) { app.busy = false; toast(failure.message); render(); }
 });
 
+document.addEventListener('dblclick',event=>{
+  const body=event.target.closest?.('.record-body');if(!body||event.target.closest('a,button,input,textarea,[contenteditable],audio,video,.record-work'))return;
+  const card=body.closest('[data-record]'),item=card&&findRecord(card.dataset.record);if(item){event.preventDefault();void inlineEditor.start(item,body.getBoundingClientRect().height);}
+});
+
 document.addEventListener('contextmenu',event=>{
  const card=event.target.closest?.('[data-record]');if(!card||event.target.closest('a,input,textarea,audio,video')||window.getSelection()?.toString())return;
  const anchor=card.querySelector('[data-action="record-menu"]');if(anchor){event.preventDefault();void openCardMenu(anchor,card.dataset.record);}
 });
 
-document.addEventListener('scroll',event=>{if(!event.target.closest?.('.card-menu'))cardMenuRequest++;if(event.target?.classList?.contains('records-pane'))rememberRecordScroll(event.target);},true);
+document.addEventListener('scroll',event=>{if(!event.target.closest?.('.card-menu'))cardMenuRequest++;if(event.target?.classList?.contains('record-scroll'))rememberRecordScroll(event.target);},true);
 
 document.addEventListener('pointerdown',event=>{
   if(!event.target.closest?.('[data-action="record-menu"],.card-menu'))cardMenuRequest++;
@@ -961,9 +973,9 @@ function mediaMarkup(item) {
 }
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
-  sidebarLayout.reset();captureLayout.reset();
+  sidebarLayout.reset();captureLayout.reset();inlineEditor.reset();
   cardMenuRequest++;cardMenu.close();
-  const priorShared=sharedWorkspaceHost;sharedWorkspaceHost=null;void priorShared?.dispose();
+  const priorShared=sharedWorkspaceHost;sharedWorkspaceHost=null;void priorShared?.dispose().catch(()=>{});
   updateComposerText('capture',captureEditor.read() ?? app.capture);
   captureEditor.dispose();
   if (app.state?.workspaceKey) {const capture=compositionSession?.key===app.state.workspaceKey&&compositionSession.element.id==='capture'?compositionSession.element.value:app.capture;draftOwners.set(app.state.workspaceKey,{capture,envelope:reconcileMentions(app.capture,capture,app.captureEnvelope),recipient:app.recipient});}

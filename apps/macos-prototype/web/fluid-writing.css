@@ -102,3 +102,24 @@
 [data-capture-layout="fluid"].quick-note .record-scroll {
   display: none;
 }
+
+/* Capture remains available; its document grows inside an available-window viewport. */
+[data-capture-position="pinned"][data-capture-layout="fluid"] .records-pane { overflow:clip; padding-top:24px; padding-bottom:14px; }
+[data-capture-position="pinned"] .feed-column { display:flex; flex-direction:column; height:100%; gap:16px; }
+[data-capture-position="pinned"] .capture-dock { flex:0 1 auto; max-height:min(60%,calc(100% - 96px)); overflow:auto; scrollbar-width:thin; overflow-anchor:none; border-radius:14px; padding:1px 1px 2px; margin:-1px -1px 0; }
+[data-capture-position="pinned"] .capture { position:relative; }
+[data-capture-position="pinned"] .record-scroll { display:block; flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; margin-inline:-6px; padding:1px 6px 24px; scroll-padding-block:8px; }
+[data-capture-position="pinned"] .capture-footer .search { margin-left:auto; flex:0 1 180px; min-width:100px; width:180px; padding:6px 8px; gap:6px; border-radius:7px; background:transparent; }
+[data-capture-position="pinned"] .capture-footer .search:hover,[data-capture-position="pinned"] .capture-footer .search:focus-within { background:#f1f5ed; }
+[data-capture-position="pinned"] .capture-footer .search input { width:100%; min-width:0; font-size:12px; }
+[data-capture-position="pinned"] .capture-footer .search kbd { font-size:10px; white-space:nowrap; }
+[data-capture-position="pinned"].quick-note .capture-dock { flex:1; max-height:none; min-height:0; }
+[data-capture-position="pinned"].quick-note .record-scroll { display:none; }
+[data-capture-position="pinned"].quick-note .capture-footer .search { display:none; }
+@media(max-width:850px){[data-capture-position="pinned"] .capture-footer .search{flex-basis:115px;width:115px}[data-capture-position="pinned"] .capture-footer .search kbd{display:none}}
+@media(max-height:420px){
+ [data-capture-position="pinned"][data-capture-layout="fluid"] .records-pane { padding-top:12px; padding-bottom:10px; }
+ [data-capture-position="pinned"] .feed-column { gap:10px; }
+ [data-capture-position="pinned"] .capture-dock { max-height:calc(100% - 72px); }
+ [data-capture-position="pinned"] .capture-editor,[data-capture-position="pinned"] .capture-editor>textarea,[data-capture-position="pinned"] .capture-live .vditor-ir .vditor-reset { min-height:54px !important; }
+}
