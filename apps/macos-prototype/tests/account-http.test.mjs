@@ -40,16 +40,16 @@ test('delayed bodies, same-owner relogin and stale readers cannot cross a worksp
   const url = await new Promise(resolve => { let data = ''; child.stdout.on('data', bytes => { data += bytes; if (data.includes('\n')) resolve(JSON.parse(data.split('\n')[0]).url); }); });
   const initial = await fetch(url); const cookie = initial.headers.get('set-cookie').split(';')[0];
   async function status() { return (await fetch(url + '/api/account/status', { headers: { Cookie: cookie } })).json(); }
-  async function request(path, body, context) {
+  async function request(path, body, context, method = body ? 'POST' : 'GET') {
     const current = context || (await status()).account;
-    const response = await fetch(url + '/api/' + path, { method: body ? 'POST' : 'GET', headers: { Cookie: cookie, Origin: url, 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': current.workspaceKey, 'X-Tormie-Epoch': String(current.generation) }, body: body ? JSON.stringify(body) : undefined }); return { status: response.status, value: await response.json() };
+    const response = await fetch(url + '/api/' + path, { method, headers: { Cookie: cookie, Origin: url, 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': current.workspaceKey, 'X-Tormie-Epoch': String(current.generation) }, body: body ? JSON.stringify(body) : undefined }); return { status: response.status, value: await response.json() };
   }
   async function waitState(predicate) { for (let i = 0; i < 160; i++) { const r = await request('state'); if (predicate(r.value)) return r.value; await pause(20); } throw new Error('State did not finish'); }
-  async function delayed(context) {
-    const payload = JSON.stringify({ text: 'Old workspace request must not be saved.', receipt: randomUUID(), reception: 'none' });
+  async function delayed(context, options={}) {
+    const payload = JSON.stringify(options.body||{ text: 'Old workspace request must not be saved.', receipt: randomUUID(), reception: 'none' });
     let begin; const ready = new Promise(resolve => { begin = resolve; });
     let finish; const done = new Promise(resolve => { finish = resolve; });
-    const req = http.request(url + '/api/records', { method: 'POST', headers: { Cookie: cookie, Origin: url, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Expect: '100-continue', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': context.workspaceKey, 'X-Tormie-Epoch': String(context.generation) } }, response => { let data = ''; response.on('data', bytes => { data += bytes; }); response.on('end', () => finish({ status: response.statusCode, data: JSON.parse(data) })); });
+    const req = http.request(url + '/api/' + (options.path||'records'), { method: options.method||'POST', headers: { Cookie: cookie, Origin: url, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Expect: '100-continue', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': context.workspaceKey, 'X-Tormie-Epoch': String(context.generation) } }, response => { let data = ''; response.on('data', bytes => { data += bytes; }); response.on('end', () => finish({ status: response.statusCode, data: JSON.parse(data) })); });
     req.on('continue', () => { req.write(payload.slice(0, 1)); begin(); }); req.flushHeaders(); await ready;
     return { resume: () => { req.end(payload.slice(1)); return done; } };
   }
@@ -60,12 +60,15 @@ test('delayed bodies, same-owner relogin and stale readers cannot cross a worksp
   const current = await waitState(state => state.account.status === 'signed_in' && state.account.syncStatus === 'synced');
   assert.equal(current.records.length, 1); assert.equal(current.records[0].id, seed.id);
   const oldOwner = current.account; const sameOwnerRequest = await delayed(oldOwner);
+  const preference=await request('preferences',{replyLanguage:'zh-Hans'},oldOwner,'PATCH');assert.equal(preference.status,200);assert.equal(preference.value.runs.length,0);
+  const oldPreference=await delayed(oldOwner,{path:'preferences',method:'PATCH',body:{replyLanguage:'en'}});
   await request('account/logout', {}, oldOwner); const signedOut = (await status()).account;
   await request('account/login', { email: user.email, password: 'synthetic' }, signedOut);
   assert.equal((await sameOwnerRequest.resume()).status, 409);
+  assert.equal((await oldPreference.resume()).status,409);
   assert.equal((await request('state', undefined, oldOwner)).status, 409);
   const oldEvents = await fetch(url + '/api/events?workspace=' + encodeURIComponent(oldOwner.workspaceKey) + '&epoch=' + oldOwner.generation, { headers: { Cookie: cookie } }); assert.equal(oldEvents.status, 409);
-  await waitState(state => state.account.status === 'signed_in' && state.account.syncStatus === 'synced');
+  const reopened=await waitState(state => state.account.status === 'signed_in' && state.account.syncStatus === 'synced');assert.equal(reopened.preferences.replyLanguage,'zh-Hans');
   const agent = await request('agents', { name: 'Fixture Pi', tools: ['read', 'write'] }); assert.equal(agent.status, 200);
   const stale = await request('records/' + seed.id + '/invite', {agentId:agent.value.agentId,receipt:'stale-view',expectedVersion:0});
   assert.equal(stale.status,409); assert.equal((await request('state')).value.runs.length,0);

@@ -1,3 +1,5 @@
+import { replyLanguageInstruction } from './web/preferences.mjs';
+
 export function selectedPiTools(profile) {
  const tools=[...(profile.tools||[])];
  if(profile.capabilitySnapshot?.connections.some(item=>item.id!=='workspace-files'&&item.tools.length))tools.push('tormie_service');
@@ -13,6 +15,8 @@ export function selectedSkillInstructions(profile) {
 
 export function cardRunPrompt(run,thread,snapshotPath) {
  const prior=thread.messages.some(message=>message.role==='assistant'&&message.runId!==run.id&&message.text?.trim());
- if(run.followup&&prior)return '[Tormie run: '+run.id+']\n'+run.followup;
- return '[Tormie run: '+run.id+']\nSource reference: '+JSON.stringify({record_id:thread.recordId,version:thread.recordVersion})+'\nA preserved original record has been shared with you:\n\n'+thread.originalText+'\n\nRecord version: '+thread.recordVersion+'. The exact source is also available at '+snapshotPath+'. Use the environment and selected Skills when useful. This record was shared in the local prototype. If you create a useful plan or draft, save a Markdown file in this workspace and explain the result. A preferences.json may be available in this workspace. Service tools may be requested only through selected connections and Tormie’s approval flow.'+(run.followup?'\n\nThe person’s current request (separate from the original):\n'+run.followup:'');
+ const language=replyLanguageInstruction(run.replyLanguage,{generated:!run.followup});
+ const header='[Tormie run: '+run.id+']\n'+(language?'Reply language preference: '+language+'\n\n':'');
+ if(run.followup&&prior)return header+run.followup;
+ return header+'Source reference: '+JSON.stringify({record_id:thread.recordId,version:thread.recordVersion})+'\nA preserved original record has been shared with you:\n\n'+thread.originalText+'\n\nRecord version: '+thread.recordVersion+'. The exact source is also available at '+snapshotPath+'. Analyze this note using the context already available and the selected Skills and tools when useful. Keep disagreements and uncertainty visible. This record was shared in the local prototype. If you create a useful plan or draft, save a Markdown file in this workspace and explain the result. A preferences.json may be available in this workspace. Service tools may be requested only through selected connections and Tormie’s approval flow.'+(run.followup?'\n\nThe person’s current request (separate from the original):\n'+run.followup:'');
 }

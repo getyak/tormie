@@ -1,0 +1,11 @@
+# Direct card analysis and reply language
+
+The owner requests one-click analysis after selecting a card's Agent, without the extra Ask Tormie request dialog. They also request separate interface and Agent reply language controls, with interface localization deferred. Existing approval for direct implementation applies.
+
+Card Agent selection is the deliberate analysis action. All owned Agents use the existing exact-version admission and source/reference paths. Existing discussions remain reusable; selecting an Agent after changing reply language starts a new analysis in that same discussion once prior work finishes. Opening an existing reply remains passive. Analyze with the context already available and the configured tools, without expanding data permissions or rewriting originals. No confirmation/request dialog is inserted after the Agent choice.
+
+Settings groups Language and Account. Interface language is an honestly disabled English placeholder marked Coming later. Reply language is a working, immediately saved selection: Automatic and a finite supported-language catalog. Automatic follows the original for generated analysis and the authored request for follow-ups. An explicit per-message request can override the preferred language. Original quotes, names, code and source references retain their original language.
+
+The preference belongs to the current account's local Mac workspace and applies to built-in Tormie and all local personal Agents. Demo and other accounts stay isolated. It persists across App restarts; cross-device preference synchronization is not claimed. Each admitted run freezes its chosen language, so changing settings affects new runs and follow-ups, never queued/running work or earlier replies. Send a trusted language instruction to Pi and the existing shared Tormie request without changing the exact source or stored authored follow-up. No shared service migration/deployment is required.
+
+Verify direct selection sends once, saved/failed preference states, supported values and stale-account rejection, workspace isolation/restart persistence, per-run freezing and both prompt paths. Real model acceptance uses only new synthetic records in the dedicated test workspace. Screenshots contain synthetic content. Install and sign the Mac bundle; distinguish browser, native window and real provider evidence.

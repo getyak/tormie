@@ -114,3 +114,9 @@ The built-in Mac Tormie acceptance exposed a pre-existing provider parser failur
 ## November 10 — Card research tools
 
 The private service now uses the accepted card-tools overlay described in [the source manifest](../ops/private-service/releases/20261110-card-tools.json). It preserves the earlier resident reaction/context/personality overlay and nullable reasoning fix. Independent verified backups precede each activation; source hashes, SQLite integrity, health and original revision digests were checked. The previous immutable releases remain available for rollback. All Agent card grants start disabled; no historical index/model/ASR job follows from activation. Actual checks and remaining native-window/semantic/handoff boundaries are in [the delivery record](card-tools-2026-11-10.md).
+
+## Mac direct analysis and language — November 10
+
+The Mac preview now starts card analysis when an Agent is chosen and saves a workspace-owned preferred reply language for all its Agents. Interface localization remains a disabled placeholder. Real Tormie/Pi bilingual acceptance and the installed/native-window boundaries are in [the delivery record](macos-analysis-language-2026-11-10.md).
+
+That acceptance found a 768-token cloud analysis budget exhausted before visible output. The same private source release now has one explicit configuration addition, `TORMIE_AI_OUTPUT_TOKENS=4096`. Private configuration/standalone online-backup verification preceded graceful activation with no active cloud work. Health, integrity and every prior revision hash were verified; model, secrets, tools, source release and the separate feedback cap stayed as configured. See the [configuration receipt](../ops/private-service/releases/20261110-analysis-budget.json). This is not a service-source deployment or Apple release.

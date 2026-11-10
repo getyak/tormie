@@ -43,6 +43,14 @@ test('an explicit cloud request keeps exact source/version and stable payload wh
 test('a late discovery cannot add a contact to a departed account',async()=>{
  const f=fixture();let finish;f.account.signedInRequest=()=>new Promise(resolve=>{finish=resolve;});const pending=f.bridge.refresh(f.store,1);f.leave();finish({agent:{id:'tormie'}});await pending;assert.equal(f.store.data.agents.length,1);
 });
+
+test('Tormie receives the frozen preferred reply language while exact references and authored requests stay unchanged',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run,thread,record}=runFixture(f);
+ run.replyLanguage='zh-Hans';f.store.data.preferences={replyLanguage:'en'};
+ await f.bridge.execute(run,f.store,1);const request=f.calls.find(x=>x.path==='messages').body;
+ assert.match(request.text,/Simplified Chinese/);assert.match(request.text,/Help me think about this note/);
+ assert.equal(run.requestText,'Help me think about this note.');assert.equal(request.sources[0].quote,record.text);assert.equal(request.sources[0].version,2);assert.equal(thread.originalText,record.text);
+});
 test('an unacknowledged cloud message is not silently retried and cancellation targets only the admitted run',async()=>{
  const f=fixture();await f.bridge.refresh(f.store,1);const {run}=runFixture(f);const request=f.account.signedInRequest.bind(f.account);f.account.signedInRequest=async(path,input)=>{if(path==='messages'){f.calls.push({path,...input});throw new Error('lost acknowledgement');}return request(path,input);};
  await assert.rejects(f.bridge.execute(run,f.store,1),/not confirmed|uncertain/i);assert.equal(f.calls.filter(x=>x.path==='messages').length,1);assert.ok(run.remoteRequest.id);assert.equal(run.remoteRunId,undefined);

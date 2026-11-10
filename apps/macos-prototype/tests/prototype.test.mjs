@@ -74,6 +74,10 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   }
   async function until(predicate) { for (let i = 0; i < 150; i++) { const { data } = await request('state'); if (predicate(data)) return data; await pause(25); } throw new Error('State did not settle'); }
   await until(state => state.host.connected);
+  assert.equal((await request('state')).data.preferences.replyLanguage,'auto');
+  const language=await request('preferences',{replyLanguage:'zh-Hans'},'PATCH');assert.equal(language.status,200);assert.equal(language.data.preferences.replyLanguage,'zh-Hans');assert.equal(language.data.runs.length,0);
+  assert.equal((await request('preferences',{replyLanguage:'Inject arbitrary instructions'},'PATCH')).status,400);
+  assert.equal((await request('preferences',{replyLanguage:'en'},'PATCH',{'X-Tormie-Workspace':'another-account'})).status,409);
   const inventory = (await request('state')).data.harnesses;
   assert.equal(inventory.find(item => item.kind === 'pi').installed, true);
   assert.equal(inventory.length, 3);
@@ -95,12 +99,18 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   assert.deepEqual(explicitState.runs.find(x=>x.recordId===explicit.data.recordId).authoredEnvelope.recipient_agent_ids,[agentId]);
 
   const first = await request('records/' + record.id + '/invite', { expectedVersion: 1, agentId, receipt: 'invitation' });
+  assert.equal(first.data.state.runs.find(x=>x.id===first.data.runId).replyLanguage,'zh-Hans');
+  await request('preferences',{replyLanguage:'en'},'PATCH');
   const duplicate = await request('records/' + record.id + '/invite', { expectedVersion: 1, agentId, receipt: 'another-receipt' });
   assert.equal(first.data.runId, duplicate.data.runId);
   assert.equal((await request('threads/' + first.data.threadId + '/messages', { text: 'Too soon', receipt: 'double' })).status, 409);
   state = await until(state => state.runs.find(run => run.id === first.data.runId)?.status === 'completed');
   const completed = state.runs.find(run => run.id === first.data.runId); assert.equal(completed.artifacts.length, 1); assert.match(completed.text, /\u2028/); assert.equal(state.records.find(item => item.id === record.id).text, original);
   assert.equal(completed.agentRevision, 1);
+  assert.equal(completed.replyLanguage,'zh-Hans');
+  const languageAgain=await request('records/'+record.id+'/invite',{expectedVersion:1,agentId,receipt:'explicit-new-language'});
+  assert.notEqual(languageAgain.data.runId,first.data.runId);assert.equal(languageAgain.data.threadId,first.data.threadId);
+  state=await until(value=>value.runs.find(run=>run.id===languageAgain.data.runId)?.status==='completed');assert.equal(state.runs.find(run=>run.id===languageAgain.data.runId).replyLanguage,'en');
   const paused = await request('agents/' + agentId, { enabled: false }, 'PATCH');
   assert.equal(paused.data.agents.find(item => item.id === agentId).revision, 1);
   const resumed = await request('agents/' + agentId, { enabled: true }, 'PATCH');
@@ -114,6 +124,8 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   await until(state => state.runs.find(run => run.id === followup.data.runId)?.status === 'completed');
   const disk = JSON.parse(readFileSync(join(directory, 'data/workspace.json'), 'utf8'));
   assert.equal(disk.runs.find(run => run.id === followup.data.runId).profile.instructions, 'Make useful plans');
+  assert.equal(disk.runs.find(run => run.id === followup.data.runId).replyLanguage,'en');
+  const prompts=readFileSync(join(directory,'data/workspaces', 'reading-'+agentId.slice(0,8),'.fixture-full-prompts.log'),'utf8');assert.match(prompts,/Simplified Chinese/);assert.match(prompts,/Reply in English/);
   assert.equal(disk.threads.find(thread => thread.id === first.data.threadId).sessionId, 'fixture-session');
   const updated = await request('records/' + record.id + '/again', { expectedVersion: 2, agentId, receipt: 'updated-environment' }); assert.notEqual(updated.data.threadId, first.data.threadId);
   await until(state => state.runs.find(run => run.id === updated.data.runId)?.status === 'completed');
@@ -134,6 +146,8 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   const failedRecord = await request('records', { text: 'FAIL this synthetic example', reception: 'none', receipt: 'fail-card' });
   const failed = await request('records/' + failedRecord.data.recordId + '/invite', { expectedVersion: 1, agentId, receipt: 'failed' });
   state = await until(state => state.runs.find(run => run.id === failed.data.runId)?.status === 'failed'); assert.equal(state.runs.find(run => run.id === failed.data.runId).artifacts.length, 0);
+  await request('preferences',{replyLanguage:'zh-Hans'},'PATCH');
+  const failedReopen=await request('records/'+failedRecord.data.recordId+'/invite',{expectedVersion:1,agentId,receipt:'language-does-not-retry-failed-work'});assert.equal(failedReopen.data.runId,failed.data.runId);
   const startRecord = await request('records', { text: 'Cancel before dispatch', reception: 'none', receipt: 'start-cancel-card' });
   const workspace = state.agents.find(item => item.id === agentId).workspace;
   const promptLog = join(workspace, '.fixture-prompts.log'); const before = existsSync(promptLog) ? readFileSync(promptLog, 'utf8') : '';

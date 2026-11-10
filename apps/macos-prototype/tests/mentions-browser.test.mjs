@@ -6,14 +6,14 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 
 async function fixture(page,{records=false,many=false}={}) {
- const account={status:'demo',generation:1,workspaceKey:'synthetic:mentions'},requests=[],errors=[];
+ const account={status:'demo',generation:1,workspaceKey:'synthetic:mentions'},requests=[],errors=[],preferenceRequests=[],invitations=[],flags={failPreferenceOnce:false};
  const agents=[
   {id:'tormie',name:'Tormie',kind:'tormie',description:'A little perspective, grounded in your own words.',enabled:true,revision:1,accountSetup:{status:'ready'},tags:[]},
   {id:'pi-reading',name:'Pi',kind:'pi',description:'Read closely. Find the connections worth keeping.',enabled:true,revision:1,tags:[]},
   {id:'research',name:'Research companion with a deliberately long name',kind:'pi',description:'Compare sources and keep disagreements visible.',enabled:false,revision:1,tags:[]}
  ];
  if(many)for(let index=0;index<9;index++)agents.push({id:'extra-'+index,name:'Companion '+index,kind:'pi',enabled:true,revision:1,tags:[]});
- const state={account,workspaceKey:account.workspaceKey,recordsRevision:'synthetic',recordsTotal:records?2:0,records:records?[
+ const state={account,workspaceKey:account.workspaceKey,preferences:{replyLanguage:'auto'},recordsRevision:'synthetic',recordsTotal:records?2:0,records:records?[
   {id:'note-1',text:'A quieter place to think.\n\nKeep the original thought, then invite another perspective.\n#product',version:1,createdAt:'2026-11-10T02:10:00Z',synthetic:true},
   {id:'note-2',text:'Good tools make room for the work.\n\nLess interface. More attention.',version:1,createdAt:'2026-11-10T01:00:00Z',synthetic:true}
  ]:[],threads:records?[{id:'thread-1',recordId:'note-1',recordVersion:1,agentId:'pi-reading',agentRevision:1,messages:[{id:'message-1',runId:'run-1',role:'assistant',text:'Start with the thought you want to keep. The Agent can help you return to it from another angle.',at:'2026-11-10T02:11:00Z'}]}]:[],runs:records?[{id:'run-1',recordId:'note-1',recordVersion:1,threadId:'thread-1',agentId:'pi-reading',agentRevision:1,status:'completed',finishedAt:'2026-11-10T02:11:00Z',activity:[],artifacts:[]}]:[],host:{connected:true,checking:false},harnesses:[],library:{skills:[],connections:[]},agents};
@@ -22,6 +22,17 @@ async function fixture(page,{records=false,many=false}={}) {
   const url=new URL(route.request().url()),path=url.pathname;
   if(path==='/api/account/status')return route.fulfill({json:{account}});
   if(path==='/api/state')return route.fulfill({json:state});
+  if(path==='/api/preferences'){
+   const input=route.request().postDataJSON();preferenceRequests.push({method:route.request().method(),...input});
+   if(flags.failPreferenceOnce){flags.failPreferenceOnce=false;return route.fulfill({status:503,json:{error:'Could not save. Try choosing the language again.'}});}
+   state.preferences={replyLanguage:input.replyLanguage};return route.fulfill({json:state});
+  }
+  if(path==='/api/records/note-1/invite'){
+   const input=route.request().postDataJSON();invitations.push(input);
+   state.runs.push({id:'direct-run',agentId:input.agentId,agentRevision:1,threadId:'direct-thread',recordId:'note-1',recordVersion:1,status:'queued',activity:[],artifacts:[],replyLanguage:state.preferences.replyLanguage});
+   state.threads.push({id:'direct-thread',agentId:input.agentId,agentRevision:1,recordId:'note-1',recordVersion:1,originalText:state.records[0].text,messages:[...Array.from({length:12},(_,i)=>({id:'earlier-'+i,role:'user',text:'An earlier synthetic question, retained as context in this long discussion.',at:'2026-11-10T02:11:00Z'})),{id:'pending-reply',runId:'direct-run',role:'assistant',text:'',at:'2026-11-10T02:12:00Z'}]});
+   return route.fulfill({json:{state,threadId:'direct-thread',runId:'direct-run'}});
+  }
   if(path==='/api/events')return route.fulfill({status:200,contentType:'text/event-stream',body:': synthetic\n\n'});
   if(path==='/api/records'){requests.push(route.request().postDataJSON());return route.fulfill({json:{state,recordId:'synthetic-new'}});}
   if(path==='/api/records/view')return route.fulfill({json:{revision:'synthetic',records:state.records,earlier:[],nextOffset:null}});
@@ -34,7 +45,7 @@ async function fixture(page,{records=false,many=false}={}) {
   catch{return route.fulfill({status:404,body:'Synthetic fixture asset unavailable'});}
  });
  await page.goto('http://localhost:57961/');await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
- return {state,requests,errors};
+ return {state,requests,errors,preferenceRequests,invitations,flags};
 }
 
 async function screenshot(page,name) {
@@ -84,6 +95,32 @@ test('real Vditor authors explicit mentions with exact ranges and deliberate ind
   await page.waitForFunction(()=>document.querySelector('[data-action="save-record"]')?.disabled);
   assert.equal(requests.length,2);assert.equal(requests[1].dispatch_mode,'separate');assert.deepEqual(requests[1].recipient_agent_ids,['pi-reading','tormie']);
   assert.deepEqual(errors,[]);
+ } finally {await browser.close();}
+});
+
+test('Settings separates interface and reply language, recovers a failed save, and Agent choice starts analysis without another dialog',async()=>{
+ const browser=await chromium.launch({headless:true});
+ try {
+  const page=await browser.newPage({viewport:{width:1200,height:820}}),f=await fixture(page,{records:true});
+  await page.getByRole('button',{name:'Open Settings',exact:true}).click();
+  assert.equal(await page.getByLabel('Interface language').isDisabled(),true);
+  assert.equal(await page.getByLabel('Interface language').inputValue(),'English');
+  const language=page.getByLabel('Agent reply language');await language.selectOption('zh-Hans');
+  await page.locator('.settings-save-state').getByText('Saved',{exact:true}).waitFor();
+  assert.deepEqual(f.preferenceRequests,[{method:'PATCH',replyLanguage:'zh-Hans'}]);assert.equal(f.invitations.length,0);
+  await screenshot(page,'reply-language-settings');
+  f.flags.failPreferenceOnce=true;await language.selectOption('en');await page.getByRole('alert').getByText(/Could not save/).waitFor();
+  assert.equal(await language.inputValue(),'zh-Hans');assert.equal(await language.isDisabled(),false);
+  await language.selectOption('en');await page.locator('.settings-save-state').getByText('Saved',{exact:true}).waitFor();
+  await page.reload();await page.getByRole('button',{name:'Open Settings',exact:true}).click();assert.equal(await language.inputValue(),'en');
+  await page.keyboard.press('Escape');await page.locator('[data-action="invite-from-card"][data-id="note-1"]').click();
+  await page.locator('[data-action="invite-agent"][data-id="tormie"]').click();
+  await page.locator('.run-status').waitFor();assert.equal(f.invitations.length,1);assert.equal(f.invitations[0].expectedVersion,1);
+  assert.equal(await page.locator('#tormie-request').count(),0);assert.equal(await page.getByText('Your request',{exact:true}).count(),0);
+  assert.match(await page.locator('.conversation').innerText(),/Tormie has this record/);
+  const pane=await page.locator('.conversation').boundingBox(),latest=await page.locator('.conversation .message').last().boundingBox();
+  assert.ok(latest.y>=pane.y&&latest.y+latest.height<=pane.y+pane.height,'Selecting an Agent must reveal its latest analysis in a long discussion');
+  await screenshot(page,'direct-tormie-analysis');assert.deepEqual(f.errors,[]);
  } finally {await browser.close();}
 });
 

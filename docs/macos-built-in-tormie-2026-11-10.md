@@ -4,7 +4,7 @@ Status: implemented in the runnable local Mac preview and verified against the e
 
 ## Experience
 
-The signed-in account’s real Tormie appears first in the common Agent list, with the existing companion artwork and Your account location. Pi contacts retain On My Mac. Both can receive an explicitly selected new card or be invited from an existing card. Inviting Tormie exposes an editable request before sending; its exact-version original is attached as a separate source. No historical imports are automatically processed.
+The signed-in account’s real Tormie appears first in the common Agent list, with the existing companion artwork and Your account location. Pi contacts retain On My Mac. Both can receive an explicitly selected new card or be invited from an existing card. The later [direct-analysis refinement](macos-analysis-language-2026-11-10.md) removes the extra request dialog: choosing an Agent starts analysis with the exact-version original as a separate source. No historical imports are automatically processed.
 
 Tormie uses the shared Agent module, saved account instructions/Skills/Memory and ordinary account conversation. Its profile reads the actual model, setup version and enabled Skill names; Refresh account setup reloads them. Cloud setup is frozen per service invocation, and the reply shows that actual version. It does not claim Pi’s fixed thread-configuration semantics. Account Memory references remain inspectable separately from the selected card. Local Library grants never silently become cloud authority. Account configuration editing remains in the existing iPhone/Web settings; cloud tools are not opted into by this Mac adapter.
 

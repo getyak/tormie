@@ -188,7 +188,7 @@ function messageMarkup(message, thread) {
   const approvalMarkup = approval ? '<div class="cap-pending-call"><p><strong>' + esc(approval.connectionName) + '</strong> · ' + esc(approval.name) + '</p><button class="button primary" data-cap-action="review-tool" data-run-id="' + run.id + '" data-request-id="' + approval.id + '">Review tool call</button><p class="small muted">Waiting for your decision. This tool call has not been sent.</p></div>' : '';
   const paragraphs = (message.text || '').split(/\n\n+/);
   const replyText = !active(run) && message.text.length > 1000 && paragraphs.length > 2 ? markdown(paragraphs.slice(0, 2).join('\n\n')) + '<details class="full-reply" data-keep="reply-' + message.id + '"><summary>Read full reply</summary>' + markdown(paragraphs.slice(2).join('\n\n')) + '</details>' : markdown(message.text);
-  return '<div class="message"><div class="message-head">' + dot(run) + '<strong>' + esc(author?.name || 'Pi') + '</strong><span class="time">' + label(run?.status) + ' · ' + time(message.at) + '</span></div>' + status + accountVersion + (run?.memorySources?.length ? '<button class="text-button" data-action="account-memory-sources" data-run-id="'+run.id+'">Account Memory · '+run.memorySources.length+' sources</button>' : run?.memorySourcesRedacted ? '<p class="small muted">Account Memory sources are unavailable in this session.</p>' : '') + approvalMarkup + '<div class="markdown">' + (message.text ? replyText : active(run) ? '<p class="muted small">'+esc(author?.name||'The Agent')+' has this record. Its reply will appear here.</p>' : '') + '</div>' + (run?.error ? '<div class="notice error">' + esc(run.error) + '</div>' : '') + (run?.status === 'cancelled' ? '<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>' : '') + (run?.artifacts || []).map(file => '<button class="artifact" data-action="artifact" data-id="' + file.id + '"><span class="file-icon">' + icon('file', 24) + '</span><div><strong>' + esc(file.name) + '</strong><span>Saved in ' + esc(file.workspaceLabel) + '</span></div><span class="arrow">' + icon('open', 17) + '</span></button>').join('') + serviceReceipts(run) + (run ? activityMarkup(run) : '') + '</div>';
+  return '<div class="message" data-reply-run="' + esc(message.runId || '') + '"><div class="message-head">' + dot(run) + '<strong>' + esc(author?.name || 'Pi') + '</strong><span class="time">' + label(run?.status) + ' · ' + time(message.at) + '</span></div>' + status + accountVersion + (run?.memorySources?.length ? '<button class="text-button" data-action="account-memory-sources" data-run-id="'+run.id+'">Account Memory · '+run.memorySources.length+' sources</button>' : run?.memorySourcesRedacted ? '<p class="small muted">Account Memory sources are unavailable in this session.</p>' : '') + approvalMarkup + '<div class="markdown">' + (message.text ? replyText : active(run) ? '<p class="muted small">'+esc(author?.name||'The Agent')+' has this record. Its reply will appear here.</p>' : '') + '</div>' + (run?.error ? '<div class="notice error">' + esc(run.error) + '</div>' : '') + (run?.status === 'cancelled' ? '<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>' : '') + (run?.artifacts || []).map(file => '<button class="artifact" data-action="artifact" data-id="' + file.id + '"><span class="file-icon">' + icon('file', 24) + '</span><div><strong>' + esc(file.name) + '</strong><span>Saved in ' + esc(file.workspaceLabel) + '</span></div><span class="arrow">' + icon('open', 17) + '</span></button>').join('') + serviceReceipts(run) + (run ? activityMarkup(run) : '') + '</div>';
 }
 
 function serviceReceipts(run) {
@@ -305,6 +305,7 @@ function render() {
   for (const node of document.querySelectorAll('[data-asset][data-owner]')) { const old = preservedMedia.get(node.dataset.owner + '/' + node.dataset.asset); if (old) node.replaceWith(old); }
   for (const key of disclosures) { const el = document.querySelector('details[data-keep="' + key + '"]'); if (el) el.open = true; }
   for (const [cls, top, atBottom] of scrolls) { const el = [...document.querySelectorAll('.conversation,.records-pane,.full-pane,.setup')].find(item => item.className === cls); if (el) el.scrollTop = cls === 'conversation' && threadChanged ? 0 : cls === 'conversation' && atBottom ? el.scrollHeight : top; }
+  if(app.revealReply){const pane=$('#conversation'),message=pane&&[...pane.querySelectorAll('[data-reply-run]')].find(node=>node.dataset.replyRun===app.revealReply);if(message)pane.scrollTop=Math.max(0,pane.scrollTop+message.getBoundingClientRect().top-pane.getBoundingClientRect().top-12);app.revealReply=null;}
   if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
   refreshRouting(); refreshMentionPicker();
   renderModal();
@@ -333,8 +334,6 @@ function renderModal() {
     footer = button('add-agent', icon('plus', 14) + ' Create another Agent', 'subtle');
   } else if (value.type === 'account-memory-sources') {
     title='Account Memory sources'; const sources=app.state.runs.find(item=>item.id===value.runId)?.memorySources||[]; body='<p class="muted">Saved Memory used for this reply, separate from the card you selected. Correct or disable saved Memory in your Tormie account settings.</p>'+sources.map(ref=>'<div class="detail-row"><label>Original · version '+esc(ref.version)+'</label><div class="source-original">'+esc(ref.quote)+'</div><p class="helper">Record '+esc(ref.record_id)+'</p></div>').join('');
-  } else if (value.type === 'ask-tormie') {
-    title='Ask Tormie'; body='<p class="muted">This note will be shared as an exact-version reference in your account conversation.</p><label class="helper" for="tormie-request">Your request</label><textarea id="tormie-request" class="field" style="min-height:110px;margin-top:8px">'+esc(value.requestText)+'</textarea><p class="helper">Tormie uses its shared account setup. Your original note stays unchanged.</p>'; footer=button('confirm-tormie','Ask Tormie','primary');
   } else if (value.type === 'source') {
     title = 'Original record'; const item = record(); const thread = currentThread();
     body = '<p class="small muted">' + date(item.createdAt) + ' · version ' + (thread?.recordVersion || item.version) + (item.synthetic ? ' · Synthetic example' : '') + '</p><div class="source-original">' + esc(thread?.originalText || item.text) + '</div><p class="helper" style="margin-top:25px">Agent replies and files are kept separately from this original.</p>';
@@ -351,7 +350,7 @@ function renderModal() {
   } else if (value.type === 'path') {
     title = value.kind === 'folder' ? 'Choose a workspace' : 'Add a Skill'; body = '<p class="muted">' + (native ? 'Choose a path on this Mac.' : 'For browser testing, enter an absolute path on this Mac.') + '</p><input id="local-path" class="field" style="margin-top:20px" value="' + esc(value.pathText || '') + '" placeholder="' + (value.kind === 'folder' ? '/Users/you/Documents/Reading' : '/path/to/SKILL.md') + '">'; footer = button('use-path', 'Use this ' + (value.kind === 'folder' ? 'folder' : 'Skill'), 'primary');
   } else if (value.type === 'account') {
-    title = app.state.account.status === 'demo' ? 'Example workspace' : 'Your account'; body = accountDetails(app.state.account); footer = app.state.account.status === 'demo' ? button('show-sign-in', 'Sign in', 'primary') : button('sync-now', 'Sync now') + button('sign-out', 'Sign out', 'subtle');
+    title = 'Settings'; body = accountDetails(app.state.account,app.state.preferences,value); footer = app.state.account.status === 'demo' ? button('show-sign-in', 'Sign in', 'primary') : button('sync-now', 'Sync now') + button('sign-out', 'Sign out', 'subtle');
   } else if (value.type === 'host') {
     title = 'Pi on My Mac'; body = '<div class="detail-row"><label>Connection</label><p>' + (app.state.host.connected ? 'RPC connection checked' : 'Not connected') + '</p></div><div class="detail-row"><label>Pi version</label><p>' + esc(app.state.host.version || 'Not found') + '</p></div><div class="detail-row"><label>Selected model</label><p>' + esc(app.state.host.modelName || 'Unavailable') + '</p></div><p class="helper">Connection checked means Pi responds. A confirmed reply requires a successful model run. Pi replies and files remain local to this workspace.</p>';
     footer = button('discover-again', 'Check connection', 'primary', app.state.host.checking ? 'disabled' : '');
@@ -483,9 +482,21 @@ function startSetup(existing) {
 async function inviteAgent(id, again = false, requestText = undefined) {
   if (app.viewRefreshing) throw new Error('The record is updating. Review it again in a moment.');
   if (app.busy) return; app.busy = true;
-  try { const result = await api('records/' + app.selectedRecord + (again ? '/again' : '/invite'), { agentId: id, receipt: crypto.randomUUID(), expectedVersion: record()?.version, ...(requestText ? {text:requestText} : {}) }); app.state = result.state; app.selectedThread = result.threadId; app.modal = null; app.hideInspector = false; app.page = 'records'; app.newlyCreated = false; app.reply = ''; }
+  try { const result = await api('records/' + app.selectedRecord + (again ? '/again' : '/invite'), { agentId: id, receipt: crypto.randomUUID(), expectedVersion: record()?.version, ...(requestText ? {text:requestText} : {}) }); app.state = result.state; app.selectedThread = result.threadId; app.revealReply = result.runId; app.modal = null; app.hideInspector = false; app.page = 'records'; app.newlyCreated = false; app.reply = ''; }
   finally { app.busy = false; render(); }
 }
+async function saveReplyLanguage(replyLanguage) {
+  const modal=app.modal;if(modal?.type!=='account'||modal.preferenceSaving)return;
+  const workspace=app.state.workspaceKey,generation=app.state.account.generation;
+  modal.preferenceSaving=true;modal.preferenceDraft=replyLanguage;modal.preferenceSaved=false;modal.preferenceError=null;renderModal();
+  try {
+    const result=await api('preferences',{replyLanguage},'PATCH');
+    if(app.state?.workspaceKey!==workspace||app.state?.account?.generation!==generation)return;
+    app.state=result;modal.preferenceSaved=true;
+  } catch(failure) {if(app.modal===modal)modal.preferenceError=failure.message;}
+  finally {if(app.modal===modal){modal.preferenceSaving=false;renderModal();$('#reply-language')?.focus?.({preventScroll:true});}}
+}
+function openSettings() {if(['signed_in','demo'].includes(app.state?.account?.status)){app.modal={type:'account'};renderModal();}}
 const nativeRequests = new Map();
 function nativeRequest(kind, extra = {}) {
   if (!window.webkit?.messageHandlers?.tormie) return Promise.resolve(null);
@@ -516,6 +527,7 @@ async function changeWindow(action) {
   render(); captureEditor.focus();
 }
 window.addEventListener('tormie-window-state',event=>{ const value=event.detail; const changed=app.quickNote!==!!value.compact||app.pinned!==!!value.pinned; app.quickNote=!!value.compact; app.pinned=!!value.pinned; if(changed&&app.state) render(); if(value.focusCapture) { app.page='records'; app.hideInspector=true; render(); captureEditor.focus(); } });
+window.addEventListener('tormie-open-settings',openSettings);
 document.addEventListener('focusin',event=>{const composer=event.target.id==='reply'?'reply':captureEditor.contains(event.target)?'capture':null;if(composer&&app.state){app.activeComposer=composer;refreshRouting();}});
 document.addEventListener('compositionstart',event=>{
   if (!event.target.isConnected || !(event.target.matches('input,textarea') || captureEditor.contains(event.target))) return;
@@ -543,13 +555,13 @@ document.addEventListener('input', event => {
   if (input.id === 'review-original-text') app.modal.draft = input.value;
   if (input.id === 'review-edit-text') app.modal.draft = input.value;
   if (input.id === 'capture') { updateComposerText('capture',input.value); refreshRouting(); }
-  if (input.id === 'tormie-request') app.modal.requestText=input.value;
   if (input.id === 'reply') { updateComposerText('reply',input.value); updateMentionQuery('reply',{text:input.value,caret:input.selectionStart,collapsed:input.selectionStart===input.selectionEnd,inputType:event.inputType,isComposing:event.isComposing}); refreshRouting(); }
   if (input.id === 'search') { app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
   if (input.dataset.setup) { app.setup[input.dataset.setup] = input.value; if (input.dataset.setup === 'name') { $('#preview-name').textContent = input.value || 'Pi'; $('#agent-form [type=submit]').textContent = app.setup.agentId ? 'Save setup' : 'Create ' + (input.value || 'Pi'); $('#agent-form [type=submit]').disabled = !input.value.trim(); } }
 });
 document.addEventListener('change', event => {
   const input = event.target;
+  if(input.id==='reply-language'){void saveReplyLanguage(input.value);return;}
   if (input.closest?.('#cap-abilities-form')) { rememberAbilities(); render(); return; }
   if (input.closest?.('#cap-skill-form,#cap-connection-form,#cap-import-form')) { rememberCapabilityModal(); refreshCapabilityValidity(); return; }
   if (input.id === 'capture-recipient') { app.recipient=input.value; app.captureEnvelope={recipient_agent_ids:['none','rules','mentions'].includes(input.value)?[]:[input.value],mentions:[],dispatch_mode:['none','rules','mentions'].includes(input.value)?'none':'single'}; app.mentionQuery=null; refreshRouting(); refreshMentionPicker(); }
@@ -616,7 +628,7 @@ document.addEventListener('click', async event => {
     if (action === 'invite-from-card') { app.selectedRecord = control.dataset.id; app.selectedThread = null; app.hideInspector = false; app.modal = {type:app.state.agents.some(item=>item.enabled)?'invite':'discover'}; render(); }
     if (action === 'toggle-register') { auth.register = !auth.register; auth.showEmail = true; auth.error = null; render(); }
     if (action === 'retry-account') { const result = await api('account/discover', {}); app.state.account = result.account; render(); }
-    if (action === 'account') { app.modal = {type:'account'}; renderModal(); }
+    if (action === 'account') openSettings();
     if (action === 'review-sync') { const result = await api('records/review'); app.reviewMode = true; app.search = ''; app.searchResult = result.records; app.searchNext = null; app.modal = null; app.page = 'records'; render(); }
     if (action === 'sync-now') { const result = await api('account/sync', {}); updateState(result); }
     if (action === 'sign-out' || action === 'show-sign-in') { authGeneration++; const result = await api('account/logout', {}); app.modal = null; await adoptWorkspace(result.account); }
@@ -642,9 +654,8 @@ document.addEventListener('click', async event => {
     if (action === 'pause-agent') { const item = agent(app.selectedAgent); app.state = await api('agents/' + item.id, { enabled: !item.enabled }, 'PATCH'); render(); }
     if (action === 'try-record') { const result = await api('agents/' + app.selectedAgent + '/try', {}); app.state = result.state; app.selectedRecord = result.recordId; app.selectedThread = result.threadId; app.page = 'records'; app.hideInspector = false; app.newlyCreated = false; render(); }
     if (action === 'invite') { if (!app.state.agents.filter(item => item.enabled).length) { app.modal = { type: 'discover' }; } else app.modal = { type: 'invite' }; renderModal(); }
-    if (action === 'invite-agent') { if (agent(control.dataset.id)?.kind === 'tormie') { app.modal={type:'ask-tormie',agentId:control.dataset.id,requestText:'Give me a brief, useful response to this note.'}; renderModal(); } else await inviteAgent(control.dataset.id); }
+    if (action === 'invite-agent') await inviteAgent(control.dataset.id);
     if (action === 'account-memory-sources') { app.modal={type:'account-memory-sources',runId:control.dataset.runId}; renderModal(); }
-    if (action === 'confirm-tormie') { const value=app.modal; if(!value.requestText?.trim()) throw new Error('Write a short request for Tormie.'); await inviteAgent(value.agentId,false,value.requestText); }
     if (action === 'refresh-tormie') { app.state=await api('agents/tormie/refresh',{}); render(); }
     if (action === 'ask-again') await inviteAgent(currentThread().agentId, true);
     if (action === 'stop') { app.state = await api('runs/' + control.dataset.id + '/cancel', {}); render(); }
@@ -664,7 +675,7 @@ document.addEventListener('click', async event => {
       const envelope=composerEnvelope('reply');if(!envelope.recipient_agent_ids.length)throw new Error('Choose an Agent with @ before sending.');
       const submitted=app.reply,signature=JSON.stringify(app.replyEnvelope),key=JSON.stringify([app.state.workspaceKey,thread.id,submitted,envelope]);
       if(app.replySend?.key!==key)app.replySend={key,receipt:crypto.randomUUID()};app.busy=true;
-      try {const result=await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,...envelope});app.state=result.state;if(app.reply===submitted&&JSON.stringify(app.replyEnvelope)===signature){app.reply='';app.replyEnvelope={...envelope,mentions:[]};app.replySend=null;replyDrafts.delete(thread.id);}if(result.threadId)app.selectedThread=result.threadId;app.mentionQuery=null;}finally{app.busy=false;render();}
+      try {const result=await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,...envelope});app.state=result.state;if(app.reply===submitted&&JSON.stringify(app.replyEnvelope)===signature){app.reply='';app.replyEnvelope={...envelope,mentions:[]};app.replySend=null;replyDrafts.delete(thread.id);}if(result.threadId)app.selectedThread=result.threadId;app.revealReply=result.runId;app.mentionQuery=null;}finally{app.busy=false;render();}
     }
     if (action === 'source' || action === 'record-menu') { if (control.dataset.id) { app.selectedRecord = control.dataset.id; app.selectedThread = null; } app.modal = { type: 'source' }; render(); }
     if (action === 'edit-record') { app.modal = { type: 'edit-record', expectedVersion: record()?.version }; renderModal(); }
@@ -689,6 +700,7 @@ document.addEventListener('paste',event=>{if(event.target.id==='reply'){app.ment
 document.addEventListener('keydown', event => {
   if (!event.target.isConnected || event.defaultPrevented) return;
   if (event.isComposing || composing || event.keyCode === 229) return;
+  if((event.metaKey||event.ctrlKey)&&event.key===','){event.preventDefault();openSettings();return;}
   if(app.mentionQuery&&(event.target.id==='reply'||captureEditor.contains(event.target)||event.target.id==='capture'||event.target.closest?.('.mention-picker'))) {
     if(event.key==='Escape'){event.preventDefault();app.mentionQuery=null;refreshMentionPicker();refreshRouting();return;}
     const candidates=mentionCandidates();

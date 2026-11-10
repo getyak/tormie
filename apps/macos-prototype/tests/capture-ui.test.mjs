@@ -194,3 +194,22 @@ test('authored metadata is restored only with its own workspace draft',()=>{
  f.get('resetWorkspace')(owner('account:b',2).account);assert.equal(f.app.captureEnvelope.recipient_agent_ids.length,0);
  f.get('resetWorkspace')(owner('account:a',3).account);assert.equal(f.app.capture,'@Tormie Read this');assert.equal(f.app.captureEnvelope.mentions[0].agent_id,'tormie');assert.equal(f.app.recipient,'mentions');
 });
+
+test('choosing Tormie or Pi starts exact-version analysis directly and rapid selection cannot send twice',async()=>{
+ for(const id of ['tormie','pi-reading']){
+  const f=mentionSurface();f.app.state.records=[{id:'card',text:'Synthetic original',version:3}];f.app.selectedRecord='card';f.app.modal={type:'invite'};
+  let finish,count=0,payload;f.get('globalThis').dispatch=(path,input)=>{count++;payload={path,input};return new Promise(resolve=>{finish=()=>resolve({state:f.app.state,threadId:'thread'});});};f.get('api=(path,input)=>dispatch(path,input);renderModal=()=>{}');
+  const first=click(f,'invite-agent',{id});await click(f,'invite-agent',{id});
+  assert.equal(count,1);assert.equal(payload.path,'records/card/invite');assert.equal(payload.input.agentId,id);assert.equal(payload.input.expectedVersion,3);assert.equal(payload.input.text,undefined);
+  finish();await first;assert.equal(f.app.modal,null);assert.equal(f.app.hideInspector,false);assert.equal(f.app.selectedThread,'thread');
+ }
+});
+
+test('reply language settings save independently of runs and ignore a result from a departed workspace',async()=>{
+ const f=mentionSurface();f.app.state.preferences={replyLanguage:'auto'};f.app.modal={type:'account'};f.get('renderModal=()=>{}');
+ let finish,payload;f.get('globalThis').patch=(path,input,method)=>{payload={path,input,method};return new Promise(resolve=>{finish=resolve;});};f.get('api=(path,input,method)=>patch(path,input,method)');
+ const pending=f.get('saveReplyLanguage')('zh-Hans');assert.equal(f.app.modal.preferenceSaving,true);assert.equal(payload.path,'preferences');assert.equal(payload.method,'PATCH');assert.equal(f.app.state.runs.length,0);
+ finish({...f.app.state,preferences:{replyLanguage:'zh-Hans'}});await pending;assert.equal(f.app.state.preferences.replyLanguage,'zh-Hans');assert.equal(f.app.modal.preferenceSaved,true);
+ const second=f.get('saveReplyLanguage')('en');f.get('resetWorkspace')(owner('account:b',2).account);const expected=f.app.state;
+ finish({...expected,workspaceKey:'account:a',preferences:{replyLanguage:'en'}});await second;assert.equal(f.app.state.workspaceKey,'account:b');assert.equal(f.app.state.preferences?.replyLanguage,undefined);
+});

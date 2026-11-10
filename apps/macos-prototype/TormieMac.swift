@@ -62,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Tormie", action: #selector(about), keyEquivalent: "")
         appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Tormie", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appRoot.submenu = appMenu; main.addItem(appRoot)
         let editRoot = NSMenuItem(); editRoot.title = "Edit"
@@ -82,6 +84,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     @objc func quickNote() { setWindowMode("quick", focus: true) }
+    @objc func openSettings() {
+        window.makeKeyAndOrderFront(nil)
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-open-settings'))", completionHandler: nil)
+    }
     @objc func expandWorkspace() { setWindowMode("expand", focus: true) }
     @objc func mediumWindow() { setWindowMode("medium", focus: true) }
     @objc func toggleOnTop() { setWindowMode("pin", focus: false) }

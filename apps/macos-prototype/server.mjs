@@ -19,6 +19,7 @@ import { SharedTormie, defaultCardRequest } from './shared-tormie.mjs';
 import { selectedPiTools, selectedSkillInstructions, cardRunPrompt } from './pi-environment.mjs';
 import { PiRPC, isolatedArgs, discoverPi } from './pi-rpc.mjs';
 import { inWorkspace, validateWorkspace, recordTags } from './path-guard.mjs';
+import { readPreferences, validateReplyLanguage } from './web/preferences.mjs';
 
 const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
@@ -154,9 +155,11 @@ function findThread(record, agent) {
 function admit(record, agent, input = {}, mode = 'invite', targetThread = null) {
   if (!agent.enabled) throw error('This Agent is paused.');
   const thread = targetThread || findThread(record, agent);
+  const replyLanguage=readPreferences(store.data.preferences).replyLanguage;
   if (mode === 'invite') {
-    const old = store.data.runs.find(run => run.threadId === thread.id);
-    if (old) return old;
+    const old = store.data.runs.findLast(run => run.threadId === thread.id);
+    if (old && (old.status!=='completed'||(old.replyLanguage||'auto')===replyLanguage)) return old;
+    if(old)mode='again';
   }
   if (agent.kind !== 'tormie') validateFrozenCapabilities(store, thread.profile || agent, agent);
   else if (account.status !== 'signed_in' || account.store !== store || agent.accountSetup?.status !== 'ready') throw error('Connect your Tormie account before asking for a reply.');
@@ -166,7 +169,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
   if (store.data.runs.some(run => run.threadId === thread.id && activeStates.has(run.status))) throw error('This Agent is already working on this record.', 409);
   const followup = mode === 'followup' ? validText(input.text, 'Follow-up', 12000) : null;
   const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id, agentRevision: thread.agentRevision,
-    kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [],
+    kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [], replyLanguage,
     profile: structuredClone(thread.profile || agent), followup, ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
   if (agent.kind === 'tormie' && !followup && input.text) thread.messages.push({ id: randomUUID(), role: 'user', text: run.requestText, runId: run.id, at: run.createdAt });
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
@@ -435,6 +438,12 @@ async function route(method, path, input, query, context) {
   }
   if (method === 'POST' && path === '/api/agents/tormie/refresh') { await sharedTormie.refresh(store, context.epoch, {force:true}); return snapshot(); }
   if (method === 'GET' && path === '/api/state') return snapshot();
+  if (method === 'PATCH' && path === '/api/preferences') {
+    if(!['demo','signed_in'].includes(account.status))throw error('Open your workspace before changing settings.',401);
+    if(Object.keys(input).some(key=>key!=='replyLanguage'))throw error('Only reply language is available in these settings.');
+    const replyLanguage=validateReplyLanguage(input.replyLanguage);
+    store.data.preferences={...readPreferences(store.data.preferences),replyLanguage};publish();return snapshot();
+  }
   if (method === 'POST' && path === '/api/discover') { await checkConnection(); return snapshot(); }
   if (method === 'POST' && path === '/api/agents') { const agent = createAgent(input); return { agentId: agent.id, state: snapshot() }; }
   const agentMatch = path.match(/^\/api\/agents\/([^/]+)$/);
@@ -577,7 +586,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/writing.css': 'writing.css' };
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/writing.css': 'writing.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);

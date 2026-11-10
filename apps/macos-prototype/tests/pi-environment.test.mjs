@@ -7,6 +7,16 @@ test('the explicit Pi allowlist includes the registered service tool only when g
  assert.deepEqual(selectedPiTools({tools:[],capabilitySnapshot:{connections:[service]}}),['tormie_service']);
  assert.deepEqual(selectedPiTools({tools:[],capabilitySnapshot:{connections:[]}}),[]);
 });
+
+test('each Pi turn receives its frozen language without rewriting the original or stored request',async()=>{
+ const {cardRunPrompt}=await import('../pi-environment.mjs');
+ const thread={recordId:'exact-id',recordVersion:2,originalText:'Synthetic English original.',messages:[]};
+ const run={id:'run',replyLanguage:'zh-Hans'},prompt=cardRunPrompt(run,thread,'/synthetic/source.json');
+ assert.match(prompt,/Simplified Chinese/);assert.match(prompt,/Synthetic English original\./);assert.equal(thread.originalText,'Synthetic English original.');
+ const followup={id:'new',replyLanguage:'en',followup:'说清楚一点。'};
+ assert.match(cardRunPrompt(followup,{...thread,messages:[{role:'assistant',runId:'run',text:'Earlier reply.'}]},'/synthetic/source.json'),/Reply in English/);
+ assert.equal(followup.followup,'说清楚一点。');
+});
 test('selected instruction Skills remain usable without file tools and retain distinct names and versions',()=>{
  const body=selectedSkillInstructions({tools:[],capabilitySnapshot:{skills:[{id:'a',name:'阅读',version:1,instructions:'Use twenty minutes.'},{id:'b',name:'写作',version:2,instructions:'Keep one sentence.'}]}});
  assert.match(body,/阅读/);assert.match(body,/写作/);assert.match(body,/twenty minutes/);assert.match(body,/version 2/);

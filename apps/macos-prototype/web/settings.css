@@ -1,0 +1,17 @@
+.settings-section{padding:0 0 23px}
+.settings-section+.settings-section{border-top:1px solid #e6e9e1;padding-top:23px}
+.settings-section h3{margin:0;font-size:13px;font-weight:600;line-height:1.5;color:#343e32}
+.settings-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:7px}
+.settings-save-state{min-height:16px;font-size:11px;color:#567451}
+.settings-language-row{display:flex;align-items:center;justify-content:space-between;gap:28px;padding:16px 0}
+.settings-language-copy{min-width:0;flex:1}
+.settings-language-copy label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;font-weight:500;color:#303b2e;line-height:1.5}
+.settings-language-copy p{margin:5px 0 0;font-size:12px;color:#697365;line-height:1.55}
+.settings-later{font-size:10px;font-weight:400;color:#737a6e;background:#f0f2eb;border:1px solid #e5e9df;border-radius:4px;padding:1px 5px;white-space:nowrap}
+.settings-language-row select{min-width:155px;max-width:45%;border:1px solid #dce2d6;border-radius:8px;padding:8px 10px;background:#fafbf8;color:#354c30;font-family:inherit;font-size:12px;line-height:1.4;outline-offset:3px;cursor:pointer}
+.settings-language-row select:disabled{color:#848b7e;background:#f5f6f1;border-color:#e7eae2;opacity:1;cursor:default}
+.settings-language-row select:focus-visible{outline:2px solid #71876a}
+.settings-language-hint{margin:3px 0 0;font-size:11px;line-height:1.65;color:#6b7466;max-width:47ch}
+.settings-save-error{margin:12px 0 0;font-size:12px;color:#8c413b;line-height:1.5}
+.settings-account>h3{margin-bottom:19px}
+@media(max-width:550px){.settings-language-row{align-items:flex-start;flex-direction:column;gap:10px;padding:13px 0}.settings-language-row select{max-width:100%;width:100%}}
