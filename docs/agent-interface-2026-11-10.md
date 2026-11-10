@@ -3,6 +3,12 @@
 Status: implemented locally; verification results below. This is not a service
 deployment, TestFlight release or physical-device acceptance record.
 
+Subsequent live acceptance used the dedicated test account against the actual
+shared service: saves, lost-acknowledgement retries, exact reads and deployed
+Web inspection passed while 74 valid macOS focus samples observed no foreground
+or input-focus changes. The [dated live record](agent-interface-live-acceptance-2026-11-10.md)
+contains timings, account/data boundaries and native verification limits.
+
 ## Intent and implementation choices
 
 The owner requested better agent operability: structured perception, atomic
