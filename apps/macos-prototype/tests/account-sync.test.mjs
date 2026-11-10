@@ -4,12 +4,21 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { AccountSync } from '../account-sync.mjs';
+import { AccountSync, normalizeRecord } from '../account-sync.mjs';
 import { ServiceError } from '../service-transport.mjs';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 async function settled(account) { for (let i = 0; i < 200; i++) { if (!account.syncing) return; await tick(); } throw new Error('Sync did not finish.'); }
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
+
+test('legacy iOS audio transcripts retain their derived source coordinate', () => {
+  const remote={id:randomUUID(),text:'Synthetic transcript',version:1,kind:'audio',meta:{source:'ios',transcript:{derived:true}}};
+  assert.equal(normalizeRecord(remote).derivedTranscript,true);
+  assert.equal(normalizeRecord(remote).sourceLayer,'derived_transcript');
+  assert.equal(normalizeRecord({...remote,kind:'text'}).derivedTranscript,false);
+  assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:'original_text'}}).derivedTranscript,false);
+  assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:'original_text'}}).sourceLayer,'original_text');
+});
 class MemoryVault {
   constructor() { this.value = null; this.saves = []; this.failClear = false; this.reads = 0; }
   async read() { this.reads++; return structuredClone(this.value); }

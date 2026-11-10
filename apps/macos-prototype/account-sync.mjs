@@ -12,10 +12,11 @@ const validUUID = value => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{
 
 export function normalizeRecord(remote) {
   if (!validUUID(remote?.id) || typeof remote.text !== 'string' || !Number.isSafeInteger(remote.version) || remote.version < 1) throw failure('An unreadable record was received.', 502);
+  const derivedTranscript = remote.meta?.text_layer === 'derived_transcript' || remote.meta?.textLayer === 'derived_transcript' || (remote.meta?.source === 'ios' && remote.kind === 'audio' && remote.meta?.transcript?.derived === true && !remote.meta?.text_layer && !remote.meta?.textLayer);
   return { id: remote.id, text: remote.text, version: remote.version, versions: [], kind: remote.kind || 'text',
     createdAt: remote.captured_at || remote.created_at, updatedAt: remote.updated_at || remote.created_at,
     tags: Array.isArray(remote.tags) ? remote.tags : [], assets: Array.isArray(remote.assets) ? remote.assets : [],
-    derivedTranscript: remote.meta?.text_layer === 'derived_transcript' || remote.meta?.textLayer === 'derived_transcript',
+    derivedTranscript, sourceLayer: derivedTranscript ? 'derived_transcript' : 'original_text',
     cloud: true, syncState: 'synced', synthetic: ['macos-acceptance', 'macos-example'].includes(remote.meta?.source) };
 }
 

@@ -25,6 +25,8 @@ The signed-in feed opens with the newest 80 account records and loads earlier re
 
 The macOS icon now has a dedicated transparent-corner asset and correctly sized native ICNS representations. The app display name is Tormie; the existing local bundle identifier and Keychain namespace remain the prototype's own.
 
+Agent work stays beside its note. Each Agent has its own compact state and reply preview; earlier sources have a version label. Longer replies provide Read result, a full reader with Inspect source and Continue discussion. Reading does not start a new run. The same writing draft survives result inspection, synchronization and native window changes. Details and validation are recorded in [the November 10 Mac UI delivery](../../docs/macos-record-work-ui-2026-11-10.md).
+
 ## Sign in and synchronize
 
 The first window follows iOS: Apple, Google and email entrances come from the same service configuration. Email uses the existing native account contract; Apple/Google open the system authentication session and exchange a one-use callback code. Sessions are stored only in this app’s macOS Keychain namespace. The service origin comes from the existing iOS configuration; override `TORMIE_SERVICE_URL` while building for a different intended service. Normal HTTPS verification remains enabled.

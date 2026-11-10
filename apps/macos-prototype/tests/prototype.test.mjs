@@ -99,6 +99,7 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   assert.deepEqual(explicitState.runs.find(x=>x.recordId===explicit.data.recordId).authoredEnvelope.recipient_agent_ids,[agentId]);
 
   const first = await request('records/' + record.id + '/invite', { expectedVersion: 1, agentId, receipt: 'invitation' });
+  assert.equal(first.data.state.threads.find(x=>x.id===first.data.threadId).sourceLayer,'original_text');
   assert.equal(first.data.state.runs.find(x=>x.id===first.data.runId).replyLanguage,'zh-Hans');
   await request('preferences',{replyLanguage:'en'},'PATCH');
   const duplicate = await request('records/' + record.id + '/invite', { expectedVersion: 1, agentId, receipt: 'another-receipt' });
@@ -165,6 +166,7 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   const mentionTargetId=mentionTarget.data.agentId;
   const switched=await request('threads/'+first.data.threadId+'/messages',{text:'Compare this exact older source.',recipient_agent_ids:[mentionTargetId],mentions:[],dispatch_mode:'single',record_version:1,receipt:'switch-agent'});
   assert.equal(switched.status,200);assert.notEqual(switched.data.threadId,first.data.threadId);assert.equal(switched.data.state.threads.find(x=>x.id===switched.data.threadId).recordVersion,1);
+  assert.equal(switched.data.state.threads.find(x=>x.id===switched.data.threadId).sourceLayer,'original_text');
   await until(state=>state.runs.find(x=>x.id===switched.data.runId)?.status==='completed');
   const branchWorkspace=switched.data.state.agents.find(x=>x.id===mentionTargetId).workspace;
   const firstBranchPrompt=JSON.parse(readFileSync(join(branchWorkspace,'.fixture-full-prompts.log'),'utf8').trim().split('\n')[0]);

@@ -43,3 +43,11 @@ See the [November 9 capture refinement](../../docs/superpowers/specs/2026-11-09-
 The native window can shrink to 380×280. Quick note (420×340) and Expand share the same editor, draft, receiving choice and selection. The previous normal frame is restored. Resizing reflows without remounting the draft editor. Pinning uses the real reversible native window level. Small-window account access remains available through the expandable sidebar outside quick capture. Native frame autosave and a real drag region are included. Keyboard shortcuts are Command-Shift-N for Quick note, Command-1 for Expand, Command-2 for Medium, Command-Shift-P for Keep on top, and Command-Return to save the focused capture.
 
 Input composition is bound to its owning workspace and session generation. Normal sync updates wait for composition to finish; an account transition immediately clears the prior surface and rejects late events. Formatting and window controls preserve the capture's own selection independently of button focus. New macOS-specific transparent icon art is packaged as an ICNS with native sizes; iOS artwork is unchanged.
+
+## Work beside its source
+
+The [November 10 refinement](../../docs/superpowers/specs/2026-11-10-macos-record-work-ui.md) uses the current Mac capture surface. The normal view remains a note stream with discussion on request. Body writing keeps its shared 16px/1.75 scale; secondary controls use readable contrast rather than uniformly pale text. Empty Save remains disabled.
+
+Each processed note shows the latest relevant run for each Agent, prioritizing the current source version and retaining any active earlier-version work. Run order determines recency across reused discussions. Show actual state and public activity only. Ordinary notes have no reserved Agent area.
+
+Long replies open a separate reader with the frozen source version, original or transcript provenance when known, and an explicit Continue discussion action. Unknown legacy provenance is labeled Source text. A background edit of the current note does not replace an unchanged reader or reset its focus and scroll. Escape returns focus to its entrance. Opening a result or source never dispatches work.

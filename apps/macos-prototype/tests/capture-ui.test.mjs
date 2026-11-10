@@ -26,6 +26,33 @@ function surface(search = '') {
 }
 function owner(key,generation=1){return {workspaceKey:key,account:{workspaceKey:key,generation,status:'signed_in'},host:{},records:[],agents:[],threads:[],runs:[]};}
 
+test('each Agent stays visible beside its source and older active work retains its version',()=>{
+  const f=surface(),app=f.get('app');app.state=owner('synthetic:work');
+  app.state.agents=[{id:'one',name:'One'},{id:'two',name:'Two'}];
+  app.state.threads=[{id:'old',recordId:'note',recordVersion:1,agentId:'one',messages:[]},{id:'current',recordId:'note',recordVersion:2,agentId:'one',messages:[]},{id:'second',recordId:'note',recordVersion:2,agentId:'two',messages:[]}];
+  app.state.runs=[{id:'active',threadId:'old',agentId:'one',status:'running',activity:[{label:'Reading the selected source'}]},{id:'done',threadId:'current',agentId:'one',status:'completed',text:'A short response.'},{id:'failed',threadId:'second',agentId:'two',status:'failed',text:'Partial response.'}];
+  const entries=f.get('recordWorkEntries')({id:'note',version:2});
+  assert.equal(entries.length,3);assert.equal(entries[0].run.id,'active');
+  const html=f.get('recordWorkMarkup')({id:'note',version:2});
+  assert.match(html,/Based on version 1/);assert.match(html,/Reading the selected source/);
+  assert.match(html,/Open One reply/);assert.match(html,/Open Two reply/);
+  assert.match(html,/review and ask again/);
+  assert.equal(f.get('recordWorkMarkup')({id:'ordinary',version:1}),'');
+});
+
+test('result excerpts omit headings without rewriting the saved output',()=>{
+  const f=surface();const text='# A title\n\nKeep the original words.\n\n## Next step\nTry a small change.';
+  assert.equal(f.get('workExcerpt')(text),'Keep the original words.');
+  assert.equal(text.startsWith('# A title'),true);
+});
+
+test('a recent follow-up in an earlier thread is the latest work for that Agent',()=>{
+  const f=surface(),app=f.get('app');app.state=owner('synthetic:work');
+  app.state.threads=[{id:'early',recordId:'note',recordVersion:2,agentId:'one'},{id:'later',recordId:'note',recordVersion:2,agentId:'one'}];
+  app.state.runs=[{id:'first',threadId:'early',status:'completed'},{id:'older-reply',threadId:'later',status:'completed'},{id:'new-followup',threadId:'early',status:'completed'}];
+  assert.equal(f.get('recordWorkEntries')({id:'note',version:2})[0].run.id,'new-followup');
+});
+
 test('an account transition immediately hides an active composition and ignores its late text events',()=>{
   const f=surface();const app=f.get('app');app.state=owner('account:a');app.capture='Earlier A draft';
   const input=f.input('Unfinished A composition');f.events.get('compositionstart')({target:input});

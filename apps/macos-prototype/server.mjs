@@ -146,7 +146,7 @@ function createAgent(input) {
 function findThread(record, agent) {
   let thread = store.data.threads.find(t => t.recordId === record.id && t.recordVersion === record.version && t.agentId === agent.id && t.agentRevision === agent.revision && (!t.profile?.skillPaths?.length || t.profile.capabilitySnapshot));
   if (!thread) {
-    thread = { id: randomUUID(), recordId: record.id, recordVersion: record.version, originalText: record.text, synthetic: record.synthetic === true, agentId: agent.id, agentRevision: agent.revision, profile: agent.kind === 'tormie' ? structuredClone(agent) : freezeCapabilities(store, agent), messages: [], sessionFile: null };
+    thread = { id: randomUUID(), recordId: record.id, recordVersion: record.version, originalText: record.text, sourceLayer: record.sourceLayer || (record.derivedTranscript ? 'derived_transcript' : record.cloud ? undefined : 'original_text'), synthetic: record.synthetic === true, agentId: agent.id, agentRevision: agent.revision, profile: agent.kind === 'tormie' ? structuredClone(agent) : freezeCapabilities(store, agent), messages: [], sessionFile: null };
     store.data.threads.push(thread);
   }
   return thread;
@@ -506,7 +506,7 @@ async function route(method, path, input, query, context) {
   if (method === 'POST' && reply) {
     const thread = store.require('threads', reply[1]); const record = store.require('records', thread.recordId);
     if(input.record_version!==undefined&&input.record_version!==thread.recordVersion)throw error('This discussion uses another card version.',409);
-    const frozen = { ...record, version: thread.recordVersion, text: thread.originalText };
+    const frozen = { ...record, version: thread.recordVersion, text: thread.originalText, sourceLayer: thread.sourceLayer, derivedTranscript: thread.sourceLayer === 'derived_transcript' };
     const authored = Object.hasOwn(input,'recipient_agent_ids') ? authoredRecipients(input.text,input,store.data.agents,{piConnected:host.connected,accountConnected:account.status==='signed_in'}) : null;
     const ids=authored?.envelope.recipient_agent_ids.length ? authored.envelope.recipient_agent_ids : [thread.agentId];
     const results=ids.map(id=>{const target=id===thread.agentId?thread:findThread(frozen,store.require('agents',id));return admit(frozen,store.require('agents',id),{...input,receipt:input.receipt?input.receipt+':'+id:undefined,...(authored?{authoredEnvelope:authored.envelope}:{})},'followup',target);});
@@ -586,7 +586,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/writing.css': 'writing.css' };
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);
