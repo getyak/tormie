@@ -1,0 +1,41 @@
+import WebSocket,{WebSocketServer} from 'ws';
+const deny=(socket,status)=>socket.end('HTTP/1.1 '+status+' Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+export function installCaptionProxy({server,account,getOrigin,cookie}) {
+  const clients=new Set(),bridge=new WebSocketServer({noServer:true,maxPayload:12800,perMessageDeflate:false});
+  const upgrade=async(request,socket,head)=>{
+    const origin=getOrigin(),target=new URL(request.url,origin||'http://127.0.0.1');
+    if(target.pathname!=='/api/live-captions'){deny(socket,404);return;}
+    try{
+      const seen=new Set();for(const [name] of target.searchParams){if(!['owner','client','attempt','workspace','epoch'].includes(name)||seen.has(name))throw new Error();seen.add(name);}
+      const authorized=String(request.headers.cookie||'').split(';').some(value=>value.trim()==='tormie_proto='+cookie);
+      const session=account.session,store=account.store,epoch=account.epoch,signal=account.controller.signal;
+      const valid=()=>account.status==='signed_in'&&account.session===session&&account.store===store&&account.epoch===epoch&&!signal.aborted&&Date.parse(session?.expiresAt)>Date.now();
+      if(!origin||request.headers.origin!==origin||request.headers.host!==new URL(origin).host||!authorized){deny(socket,403);return;}
+      if(!valid()||target.searchParams.get('workspace')!==account.workspaceKey||target.searchParams.get('epoch')!==String(epoch)||target.searchParams.get('owner')!==session.user.id){deny(socket,409);return;}
+      const client=target.searchParams.get('client'),attempt=target.searchParams.get('attempt');
+      if(!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(client||'')||!/^[1-9]\d{0,8}$/.test(attempt||'')){deny(socket,400);return;}
+      await account.verifySession(epoch);
+      if(!valid()||socket.destroyed){deny(socket,409);return;}
+      bridge.handleUpgrade(request,socket,head,downstream=>{
+        const remote=new URL('/api/v1/voice/live',account.origin);remote.protocol=remote.protocol==='https:'?'wss:':'ws:';
+        const upstream=new WebSocket(remote,{handshakeTimeout:10000,maxPayload:65536,perMessageDeflate:false,headers:{Authorization:'Bearer '+session.token,'X-Tormie-User-ID':session.user.id,'X-Tormie-Caption-Client':client,'X-Tormie-Caption-Attempt':attempt}});
+        let ended=false;
+        const close=()=>{if(ended)return;ended=true;clearInterval(timer);clients.delete(close);signal.removeEventListener('abort',close);upstream.terminate();downstream.terminate();};
+        const timer=setInterval(()=>{if(!valid())close();},500);timer.unref();clients.add(close);signal.addEventListener('abort',close,{once:true});
+        downstream.on('message',(bytes,binary)=>{
+          if(!valid()||upstream.readyState!==WebSocket.OPEN||upstream.bufferedAmount>64000){close();return;}
+          if(binary){if(bytes.length<2||bytes.length>12800||bytes.length%2){close();return;}upstream.send(bytes,{binary:true});}
+          else{try{if(bytes.length>128||JSON.parse(bytes.toString()).type!=='finish')throw new Error();upstream.send(bytes,{binary:false});}catch{close();}}
+        });
+        upstream.on('message',(bytes,binary)=>{
+          if(!valid()||binary||bytes.length>65536||downstream.bufferedAmount>64000){close();return;}
+          if(downstream.readyState===WebSocket.OPEN)downstream.send(bytes.toString(),{binary:false});
+        });
+        const failed=()=>{if(valid()&&downstream.readyState===WebSocket.OPEN)downstream.send(JSON.stringify({type:'error',message:'Live text could not connect. Your original recording is kept.'}));close();};
+        upstream.on('error',failed);upstream.on('close',close);downstream.on('error',close);downstream.on('close',close);
+      });
+    }catch{deny(socket,401);}
+  };
+  server.on('upgrade',upgrade);
+  return {close(){server.off('upgrade',upgrade);for(const close of [...clients])close();bridge.close();}};
+}

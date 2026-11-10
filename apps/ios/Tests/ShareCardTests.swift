@@ -16,6 +16,20 @@ import Foundation
     precondition(ShareCardDocument.record(record).copyText == first.text)
     precondition(ShareCardStyle.allCases.count == 6 && ShareCardFormat.allCases.count == 3)
     precondition(ShareCardFormat.story.height == 1920)
-    print("Share selection, exact text and privacy checks passed")
+    // Both native and browser clients consume the same synthetic contract.
+    let fixtureURL = URL(fileURLWithPath: #filePath).absoluteURL.deletingLastPathComponent()
+      .appendingPathComponent("../../../tests/fixtures/share-contract.json").standardized
+    let fixture = try! JSONSerialization.jsonObject(with: Data(contentsOf: fixtureURL)) as! [String: Any]
+    let rows = (fixture["messages"] as! [[String: Any]]).map {
+      ServiceMessage(id: $0["id"] as! String, role: $0["role"] as! String,
+        text: $0["text"] as! String, createdAt: $0["created_at"] as? String ?? "")
+    }
+    let chosen = ShareCardDocument.messages(rows, selected: Set(fixture["selected"] as! [String]))
+    precondition(chosen.copyText == fixture["expectedText"] as! String)
+    precondition(ShareCardStyle.allCases.map(\.rawValue) == fixture["styles"] as! [String])
+    for format in fixture["formats"] as! [[String: Any]] {
+      precondition(ShareCardFormat(rawValue: format["id"] as! String)?.height == format["height"] as? Int)
+    }
+    print("Share selection, exact text, privacy and shared fixture checks passed")
   }
 }

@@ -39,9 +39,12 @@ export function renderCard(canvas, document, options, pages, index) {
 }
 
 const png = canvas => new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The image could not be saved. Try again.')), 'image/png'));
-export function openShareStudio({ document, isCurrent = () => true, onClose = () => {} }) {
+export function openShareStudio({ document, isCurrent = () => true, onClose = () => {}, exportFile }) {
   const opener = window.document.activeElement;
   const doc = window.document;
+  if(!doc.querySelector('link[href="/design/workspace-sharing.css"]')){
+    const style=doc.createElement('link');style.rel='stylesheet';style.href='/design/workspace-sharing.css';doc.head.append(style);
+  }
   const dialog = doc.createElement('dialog'); dialog.className = 'share-studio'; dialog.setAttribute('aria-labelledby', 'shareStudioTitle');
   dialog.innerHTML = `<header class="share-heading"><div><h2 id="shareStudioTitle">Share a moment</h2><p>Give your words a place beyond the screen.</p></div><button type="button" class="quiet-button" data-close aria-label="Close sharing">Close</button></header>
     <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><canvas role="img" aria-label="Selected words as a share card"></canvas><div class="share-pages"><button class="quiet-button" data-previous aria-label="Previous card page">‹</button><output aria-live="polite"></output><button class="quiet-button" data-next aria-label="Next card page">›</button></div><details class="share-readable"><summary>Read selected text</summary><pre></pre></details></section>
@@ -116,7 +119,8 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     const timer = setTimeout(() => { URL.revokeObjectURL(url); urls.delete(url); revokeTimers.delete(timer); }, 60000); revokeTimers.add(timer);
   }
   async function exportImage({ share = false, all = false } = {}) {
-    if (!alive() || busy || !pages.length) return;
+    if (!alive()) { dispose(); return; }
+    if (busy || !pages.length) return;
     busy = true; controls(); const expected = revision;
     try {
       const indices = all ? pages.map((_, i) => i) : [index];
@@ -129,14 +133,18 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
         if (all) blob = await png(output);
         if (!alive() || expected !== revision) return;
         const file = new File([blob], `Tormie-${String(page + 1).padStart(3, '0')}.png`, { type: 'image/png' });
-        if (share && navigator.canShare?.({ files: [file] }) && navigator.share) {
+        if (exportFile) {
+          const result = await exportFile({ blob, filename: file.name, share, isCurrent: () => alive() && expected === revision });
+          if (!alive() || expected !== revision) { dispose(); return; }
+          if (result?.cancelled) { status(''); return; }
+        } else if (share && navigator.canShare?.({ files: [file] }) && navigator.share) {
           // Some browsers lose transient activation while encoding. Their error
           // remains visible and Save image is always a usable separate action.
           await navigator.share({ files: [file] });
         } else { download(blob, page); }
         await new Promise(resolve => setTimeout(resolve, 0));
       }
-      if (all) { output.width = output.height = 1; status('Images prepared for download. Allow multiple downloads if your browser asks.'); }
+      if (all) { output.width = output.height = 1; status(exportFile ? 'Images saved.' : 'Images prepared for download. Allow multiple downloads if your browser asks.'); }
     } catch (error) {
       if (error.name === 'AbortError') status('');
       else status('Sharing didn’t finish. Try again or choose Save image.');
@@ -146,6 +154,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
   $('[data-save]').onclick = () => exportImage();
   $('[data-all]').onclick = () => exportImage({ all: true });
   $('[data-copy]').onclick = async () => {
+    if (!alive()) { dispose(); return; }
     try { await navigator.clipboard.writeText(documentText(document)); status('Copied selected text.'); }
     catch { status('Copy didn’t finish. Open Read selected text to copy your words.'); }
   };

@@ -34,3 +34,16 @@ test('a short note uses the card space as a composition', () => {
   assert.equal(pages.length, 1);
   assert.ok(pages[0].lines[0].y > 400, 'short words sit within the composition instead of leaving an unused page below them');
 });
+
+test('the shared synthetic contract excludes internal roles and keeps exact selected words', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const fixture = JSON.parse(await readFile(new URL('../fixtures/share-contract.json', import.meta.url)));
+  const document = module.conversationDocument(fixture.messages, new Set(fixture.selected));
+  assert.equal(module.documentText(document), fixture.expectedText);
+  for (const format of fixture.formats) for (const style of fixture.styles) {
+    const geometry = module.cardSettings({ format: format.id, style });
+    assert.equal(geometry.width, 1080); assert.equal(geometry.height, format.height);
+    const pages = module.layoutCards(document, { format: format.id, style }, text => text.length * 22);
+    assert.equal(pages.flatMap(page => page.lines).filter(line => line.block === 0).map(line => line.raw).join(''), fixture.messages[0].text);
+  }
+});

@@ -1,0 +1,36 @@
+// The same pinned browser parser runs in Node acceptance and the local WebView.
+const { default: MarkdownIt } = await import(typeof window === 'undefined' ? 'markdown-it/browser' : '/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs');
+function parser(breaks) {
+  const md = new MarkdownIt({ html: false, breaks, linkify: false, typographer: false });
+  const validate = md.validateLink;
+  md.validateLink = value => validate(value) && /^(?:https?:\/\/|mailto:|#)/i.test(value);
+  md.renderer.rules.softbreak = () => breaks ? '<br>' : ' ';
+  md.renderer.rules.link_open = (tokens, index, options, env, self) => {
+    tokens[index].attrSet('target', '_blank'); tokens[index].attrSet('rel', 'noopener noreferrer');
+    return self.renderToken(tokens, index, options);
+  };
+  // Remote images never create an automatic request from a private record.
+  md.renderer.rules.image = (tokens, index) => '<span class="markdown-image">Image: ' + md.utils.escapeHtml(tokens[index].content || 'attachment') + '</span>';
+  md.core.ruler.after('inline', 'tormie_tasks', state => {
+    for (let i = 2; i < state.tokens.length; i++) {
+      const inline = state.tokens[i]; const item = state.tokens[i-2];
+      if (inline.type !== 'inline' || item.type !== 'list_item_open' || inline.children?.[0]?.type !== 'text') continue;
+      const first = inline.children[0]; const match = first.content.match(/^\[([ xX])\]\s+/); if (!match) continue;
+      first.content = first.content.slice(match[0].length); item.attrJoin('class', 'task-list-item');
+      const box = new state.Token('html_inline', '', 0);
+      box.content = '<input class="markdown-task" type="checkbox" disabled tabindex="-1" aria-label="' + (match[1] === ' ' ? 'Not completed' : 'Completed') + '"' + (match[1] === ' ' ? '' : ' checked') + '> ';
+      inline.children.unshift(box);
+    }
+  });
+  const tableOpen = md.renderer.rules.table_open || ((tokens,index,options,env,self) => self.renderToken(tokens,index,options));
+  md.renderer.rules.table_open = (...args) => '<div class="markdown-table">' + tableOpen(...args);
+  md.renderer.rules.table_close = () => '</table></div>\n';
+  return md;
+}
+const ordinary = parser(false); const authored = parser(true);
+export function markdown(text, { preserveLineBreaks = false } = {}) {
+  const source = String(text || '');
+  // Keep pathological nesting visible instead of dropping text at the parser's limit.
+  if (/^(?:[ \t]*>[ \t]*){20}/m.test(source)) return '<pre><code>' + ordinary.utils.escapeHtml(source) + '</code></pre>';
+  return (preserveLineBreaks ? authored : ordinary).render(source).trim().replace(/>\n</g, '><');
+}

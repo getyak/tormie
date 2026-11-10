@@ -1,0 +1,189 @@
+import { createCaptureEditor } from './writing-editor.mjs';
+import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs';
+import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
+import { WorkspaceDelivery } from './workspace-delivery.mjs';
+
+const TEXT_DRAFT = 'note-capture-text';
+const MEDIA_DRAFT = 'note-capture-media';
+let editorRuntime;
+const node = (tag, text, properties = {}) => Object.assign(document.createElement(tag), { textContent: text, ...properties });
+function stylesheet(href) {
+  if ([...document.querySelectorAll('link[rel=stylesheet]')].some(link => link.getAttribute('href') === href)) return;
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+}
+function loadEditor() {
+  for (const href of ['/writing-editor.css', '/capture-media.css', '/capture-workspace.css', '/vendor/vditor/dist/index.css']) stylesheet(href);
+  if (window.Vditor && window.Lute && window.VditorI18n) return Promise.resolve();
+  editorRuntime ||= (async () => {
+    for (const [name, src] of [['Vditor','/vendor/vditor/dist/index.min.js'], ['Lute','/vendor/vditor/dist/js/lute/lute.min.js'], ['VditorI18n','/vendor/vditor/dist/js/i18n/en_US.js']]) {
+      if (window[name]) continue;
+      await new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = src; script.onload = resolve; script.onerror = reject; document.head.append(script); });
+    }
+  })().catch(() => { /* The source editor remains available when the pinned local runtime cannot load. */ });
+  return editorRuntime;
+}
+
+/** Shared Notes composer. request and drafts must be pinned to the host account.
+ * open({text}) adopts the current quick draft; open() otherwise recovers its own.
+ * A queued receipt means durable local originals. onSaved means API acknowledgement.
+ */
+export function createCaptureWorkspace({ root, request, getIdentity, drafts, sharing, onSaved = () => {}, onQueued = () => {}, onClose, source = 'web', getLocation, liveCaptions, capabilities = {} } = {}) {
+  if (!root?.replaceChildren || typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Note capture requires a root and account transport.');
+  drafts ||= new WorkspaceDrafts({ getIdentity });
+  let identity = null, epoch = 0, disposed = false, initialized = false, text = '', revision = 0, pending = [], saving = false, locating = false;
+  let editor, media, delivery, textWrites = Promise.resolve(), restoreTask = null, editorReady = false, sourceMode = true, mediaState = {};
+  let captureContext = {}, startedAt = new Date().toISOString(), submission = null;
+  const currentIdentity = () => workspaceIdentity(getIdentity());
+  const owns = (bound, generation = epoch) => !disposed && generation === epoch && identityKey(bound) === identityKey(currentIdentity());
+  const owner = () => identity ? { key: identityKey(identity), generation: epoch } : null;
+  const pinned = bound => drafts.forIdentity?.(bound) || drafts;
+  const panel = node('section', '', { className: 'capture-workspace', hidden: true });
+  panel.setAttribute('aria-label', 'New note');
+  const heading = node('header'), title = node('h2', 'New note');
+  const button = (label, action, name = label) => { const result = node('button', label, {type:'button'}); result.setAttribute('aria-label', name); result.onclick = action; return result; };
+  const close = button('Close', async () => { close.disabled=true;try{await prepareClose();if(onClose)await onClose();else panel.hidden=true;}catch{announce('This draft could not be kept. Keep the editor open.');}finally{close.disabled=false;} }, 'Close note editor'); heading.append(title, close);
+  const tools = node('div', '', { className: 'capture-workspace-tools' }); tools.setAttribute('aria-label','Note formatting');
+  const slot = node('div');
+  const toggle = button('Markdown source', () => {
+    editor?.toggleSource();
+    // Live display may normalize whitespace. Restore the exact authored source
+    // when entering source mode without treating a view change as an edit.
+    if (sourceMode && editor) { const anchor = node('div'); slot.append(anchor); editor.mount(anchor, owner(), text); }
+  }, 'Show Markdown source');
+  for (const [label, kind] of [['Bold','bold'],['Heading','heading'],['List','list'],['Task','task'],['Quote','quote'],['Code','code'],['Table','table'],['Tag','tag']]) tools.append(button(label, () => { if (!identity) return; editor.insert(kind); authored(); }));
+  tools.append(toggle);
+  const mediaRoot = node('div'), actions = node('div','',{className:'capture-workspace-actions'});
+  const location = button('Location', addLocation, 'Add current location');
+  const held = button('Hold to record', () => {}, 'Hold to record voice'); held.style.touchAction = 'none';
+  let holding = false;
+  const beginHold = event => { if (event?.button && event.button !== 0 || holding || !identity) return; event.preventDefault(); holding = true; if (event.pointerId !== undefined) held.setPointerCapture?.(event.pointerId); media.startRecording(); };
+  const endHold = event => { if (!holding) return; event?.preventDefault(); holding = false; media?.stopRecording(); };
+  held.addEventListener('pointerdown', beginHold); held.addEventListener('pointerup', endHold); held.addEventListener('pointercancel', endHold); held.addEventListener('lostpointercapture', endHold);
+  held.addEventListener('keydown', event => { if ([' ','Enter'].includes(event.key) && !event.repeat) beginHold(event); });
+  held.addEventListener('keyup', event => { if ([' ','Enter'].includes(event.key)) endHold(event); }); held.addEventListener('blur', endHold);
+  const feedback = node('input','',{type:'checkbox'}), feedbackLabel=node('label'); feedbackLabel.append(feedback,document.createTextNode(' Brief response to typed text'));
+  const save = button('Save', submit, 'Save note'); save.className='capture-workspace-save';
+  actions.append(location,held,feedbackLabel,save);
+  const status = node('p','',{className:'capture-workspace-status'}); status.setAttribute('role','status');
+  const queueRoot = node('div','',{className:'capture-workspace-pending'});
+  panel.append(heading,tools,slot,mediaRoot,actions,status,queueRoot); root.replaceChildren(panel);
+
+  function announce(value) { if (!disposed) status.textContent=value; }
+  function controls() {
+    const valid = !!identity && owns(identity) && initialized;
+    slot.inert=!valid;mediaRoot.inert=!valid;
+    save.disabled = !valid || saving || !!mediaState.recording || !!mediaState.pendingPermission;
+    location.disabled = !valid || locating; held.disabled = !valid || saving;
+    feedback.disabled = !valid; for(const control of tools.querySelectorAll('button')) control.disabled=!valid;
+    toggle.disabled=!valid || !editorReady;
+    toggle.textContent = editorReady ? sourceMode ? 'Live formatting' : 'Markdown source' : 'Markdown source';
+    toggle.setAttribute('aria-label', sourceMode && editorReady ? 'Show live formatting' : 'Show Markdown source');
+  }
+  function persistText() {
+    const bound=identity, value={version:1,text,captureContext,startedAt,submission,updatedAt:new Date().toISOString()};
+    if (!bound) return Promise.resolve();
+    const task=textWrites.catch(()=>{}).then(()=>pinned(bound).save(TEXT_DRAFT,value)); textWrites=task;
+    task.catch(()=>{if(owns(bound))announce('Device storage did not confirm this draft. Keep this editor open.');}); return task;
+  }
+  function authored() { if (!identity || !owns(identity)) return; const value=editor?.read(); if(typeof value!=='string')return; text=value; revision++; persistText(); }
+  function mountEditor() {
+    const placeholder=node('div'); if(editor) editor.dispose();
+    slot.replaceChildren(placeholder);
+    editor=createCaptureEditor({owner,change:()=>{},authored:()=>authored(),save:submit,inputID:'note-capture-'+crypto.randomUUID(),accessibilityName:'Note',modeChanged:(isSource,ready)=>{sourceMode=isSource;editorReady=ready;controls();}});
+    editor.mount(placeholder,owner(),text);
+  }
+  function renderQueue() {
+    queueRoot.replaceChildren(); const notes=pending.filter(item=>item.kind==='record'); if(!notes.length)return;
+    queueRoot.append(node('p','Pending on this device: '+notes.length+' '+(notes.length===1?'note.':'notes.')));
+    const retry=button('Retry pending notes',()=>{delivery.flush().catch(error=>announce(error.message));}); queueRoot.append(retry);
+  }
+  async function updateQueue(bound=identity,generation=epoch) { try {const items=await delivery.list();if(owns(bound,generation)){pending=items;renderQueue();}}catch(error){if(owns(bound,generation))announce(error.message);} }
+  function initialize(bound) {
+    epoch++; identity=bound; initialized=false; restoreTask=null; revision++; text=''; captureContext={}; submission=null; startedAt=new Date().toISOString(); pending=[]; saving=false; locating=false; holding=false; feedback.checked=false; mediaState={};
+    editor?.dispose(); media?.dispose(); delivery?.dispose(); editor=null; media=null; delivery=null; queueRoot.replaceChildren();
+    slot.replaceChildren();
+    if(!bound){announce('Sign in before writing a note.');controls();return;}
+    const generation=epoch;
+    const bridge=liveCaptions?.connect ? createLiveCaptionBridge(liveCaptions) : liveCaptions;
+    media=createCaptureMedia({request,getIdentity,drafts,draftKey:MEDIA_DRAFT,liveCaptions:bridge,exportFile:sharing?.exportFile,onChange:(_items,state)=>{if(owns(bound,generation)){mediaState=state;controls();}},onError:error=>{if(owns(bound,generation))announce(error.message);}});media.mount(mediaRoot);
+    delivery=WorkspaceDelivery({request,getIdentity,drafts,onChange:event=>{
+      if(!owns(bound,generation))return;
+      if(event.type==='saved' && event.item?.kind==='record'){announce('Saved to your account.');onSaved(event.receipt,event.item);}
+      if(event.type==='failed' && event.item?.kind==='record')announce(event.item.error?.message || 'Saved on this device. Account delivery did not finish.');
+      updateQueue(bound,generation);
+    }});
+    mountEditor(); announce('');controls();
+  }
+  async function restore() {
+    if(restoreTask)return restoreTask;
+    const bound=identity,generation=epoch,atRevision=revision;
+    restoreTask=(async()=>{
+      try {
+        const [value]=await Promise.all([pinned(bound).read(TEXT_DRAFT),media.restore(),loadEditor()]);
+        if(!owns(bound,generation))return;
+        if(revision===atRevision){text=typeof value?.text==='string'?value.text:'';captureContext=value?.captureContext||{};startedAt=value?.startedAt||startedAt;submission=value?.submission||null;if(submission)submission.targetRevision=text===submission.body.text?revision:-1;mountEditor();}
+        initialized=true;controls();await updateQueue(bound,generation);
+      }catch(error){if(owns(bound,generation))announce(error.message || 'This draft could not be recovered.');}
+    })();return restoreTask;
+  }
+  async function open(options={}) {
+    if(disposed)return;
+    panel.hidden=false;
+    const next=currentIdentity(); if(identityKey(next)!==identityKey(identity) || !editor && next)initialize(next);
+    if(!next){announce('Sign in before writing a note.');return;}
+    await restore(); if(!owns(next))return;
+    const incoming=typeof options.text==='string'?options.text:'';
+    if(incoming&&!text){text=incoming;revision++;mountEditor();await persistText();}
+    else if(incoming&&text!==incoming)announce('Your unfinished note is restored. The quick note remains in its editor.');
+    editor?.focus();
+  }
+  async function refresh() { if(disposed)return;const next=currentIdentity();if(identityKey(next)!==identityKey(identity))initialize(next);if(identity&&!initialized)await restore();else if(identity)await updateQueue(); }
+  async function addLocation() {
+    if(!identity || !owns(identity) || locating)return;
+    const bound=identity,generation=epoch;locating=true;controls();
+    try {
+      const result=getLocation ? await getLocation({identity:{...bound}}) : await new Promise((resolve,reject)=>navigator.geolocation ? navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:false,timeout:15000,maximumAge:0}) : reject(new Error()));
+      if(!owns(bound,generation))return;
+      const coords=result?.coords||result,latitude=Number(coords?.latitude),longitude=Number(coords?.longitude);
+      if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180)throw new Error();
+      const timestamp=new Date(result?.timestamp||Date.now()).toISOString(),label=latitude.toFixed(6)+', '+longitude.toFixed(6);
+      // Insert into the current draft only after permission and identity succeed.
+      const insertion='\n[Location: '+label+'](https://maps.apple.com/?ll='+latitude+','+longitude+')\n';
+      if(Number.isFinite(coords.accuracy)&&coords.accuracy>=0)captureContext={...captureContext,location:{latitude,longitude,horizontal_accuracy_meters:coords.accuracy,captured_at:timestamp,precision:result?.precision==='reduced'?'reduced':'full',source:'device_one_shot'}};
+      editor.insertText(insertion);authored();announce('Location added to this draft.');
+    }catch{if(owns(bound,generation))announce('Location was not added. Your previous text is unchanged.');}
+    finally{if(owns(bound,generation)){locating=false;controls();}}
+  }
+  async function submit() {
+    if(saving||!identity||!owns(identity)||mediaState.recording||mediaState.pendingPermission)return;
+    const bound=identity,generation=epoch,currentMedia=media.attachments();
+    if(!submission&&!text.trim()&&!currentMedia.length){announce('Add words or an original file.');return;}
+    saving=true;controls();announce('Saving on this device…');let receipt;
+    if(!submission) {
+      const kind=text.trim()?'text':currentMedia.length===1 ? currentMedia[0].mime.startsWith('audio/')?'audio':currentMedia[0].mime.startsWith('image/')?'image':currentMedia[0].mime.startsWith('video/')?'video':'file':'file';
+      const meta={source};
+      if(capabilities.capture_context)meta.capture_context={format:'markdown',writing_started_at:startedAt,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,locale:navigator.language,...captureContext};
+      submission={body:{id:crypto.randomUUID(),text,kind,meta,captured_at:new Date().toISOString()},key:crypto.randomUUID(),media:currentMedia,askFeedback:!!text.trim()&&feedback.checked,targetRevision:revision};
+    }
+    const frozen=submission,submittedText=frozen.body.text,submittedRevision=frozen.targetRevision,originals=frozen.media;
+    try {
+      // Freeze caller-owned identity locally before enqueue. An uncertain clear
+      // or reload retries this same original rather than creating another note.
+      await persistText();if(!owns(bound,generation))return;
+      receipt=await delivery.enqueueRecord(frozen);
+      if(!owns(bound,generation))return;
+      // Only the frozen submitted content is cleared after the durable receipt.
+      if(revision===submittedRevision&&text===submittedText){text='';revision++;captureContext={};startedAt=new Date().toISOString();mountEditor();await persistText();}
+      for(const original of originals){if(!owns(bound,generation))return;await media.remove(original.id);}
+      if(!owns(bound,generation))return;
+      submission=null;await persistText();if(!owns(bound,generation))return;
+      const item=(await delivery.list()).find(item=>item.id===receipt.id) || {id:receipt.id,key:receipt.key,kind:'record',owner:bound,body:frozen.body,media:frozen.media,status:receipt.status};
+      announce('Saved on this device.');onQueued(receipt,item);await updateQueue(bound,generation);
+      if(owns(bound,generation))delivery.flush().catch(error=>{if(owns(bound,generation))announce(error.message);});
+    }catch(error){if(owns(bound,generation))announce(receipt?'Saved on this device. The current draft could not be cleared.':error.message || 'Device storage did not confirm this note. Your draft is retained.');}
+    finally{if(owns(bound,generation)){saving=false;controls();}}
+  }
+  function dispose(){if(disposed)return;disposed=true;epoch++;editor?.dispose();media?.dispose();delivery?.dispose();panel.remove();}
+  async function prepareClose(){await media?.stopRecording();await textWrites;if(identity&&owns(identity)&&media?.attachments().some(item=>!item.durable))throw new Error('Device storage did not confirm this original. Keep the editor open.');}
+  controls();return {open,refresh,dispose,prepareClose};
+}

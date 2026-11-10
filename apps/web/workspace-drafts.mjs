@@ -1,0 +1,113 @@
+// Unsent originals only. Never a credential, history or model-response cache.
+const DATABASE = 'tormie-workspace-drafts-v1';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export class DraftError extends Error {
+  constructor(code, message) { super(message); this.name = 'DraftError'; this.code = code; }
+}
+export function workspaceIdentity(value) {
+  const userId = value?.userId || value?.accountId || value?.user?.id || value?.id;
+  let origin;
+  try { const url = new URL(value?.origin); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error(); origin = url.origin; } catch { return null; }
+  if (!UUID.test(userId || '')) return null;
+  return { origin, userId: userId.toLowerCase(), generation: value?.generation ?? null, workspaceKey: value?.workspaceKey ?? null };
+}
+export const identityKey = identity => identity ? JSON.stringify([identity.origin, identity.userId, identity.generation, identity.workspaceKey]) : '';
+const storageFailure = () => new DraftError('draft_storage', 'Device storage did not confirm this draft. Original files remain in this tab, not saved; download them before leaving.');
+const stale = () => new DraftError('draft_identity', 'The account changed. Reopen this draft in its original account.');
+const valueOf = request => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+
+/** A host adapter must commit original Blob bytes durably before save resolves.
+ * Its read/save/remove keys are namespaced by service origin + canonical UUID.
+ * A JSON-only bridge must encode/decode Blobs at its own boundary, never silently
+ * stringify them. Host storage is independent from the account's sent records. */
+export class WorkspaceDrafts {
+  constructor({ getIdentity, origin = globalThis.location?.origin, userId, accountId, adapter = null, indexedDB = globalThis.indexedDB } = {}) {
+    this.getIdentity = getIdentity || (() => ({ origin, userId: userId || accountId }));
+    this.adapter = adapter;
+    this.indexedDB = indexedDB;
+    this.database = null;
+  }
+  context(key) {
+    const identity = workspaceIdentity(this.getIdentity());
+    if (!identity) throw stale();
+    if (typeof key !== 'string' || !key || key.length > 200) throw new DraftError('draft_key', 'This draft needs a valid local name.');
+    return { identity, key: JSON.stringify(['tormie-workspace-draft-v1', identity.origin, identity.userId, key, identity.workspaceKey]) };
+  }
+  check(identity) { if (identityKey(identity) !== identityKey(workspaceIdentity(this.getIdentity()))) throw stale(); }
+  // Captured-owner storage lets a stopped original finish local retention after
+  // sign-out. It grants no network authority and cannot read another owner.
+  forIdentity(identity) {
+    const pinned = workspaceIdentity(identity); if (!pinned) throw stale();
+    const storage = new WorkspaceDrafts({ getIdentity: () => pinned, adapter: this.adapter?.forIdentity ? this.adapter.forIdentity(pinned) : this.adapter, indexedDB: this.indexedDB });
+    storage.open = () => this.open();
+    return storage;
+  }
+  async open() {
+    if (!this.database) this.database = new Promise((resolve, reject) => {
+      let request;
+      try { request = this.indexedDB.open(DATABASE, 1); } catch { reject(storageFailure()); return; }
+      request.onupgradeneeded = () => request.result.createObjectStore('drafts');
+      request.onerror = () => reject(storageFailure());
+      request.onblocked = () => reject(storageFailure());
+      request.onsuccess = () => {
+        const database = request.result;
+        database.onversionchange = () => { database.close(); this.database = null; };
+        resolve(database);
+      };
+    }).catch(error => { this.database = null; throw error; });
+    return this.database;
+  }
+  async execute(mode, operation) {
+    const database = await this.open();
+    return new Promise((resolve, reject) => {
+      let transaction, result;
+      try {
+        transaction = database.transaction('drafts', mode, mode === 'readwrite' ? { durability: 'strict' } : {});
+        transaction.oncomplete = () => resolve(result);
+        transaction.onabort = () => reject(storageFailure()); transaction.onerror = () => {};
+        const request = operation(transaction.objectStore('drafts'));
+        valueOf(request).then(value => { result = value; }, () => { try { transaction.abort(); } catch { reject(storageFailure()); } });
+      } catch { try { transaction?.abort(); } catch {} reject(storageFailure()); }
+    });
+  }
+  prepareRetention(key) { return this.read(key, { retain: true }); }
+  async read(key, { retain = false } = {}) {
+    const context = this.context(key);
+    let value;
+    try { value = this.adapter ? await (retain && this.adapter.prepareRetention ? this.adapter.prepareRetention(context.key) : this.adapter.read(context.key)) : await this.execute('readonly', store => store.get(context.key)); }
+    catch (error) { if (error instanceof DraftError) throw error; throw storageFailure(); }
+    this.check(context.identity);
+    // IndexedDB's Blob may reference a temporary WebKit backing file. Materialize
+    // owned bytes before previews or subsequent saves can outlive that handle.
+    try { value = await cloneOriginals(value ?? null); } catch { throw storageFailure(); }
+    this.check(context.identity);
+    return value;
+  }
+  async save(key, value) {
+    const context = this.context(key);
+    // Own picker-backed File bytes before storage (required by persistent WebKit).
+    const originalOwner = identityKey(context.identity);
+    const snapshot = await cloneOriginals(value);
+    if (originalOwner !== identityKey(workspaceIdentity(this.getIdentity()))) throw stale();
+    try { if (this.adapter) await this.adapter.save(context.key, snapshot); else await this.execute('readwrite', store => store.put(snapshot, context.key)); }
+    catch (error) { if (error instanceof DraftError) throw error; throw storageFailure(); }
+    this.check(context.identity);
+    return snapshot;
+  }
+  async remove(key) {
+    const context = this.context(key);
+    try { if (this.adapter) await this.adapter.remove(context.key); else await this.execute('readwrite', store => store.delete(context.key)); }
+    catch (error) { if (error instanceof DraftError) throw error; throw storageFailure(); }
+    this.check(context.identity);
+  }
+  async close() { if (this.database) (await this.database).close(); this.database = null; }
+}
+async function cloneOriginals(value) {
+  if (value instanceof Blob) return new Blob([await value.arrayBuffer()], { type: value.type });
+  if (Array.isArray(value)) return Promise.all(value.map(cloneOriginals));
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    const entries = await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await cloneOriginals(item)]));
+    return Object.fromEntries(entries);
+  }
+  return structuredClone(value);
+}

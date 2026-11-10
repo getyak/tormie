@@ -1,0 +1,218 @@
+// One editor per account epoch. Application renders move this node, not its document.
+export function createCaptureEditor({ owner, change, save, modeChanged, authored = () => {}, inputID = 'capture', accessibilityName = 'New record' }) {
+  let session;
+  const owned = current => session === current && current.key === owner()?.key && current.generation === owner()?.generation;
+  const editable = current => current?.live?.vditor?.ir?.element;
+  function read() {
+    if (!session) return null;
+    if (session.ready && !session.source) return session.live.getValue();
+    return session.raw.value;
+  }
+  function notify(current) {
+    if (!owned(current) || !current.host.isConnected || current.updating) return;
+    const value = read(); current.value = value; change(value);
+  }
+  function selectionInfo() {
+    const current=session;if(!current||!owned(current))return null;
+    if(current.source)return {text:read(),caret:current.raw.selectionStart,collapsed:current.raw.selectionStart===current.raw.selectionEnd};
+    const selection=window.getSelection?.(),input=editable(current);
+    if(!selection?.isCollapsed||!selection.anchorNode||!input?.contains(selection.anchorNode))return null;
+    // Convert a detached clone containing a caret marker with the same parser
+    // that produces the authored Markdown. Never guess offsets from innerText.
+    try {
+      const path=[];let node=selection.anchorNode;
+      while(node!==input){path.unshift([...node.parentNode.childNodes].indexOf(node));node=node.parentNode;}
+      const clone=input.cloneNode(true);node=clone;for(const index of path)node=node.childNodes[index];
+      const marker='TORMIECARET'+crypto.randomUUID().replace(/-/g,'');
+      const range=document.createRange();range.setStart(node,selection.anchorOffset);range.collapse(true);range.insertNode(document.createTextNode(marker));
+      const marked=current.live.vditor.lute.VditorIRDOM2Md(clone.innerHTML).replace(/\u00a0/g,' ');
+      const caret=marked.indexOf(marker),text=read();
+      if(caret<0||marked.slice(0,caret)+marked.slice(caret+marker.length)!==text)return null;
+      return {text,caret,collapsed:true};
+    } catch {return null;}
+  }
+  function authoredInput(current,event) {
+    if(!owned(current)||!current.host.isConnected)return;
+    const selection=selectionInfo();
+    authored({...selection,inputType:current.pasted?'insertFromPaste':event?.inputType||current.inputType||'',isComposing:!!(current.composing||event?.isComposing),collapsed:selection?.collapsed??false});
+    current.pasted=false;
+  }
+  function activateLive(current) {
+    if (!owned(current) || current.composing || !current.initialized) return;
+    current.updating = true;
+    current.live.setValue(current.raw.value, true);
+    current.ready = true; current.source = false;
+    const hadFocus = document.activeElement === current.raw;
+    current.raw.hidden = true; current.surface.hidden = false;
+    const input = editable(current); input.setAttribute('aria-label', accessibilityName); input.setAttribute('role', 'textbox'); input.setAttribute('aria-multiline', 'true');
+    current.updating = false; current.value = current.live.getValue(); change(current.value); modeChanged(false, true);
+    if (hadFocus) input.focus({ preventScroll: true });
+  }
+  function dispose() {
+    const previous = session; session = undefined;
+    if (!previous) return;
+    try { previous.live?.destroy(); } catch { /* Redaction must survive a third-party teardown failure. */ }
+    previous.host.replaceChildren(); previous.host.remove();
+  }
+  function mount(slot, identity, value) {
+    if (!slot) return;
+    if (session && (session.key !== identity.key || session.generation !== identity.generation)) dispose();
+    if (!session) {
+      const host = document.createElement('div'); host.className = 'capture-editor';
+      const raw = document.createElement('textarea'); raw.id = inputID; raw.setAttribute('aria-label', accessibilityName + ' Markdown source');
+      raw.placeholder = 'What’s on your mind?'; raw.spellcheck = true; raw.value = value;
+      const surface = document.createElement('div'); surface.className = 'capture-live';
+      host.append(raw, surface);
+      const current = session = { ...identity, host, raw, surface, value, source: true, ready: false, updating: false };
+      raw.addEventListener('input', event => {notify(current);authoredInput(current,event);});
+      raw.addEventListener('compositionstart', () => { current.composing = true; });
+      raw.addEventListener('compositionend', () => { current.composing = false; if (!current.ready) activateLive(current); });
+      host.addEventListener('beforeinput',event=>{current.inputType=event.inputType;},true);
+      host.addEventListener('paste',()=>{current.pasted=true;authored({inputType:'insertFromPaste'});},true);
+      host.addEventListener('compositionstart',()=>{current.composing=true;authored({isComposing:true});},true);
+      host.addEventListener('compositionend',()=>{current.composing=false;},true);
+      host.addEventListener('input',event=>{
+        if(event.target===raw)return;
+        Promise.resolve().then(()=>{if(owned(current)){notify(current);authoredInput(current,event);}});
+      });
+      host.addEventListener('keydown', event => {
+        if (!owned(current) || !host.isConnected || event.isComposing || event.keyCode === 229) return;
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+          event.preventDefault(); event.stopPropagation(); notify(current); save();
+        }
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
+          event.preventDefault(); event.stopPropagation(); insert('bold');
+        }
+      }, true);
+      slot.replaceWith(host);
+      if (typeof window.Vditor === 'function' && window.Lute && window.VditorI18n) {
+        try {
+          current.live = new window.Vditor(surface, {
+            mode: 'ir', value, lang: 'en_US', i18n: window.VditorI18n, cdn: '/vendor/vditor',
+            icon: '', toolbar: ['bold'], cache: { enable: false }, counter: { enable: false },
+            placeholder: 'What’s on your mind?', height: 'auto', minHeight: 96,
+            hint: { parse: false, emoji: {}, extend: [] }, link: { isOpen: false }, image: { isPreview: false },
+            preview: { delay: 120, actions: [], hljs: { enable: false }, theme: { current: '', path: '' },
+              markdown: { autoSpace: false, fixTermTypo: false, sanitize: true, codeBlockPreview: false, mathBlockPreview: false },
+              render: { media: { enable: false } } },
+            input: () => notify(current),
+            after: () => {
+              if (!owned(current)) return;
+              // Keep the source authoritative until its IME candidate is committed.
+              current.initialized = true; activateLive(current);
+            }
+          });
+        } catch { surface.hidden = true; modeChanged(true, false); }
+      } else { surface.hidden = true; modeChanged(true, false); }
+    } else {
+      const current = session;
+      slot.replaceWith(current.host);
+      if (value !== current.value) {
+        current.updating = true; current.raw.value = value;
+        if (current.ready) current.live.setValue(value, value === '');
+        current.value = current.ready && !current.source ? current.live.getValue() : value; current.updating = false;
+      }
+      const selection = current.selection;
+      if (current.hadFocus && selection?.anchor?.isConnected && selection.focus?.isConnected) {
+        if (current.hadFocus) editable(current)?.focus({ preventScroll: true });
+        const offset = (node, value) => Math.min(value, node.nodeType === 3 ? node.length : node.childNodes.length);
+        // WebKit may retarget a range while the editor clears or reparses a block.
+        try { window.getSelection()?.setBaseAndExtent(selection.anchor, offset(selection.anchor, selection.anchorOffset), selection.focus, offset(selection.focus, selection.focusOffset)); } catch { /* Keep focus if a pending library render retired this range. */ }
+      } else if (current.hadFocus) focus();
+      if (current.scroll !== undefined && editable(current)) editable(current).parentElement.scrollTop = current.scroll;
+    }
+    modeChanged(session.source, session.ready);
+  }
+  function beforeRender() {
+    if (!session || !owned(session)) return;
+    session.value = read(); change(session.value);
+    const input = editable(session); const selection = window.getSelection();
+    session.hadFocus = session.host.contains(document.activeElement);
+    session.selection = selection?.anchorNode && session.host.contains(selection.anchorNode) ? {
+      anchor: selection.anchorNode, anchorOffset: selection.anchorOffset, focus: selection.focusNode, focusOffset: selection.focusOffset
+    } : null;
+    session.scroll = input?.parentElement.scrollTop;
+  }
+  function focus() { if (session) (session.source ? session.raw : editable(session))?.focus({ preventScroll: true }); }
+  function toggleSource() {
+    const current = session; if (!current?.ready || !owned(current)) return;
+    const value = read(); current.updating = true;
+    if (current.source) current.live.setValue(value);
+    else current.raw.value = value;
+    current.source = !current.source; current.raw.hidden = !current.source; current.surface.hidden = current.source;
+    current.updating = false; current.value = read(); change(current.value); modeChanged(current.source, true); focus();
+  }
+  function clear() {
+    if (!session) return;
+    session.updating = true; session.raw.value = '';
+    if (session.ready) session.live.setValue('', true);
+    session.value = ''; session.updating = false;
+  }
+  function replaceMention(query, token) {
+    const current=session,info=selectionInfo();
+    if(!current||!owned(current)||current.composing)return null;
+    const text=read(),switching=query.mode==='recipient';
+    if(text.slice(query.start,query.end)!=='@'+query.query)return null;
+    if(switching?text!==query.text:!info?.collapsed||info.caret!==query.end)return null;
+    if(current.source) {
+      current.raw.setRangeText(token,query.start,query.replace_end??query.end,'end');notify(current);return read();
+    }
+    if(switching) {
+      // A pill may be clicked with the caret elsewhere. Locate the exact authored
+      // occurrence using a detached parser round-trip, not visible text offsets.
+      // Refuse ambiguous rich structures instead of rewriting the document.
+      const input=editable(current),expected=text.slice(query.start,query.replace_end??query.end),walker=document.createTreeWalker(input,4);
+      let node;
+      while((node=walker.nextNode())) {
+        const content=node.textContent.replace(/\u00a0/g,' ');let from=-1;
+        while((from=content.indexOf(expected,from+1))!==-1) {
+          const path=[];let parent=node;
+          while(parent!==input){path.unshift([...parent.parentNode.childNodes].indexOf(parent));parent=parent.parentNode;}
+          const clone=input.cloneNode(true);let target=clone;for(const index of path)target=target.childNodes[index];
+          const startMarker='TORMIESTART'+crypto.randomUUID().replace(/-/g,''),endMarker='TORMIEEND'+crypto.randomUUID().replace(/-/g,'');
+          target.textContent=target.textContent.slice(0,from)+startMarker+target.textContent.slice(from,from+expected.length)+endMarker+target.textContent.slice(from+expected.length);
+          const marked=current.live.vditor.lute.VditorIRDOM2Md(clone.innerHTML).replace(/\u00a0/g,' ');
+          if(marked!==text.slice(0,query.start)+startMarker+expected+endMarker+text.slice(query.replace_end??query.end))continue;
+          const range=document.createRange();range.setStart(node,from);range.setEnd(node,from+expected.length);
+          input.focus({preventScroll:true});const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+          if(!document.execCommand('insertText',false,token))return null;
+          notify(current);return read();
+        }
+      }
+      return null;
+    }
+    const selection=window.getSelection(),node=selection.anchorNode,offset=selection.anchorOffset,length=query.end-query.start;
+    if(node.nodeType!==3||offset<length||node.textContent.slice(offset-length,offset)!=='@'+query.query)return null;
+    const end=offset+(query.replace_end??query.end)-query.end;if(end>node.length)return null;
+    const range=document.createRange();range.setStart(node,offset-length);range.setEnd(node,end);selection.removeAllRanges();selection.addRange(range);
+    // Markdown insertion trims a terminal space and would join the next word to
+    // the mention. Native text insertion retains both whitespace and undo.
+    if(!document.execCommand('insertText',false,token))return null;
+    notify(current);return read();
+  }
+  function insertText(value) {
+    const current = session; if (!current || !owned(current) || current.composing) return;
+    focus();
+    if (current.source) current.raw.setRangeText(String(value), current.raw.selectionStart, current.raw.selectionEnd, 'end');
+    else current.live.insertMD(String(value));
+    notify(current); authoredInput(current,{inputType:'insertText'}); return read();
+  }
+  function insert(kind) {
+    const current = session; if (!current || !owned(current)) return;
+    focus();
+    const selection = current.source ? current.raw.value.slice(current.raw.selectionStart, current.raw.selectionEnd) : current.live.getSelection();
+    if (kind === 'bold' && !current.source) {
+      // Delegate cursor placement and toggling to the editor's own formatting action.
+      current.surface.querySelector('[data-type="bold"]').click(); notify(current); authoredInput(current,{inputType:'formatBold'}); return;
+    }
+    const text = kind === 'tag' ? '#' : kind === 'bold' ? '**' + selection + '**' : kind === 'heading' ? '# ' + (selection || 'Heading') : kind === 'list' ? '- ' + selection : kind === 'task' ? '- [ ] ' + selection : kind === 'code' ? '```\n' + selection + '\n```' : kind === 'table' ? '| Column | Column |\n| --- | --- |\n|  |  |' : '> ' + selection;
+    if (current.source) {
+      const from = current.raw.selectionStart;
+      current.raw.setRangeText(text, from, current.raw.selectionEnd, 'end');
+      if (kind === 'bold' && !selection) current.raw.setSelectionRange(from + 2, from + 2);
+    }
+    else current.live.insertMD(text);
+    notify(current); authoredInput(current,{inputType:'format'+kind});
+  }
+  return { mount, beforeRender, read, focus, toggleSource, insert, insertText, clear, dispose, selectionInfo, replaceMention, contains: node => !!session?.host.contains(node) };
+}
