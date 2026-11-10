@@ -7,7 +7,7 @@ pi_path="$(command -v pi)"
 mkdir -p "$bundle_path/Contents/MacOS" "$bundle_path/Contents/Resources/prototype"
 "$node_path" "$source_root/package-connections.mjs" "$bundle_path/Contents/Resources/prototype/node_modules"
 "$node_path" "$source_root/package-editor.mjs" "$bundle_path/Contents/Resources/prototype/vendor/vditor"
-swiftc -swift-version 5 -O -framework Cocoa -framework WebKit -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/TormieMac.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
+swiftc -swift-version 5 -O -framework Cocoa -framework WebKit -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/TormieMac.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
 swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift" -o "$bundle_path/Contents/Resources/TormieSessionVault"
 "$node_path" "$source_root/package-cards.mjs" "$bundle_path/Contents/Resources/prototype/card-tool-catalog.json"
 cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"
@@ -44,7 +44,7 @@ if sys.argv[4]: runtime['data']=sys.argv[4]
 runtime['service']=sys.argv[5]
 (bundle/'Contents/Resources/runtime.json').write_text(json.dumps(runtime))
 with (bundle/'Contents/Info.plist').open('wb') as f:
-    plistlib.dump({'CFBundleName':'Tormie','CFBundleDisplayName':'Tormie','CFBundleIconFile':'Tormie.icns','CFBundleExecutable':'TormiePiPrototype','CFBundleIdentifier':'com.cubxxw.tormie.pi-prototype','CFBundleVersion':'1','CFBundleShortVersionString':'0.1.0','CFBundlePackageType':'APPL','LSMinimumSystemVersion':'14.0','NSHighResolutionCapable':True,'NSMicrophoneUsageDescription':'Record original audio when you choose voice capture.','NSCameraUsageDescription':'Record original video when you choose video capture.','NSLocationUsageDescription':'Add your current location to a note when you choose to.','NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}},f)
+    plistlib.dump({'CFBundleName':'Tormie','CFBundleDisplayName':'Tormie','CFBundleIconFile':'Tormie.icns','CFBundleExecutable':'TormiePiPrototype','CFBundleIdentifier':'com.cubxxw.tormie.pi-prototype','CFBundleURLTypes':[{'CFBundleURLName':'com.cubxxw.tormie.records','CFBundleURLSchemes':['tormie']}],'CFBundleVersion':'1','CFBundleShortVersionString':'0.1.0','CFBundlePackageType':'APPL','LSMinimumSystemVersion':'14.0','NSHighResolutionCapable':True,'NSMicrophoneUsageDescription':'Record original audio when you choose voice capture.','NSCameraUsageDescription':'Record original video when you choose video capture.','NSLocationUsageDescription':'Add your current location to a note when you choose to.','NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}},f)
 PY
 codesign --force --deep --sign - "$bundle_path" >/dev/null 2>&1
 echo "$bundle_path"

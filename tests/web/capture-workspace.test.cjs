@@ -43,6 +43,16 @@ async function fixture(t, { live = false } = {}) {
 }
 const input = page => page.getByRole('textbox', {name:'Note Markdown source',exact:true});
 
+test('annotation keeps a separately scoped draft and saves an exact source reference without replacing the original',async t=>{
+ const {page}=await fixture(t);await input(page).fill('Synthetic main note draft');
+ await page.evaluate(async()=>{await capture.prepareClose();capture.dispose();const {createCaptureWorkspace}=await import('/capture-workspace.mjs');window.annotationSource={record_id:'30000000-0000-4000-8000-000000000001',version:1,quote:'  Exact synthetic source 🪷\n',purpose:'annotation'};window.capture=createCaptureWorkspace({root:document.querySelector('main'),getIdentity:()=>identity,drafts,draftKey:'note-annotation:'+annotationSource.record_id+':1',annotationSource,heading:'Annotation',request:async(path,options)=>{calls.push({path,body:options.body,key:options.idempotencyKey});return {record:{...options.body,version:1,user_id:identity.userId}};}});await capture.open();});
+ await page.evaluate(()=>{window.expectedAnnotation=structuredClone(annotationSource);annotationSource.version=9;annotationSource.quote='Synthetic later source mutation';document.querySelector('.capture-workspace-actions input[type=checkbox]').checked=true;});
+ await input(page).fill('Synthetic separate annotation');await page.getByRole('button',{name:'Save note',exact:true}).click();await page.waitForFunction(()=>calls.some(call=>call.path==='/records'));
+ assert.deepEqual(await page.evaluate(()=>calls.find(call=>call.path==='/records').body.meta.annotation_source),await page.evaluate(()=>expectedAnnotation));
+ assert.equal(await page.evaluate(async()=>(await drafts.read('note-capture-text')).text),'Synthetic main note draft');
+ assert.deepEqual(await page.evaluate(()=>calls.map(call=>call.path)),['/records']);
+});
+
 test('exact authored source survives close/reopen and IndexedDB reload with no processing', async t => {
   const {page,setup}=await fixture(t);
   const text='  # Synthetic original  \n\nA  line & <b>literal</b>\n';

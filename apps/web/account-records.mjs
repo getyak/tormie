@@ -43,6 +43,11 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
   const editKey = () => 'account-record-edit:' + result.record.id;
   const transcriptKey = () => 'account-record-transcript:' + result.record.id;
   const source = record => ({ record_id: record.id, version: record.version, quote: record.text || '', purpose: 'reference' });
+  async function beginEdit(token = revision) {
+    if (!selected || selected.version !== result.record.version) { status('Reopen the latest version before editing this original.'); return; }
+    if (!edit) { edit = { text: selected.text || '', expectedVersion: result.record.version, key: crypto.randomUUID() }; await persist(editKey(), edit); }
+    if(valid(token)){render();root.querySelector('[data-edit-form] textarea')?.focus();}
+  }
   async function call(path, options = {}, token = revision) {
     if (!valid(token)) throw new Error('The account changed. Reopen this original.');
     const value = await request(path, { ...options, ...ownerOptions() });
@@ -91,7 +96,7 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
     bind('[data-share]', 'click', (_, __, token) => { const note = clone(selected); return sharing.shareNote(note, { ...ownerOptions(), isCurrent: () => valid(token) }); });
     bind('[data-reference]', 'click', async (_, __, token) => { const ref = source(selected); await onReference(ref, { ...ownerOptions(), isCurrent: () => valid(token) }); if (valid(token)) status(`Version ${ref.version} attached to the conversation draft. Nothing sent.`); });
     bind('[data-tag]', 'click', (_, node) => open({ tag: node.dataset.tag }));
-    bind('[data-edit]', 'click', async () => { if (!edit) { edit = { text: selected.text || '', expectedVersion: result.record.version, key: crypto.randomUUID() }; await persist(editKey(), edit); } render(); });
+    bind('[data-edit]', 'click', (_, __, token) => beginEdit(token));
     bind('[data-edit-form] textarea', 'input', (_, node) => { edit = { ...edit, text: node.value, key: crypto.randomUUID() }; status('Keeping edit draft…'); persist(editKey(), edit).catch(() => {}); });
     bind('[data-edit-form]', 'submit', event => { event.preventDefault(); return act(saveEdit); });
     bind('[data-discard-edit]', 'click', async () => { await writeQueue; await storage.remove(editKey()); edit = null; latest = null; render(); });
@@ -236,6 +241,7 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
     if (disposed) return;
     const nextIdentity = workspaceIdentity(getIdentity());
     if (!nextIdentity) { root.textContent = 'Sign in to inspect saved originals.'; return; }
+    await writeQueue; if(disposed)return;
     if (identityKey(identity) !== identityKey(nextIdentity)) { revokeReminders(); releaseMedia(); }
     identity = nextIdentity; storage = drafts.forIdentity?.(identity) || drafts; revision++; const token = revision; loadRevision++;
     records = []; catalog = []; cursor = null; total = 0; args = clone(value); mode = Object.hasOwn(args, 'tag') || !args.record && !args.source ? 'tags' : 'record'; result = null; selected = null; edit = null; latest = null; busy = false; message = ''; reminderDate = ''; editingReminder = null; transcription = null; reviewedTranscriptVersion = null;
@@ -249,10 +255,13 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
         const response = await call('/records/' + encodeURIComponent(id), {}, token);
         const [draft, retry] = await Promise.all([storage.read('account-record-edit:' + id), storage.read('account-record-transcript:' + id)]); if (!valid(token)) return;
         result = response; selectedVersion = args.source?.version ?? args.record?.version ?? result.record.version; selected = snapshots(result).find(record => record.version === selectedVersion) || null;
-        edit = draft; transcription = retry; if (edit && edit.expectedVersion !== result.record.version) latest = result.record;
+        edit = args.edit && selectedVersion !== result.record.version ? null : draft; transcription = retry; if (edit && edit.expectedVersion !== result.record.version) latest = result.record;
       }
       if (!valid(token)) return;
       render(); armReminders();
+      if(args.edit && mode==='record')await beginEdit(token);
+      if(!valid(token))return;
+      if(args.reminder && mode==='record'){const input=root.querySelector('[aria-label="Reminder time"]');input?.scrollIntoView?.({block:'center'});input?.focus();}
       if(!reminderManager)for (const item of reminders) { if (!valid(token)) return; await activateReminder(item, token); }
     } catch (error) { if (valid(token)) { message = error.message || 'This original could not be opened.'; render(); } }
   }

@@ -63,3 +63,17 @@ test('host close keeps an original visible when local storage has not confirmed 
   assert.equal(await page.getByText('synthetic-unconfirmed.bin',{exact:true}).isVisible(),true);
   assert.equal(await page.getByRole('link',{name:'Download original',exact:true}).isVisible(),true);
 });
+
+
+test('annotation switches sources without mixing durable drafts or the ordinary quick draft',async t=>{
+ const page=await fixture(t);const input=()=>page.getByRole('textbox',{name:'Note Markdown source',exact:true});
+ await page.evaluate(()=>desktop.open('capture'));await input().fill('Synthetic ordinary draft');
+ await page.evaluate(()=>{window.sourceA={record_id:'30000000-0000-4000-8000-000000000001',version:1,quote:' Exact synthetic source A\n',purpose:'reference'};window.sourceB={...sourceA,version:2,quote:'Synthetic source B'};return desktop.open('annotation',{source:sourceA});});
+ assert.equal(await input().inputValue(),'');await input().fill('Synthetic annotation A');
+ await page.evaluate(()=>desktop.open('annotation',{source:sourceB}));assert.equal(await input().inputValue(),'');await input().fill('Synthetic annotation B');
+ await page.evaluate(()=>desktop.open('annotation',{source:sourceA}));assert.equal(await input().inputValue(),'Synthetic annotation A');
+ await page.evaluate(()=>desktop.open('capture'));assert.equal(await input().inputValue(),'Synthetic ordinary draft');
+ await page.evaluate(()=>desktop.close());
+ assert.equal(await page.evaluate(async()=>(await drafts.read('note-annotation:'+sourceA.record_id+':2-text')).text),'Synthetic annotation B');
+ assert.equal(await page.evaluate(()=>calls.some(call=>call.body)),false);
+});

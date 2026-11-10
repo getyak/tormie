@@ -1,3 +1,4 @@
+import { orderedRecords } from './card-state.mjs';
 import { initializeCapabilities, publicLibrary, agentAbilities } from './capability-library.mjs';
 import { readPreferences } from './web/preferences.mjs';
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
@@ -31,7 +32,7 @@ export class LocalStore {
   save() {
     writeFileSync(this.path + '.new', JSON.stringify(this.data, null, 2), { mode: 0o600 });
     renameSync(this.path + '.new', this.path);
-    this.recordsRevision = createHash('sha256').update(JSON.stringify(this.data.records)).digest('hex');
+    this.recordsRevision = createHash('sha256').update(JSON.stringify({records:this.data.records,cardState:this.data.cardState})).digest('hex');
   }
   require(collection, id) {
     const value = this.data[collection].find(item => item.id === id);
@@ -39,10 +40,11 @@ export class LocalStore {
     return value;
   }
   snapshot(host) {
+    const records = orderedRecords(this);
     return {
       localPrototype: true, host, library: publicLibrary(this), preferences:readPreferences(this.data.preferences),
       agents: this.data.agents.map(({ skillPaths, ...agent }) => ({ ...agent, skills: agent.kind === 'tormie' ? (agent.accountSetup?.skills || []).filter(x => x.enabled).map(x => x.name) : agentAbilities(this, agent).skills.filter(x => x.enabled).map(x => x.name), abilities: agentAbilities(this, agent), skillCount: agent.kind === 'tormie' ? (agent.accountSetup?.skills || []).filter(x => x.enabled).length : agent.capabilities?.skills.filter(x => x.enabled).length ?? skillPaths?.length ?? 0 })),
-      recordsRevision: this.recordsRevision, records: this.data.records.slice(0, 80), recordsTotal: this.data.records.length, hasMoreRecords: this.data.records.length > 80,
+      recordsRevision: this.recordsRevision, records: records.slice(0, 80), recordsTotal: records.length, hasMoreRecords: records.length > 80,
       threads: this.data.threads.map(({ sessionFile, profile, ...thread }) => ({...thread,requiresNewConversation:Boolean(profile?.skillPaths?.length&&!profile.capabilitySnapshot)})),
       runs: this.data.runs.map(({ profile, ...run }) => ({ ...run, agentRevision: run.agentRevision ?? profile?.revision, model: profile ? { provider: profile.provider, id: profile.model } : undefined,
         artifacts: (run.artifacts || []).map(({ localPath, previewPath, ...artifact }) => artifact)

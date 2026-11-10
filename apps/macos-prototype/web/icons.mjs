@@ -1,4 +1,12 @@
 const paths = {
+  share: '<path d="M12 16V3m-5 5 5-5 5 5M5 12H3v9h18v-9h-2"/>',
+  window: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/>',
+  floating: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1"/>',
+  reply: '<path d="m8 4-6 6 6 6M2 10h11a8 8 0 0 1 8 8v2"/>',
+  annotation: '<path d="M20 11V3H4v18h8M8 7h8M8 11h5m2 9 6-6 2 2-6 6-3 1z"/>',
+  link: '<path d="m10 13 4-4m-6 7-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m4 0 2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/>',
+  trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/>',
+  bell: '<path d="M6 9a6 6 0 0 1 12 0v7l2 2H4l2-2V9m4 12h4"/>',
   library: '<path d="M4 4h5v17H4zM10 4h5v17h-5M17 5l3-1 4 16-3 1z"/>',
   hash: '<path d="M9 3 7 21M17 3l-2 18M4 8h17M3 16h17"/>',
   type: '<path d="m3 18 5-13 5 13M5 14h6M17 10h4v8h-4a2 2 0 1 1 0-4h4"/>',

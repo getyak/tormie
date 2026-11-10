@@ -12,16 +12,23 @@ export function loadWorkspaceStyles() {
 /** A common account workspace; Mac-only local execution remains in its host. */
 export function createDesktopWorkspace(options) {
   const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source}=options;
-  let dialog=null,content=null,controller=null,kind=null,generation=0,closed=false,monitor=null,owner='',opener=null;
+  let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null;
   const reminders=createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
   void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
   loadWorkspaceStyles();
   function disposeController(){const previous=controller;controller=null;content?.replaceChildren();return previous?.dispose();}
-  async function close(){const token=++generation;try{await controller?.prepareClose?.();}catch(error){if(token===generation)showError(error);throw error;}if(token!==generation)return;const pending=disposeController();clearInterval(monitor);monitor=null;dialog?.remove();dialog=null;content=null;kind=null;owner='';await pending;opener?.isConnected&&opener.focus({preventScroll:true});}
+  async function close(){const token=++generation;try{await controller?.prepareClose?.();}catch(error){if(token===generation)showError(error);throw error;}if(token!==generation)return;const pending=disposeController();clearInterval(monitor);monitor=null;dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';await pending;opener?.isConnected&&opener.focus({preventScroll:true});}
   async function open(next,detail={}) {
     if(closed)return;
     const identity=getIdentity();if(!identity)throw new Error('Sign in to open your shared workspace.');
     const expected=fingerprint(identity);
+    let annotationSource=null;
+    if(next==='annotation'){
+      const selected=detail.source;
+      if(!selected || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selected.record_id) || !Number.isSafeInteger(selected.version) || selected.version<1 || typeof selected.quote!=='string')throw new Error('Choose an exact saved source for this annotation.');
+      annotationSource=Object.freeze({record_id:selected.record_id,version:selected.version,quote:selected.quote,purpose:'annotation'});
+    }
+    const nextKey=annotationSource?'note-annotation:'+annotationSource.record_id+':'+annotationSource.version:next;
     if(!dialog){
       opener=document.activeElement;owner=expected;
       dialog=document.createElement('dialog');dialog.className='desktop-workspace-dialog';
@@ -38,7 +45,7 @@ export function createDesktopWorkspace(options) {
     }
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
     const token=++generation;
-    if(kind!==next){await controller?.prepareClose?.();if(token!==generation||owner!==fingerprint(getIdentity()))return;disposeController();kind=next;content.innerHTML='<p role="status">Opening…</p>';}
+    if(controllerKey!==nextKey){await controller?.prepareClose?.();if(token!==generation||owner!==fingerprint(getIdentity()))return;disposeController();controllerKey=nextKey;content.innerHTML='<p role="status">Opening…</p>';}
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=next!=='settings'||typeof onSignOut!=='function';
     dialog.querySelector('[data-workspace-more]').hidden=next!=='settings'||typeof onMoreSettings!=='function';
@@ -49,7 +56,7 @@ export function createDesktopWorkspace(options) {
       onNavigate:(page,detail)=>open(page==='chat'?'conversation':page,detail).catch(showError)};
     if(!controller){
       let module,create;
-      if(next==='capture'){module=await import('./capture-workspace.mjs');create=module.createCaptureWorkspace;}
+      if(next==='capture'||next==='annotation'){module=await import('./capture-workspace.mjs');create=module.createCaptureWorkspace;}
       else if(next==='conversation'){module=await import('./account-conversation.mjs');create=module.createAccountConversation;}
       else if(next==='agent'){module=await import('./agent-workspace.mjs');create=module.createAgentWorkspace;}
       else if(next==='records'){module=await import('./account-records.mjs');create=module.createAccountRecords;}
@@ -58,9 +65,9 @@ export function createDesktopWorkspace(options) {
       else throw new Error('Choose an available workspace.');
       if(token!==generation||owner!==fingerprint(getIdentity()))return;
       const mount=document.createElement('section');content.replaceChildren(mount);
-      controller=create({...common,root:mount,capabilities:typeof options.capabilities==='function'?options.capabilities():options.capabilities,linkProvider,scheduleReminder,cancelReminder});
+      controller=create({...common,...(annotationSource?{draftKey:nextKey,annotationSource,heading:'Annotation'}:{}),root:mount,capabilities:typeof options.capabilities==='function'?options.capabilities():options.capabilities,linkProvider,scheduleReminder,cancelReminder});
     }
-    await controller.open(detail);
+    await controller.open(next==='annotation'?{}:detail);
     if(token!==generation||owner!==fingerprint(getIdentity()))return;
     return controller;
   }

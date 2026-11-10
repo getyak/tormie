@@ -1,3 +1,5 @@
+import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, cardState, commonEditDraftRecordID } from './card-state.mjs';
+import { normalizeRecord, mergeRemoteRecord } from './account-sync.mjs';
 import { installCaptionProxy } from './caption-proxy.mjs';
 import { CardConnection, installCardConnection, loadCardCatalog } from './card-connection.mjs';
 import { authoredRecipients } from './authored-recipients.mjs';
@@ -157,6 +159,7 @@ function findThread(record, agent) {
 }
 
 function admit(record, agent, input = {}, mode = 'invite', targetThread = null) {
+  assertNotDeleting(store,record.id);
   if (!agent.enabled) throw error('This Agent is paused.');
   const thread = targetThread || findThread(record, agent);
   const replyLanguage=readPreferences(store.data.preferences).replyLanguage;
@@ -418,17 +421,18 @@ async function route(method, path, input, query, context) {
   if (decisionMatch && method === 'POST') { const run=store.require('runs',decisionMatch[1]); if(store.require('agents',run.agentId).kind==='tormie')await sharedTormie.decide(run,store,context.epoch,decisionMatch[2],input.approved);else capabilityRuntime.decide(store, decisionMatch[1], decisionMatch[2], input.approved); return snapshot(); }
   if (method === 'GET' && path === '/api/records/page') {
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
-    const list = store.data.records.filter(record => record.text.toLowerCase().includes(text));
+    const list = orderedRecords(store).filter(record => record.text.toLowerCase().includes(text));
     return { revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length };
   }
   if (method === 'POST' && path === '/api/records/view') {
     const limit = value => Math.max(0, Math.min(10000, Number(value) || 0));
-    const query = String(input.query || '').toLowerCase(); const found = input.review ? store.data.records.filter(record => record.pendingEdit?.status === 'conflict' || record.syncState === 'conflict') : store.data.records.filter(record => record.text.toLowerCase().includes(query));
+    const records = orderedRecords(store);
+    const query = String(input.query || '').toLowerCase(); const found = input.review ? records.filter(record => record.pendingEdit?.status === 'conflict' || record.syncState === 'conflict') : records.filter(record => record.text.toLowerCase().includes(query));
     const count = Math.max(60, limit(input.searchLimit)); const earlier = limit(input.earlierLimit);
     return { revision: store.recordsRevision, records: query || input.review ? found.slice(0, count) : null, nextOffset: count < found.length ? count : null,
-      earlier: store.data.records.slice(80, 80 + earlier), selected: store.data.records.find(record => record.id === input.selectedId) || null };
+      earlier: records.slice(80, 80 + earlier), selected: records.find(record => record.id === input.selectedId) || null };
   }
-  if (method === 'GET' && path === '/api/records/review') return { records: store.data.records.filter(record => record.pendingEdit?.status === 'conflict' || record.syncState === 'conflict') };
+  if (method === 'GET' && path === '/api/records/review') return { records: orderedRecords(store).filter(record => record.pendingEdit?.status === 'conflict' || record.syncState === 'conflict') };
   const trial = path.match(/^\/api\/agents\/([^/]+)\/try$/);
   if (method === 'POST' && trial) {
     const agent = store.require('agents', trial[1]);
@@ -489,13 +493,75 @@ async function route(method, path, input, query, context) {
     publish();
     return { recordId: record.id, state: snapshot() };
   }
+  const cardMatch = path.match(/^\/api\/records\/([a-f\d-]{36})\/(card|pin|related)$/i);
+  if (cardMatch) {
+    const id=cardMatch[1];
+    const current=()=>context.epoch===account.epoch&&((account.status==='demo'&&store===demoStore)||(account.status==='signed_in'&&account.store===store));
+    const canDeleteFromAccount=account.status==='demo'||account.configuration?.capabilities?.record_deletion===true;
+    if (method==='PUT' && cardMatch[2]==='pin') { const pinned=setPinned(store,id,input);publish();return {state:snapshot(),pinned}; }
+    if (method==='GET' && ['card','related'].includes(cardMatch[2])) {
+      const version=savedVersion(query.get('version')); let source;
+      try { source=readCard(store,id,version); }
+      catch (failure) {
+        if (failure.status!==404 || account.status!=='signed_in' || !recordVisible(store,id)) throw failure;
+        const result=await account.signedInRequest('records/'+id,{},context.epoch);
+        if (!current()) throw error('The workspace changed before this source opened.',409);
+        const owner=store.data.owner?.id;
+        if (!owner || result.record?.id!==id || result.record?.user_id!==owner || !Array.isArray(result.versions)) throw error('This source could not be verified for this account.',502);
+        const remote=normalizeRecord(result.record);
+        remote.versions=result.versions.filter(item=>item.id===id&&item.user_id===owner).map(item=>normalizeRecord(item));
+        source=readCard({data:{records:[remote],cardState:store.data.cardState}},id,version);
+        // Cache only verified saved versions. Pending local originals remain owned
+        // by the existing synchronization merge and are never used as a source.
+        mergeRemoteRecord(store,result.record);
+        const cached=store.data.records.find(record=>record.id===id);
+        for (const original of remote.versions) if (original.version!==cached.version && !cached.versions.some(item=>item.version===original.version)) cached.versions.push(original);
+        account.persist(store);
+      }
+      if (!current()) throw error('The workspace changed before this source opened.',409);
+      return cardMatch[2]==='related' ? relatedRecords(store,source.record) : {...source,record:{...source.record,canDeleteFromAccount},canDeleteFromAccount};
+    }
+  }
   const recordMatch = path.match(/^\/api\/records\/([^/]+)$/);
+  if (method==='DELETE' && recordMatch) {
+    const id=recordMatch[1];
+    if (deletionReceipt(store,id,input)) return {state:snapshot(),deleted:true};
+    const current=()=>context.epoch===account.epoch&&((account.status==='demo'&&store===demoStore)||(account.status==='signed_in'&&account.store===store));
+    const state=cardState(store); state.deleteIntents ||= {};
+    const previous=state.deleteIntents[input.receipt];
+    if (previous && (previous.id!==id || previous.version!==input.expectedVersion)) throw error('This deletion identity belongs to another request.',409);
+    if (Object.entries(state.deleteIntents).some(([receipt,intent])=>intent.id===id&&receipt!==input.receipt)) throw error('Retry the earlier deletion before changing this original.',409);
+    if (store.cardDeleting?.has(id)) throw error('This deletion is already being confirmed.',409);
+    const record=store.data.records.find(record=>record.id===id);
+    if (record || !previous) assertDeletable(store,id,input,account.workspaceKey);
+    if (account.status==='signed_in' && account.configuration?.capabilities?.record_deletion!==true) throw error('Account deletion is unavailable on this service. The original is still saved.',404);
+    store.cardDeleting ||= new Set();store.cardDeleting.add(id);
+    try {
+      if (account.status==='signed_in') {
+        state.deleteIntents[input.receipt]={id,version:input.expectedVersion};store.save();
+        const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:{expected_version:input.expectedVersion},receipt:input.receipt},context.epoch);
+        if (!current()) throw error('The workspace changed before deletion was confirmed.',409);
+        if (result.deleted!==true || result.record_id!==id || result.version!==input.expectedVersion) throw error('The service did not confirm this deletion. Retry with the same deletion identity.',502);
+        // A synchronization event may already have removed the saved record.
+        // Never discard a queued original or active operation that appeared meanwhile.
+        if (store.data.records.some(record=>record.id===id)) assertDeletable(store,id,input,account.workspaceKey);
+      }
+      if (!current()) throw error('The workspace changed before deletion was confirmed.',409);
+      finishDeletion(store,id,input);delete state.deleteIntents[input.receipt];publish();
+      return {state:snapshot(),deleted:true};
+    } catch (failure) {
+      if (current() && failure.status>=400 && failure.status<500 && recordVisible(store,id)) {delete state.deleteIntents[input.receipt];store.save();}
+      if (current() && (!failure.status || failure.status>=500)) throw Object.assign(error('Deletion is not confirmed. Retry deletion to check the same request.',failure.status || 500),{code:'deletion_unconfirmed'});
+      throw failure;
+    } finally {store.cardDeleting.delete(id);}
+  }
   const recover = path.match(/^\/api\/records\/([^/]+)\/recover$/);
   if (method === 'POST' && recover) { const replacement = account.recoverAsNew(store.require('records', recover[1]), validText(input.text, 'Original')); return { recordId: replacement.id, state: snapshot() }; }
   const resolveEdit = path.match(/^\/api\/records\/([^/]+)\/resolve-edit$/);
   if (method === 'POST' && resolveEdit) { account.resolveEdit(store.require('records', resolveEdit[1]), validText(input.text, 'Edit'), input.expectedVersion); return snapshot(); }
   if (method === 'PATCH' && recordMatch) {
     const record = store.require('records', recordMatch[1]);
+    assertNotDeleting(store,record.id);
     if (input.expectedVersion !== record.version) throw error('This record changed. Review the current version before editing.', 409);
     const text = validText(input.text, 'Record'); if (account.status === 'signed_in') { account.queueEdit(record, text); return snapshot(); } record.versions.push({ text: record.text, version: record.version }); record.text = text; record.version++; publish(); return snapshot();
   }
@@ -562,13 +628,13 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     if (retainedDraft) {
-      const token=req.headers['x-tormie-draft-retention'];draftRetention.entry(token);
+      const token=req.headers['x-tormie-draft-retention'];const retainedEntry=draftRetention.entry(token);
       const asset=path.match(/^\/api\/client-drafts\/retained\/assets\/([a-f\d-]{36})$/i);
       const chunks=[];let size=0;const maximum=asset?30*1024*1024:4*1024*1024;
       for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This draft is too large.',413);chunks.push(chunk);}
       let result;
       if(asset)result=draftRetention.putAsset(token,asset[1],Buffer.concat(chunks),req.headers['content-type']||'application/octet-stream');
-      else{let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This draft could not be read.');}result=draftRetention.save(token,body.key,body.value);}
+      else{let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This draft could not be read.');}const retainedStore=retainedEntry.store.directory===store.directory?store:retainedEntry.store;const retainedWorkspace=JSON.parse(retainedEntry.key)[4];const editRecord=commonEditDraftRecordID(retainedStore,body.key,retainedWorkspace);if(editRecord)assertNotDeleting(retainedStore,editRecord);result=draftRetention.save(token,body.key,body.value);}
       res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
     }
     if (path === '/api/client-drafts' || path.startsWith('/api/client-drafts/assets/')) {
@@ -585,7 +651,7 @@ const server = http.createServer(async (req, res) => {
       if (asset && req.method === 'PUT') result=local.putAsset(asset[1],Buffer.concat(chunks),req.headers['content-type']||'application/octet-stream');
       else if (!asset && req.method === 'GET') {const key=requestURL.searchParams.get('key');result={value:local.read(key),retention:draftRetention.issue(requestStore,key,{fresh:requestURL.searchParams.get('retain')==='1'})};}
       else if (!asset && req.method === 'DELETE') result=local.remove(requestURL.searchParams.get('key'));
-      else if (!asset && req.method === 'PUT') {let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This draft could not be read.');}const key=requestURL.searchParams.get('key');result={...local.save(key,body.value),retention:draftRetention.issue(requestStore,key)};}
+      else if (!asset && req.method === 'PUT') {let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This draft could not be read.');}const key=requestURL.searchParams.get('key');const editRecord=commonEditDraftRecordID(requestStore,key,expected);if(editRecord)assertNotDeleting(requestStore,editRecord);result={...local.save(key,body.value),retention:draftRetention.issue(requestStore,key)};}
       else throw error('This draft action is unavailable.',404);
       res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
     }
@@ -595,6 +661,19 @@ const server = http.createServer(async (req, res) => {
       for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This account request is too large.',413);chunks.push(chunk);}
       let input;if(size){if(binary)input=Buffer.concat(chunks);else{try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This account request could not be read.');}}}
       const headers=Object.fromEntries(['content-type','x-filename','x-content-sha256','idempotency-key','x-tormie-chat-tools'].filter(name=>req.headers[name]!==undefined).map(name=>[name,req.headers[name]]));
+      const sharedRecord=path.match(/^\/api\/shared\/records\/([a-f\d-]{36})(?:\/(feedback|transcript))?$/i);
+      // The shared inspector uses the same local pending-original boundary as
+      // card menus; direct proxy writes cannot bypass an in-flight deletion.
+      if (sharedRecord && req.method==='DELETE' && !sharedRecord[2]) {
+        const result=await route('DELETE','/api/records/'+sharedRecord[1],{expectedVersion:input?.expected_version,receipt:headers['idempotency-key']},requestURL.searchParams,{store:requestStore,epoch:requestEpoch});
+        if(expected!==account.workspaceKey||requestEpoch!==account.epoch||requestStore!==store)throw error('The workspace changed before this request finished.',409);
+        res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
+      }
+      if (sharedRecord && ['PATCH','PUT','POST'].includes(req.method)) assertNotDeleting(requestStore,sharedRecord[1]);
+      if (['POST','PUT','PATCH'].includes(req.method) && input && !Buffer.isBuffer(input)) {
+        for (const source of Array.isArray(input.sources) ? input.sources : []) if (source?.record_id) assertNotDeleting(requestStore,source.record_id);
+        if (input.record_id) assertNotDeleting(requestStore,input.record_id);
+      }
       const result=await handleAccountAPI({account,store:requestStore,epoch:requestEpoch,path:path.slice('/api/shared'.length)+requestURL.search,method:req.method,body:input,headers});
       if(expected!==account.workspaceKey||requestEpoch!==account.epoch||requestStore!==store)throw error('The workspace changed before this request finished.',409);
       if(result?.bytes){res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");res.writeHead(200,{'Content-Type':result.type||'application/octet-stream','Content-Length':result.bytes.length,'Cache-Control':'no-store'});res.end(result.bytes);}
@@ -642,7 +721,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs' };
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);

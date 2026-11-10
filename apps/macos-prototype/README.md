@@ -29,6 +29,14 @@ Agent work stays beside its note. Each Agent has its own compact state and reply
 
 Search, capture and writing tools stay above the independently scrolling notes. Longer live/source drafts scroll inside the editor. Incoming notes keep the first visible note in place; the saved-note region keeps keyboard focus through updates. Quick note restores the reading position after the native window finishes resizing, while a new search starts at the first match.
 
+## Card actions
+
+Each card’s ellipsis opens a source-bound menu: Share, Edit, Reference in conversation, Ask an Agent, Open in new window, Pin, Floating window, Related notes, Add annotation and Copy link. More contains Original and versions, Remind me, Copy text and Export Markdown. The footer shows the saved version, word count and update time. Keyboard navigation, right-click, viewport bounds and delayed account/source changes use the same menu.
+
+Pin orders cards on this Mac and survives restart without changing original versions. Separate native windows retain their selected source version, share the verified account context, support actual floating levels and close when that context retires. Copied `tormie://record/<UUID>?version=N` links contain no account credentials or helper addresses. Annotations have separate source-scoped drafts and save a new synchronized note with an inspectable source reference; they do not edit the source or request AI feedback. Related notes uses only matching cached tags and words.
+
+Delete requires confirmation, a stable request identity and an atomic saved-version check. Pending originals, unresolved edits and active work must finish first. Unconfirmed deletion retains its receipt for explicit recovery. Older account services without the actual deletion endpoint/capability leave Delete disabled. A local-only disappearance is never presented as synchronized deletion. Deployment of the shared service is separate from installing this Mac preview.
+
 ## Sign in and synchronize
 
 The first window follows iOS: Apple, Google and email entrances come from the same service configuration. Email uses the existing native account contract; Apple/Google open the system authentication session and exchange a one-use callback code. Sessions are stored only in this app’s macOS Keychain namespace. The service origin comes from the existing iOS configuration; override `TORMIE_SERVICE_URL` while building for a different intended service. Normal HTTPS verification remains enabled.

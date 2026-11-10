@@ -49,6 +49,8 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
   }
   return {
     open:(kind,detail)=>desktop.open(kind,detail),
+    async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;const conversation=await desktop.open('conversation');if(stamp(identity)===stamp(getIdentity()))await conversation?.reference(source,{identity});},
+    exportFile:options=>sharing.exportFile(options),
     shareNote:record=>sharing.shareNote(record),shareMessages:(messages,selected)=>sharing.shareMessages(messages,selected),
     keepWritingDraft,
     async restoreWritingDraft(){const identity=stamp(getIdentity());if(!identity)return null;const value=await drafts.read('mac-inline-record');return identity===stamp(getIdentity())?value:null;},

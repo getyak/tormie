@@ -3,8 +3,6 @@ import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import { WorkspaceDelivery } from './workspace-delivery.mjs';
 
-const TEXT_DRAFT = 'note-capture-text';
-const MEDIA_DRAFT = 'note-capture-media';
 let editorRuntime;
 const node = (tag, text, properties = {}) => Object.assign(document.createElement(tag), { textContent: text, ...properties });
 function stylesheet(href) {
@@ -27,8 +25,14 @@ function loadEditor() {
  * open({text}) adopts the current quick draft; open() otherwise recovers its own.
  * A queued receipt means durable local originals. onSaved means API acknowledgement.
  */
-export function createCaptureWorkspace({ root, request, getIdentity, drafts, sharing, onSaved = () => {}, onQueued = () => {}, onClose, source = 'web', getLocation, liveCaptions, capabilities = {} } = {}) {
+export function createCaptureWorkspace({ root, request, getIdentity, drafts, sharing, onSaved = () => {}, onQueued = () => {}, onClose, source = 'web', draftKey = 'note-capture', annotationSource = null, heading = 'New note', getLocation, liveCaptions, capabilities = {} } = {}) {
   if (!root?.replaceChildren || typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Note capture requires a root and account transport.');
+  if (typeof draftKey !== 'string' || !draftKey) throw new TypeError('Note capture requires a draft key.');
+  if (annotationSource !== null) {
+    if (!annotationSource || typeof annotationSource !== 'object' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(annotationSource.record_id) || !Number.isSafeInteger(annotationSource.version) || annotationSource.version < 1 || typeof annotationSource.quote !== 'string' || annotationSource.purpose !== 'annotation') throw new TypeError('Choose an exact saved source for this annotation.');
+    annotationSource = Object.freeze({record_id: annotationSource.record_id, version: annotationSource.version, quote: annotationSource.quote, purpose: 'annotation'});
+  }
+  const TEXT_DRAFT = `${draftKey}-text`, MEDIA_DRAFT = `${draftKey}-media`;
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let identity = null, epoch = 0, disposed = false, initialized = false, text = '', revision = 0, pending = [], saving = false, locating = false;
   let editor, media, delivery, textWrites = Promise.resolve(), restoreTask = null, editorReady = false, sourceMode = true, mediaState = {};
@@ -38,10 +42,10 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
   const owner = () => identity ? { key: identityKey(identity), generation: epoch } : null;
   const pinned = bound => drafts.forIdentity?.(bound) || drafts;
   const panel = node('section', '', { className: 'capture-workspace', hidden: true });
-  panel.setAttribute('aria-label', 'New note');
-  const heading = node('header'), title = node('h2', 'New note');
+  panel.setAttribute('aria-label', heading);
+  const header = node('header'), title = node('h2', heading);
   const button = (label, action, name = label) => { const result = node('button', label, {type:'button'}); result.setAttribute('aria-label', name); result.onclick = action; return result; };
-  const close = button('Close', async () => { close.disabled=true;try{await prepareClose();if(onClose)await onClose();else panel.hidden=true;}catch{announce('This draft could not be kept. Keep the editor open.');}finally{close.disabled=false;} }, 'Close note editor'); heading.append(title, close);
+  const close = button('Close', async () => { close.disabled=true;try{await prepareClose();if(onClose)await onClose();else panel.hidden=true;}catch{announce('This draft could not be kept. Keep the editor open.');}finally{close.disabled=false;} }, 'Close note editor'); header.append(title, close);
   const tools = node('div', '', { className: 'capture-workspace-tools' }); tools.setAttribute('aria-label','Note formatting');
   const slot = node('div');
   const toggle = button('Markdown source', () => {
@@ -63,10 +67,11 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
   held.addEventListener('keyup', event => { if ([' ','Enter'].includes(event.key)) endHold(event); }); held.addEventListener('blur', endHold);
   const feedback = node('input','',{type:'checkbox'}), feedbackLabel=node('label'); feedbackLabel.append(feedback,document.createTextNode(' Brief response to typed text'));
   const save = button('Save', submit, 'Save note'); save.className='capture-workspace-save';
+  if (annotationSource) feedbackLabel.hidden = true;
   actions.append(location,held,feedbackLabel,save);
   const status = node('p','',{className:'capture-workspace-status'}); status.setAttribute('role','status');
   const queueRoot = node('div','',{className:'capture-workspace-pending'});
-  panel.append(heading,tools,slot,mediaRoot,actions,status,queueRoot); root.replaceChildren(panel);
+  panel.append(header,tools,slot,mediaRoot,actions,status,queueRoot); root.replaceChildren(panel);
 
   function announce(value) { if (!disposed) status.textContent=value; }
   function controls() {
@@ -121,7 +126,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
       try {
         const [value]=await Promise.all([pinned(bound).read(TEXT_DRAFT),media.restore(),loadEditor()]);
         if(!owns(bound,generation))return;
-        if(revision===atRevision){text=typeof value?.text==='string'?value.text:'';captureContext=value?.captureContext||{};startedAt=value?.startedAt||startedAt;submission=value?.submission||null;if(submission)submission.targetRevision=text===submission.body.text?revision:-1;mountEditor();}
+        if(revision===atRevision){text=typeof value?.text==='string'?value.text:'';captureContext=value?.captureContext||{};startedAt=value?.startedAt||startedAt;submission=value?.submission||null;if(submission){if(annotationSource){if(JSON.stringify(submission.body?.meta?.annotation_source)!==JSON.stringify(annotationSource))throw new Error('This retained save belongs to a different annotation source.');submission.askFeedback=false;}submission.targetRevision=text===submission.body.text?revision:-1;}mountEditor();}
         initialized=true;controls();await updateQueue(bound,generation);
       }catch(error){if(owns(bound,generation))announce(error.message || 'This draft could not be recovered.');}
     })();return restoreTask;
@@ -162,8 +167,9 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     if(!submission) {
       const kind=text.trim()?'text':currentMedia.length===1 ? currentMedia[0].mime.startsWith('audio/')?'audio':currentMedia[0].mime.startsWith('image/')?'image':currentMedia[0].mime.startsWith('video/')?'video':'file':'file';
       const meta={source};
+      if(annotationSource)meta.annotation_source=annotationSource;
       if(capabilities.capture_context)meta.capture_context={format:'markdown',writing_started_at:startedAt,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,locale:navigator.language,...captureContext};
-      submission={body:{id:crypto.randomUUID(),text,kind,meta,captured_at:new Date().toISOString()},key:crypto.randomUUID(),media:currentMedia,askFeedback:!!text.trim()&&feedback.checked,targetRevision:revision};
+      submission={body:{id:crypto.randomUUID(),text,kind,meta,captured_at:new Date().toISOString()},key:crypto.randomUUID(),media:currentMedia,askFeedback:!annotationSource&&!!text.trim()&&feedback.checked,targetRevision:revision};
     }
     const frozen=submission,submittedText=frozen.body.text,submittedRevision=frozen.targetRevision,originals=frozen.media;
     try {

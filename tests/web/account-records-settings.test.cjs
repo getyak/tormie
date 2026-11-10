@@ -105,7 +105,7 @@ test('settings shows verified service identity/session, password and provider co
 
 test('rendered record edit and tag scope round-trip against temporary real SQLite HTTP service',async t=>{
  const {page,app,user}=await fixture(t,{real:true});const record=app.store.createRecord(user.id,{text:'Synthetic actual original #proof/child',kind:'text'},'synthetic-record-create');app.store.updateRecord(user.id,record.id,{expected_version:1,text:'Synthetic actual second #proof/child'},'synthetic-record-edit');
- await page.evaluate(id=>records.open({source:{record_id:id,version:1}}),record.id);assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic actual original #proof/child');await page.getByRole('button',{name:'Edit as new version',exact:true}).click();await page.getByRole('textbox',{name:'New version text'}).fill('Synthetic actual third #proof/child');await page.getByRole('button',{name:'Save new version',exact:true}).click();await page.waitForFunction(()=>changed===1);const saved=app.store.getRecord(user.id,record.id);assert.equal(saved.versions.length,3);assert.equal(saved.record.version,3);assert.equal(saved.versions[0].text,'Synthetic actual original #proof/child');
+ await page.evaluate(id=>records.open({source:{record_id:id,version:1}}),record.id);assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic actual original #proof/child');await page.getByRole('button',{name:'Edit as new version',exact:true}).click();await page.getByRole('status').filter({hasText:'Reopen the latest version'}).waitFor();assert.equal(await page.getByRole('textbox',{name:'New version text'}).count(),0);await page.getByRole('combobox',{name:'Saved version'}).selectOption('2');await page.getByRole('button',{name:'Edit as new version',exact:true}).click();await page.getByRole('textbox',{name:'New version text'}).fill('Synthetic actual third #proof/child');await page.getByRole('button',{name:'Save new version',exact:true}).click();await page.waitForFunction(()=>changed===1);const saved=app.store.getRecord(user.id,record.id);assert.equal(saved.versions.length,3);assert.equal(saved.record.version,3);assert.equal(saved.versions[0].text,'Synthetic actual original #proof/child');
  await page.evaluate(()=>records.open({tag:'#proof'}));await page.getByRole('button',{name:'Inspect version 3',exact:true}).waitFor();assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);
 });
 
@@ -157,4 +157,25 @@ test('a delayed transcript 409 after account switch cannot fetch or expose its p
 
 test('transcription cannot bypass failed durable storage on a second explicit attempt',async t=>{
  const {page}=await fixture(t);await page.evaluate(async()=>{versions.forEach(record=>record.meta.text_layer='derived_transcript');drafts.forIdentity=()=>({read:key=>drafts.read(key),save:async()=>{throw new Error('Synthetic transcription storage failure');},remove:key=>drafts.remove(key)});await records.open({record:{id}});});for(let attempt=0;attempt<2;attempt++){await page.getByRole('button',{name:'Transcribe audio',exact:true}).click();await page.getByRole('status').filter({hasText:'Synthetic transcription storage failure'}).waitFor();}assert.equal(await page.evaluate(()=>calls.some(c=>c.path.endsWith('/transcript'))),false);
+});
+
+
+test('direct edit restores the durable draft, rejects a stale selected source, and reminder entry focuses its exact source',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(()=>records.open({source:{record_id:id,version:1},edit:true}));
+ await page.getByRole('status').filter({hasText:'Reopen the latest version'}).waitFor();
+ assert.equal(await page.getByRole('textbox',{name:'New version text'}).count(),0);
+ assert.equal(await page.evaluate(async()=>await drafts.read('account-record-edit:'+id)),null);
+ await page.evaluate(()=>records.open({source:{record_id:id,version:3},edit:true}));
+ assert.equal(await page.getByRole('textbox',{name:'New version text'}).inputValue(),'Synthetic original version 3');
+ await page.getByRole('textbox',{name:'New version text'}).fill('Synthetic retained direct edit');
+ await page.evaluate(()=>records.open({source:{record_id:id,version:3},edit:true}));
+ assert.equal(await page.getByRole('textbox',{name:'New version text'}).inputValue(),'Synthetic retained direct edit');
+ await page.evaluate(()=>records.open({source:{record_id:id,version:1},edit:true}));
+ assert.equal(await page.getByRole('textbox',{name:'New version text'}).count(),0);
+ assert.equal(await page.evaluate(async()=>(await drafts.read('account-record-edit:'+id)).text),'Synthetic retained direct edit');
+ await page.evaluate(()=>records.open({source:{record_id:id,version:1},reminder:true}));
+ assert.equal(await page.getByLabel('Reminder time',{exact:true}).evaluate(node=>node===document.activeElement),true);
+ assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic original version 1');
+ assert.equal(await page.evaluate(()=>calls.some(call=>call.options.method)),false);
 });

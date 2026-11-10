@@ -287,6 +287,36 @@ export class Store {
       this.event(user, 'record', id, result); return result;
     });
   }
+  deleteRecord(user, id, input = {}, key) {
+    const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};
+    if (Object.hasOwn(payload, 'expected_version') && (!Number.isSafeInteger(payload.expected_version) || payload.expected_version < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
+    return this.receipt(user, 'records:delete:' + id, key, payload, () => {
+      const { record } = this.getRecord(user, id);
+      if (Object.hasOwn(payload, 'expected_version') && payload.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before deleting.');
+      if (this.activeRecordTranscriptions?.has(user + ':' + id)) fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
+      const pending = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval')").all(user);
+      for (const row of pending) {
+        const value = parsed(row.input);
+        const references = [...(value.sources || []), ...(value.context_sources || []), ...(value.memory_sources || []), ...(value.space_references || [])];
+        if (value.record_id === id || references.some(source => source.record_id === id)) fail(409, 'record_busy', 'Finish active work on this original before deleting it.');
+      }
+      const deleted_at = now();
+      this.db.prepare('UPDATE records SET deleted_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL').run(deleted_at, id, user);
+      this.event(user, 'record', id, { id, deleted_at, version: record.version }, 'delete');
+      return { deleted: true, record_id: id, version: record.version };
+    });
+  }
+  beginRecordTranscription(user, id, expectedVersion) {
+    // Validation and acquisition are synchronous with deletion's transaction;
+    // no provider await can leave a saved original unprotected between them.
+    const record = this.voiceRecord(user, id, expectedVersion);
+    const identity = user + ':' + id;
+    this.activeRecordTranscriptions ||= new Set();
+    if (this.activeRecordTranscriptions.has(identity)) fail(429, 'voice_busy', 'This recording is already being transcribed. Try again shortly.', true);
+    this.activeRecordTranscriptions.add(identity);
+    let released = false;
+    return { record, release: () => { if (!released) { released = true; this.activeRecordTranscriptions.delete(identity); } } };
+  }
   voiceRecord(user, id, expectedVersion) {
     const { record } = this.getRecord(user, id);
     if (record.version !== expectedVersion) fail(409, 'version_conflict', 'This recording has a newer version. Open it before transcribing.');

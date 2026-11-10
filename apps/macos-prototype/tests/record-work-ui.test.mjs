@@ -12,6 +12,7 @@ async function fixture(t, engine = chromium) {
   const old='Synthetic original before the edit.';
   const long='# A useful result\n\nA source-linked interpretation.\n\n## What to try\n\n'+('A small, reversible next step with a source you can reopen.\n\n'.repeat(7));
   const state={account,workspaceKey:account.workspaceKey,recordsRevision:'initial',recordsTotal:2,preferences:{replyLanguage:'auto'},host:{connected:true},harnesses:[],library:{skills:[],connections:[]},agents:[{id:'one',name:'Pi',kind:'pi',enabled:true,revision:1,tags:[]},{id:'two',name:'Review companion',kind:'pi',enabled:true,revision:1,tags:[]}],records:[{id:'note',version:2,text:'Synthetic current version.',createdAt:'2026-11-10T01:00:00Z',synthetic:true},{id:'ordinary',version:1,text:'An ordinary synthetic note.',createdAt:'2026-11-10T00:00:00Z',synthetic:true}],threads:[{id:'earlier',agentId:'one',agentRevision:1,recordId:'note',recordVersion:1,sourceLayer:'derived_transcript',originalText:old,messages:[{id:'answer',role:'assistant',runId:'completed',text:long,at:'2026-11-10T02:00:00Z'}]},{id:'second',agentId:'two',agentRevision:1,recordId:'note',recordVersion:2,originalText:'Synthetic current version.',messages:[{id:'pending',role:'assistant',runId:'working',text:'',at:'2026-11-10T02:01:00Z'}]}],runs:[{id:'completed',agentId:'one',agentRevision:1,threadId:'earlier',recordId:'note',recordVersion:1,status:'completed',text:long,activity:[],artifacts:[]},{id:'working',agentId:'two',agentRevision:1,threadId:'second',recordId:'note',recordVersion:2,status:'running',text:'',activity:[{label:'Reading selected sources',status:'running'}],artifacts:[]}]};
+  state.records[0].versions=[{version:1,text:old},{version:2,text:state.records[0].text}];
   await page.addInitScript(()=>{
     window.EventSource=class {
       constructor(){this.listeners=new Map();window.emitSyntheticState=state=>this.listeners.get('state')?.({data:JSON.stringify(state)});}
@@ -24,6 +25,7 @@ async function fixture(t, engine = chromium) {
     if(req.method()!=='GET'&&path!=='/api/records/view')mutations.push(path);
     if(path==='/api/account/status')return route.fulfill({json:{account}});
     if(path==='/api/state')return route.fulfill({json:state});
+    if(path==='/api/records/note/card'){const selectedVersion=Number(new URL(req.url()).searchParams.get('version')),current=state.records.find(record=>record.id==='note'),snapshot=current.versions.find(record=>record.version===selectedVersion);return snapshot?route.fulfill({json:{record:{...current,...snapshot},latestVersion:current.version}}):route.fulfill({status:404,json:{error:'Synthetic version unavailable'}});}
     if(path==='/api/records/page'){const query=new URL(req.url()).searchParams.get('q')||'';return route.fulfill({json:{revision:state.recordsRevision,records:state.records.filter(note=>note.text.toLowerCase().includes(query.toLowerCase())),nextOffset:null}});}
     if(path==='/api/events')return route.fulfill({contentType:'text/event-stream',body:': synthetic\n\n'});
     if(path==='/api/records/view')return route.fulfill({json:{revision:'initial',records:state.records,earlier:[],nextOffset:null}});
@@ -139,4 +141,25 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: long writing scrol
   assert.equal(await source.evaluate(node=>node.scrollTop),scroll,'source-mode reading must not jump on progress updates');
   assert.equal(await source.evaluate(node=>node.selectionStart===node.value.length&&node===document.activeElement),true);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.deepEqual(errors,[]);
+});
+
+
+for(const engine of [chromium,webkit])test(`${engine.name()}: the card menu inspects current version independently of an older discussion and can select the earlier original`,async t=>{
+ const {page,old,errors,mutations}=await fixture(t,engine);
+ const card=page.locator('[data-record="note"]');
+ await card.locator('[data-record-run="completed"] .record-feedback').click();
+ await page.locator('.inspector').getByText('Earlier record · version 1. Replies keep their original source.',{exact:true}).waitFor();
+ await card.getByRole('button',{name:'Note actions',exact:true}).click();
+ await page.getByRole('menuitem',{name:'More',exact:true}).click();
+ await page.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Original and versions',exact:true});await dialog.waitFor();
+ assert.equal(await dialog.locator('.source-original').textContent(),'Synthetic current version.');
+ await dialog.getByText('Original note · Version 2',{exact:true}).waitFor();
+ await dialog.getByRole('button',{name:'Version 1',exact:true}).click();
+ await dialog.getByText('Original note · Version 1',{exact:true}).waitFor();
+ assert.equal(await dialog.locator('.source-original').textContent(),old);
+ await dialog.getByRole('button',{name:'Version 2',exact:true}).click();
+ await dialog.getByText('Original note · Version 2',{exact:true}).waitFor();
+ assert.equal(await dialog.locator('.source-original').textContent(),'Synthetic current version.');
+ assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
 });
