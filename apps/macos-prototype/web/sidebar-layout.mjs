@@ -142,6 +142,11 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
     // Keep the panel visible for that restoration; route/reset and mode changes
     // still close it before the replacement is attached.
     if (!sameOwner || mode !== previousMode) { peek = open = false; trigger = undefined; }
+    else if (trigger && !trigger.isConnected) {
+      // The owning app replaces chrome during sync. Resolve its stable opener
+      // only within the same workspace generation; retired owners lose it above.
+      trigger = trigger.id ? shell.ownerDocument.getElementById(trigger.id) : undefined;
+    }
     attachedOwner = owner;
     on(separator, 'pointerdown', pointerDown); on(separator, 'pointermove', pointerMove); on(separator, 'pointerup', pointerUp);
     on(separator, 'pointercancel', pointerCancel); on(separator, 'lostpointercapture', pointerCancel); on(separator, 'keydown', resizeKey);

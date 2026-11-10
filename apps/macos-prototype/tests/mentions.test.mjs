@@ -69,6 +69,21 @@ test('selected recipients render as composer-internal identity pills with adjace
  assert.match(escaped,/&lt;Reader&gt;/);assert.match(escaped,/Unavailable/);assert.doesNotMatch(escaped,/<Reader>/);
 });
 
+test('formerly colliding personal Agents retain distinguishable rendered glyphs across rename, reorder and shared surfaces',async()=>{
+ const {agentIdentityMarkup,recipientStripMarkup}=await import('../web/mentions.mjs');
+ const people=[{id:'synthetic-agent-1',name:'First',kind:'pi'},{id:'synthetic-agent-5',name:'Second',kind:'pi'}];
+ const original=people.map(agentIdentityMarkup);
+ // Compare the drawing itself: metadata alone cannot distinguish the resting rail.
+ const drawing=html=>html.match(/<svg[\s\S]*<\/svg>/)?.[0];
+ assert.notEqual(drawing(original[0]),drawing(original[1]));
+ for(const [index,person] of [...people].reverse().map(person=>({...person,name:'Renamed'})).entries()) {
+  const identity=original[1-index];assert.equal(agentIdentityMarkup(person),identity);
+  assert.ok(mentionPickerMarkup([person]).includes(identity));
+  assert.ok(recipientStripMarkup({recipients:[person]}).includes(identity));
+ }
+ assert.equal(agentIdentityMarkup({id:'tormie',kind:'tormie',name:'Tormie'}),'<span class="agent-identity" data-tone="sage" data-kind="tormie" aria-hidden="true"><img src="/wave.png" alt=""></span>');
+});
+
 test('changing a recipient updates its authored draft token, preserving the body and exact source metadata',async()=>{
  const {changeRecipientSelection}=await import('../web/mentions.mjs');
  const original='@Pi Read 📝 this exact body.';

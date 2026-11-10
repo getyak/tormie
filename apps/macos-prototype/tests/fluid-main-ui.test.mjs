@@ -4,6 +4,100 @@ import {chromium,webkit} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
 
 for(const engine of [chromium,webkit]) {
+  test(`${engine.name()}: a workspace generation boundary retires sidebar focus and its drawer opener`,async t=>{
+    const {page,state,errors,mutations}=await fixture(t,engine);
+    await page.addInitScript(()=>{
+      const SyntheticSource=window.EventSource;
+      window.EventSource=class extends SyntheticSource {
+        addEventListener(name,listener) {
+          super.addEventListener(name,listener);
+          if(name==='workspace_changed')window.emitSyntheticBoundary=next=>listener({data:JSON.stringify(next)});
+        }
+      };
+    });
+    await page.reload();await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+    await page.setViewportSize({width:640,height:600});
+    await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+    await page.locator('.sidebar [data-action="profile"][data-id="one"]').focus();
+    state.account.generation++;
+    await page.evaluate(next=>window.emitSyntheticBoundary(next),state);
+    assert.equal(await page.locator('.shell').count(),0);
+    await page.getByRole('button',{name:'Continue',exact:true}).click();
+    await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+    assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'closed');
+    assert.equal(await page.locator('.sidebar [data-action="profile"][data-id="one"]').evaluate(node=>node===document.activeElement),false);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getByRole('button',{name:'Toggle sidebar',exact:true}).evaluate(node=>node===document.activeElement),false);
+    assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+  });
+
+  test(`${engine.name()}: resting rail distinguishes formerly colliding Agent drawings and retains them after rename and reorder`,async t=>{
+    const {page,state,errors,mutations}=await fixture(t,engine);
+    const people=[1,2,3,5].map(index=>({id:`synthetic-agent-${index}`,name:`Synthetic ${index}`,kind:'pi',enabled:true,tags:[]}));
+    state.agents=people;state.runs=[];state.threads=[];
+    await page.evaluate(next=>window.emitSyntheticState(next),state);
+    await page.getByRole('separator',{name:'Resize sidebar',exact:true}).focus();await page.keyboard.press('Home');
+    await page.mouse.move(700,300);await page.emulateMedia({reducedMotion:'reduce'});
+    const avatars=people.map(person=>page.locator(`.sidebar [data-id="${person.id}"] .agent-nav-avatar`));
+    const pictures=await Promise.all(avatars.map(avatar=>avatar.screenshot()));
+    assert.notDeepEqual(pictures[0],pictures[3],'the known colliding pair must differ in visible rail pixels');
+    for(let index=0;index<3;index++)for(let other=index+1;other<3;other++)assert.notDeepEqual(pictures[index],pictures[other]);
+    state.agents=[...people].reverse().map(person=>({...person,name:'Renamed '+person.name}));
+    await page.evaluate(next=>window.emitSyntheticState(next),state);
+    for(const [index,avatar] of avatars.entries())assert.deepEqual(await avatar.screenshot(),pictures[index]);
+    assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+  });
+
+  test(`${engine.name()}: an actual outside click dismisses the narrow drawer once`,async t=>{
+    const {page,errors,mutations}=await fixture(t,engine);
+    await page.setViewportSize({width:640,height:600});
+    await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+    assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'open');
+    await page.mouse.click(590,250);
+    assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'closed');
+    assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+  });
+
+  test(`${engine.name()}: dialog Escape leaves the drawer for a second independent Escape`,async t=>{
+    const {page,errors,mutations}=await fixture(t,engine);
+    await page.setViewportSize({width:640,height:600});
+    await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+    await page.getByRole('button',{name:'Add an Agent',exact:true}).click();
+    assert.equal(await page.getByRole('dialog').count(),1);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getByRole('dialog').count(),0);
+    assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'open');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'closed');
+    assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+  });
+
+  test(`${engine.name()}: sync preserves separator, navigation and Agent keyboard focus and resolves the drawer opener`,async t=>{
+    const {page,state,errors,mutations}=await fixture(t,engine);
+    const sync=async label=>{state.runs[1].text=label;await page.evaluate(next=>window.emitSyntheticState(next),state);};
+    const separator=page.getByRole('separator',{name:'Resize sidebar',exact:true});
+    await separator.focus();await page.keyboard.press('End');await sync('Synthetic separator refresh.');
+    assert.equal(await separator.evaluate(node=>node===document.activeElement),true);
+    await page.keyboard.press('ArrowLeft');assert.equal(await separator.getAttribute('aria-valuenow'),'350');
+    await page.keyboard.press('Home');await page.mouse.move(700,300);
+    const navigation=page.locator('.nav [data-page="records"]');await navigation.focus();
+    await sync('Synthetic navigation refresh.');
+    assert.equal(await navigation.evaluate(node=>node===document.activeElement),true);
+    const contact=page.locator('.sidebar [data-action="profile"][data-id="one"]');await contact.focus();
+    state.agents[0].name='Renamed synthetic Pi';state.agents.reverse();await sync('Synthetic renamed and reordered Agent refresh.');
+    assert.equal(await contact.evaluate(node=>node===document.activeElement),true);
+    await page.waitForTimeout(300);assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'peek');
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width:640,height:600});
+    const opener=page.getByRole('button',{name:'Toggle sidebar',exact:true});
+    await opener.focus();await page.keyboard.press('Enter');await sync('Synthetic open drawer refresh.');
+    assert.equal(await page.locator('.nav [data-page="records"]').evaluate(node=>node===document.activeElement),true);
+    await page.keyboard.press('Escape');
+    assert.equal(await opener.evaluate(node=>node===document.activeElement),true);
+    await sync('Synthetic opener refresh.');assert.equal(await opener.evaluate(node=>node===document.activeElement),true);
+    assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+  });
+
   test(`${engine.name()}: full Mac writing grows naturally and keeps raw selection during sync and resizing`,async t=>{
     const {page,state,errors,mutations}=await fixture(t,engine);
     const editor=page.getByRole('textbox',{name:'New record',exact:true});

@@ -116,7 +116,17 @@ export function agentIdentityMarkup(agent = {}) {
     'M13 4q7-3 13 2l9 9q5 6 0 13l-8 8q-6 5-13 0l-9-8q-5-6-1-13Z'
   ];
   const shape=shapes[(seed>>>8)%shapes.length];
-  return '<span class="agent-identity is-glyph" data-tone="'+tone+'" data-kind="'+esc(agent.kind||'personal')+'" aria-hidden="true"><svg class="agent-glyph" viewBox="0 0 40 40" fill="none" focusable="false"><path d="'+shape+'" fill="currentColor"/><path d="m27 7 5 6-6-1Z" fill="white" opacity=".28"/><g class="agent-glyph-eyes" fill="white"><rect x="13" y="15" width="4" height="8" rx="2"/><rect x="23" y="15" width="4" height="8" rx="2"/></g></svg></span>';
+  // Separate parts of the stable ID choose visible paper folds and eye shapes,
+  // so contacts sharing a tint/outline remain recognizable in the 32px rail.
+  const folds=['m26 6 8 8-9-2Z','m8 8 7-3-4 10Z','m7 27 8 7-2-9Z','m26 33 8-7-9 2Z','m16 5 8 1-5 7Z'];
+  const eyes=[
+    '<rect x="13" y="15" width="4" height="8" rx="2"/><rect x="23" y="15" width="4" height="8" rx="2"/>',
+    '<circle cx="15" cy="19" r="3"/><circle cx="25" cy="19" r="3"/>',
+    '<rect x="12" y="17" width="6" height="4" rx="2"/><rect x="23" y="17" width="6" height="4" rx="2"/>',
+    '<rect x="10" y="15" width="6" height="8" rx="3"/><rect x="25" y="15" width="6" height="8" rx="3"/>',
+    '<rect x="14" y="14" width="3" height="10" rx="1.5"/><rect x="23" y="14" width="3" height="10" rx="1.5"/>'
+  ];
+  return '<span class="agent-identity is-glyph" data-tone="'+tone+'" data-kind="'+esc(agent.kind||'personal')+'" aria-hidden="true"><svg class="agent-glyph" viewBox="0 0 40 40" fill="none" focusable="false"><path d="'+shape+'" fill="currentColor"/><path d="'+folds[(seed>>>24)%folds.length]+'" fill="white" opacity=".6"/><g class="agent-glyph-eyes" fill="white">'+eyes[(seed>>>16)%eyes.length]+'</g></svg></span>';
 }
 
 export function recipientStripMarkup({recipients=[],envelope={},composer='capture',version}={}) {
