@@ -163,3 +163,31 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: the card menu insp
  assert.equal(await dialog.locator('.source-original').textContent(),'Synthetic current version.');
  assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
 });
+
+
+for(const engine of [chromium,webkit])test(`${engine.name()}: long sidebar content scrolls independently while account actions remain reachable in short and narrow windows`,async t=>{
+ const {page,state,errors,mutations}=await fixture(t,engine);
+ state.account.email='synthetic-layout-workspace@example.invalid';
+ state.agents.push(...Array.from({length:24},(_,index)=>({id:'layout-'+index,name:'Synthetic reading and writing companion '+index,kind:'pi',enabled:true,revision:1,tags:[]})));
+ await page.evaluate(next=>window.emitSyntheticState(next),state);
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained layout draft.');
+ for(const viewport of [{width:1440,height:900},{width:1100,height:560},{width:800,height:600},{width:420,height:340},{width:380,height:280}]){
+  await page.setViewportSize(viewport);
+  if(viewport.width<980)await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+  if(process.env.TORMIE_UI_EVIDENCE)await page.screenshot({path:'.local/sidebar-polish/'+engine.name()+'-'+viewport.width+'x'+viewport.height+'-'+process.env.TORMIE_UI_EVIDENCE+'.png'});
+  const footer=await page.locator('.sidebar-bottom').boundingBox(),settings=await page.getByRole('button',{name:'Open Settings',exact:true}).boundingBox();
+  assert.ok(settings&&settings.y>=44&&settings.y+settings.height<=viewport.height-4,'Settings must remain fully inside the window: '+JSON.stringify({viewport,settings,footer}));
+  assert.ok(footer&&footer.y+footer.height<=viewport.height,'the footer must not be pushed out by Agents');
+  const scroller=page.locator('.sidebar-scroll');assert.ok(await scroller.evaluate(node=>node.scrollHeight>node.clientHeight),'only the long navigation area should overflow');
+  await scroller.focus();const sidebarTop=await scroller.evaluate(node=>{node.scrollTop=node.scrollHeight;return node.scrollTop;});
+  state.runs[1].text='Synthetic background update '+viewport.width;await page.evaluate(next=>window.emitSyntheticState(next),state);
+  assert.ok(Math.abs(await scroller.evaluate(node=>node.scrollTop)-sidebarTop)<1,'background sync must preserve the sidebar reading position');
+  assert.equal(await scroller.evaluate(node=>node===document.activeElement),true,'keyboard browsing must retain the sidebar focus');
+  await page.getByRole('button',{name:'Open Settings',exact:true}).focus();assert.equal(await page.getByRole('button',{name:'Open Settings',exact:true}).evaluate(node=>node===document.activeElement),true);
+  await page.keyboard.press('Enter');await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();await page.keyboard.press('Escape');
+  if(viewport.width<980){await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('.shell').classList.contains('sidebar-open'));}
+  assert.equal(await editor.innerText(),'Synthetic retained layout draft.');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ }
+ assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+});

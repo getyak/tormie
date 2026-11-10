@@ -11,7 +11,7 @@ export function syncLabel(account) {
   return 'Up to date';
 }
 export function accountRow(account) {
-  return '<button class="account-row" data-action="account" aria-label="Open Settings" title="Settings (⌘ ,)"><span class="account-avatar">' + (account.status === 'demo' ? icon('logo', 19) : esc((account.email || 'T')[0].toUpperCase())) + '</span><span class="account-row-copy"><strong>' + esc(account.email || 'Example workspace') + '</strong><span><span class="dot ' + (account.status === 'signed_in' && account.syncStatus === 'synced' ? 'sage' : 'offline') + '"></span>' + esc(syncLabel(account)) + '</span></span>' + icon('down', 14) + '</button>';
+  return '<button class="account-row" data-action="account" aria-label="Open Settings" title="Settings (⌘ ,)"><span class="account-avatar">' + (account.status === 'demo' ? icon('logo', 19) : esc((account.email || 'T')[0].toUpperCase())) + '</span><span class="account-row-copy"><strong title="' + esc(account.email || 'Example workspace') + '">' + esc(account.email || 'Example workspace') + '</strong><span><span class="dot ' + (account.status === 'signed_in' && account.syncStatus === 'synced' ? 'sage' : 'offline') + '"></span>' + esc(syncLabel(account)) + '</span></span>' + icon('down', 14) + '</button>';
 }
 export function loginView(account, auth, native, gate = false) {
   const restoring = account.status === 'restoring'; const busy = account.status === 'signing_in' || auth.busy;
