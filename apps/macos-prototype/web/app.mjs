@@ -44,10 +44,11 @@ const native = new URLSearchParams(location.search).get('native') === '1';
 let sharedWorkspaceHost=null;
 function accountWorkspace() {
   if(!sharedWorkspaceHost)sharedWorkspaceHost=createMacWorkspaceHost({getState:()=>app.state,nativeRequest:native?nativeRequest:undefined,
-    onMoreSettings:()=>openSettings(),
+    onDeviceState:state=>updateState(state),
+    onDeviceReview:result=>{app.reviewMode=true;app.search='';app.searchResult=result.records;app.searchNext=null;app.page='records';render();},
     onSaved:async()=>{if(app.state?.account?.status==='signed_in'){app.state=await api('state');void api('account/sync',{});void refreshView();render();}},
     onQueued:(receipt,item)=>{if(item?.body?.meta?.annotation_source)return;const text=item?.body?.text;if(typeof text==='string'&&app.capture===text){captureEditor.clear();app.capture='';void sharedWorkspaceHost.keepWritingDraft('',app.captureEnvelope);render();}},
-    onSignOut:async()=>{const result=await api('account/logout',{});await adoptWorkspace(result.account);},
+    onSignOut:async()=>{const owner=cardOwner(),result=await api('account/logout',{});const acknowledged=JSON.stringify([result.account.workspaceKey,result.account.generation]);if(owner===cardOwner()||result.account.status==='signed_out'&&acknowledged===cardOwner())await adoptWorkspace(result.account);},
     onError:error=>toast(error.message||'This draft could not be kept. Keep the editor open.')});
   return sharedWorkspaceHost;
 }
@@ -703,7 +704,7 @@ async function saveReplyLanguage(replyLanguage) {
   } catch(failure) {if(app.modal===modal)modal.preferenceError=failure.message;}
   finally {if(app.modal===modal){modal.preferenceSaving=false;renderModal();$('#reply-language')?.focus?.({preventScroll:true});}}
 }
-function openSettings() {if(['signed_in','demo'].includes(app.state?.account?.status)){app.modal={type:'account'};renderModal();}}
+function openSettings() {if(app.state?.account?.status==='signed_in'){void openAccountWorkspace('settings',{section:'general'});return;}if(app.state?.account?.status==='demo'){app.modal={type:'account'};renderModal();}}
 const nativeRequests = new Map();
 function nativeRequest(kind, extra = {}) {
   if (!window.webkit?.messageHandlers?.tormie) return Promise.resolve(null);
@@ -865,7 +866,7 @@ document.addEventListener('click', async event => {
     if (action === 'invite-from-card') { app.selectedRecord = control.dataset.id; app.selectedThread = null; app.hideInspector = false; app.modal = {type:app.state.agents.some(item=>item.enabled)?'invite':'discover'}; render(); }
     if (action === 'toggle-register') { auth.register = !auth.register; auth.showEmail = true; auth.error = null; render(); }
     if (action === 'retry-account') { const result = await api('account/discover', {}); app.state.account = result.account; render(); }
-    if (action === 'account') {if(app.state.account.status==='signed_in')await openAccountWorkspace('settings');else openSettings();}
+    if (action === 'account') {control.focus({preventScroll:true});if(app.state.account.status==='signed_in')await openAccountWorkspace('settings',{section:'account'});else openSettings();}
     if (action === 'review-sync') { const result = await api('records/review'); app.reviewMode = true; app.search = ''; app.searchResult = result.records; app.searchNext = null; app.modal = null; app.page = 'records'; render(); }
     if (action === 'sync-now') { const result = await api('account/sync', {}); updateState(result); }
     if (action === 'sign-out' || action === 'show-sign-in') { await sharedWorkspaceHost?.prepareBoundary();authGeneration++; const result = await api('account/logout', {}); app.modal = null; await adoptWorkspace(result.account); }

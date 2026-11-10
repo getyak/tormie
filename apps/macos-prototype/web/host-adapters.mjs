@@ -11,6 +11,14 @@ export function createMacRequest({getIdentity}) {
   };
 }
 
+export function createMacDeviceRequest({getIdentity}) {
+  const allowed=new Set(['preferences','account/sync','records/review']);
+  return (path,{identity=getIdentity(),...options}={})=>{
+    if(!allowed.has(path))throw new Error('Choose an available device setting.');
+    return hostRequest('/api/'+path,{...options,identity,getIdentity});
+  };
+}
+
 async function hostRequest(path,{method='GET',body,headers={},identity,snapshot=bound(identity),getIdentity,signal}={}) {
   if(!identity||snapshot!==bound(getIdentity()))throw changed();
   const binary=body instanceof Blob;

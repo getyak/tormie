@@ -4,17 +4,18 @@ import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 
 /** Passwords exist only in the submitted form/request. Provider authorization
  * and native completion are host-owned; this module never handles OAuth tokens. */
-export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings }) {
+export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools }) {
   let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', mutation = null, storage = drafts;
   let section='account',passwordOpen=false,guideOpen=false;
   const options = () => ({ identity: structuredClone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
+  function clearSecrets(){root.querySelectorAll('input[type=password]').forEach(input=>{input.value='';});}
   function valid(token = revision) {
     if (disposed || token !== revision) return false;
-    if (!identity || identityKey(identity) !== identityKey(workspaceIdentity(getIdentity()))) { revision++; root.replaceChildren(); root.textContent = 'Account changed. Reopen Account.'; return false; }
+    if (!identity || identityKey(identity) !== identityKey(workspaceIdentity(getIdentity()))) { revision++;clearSecrets(); root.replaceChildren(); root.textContent = 'Account changed. Reopen Account.'; return false; }
     return true;
   }
   const monitor = setInterval(() => { if (identity && !disposed&&valid()) updateDevice(); }, 500);
-  function updateDevice(){if(!deviceSettings||!valid())return;const value=deviceSettings.read();const sync=root.querySelector('[data-device-sync]');if(sync)sync.textContent=value.syncLabel||'Status unavailable';const error=root.querySelector('[data-device-error]');if(error){error.textContent=value.error||'';error.hidden=!value.error;}}
+  function updateDevice(){if(!deviceSettings||!valid())return;const value=deviceSettings.read();const sync=root.querySelector('[data-device-sync]');if(sync)sync.textContent=value.syncLabel||'Status unavailable';const review=root.querySelector('[data-device-review]');if(review){review.hidden=!value.needsReview;review.textContent='Review '+Number(value.needsReview||0)+(value.needsReview===1?' note':' notes');}const error=root.querySelector('[data-device-error]');if(error){error.textContent=value.error||'';error.hidden=!value.error;}}
   function status(text) { message = text; const node = root.querySelector('[data-settings-status]'); if (node) node.textContent = text; }
   async function call(path, extra = {}, token = revision) {
     if (!valid(token)) throw new Error('Account changed. Reopen Account.');
@@ -47,12 +48,13 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     root.hidden = false; root.classList.add('account-settings');
     const focus=root.contains(document.activeElement)?document.activeElement.id:null;
     const user=session?.user,device=deviceSettings?.read();
-    root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen});
+    clearSecrets();root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function'});
     if(focus)root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});
     bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});});
     bind('[data-password-toggle]','click',()=>{passwordOpen=!passwordOpen;render();if(passwordOpen)root.querySelector('[name=password]')?.focus({preventScroll:true});});
     bind('[data-password-cancel]','click',()=>{passwordOpen=false;message='';render();root.querySelector('#as-password-toggle')?.focus({preventScroll:true});});
     bind('[data-guide-details]','toggle',(_,node)=>{guideOpen=node.open;});
+    bind('[data-device-tools]','click',()=>onDeviceTools?.());
     bind('[data-settings-signout]','click',()=>onSignOut?.());
     const deviceContext=()=>({identity:structuredClone(identity),isCurrent:()=>valid()});
     bind('[data-device-language]','change',(_,node)=>act(async token=>{await deviceSettings.saveReplyLanguage(node.value,deviceContext());if(valid(token))status('Saved.');}));
@@ -115,5 +117,5 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
       config = configuration; session = account; onboarding = progress.onboarding; mutation = retry; render();
     } catch (error) { if (valid(token)) { message = error.message || 'Account settings could not be opened.'; render(); } }
   }
-  return { open, refresh: open, dispose() { if (disposed) return; disposed = true; revision++; clearInterval(monitor); root.replaceChildren(); } };
+  return { open, refresh: open, dispose() { if (disposed) return; disposed = true; revision++; clearInterval(monitor);clearSecrets(); root.replaceChildren(); } };
 }

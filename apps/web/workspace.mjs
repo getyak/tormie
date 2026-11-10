@@ -31,7 +31,7 @@ let sharedBrowserWorkspace=null;
 function commonWorkspace() {
   if(!sharedBrowserWorkspace)sharedBrowserWorkspace=createBrowserWorkspaceHost({getState:()=>state,request,
     onError:error=>notice(error.message),
-    onMoreSettings:()=>account({legacy:true}),
+    onMoreSettings:()=>account({legacy:true,section:'data'}),
     onSaved:()=>loadRecords(),
     onQueued:(receipt,item)=>{const input=$('#captureInput');if(input&&input.value===item?.body?.text){input.value='';composerControls?.update();}},
     onSignOut:async()=>{await request('/auth/logout',{method:'POST',body:{}});state.outboxFlushing?.controller?.abort();state.epoch++;clearInterval(refreshTimer);state.runTimers.forEach(clearTimeout);state.runTimers.clear();clearSelectedFiles();discardVoice();state.user=null;state.records=[];state.messages=[];state.chatToolRuns=[];state.contexts=[];state.queued=[];api.bindUser(null);const prior=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void prior?.dispose();authGate();}});
@@ -1192,7 +1192,15 @@ async function showOutbox() {
     };
   } catch (error) { notice(error.message); }
 }
+function deviceDataSettings() {
+  if(!state.user)return;
+  const owner=state.user.id,epoch=state.epoch;
+  dialog('Data on this device','<p class="dialog-note">Manage queued work and recover uploaded originals for this account.</p><div class="dialog-actions"><button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><button id="importInstructions" class="quiet-button">Import instructions</button><button id="accountDiagnostics" class="quiet-button">Connection details</button>'+(connections?'<button id="accountConnections" class="quiet-button">Tormie’s connections</button>':'')+'<button id="productFeedbackButton" class="quiet-button">Send feedback</button></div><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p>');
+  const bind=(id,operation)=>{$(id).onclick=()=>{if(state.user?.id===owner&&state.epoch===epoch)operation();};};
+  bind('#accountOutbox',showOutbox);bind('#recoverUploads',recoverUploads);bind('#importInstructions',importDialog);bind('#accountDiagnostics',diagnostics);if(connections)bind('#accountConnections',()=>connections.open());bind('#productFeedbackButton',()=>openProductFeedback({owner,dialog,request}));
+}
 function account(options={}) {
+  if(options.section==='data'){deviceDataSettings();return;}
   if(state.config.capabilities?.shared_workspace&&!options.legacy){void openCommonWorkspace('settings');return;}
   const identities = state.user.identities || (state.user.providers || []).map(provider => ({ provider }));
   dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in with the same verified email to keep this account and its records. A different email, including an Apple private-relay address, uses a separate account.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${providersMarkup(true)}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);

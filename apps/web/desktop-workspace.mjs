@@ -17,7 +17,7 @@ export function createDesktopWorkspace(options) {
   void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
   loadWorkspaceStyles();
   function disposeController(){const previous=controller;controller=null;content?.replaceChildren();return previous?.dispose();}
-  async function close(){const token=++generation;try{await controller?.prepareClose?.();}catch(error){if(token===generation)showError(error);throw error;}if(token!==generation)return;const pending=disposeController();clearInterval(monitor);monitor=null;dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';await pending;opener?.isConnected&&opener.focus({preventScroll:true});}
+  async function close(){const token=++generation,closingOwner=owner,restore=opener,restoreID=opener?.id;try{await controller?.prepareClose?.();}catch(error){if(token===generation)showError(error);throw error;}if(token!==generation)return;const pending=disposeController();clearInterval(monitor);monitor=null;dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';await pending;if(token===generation&&!dialog&&closingOwner===fingerprint(getIdentity()))(restore?.isConnected?restore:restoreID?document.getElementById(restoreID):null)?.focus({preventScroll:true});}
   async function open(next,detail={}) {
     if(closed)return;
     const identity=getIdentity();if(!identity)throw new Error('Sign in to open your shared workspace.');
@@ -49,7 +49,7 @@ export function createDesktopWorkspace(options) {
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;
     dialog.querySelector('[data-workspace-more]').hidden=true;
-      const common={embedded:true,deviceSettings,onSignOut:typeof onSignOut==='function'?async()=>{await close();try{await onSignOut();}catch(error){await open('settings');showError(error);}}:undefined,request,getIdentity,drafts,sharing,onSaved,onQueued,onChanged:onSaved,openExternal,getLocation,liveCaptions:typeof liveCaptions==='function'?liveCaptions():liveCaptions,source,onClose:close,reminders,
+      const common={embedded:true,deviceSettings,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());await close();if(expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut:typeof onSignOut==='function'?async()=>{const expected=fingerprint(getIdentity());await close();if(expected!==fingerprint(getIdentity()))return;try{await onSignOut();}catch(error){await open('settings');showError(error);}}:undefined,request,getIdentity,drafts,sharing,onSaved,onQueued,onChanged:onSaved,openExternal,getLocation,liveCaptions:typeof liveCaptions==='function'?liveCaptions():liveCaptions,source,onClose:close,reminders,
       onOriginal:source=>open('records',{source}).catch(showError),
       onReference:async source=>{const selectedIdentity=structuredClone(identity);if(fingerprint(selectedIdentity)!==fingerprint(getIdentity()))return;const conversation=await open('conversation');if(fingerprint(selectedIdentity)===fingerprint(getIdentity()))await conversation?.reference(source,{identity:selectedIdentity});},
       onConversation:agentID=>open('conversation',{agentID}).catch(showError),

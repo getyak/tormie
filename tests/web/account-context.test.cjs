@@ -186,7 +186,7 @@ test('shared original inspection binds asset requests and legacy recovery downlo
   }
   assert.equal(assetRequests.length,3);assert.ok(assetRequests.every(request=>request.headers()['x-tormie-user-id']===f.a.id));
   await f.page.locator('[data-workspace-close]').click();
-  await f.page.locator('#accountButton').click();await f.page.getByRole('button',{name:'More settings',exact:true}).click();await f.page.locator('#recoverUploads').click();
+  await f.page.locator('#accountButton').click();await f.page.getByRole('button',{name:'Advanced',exact:true}).click();await f.page.getByRole('button',{name:'Data and recovery',exact:true}).click();await f.page.locator('#recoverUploads').click();
   const download = f.page.locator('#recoveryList a[download]'); await download.waitFor();
   assert.equal(new URL(await download.getAttribute('href')).searchParams.get('owner'), f.a.id);
 });
@@ -196,7 +196,7 @@ test('explicit provider linking pins the account before browser navigation', { t
   let destination;
   await f.context.route('**/api/v1/auth/google/start?*', async route => { destination = new URL(route.request().url()); await route.fulfill({ contentType: 'text/plain', body: 'Synthetic provider navigation.' }); });
   await f.page.locator('#accountButton').click();
-  await f.page.getByRole('button', { name: 'Link Google', exact: true }).click();
+  await f.page.getByRole('button',{name:'Security',exact:true}).click();await f.page.getByRole('button', { name: 'Link Google', exact: true }).click();
   await f.page.getByText('Synthetic provider navigation.', { exact: true }).waitFor();
   assert.equal(destination.searchParams.get('link'), 'true');
   assert.equal(destination.searchParams.get('owner'), f.a.id);

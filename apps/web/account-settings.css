@@ -44,3 +44,5 @@
 .as-error { color:#955b51; }
 @media(max-width:680px) { .as-layout { grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);min-height:0; }.as-nav { flex-direction:row;padding:9px 12px;overflow:auto;min-width:0; }.as-nav button { white-space:nowrap;flex:none;min-height:34px; }.as-panel { padding:23px 22px; }.as-header { margin-bottom:22px; }.as-row { flex-wrap:wrap;gap:10px; }.as-value { max-width:65%; }.as-copy { flex:1 1 130px; } }
 @media(max-height:420px) { .as-panel { padding:15px 20px; }.as-header { margin-bottom:16px; }.as-profile { margin-bottom:16px; }.as-group { margin-bottom:18px; }.as-nav { padding-block:7px; } }
+.as-copy p,.as-note { color:#66745f; }
+.as-profile p { color:#63745c; }
