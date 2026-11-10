@@ -83,6 +83,28 @@ test('legacy actual Vditor reproduces a bounded long draft', async () => {
 });
 
 for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`${name}: measuring a long raw draft preserves outer scroll during selection and passive refresh`,async()=>{
+    const browser=await engine.launch({headless:true});
+    try {
+      const page=await browser.newPage({viewport:{width:460,height:360}}),errors=await fixture(page);
+      await page.locator('#source').click();
+      const raw=page.getByRole('textbox',{name:'New record Markdown source',exact:true});
+      await raw.fill(longDraft);await raw.press('ControlOrMeta+End');await raw.press('x');await settled(page);
+      const before=await page.locator('.records-pane').evaluate(node=>node.scrollTop);
+      assert.ok(before>1000);
+      await raw.press('Shift+ArrowLeft');await settled(page);
+      assert.deepEqual(await raw.evaluate(node=>({start:node.selectionStart,end:node.selectionEnd,value:node.value})),{start:longDraft.length,end:longDraft.length+1,value:longDraft+'x'});
+      const after=await page.locator('.records-pane').evaluate(node=>node.scrollTop);
+      assert.ok(Math.abs(after-before)<=1,`Shift selection moved the viewport from ${before} to ${after}`);
+      const passive=await page.evaluate(()=>{
+        const pane=document.querySelector('.records-pane');pane.scrollTop=1500;
+        const before=pane.scrollTop;layout.refresh();return {before,after:pane.scrollTop};
+      });
+      assert.equal(passive.before,1500);assert.equal(passive.after,1500,'Passive refresh must retain the reading position with a noncollapsed selection');
+      assert.deepEqual(errors,[]);
+    } finally {await browser.close();}
+  });
+
   test(`${name}: live and raw drafts grow and shrink without an inner scrollbar or text/selection changes`, async () => {
     const browser = await engine.launch({ headless: true });
     try {

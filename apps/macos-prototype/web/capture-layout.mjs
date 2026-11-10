@@ -45,7 +45,7 @@ export function createCaptureLayout({ getIdentity }) {
     if (raw && !raw.hidden && raw.getClientRects().length) {
       // Reset the measurement constraint so deletion can shrink as well as grow.
       // All writes are geometry only; the textarea value and range stay intact.
-      const previous = raw.style.height;
+      const previous = raw.style.height, scrollTop = state.pane.scrollTop;
       raw.style.height = '0px';
       const style = state.window.getComputedStyle(raw);
       const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
@@ -53,6 +53,11 @@ export function createCaptureLayout({ getIdentity }) {
       const next = Math.ceil(height) + 'px';
       raw.style.height = previous === next ? previous : next;
       raw.scrollTop = 0;
+      // The temporary collapse can clamp the outer viewport to zero. Restore
+      // its position after expansion, including when a selected range means
+      // caret reveal is intentionally inactive. Actual deletion still clamps
+      // naturally to the new content extent.
+      state.pane.scrollTop = scrollTop;
     }
     if (state.reveal) { state.reveal = false; revealCaret(state); }
   }
