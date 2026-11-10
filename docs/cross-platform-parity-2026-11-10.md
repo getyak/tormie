@@ -1,5 +1,7 @@
 # Cross-platform parity — November 10, 2026
 
+Review draft: [PR #57](https://github.com/getyak/tormie/pull/57).
+
 Implementation combines the accepted note-first Mac client and account Agent interface in `codex/cross-platform-parity-20261110`. Web and Mac retain their existing shells and consume the same account workspace modules. iOS continues to use SwiftUI and the same authoritative account API. This document describes source behavior, not an App Store, TestFlight or production-service release.
 
 ## Capability and ownership

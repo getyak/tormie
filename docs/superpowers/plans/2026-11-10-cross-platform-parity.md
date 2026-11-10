@@ -74,4 +74,4 @@ English-first UI/documents. No new frameworks/hosts/paid CI. Origin/account UUID
 
 - [x] Run `npm run check`, `npm test`, complete Mac tests, Mac bundle build/signature and relevant iOS tests/simulator build.
 - [x] Inspect synthetic Web/Mac UI in real browser/native windows, run a broad independent correctness/security review and fix findings.
-- [ ] Maintain a capability/evidence matrix with explicit remaining gates. Commit reviewable changes, create the PR, and report distribution/service state separately from code validation.
+- [x] Maintain a capability/evidence matrix with explicit remaining gates. Commit reviewable changes, create the PR, and report distribution/service state separately from code validation.
