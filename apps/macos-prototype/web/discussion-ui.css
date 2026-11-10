@@ -68,3 +68,21 @@
   .record .record-actions .icon-button:not(:last-child) { display:none; }
   .record-top time { white-space:nowrap; }
 }
+.discussion-source em { flex:none;font-size:10px;font-style:normal;color:#657c60; }
+@media (max-height:420px) {
+  .inspector .inspector-heading { padding:9px 14px 7px; }
+  .discussion-header { gap:7px; }
+  .discussion-identity { flex:1;gap:8px; }
+  .discussion-identity h2 { white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:13px;line-height:17px; }
+  .discussion-identity p { font-size:10px;line-height:12px;margin-top:1px; }
+  .discussion-avatar { width:27px;height:27px; }
+  .discussion-source { margin-top:7px;padding:5px 8px;min-height:26px; }
+  .inspector #thread-select { min-height:23px;height:23px;margin-top:5px;padding:3px 6px; }
+  .inspector .conversation { padding:2px 14px 8px; }
+  .inspector .reply-wrap { padding:5px 10px 9px;max-height:55%;min-height:0; }
+  .inspector .reply-composer { padding:8px 10px; }
+  .inspector .reply-composer textarea { height:30px;min-height:28px;max-height:65px;margin-bottom:3px; }
+  .inspector .reply-hint { display:none; }
+  .inspector .mention-recipient { max-width:100%; }
+  .inspector .reply-composer .notice { max-height:55px;overflow:auto; }
+}

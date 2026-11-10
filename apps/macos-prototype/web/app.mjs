@@ -84,7 +84,7 @@ let cardMenuRequest=0;
 const cardOwner=()=>JSON.stringify([app.state?.workspaceKey,app.state?.account?.generation]);
 const sidebarLayout=createSidebarLayout({getIdentity:cardOwner});
 const captureLayout=createCaptureLayout({getIdentity:cardOwner});
-const discussionLayout=createDiscussionLayout({getIdentity:cardOwner,onClose:closeDiscussion});
+const discussionLayout=createDiscussionLayout({getIdentity:cardOwner,onClose:closeDiscussion,isComposing:()=>composing});
 function closeDiscussion(){app.hideInspector=true;render();document.getElementById(app.discussionOpener)?.focus({preventScroll:true});}
 const inlineEditor=createInlineCardEditor({getIdentity:cardOwner,getRecord:findRecord,saveRecord:(id,payload)=>api('records/'+encodeURIComponent(id),payload,'PATCH'),storage:()=>app.state?.account?.status==='signed_in'?accountWorkspace().cardEdits:null,onChange:()=>render(),onSaved:state=>{if(state.records.some(item=>(findRecord(item.id)?.version||0)>item.version))render();else updateState(state);void api('state').then(updateState).catch(()=>{});void refreshView();toast('Edit saved.');},icon,escape:esc});
 const cardMenu=createCardMenu({getIdentity:cardOwner,icon,onAction:async(action,item,context)=>{
@@ -375,12 +375,20 @@ async function openResearchSource(ref,offset=0) {
   renderModal();
 }
 
+function discussionSource(item=record(),thread=currentThread()) {
+  const version=thread?.recordVersion??item?.version,layer=thread?.sourceLayer||'original_text';
+  const frozen=typeof thread?.originalText==='string'?thread.originalText:undefined;
+  const text=frozen!==undefined?frozen:layer==='original_text'?(version===item?.version?item?.text:item?.versions?.find(value=>value.version===version)?.text):undefined;
+  const name=layer==='derived_transcript'?'Derived transcript':layer==='original_text'?'Original note':'Source text';
+  return {text,version,layer,name,inspect:layer==='original_text'?'Inspect original':'Inspect '+name.toLowerCase()};
+}
+
 function inspector() {
   const item=record();if(!item)return '';
   const thread=currentThread(),recipient=thread&&agent(thread.agentId),latest=thread&&runForThread(thread.id);
   const allThreads=app.state.threads.filter(value=>value.recordId===item.id);
-  const title=(thread?.originalText??item.text).split('\n').find(line=>line.trim())?.replace(/^#{1,6}\s+/,'').slice(0,160)||'Original note';
-  const source='<button id="discussion-source" class="discussion-source" data-action="source" aria-label="Inspect original" title="Inspect original · version '+esc(thread?.recordVersion??item.version)+'">'+icon('file',14)+'<span>'+esc(title)+'</span><b>v'+esc(thread?.recordVersion??item.version)+'</b></button>';
+  const sourceInfo=discussionSource(item,thread),title=sourceInfo.text===undefined?'Source unavailable':sourceInfo.text.split('\n').find(line=>line.trim())?.replace(/^#{1,6}\s+/,'').slice(0,160)||'Empty source';
+  const source='<button id="discussion-source" class="discussion-source" data-action="source" aria-label="'+esc(sourceInfo.inspect)+'" title="'+esc(sourceInfo.name)+' · version '+esc(sourceInfo.version)+'">'+icon('file',14)+(sourceInfo.layer==='derived_transcript'?'<em>Transcript</em>':'')+'<span>'+esc(title)+'</span><b>v'+esc(sourceInfo.version)+'</b></button>';
   const menu='<details class="discussion-actions" data-keep="discussion-actions-'+esc(thread?.id||item.id)+'"><summary id="discussion-actions" aria-label="Conversation actions" title="Conversation actions">'+icon('more',18)+'</summary><div>'+(thread&&!active(latest)?button('ask-again','Ask again','subtle'):'')+button('invite','Invite another','subtle')+'</div></details>';
   const header='<div class="discussion-header"><div class="discussion-identity"><span class="discussion-avatar">'+(recipient?agentIdentityMarkup(recipient):icon('agents',22))+'</span><div><h2>'+esc(recipient?.name||'Agent discussion')+'</h2><p>'+esc(recipient?(recipient.kind==='tormie'?'In your account':'On this Mac'):'Replies stay with this note')+'</p></div></div><div class="discussion-controls">'+menu+iconButton('close-inspector','close','Close record discussion','id="discussion-close"')+'</div></div>';
   const threadSelect=allThreads.length>1?'<select id="thread-select" aria-label="Record conversation">'+allThreads.map(value=>'<option value="'+esc(value.id)+'" '+(value.id===thread?.id?'selected':'')+'>'+esc(agent(value.agentId)?.name)+(value.agentRevision!==agent(value.agentId)?.revision?' · earlier setup':'')+(value.recordVersion!==item.version?' · earlier version '+value.recordVersion:'')+'</option>').join('')+'</select>':'';
@@ -468,16 +476,17 @@ function render() {
   for (const key of disclosures) { const el = document.querySelector('details[data-keep="' + key + '"]'); if (el) el.open = true; }
   for (const [cls, top, atBottom] of scrolls) { const el = [...document.querySelectorAll('.conversation,.records-pane,.record-scroll,.capture-dock,.full-pane,.setup,.sidebar-scroll')].find(item => item.className === cls); if (el) el.scrollTop = cls === 'conversation' && threadChanged ? 0 : cls === 'conversation' && atBottom ? el.scrollHeight : top; }
   if(app.revealReply){const pane=$('#conversation'),message=pane&&[...pane.querySelectorAll('[data-reply-run]')].find(node=>node.dataset.replyRun===app.revealReply);if(message)pane.scrollTop=Math.max(0,pane.scrollTop+message.getBoundingClientRect().top-pane.getBoundingClientRect().top-12);app.revealReply=null;}
-  if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
+  if (focusId && (app.modal?.type!=='source'||focused?.closest?.('#overlay')) && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
   restoreRecordScroll();
   refreshRouting(); refreshMentionPicker();
   renderModal();
-  if (focusId && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
+  if (focusId && (app.modal?.type!=='source'||focused?.closest?.('#overlay')) && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
   if (focused?.isConnected && focused.closest?.('#overlay')) focused.focus({preventScroll:true});
   for (const [id,top] of textareaScrolls) { const el=document.getElementById(id); if(el) el.scrollTop=top; }
 }
 
 function renderModal() {
+  const sourceFocus=document.activeElement?.closest?.('#overlay')?document.activeElement.id:null;
   const value = app.modal; if (!value) { $('#overlay').innerHTML = ''; return; }
   let title; let body; let footer = ''; let cls = '';
   let resultKey;
@@ -525,9 +534,10 @@ function renderModal() {
   } else if (value.type === 'account-memory-sources') {
     title='Account Memory sources'; const sources=app.state.runs.find(item=>item.id===value.runId)?.memorySources||[]; body='<p class="muted">Saved Memory used for this reply, separate from the card you selected. Correct or disable saved Memory in your Tormie account settings.</p>'+sources.map(ref=>'<div class="detail-row"><label>Original · version '+esc(ref.version)+'</label><div class="source-original">'+esc(ref.quote)+'</div><p class="helper">Record '+esc(ref.record_id)+'</p></div>').join('');
   } else if (value.type === 'source') {
-    title = 'Original record'; const item = record(); const thread = currentThread();
-    body = '<p class="small muted">' + date(item.createdAt) + ' · version ' + (thread?.recordVersion || item.version) + (item.synthetic ? ' · Synthetic example' : '') + '</p><div class="source-original">' + esc(thread?.originalText || item.text) + '</div><p class="helper" style="margin-top:25px">Agent replies and files are kept separately from this original.</p>';
-    footer = button('copy-source', icon('copy', 14) + ' Copy original') + button('edit-record', 'Edit record');
+    const item=record(),source=discussionSource(item);
+    title=source.layer==='original_text'?'Original record':source.name;
+    body='<p class="small muted">'+esc(source.name)+' · version '+esc(source.version)+(item.synthetic?' · Synthetic example':'')+'</p><div class="source-original">'+esc(source.text??'This source version is unavailable in this view.')+'</div><p class="helper" style="margin-top:25px">Agent replies and files are kept separately from this source.</p>';
+    footer=button('copy-source',icon('copy',14)+' '+(source.layer==='derived_transcript'?'Copy transcript':source.layer==='original_text'?'Copy original':'Copy source'),'','id="source-copy" '+(source.text===undefined?'disabled':''))+button('edit-record','Edit current note','','id="source-edit"');
   } else if (value.type === 'edit-record') {
     title = 'Edit record'; body = '<p class="muted">Save a new version. Earlier replies keep their original source.</p><textarea class="field" id="edit-record" style="margin-top:20px;min-height:170px">' + esc(value.editText ?? record().pendingEdit?.text ?? record().text) + '</textarea>'; footer = button('save-edit', 'Save new version', 'primary');
   } else if (value.type === 'review-original') {
@@ -545,7 +555,8 @@ function renderModal() {
     title = 'Pi on My Mac'; body = '<div class="detail-row"><label>Connection</label><p>' + (app.state.host.connected ? 'RPC connection checked' : 'Not connected') + '</p></div><div class="detail-row"><label>Pi version</label><p>' + esc(app.state.host.version || 'Not found') + '</p></div><div class="detail-row"><label>Selected model</label><p>' + esc(app.state.host.modelName || 'Unavailable') + '</p></div><p class="helper">Connection checked means Pi responds. A confirmed reply requires a successful model run. Pi replies and files remain local to this workspace.</p>';
     footer = button('discover-again', 'Check connection', 'primary', app.state.host.checking ? 'disabled' : '');
   }
-  $('#overlay').innerHTML = '<div class="modal-backdrop"><section class="modal ' + cls + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="modal-head"><h2>' + esc(title) + '</h2>' + iconButton('close-modal', 'close', 'Close dialog') + '</div>' + body + '<div class="modal-footer">' + footer + '</div></section></div>';
+  $('#overlay').innerHTML = '<div class="modal-backdrop"><section class="modal ' + cls + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="modal-head"><h2>' + esc(title) + '</h2>' + iconButton('close-modal', 'close', 'Close dialog',value.type==='source'?'id="source-close"':'') + '</div>' + body + '<div class="modal-footer">' + footer + '</div></section></div>';
+  if(value.type==='source')(document.getElementById(sourceFocus)||document.getElementById('source-close'))?.focus({preventScroll:true});
   if(resultKey){const modal=document.querySelector('.record-result-modal');modal.dataset.resultKey=resultKey;modal.querySelector('[data-action="close-modal"]').focus({preventScroll:true});}
   if (value.type.startsWith('cap-')) {
     const fresh = document.querySelector('#overlay form');
@@ -811,7 +822,7 @@ document.addEventListener('click', async event => {
   const control = event.target.closest('[data-action]');
   if (!control) {
     const card = event.target.closest('[data-record]'); const row = event.target.closest('[data-run]');
-    if (card && !event.target.closest('.record-body,audio,video,a') && !window.getSelection()?.toString()) { app.selectedRecord = card.dataset.record; app.selectedThread = null; app.reply = ''; render(); }
+    if (card && !event.target.closest('.record-body,audio,video,a') && !window.getSelection()?.toString()) { app.selectedRecord = card.dataset.record; app.selectedThread = null; render(); }
     if (row) { const run = app.state.runs.find(item => item.id === row.dataset.run); app.selectedRecord = run.recordId; app.selectedThread = run.threadId; app.page = 'records'; app.hideInspector = false; render(); }
     return;
   }
@@ -904,16 +915,28 @@ document.addEventListener('click', async event => {
       const envelope=composerEnvelope('reply');if(!envelope.recipient_agent_ids.length)throw new Error('Choose an Agent with @ before sending.');
       const submitted=app.reply,signature=JSON.stringify(app.replyEnvelope),key=JSON.stringify([app.state.workspaceKey,thread.id,submitted,envelope]);
       if(app.replySend?.key!==key)app.replySend={key,receipt:crypto.randomUUID()};app.busy=true;
-      try {const result=await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,...envelope});app.state=result.state;if(app.reply===submitted&&JSON.stringify(app.replyEnvelope)===signature){app.reply='';app.replyEnvelope={...envelope,mentions:[]};app.replySend=null;replyDrafts.delete(thread.id);}if(result.threadId)app.selectedThread=result.threadId;app.revealReply=result.runId;app.mentionQuery=null;}finally{app.busy=false;render();}
+      try {
+        const result=await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,...envelope});
+        const ownsVisibleDraft=app.renderedThread===thread.id;
+        const submittedDraft=ownsVisibleDraft?{text:app.reply,envelope:app.replyEnvelope}:replyDrafts.get(thread.id);
+        if(submittedDraft?.text===submitted&&JSON.stringify(submittedDraft.envelope)===signature){
+          replyDrafts.delete(thread.id);
+          if(ownsVisibleDraft){app.reply='';app.replyEnvelope={...envelope,mentions:[]};}
+          if(app.replySend?.key===key)app.replySend=null;
+        }
+        const stillViewing=app.page==='records'&&app.selectedRecord===thread.recordId&&ownsVisibleDraft;
+        app.state=result.state;
+        if(stillViewing){if(result.threadId)app.selectedThread=result.threadId;app.revealReply=result.runId;app.mentionQuery=null;}
+      }finally{app.busy=false;render();}
     }
-    if (action === 'source') { if (control.dataset.id) { app.selectedRecord = control.dataset.id; app.selectedThread = null; } app.modal = { type: 'source' }; render(); }
-    if (action === 'edit-record') { const selected=record();app.modal=null;renderModal();void inlineEditor.start(selected); }
+    if (action === 'source') { if (control.dataset.id) { app.selectedRecord = control.dataset.id; app.selectedThread = null; } app.modal = { type: 'source',returnFocus:control.id||app.discussionOpener }; render(); }
+    if (action === 'edit-record') { const selected=record();app.modal=null;if(document.querySelector('.workspace')?.dataset.discussionMode==='overlay'){app.hideInspector=true;render();}else renderModal();void inlineEditor.start(selected); }
     if (action === 'review-original') { app.selectedRecord = control.dataset.id; const value = record(); app.modal = {type:'review-original',recordId:value.id,draft:value.pendingOriginal ?? value.pendingEdit?.text ?? value.text}; renderModal(); }
     if (action === 'recover-original') { const result = await api('records/' + app.modal.recordId + '/recover', {text:app.modal.draft}); app.state = result.state; app.selectedRecord = result.recordId; app.modal = null; void refreshView(); render(); }
     if (action === 'review-edit') { app.selectedRecord = control.dataset.id; const value = record(); if (value.pendingEdit?.status === 'conflict') app.modal = {type:'review-edit',recordId:value.id,version:value.version,currentText:value.text,draft:value.pendingEdit.text}; else app.modal = {type:'source'}; renderModal(); }
     if (action === 'resolve-edit') { const value = app.modal; app.state = await api('records/' + value.recordId + '/resolve-edit', {text:value.draft,expectedVersion:value.version}); app.modal = null; render(); }
     if (action === 'save-edit') { app.state = await api('records/' + record().id, { text: $('#edit-record').value, expectedVersion: app.modal.expectedVersion }, 'PATCH'); app.modal = null; toast('New version saved. Earlier replies retain their source.'); render(); }
-    if (action === 'copy-source') { await navigator.clipboard.writeText(currentThread()?.originalText || record().text); toast('Original copied.'); }
+    if (action === 'copy-source') { const source=discussionSource();if(source.text===undefined)throw new Error('This source version is unavailable in this view.');await navigator.clipboard.writeText(source.text);toast(source.name+' copied.'); }
     if (action === 'artifact') { app.modal = { type: 'artifact', loading: true }; renderModal(); const result = await api('artifacts/' + control.dataset.id); app.modal = { type: 'artifact', ...result }; renderModal(); }
     if (action === 'copy-artifact') { await navigator.clipboard.writeText(app.modal.text); toast('File text copied.'); }
     if (action === 'reveal-artifact') { if (native) await nativeRequest('reveal', { artifactId: app.modal.id }); else toast('Local file: ' + app.modal.localPath); }
@@ -972,6 +995,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Enter' && event.target.matches('[data-record],[data-run],[role=button]')) event.target.click();
   if (event.key === 'Tab' && app.modal) {
     const controls = [...document.querySelectorAll('.modal button:not(:disabled),.modal input,.modal textarea,.modal select')];
+    if(app.modal.type==='source'&&controls.length){event.preventDefault();const index=controls.indexOf(document.activeElement),next=index<0?(event.shiftKey?controls.length-1:0):(index+(event.shiftKey?-1:1)+controls.length)%controls.length;controls[next].focus({preventScroll:true});return;}
     const first = controls[0], last = controls.at(-1);
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }

@@ -1,6 +1,6 @@
 # Resizable Notes and Focused Discussion Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Let the owner resize notes and AI freely and read a calmer, complete conversation.
 
@@ -31,11 +31,11 @@
 
 **Interfaces:** Produces `createDiscussionLayout({getIdentity,onClose})` with `attach(workspace), reset(), dispose()`. Uses direct children `[data-discussion-resize]`, `[data-discussion-scrim]`, `.records-pane`, `.inspector`; publishes `data-discussion-mode`, `data-discussion-dragging` and resize-end event. App consumes drag state to defer same-owner render.
 
-- [ ] Write browser tests for default ratio, actual pointer/keyboard resize, persisted ratio, Escape/pointercancel, native reply retention under SSE and narrow overlay close; owner transition restores body selection.
-- [ ] Run `node --test --test-concurrency=1 apps/macos-prototype/tests/discussion-ui.test.mjs`; expect failure because separator absent.
-- [ ] Implement layout controller, scoped CSS and app lifecycle integration, preserving mounted inputs during geometry.
-- [ ] Run the same tests; expect PASS in Chromium and WebKit.
-- [ ] Commit scoped implementation and tests.
+- [x] Write browser tests for default ratio, actual pointer/keyboard resize, persisted ratio, Escape/pointercancel, native reply retention under SSE and narrow overlay close; owner transition restores body selection.
+- [x] Run `node --test --test-concurrency=1 apps/macos-prototype/tests/discussion-ui.test.mjs`; expect failure because separator absent.
+- [x] Implement layout controller, scoped CSS and app lifecycle integration, preserving mounted inputs during geometry.
+- [x] Run the same tests; expect PASS in Chromium and WebKit.
+- [x] Commit scoped implementation and tests.
 
 ### Task 2: Focus the conversation and deliver
 

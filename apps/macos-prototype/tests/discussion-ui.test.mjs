@@ -49,9 +49,9 @@ for(const engine of [chromium,webkit]){
     const inspector=page.locator('.inspector');assert.equal(await inspector.getByText('On this record',{exact:true}).count(),0);
     await inspector.locator('.markdown').getByText('The final synthetic recommendation is visible.',{exact:true}).waitFor({state:'visible'});
     assert.equal(await inspector.getByText('Read full reply',{exact:true}).count(),0);assert.equal(await inspector.locator('.message-head strong').count(),0);
-    assert.equal(await inspector.getByRole('button',{name:'Inspect original',exact:true}).count(),1);await inspector.locator('.discussion-source').getByText('v1',{exact:true}).waitFor();
+    assert.equal(await inspector.getByRole('button',{name:'Inspect derived transcript',exact:true}).count(),1);await inspector.locator('.discussion-source').getByText('v1',{exact:true}).waitFor();
     assert.equal(await inspector.getByText('Account setup v2',{exact:true}).isVisible(),false);await inspector.locator('.message-details > summary').click();await inspector.getByText('Account setup v2',{exact:true}).waitFor();
-    await inspector.getByRole('button',{name:'Inspect original',exact:true}).click();await page.locator('.source-original').getByText(old,{exact:true}).waitFor();await page.keyboard.press('Escape');
+    await inspector.getByRole('button',{name:'Inspect derived transcript',exact:true}).click();await page.locator('.source-original').getByText(old,{exact:true}).waitFor();await page.keyboard.press('Escape');
     assert.equal(await page.locator('#record-work-completed .feedback-preview').isVisible(),false);assert.equal(await page.locator('#record-work-working .feedback-preview').isVisible(),true);
     await inspector.locator('.discussion-actions > summary').click();await inspector.getByRole('button',{name:'Invite another',exact:true}).waitFor();await page.keyboard.press('Escape');assert.equal(await inspector.locator('.discussion-actions').getAttribute('open'),null);
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
