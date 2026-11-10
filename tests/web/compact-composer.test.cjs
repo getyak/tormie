@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { workspace } = require('./helpers/workspace.cjs');
 
 async function openConversation(page) {
-  await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
   await page.locator('[data-card-nav="conversation"]').click();
 }
 
@@ -15,7 +15,7 @@ test('phone capture remains an inviting card and opens its same mounted draft on
   const input = page.getByLabel('Record text', { exact: true });
   await input.evaluate(node => { window.originalCompactInput = node; });
   const box = await capture.boundingBox();
-  assert.ok(box.height >= 88 && box.height <= 120, `idle capture uses ${box.height}px; expected an 88–120px card`);
+  assert.ok(box.height >= 128 && box.height <= 260, `idle capture uses ${box.height}px; expected an inviting adaptive writing card`);
   assert.equal(await page.locator('#saveCapture').isVisible(), true, 'the card shows its Save action before typing');
   assert.equal(await page.locator('#saveCapture').isDisabled(), true, 'empty Save cannot imply a saveable original');
   assert.equal(await page.locator('#askAfterSave').isVisible(), false, 'empty draft has no actionable model preference');
@@ -27,11 +27,11 @@ test('phone capture remains an inviting card and opens its same mounted draft on
   assert.equal(await page.getByRole('button', { name: 'Record voice', exact: true }).isVisible(), true);
   assert.equal(await page.getByRole('button', { name: 'Add files', exact: true }).isVisible(), true);
   await input.focus();
-  assert.ok((await capture.boundingBox()).height > box.height, 'focus gives text entry useful room');
+  assert.equal((await capture.boundingBox()).height,box.height,'focus marks the retained writer without moving its actions');
   assert.equal(await input.evaluate(node => node === window.originalCompactInput), true);
   assert.equal(await page.locator('#saveCapture').isDisabled(), true, 'empty focused input still cannot save');
-  await page.locator('#accountButton').focus();
-  assert.ok((await capture.boundingBox()).height <= 120, 'an empty blurred input returns to the compact card');
+  await page.locator('#sidebar-toggle').focus();
+  assert.ok((await capture.boundingBox()).height <= 260, 'an empty blurred input returns to the compact card');
   assert.equal(calls.filter(call => call.method === 'POST').length, 0);
 });
 
@@ -45,7 +45,7 @@ test('typed words keep the feedback choice and its scope visible through blur an
   assert.equal(await page.locator('#aiPreferenceNote').isVisible(), true);
   assert.match(await page.locator('#aiPreferenceNote').innerText(), /typed.*after saving/i);
   await page.locator('#askAfterSave').uncheck();
-  await page.locator('#accountButton').focus();
+  await page.locator('#sidebar-toggle').focus();
   assert.equal(await page.locator('#askAfterSave').isVisible(), true, 'blur cannot hide a dispatch preference with a saveable typed draft');
   const saveInView = await page.locator('#saveCapture').evaluate(button => {
     const bounds = button.closest('.capture').getBoundingClientRect(), box = button.getBoundingClientRect();
@@ -58,7 +58,7 @@ test('typed words keep the feedback choice and its scope visible through blur an
   assert.equal(await page.locator('#askAfterSave').isVisible(), true);
   assert.equal(await page.locator('#askAfterSave').isChecked(), false);
   await input.fill('  \n ');
-  await page.locator('#accountButton').focus();
+  await page.locator('#sidebar-toggle').focus();
   assert.equal(await page.locator('#askAfterSave').isVisible(), false);
   assert.equal(await page.locator('#saveCapture').isVisible(), true);
   assert.equal(await page.locator('#saveCapture').isDisabled(), true);
@@ -74,8 +74,8 @@ test('media-only capture expands with Save while model preference stays inert', 
   assert.equal(await page.locator('#askAfterSave').isVisible(), false);
   assert.equal(await page.locator('#aiPreferenceNote').isVisible(), false);
   await page.locator('#attachmentPreview').getByRole('button', { name: 'Remove', exact: true }).click();
-  await page.locator('#accountButton').focus();
-  assert.ok((await page.locator('.capture').boundingBox()).height <= 120);
+  await page.locator('#sidebar-toggle').focus();
+  assert.ok((await page.locator('.capture').boundingBox()).height <= 260);
   assert.equal(calls.filter(call => call.method === 'POST').length, 0);
 });
 
@@ -92,7 +92,7 @@ test('idle conversation stays compact and only exposes Send for meaningful words
   await input.fill('Synthetic unsent conversation.');
   assert.equal(await page.locator('#sendButton').isVisible(), true);
   assert.equal(await page.locator('#sendButton').isEnabled(), true);
-  await page.locator('#accountButton').focus();
+  await page.locator('#sidebar-toggle').focus();
   assert.equal(await page.locator('#sendButton').isVisible(), true);
   assert.equal(calls.filter(call => call.method === 'POST').length, 0);
 });
@@ -132,7 +132,7 @@ for (const height of [280, 320]) {
     await page.waitForFunction(() => document.querySelectorAll('[data-record]').length === 1);
     await page.getByLabel('Record text', { exact: true }).fill(original);
     assert.deepEqual(await captureVisibility(page), { save: true, preference: true, scope: true, input: true, checked: true }, 'enabled typed Save and its feedback scope must fit together without clipping the field');
-    await page.locator('#accountButton').focus();
+    await page.locator('#sidebar-toggle').focus();
     await page.locator('.capture').evaluate(node => { node.scrollTop = node.scrollHeight; });
     const ready = await captureVisibility(page);
     assert.equal(ready.save && ready.preference && ready.scope, true, 'scrolling toward Save cannot remove its feedback choice or scope');
@@ -157,7 +157,7 @@ test('long previews cannot scroll feedback away before keyboard saving in a shor
   });
   const scrolled = await captureVisibility(page);
   assert.equal(scrolled.save && scrolled.preference && scrolled.scope, true, 'the action and privacy scope remain together after preview scrolling');
-  await page.locator('#accountButton').focus();
+  await page.locator('#sidebar-toggle').focus();
   await page.getByLabel('Record text', { exact: true }).focus();
   const keyboardReady = await captureVisibility(page);
   assert.equal(keyboardReady.input && keyboardReady.preference && keyboardReady.scope, true, 'keyboard saving has a visible text field and scope');

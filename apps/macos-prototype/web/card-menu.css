@@ -1,19 +1,2 @@
-.card-menu{position:fixed;z-index:10020;box-sizing:border-box;width:276px;max-width:calc(100vw - 16px);overflow-y:auto;padding:6px;background:#fff;color:#292929;border:1px solid #e6e6e2;border-radius:12px;box-shadow:0 10px 36px #20251e24,0 2px 7px #20251e0a;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overscroll-behavior:contain}
-.card-menu button{display:flex;align-items:center;gap:12px;width:100%;min-height:34px;padding:7px 10px;border:0;border-radius:6px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer;white-space:nowrap}
-.card-menu button:hover,.card-menu button:focus-visible{background:#f1f2ef;outline:0}
-.card-menu button:disabled{color:#a0a09a;cursor:default;background:transparent}
-.card-menu button.card-menu-danger{color:#bd4f49}
-.card-menu button.card-menu-danger:disabled{color:#bc9692}
-.card-menu-icon{width:18px;height:18px;display:grid;place-items:center;flex-shrink:0;color:#73736f}
-.card-menu-icon svg{width:17px;height:17px}
-.card-menu-danger .card-menu-icon{color:inherit}
-.card-menu-arrow{margin-left:auto;color:#8b8b85;font-size:19px;line-height:1}
-.card-menu [role=separator]{height:1px;margin:5px 3px;background:#ebebe7}
-.card-menu-meta{display:flex;flex-direction:column;gap:5px;margin:6px -6px -6px;padding:11px 16px;border-top:1px solid #e9e9e5;color:#8a8a84;font-size:11px;line-height:1.4;background:#fcfcfb}
-.card-menu-sub{width:228px;z-index:10021}
-.record-pinned{display:inline-flex;align-items:center;gap:5px;color:#73736f;font-size:11px}
-.record-pinned svg{width:12px;height:12px}
-.card-related-list{display:flex;flex-direction:column;gap:14px;margin:18px 0}
-.card-related-note{display:block;text-align:left;border:1px solid #e9e9e5;border-radius:9px;background:#fafaf8;padding:13px;color:inherit;font:inherit;cursor:pointer}
-.card-related-note p{white-space:pre-wrap;font-size:14px;line-height:1.6;margin:0 0 7px}
-.card-related-note span{font-size:11px;color:#808079}
+/* Shared desktop action menu. */
+@import url('/desktop-card-menu.css');

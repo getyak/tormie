@@ -6,8 +6,10 @@ import { createDesktopWorkspace } from './desktop-workspace.mjs';
 import { openShareStudio } from './share-studio.mjs';
 import { noteDocument, conversationDocument } from './share-core.mjs';
 
+export function sharedWorkspaceAvailable(config={}){const c=config.capabilities||{};if(Object.hasOwn(c,'shared_workspace'))return c.shared_workspace===true;return config.auth?.identity_policy==='email-scoped-v1'&&c.agent_module===true&&c.agent_space===true&&c.identity_context===true&&c.record_tags===true;}
+
 const stamp=value=>value?JSON.stringify([value.origin,value.userId,value.generation]):'';
-export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSaved,onQueued,onSignOut,onMoreSettings,onError=()=>{}}) {
+export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSaved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError=()=>{}}) {
   const getIdentity=()=>{const state=getState();return state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null;};
   const request=async(path,options={})=>{
     const identity=getIdentity(),snapshot=stamp(identity),expected=options.identity;
@@ -17,6 +19,11 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
     return result;
   };
   const drafts=new WorkspaceDrafts({getIdentity});
+  let writingQueue=Promise.resolve(),writingRevision=0,writingLease=null;
+  function keepWritingDraft(text){const owner=stamp(getIdentity()),token=++writingRevision,value={text,key:crypto.randomUUID()};writingLease={...value,owner};writingQueue=writingQueue.catch(()=>{}).then(async()=>{if(!owner||owner!==stamp(getIdentity())||token!==writingRevision)return;await drafts.save('desktop-inline-record',value);}).catch(onError);return writingQueue;}
+  function writingDraftLease(text){return writingLease?.owner===stamp(getIdentity())&&(text===undefined||writingLease.text===text)?{...writingLease}:null;}
+  function ownsWritingDraft(lease){return !!lease&&lease.owner===stamp(getIdentity())&&lease.owner===writingLease?.owner&&lease.key===writingLease?.key;}
+  async function clearWritingDraft(lease){if(!ownsWritingDraft(lease))return;await writingQueue;if(!ownsWritingDraft(lease))return;const result=await drafts.remove('desktop-inline-record',{expectedKey:lease.key});if(ownsWritingDraft(lease)&&result?.removed)writingLease=null;return result;}
   const saved=(receipt,item)=>{onSaved?.(receipt,item);void acknowledgeFirstRecord({request,drafts,getIdentity},receipt,item).catch(onError);};
   let studio=null,shareMonitor=null,shareRevision=0;
   const clearStudio=()=>{shareRevision++;clearInterval(shareMonitor);shareMonitor=null;const previous=studio;studio=null;previous?.dispose();};
@@ -34,14 +41,18 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
   };
   const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity})});
   const availableCaptions=()=>getState().config?.voice?.live_captions===true?{...liveCaptions,enabled:true}:null;
-  const desktop=createDesktopWorkspace({request,getIdentity,drafts,sharing,onSaved:saved,onQueued,onSignOut,onMoreSettings,onError,linkProvider,source:'web',
+  const desktop=createDesktopWorkspace({request,getIdentity,drafts,sharing,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'web',
     liveCaptions:()=>availableCaptions(),capabilities:()=>({...getState().config?.capabilities,liveCaptions:availableCaptions()}),openExternal:url=>window.open(url,'_blank','noopener,noreferrer')});
   return {
+    keepWritingDraft,writingDraftLease,ownsWritingDraft,clearWritingDraft,
+    async restoreWritingDraft(){const owner=stamp(getIdentity());if(!owner)return null;const value=await drafts.read('desktop-inline-record');if(owner!==stamp(getIdentity()))return null;if(value?.key)writingLease={...value,owner};return value;},
+    async recoverCardDrafts(){const owner=stamp(getIdentity()),records=[];for(const key of await drafts.keys('account-record-edit:')){const id=key.slice('account-record-edit:'.length);if(!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id))continue;const value=await drafts.read(key);if(stamp(getIdentity())!==owner)throw new Error('The account changed.');if(typeof value?.text==='string'&&Number.isSafeInteger(value.expectedVersion)&&value.expectedVersion>0)records.push({id,text:value.text,version:value.expectedVersion,inlineUnavailable:true});}return records;},
+    cardEdits:{read:key=>drafts.read(key),save:(key,value)=>drafts.save(key,value),remove:(key,options)=>drafts.remove(key,options)},
     open:(kind,detail)=>desktop.open(kind,detail),
     async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;const conversation=await desktop.open('conversation');if(stamp(identity)===stamp(getIdentity()))await conversation?.reference(source,{identity});},
     shareNote:sharing.shareNote,shareMessages:sharing.shareMessages,
     async prepareBoundary(){await desktop.close();},
     async flush(){const {WorkspaceDelivery}=await import('./workspace-delivery.mjs');const delivery=new WorkspaceDelivery({drafts,request,getIdentity,onChange:event=>{if(event.type==='saved')saved(event.receipt,event.item);}});try{await delivery.flush();}finally{delivery.dispose();}},
-    async dispose(){clearStudio();await desktop.dispose();await drafts.close();},
+    async dispose(){writingRevision++;clearStudio();await desktop.dispose();await writingQueue;await drafts.close();},
   };
 }

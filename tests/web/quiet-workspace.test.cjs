@@ -12,7 +12,7 @@ test('reading starts with records and keeps optional controls behind deliberate 
   assert.equal(await page.locator('#refreshButton').isVisible(), false);
   assert.equal(await page.locator('#connectionAlert').isVisible(), false);
   assert.equal(await page.locator('#outboxSummary').isVisible(), false);
-  assert.equal(await page.getByRole('heading', { name: 'All records', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('heading', { name: 'All records', exact: true }).count(), 0);
   assert.equal(await page.locator('[data-record] [data-reference]').count(), 0);
   await openOriginal(page);
   await page.getByRole('button', { name: 'Reference this version', exact: true }).waitFor();
@@ -43,7 +43,7 @@ test('Escape clears the always-visible search without leaving a delayed active f
 
 test('search shortcuts respect editing, composition and open dialogs', async t => {
   const { page } = await workspace(t, { count: 2 });
-  await page.locator('#accountButton').focus();
+  await page.locator('#sidebar-toggle').focus();
   await page.keyboard.press('/');
   assert.equal(await page.locator('#queryInput').evaluate(node => node === document.activeElement), true);
   await page.keyboard.press('Escape');
@@ -57,13 +57,13 @@ test('search shortcuts respect editing, composition and open dialogs', async t =
   assert.equal(await page.locator('#recordSearch').isVisible(), true);
   assert.equal(await page.locator('#captureInput').evaluate(node => node === document.activeElement), true);
   assert.equal(await page.locator('#captureInput').inputValue(), 'Synthetic draft/');
-  await page.locator('#accountButton').focus();
-  await page.locator('#accountButton').evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, isComposing: true })));
+  await page.locator('#sidebar-toggle').focus();
+  await page.locator('#sidebar-toggle').evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, isComposing: true })));
   assert.equal(await page.locator('#recordSearch').isVisible(), true);
-  assert.equal(await page.locator('#accountButton').evaluate(node => node === document.activeElement), true);
-  await page.locator('#accountButton').evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', { key: '/', keyCode: 229, bubbles: true })));
+  assert.equal(await page.locator('#sidebar-toggle').evaluate(node => node === document.activeElement), true);
+  await page.locator('#sidebar-toggle').evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', { key: '/', keyCode: 229, bubbles: true })));
   assert.equal(await page.locator('#recordSearch').isVisible(), true);
-  assert.equal(await page.locator('#accountButton').evaluate(node => node === document.activeElement), true);
+  assert.equal(await page.locator('#sidebar-toggle').evaluate(node => node === document.activeElement), true);
   await page.locator('#accountButton').click();
   await page.keyboard.press('/');
   await page.keyboard.press('Control+k');
@@ -147,7 +147,7 @@ test('phone navigation stays compact and top capture precedes readable cards', a
 
 test('short keyboard-width navigation has distinct non-overlapping primary targets', async t => {
   const { page } = await workspace(t, { count: 2, viewport: { width: 280, height: 280 } });
-  const targets = await page.evaluate(() => ['#cardNavigationToggle', '#accountButton', '#workspaceOptions > summary'].map(selector => {
+  const targets = await page.evaluate(() => ['#sidebar-toggle', '#workspaceOptions > summary'].map(selector => {
     const box = document.querySelector(selector).getBoundingClientRect(); return { selector, left: box.left, right: box.right, top: box.top, bottom: box.bottom };
   }));
   assert.ok(targets.every(target => target.left >= 0 && target.right <= 280));

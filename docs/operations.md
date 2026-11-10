@@ -20,7 +20,7 @@ The service uses a pinned Node 22 runtime, SQLite WAL with full synchronous comm
 
 The deployment separates source releases from a private `shared/` area containing configuration, database, originals, imports and backups. Secret configuration is permission-restricted and copied over SSH; it is not in Git, client code or URLs. Application logs omit notes, transcripts, tokens and provider response bodies. Temporary acceptance tokens are scoped and expired or revoked independently.
 
-For local development use `npm ci`, copy only the needed blank keys from [.env.example](../.env.example) into an ignored `.env`, then `npm run dev`. There is no default production password or automatic development account. The authorized owner test workspace was provisioned separately without recording its password in repository files.
+For local development use `npm ci`, copy only the needed blank keys from [.env.example](../.env.example) into an ignored `.env`, then `TORMIE_LOCAL_SERVICE=1 npm run dev` for a deliberately independent service. Normal `npm run dev` opens the canonical shared HTTPS workspace without initializing a database. There is no default production password or automatic development account. The authorized owner test workspace was provisioned separately without recording its password in repository files.
 
 The October 30 password-minimum patch is deployed as `20261030-password-six-3a13687d2272`, copied from the previous `20261030-oauth-sealed-5870ac6b58d3` release. Only the Web password validators and service-worker cache version changed. Web registration and password updates now accept six characters, matching the existing server. The previous release remains available for rollback; private configuration and storage retain their separate locations. Local checks passed 222/222 with serial test execution; WebKit auth/workspace checks passed 25 with three platform-specific skips. An earlier concurrent run exposed a navigation resize regression; the local guard now preserves real breakpoint-crossing notifications, and the final complete suite passed.
 
@@ -53,6 +53,12 @@ Provider linking is now limited to the current account's verified email. Authent
 Actual owner linking and signed-out Web sign-ins have passed for both providers. Synthetic checks separately cover cancellation, expired state and identity isolation. Separate private-relay and physical native OAuth/cross-client acceptance remain open; passing a generated-token test is not that acceptance.
 
 ### Local Web preview entrance
+
+As of November 11, normal local Web startup performs a fixed-origin navigation to the canonical shared HTTPS workspace. The browser uses that service's existing HTTP-only cookie and OAuth callbacks. No credentials or API writes are proxied through localhost. `TORMIE_LOCAL_SERVICE=1` is required for an independent development service unless `TORMIE_PUBLIC_URL` explicitly configures an authoritative service. Existing local databases are retained. `TORMIE_SHARED_SERVICE_URL` overrides the handoff destination with a validated HTTPS origin.
+
+Web/Mac desktop presentation lives in the same `apps/web/desktop-*` sources; Mac compatibility entries import those exports. Browser and native authentication/delivery adapters stay platform-owned. The private frontend staging tool is [prepare-private-web-release.mjs](../scripts/prepare-private-web-release.mjs): it checks the exact resident server hash, rejects write-path symlinks and release-local private data, reserves a fresh candidate, and adds fixed public routes while preserving the resident backend. Activation and rollback are separate operator actions.
+
+The following October 30 record describes the earlier, explicitly isolated preview entrance:
 
 The local preview can set `TORMIE_SHARED_SERVICE_URL` to the shared service's HTTPS origin in its ignored `.env`. Google and Apple entrances then open that service's existing registered OAuth flow. Sign-in finishes in the shared workspace; the local email account and local records remain separate. Account linking is offered only for providers configured on the current service.
 

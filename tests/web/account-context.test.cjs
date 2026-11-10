@@ -176,7 +176,7 @@ test('shared original inspection binds asset requests and legacy recovery downlo
   const f = await fixture(t);
   const assetRequests=[];f.page.on('request',request=>{if(/\/api\/v1\/assets\/[a-f\d-]+$/.test(new URL(request.url()).pathname))assetRequests.push(request);});
   await f.page.locator('[data-record="'+f.mediaRecord.id+'"]').locator('[data-card-menu]').click();
-  await f.page.getByRole('menuitem',{name:'Open original',exact:true}).click();
+  await f.page.getByRole('menuitem',{name:'More',exact:true}).click();await f.page.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
   await f.page.locator('.desktop-workspace-dialog').waitFor();
   for(const asset of f.mediaRecord.assets){
     await f.page.getByRole('button',{name:'Inspect '+asset.filename,exact:true}).click();

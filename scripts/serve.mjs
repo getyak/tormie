@@ -9,12 +9,14 @@ import { editorAssetFiles, editorAssetRoot } from '../apps/macos-prototype/edito
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const webFiles = ['index.html', 'app.js', 'boot.js', 'api.mjs', 'workspace.mjs', 'workspace-layout.mjs', 'workspace-composer.mjs', 'workspace-quiet.mjs', 'workspace-motion.mjs', 'workspace-feedback.mjs', 'product-feedback.mjs', 'workspace-cards.mjs', 'workspace-onboarding.mjs', 'workspace-connections.mjs', 'workspace-chat-tools.mjs', 'outbox.mjs', 'style.css', 'shell.css', 'brand-shell.css', 'components.css', 'finishing.css', 'sw.js', 'companion.js', 'companion.css', 'companion-preview.html', 'companion-preview.css', 'companion-preview.js'];
+const desktopFiles=['record-tags.mjs','desktop-card-menu.mjs','desktop-card-menu.css','desktop-view.mjs','desktop-surface.css','desktop-sidebar.mjs','desktop-discussion.mjs','desktop-capture.mjs','desktop-inline-editor.mjs','desktop-tags.mjs','desktop-icons.mjs','desktop-sidebar.css','desktop-discussion.css','desktop-inline.css','desktop-writing.css','desktop-tags.css'];
 const routes = new Map(webFiles.map(name => ['/' + name, resolve(root, 'apps/web', name)]));
 for (const name of ['share-core.mjs', 'share-studio.mjs']) routes.set('/' + name, resolve(root, 'apps/web', name));
 routes.set('/design/workspace-sharing.css', resolve(root, 'design/workspace-sharing.css'));
 for (const name of ['workspace-chat-tools.mjs','workspace-reminders.mjs','account-onboarding.mjs','live-caption-host.mjs','browser-workspace-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','account-records.mjs','account-records.css','account-settings.mjs','account-settings-view.mjs','account-settings.css']) routes.set('/' + name, resolve(root, 'apps/web', name));
 routes.set('/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs', resolve(root, 'node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs'));
 for (const name of editorAssetFiles) routes.set('/vendor/vditor/' + name, resolve(editorAssetRoot(resolve(root,'apps/macos-prototype')), name));
+for(const name of desktopFiles)routes.set('/'+name,resolve(root,'apps/web',name));
 routes.set('/', routes.get('/index.html'));
 routes.set('/design/tokens.css', resolve(root, 'design/tokens.css'));
 routes.set('/design/workspace.css', resolve(root, 'design/workspace.css'));

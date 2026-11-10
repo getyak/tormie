@@ -1,4 +1,7 @@
-import { createBrowserWorkspaceHost } from './browser-workspace-host.mjs';
+import {desktopCard,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
+import {createInlineCardEditor} from './desktop-inline-editor.mjs';
+import {icon as desktopIcon} from './desktop-icons.mjs';
+import { createBrowserWorkspaceHost, sharedWorkspaceAvailable } from './browser-workspace-host.mjs';
 import { TormieAPI, APIError, canonicalAsset, escapeHTML as esc, plainOriginal, safeMediaURL } from './api.mjs';
 import { Outbox } from './outbox.mjs';
 import { mountWorkspaceLayout } from './workspace-layout.mjs';
@@ -21,6 +24,10 @@ let composerControls;
 let quietWorkspace;
 let cardWorkspace;
 let shareStudio;
+const inlineEditReceipts=new Map();
+const retainedCardDrafts=new Map();
+let webInlineEditor;
+let composingRecord=null,pendingRecordRender=false,fullCaptureLease=null;
 let onboardingGuide, connections, chatTools, capabilitySession;
 const $ = selector => document.querySelector(selector);
 const state = { user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
@@ -31,13 +38,23 @@ let sharedBrowserWorkspace=null;
 function commonWorkspace() {
   if(!sharedBrowserWorkspace)sharedBrowserWorkspace=createBrowserWorkspaceHost({getState:()=>state,request,
     onError:error=>notice(error.message),
+    onBrowseTags:path=>path?selectTagPath(path):cardWorkspace?.showTags(),
     onMoreSettings:()=>account({legacy:true,section:'data'}),
     onSaved:()=>loadRecords(),
-    onQueued:(receipt,item)=>{const input=$('#captureInput');if(input&&input.value===item?.body?.text){input.value='';composerControls?.update();}},
+    onQueued:(receipt,item)=>{if(item?.body?.meta?.annotation_source)return;const input=$('#captureInput');if(input&&input.value===item?.body?.text&&sharedBrowserWorkspace?.ownsWritingDraft(fullCaptureLease)){input.value='';void sharedBrowserWorkspace.clearWritingDraft(fullCaptureLease);fullCaptureLease=null;composerControls?.update();}},
     onSignOut:async()=>{await request('/auth/logout',{method:'POST',body:{}});state.outboxFlushing?.controller?.abort();state.epoch++;clearInterval(refreshTimer);state.runTimers.forEach(clearTimeout);state.runTimers.clear();clearSelectedFiles();discardVoice();state.user=null;state.records=[];state.messages=[];state.chatToolRuns=[];state.contexts=[];state.queued=[];api.bindUser(null);const prior=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void prior?.dispose();authGate();}});
   return sharedBrowserWorkspace;
 }
-async function openCommonWorkspace(kind,detail={}) {try{return await commonWorkspace().open(kind,detail);}catch(error){notice(error.message);}}
+function inlineEditor(){
+ if(!webInlineEditor)webInlineEditor=createInlineCardEditor({getIdentity:()=>JSON.stringify([location.origin,state.user?.id,state.epoch]),getRecord:id=>state.records.find(record=>recordID(record)===id),storage:()=>state.user?commonWorkspace().cardEdits:null,onChange:()=>renderRecords(),icon:desktopIcon,escape:esc,saveRecord:async(id,payload)=>{
+   const epoch=state.epoch,old=inlineEditReceipts.get(id);const receipt=old&&old.text===payload.text&&old.version===payload.expectedVersion?old:{text:payload.text,version:payload.expectedVersion,key:crypto.randomUUID()};inlineEditReceipts.set(id,receipt);
+   try{const result=await request('/records/'+encodeURIComponent(id),{method:'PATCH',body:{text:payload.text,expected_version:payload.expectedVersion},idempotencyKey:receipt.key});if(epoch!==state.epoch)throw new Error('The account changed.');const saved=result.record||result;if(recordID(saved)!==id||version(saved)!==payload.expectedVersion+1||saved.text!==payload.text)throw new Error('The saved edit could not be confirmed. Your draft is kept; retry this save.');state.records=state.records.map(record=>recordID(record)===id&&version(record)<=version(saved)?saved:record);inlineEditReceipts.delete(id);return {records:state.records};}
+   catch(error){if(error.status===409&&epoch===state.epoch)await loadRecords(state.cursor,{silent:true});throw error;}
+ },onDiscard:id=>retainedCardDrafts.delete(id),onSaved:(result,id)=>{retainedCardDrafts.delete(id);renderRecords();notice('Edit saved.');}});
+ return webInlineEditor;
+}
+function editCard(id,snapshot){const record=snapshot||state.records.find(value=>recordID(value)===id);if(record)return inlineEditor().start({...record,id:recordID(record),text:text(record),version:version(record)},document.querySelector('[data-record="'+CSS.escape(id)+'"] .record-body')?.getBoundingClientRect().height||0);}
+async function openCommonWorkspace(kind,detail={}) {try{const host=commonWorkspace();if(kind==='capture')fullCaptureLease=host.writingDraftLease($('#captureInput')?.value||'');return await host.open(kind,detail);}catch(error){notice(error.message);}}
 function companionPose(id, pose, { motion = 'none', resetAfter = 0 } = {}) {
   const node = document.getElementById(id); if (!node) return;
   clearTimeout(companionTimers.get(id));
@@ -96,11 +113,14 @@ async function selectTag(event) {
   if (!link) return;
   event.preventDefault(); event.stopPropagation();
   if (event.type === 'dblclick') return;
-  const tag = canonicalTag(link.dataset.recordTag);
+  return selectTagPath(link.dataset.recordTag,link);
+}
+async function selectTagPath(path,link){
+  const tag = canonicalTag(path);
   if (!tag || tag === state.tag) return;
   clearTimeout(searchTimer);
   const query = $('#queryInput').value.trim(), pendingSearch = query !== state.query;
-  if (!state.tag) state.tagReturn = { query, cursor: pendingSearch ? null : state.cursor, previous: pendingSearch ? [] : [...state.previous], scrollTop: pendingSearch ? 0 : $('#recordScroller').scrollTop, record: link.dataset.tagRecord, tag };
+  if (!state.tag) state.tagReturn = { query, cursor: pendingSearch ? null : state.cursor, previous: pendingSearch ? [] : [...state.previous], scrollTop: pendingSearch ? 0 : $('#recordScroller').scrollTop, record: link?.dataset.tagRecord, tag };
   state.tag = tag; state.cursor = null; state.previous = [];
   state.query = query;
   if ($('#accountDialog').open) $('#accountDialog').close();
@@ -142,7 +162,7 @@ function dialog(title, html) {
   motion.openDialog($('#accountDialog'));
 }
 function setStatus(message = '') {
-  state.status = message;
+  state.status=message;cardWorkspace?.update();
   const label = message || (navigator.onLine ? 'Connected' : 'Offline · save on this device');
   if ($('#syncState') && $('#syncState').textContent !== label) $('#syncState').textContent = label;
   const regionalIssue = [$('#recordsError'), $('#messagesError')].some(node => node && !node.hidden);
@@ -217,6 +237,7 @@ function beginAuthAttempt() {
 }
 function authGate(message = '', unavailable = false) {
   bootNeedsRetry = false;
+  webInlineEditor?.reset();webInlineEditor=null;inlineEditReceipts.clear();composingRecord=null;pendingRecordRender=false;fullCaptureLease=null;retainedCardDrafts.clear();
   state.epoch++;
   state.saving = false; state.sending = false;
   api.bindUser(null);
@@ -418,6 +439,7 @@ function bootRecovery(message) {
   $('#retryBoot').onclick = boot;
 }
 async function openSession(result) {
+  webInlineEditor?.reset();webInlineEditor=null;inlineEditReceipts.clear();composingRecord=null;pendingRecordRender=false;fullCaptureLease=null;retainedCardDrafts.clear();
   const previousShared=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void previousShared?.dispose();
   state.outboxFlushing?.controller?.abort();
   clearInterval(refreshTimer);
@@ -455,22 +477,27 @@ async function openSession(result) {
   await refreshOutbox();
   await flushOutbox();
   startPolling();
+  const entry=new URL(location.href),id=entry.searchParams.get('record'),cited=Number(entry.searchParams.get('version'));
+  if(id&&/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)&&Number.isSafeInteger(cited)&&cited>0){
+    entry.searchParams.delete('record');entry.searchParams.delete('version');history.replaceState(null,'',entry);
+    await openOriginal(id,cited);
+  }
 }
 function attachSharedEntrances() {
-  if (!state.config.capabilities?.shared_workspace || !$('#captureForm')) return;
+  if (!sharedWorkspaceAvailable(state.config) || !$('#captureForm')) return;
   for (const [selector, page] of [['#conversationButton','conversation'], ['#accountButton','settings']]) {
     const entrance = $(selector);
     if (!entrance || entrance.dataset.sharedEntrance === 'true') continue;
     entrance.dataset.sharedEntrance = 'true';
     entrance.addEventListener('click', event => { event.preventDefault(); event.stopImmediatePropagation(); void openCommonWorkspace(page); }, true);
   }
-  if ($('#captureForm .shared-workspace-entrances')) return;
+  if ($('#full-note-capture')) return;
   const tools = document.createElement('div'); tools.className = 'shared-workspace-entrances';
-  for (const [kind,label] of [['capture','Write a note'], ['agent','Agent space'], ['records','Tags and versions']]) {
-    const button = document.createElement('button'); button.type = 'button'; button.className = 'quiet-button'; button.textContent = label;
+  for (const [kind,label] of [['capture','Write a note']]) {
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'quiet-button'; button.id='full-note-capture';button.setAttribute('aria-label',label);button.title=label;button.innerHTML=desktopIcon('plus',18);
     button.addEventListener('click', () => void openCommonWorkspace(kind, kind === 'capture' ? { text: $('#captureInput')?.value || '' } : {})); tools.append(button);
   }
-  $('#captureForm').prepend(tools);
+  const captureTools=$('#captureForm .capture-tools');if(captureTools)captureTools.append(...tools.childNodes);else $('#captureForm').prepend(tools);
   void commonWorkspace().flush().catch(error => notice(error.message));
 }
 function currentCapabilities(session) { return session === capabilitySession && session?.epoch === state.epoch && !!state.user; }
@@ -521,7 +548,7 @@ async function attachWorkspaceCapabilities(epoch) {
           entryView: new URLSearchParams(location.search).get('view') === 'chat' ? 'chat' : null });
         session.layoutAccountBound = true; quietWorkspace?.update(); cardWorkspace?.update();
       }
-      if (state.config.capabilities?.shared_workspace) {
+      if (sharedWorkspaceAvailable(state.config)) {
         if (state.onboarding?.status === 'active' && !session.guideOpened) { session.guideOpened = true; await openCommonWorkspace('onboarding'); }
       } else mountLegacyGuide(session);
     } catch (error) {
@@ -566,25 +593,35 @@ function enhanceWorkspace() {
   composerControls?.dispose();
   cardWorkspace = mountCardWorkspace({
     root: $('#application'), getState: () => state,
-    onRecords: () => { workspaceLayout?.setView('records', { focus: false }); clearSearch(); $('#recordScroller')?.focus({ preventScroll: true }); cardWorkspace?.update(); },
-    onConversation: () => { if(state.config.capabilities?.shared_workspace){void openCommonWorkspace('conversation');return;} workspaceLayout?.setView('chat'); quietWorkspace?.update(); cardWorkspace?.update(); },
+    onRecords:()=>{workspaceLayout?.setView('records',{focus:false});clearTimeout(searchTimer);state.tag='';state.tagReturn=null;state.query='';state.cursor=null;state.previous=[];$('#queryInput').value='';$('#clearSearch').hidden=true;void loadRecords(null);cardWorkspace?.update();},
+    onConversation:()=>{workspaceLayout?.openConversation(true);quietWorkspace?.update();cardWorkspace?.update();},
+    request, onSelectTag:selectTagPath,onAgent:()=>openCommonWorkspace('agent'),onError:error=>notice(error.message),
     onAccount: account,
-    onOriginal: id => openOriginal(id),
-    onReference: id => { const record = state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
-    onEdit: id => { const record = state.records.find(item => recordID(item) === id); if (record) editOriginal(record); },
-    onShare: id => { const record = state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },
+    onOriginal: (id,snapshot) => openOriginal(id,snapshot?version(snapshot):undefined),
+    onReference: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
+    onEdit:editCard,
+    onCardAction:async(action,record,context)=>{if(!context.isCurrent())return;const source={record_id:recordID(record),version:version(record),quote:text(record)};if(action==='annotate')return openCommonWorkspace('annotation',{source});if(action==='reminder')return openCommonWorkspace('records',{source,reminder:true});throw new Error('This action is unavailable in this workspace.');},
+    onShare: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },
     onClearTag: clearTagFilter,
   });
   composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => mediaRecorder, getSelectedMedia: () => selectedMedia });
   $('#captureStatus').textContent = '';
+  const captureOwner=state.epoch,captureInput=$('#captureInput'),captureHost=commonWorkspace();let captureRevision=0;
+  captureInput.addEventListener('input',()=>{if(captureOwner!==state.epoch||!captureInput.isConnected||sharedBrowserWorkspace!==captureHost)return;captureRevision++;void captureHost.keepWritingDraft(captureInput.value);});
+  if(!captureInput.value){const revision=captureRevision;void captureHost.restoreWritingDraft().then(saved=>{if(saved&&captureOwner===state.epoch&&revision===captureRevision&&!captureInput.value&&captureInput.isConnected){captureInput.value=saved.text||'';composerControls?.update();cardWorkspace?.update();}}).catch(error=>notice(error.message));}
+  void captureHost.recoverCardDrafts().then(records=>{if(captureOwner!==state.epoch||sharedBrowserWorkspace!==captureHost)return;for(const record of records)retainedCardDrafts.set(record.id,record);renderRecords();}).catch(error=>notice(error.message));
   const clear = document.createElement('button');
   clear.id = 'clearSearch'; clear.type = 'button'; clear.className = 'quiet-button'; clear.textContent = 'Clear search'; clear.hidden = !$('#queryInput').value;
   $('#recordSearch').append(clear);
   clear.onclick = clearSearch;
   $('#queryInput').addEventListener('input', () => { clear.hidden = !$('#queryInput').value; });
   $('#recordList').addEventListener('click', event => { if (event.target.closest('[data-clear-search]')) clearSearch(); });
+  $('#recordList').addEventListener('compositionstart',event=>{if(event.target.closest('[data-inline-editor]'))composingRecord={input:event.target,epoch:state.epoch};});
+  $('#recordList').addEventListener('compositionend',event=>{if(composingRecord?.input!==event.target)return;const epoch=composingRecord.epoch;composingRecord=null;if(pendingRecordRender){pendingRecordRender=false;queueMicrotask(()=>{if(epoch===state.epoch)renderRecords();});}});
+  $('#recordList').addEventListener('click',event=>{const control=event.target.closest('[data-resume-inline]');if(!control)return;const id=control.dataset.resumeInline,record=retainedCardDrafts.get(id)||webInlineEditor?.recoveries().find(record=>record.id===id);if(webInlineEditor?.isEditing(id))return;if(record)void inlineEditor().start(record);});
   $('#recordList').addEventListener('click', selectTag);
-  $('#recordList').addEventListener('dblclick', selectTag);
+  $('#recordList').addEventListener('dblclick',selectTag);
+  $('#recordList').addEventListener('dblclick',event=>{if(event.defaultPrevented||event.target.closest('a,button,input,textarea,select,code,pre,[data-inline-editor]'))return;const body=event.target.closest('.record-body');if(body)editCard(body.closest('[data-record]').dataset.record);});
   quietWorkspace = mountQuietWorkspace({ root: $('#application'), clearSearch });
 }
 function clearSearch() {
@@ -604,9 +641,9 @@ function shell() {
     <button id="accountButton" class="profile-button" aria-label="Open account"><img class="tormie-app-icon" src="/design/assets/tormie/app-icon.png" alt="" width="30" height="30"><span class="tormie-wordmark">Tormie</span><span class="caret">⌄</span></button>
     <div class="workspace-controls quiet-toolbar-actions">
       <button type="button" id="searchRecordsButton" class="quiet-button" aria-label="Search records" aria-controls="recordSearch" aria-expanded="false"><svg class="compact-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span class="search-label">Search</span></button>
-      <button type="button" id="conversationButton" class="quiet-button" aria-label="Conversation" data-workspace-view="chat" aria-controls="conversationPane" aria-pressed="false" aria-expanded="false"><svg class="compact-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z"/></svg><span class="conversation-label">Conversation</span></button>
+      <button type="button" id="conversationButton" class="quiet-button" aria-label="Conversation" data-primary-chat aria-controls="conversationPane" aria-pressed="false" aria-expanded="false"><svg class="compact-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z"/></svg><span class="conversation-label">Conversation</span></button>
       <details id="workspaceOptions"><summary aria-label="Workspace view" title="Workspace view"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M14 5v14"/></svg></summary><div class="workspace-options-panel">
-        <div class="workspace-view-controls" role="group" aria-label="Workspace view"><button type="button" class="quiet-button" data-workspace-view="records" aria-controls="recordsPane" aria-pressed="true">Records</button><button type="button" class="quiet-button" data-workspace-view="split" aria-controls="recordsPane conversationPane" aria-pressed="false">Side by side</button></div>
+        <div class="workspace-view-controls" role="group" aria-label="Workspace view"><button type="button" class="quiet-button" data-workspace-view="chat" aria-controls="conversationPane" aria-pressed="false">Conversation</button><button type="button" class="quiet-button" data-workspace-view="records" aria-controls="recordsPane" aria-pressed="true">Records</button><button type="button" class="quiet-button" data-workspace-view="split" aria-controls="recordsPane conversationPane" aria-pressed="false">Side by side</button></div>
         <label class="pane-width-control" hidden>Width <select id="recordsWidth" aria-label="Records width"><option value="50">Balanced</option><option value="61" selected>More records</option><option value="70">Wide records</option><option value="custom" disabled>Custom</option></select></label>
         <div class="workspace-diagnostics"><span id="recordCount"></span><span id="syncState" class="connection-state" role="status">Connecting…</span><button id="refreshButton" class="quiet-button" type="button">Refresh</button></div>
       </div></details>
@@ -671,7 +708,7 @@ async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
   if (tagChanged) {
     state.records = []; state.total = 0; state.nextCursor = null;
     renderRecords();
-    $('#recordList').innerHTML = '<p class="workspace-empty" role="status">Loading records…</p>';
+    if(!composingRecord)$('#recordList').innerHTML = '<p class="workspace-empty" role="status">Loading records…</p>';
     $('#recordCount').textContent = 'Loading…';
     $('#pageControls').hidden = true;
   }
@@ -702,7 +739,7 @@ async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
   } catch (error) {
     if (generation !== state.request || !state.user) return false;
     if ($('#recordsError')) {
-      if (!state.records.length) { $('#recordList').replaceChildren(); $('#recordCount').textContent = 'Results unavailable'; }
+      if (!state.records.length) { if(composingRecord)pendingRecordRender=true;else $('#recordList').replaceChildren(); $('#recordCount').textContent = 'Results unavailable'; }
       paintIssue($('#recordsError'), { title: state.records.length ? 'Your records are still here.' : 'Records did not load.', detail: error.message, action: 'Try records again', actionId: 'retryRecords', retry: () => loadRecords(state.cursor) });
     }
     setStatus('Records did not refresh'); return false;
@@ -716,9 +753,7 @@ function recordExcerpt(value, limit = 220) {
 function recordFullTimestamp(value) {
   return new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' }).format(new Date(value));
 }
-function cardTimestamp(value) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en', { year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(value)).map(part => [part.type, part.value]));
-  return `${parts.year}-${parts.month}-${parts.day} ${time(value)}`;
+function cardTimestamp(value) {return desktopTimestamp(value);
 }
 function recordAssets(record) {
   return (record.assets || []).map(item => typeof item === 'string' ? { id: item } : item);
@@ -750,18 +785,21 @@ async function pageRecords(direction) {
   else $('#recordScroller').scrollTop = 0;
 }
 function renderRecords() {
+  if(!$('#recordList'))return;if(composingRecord?.epoch===state.epoch&&composingRecord.input.isConnected){pendingRecordRender=true;return;}webInlineEditor?.beforeRender();const readingTop=$('#recordScroller').scrollTop;
   const start = performance.now();
   state.renderedQuery = state.query;
   state.renderedTag = state.tag;
   $('#recordCount').textContent = state.total.toLocaleString() + (state.total === 1 ? ' record' : ' records');
-  $('#recordList').innerHTML = state.records.length ? state.records.map(record => {
-    const stamp = timestamp(record);
+  const visibleRecords=[...state.records];if(!state.query&&!state.tag)for(const recovery of [...(webInlineEditor?.recoveries()||[]),...retainedCardDrafts.values()])if(!visibleRecords.some(record=>recordID(record)===recovery.id))visibleRecords.push(recovery);
+  $('#recordList').innerHTML = visibleRecords.length ? visibleRecords.map(record => {
+    const stamp = record.inlineUnavailable?'':timestamp(record);
     const derived = bodyIsDerivedTranscript(record);
     const content = text(record), long = content.length > 600 || content.split('\n').length > 6;
     const preview = long ? content.slice(0, 600).split('\n').slice(0, 6).join('\n') + '…' : content;
     const assets = recordAssets(record);
     const attachments = assets.length ? `<ul class="record-attachments" aria-label="Original attachments">${assets.map(asset => `<li><button type="button" class="record-file-open" data-original="${token(recordID(record))}" aria-label="Inspect attachment: ${esc(recordAssetName(asset, record))}"><span class="record-file-name">${esc(recordAssetName(asset, record))}</span><span class="record-file-type">${esc(recordAssetType(asset, record))}</span></button></li>`).join('')}</ul>` : record.kind === 'audio' ? '<span class="record-origin">Original audio</span>' : '';
-    return `<article class="record-row card-record" data-record="${token(recordID(record))}" id="record-${token(recordID(record))}"><div class="record-main"><header class="card-record-header"><time class="record-time card-record-time" datetime="${token(stamp)}" title="${token(recordFullTimestamp(stamp))}">${esc(cardTimestamp(stamp))}</time><button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg></button></header><div class="record-body">${derived ? '<span class="record-origin">Derived transcript</span>' : ''}${content ? `<p${long ? ' class="record-excerpt"' : ''}>${taggedOriginal(preview, record, content)}</p>` : ''}${attachments}</div>${long ? `<button type="button" class="quiet-button record-full-note" data-original="${token(recordID(record))}">Read full note</button>` : ''}</div></article>`;
+    const editing=webInlineEditor?.isEditing(recordID(record));
+    return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div>`});
   }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`;
   const paged = state.records.length && (state.previous.length || state.nextCursor);
   $('#pageControls').innerHTML = paged ? `<button id="newerPage" class="quiet-button" ${state.previous.length ? '' : 'disabled'}>← Newer</button><span>${state.previous.length * 50 + 1}–${state.previous.length * 50 + state.records.length} shown</span><button id="olderPage" class="quiet-button" ${state.nextCursor ? '' : 'disabled'}>Older →</button>` : '';
@@ -769,6 +807,7 @@ function renderRecords() {
   if ($('#newerPage')) $('#newerPage').onclick = () => pageRecords('newer');
   if ($('#olderPage')) $('#olderPage').onclick = () => pageRecords('older');
   document.querySelectorAll('[data-original]').forEach(button => button.onclick = () => openOriginal(button.dataset.original));
+  webInlineEditor?.attach();$('#recordScroller').scrollTop=readingTop;
   cardWorkspace?.update();
   performance.measure('tormie:records:render', { start, end: performance.now() });
 }
@@ -779,7 +818,7 @@ function searchRecords() {
   loadRecords(null);
 }
 async function openOriginal(id, citedVersion) {
-  if(state.config.capabilities?.shared_workspace){await openCommonWorkspace('records',{source:{record_id:id,...(citedVersion?{version:Number(citedVersion)}:{})}});return;}
+  if(sharedWorkspaceAvailable(state.config)){await openCommonWorkspace('records',{source:{record_id:id,...(citedVersion?{version:Number(citedVersion)}:{})}});return;}
   dialog(citedVersion ? 'Original · version ' + citedVersion : 'Original', '<p class="dialog-note" role="status">Opening original…</p>');
   const revision = dialogRevision;
   try {
@@ -824,7 +863,7 @@ function editOriginal(record) {
   };
 }
 function referenceRecord(record) {
-  if(state.config.capabilities?.shared_workspace){void commonWorkspace().reference({record_id:recordID(record),version:Number(version(record)),quote:text(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',purpose:'reference'}).catch(error=>notice(error.message));return;}
+  if(sharedWorkspaceAvailable(state.config)){void commonWorkspace().reference({record_id:recordID(record),version:Number(version(record)),quote:text(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',purpose:'reference'}).catch(error=>notice(error.message));return;}
   const id = recordID(record), v = Number(version(record));
   const priorMessage = state.messages.find(message => (message.sources || []).some(source => source.record_id === id && Number(source.version) === v));
   if (priorMessage) {
@@ -963,7 +1002,7 @@ async function saveCapture() {
   if (state.saving || state.transcribing || !state.user || mediaRecorder?.state === 'recording') return;
   const original = $('#captureInput').value;
   if (!original.trim() && !voiceBlob && !selectedMedia.length) return;
-  const owner = state.user.id, epoch = state.epoch;
+  const owner = state.user.id, epoch = state.epoch,captureHost=commonWorkspace(),draftLease=captureHost.writingDraftLease(original);
   let queued = false;
   state.saving = true; $('#saveCapture').disabled = true;
   composerControls?.update();
@@ -982,7 +1021,7 @@ async function saveCapture() {
     await outbox.enqueue(owner, { id: mutation.id, key: mutation.key, kind: 'record', body, media, askFeedback: !!original.trim() && $('#askAfterSave').checked });
     if (!state.user || state.epoch !== epoch) return;
     state.lastCapturedId = mutation.id;
-    if ($('#captureInput').value === original) $('#captureInput').value = '';
+    if ($('#captureInput').value === original&&(!draftLease||captureHost.ownsWritingDraft(draftLease))){$('#captureInput').value='';if(draftLease)void captureHost.clearWritingDraft(draftLease);}
     discardVoice(); clearSelectedFiles(); state.captureMutation = null;
     $('#captureStatus').textContent = 'Saved on this device · queued for sync.';
     companionPose('liveCaptureCompanion', 'saved', { motion: 'once', resetAfter: 1700 });
@@ -1201,7 +1240,7 @@ function deviceDataSettings() {
 }
 function account(options={}) {
   if(options.section==='data'){deviceDataSettings();return;}
-  if(state.config.capabilities?.shared_workspace&&!options.legacy){void openCommonWorkspace('settings');return;}
+  if(sharedWorkspaceAvailable(state.config)&&!options.legacy){void openCommonWorkspace('settings');return;}
   const identities = state.user.identities || (state.user.providers || []).map(provider => ({ provider }));
   dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in with the same verified email to keep this account and its records. A different email, including an Apple private-relay address, uses a separate account.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${providersMarkup(true)}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', `<button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><details><summary>${identities.some(identity => identity.provider === 'email') ? 'Update email password' : 'Add email password'}</summary><form id="passwordForm"><p class="muted">Changes the password for this account. Your account ID and records stay the same.</p><label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="256" required><button type="submit" id="savePassword" class="solid-button">Save password</button><p id="passwordStatus" role="status"></p></form></details>`);

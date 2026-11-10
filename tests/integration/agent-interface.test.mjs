@@ -224,16 +224,16 @@ test('MCP-only writes appear in Web and semantic record actions preserve an unse
   // An independent UI observes the tool write through the existing sync path.
   await page.getByText(text, { exact: true }).waitFor();
   await page.getByRole('button', { name: /Record actions ·/ }).click();
-  await page.getByRole('menuitem', { name: 'Open original', exact: true }).click();
+  await page.getByRole('menuitem',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
   await page.locator('.account-records [data-record-text]').waitFor();
   assert.equal(await page.locator('.account-records [data-record-text]').textContent(), text);
   await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
-  await page.locator('[data-card-nav="conversation"]').click();
+  await page.getByRole('button',{name:'Write a note',exact:true}).click();await page.locator('[data-workspace-page="conversation"]').click();
   await page.locator('.account-conversation').getByRole('textbox', { name: 'Message', exact: true }).fill('Synthetic unsent draft.');
   await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
   await page.locator('[data-card-nav="records"]').click();
   await page.getByRole('button', { name: /Record actions ·/ }).click();
-  await page.getByRole('menuitem', { name: 'Reference', exact: true }).click();
+  await page.getByRole('menuitem',{name:'Reference in conversation',exact:true}).click();
   const conversation = page.locator('.account-conversation');
   await conversation.getByText('Unsent reference', { exact: true }).waitFor();
   assert.equal(await conversation.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), 'Synthetic unsent draft.');

@@ -66,10 +66,10 @@ test('browser cookies persist real service records and messages across clients w
   assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n, 0, 'opt-out creates no AI run');
   await page.reload();
   await page.locator('[data-record] .record-body p').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('[data-record] .record-body p').textContent(), original);
+  await page.locator('[data-record] .record-body').dblclick();assert.equal(await page.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),original);await page.getByRole('button',{name:'Cancel editing',exact:true}).click();
   await signIn(peerPage, 'synthetic-owner@example.test');
   await peerPage.locator('[data-record] .record-body p').waitFor({ state: 'visible' });
-  assert.equal(await peerPage.locator('[data-record] .record-body p').textContent(), original);
+  await peerPage.locator('[data-record] .record-body').dblclick();assert.equal(await peerPage.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),original);await peerPage.getByRole('button',{name:'Cancel editing',exact:true}).click();
   await referenceRecord(page);
   await page.getByLabel('Conversation input', { exact: true }).fill('Synthetic service conversation.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -209,7 +209,7 @@ test('native transcript bodies keep derived labels and original audio while type
   assert.match(await derived.locator('.record-body > .record-origin').textContent(), /^Derived transcript/);
   assert.match(await page.locator('[data-record]').filter({ hasText: 'Synthetic legacy native derived body.' }).locator('.record-body > .record-origin').textContent(), /^Derived transcript/);
   await derived.locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'Open original', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
   await page.getByRole('heading', { name: 'Derived transcript · version 1', exact: true }).waitFor();
   assert.equal(await page.locator('#dialogBody .original-content').first().textContent(), 'Synthetic native derived body.');
   assert.equal(await page.getByRole('link', { name: 'Download original audio', exact: true }).count(), 1);
@@ -230,7 +230,7 @@ test('native transcript bodies keep derived labels and original audio while type
   assert.equal(await caption.locator('.record-body > .record-origin').count(), 0, 'typed captions do not inherit a derived-transcript label');
   assert.equal(await page.locator('[data-record]').filter({ hasText: 'Synthetic explicit original native caption.' }).locator('.record-body > .record-origin').count(), 0);
   await caption.locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'Open original', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
   await page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
   assert.equal(await page.locator('#dialogBody .original-content').first().textContent(), 'Synthetic typed Web caption.');
   assert.equal(await page.getByRole('heading', { name: 'Original words', exact: true }).count(), 1);

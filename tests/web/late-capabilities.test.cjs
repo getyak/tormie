@@ -25,17 +25,17 @@ async function fixture(t,{shared=true,toolRun=false,failProgress=false}={}){
  t.after(async()=>{release();await browser.close();server.closeAllConnections();await new Promise(r=>server.close(r));await app.close();await rm(directory,{recursive:true,force:true});assert.deepEqual(errors,[]);});
  await page.goto(origin,{waitUntil:'domcontentloaded'});await page.locator('[data-record="'+original.id+'"]').waitFor();assert.equal(await page.locator('#authForm').count(),0);assert.equal(requests.filter(r=>r.path==='/api/v1/onboarding').length,0);
  const recordDraft='  Synthetic note e\u0301 🪷\n\n\tKeep original spaces.  \n',chatDraft='  Synthetic unsent conversation 中文\n\nKeep this draft.  ';
- await page.locator('#captureInput').fill(recordDraft);await page.locator('[data-record="'+original.id+'"] [data-card-menu]').click();await page.getByRole('menuitem',{name:'Reference',exact:true}).click();await page.locator('[data-card-nav="conversation"]').click();await page.locator('#chatInput').fill(chatDraft);
+ await page.locator('#captureInput').fill(recordDraft);await page.locator('[data-record="'+original.id+'"] [data-card-menu]').click();await page.getByRole('menuitem',{name:'Reference in conversation',exact:true}).click();await page.locator('[data-card-nav="conversation"]').click();await page.locator('#chatInput').fill(chatDraft);
  await page.evaluate(()=>{window.originalCaptureNode=document.querySelector('#captureInput');window.originalChatNode=document.querySelector('#chatInput');});
  const assertDrafts=async()=>{assert.equal(await page.locator('#captureInput').inputValue(),recordDraft);assert.equal(await page.locator('#chatInput').inputValue(),chatDraft);assert.equal(await page.evaluate(()=>originalCaptureNode===document.querySelector('#captureInput')&&originalChatNode===document.querySelector('#chatInput')),true);assert.equal(await page.locator('#contextTray .reference-excerpt').textContent(),original.text);assert.match(await page.locator('#contextTray').innerText(),/version 1/);assert.equal(app.store.listRecords(user.id).records.length,1);assert.equal(app.store.listMessages(user.id).messages.length,0);assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);assert.equal(await page.locator('#authForm').count(),0);};
  return{app,page,context,origin,user,release,requests,assertDrafts};
 }
 
 test('late shared capabilities attach actual common entrances and guide without replacing either mounted draft',async t=>{
- const f=await fixture(t);const{page,release,assertDrafts,requests}=f;assert.equal(await page.locator('.shared-workspace-entrances').count(),0);release();
- await page.getByRole('heading',{name:'Getting started',exact:true}).waitFor();await assertDrafts();assert.equal(await page.locator('.shared-workspace-entrances').count(),1);assert.equal(requests.filter(r=>r.path==='/api/v1/onboarding'&&r.method==='GET').length,2); // one progress read for mounting; one authoritative shared guide open
+ const f=await fixture(t);const{page,release,assertDrafts,requests}=f;assert.equal(await page.locator('#full-note-capture').count(),0);release();
+ await page.getByRole('heading',{name:'Getting started',exact:true}).waitFor();await assertDrafts();assert.equal(await page.locator('#full-note-capture').count(),1);assert.equal(requests.filter(r=>r.path==='/api/v1/onboarding'&&r.method==='GET').length,2); // one progress read for mounting; one authoritative shared guide open
  await page.getByRole('button',{name:'Close workspace',exact:true}).click();await page.locator('.desktop-workspace-dialog').waitFor({state:'detached'});
- await page.locator('[data-card-nav="records"]').click();await page.getByRole('button',{name:'Write a note',exact:true}).click();await page.getByRole('heading',{name:'New note',exact:true}).waitFor();await assertDrafts();assert.equal(await page.locator('.shared-workspace-entrances').count(),1);
+ await page.locator('[data-card-nav="records"]').click();await page.getByRole('button',{name:'Write a note',exact:true}).click();await page.getByRole('heading',{name:'New note',exact:true}).waitFor();await assertDrafts();assert.equal(await page.locator('#full-note-capture').count(),1);
 });
 
 test('late older-service capabilities mount first-use chat guide, tool history and Connections while preserving both drafts',async t=>{

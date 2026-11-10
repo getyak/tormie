@@ -70,6 +70,10 @@ export class WorkspaceDrafts {
       } catch { try { transaction?.abort(); } catch {} reject(storageFailure()); }
     });
   }
+  async keys(prefix) {
+    const context=this.context(prefix),raw=this.adapter?(this.adapter.keys?await this.adapter.keys():[]):await this.execute('readonly',store=>store.getAllKeys());this.check(context.identity);
+    const scope=JSON.parse(context.key);return raw.flatMap(value=>{try{const key=JSON.parse(value);return key.length===5&&key[0]===scope[0]&&key[1]===scope[1]&&key[2]===scope[2]&&key[4]===scope[4]&&typeof key[3]==='string'&&key[3].startsWith(prefix)?[key[3]]:[];}catch{return [];}});
+  }
   prepareRetention(key) { return this.read(key, { retain: true }); }
   async read(key, { retain = false } = {}) {
     const context = this.context(key);
@@ -94,12 +98,21 @@ export class WorkspaceDrafts {
     this.check(context.identity);
     return snapshot;
   }
-  async remove(key) {
-    const context = this.context(key);
-    try { if (this.adapter) await this.adapter.remove(context.key); else await this.execute('readwrite', store => store.delete(context.key)); }
-    catch (error) { if (error instanceof DraftError) throw error; throw storageFailure(); }
-    this.check(context.identity);
+  async remove(key, options = {}) {
+    const context=this.context(key);let result;
+    try {
+      if(this.adapter)result=await this.adapter.remove(context.key,options);
+      else if(Object.hasOwn(options,'expectedKey')){
+        const database=await this.open();this.check(context.identity);
+        result=await new Promise((resolve,reject)=>{
+          let transaction,outcome={removed:false,changed:true};
+          try{transaction=database.transaction('drafts','readwrite',{durability:'strict'});const store=transaction.objectStore('drafts'),read=store.get(context.key);read.onsuccess=()=>{if((read.result?.key??null)!==options.expectedKey)return;store.delete(context.key);outcome={removed:true};};transaction.oncomplete=()=>resolve(outcome);transaction.onabort=()=>reject(storageFailure());transaction.onerror=()=>{};}catch{transaction?.abort();reject(storageFailure());}
+        });
+      }else{await this.execute('readwrite',store=>store.delete(context.key));result={removed:true};}
+    }catch(error){if(error instanceof DraftError)throw error;throw storageFailure();}
+    this.check(context.identity);return result||{removed:true};
   }
+
   async close() { if (this.database) (await this.database).close(); this.database = null; }
 }
 async function cloneOriginals(value) {

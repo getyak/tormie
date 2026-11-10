@@ -14,6 +14,7 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
   const captureArea = capture?.closest('.capture');
   const messageArea = message?.closest('.chat-input-wrap');
   const captureForm = capture?.closest('form');
+  const sharedDesktop=!!captureForm?.closest('.desktop-surface');
   const save = document.getElementById('saveCapture');
   const send = document.getElementById('sendButton');
   const preference = document.getElementById('askAfterSave');
@@ -48,18 +49,18 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
   for (const input of [capture, message]) attribute(input, 'aria-keyshortcuts', 'Meta+Enter Control+Enter');
   attribute(capture, 'rows', '3');
   attribute(message, 'rows', '1');
-  className(captureArea, 'card-composer');
+  if(!sharedDesktop)className(captureArea,'card-composer');
   // Keep this legacy hook for the finite, reserved companion feedback slot.
-  className(captureArea, 'quiet-composer');
-  className(captureForm, 'card-capture-form');
-  className(captureForm, 'quiet-capture-form');
+  if(!sharedDesktop)className(captureArea,'quiet-composer');
+  if(!sharedDesktop)className(captureForm,'card-capture-form');
+  if(!sharedDesktop)className(captureForm,'quiet-capture-form');
   className(messageArea, 'quiet-message');
-  className(voiceButton, 'composer-mic');
+  if(!sharedDesktop)className(voiceButton,'composer-mic');
   attribute(voiceButton, 'aria-label', 'Record voice');
   attribute(voiceButton, 'title', 'Record voice');
   attribute(addFiles, 'aria-label', 'Add files');
   attribute(addFiles, 'title', 'Add files');
-  if (addFiles) {
+  if (addFiles&&!sharedDesktop) {
     const oldLabel = addFiles.textContent;
     addFiles.textContent = 'Files';
     cleanups.push(() => { addFiles.textContent = oldLabel; });
@@ -67,7 +68,7 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
 
   let preferenceNote, feedback, draftArea;
   const captureControls = captureForm?.querySelector('.capture-controls');
-  if (captureForm && captureControls && capture) {
+  if (captureForm && captureControls && capture&&!sharedDesktop) {
     // Keep the editable originals in their own scroll surface. The action area
     // below it always retains both a typed draft's AI scope and its Save action.
     draftArea = document.createElement('div');
@@ -89,7 +90,10 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     for (const node of [capture, ...['voicePreview', 'attachmentPreview', 'captureStatus'].map(id => document.getElementById(id))]) move(node, draftArea);
     move(captureControls, actions);
   }
-  if (preferenceLabel && captureForm) {
+  if(sharedDesktop&&preferenceLabel){
+    preferenceNote=document.createElement('span');preferenceNote.id='aiPreferenceNote';preferenceNote.className='composer-preference-note';preferenceLabel.after(preferenceNote);describe(preference,preferenceNote.id);cleanups.push(()=>preferenceNote.remove());
+  }
+  if (preferenceLabel && captureForm&&!sharedDesktop) {
     // Move the existing checkbox, never recreate it: its choice survives every
     // focus, media and view transition while scope stays beside typed drafts.
     const parent = preferenceLabel.parentNode;
@@ -144,7 +148,8 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
       preference.disabled = !available || !!state.saving;
       // Capability changes never silently reverse a person's explicit opt-out.
       preference.checked = available && wantsFeedback;
-      if (feedback) feedback.hidden = !hasText;
+      if(feedback)feedback.hidden=!hasText;
+      if(sharedDesktop&&preferenceLabel)preferenceLabel.hidden=!hasText;
       if (preferenceNote) {
         preferenceNote.textContent = available
           ? 'Uses only typed text, after saving.'

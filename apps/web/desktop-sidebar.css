@@ -1,0 +1,68 @@
+/* Loaded after legacy workspace CSS. Controller attributes own all geometry. */
+.shell[data-sidebar-mode] { position:relative; min-width:0; grid-template-columns:minmax(0,1fr); }
+.shell[data-sidebar-mode="desktop"] { grid-template-columns:var(--sidebar-width,252px) minmax(0,1fr); }
+.shell[data-sidebar-mode="desktop"] > .workspace { grid-column:2; grid-row:1; }
+.shell[data-sidebar-mode]:not([data-sidebar-mode="desktop"]) > .workspace { grid-column:1; grid-row:1; }
+.shell[data-sidebar-mode] > .sidebar {
+  box-sizing:border-box; display:grid; grid-template-rows:minmax(0,1fr) auto;
+  min-width:0; min-height:0; width:auto; max-width:none; height:100%;
+  position:relative; inset:auto; z-index:10; overflow:hidden; box-shadow:none;
+  gap:16px; padding:22px 12px 12px;
+}
+.shell[data-sidebar-mode] .sidebar-scroll { min-width:0; min-height:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; }
+.shell[data-sidebar-mode] .sidebar-bottom { min-width:0; margin:0; flex-shrink:0; }
+.shell[data-sidebar-mode] .agent-nav-copy { display:grid; min-width:0; gap:3px; }
+.shell[data-sidebar-mode] .agent-nav-copy .name { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.shell[data-sidebar-mode] .agent-nav-caption { font-size:11px; line-height:1.4; color:#626d5e; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.shell[data-sidebar-mode] > [data-sidebar-resize] {
+  display:block; position:absolute; z-index:12; inset:0 auto 0 calc(var(--sidebar-width) - 4px);
+  width:8px; cursor:col-resize; touch-action:none; outline:0;
+}
+.shell[data-sidebar-mode] > [data-sidebar-resize]::after { content:""; position:absolute; top:0; bottom:0; left:3px; width:2px; background:transparent; }
+.shell[data-sidebar-mode] > [data-sidebar-resize]:hover::after,
+.shell[data-sidebar-mode] > [data-sidebar-resize]:focus-visible::after { background:#4e6d5b; }
+.shell[data-sidebar-mode] > .sidebar-scrim { display:none; }
+.shell[data-sidebar-mode="desktop"][data-sidebar-state="rail"] > .sidebar {
+  padding-inline:6px; gap:12px;
+}
+.shell[data-sidebar-state="rail"] .sidebar-scroll { padding-inline:0; scrollbar-width:none; }
+.shell[data-sidebar-state="rail"] .sidebar-title,
+.shell[data-sidebar-state="rail"] .agent-group>p,
+.shell[data-sidebar-state="rail"] .nav button>span,
+.shell[data-sidebar-state="rail"] .agent-nav-copy,
+.shell[data-sidebar-state="rail"] .agent-nav.add-agent>span,
+.shell[data-sidebar-state="rail"] .agent-nav>.name,
+.shell[data-sidebar-state="rail"] .agent-nav>.local-glyph,
+.shell[data-sidebar-state="rail"] .account-row-copy,
+.shell[data-sidebar-state="rail"] .account-row>svg,
+.shell[data-sidebar-state="rail"] .host-state>span:not(.dot) { display:none; }
+.shell[data-sidebar-state="rail"] .sidebar-bottom { padding:3px; }
+.shell[data-sidebar-state="rail"] .sidebar .nav button,
+.shell[data-sidebar-state="rail"] .sidebar .agent-nav,
+.shell[data-sidebar-state="rail"] .sidebar .account-row,
+.shell[data-sidebar-state="rail"] .sidebar .host-state { display:flex; justify-content:center; width:100%; min-height:38px; padding:8px 4px; gap:0; }
+.shell[data-sidebar-state="rail"] .sidebar-section { margin-bottom:18px; }
+.shell[data-sidebar-mode="desktop"][data-sidebar-state="peek"] > .sidebar {
+  position:absolute; inset:0 auto 0 0; width:var(--sidebar-expanded-width); z-index:20;
+  box-shadow:8px 0 28px #27331c1a; border-radius:0 12px 12px 0;
+  animation:sidebar-peek-in 130ms ease-out;
+}
+.shell[data-sidebar-mode="drawer"] > .sidebar { display:none; }
+.shell[data-sidebar-mode="drawer"][data-sidebar-state="open"] > .sidebar {
+  display:grid; position:absolute; inset:0 auto 0 0; z-index:20;
+  width:min(var(--sidebar-expanded-width),calc(100vw - 44px)); box-shadow:12px 0 45px #27331c18;
+}
+.shell[data-sidebar-mode="drawer"][data-sidebar-state="open"] > .sidebar-scrim {
+  display:block; position:absolute; inset:0; z-index:19; width:100%; height:100%; border:0; border-radius:0; background:#25291a24;
+}
+.shell[data-sidebar-mode="hidden"] > .sidebar,
+.shell[data-sidebar-mode]:not([data-sidebar-mode="desktop"]) > [data-sidebar-resize],
+.shell[data-sidebar-mode] > [hidden] { display:none; }
+.shell[data-sidebar-dragging] > .sidebar { transition:none; animation:none; }
+@keyframes sidebar-peek-in { from { opacity:.75; transform:translateX(-3px); } to { opacity:1; transform:none; } }
+@media(max-height:420px) {
+  .shell[data-sidebar-mode] > .sidebar { padding-top:12px; padding-bottom:8px; gap:8px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .shell[data-sidebar-mode] > .sidebar { transition:none; animation:none; }
+}

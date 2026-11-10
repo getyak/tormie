@@ -5,7 +5,7 @@ const { mkdir } = require('node:fs/promises');
 const path = require('node:path');
 const { workspace } = require('./helpers/workspace.cjs');
 
-const tagLink = (page, tag) => page.getByRole('link', { name: 'Filter by ' + tag, exact: true });
+const tagLink = (page, tag) => page.getByRole('button', { name: 'Filter by ' + tag, exact: true });
 const noWrites = calls => calls.filter(call => ['POST', 'PATCH', 'DELETE'].includes(call.method));
 async function reload(fixture) { await fixture.page.reload(); await fixture.page.locator('[data-record]').first().waitFor(); }
 async function waitCount(page, count) { await page.waitForFunction(expected => document.querySelectorAll('[data-record]').length === expected, count); }
@@ -45,7 +45,7 @@ test('known longest tags and source punctuation do not turn URL fragments, headi
   f.records[0].tags = ['#Work', '#Work/Project', '#C++', '#With space', '#旅行/计划'];
   await reload(f);
   assert.deepEqual(await f.page.locator('.record-tag').allTextContents(), ['#Work/Project', '#C++', '#With space', '#旅行/计划', '#未知🙂']);
-  assert.equal(await f.page.locator('.record-body p').textContent(), original);
+  await f.page.locator('.record-body').dblclick();assert.equal(await f.page.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),original);await f.page.getByRole('button',{name:'Cancel editing',exact:true}).click();
   assert.equal(await f.page.locator('.record-body img').count(), 0);
   await tagLink(f.page, '#C++').focus();
   await f.page.keyboard.press('Enter');
@@ -59,7 +59,7 @@ test('tag search intersects q and Clear restores the prior query and reading pos
   f.records.forEach((record, index) => { record.text = `Synthetic entry ${index}. #Work ${index % 2 ? 'cedar' : 'harbor'}`; record.tags = ['#Work']; });
   await reload(f);
   await f.page.locator('#queryInput').fill('Synthetic');
-  await f.page.waitForFunction(() => document.querySelector('.card-feed-heading').textContent === 'Search results');
+  await f.page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='Synthetic');
   await tagLink(f.page, '#Work').nth(8).scrollIntoViewIfNeeded();
   const oldScroll = await f.page.locator('#recordScroller').evaluate(node => node.scrollTop);
   await tagLink(f.page, '#Work').nth(8).click();
@@ -118,14 +118,13 @@ test('an empty tag scope completes loading and a preview never invents a truncat
   f.records[0].text = 'Synthetic #Unindexed'; f.records[0].tags = [];
   f.records[1].text = 'x'.repeat(590) + ' #Complete/LongPath'; f.records[1].tags = ['#Complete/LongPath'];
   await reload(f);
-  assert.deepEqual(await f.page.locator('.record-tag').allTextContents(), ['#Unindexed']);
+  assert.deepEqual(await f.page.locator('.record-tag').allTextContents(), ['#Unindexed','#Complete/LongPath']);
   await tagLink(f.page, '#Unindexed').click();
   await f.page.getByText('No matching records.', { exact: true }).waitFor();
   assert.equal(await f.page.getByText('Loading records…', { exact: true }).count(), 0);
   await f.page.getByRole('button', { name: 'Clear tag filter', exact: true }).click();
   await waitCount(f.page, 2);
-  await f.page.getByRole('button', { name: 'Read full note', exact: true }).click();
-  assert.equal(await f.page.locator('#dialogBody .original-content').first().textContent(), f.records[1].text);
+  assert.equal(await f.page.locator('[data-record]').nth(1).locator('.record-body').innerText(),f.records[1].text);
   await tagLink(f.page, '#Complete/LongPath').click();
   await waitCount(f.page, 1);
   assert.equal(await f.page.locator('#accountDialog').isVisible(), false);
@@ -191,7 +190,7 @@ test('a pending search becomes the return scope when a tag is clicked before deb
   await waitCount(f.page, 2);
 });
 
-test('a tag scope hides the capture card while preserving its unsaved draft for Clear', async t => {
+test('a tag scope keeps the capture card while preserving its unsaved draft for Clear', async t => {
   const f = await workspace(t, { count: 1 });
   f.records[0].text = 'Synthetic #Work'; f.records[0].tags = ['#Work'];
   await reload(f);
@@ -199,7 +198,7 @@ test('a tag scope hides the capture card while preserving its unsaved draft for 
   await f.page.locator('#captureInput').evaluate(node => { window.syntheticTagDraftNode = node; });
   await tagLink(f.page, '#Work').click();
   await f.page.locator('#tagScope').waitFor({ state: 'visible' });
-  assert.equal(await f.page.locator('.capture').isVisible(), false);
+  assert.equal(await f.page.locator('.capture').isVisible(), true);
   await f.page.getByRole('button', { name: 'Clear tag filter', exact: true }).click();
   await f.page.locator('#tagScope').waitFor({ state: 'hidden' });
   assert.equal(await f.page.locator('.capture').isVisible(), true);

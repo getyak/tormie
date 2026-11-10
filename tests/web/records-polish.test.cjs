@@ -15,11 +15,11 @@ test('card timestamps use the displayed local day and original text preserves wh
   await f.page.reload();
   await f.page.locator('[data-record]').first().waitFor();
   assert.equal(await f.page.locator('.connected-date').count(), 0, 'dates belong inside cards rather than an external rail');
-  assert.deepEqual(await f.page.locator('.card-record-time').allTextContents(), ['2026-10-30 17:15', '2026-10-30 16:45', '2026-10-29 18:00']);
+  assert.deepEqual(await f.page.locator('.card-record-time').allTextContents(), ['Oct 30 · 17:15', 'Oct 30 · 16:45', 'Oct 29 · 18:00']);
   const row = f.page.locator('[data-record]').first();
-  assert.equal(await row.locator('.record-body p').textContent(), f.records[0].text);
-  assert.equal(await row.locator('.record-body p').evaluate(node => getComputedStyle(node).whiteSpace), 'pre-wrap');
-  assert.equal(await row.locator('time').textContent(), '2026-10-30 17:15');
+  await row.locator('[data-card-menu]').click();await f.page.getByRole('menuitem',{name:'Edit',exact:true}).click();assert.equal(await row.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),f.records[0].text);await row.getByRole('button',{name:'Cancel editing',exact:true}).click();
+  await row.locator('.record-body').waitFor();assert.match(await row.locator('.record-body').innerText(),/Synthetic first line/);
+  assert.equal(await row.locator('time').textContent(), 'Oct 30 · 17:15');
   assert.equal(await row.locator('time').getAttribute('datetime'), '2026-10-31T00:15:00Z');
   assert.match(await row.locator('time').getAttribute('title'), /October 30, 2026/);
   assert.equal(await row.evaluate(node => !!(node.querySelector('.record-body').compareDocumentPosition(node.querySelector('time')) & Node.DOCUMENT_POSITION_PRECEDING)), true);
@@ -36,7 +36,7 @@ test('long notes have full original access and attachment-only records identify 
   const external = [];
   f.page.on('request', request => { if (request.url().includes('invalid.example')) external.push(request.url()); });
   await f.page.reload();
-  await f.page.getByRole('button', { name: 'Read full note', exact: true }).click();
+  await openOriginal(f.page);
   assert.equal(await f.page.locator('#dialogBody .original-content').first().textContent(), f.records[0].text);
   await f.page.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await f.page.locator('#accountDialog').waitFor({ state: 'hidden' });

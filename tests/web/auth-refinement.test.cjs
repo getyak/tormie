@@ -303,7 +303,7 @@ test('a held email request times out, preserves details and can be retried witho
   await page.locator('#recordList').waitFor();
   release();
   await page.getByRole('button', { name: 'Open account', exact: true }).click();
-  assert.equal(await page.getByText('synthetic@example.test', { exact: true }).isVisible(), true);
+  assert.equal(await page.locator('#accountDialog').getByText('synthetic@example.test', { exact: true }).isVisible(), true);
   assert.equal(await page.getByText('late@example.test', { exact: true }).count(), 0);
 });
 
@@ -340,7 +340,7 @@ test('registration cancel is honest and a transport that resolves late cannot re
   release();
   await page.locator('#recordList').waitFor();
   await page.getByRole('button', { name: 'Open account', exact: true }).click();
-  assert.equal(await page.getByText('synthetic@example.test', { exact: true }).isVisible(), true);
+  assert.equal(await page.locator('#accountDialog').getByText('synthetic@example.test', { exact: true }).isVisible(), true);
   assert.equal(await page.getByText('old@example.test', { exact: true }).count(), 0);
 });
 
@@ -398,7 +398,7 @@ test('pending boot can be canceled and its late session cannot replace a later s
   await page.waitForFunction(() => window.syntheticLateBootRead);
   assert.equal(await page.locator('#recordList').getAttribute('data-retained'), 'newer-account');
   await page.getByRole('button', { name: 'Open account', exact: true }).click();
-  assert.equal(await page.getByText('synthetic@example.test', { exact: true }).isVisible(), true);
+  assert.equal(await page.locator('#accountDialog').getByText('synthetic@example.test', { exact: true }).isVisible(), true);
   assert.equal(await page.getByText('old-session@example.test', { exact: true }).count(), 0);
   assert.equal(await page.locator('#retryBoot').count(), 0);
 });

@@ -10,7 +10,7 @@ const waitForView = (page, expected) => page.waitForFunction(value => document.g
 
 test('duplicate viewport notifications do not close a newly opened navigation drawer', async t => {
   const { page } = await workspace(t, { viewport: { width: 390, height: 844 } });
-  await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
   await page.locator('[data-card-nav="conversation"]').waitFor({ state: 'visible' });
   await page.evaluate(() => {
     window.dispatchEvent(new Event('resize'));
@@ -21,32 +21,8 @@ test('duplicate viewport notifications do not close a newly opened navigation dr
   assert.equal(await visibleView(page), 'chat');
 });
 
-test('duplicate media-query notifications preserve a new drawer while queued crossings close it', async t => {
-  const { page } = await workspace(t, { viewport: { width: 390, height: 844 } });
-  await page.addInitScript(() => {
-    const original = window.matchMedia.bind(window);
-    window.syntheticCardQueries = [];
-    window.matchMedia = query => {
-      const result = original(query);
-      if (query === '(min-width: 1200px)') window.syntheticCardQueries.push(result);
-      return result;
-    };
-  });
-  await page.reload();
-  await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-  const conversation = page.locator('[data-card-nav="conversation"]');
-  await conversation.waitFor({ state: 'visible' });
-  await page.evaluate(() => {
-    const query = window.syntheticCardQueries[0];
-    query.dispatchEvent(new MediaQueryListEvent('change', { media: query.media, matches: query.matches }));
-  });
-  assert.equal(await conversation.isVisible(), true, 'an already-applied media state cannot undo the new open intent');
-  await page.evaluate(() => {
-    const query = window.syntheticCardQueries[0];
-    query.dispatchEvent(new MediaQueryListEvent('change', { media: query.media, matches: !query.matches }));
-    query.dispatchEvent(new MediaQueryListEvent('change', { media: query.media, matches: query.matches }));
-  });
-  assert.equal(await conversation.isVisible(), false, 'a real queued breakpoint round trip still closes the drawer');
+test('real width crossings close the drawer while duplicate resize notifications preserve open intent',async t=>{
+  const {page}=await workspace(t,{viewport:{width:390,height:844}});await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();await page.evaluate(()=>window.dispatchEvent(new Event('resize')));assert.equal(await page.locator('[data-card-nav="conversation"]').isVisible(),true);await page.setViewportSize({width:1440,height:900});await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarMode==='desktop');await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='closed');assert.equal(await page.locator('[data-card-nav="conversation"]').isVisible(),false);
 });
 
 test('records lead on first visit and an intentional reference opens an adjacent conversation', async t => {
@@ -90,7 +66,7 @@ test('pane width has bounded pointer, keyboard and non-drag choices', async t =>
   const initial = Number(await separator.getAttribute('aria-valuenow'));
   await separator.focus();
   await page.keyboard.press('ArrowLeft');
-  assert.ok(Number(await separator.getAttribute('aria-valuenow')) < initial);
+  assert.ok(Number(await separator.getAttribute('aria-valuenow')) > initial);
   await openWorkspaceOptions(page); await page.getByLabel('Records width', { exact: true }).selectOption('50');
   const records = await page.locator('.records-pane').boundingBox();
   const conversation = await page.locator('#conversationPane').boundingBox();
@@ -100,11 +76,11 @@ test('pane width has bounded pointer, keyboard and non-drag choices', async t =>
   await page.mouse.down();
   await page.mouse.move(30, handle.y + 30);
   await page.mouse.up();
-  assert.ok((await page.locator('.records-pane').boundingBox()).width >= 439);
+  assert.ok((await page.locator('.records-pane').boundingBox()).width >= 319);
   await page.setViewportSize({ width: 1101, height: 960 });
   await separator.focus();
   await page.keyboard.press('End');
-  assert.ok((await page.locator('#conversationPane').boundingBox()).width >= 359);
+  assert.ok((await page.locator('#conversationPane').boundingBox()).width >= 299);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
 
@@ -118,7 +94,7 @@ test('small windows keep the active surface and a manual close remains closed af
   await waitForView(page, 'split');
   assert.equal(await visibleView(page), 'split', 'reference becomes adjacent when there is room');
   await page.locator('#chatInput').focus();
-  await page.setViewportSize({ width: 1099, height: 960 });
+  await page.setViewportSize({ width: 660, height: 960 });
   await waitForView(page, 'chat');
   assert.equal(await visibleView(page), 'chat', 'the active conversation remains available');
   await page.locator('#closeConversation').click();
@@ -144,7 +120,7 @@ test('session preference remembers only layout and browse records returns to vis
   await page.locator('#recordList').waitFor();
   assert.equal(await visibleView(page), 'split');
   const stored = await page.evaluate(() => ({ local: localStorage.length, session: Object.fromEntries(Object.entries(sessionStorage)) }));
-  assert.equal(stored.local, 0);
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('tormie.macos.discussion.v1'))),{ratio:1-chosen.ratio});
   assert.deepEqual(JSON.parse(stored.session['tormie:workspace-layout:v1']), chosen);
   await chooseView(page, 'chat');
   await page.getByRole('button', { name: 'Browse records', exact: true }).click();

@@ -51,7 +51,9 @@ npx playwright install chromium
 npm run dev
 ```
 
-Open [the local service](http://127.0.0.1:4173) and [brand specimen](http://127.0.0.1:4173/brand/). Configure server-only keys using [.env.example](.env.example). Startup generates the specimen outside Git from [the portable specimen source](scripts/render-brand.mjs) and [shared tokens](design/tokens.css). The earlier synthetic browser exploration remains available only with `?demo=1`; the native equivalent uses `-demo`.
+Open [Web](http://127.0.0.1:4173). Normal startup redirects to the canonical shared HTTPS workspace used by the native clients, retaining its browser cookie and registered OAuth flows. It does not create another account database. `TORMIE_SHARED_SERVICE_URL` can select another explicit HTTPS service origin.
+
+Use `TORMIE_LOCAL_SERVICE=1 npm run dev` only for an independent development service; a configured `TORMIE_PUBLIC_URL` also selects authoritative service mode. Existing local data is preserved and stays separate. Server-only keys use [.env.example](.env.example). In isolated service mode the [brand specimen](http://127.0.0.1:4173/brand/) and explicit `?demo=1` exploration remain available; the native synthetic entry uses `-demo`. Startup generates the specimen outside Git from [its portable source](scripts/render-brand.mjs).
 
 ```sh
 npm run check
@@ -60,7 +62,7 @@ npm run test:ios
 npm run build:ios
 ```
 
-The browser retains plain HTML/CSS/JavaScript for future Web/macOS reuse. The backend uses Node 22, SQLite WAL, signed OAuth verification and provider adapters. Browser tests use Playwright; iOS commands need macOS and Xcode with the iOS 26 simulator SDK. [Native setup](apps/ios/README.md) explains the build and platform limits. Optional [proposal-contract checks](contracts/README.md) remain distinct from real runtime tests.
+Web and Mac consume the same desktop views, styles, sidebar/capture/column geometry, tag navigation and inline editor from `apps/web/desktop-*`. Host bindings retain browser cookies/outbox and native Keychain/system facilities. iOS retains SwiftUI and the same account API. The backend uses Node 22, SQLite WAL, signed OAuth verification and provider adapters. Browser tests use Playwright; iOS commands need macOS and Xcode with the iOS 26 simulator SDK. [Native setup](apps/ios/README.md) explains the build and platform limits. Optional [proposal-contract checks](contracts/README.md) remain distinct from real runtime tests.
 
 Saved records, versions, originals and messages belong to the authenticated shared account. Clients retain separately labeled local obligations for retry/recovery. Private notes, imports, media, exports, provider keys and access tokens stay outside Git. Provider tests use synthetic material; importing history does not trigger AI or ASR.
 
