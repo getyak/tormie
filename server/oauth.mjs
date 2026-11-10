@@ -109,7 +109,7 @@ export class OAuthBroker {
       // tokens, a callback's user JSON and unverified profile data are discarded.
       stage = 'identity_resolution';
       const user = this.store.resolveIdentity({ provider: flow.provider, subject: payload.sub, email: payload.email, email_verified: verified, realm: descriptor.realm }, flow.linkUserId);
-      return { user, client: flow.client, nativeRedirect: flow.nativeRedirect };
+      return { user, client: flow.client, nativeRedirect: flow.nativeRedirect, ...(flow.linkSessionHash ? { linkSessionHash: flow.linkSessionHash } : {}) };
     } catch (cause) {
       // Preserve intentionally scoped conflicts while redacting fetch/JWT details,
       // response bodies, codes, client secrets and private-key parsing errors.

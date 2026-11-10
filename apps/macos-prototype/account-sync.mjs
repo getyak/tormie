@@ -13,7 +13,7 @@ const validUUID = value => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{
 export function normalizeRecord(remote) {
   if (!validUUID(remote?.id) || typeof remote.text !== 'string' || !Number.isSafeInteger(remote.version) || remote.version < 1) throw failure('An unreadable record was received.', 502);
   const derivedTranscript = remote.meta?.text_layer === 'derived_transcript' || remote.meta?.textLayer === 'derived_transcript' || (remote.meta?.source === 'ios' && remote.kind === 'audio' && remote.meta?.transcript?.derived === true && !remote.meta?.text_layer && !remote.meta?.textLayer);
-  return { id: remote.id, text: remote.text, version: remote.version, versions: [], kind: remote.kind || 'text',
+  return { ...structuredClone(remote), id: remote.id, text: remote.text, version: remote.version, versions: [], kind: remote.kind || 'text',
     createdAt: remote.captured_at || remote.created_at, updatedAt: remote.updated_at || remote.created_at,
     tags: Array.isArray(remote.tags) ? remote.tags : [], assets: Array.isArray(remote.assets) ? remote.assets : [],
     derivedTranscript, sourceLayer: derivedTranscript ? 'derived_transcript' : 'original_text',
@@ -30,8 +30,8 @@ export function mergeRemoteRecord(store, remote, seq = null) {
   if (current?.pendingEdit) incoming.pendingEdit = current.pendingEdit;
   const rejected = store.data.outbox?.find(item => item.recordId === remote.id && item.kind === 'create' && item.status === 'conflict');
   if (rejected) { incoming.pendingOriginal = rejected.payload.text; incoming.syncState = 'conflict'; }
-  incoming.versions = current?.versions || [];
-  if (current && current.version < incoming.version) incoming.versions.push({ text: current.text, version: current.version });
+  incoming.versions = structuredClone(current?.versions || []);
+  if (current && current.version < incoming.version) { const snapshot = structuredClone(current); delete snapshot.versions; delete snapshot.pendingEdit; delete snapshot.pendingOriginal; incoming.versions.push(snapshot); }
   if (seq !== null) incoming.cloudSeq = seq;
   else if (current?.cloudSeq) incoming.cloudSeq = current.cloudSeq;
   if (index < 0) store.data.records.push(incoming); else store.data.records[index] = incoming;
@@ -45,9 +45,9 @@ export class AccountSync {
     this.epoch = 0; this.session = null; this.store = null; this.controller = new AbortController(); this.vaultQueue = Promise.resolve(); this.syncing = false;
     this.providers = {}; this.configurationLoading = true; this.status = this.settings.mode === 'demo' ? 'demo' : 'restoring'; this.syncStatus = 'idle'; this.error = null; this.oauthAttempt = null;
   }
-  saveSettings() { writeFileSync(this.settingsPath, JSON.stringify(this.settings), { mode: 0o600 }); }
+  saveSettings() { mkdirSync(this.directory, { recursive: true, mode: 0o700 }); writeFileSync(this.settingsPath, JSON.stringify(this.settings), { mode: 0o600 }); }
   get workspaceKey() { return this.status === 'demo' ? 'demo' : this.session && this.store ? 'account:' + createHash('sha256').update(this.origin + '\n' + this.session.user.id).digest('hex').slice(0, 32) : 'signed-out'; }
-  public() { return { status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, configurationLoading: this.configurationLoading,
+  public() { return { origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities: this.configuration?.capabilities || {}, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, configurationLoading: this.configurationLoading,
     syncStatus: this.syncStatus, error: this.error, total: this.store?.data.cloudSync?.total || 0, loaded: this.store?.data.records.length || 0,
     pendingUploads: this.store?.data.outbox?.filter(item => item.status !== 'conflict').length || 0, needsReview: this.store?.data.outbox?.filter(item => item.status === 'conflict').length || 0, lastSyncedAt: this.store?.data.cloudSync?.lastSyncedAt || null };
   }
@@ -55,7 +55,7 @@ export class AccountSync {
   current(epoch, store = this.store) { return this.epoch === epoch && (!store || store === this.store); }
   async discover() {
     this.configurationLoading = true; this.notify();
-    try { const result = await this.request(this.origin, 'config'); this.providers = result.auth?.providers || {}; }
+    try { const result = await this.request(this.origin, 'config'); this.configuration = result; this.providers = result.auth?.providers || {}; }
     catch { this.error = 'Couldn’t connect to Tormie. Check your connection and try again.'; }
     finally { this.configurationLoading = false; this.notify(); }
   }
@@ -76,26 +76,27 @@ export class AccountSync {
     const epoch = this.epoch;
     try {
       const cached = await this.vault.read(); if (!this.current(epoch)) return;
-      if (!cached || cached.origin !== this.origin || !validUUID(cached.user?.id) || normalizedEmail(cached.verifiedEmail) !== normalizedEmail(cached.user.email)) throw failure('Sign in to open your workspace.', 401);
+      if (!cached || cached.origin !== this.origin || !validUUID(cached.user?.id) || !normalizedEmail(cached.verifiedEmail) || normalizedEmail(cached.verifiedEmail) !== normalizedEmail(cached.user.email)) throw failure('Sign in to open your workspace.', 401);
       const unexpired = cached.expiresAt && Date.parse(cached.expiresAt) > Date.now();
-      try {
-        const proof = await this.request(this.origin, 'auth/session', { token: cached.token, owner: cached.user.id, signal: this.controller.signal });
-        if (!this.current(epoch)) return;
-        if (!equalIdentity(cached.user, proof.user)) throw failure('The account changed. Sign in again.', 401);
-        await this.accept({ ...cached, expiresAt: proof.session?.expires_at || proof.expires_at || cached.expiresAt }, epoch);
-      } catch (error) {
-        if (!this.current(epoch)) return;
-        if (error.authenticationLost || error.status === 401 || !unexpired) throw error;
-        await this.accept(cached, epoch, true);
-      }
+      if (!cached.token || !unexpired) throw failure('Sign in to open your workspace.', 401);
+      // Keychain owner proof permits immediate local restore; network verification
+      // runs separately and can revoke authority without removing saved originals.
+      await this.accept(cached, epoch, true, false, false);
+      void this.verifySession(epoch, true).then(() => {
+        if (this.current(epoch)) return this.synchronize();
+      }).catch(error => {
+        if (this.current(epoch) && this.session) {
+          this.syncStatus = 'offline'; this.error = 'Showing saved records. Sync will resume when the connection returns.'; this.notify();
+        }
+      });
     } catch {
       if (!this.current(epoch)) return;
       this.settings.requiresSignIn = true; this.settings.mode = 'signed_out'; this.saveSettings(); this.status = 'signed_out'; this.error = 'Sign in to open your saved workspace.'; this.notify();
     }
   }
-  async accept(session, epoch, offline = false) {
+  async accept(session, epoch, offline = false, synchronize = true, persistSession = true) {
     if (!this.current(epoch)) return;
-    await this.vaultAction('save', session, epoch); if (!this.current(epoch)) return;
+    if (persistSession) await this.vaultAction('save', session, epoch); if (!this.current(epoch)) return;
     const cacheKey = createHash('sha256').update(this.origin + '\n' + session.user.id).digest('hex');
     const directory = join(this.directory, 'accounts', cacheKey); mkdirSync(directory, { recursive: true, mode: 0o700 });
     const store = new LocalStore(directory, { seed: false, owner: { origin: this.origin, id: session.user.id, email: session.user.email } });
@@ -104,7 +105,7 @@ export class AccountSync {
     await this.activate(store, epoch); if (!this.current(epoch)) return;
     this.session = session; this.store = store; this.status = 'signed_in'; this.syncStatus = offline ? 'offline' : 'loading';
     this.settings = { mode: 'account', requiresSignIn: false, lastEmail: session.user.email }; this.saveSettings(); this.notify();
-    void this.synchronize(); this.schedule();
+    if (synchronize) void this.synchronize(); this.schedule();
   }
   async authenticate(body, exchange = false, epoch = this.epoch) {
     if (!exchange && (!normalizedEmail(body.email) || typeof body.password !== 'string' || !body.password)) throw failure('Enter your email and password.');
@@ -115,7 +116,7 @@ export class AccountSync {
     const proof = await this.request(this.origin, 'auth/session', { token: result.access_token, owner: result.user.id, signal: this.controller.signal });
     if (!this.current(epoch)) throw failure('This sign-in attempt is no longer active.', 409);
     if (!equalIdentity(result.user, proof.user)) throw failure('The account changed while signing in.', 401);
-    await this.accept({ origin: this.origin, user: proof.user, token: result.access_token, expiresAt: proof.session?.expires_at || result.expires_at, verifiedEmail: normalizedEmail(proof.user.email) }, epoch);
+    await this.accept({ origin: this.origin, user: proof.user, token: result.access_token, expiresAt: proof.session?.expires_at || result.expires_at, verifiedEmail: normalizedEmail(proof.user.email), verifiedAt: new Date().toISOString() }, epoch);
   }
   async login(input) {
     const epoch = await this.begin('signing_in');
@@ -147,13 +148,49 @@ export class AccountSync {
     const epoch = await this.begin('restoring'); if (!this.current(epoch)) throw failure('The workspace changed.', 409);
     this.settings.mode = 'demo'; this.saveSettings(); await this.activate('demo', epoch); if (!this.current(epoch)) throw failure('The workspace changed.', 409); this.status = 'demo'; this.notify();
   }
+  async verifySession(epoch = this.epoch, force = false) {
+    const session = this.session;
+    if (!session || this.epoch !== epoch) throw failure('The account changed.', 409);
+    if (!(Date.parse(session.expiresAt) > Date.now())) { await this.signOut(); throw failure('Your saved session expired. Sign in again; your local originals are kept.', 401); }
+    if (!force && Date.now() - Date.parse(session.verifiedAt || '') < 86400000) return;
+    if (this.verification?.session === session) return this.verification.promise;
+    const promise = (async () => {
+      const proof = await this.request(this.origin, 'auth/session', { token: session.token, owner: session.user.id, signal: this.controller.signal });
+      if (this.epoch !== epoch || this.session !== session) throw failure('The account changed.', 409);
+      if (!equalIdentity(session.user, proof.user)) throw Object.assign(failure('Your session ended. Sign in again.', 401), { authenticationLost: true });
+      const expiry = proof.session?.expires_at || proof.expires_at;
+      if (!expiry || !(Date.parse(expiry) > Date.now())) throw failure('The service returned an invalid session expiry.', 502);
+      const next = { ...session, user: structuredClone(proof.user), expiresAt: expiry, verifiedAt: new Date().toISOString() };
+      await this.vaultAction('save', next, epoch);
+      if (this.epoch !== epoch || this.session !== session) throw failure('The account changed.', 409);
+      Object.assign(session, next); this.notify();
+    })().catch(async error => {
+      if (this.epoch === epoch && this.session === session && (error.authenticationLost || error.status === 401)) {
+        await this.signOut(); this.error = 'Your session expired. Sign in again; your local originals are kept.'; this.notify();
+      }
+      throw error;
+    });
+    this.verification = { session, promise };
+    try { return await promise; } finally { if (this.verification?.promise === promise) this.verification = null; }
+  }
   async signedInRequest(path, options = {}, epoch = this.epoch) {
     const session = this.session; if (!session) throw failure('Sign in to continue.', 401);
+    if (this.epoch !== epoch) throw failure('The account changed.', 409);
+    const signal = this.controller.signal;
+    await this.verifySession(epoch);
+    if (this.epoch !== epoch || this.session !== session || signal.aborted) throw failure('The account changed.', 409);
     try {
-      const result = await this.request(this.origin, path, { ...options, token: session.token, owner: session.user.id, signal: this.controller.signal });
+      const result = await this.request(this.origin, path, { ...options, token: session.token, owner: session.user.id, signal });
       if (this.epoch !== epoch || this.session !== session) throw failure('The account changed before this request finished.', 409);
+      if (path === 'auth/session' && !equalIdentity(session.user, result?.user)) throw Object.assign(failure('Your session ended. Sign in again.', 401), { authenticationLost: true });
+      const expiry = result?.session?.expires_at;
+      if (expiry && Date.parse(expiry) > Date.parse(session.expiresAt)) {
+        const next = { ...session, expiresAt: expiry }; await this.vaultAction('save', next, epoch);
+        if (this.epoch !== epoch || this.session !== session) throw failure('The account changed.', 409);
+        Object.assign(session, next);
+      }
       return result;
-    } catch (error) { if (this.epoch === epoch && error.authenticationLost) { await this.signOut(); this.error = 'Your session expired. Sign in again; your local originals are kept.'; this.notify(); } throw error; }
+    } catch (error) { if (this.epoch !== epoch || this.session !== session || signal.aborted) throw failure('The account changed before this request finished.', 409); if (this.epoch === epoch && error.authenticationLost) { await this.signOut(); this.error = 'Your session expired. Sign in again; your local originals are kept.'; this.notify(); } throw error; }
   }
   schedule() { clearInterval(this.timer); this.timer = setInterval(() => { if (this.status === 'signed_in') void this.synchronize(); }, 4000); this.timer.unref(); }
   async synchronize() {

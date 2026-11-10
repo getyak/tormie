@@ -1,0 +1,35 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createServer} from 'node:http';import {createApplication} from '../../server/http.mjs';import {configuration} from '../../server/config.mjs';
+test('native provider-link HTTP handoff requires pinned session then sets provider flow cookie once',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'tormie-native-link-http-')),starts=[];
+ const oauth={isConfigured:provider=>provider==='google',start(provider,options){starts.push({provider,options});return {url:'https://accounts.google.com/synthetic',state:'synthetic-flow'};}};
+ const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory}),oauth}),server=createServer(app.handle);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
+ const origin='http://127.0.0.1:'+server.address().port,user=app.store.createUser('synthetic@example.test','synthetic-pass'),token=app.store.issueSession(user.id).token;
+ const issue=async(owner=user.id,credential=token)=>fetch(origin+'/api/v1/auth/link/native',{method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json','X-Tormie-User-ID':owner},body:JSON.stringify({provider:'google'})});
+ assert.equal((await issue('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')).status,409);
+ const scoped=app.store.issueSession(user.id,{kind:'api'}).token;assert.equal((await issue(user.id,scoped)).status,403);
+ const issued=await issue();assert.equal(issued.status,201);const {url}=await issued.json();assert.ok(!url.includes(token));
+ let response=await fetch(url,{redirect:'manual'});assert.equal(response.status,302);assert.match(response.headers.get('set-cookie'),/tormie_flow=synthetic-flow;.*HttpOnly/);assert.equal(starts[0].options.linkUserId,user.id);
+ assert.equal((await fetch(url,{redirect:'manual'})).status,400);
+ const next=await (await issue()).json();app.store.revoke(token);response=await fetch(next.url,{redirect:'manual'});assert.equal(response.status,401);assert.equal(response.headers.get('set-cookie'),null);
+});
+test('native link callback cannot be redeemed as public sign-in after logout',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'tormie-native-completion-http-'));let callbackResult;
+ const oauth={isConfigured:()=>true,async callback(){return callbackResult;}};
+ const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory}),oauth}),server=createServer(app.handle);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
+ const origin='http://127.0.0.1:'+server.address().port,user=app.store.createUser('synthetic@example.test','synthetic-pass'),issued=app.store.issueSession(user.id),session=app.store.authenticate(issued.token);
+ callbackResult={user,client:'native',nativeRedirect:'tormie://auth-callback',linkSessionHash:session.hash};
+ const callback=()=>fetch(origin+'/api/v1/auth/callback?state=synthetic&code=synthetic',{redirect:'manual'});
+ const headers={Authorization:'Bearer '+issued.token,'X-Tormie-User-ID':user.id,'Content-Type':'application/json'};
+ let result=await callback();assert.equal(result.status,302);let code=new URL(result.headers.get('location')).searchParams.get('code');
+ assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM exchange_codes').get().n,0);
+ const post=(path,body,auth=headers)=>fetch(origin+'/api/v1'+path,{method:'POST',headers:auth,body:JSON.stringify(body)});
+ assert.equal((await post('/auth/exchange',{code,client:'native'},{'Content-Type':'application/json'})).status,401);
+ const peer=app.store.issueSession(user.id).token;assert.equal((await post('/auth/link/native/complete',{code},{...headers,Authorization:'Bearer '+peer})).status,409);
+ result=await callback();code=new URL(result.headers.get('location')).searchParams.get('code');
+ const completion=await post('/auth/link/native/complete',{code});assert.equal(completion.status,200);const proof=await completion.json();assert.equal(proof.user.id,user.id);assert.equal(proof.access_token,undefined);assert.equal(proof.token,undefined);
+ assert.equal((await post('/auth/link/native/complete',{code})).status,400);
+ result=await callback();code=new URL(result.headers.get('location')).searchParams.get('code');await post('/auth/logout',{});
+ assert.equal((await post('/auth/exchange',{code,client:'native'},{'Content-Type':'application/json'})).status,401);
+ assert.equal((await post('/auth/link/native/complete',{code})).status,401);
+ assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM sessions WHERE hash!=?').get(session.hash).n,1,'only the explicitly created peer session exists');
+});

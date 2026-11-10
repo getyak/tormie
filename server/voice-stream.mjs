@@ -55,12 +55,15 @@ export function createVoiceBridge({ voice, authenticate, acquire, Provider = Web
   }
   function upgrade(request, socket, head) {
     try {
-      if (closed || request.url !== '/api/v1/voice/live') { reject(socket, 404); return; }
+      const target=new URL(request.url,'http://caption.local');
+      if (closed || target.pathname !== '/api/v1/voice/live') { reject(socket, 404); return; }
+      const allowed=new Set(['owner','client','attempt']),seen=new Set();
+      for(const [name] of target.searchParams){if(!allowed.has(name)||seen.has(name)){reject(socket,400);return;}seen.add(name);}
       const user = authenticate(request);
       if (!liveConfigured(voice)) { reject(socket, 503); return; }
-      const clientID = request.headers['x-tormie-caption-client'];
+      const clientID = request.headers['x-tormie-caption-client'] ?? target.searchParams.get('client');
       const key = typeof clientID === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientID) ? user + '|' + clientID.toLowerCase() : null;
-      const sequence = Number(request.headers['x-tormie-caption-attempt']);
+      const sequence = Number(request.headers['x-tormie-caption-attempt'] ?? target.searchParams.get('attempt'));
       if (key && (!Number.isSafeInteger(sequence) || sequence < 1)) { reject(socket, 400); return; }
       const now = performance.now();
       for (const [id, value] of attempts) if (value.until < now && !replacements.has(id)) attempts.delete(id);

@@ -165,3 +165,86 @@ test('a remote deletion retains an offline edit and permits an explicit new card
   assert.notEqual(recovered.id,original.id);assert.equal(remote.records.has(original.id),false);assert.equal(remote.records.get(recovered.id).text,'My separate offline edit');
   assert.equal(f.account.store.data.outboxHistory[0].payload.text,'My separate offline edit');assert.equal(f.account.store.data.runs.length,0);
 });
+
+test('record fidelity preserves all source metadata and immutable revision snapshots', async t => {
+  const f=fixture(t), user=f.users['a@example.test'];
+  const first={...f.record(user,'  Original\n'),meta:{source:'synthetic',capture_context:{timezone:'Asia/Singapore'},viewing_copy:{derived:true,asset_id:randomUUID()}},assets:[{id:randomUUID(),filename:'原图.png',sha256:'ab'}]};
+  f.add(user,first);await f.account.login({email:user.email,password:'synthetic'});await settled(f.account);
+  let value=f.account.store.data.records[0];assert.deepEqual(value.meta,first.meta);assert.equal(value.user_id,user.id);assert.equal(value.captured_at,first.captured_at);
+  f.add(user,{...first,text:'new',version:2,meta:{source:'synthetic',edited:true}});await f.account.synchronize();
+  value=f.account.store.data.records[0];assert.equal(value.versions[0].text,first.text);assert.deepEqual(value.versions[0].meta,first.meta);assert.deepEqual(value.versions[0].assets,first.assets);
+});
+
+test('verified cache activates before slow proof, then null session revokes authority', async t => {
+  const f=fixture(t);await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);f.account.close();
+  const gate=deferred();let activated=false;
+  const restored=new AccountSync({directory:f.directory,origin:f.account.origin,vault:f.vault,activate:async store=>{activated=!!store;},changed:()=>{},request:async(origin,path,options)=>path==='auth/session'?gate.promise:f.request(origin,path,options)});t.after(()=>restored.close());
+  const starting=restored.start();await tick();assert.equal(activated,true);assert.equal(restored.status,'signed_in');
+  gate.resolve({user:null});await starting;await tick();assert.equal(restored.status,'signed_out');assert.equal(restored.store,null);assert.equal(f.vault.value,null);
+});
+
+test('daily proof persists renewed expiry without rotating bearer and coalesces parallel requests', async t => {
+  const f=fixture(t);await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);
+  f.account.session.verifiedAt=new Date(Date.now()-86400001).toISOString();const token=f.account.session.token;
+  const original=f.account.request,expiry=new Date(Date.now()+400*86400000).toISOString();let proofs=0;
+  f.account.request=async(origin,path,options)=>{if(path==='auth/session'){proofs++;return {user:f.account.session.user,session:{expires_at:expiry}};}return original(origin,path,options);};
+  await Promise.all([f.account.signedInRequest('records?limit=1'),f.account.signedInRequest('records?limit=2')]);
+  assert.equal(proofs,1);assert.equal(f.vault.value.expiresAt,expiry);assert.equal(f.vault.value.token,token);
+  await f.account.signedInRequest('records?limit=3');assert.equal(proofs,1);
+});
+
+test('mismatch, revoked proof, expired cache and late renewal never restore another account', async t => {
+ for(const mode of ['mismatch','revoked','expired','late']) {
+  const f=fixture(t);await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);
+  if(mode==='expired') {f.account.close();f.vault.value.expiresAt='2000-01-01T00:00:00Z';const restored=new AccountSync({directory:f.directory,origin:f.account.origin,vault:f.vault,request:f.request,activate:async()=>{},changed:()=>{}});t.after(()=>restored.close());await restored.start();assert.equal(restored.status,'signed_out');continue;}
+  f.account.session.verifiedAt='2000-01-01T00:00:00Z';const gate=deferred(),request=f.account.request;
+  f.account.request=async(origin,path,options)=>path==='auth/session'?(mode==='late'?gate.promise:mode==='mismatch'?{user:f.users['b@example.test']}:{user:null}):request(origin,path,options);
+  const pending=f.account.signedInRequest('records?limit=1');
+  if(mode==='late'){await tick();await f.account.signOut();gate.resolve({user:f.users['a@example.test'],session:{expires_at:new Date(Date.now()+400*86400000).toISOString()}});}
+  await assert.rejects(pending);assert.equal(f.account.status,'signed_out');assert.equal(f.vault.value,null);assert.equal(f.account.store,null);
+ }
+});
+
+test('direct auth-session null response revokes even inside daily verification interval',async t=>{
+ const f=fixture(t);await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);const original=f.account.request;
+ f.account.request=async(origin,path,options)=>path==='auth/session'?{user:null}:original(origin,path,options);
+ await assert.rejects(f.account.signedInRequest('auth/session'));assert.equal(f.account.status,'signed_out');
+});
+
+test('a cache without a verified email cannot grant offline authority',async t=>{
+ const f=fixture(t);await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);f.account.close();delete f.vault.value.verifiedEmail;delete f.vault.value.user.email;f.offline(true);
+ const restored=new AccountSync({directory:f.directory,origin:f.account.origin,vault:f.vault,request:f.request,activate:async()=>{},changed:()=>{}});t.after(()=>restored.close());await restored.start();assert.equal(restored.status,'signed_out');assert.equal(restored.store,null);
+});
+
+test('logout wins an in-flight Keychain expiry save and a stale 401 cannot sign out the replacement owner',async t=>{
+ const f=fixture(t);await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);f.account.session.verifiedAt='2000-01-01T00:00:00Z';
+ const gate=deferred(),arrived=deferred(),save=f.vault.save.bind(f.vault);let delay=true;
+ f.vault.save=async value=>{if(delay){delay=false;arrived.resolve();await gate.promise;}await save(value);};
+ const pending=f.account.signedInRequest('records?limit=1');await arrived.promise;const logout=f.account.signOut();gate.resolve();await logout;await assert.rejects(pending);assert.equal(f.vault.value,null);
+ await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);const request=f.account.request,stale=deferred(),started=deferred();
+ f.account.request=async(origin,path,options)=>{if(path==='records?limit=1'){started.resolve();return stale.promise;}return request(origin,path,options);};
+ const old=f.account.signedInRequest('records?limit=1');await started.promise;await f.account.login({email:'b@example.test',password:'synthetic'});stale.resolve(Promise.reject(new ServiceError(401,'session_expired','Synthetic stale rejection')));await assert.rejects(old);assert.equal(f.account.session.user.email,'b@example.test');assert.equal(f.vault.value.user.email,'b@example.test');
+});
+
+test('verified cache restoration does not wait for a redundant Keychain write',async t=>{
+ const f=fixture(t);await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);f.account.close();f.offline(true);const gate=deferred();f.vault.save=async()=>gate.promise;
+ const restored=new AccountSync({directory:f.directory,origin:f.account.origin,vault:f.vault,request:f.request,activate:async()=>{},changed:()=>{}});t.after(()=>restored.close());const started=restored.start();await tick();const status=restored.status;gate.resolve();await started;assert.equal(status,'signed_in');
+});
+
+test('logout at verification await boundary cannot dispatch the old account request',async t=>{
+ const f=fixture(t);await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);
+ const original=f.account.verifySession.bind(f.account);let replaced=false;
+ f.account.verifySession=async(...args)=>{await original(...args);if(!replaced){replaced=true;await f.account.signOut();}};
+ const count=f.calls.filter(call=>call.path==='records?limit=1').length;
+ await assert.rejects(f.account.signedInRequest('records?limit=1'));
+ assert.equal(f.calls.filter(call=>call.path==='records?limit=1').length,count);
+});
+test('an open offline workspace loses active authority when its verified expiry passes',async t=>{
+ const f=fixture(t);await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);const store=f.account.store;f.offline(true);f.account.session.expiresAt='2000-01-01T00:00:00Z';
+ await f.account.synchronize();assert.equal(f.account.status,'signed_out');assert.equal(f.account.store,null);assert.ok(store.data.owner);assert.equal(f.vault.value,null);
+});
+test('forced same-session verification refreshes linked-provider metadata without rotating token',async t=>{
+ const f=fixture(t);await f.account.login({email:'a@example.test',password:'synthetic'});await settled(f.account);const token=f.account.session.token,request=f.account.request;
+ f.account.request=async(origin,path,options)=>path==='auth/session'?{user:{...f.account.session.user,providers:['email','google']},session:{expires_at:f.account.session.expiresAt}}:request(origin,path,options);
+ await f.account.verifySession(f.account.epoch,true);assert.deepEqual(f.account.public().user.providers,['email','google']);assert.deepEqual(f.vault.value.user.providers,['email','google']);assert.equal(f.account.session.token,token);
+});

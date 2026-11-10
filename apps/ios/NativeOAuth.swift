@@ -54,7 +54,7 @@ struct AppleSignInControl: UIViewRepresentable {
 @MainActor final class NativeOAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
   private var session: ASWebAuthenticationSession?
   private var anchor: UIWindow?
-  func code(baseURL: URL, provider: String) async throws -> String {
+  func code(baseURL: URL, provider: String, startURL: URL? = nil) async throws -> String {
     guard
       let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(
         where: { $0.activationState == .foregroundActive })
@@ -68,7 +68,8 @@ struct AppleSignInControl: UIViewRepresentable {
       URLQueryItem(name: "client", value: "native"),
       URLQueryItem(name: "redirect_uri", value: "tormie://auth-callback"),
     ]
-    guard let url = parts.url else { throw WorkspaceError.invalidServer }
+    guard let ordinary = parts.url else { throw WorkspaceError.invalidServer }
+    let url = try startURL.map { try NativeIdentityLink.url($0.absoluteString, baseURL: baseURL) } ?? ordinary
     return try await withCheckedThrowingContinuation { continuation in
       let next = ASWebAuthenticationSession(url: url, callbackURLScheme: "tormie") {
         [weak self] callback, error in

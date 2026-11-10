@@ -392,6 +392,24 @@ private struct SavedVoiceTextKey: Hashable {
       await refresh()
     } catch { if generation == stamp { self.error = friendly(error) } }
   }
+  func completeIdentityLink(code: String, owner: WorkspaceIdentity, expectedToken: String) async -> Bool {
+    guard let client, state?.identity == owner, session?.accessToken == expectedToken else { return false }
+    let stamp = generation
+    do {
+      let result = try await client.completeNativeLink(code: code)
+      guard generation == stamp, state?.identity == owner, session?.accessToken == expectedToken else { return false }
+      guard result.user?.id == owner.userID,
+        ServiceSession.normalizedEmail(result.user?.email) == ServiceSession.normalizedEmail(session?.user.email)
+      else { throw WorkspaceError.server("This sign-in belongs to a different account. Your current account was kept.") }
+      guard var current = session, let updatedUser = result.user,
+        let address = URL(string: serverAddress) else { throw WorkspaceError.invalidResponse }
+      current.user = updatedUser
+      current.expiresAt = result.effectiveExpiresAt ?? current.expiresAt
+      try SessionVault(origin: address.absoluteString).save(current)
+      session = current
+      return session?.user.id == owner.userID
+    } catch { if generation == stamp { self.error = friendly(error) }; return false }
+  }
   private func offlineAccessKey(_ url: URL) -> String {
     "tormie.session.requires-sign-in:" + ((try? WorkspaceIdentity(baseURL: url, userID: UUID()).origin) ?? url.absoluteString)
   }

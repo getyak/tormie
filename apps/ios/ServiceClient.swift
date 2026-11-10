@@ -47,6 +47,7 @@ struct ServiceConfig: Decodable, Sendable {
     var mode: String
     var providers: [String: Bool]
     var identityLinking: Bool?
+    var nativeIdentityLinking: Bool? = nil
   }
   struct Capabilities: Decodable, Sendable {
     var ai: Bool
@@ -64,6 +65,20 @@ struct ServiceConfig: Decodable, Sendable {
   var capabilities: Capabilities
   struct Voice: Decodable, Sendable { var provider: String; var recordTranscript: Bool?; var liveCaptions: Bool? = nil }
   var voice: Voice? = nil
+}
+enum NativeIdentityLink {
+  static func url(_ value: String, baseURL: URL) throws -> URL {
+    guard let parts = URLComponents(string: value), let target = parts.url,
+      let base = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+      parts.scheme == base.scheme, parts.host?.lowercased() == base.host?.lowercased(), parts.port == base.port,
+      parts.user == nil, parts.password == nil, parts.fragment == nil,
+      parts.path == "/api/v1/auth/link/native/start",
+      let query = parts.queryItems, query.count == 1, query[0].name == "ticket",
+      let ticket = query[0].value, ticket.count == 43,
+      ticket.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
+    else { throw WorkspaceError.invalidResponse }
+    return target
+  }
 }
 struct RecordMetadata: Codable, Equatable, Sendable {
   var captureContext: RecordCaptureContext? = nil
@@ -406,6 +421,18 @@ struct ServiceClient: Sendable {
   func exchange(code: String) async throws -> AuthResponse {
     try await request(
       "auth/exchange", method: "POST", body: json(["code": code, "client": "native"]))
+  }
+  func nativeLinkURL(provider: String) async throws -> URL {
+    guard ["apple", "google"].contains(provider), token != nil, expectedUserID != nil else {
+      throw WorkspaceError.providerUnavailable
+    }
+    struct NativeLinkResponse: Decodable, Sendable { var url: String }
+    let response: NativeLinkResponse = try await request(
+      "auth/link/native", method: "POST", body: json(["provider": provider, "redirect_uri": "tormie://auth-callback"]))
+    return try NativeIdentityLink.url(response.url, baseURL: baseURL)
+  }
+  func completeNativeLink(code: String) async throws -> AuthResponse {
+    try await request("auth/link/native/complete", method: "POST", body: json(["code": code]))
   }
   func session() async throws -> AuthResponse { try await request("auth/session", timeout: 12) }
   func setPassword(_ password: String) async throws {

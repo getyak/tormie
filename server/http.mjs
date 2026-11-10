@@ -1,3 +1,4 @@
+import { NativeLinkTickets } from './native-link.mjs';
 import { FeedbackService } from './feedback/service.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -45,6 +46,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
   const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
   oauth ||= new OAuthBroker({ store, config, fetchImpl });
+  const nativeLinks = new NativeLinkTickets({ store, oauth });
   const agents = new AgentModule(store);
   const onboarding = new OnboardingStore(store);
   const connections = createConnectionRoutes({store,agents,config,fetchImpl});
@@ -84,9 +86,12 @@ export function createApplication({ config = configuration(), store = null, fetc
     authenticate: request => {
       const origin = originOf(request);
       if (request.headers.origin && request.headers.origin !== origin) fail(403, 'invalid_origin', 'Use the signed-in service.');
-      if (!request.headers.authorization?.startsWith('Bearer ')) fail(401, 'unauthorized', 'Use a signed-in native client.');
-      const session = store.authenticate(request.headers.authorization.slice(7));
-      if (request.headers['x-tormie-user-id'] !== session.user_id) fail(409, 'user_context_mismatch', 'Sign in again before recording.');
+      const bearer=request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : null;
+      if(!bearer&&request.headers.origin!==origin) fail(403,'invalid_origin','Open live text from your signed-in workspace.');
+      const session = store.authenticate(bearer || cookies(request).tormie_session);
+      if(!bearer&&session.kind!=='session') fail(403,'session_required','Open an interactive workspace before recording.');
+      const expected=bearer?request.headers['x-tormie-user-id']:new URL(request.url,origin).searchParams.get('owner');
+      if (expected !== session.user_id) fail(409, 'user_context_mismatch', 'Sign in again before recording.');
       scope(session, 'records:write'); scope(session, 'agent:run');
       return session.user_id;
     },
@@ -138,12 +143,12 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, chat_tools: true, card_tools: true, onboarding: true, mcp_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, chat_tools: true, card_tools: true, onboarding: true, mcp_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
     const supplied = bearer(request); let session = null;
-    const publicAuth = ['/auth/session', '/auth/email/login', '/auth/email/register', '/auth/exchange', '/auth/callback'].includes(path)
+    const publicAuth = ['/auth/link/native/start', '/auth/session', '/auth/email/login', '/auth/email/register', '/auth/exchange', '/auth/callback'].includes(path)
       || (/^\/auth\/(google|apple)\/start$/.test(path) && url.searchParams.get('link') !== 'true');
     if (supplied) { try { session = store.authenticate(supplied); } catch (error) { if (error.status !== 401 || !publicAuth) throw error; } }
     const renew = (browser = false) => {
@@ -153,12 +158,21 @@ export function createApplication({ config = configuration(), store = null, fetc
       // after another tab has signed out or selected a replacement account.
       if (browser && session.kind === 'session' && !request.headers.authorization?.startsWith('Bearer ')) setCookie(response, origin, supplied, session.expires_at);
     };
+    if (path === '/auth/link/native/start' && method === 'GET') {
+      limitRate(request, 'oauth');
+      if (url.searchParams.size !== 1 || !url.searchParams.has('ticket')) fail(400, 'link_ticket_invalid', 'Start linking again from Tormie.');
+      const started = nativeLinks.consume(url.searchParams.get('ticket'), origin, session);
+      response.setHeader('Set-Cookie', `tormie_flow=${started.state}; Path=/api/v1/auth; HttpOnly; SameSite=${origin.startsWith('https:') ? 'None; Secure' : 'Lax'}; Max-Age=600`);
+      response.writeHead(302, { Location: started.url }).end(); return;
+    }
     if (path === '/auth/callback' && ['GET', 'POST'].includes(method)) {
       const callback = method === 'POST' ? new URLSearchParams((await body(request, 65536)).toString('utf8')) : url.searchParams;
       const result = await oauth.callback({ code: callback.get('code'), state: callback.get('state'), error: callback.get('error'), origin, cookieState: cookies(request).tormie_flow });
       response.setHeader('Set-Cookie', `tormie_flow=; Path=/api/v1/auth; HttpOnly; SameSite=${origin.startsWith('https:') ? 'None; Secure' : 'Lax'}; Max-Age=0`);
       if (result.client === 'native') {
-        const code = randomBytes(32).toString('base64url'); store.db.prepare('INSERT INTO exchange_codes VALUES(?,?,?)').run(sha(code), result.user.id, new Date(Date.now() + 60000).toISOString());
+        let code;
+        if (result.linkSessionHash) code = nativeLinks.finish(result, origin);
+        else { code = randomBytes(32).toString('base64url'); store.db.prepare('INSERT INTO exchange_codes VALUES(?,?,?)').run(sha(code), result.user.id, new Date(Date.now() + 60000).toISOString()); }
         const destination = new URL(result.nativeRedirect); destination.searchParams.set('code', code); response.writeHead(302, { Location: destination.href }).end(); return;
       }
       const token = store.issueSession(result.user.id); setCookie(response, origin, token.token, token.expires_at); response.writeHead(302, { Location: origin + '/' }).end(); return;
@@ -199,6 +213,8 @@ export function createApplication({ config = configuration(), store = null, fetc
     const user = session.user_id;
     if(await cardTools.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if(await connections.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
+    if (path === '/auth/link/native/complete' && method === 'POST') { sessionOnly(session); return json(response, 200, nativeLinks.complete(session, await data(request), origin)); }
+    if (path === '/auth/link/native' && method === 'POST') { sessionOnly(session); limitRate(request, 'oauth'); return json(response, 201, nativeLinks.issue(session, await data(request), origin)); }
     if(path==='/onboarding'&&method==='GET') {sessionOnly(session);return json(response,200,{onboarding:onboarding.get(user)});}
     if(path==='/onboarding'&&method==='PUT') {sessionOnly(session);return json(response,200,{onboarding:onboarding.save(user,await data(request),key(request))});}
     if (method === 'POST' && path === '/auth/logout') { store.revoke(supplied); store.db.prepare("DELETE FROM oauth_flows WHERE json_extract(data,'$.linkUserId')=?").run(user); setCookie(response, origin, '', new Date(0).toISOString()); return json(response, 200, { ok: true }); }

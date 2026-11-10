@@ -244,3 +244,9 @@ test('logout during token exchange prevents a late identity link', async t => {
   await assert.rejects(completion, { status: 401, code: 'link_session_expired' });
   assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM identities WHERE user_id=?').get(account.id).n, 0);
 });
+
+test('native linked OAuth callback retains the initiating interactive session binding for completion-only redemption',async t=>{
+ const f=await fixture(t),account=f.store.createUser('synthetic@example.test','synthetic-password'),token=f.store.issueSession(account.id).token;
+ const flow=f.broker.start('google',{origin,linkUserId:account.id,linkSessionHash:sha(token),client:'native',nativeRedirect:'tormie://auth-callback'});await f.sign(flow);
+ const result=await f.callback(flow);assert.equal(result.linkSessionHash,sha(token));assert.equal(result.user.id,account.id);assert.equal(result.access_token,undefined);
+});

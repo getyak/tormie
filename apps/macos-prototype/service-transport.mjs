@@ -12,12 +12,17 @@ export function serviceOrigin(value) {
   return url.origin;
 }
 
-export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, range, chatTools = false } = {}) {
+export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, range, chatTools = false, filename, contentType, sha256 } = {}) {
   if (!/^[a-z][a-z0-9_/-]*(?:\?[^#]*)?$/i.test(path)) return Promise.reject(new Error('Invalid service path.'));
-  const url = new URL('/api/v1/' + path, origin); const bytes = body === undefined ? null : Buffer.from(JSON.stringify(body));
+  const url = new URL('/api/v1/' + path, serviceOrigin(origin));
+  const raw = Buffer.isBuffer(body) || body instanceof Uint8Array;
+  const bytes = body === undefined ? null : raw ? Buffer.from(body) : Buffer.from(JSON.stringify(body));
+  if (bytes?.length > 32 * 1024 * 1024) return Promise.reject(new ServiceError(413, 'too_large', 'Choose an original file up to 32 MB.'));
   return new Promise((resolve, reject) => {
     const headers = { Accept: binary ? '*/*' : 'application/json' };
-    if (bytes) { headers['Content-Type'] = 'application/json'; headers['Content-Length'] = bytes.length; }
+    if (bytes) { headers['Content-Type'] = raw ? (contentType || 'application/octet-stream') : 'application/json'; headers['Content-Length'] = bytes.length; }
+    if (raw && filename !== undefined) headers['X-Filename'] = filename;
+    if (raw && sha256 !== undefined) headers['X-Content-SHA256'] = sha256;
     if (token) headers.Authorization = 'Bearer ' + token;
     if (owner) headers['X-Tormie-User-ID'] = owner;
     if (receipt) headers['Idempotency-Key'] = receipt;
@@ -31,9 +36,10 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
         const data = Buffer.concat(chunks);
         if (response.statusCode >= 300 && response.statusCode < 400) { reject(new ServiceError(502, 'redirect_rejected', 'The service unexpectedly redirected this request.')); return; }
         if (response.statusCode < 200 || response.statusCode >= 300) {
-          let code; try { code = JSON.parse(data.toString()).error?.code; } catch { /* Never expose a provider response body. */ }
+          let code, asset; try { const parsed = JSON.parse(data.toString()); code = parsed.error?.code; if (path.split('?')[0] === 'voice/transcribe') asset = recoveryAsset(parsed.asset, owner); } catch { /* Never expose a provider response body. */ }
           const message = response.statusCode === 401 ? 'Your session expired. Sign in again.' : code === 'version_conflict' ? 'This record changed on another device. Your edit is kept for review.' : response.statusCode === 409 ? 'The account or record changed. Your local original is kept.' : response.statusCode === 403 ? 'This action is not available for this account.' : 'The service could not finish this request. Try again.';
-          reject(new ServiceError(response.statusCode, code, message)); return;
+          const error = new ServiceError(response.statusCode, code, message); if (asset) error.asset = asset;
+          reject(error); return;
         }
         if (binary) { resolve({ bytes: data, type: response.headers['content-type'] || 'application/octet-stream' }); return; }
         try { resolve(JSON.parse(data.toString('utf8'))); } catch { reject(new ServiceError(502, 'invalid_response', 'The service returned an unreadable response.')); }
@@ -43,4 +49,12 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
     request.setTimeout(binary ? 30000 : 15000, () => request.destroy(new ServiceError(503, 'connection_timeout', 'The connection is taking longer than expected. Your saved records remain here.')));
     request.on('error', reject); if (bytes) request.write(bytes); request.end();
   });
+}
+
+function recoveryAsset(asset, owner) {
+  if (!asset || !owner || asset.user_id !== owner || typeof asset.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(asset.id) || !/^[a-f0-9]{64}$/.test(asset.sha256 || '') || typeof asset.filename !== 'string' || asset.filename.length > 512 || /[\r\n\0]/.test(asset.filename) || typeof asset.mime_type !== 'string' || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(asset.mime_type)) return undefined;
+  const safe = { id: asset.id, user_id: owner, filename: asset.filename, mime_type: asset.mime_type, sha256: asset.sha256, url: '/api/v1/assets/' + asset.id };
+  if (Number.isSafeInteger(asset.size_bytes) && asset.size_bytes >= 0) safe.size_bytes = asset.size_bytes;
+  if (typeof asset.created_at === 'string' && Number.isFinite(Date.parse(asset.created_at))) safe.created_at = asset.created_at;
+  return safe;
 }

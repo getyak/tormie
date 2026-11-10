@@ -384,6 +384,9 @@ struct LiveSettings: View {
   @State private var password = ""
   @State private var passwordBusy = false
   @State private var passwordSaved = false
+  @State private var linking = false
+  @State private var linkStatus: String?
+  @State private var linkOAuth = NativeOAuth()
   @Environment(\.dismiss) private var dismiss
   var body: some View {
     NavigationStack {
@@ -392,6 +395,18 @@ struct LiveSettings: View {
           if let email = store.session?.user.email { Text(email).textSelection(.enabled) }
           if let providers = store.session?.user.providers {
             LabeledContent("Sign-in methods", value: providers.map(signInName).joined(separator: ", "))
+          }
+          if store.config?.auth.nativeIdentityLinking == true {
+            ForEach(["apple", "google"], id: \.self) { provider in
+              if store.config?.auth.providers[provider] == true,
+                store.session?.user.providers?.contains(provider) != true {
+                Button("Link " + (provider == "apple" ? "Apple" : "Google")) { link(provider) }
+                  .disabled(linking)
+              }
+            }
+            Text("Only a sign-in with this account’s verified email can be linked. A different email stays separate.")
+              .font(.footnote).foregroundStyle(.secondary)
+            if let linkStatus { Text(linkStatus).font(.footnote).foregroundStyle(.secondary) }
           }
         }
         Section {
@@ -403,7 +418,7 @@ struct LiveSettings: View {
               "Sign in to your existing account on the web before adding another sign-in method. This keeps your records together."
             ).font(.footnote).foregroundStyle(.secondary)
             Text(
-              "Matching email addresses do not combine accounts automatically. Apple private relay addresses may need a linked sign-in method."
+              "A different verified email, including a different Apple private-relay address, stays in a separate account."
             ).font(.footnote).foregroundStyle(.secondary)
           }
         }
@@ -463,6 +478,26 @@ struct LiveSettings: View {
         }
       }.navigationTitle("App settings").navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+      }
+    }
+  }
+  private func link(_ provider: String) {
+    guard !linking, let owner = store.state?.identity, let token = store.session?.accessToken,
+      let client = store.client else { return }
+    linking = true; linkStatus = nil
+    Task {
+      defer { linking = false }
+      do {
+        let url = try await client.nativeLinkURL(provider: provider)
+        guard store.state?.identity == owner, store.session?.accessToken == token else { return }
+        let code = try await linkOAuth.code(baseURL: client.baseURL, provider: provider, startURL: url)
+        if await store.completeIdentityLink(code: code, owner: owner, expectedToken: token) {
+          linkStatus = "Sign-in method linked to this account."
+        } else { linkStatus = store.error }
+      } catch {
+        if store.state?.identity == owner, store.session?.accessToken == token {
+          linkStatus = "Linking did not finish. Your current account and drafts are kept."
+        }
       }
     }
   }
