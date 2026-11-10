@@ -18,6 +18,15 @@ run status, sync cursors and scoped agent tokens. Message creation defaults to
 configured model path. They do not give the backend permission to execute
 arbitrary external tools, shell commands or messages.
 
+`agent status --expected-user-id UUID --expected-email ADDRESS` verifies the
+current workspace and reads bounded service capabilities without reading notes
+or messages. Either expectation is optional and a mismatch is an error. API
+tokens report their granted scopes; interactive sessions report their session
+policy with `effective_scopes: null`, rather than claiming an empty token grant.
+For repeatable writes, pass `--idempotency-key KEY` and reuse the exact same
+input/key after a lost response. CLI writes retain their earlier optional-key
+behavior; the MCP interface requires callers to provide the key.
+
 ## Import and export
 
 `import flomo --input PATH` defaults to dry-run. It validates the complete ZIP

@@ -98,12 +98,13 @@ export function conversationSummary(conversation) {
   const title = clip(conversation.title, 160);
   return { id: field(conversation.id, 80), title: title.text, title_truncated: title.truncated, updated_at: field(conversation.updated_at, 64) };
 }
-export function savedNote(result) {
+export function savedNote(result, { readAllowed = true } = {}) {
   // Saving has already committed. Return identifiers and a small preview rather
   // than an error merely because the original itself is large.
   const record = noteSummary(result.record, 240);
   record.tags = []; record.assets = []; record.tags_truncated = Boolean(result.record.tags?.length); record.assets_truncated = Boolean(result.record.assets?.length);
-  return { saved: true, record, feedback: result.feedback ? { status: field(result.feedback.status, 32) } : undefined };
+  const verification = readAllowed ? { state: 'read_back_required', tool: 'tormie_notes_read', arguments: { id: record.id, version: record.version } } : { state: 'unavailable', required_scope: 'records:read' };
+  return { saved: true, record, verification, feedback: result.feedback ? { status: field(result.feedback.status, 32) } : undefined };
 }
 export function acceptedMessage(result) {
   const message = messageSummary(result.message);
