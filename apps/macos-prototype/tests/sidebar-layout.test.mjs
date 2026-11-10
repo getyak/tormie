@@ -161,6 +161,37 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await state(page), 'peek'); assert.deepEqual(await mainBounds(page), bounds);
     await page.evaluate(() => { layout.reset(); identity.generation++; replaceShell(); }); assert.equal(await state(page), 'rail');
   });
+  test(`${engine.name()}: preview leave deadline survives shell replacement while actual hover/focus stays open`, async t => {
+    const page = await fixture(t, engine, { preference: JSON.stringify({ width: 300, collapsed: true }) });
+    await page.evaluate(() => {
+      window.refreshSidebar = (restoreFocus = false) => {
+        const previous = shell, focusedName = document.activeElement?.getAttribute('aria-label');
+        const next = previous.cloneNode(true); next.querySelector('textarea').replaceWith(previous.querySelector('textarea'));
+        previous.replaceWith(next); shell = next; layout.attach(shell);
+        if (restoreFocus) [...shell.querySelectorAll('button')].find(node => node.getAttribute('aria-label') === focusedName)?.focus({ preventScroll: true });
+      };
+    });
+    await page.getByRole('button', { name: 'Outside', exact: true }).focus();
+    await page.mouse.move(25, 70); await page.waitForTimeout(180); assert.equal(await state(page), 'peek');
+    await page.mouse.move(600, 100); await page.waitForTimeout(50);
+    await page.evaluate(() => refreshSidebar()); assert.equal(await state(page), 'peek');
+    await page.waitForTimeout(90); await page.evaluate(() => refreshSidebar());
+    await page.waitForTimeout(120); assert.equal(await state(page), 'rail');
+    // Replacing a node beneath the actual pointer must keep its preview open.
+    await page.mouse.move(25, 70); await page.waitForTimeout(180);
+    await page.evaluate(() => refreshSidebar()); await page.waitForTimeout(300);
+    assert.equal(await state(page), 'peek');
+    assert.equal(await page.locator('.sidebar').evaluate(node => node.matches(':hover')), true);
+    // Keyboard focus inside likewise survives replacement and pointer departure.
+    await page.getByRole('button', { name: 'Synthetic navigation 0', exact: true }).focus();
+    await page.mouse.move(600, 100); await page.waitForTimeout(50);
+    await page.evaluate(() => refreshSidebar(true)); await page.waitForTimeout(300);
+    assert.equal(await state(page), 'peek');
+    assert.equal(await page.getByRole('button', { name: 'Synthetic navigation 0', exact: true }).evaluate(node => node === document.activeElement), true);
+    await page.getByRole('button', { name: 'Outside', exact: true }).focus();
+    await page.waitForTimeout(50); await page.evaluate(() => refreshSidebar());
+    await page.waitForTimeout(300); assert.equal(await state(page), 'rail');
+  });
   test(`${engine.name()}: corrupt, out-of-range and unavailable preferences fail safely`, async t => {
     const page = await fixture(t, engine, { preference: '{broken' });
     assert.equal((await mainBounds(page)).x, 252);

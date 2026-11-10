@@ -14,10 +14,10 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
     }
   } catch { /* Geometry remains usable when storage is unavailable. */ }
   let shell, sidebar, separator, scrim, win, observer, listeners = [];
-  let mode, attachedOwner, peek = false, open = false, drag, enterTimer, leaveTimer, trigger;
+  let mode, attachedOwner, peek = false, open = false, drag, enterTimer, leaveTimer, leaveDeadline, trigger;
   const identity = () => JSON.stringify(getIdentity());
   const persist = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ width, collapsed })); } catch { /* Device preference is optional. */ } };
-  const clearTimers = () => { clearTimeout(enterTimer); clearTimeout(leaveTimer); enterTimer = leaveTimer = undefined; };
+  const clearTimers = () => { clearTimeout(enterTimer); clearTimeout(leaveTimer); enterTimer = leaveTimer = leaveDeadline = undefined; };
   const getMode = () => shell.classList.contains('quick-note') ? 'hidden' : win.innerWidth < 700 ? 'drawer' : 'desktop';
   const geometry = () => drag ? drag.geometry : { width, collapsed };
   function paint() {
@@ -68,18 +68,20 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
     else { collapsed = !collapsed; persist(); paint(); }
   }
   function enter() {
-    clearTimeout(leaveTimer);
+    clearTimeout(leaveTimer); leaveTimer = leaveDeadline = undefined;
     if (mode !== 'desktop' || !collapsed || drag || peek || enterTimer) return;
     const owner = identity();
     enterTimer = setTimeout(() => { enterTimer = undefined; if (owner === identity() && mode === 'desktop' && collapsed && !drag) { peek = true; paint(); } }, 140);
   }
-  function leave() {
+  function leave() { scheduleLeave(220); }
+  function scheduleLeave(delay) {
     clearTimeout(enterTimer); enterTimer = undefined; clearTimeout(leaveTimer);
     const owner = identity();
+    leaveDeadline = win.performance.now() + delay;
     leaveTimer = setTimeout(() => {
-      leaveTimer = undefined;
-      if (owner === identity() && !sidebar.contains(shell.ownerDocument.activeElement)) { peek = false; paint(); }
-    }, 220);
+      leaveTimer = leaveDeadline = undefined;
+      if (owner === identity() && !sidebar.matches(':hover') && !sidebar.contains(shell.ownerDocument.activeElement)) { peek = false; paint(); }
+    }, delay);
   }
   function focusIn() { if (mode === 'desktop' && collapsed && !drag) { clearTimers(); peek = true; paint(); } }
   function pointerDown(event) {
@@ -128,7 +130,7 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
   }
   function attach(nextShell) {
     if (!nextShell) return;
-    const owner = identity(), sameOwner = owner === attachedOwner, previousMode = mode;
+    const owner = identity(), sameOwner = owner === attachedOwner, previousMode = mode, pendingLeaveDeadline = leaveDeadline;
     if (shell === nextShell) {
       if (!sameOwner) { reset(); attachedOwner = owner; }
       syncMode(); return;
@@ -147,6 +149,13 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
     on(scrim, 'click', dismiss); on(win, 'resize', syncMode); on(win, 'blur', dismiss); on(shell.ownerDocument, 'keydown', escape);
     observer = new MutationObserver(syncMode); observer.observe(shell, { attributes: true, attributeFilter: ['class'] });
     paint();
+    // Detachment retires listeners/timers, but an already pending leave still
+    // owns its original deadline. Revalidate hover/focus on the replacement at
+    // expiry, after root has had a chance to restore keyboard focus.
+    if (peek) {
+      if (pendingLeaveDeadline !== undefined) scheduleLeave(Math.max(0, pendingLeaveDeadline - win.performance.now()));
+      else if (!sidebar.matches(':hover') && !sidebar.contains(shell.ownerDocument.activeElement)) leave();
+    }
   }
   function dispose() { detach(); peek = open = false; attachedOwner = mode = trigger = undefined; shell = sidebar = separator = scrim = win = undefined; }
   return { attach, toggle, dismiss, reset, dispose };
