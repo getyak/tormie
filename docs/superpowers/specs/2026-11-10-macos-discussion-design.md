@@ -1,0 +1,9 @@
+# Resizable notes and focused Agent discussion
+
+Status: owner-requested implementation, November 10, 2026.
+
+The notes column and the Agent discussion share the available workspace through a draggable divider. The default is a balanced reading composition: 44% discussion, 56% notes. Persist only the preferred ratio under `tormie.macos.discussion.v1`; no account content enters this preference. A split requires 680px of workspace, leaves at least 320px for notes and 300px for the discussion, and uses an 8px divider. Below that width the discussion becomes a dismissible overlay without discarding either editor. A closed discussion stays closed during window changes. Dragging, keyboard resizing, cancellation, owner transition and focus must behave deliberately.
+
+The discussion has one Agent identity header, one visible exact source/version chip, readable complete replies and one follow-up composer. Avoid duplicate Agent/status headings, repeated source labels and large duplicate previews of the answer already open. Activity, setup version and service receipts remain inspectable under Details. Pending approvals, failures, cancellation and source-version differences remain explicit. Multiple Agent conversations, account versus local execution, immutable original versions and deliberate tool consent retain their existing meaning. No new model request occurs on opening, resizing or inspecting.
+
+Keep capture and inline note editing mounted and their unsent values, native selection, undo and composition intact through width changes and background refresh. Retain separate per-thread follow-ups when switching conversations. Use the actual existing Mac entrypoint, not a new demo. Preserve existing Web/iOS behavior and service contracts. Product text remains English. Verify Chromium and WebKit plus a synthetic native WKWebView; never expose private records in acceptance artifacts.
