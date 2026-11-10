@@ -1,6 +1,6 @@
 # Quiet, unified settings
 
-Owner-requested continuation, November 10, 2026. Implement within the current shared Web/Mac modules and the existing named worktree; preserve original data, account boundaries and native authentication.
+Owner-requested continuation begun November 10, 2026; implemented, locally verified and installed November 11. See docs/quiet-settings-2026-11-10.md for evidence and limits. Implement within the current shared Web/Mac modules and the existing named worktree; preserve original data, account boundaries and native authentication.
 
 ## Direction and references
 

@@ -31,3 +31,9 @@ This iteration changes client presentation and guarded routing. It does not depl
 One fresh final review identified four issues across partial-service loading, native authorization lifecycle, offline module packaging and sync metadata. Nine failing regression cases preceded one manual fix pass. The final focused settings/recovery/host run passed 29/29. Synthetic bridge tests exercised cancellation without launching a real provider or changing any real credential.
 
 Final local verification after the review fixes passed: `npm run check`; repository `npm test` 689 passed, zero failures and one existing private resident-overlay test skipped; complete serialized Mac suite 345/345 with zero failures or skips. A pre-fix full Mac run reported a stale-node focus assertion; the final run uses the semantic focus check described in the review record and passes. Actual native writing-node retention coverage is unchanged.
+
+## Installed local Mac application
+
+Delivery verification completed November 11, 2026. The existing local preview was backed up, updated and reopened after the final passing suites. Nine served Mac/shared settings resources, the static helper and the unchanged local draft-store source were verified against the reviewed source. Runtime configuration and secure Keychain helper remained byte-for-byte identical. The same canonical dedicated identity restored automatically, retained its saved notes and reached `synced`. The installation audit read identity/sync metadata and source bytes only; private note contents were not opened or captured.
+
+The existing draft PR remains the review surface. Hosted execution is separate from these local passing checks and remains subject to the existing zero-spend Actions budget. No spending limit was increased.

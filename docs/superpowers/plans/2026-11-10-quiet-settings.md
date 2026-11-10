@@ -1,6 +1,6 @@
 # Quiet Settings Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Give Web and Mac one quiet, navigable settings surface with honest account controls.
 **Architecture:** Shared account rendering owns Account/Security/Advanced and optional Mac General; the host owns one dialog/close action. A small Mac adapter supplies existing preferences/sync actions without creating another modal.
@@ -29,11 +29,11 @@
 
 **Interfaces:** `createAccountSettings` adds optional `embedded`, `onSignOut`, `deviceSettings`; `open({section})` accepts Account/Security/Advanced/General when supplied. `deviceSettings` has `read()`, `saveReplyLanguage(code,context)`, `synchronize(context)`, optional `review(context)`. Context contains pinned `identity` and `isCurrent()`. Shared renderer is a pure markup function; controller retains authority and action handlers.
 
-- [ ] Add failing tests for clean Account default, explicit password expansion, safe category transitions, one host close, hidden technical details and narrow keyboard use.
-- [ ] Run `node --test --test-concurrency=1 tests/web/quiet-settings.test.cjs`; expect failures against old layout.
-- [ ] Implement categorization/progressive disclosure and a dedicated host mode, retaining existing auth/onboarding request semantics.
-- [ ] Update older tests to navigate to their actual category; run new and affected existing suites in Chromium/WebKit; expect green.
-- [ ] Commit shared implementation and proof.
+- [x] Add failing tests for clean Account default, explicit password expansion, safe category transitions, one host close, hidden technical details and narrow keyboard use.
+- [x] Run `node --test --test-concurrency=1 tests/web/quiet-settings.test.cjs`; expect failures against old layout.
+- [x] Implement categorization/progressive disclosure and a dedicated host mode, retaining existing auth/onboarding request semantics.
+- [x] Update older tests to navigate to their actual category; run new and affected existing suites in Chromium/WebKit; expect green.
+- [x] Commit shared implementation and proof.
 
 ### Task 2: Unified Mac entry and device preferences
 
@@ -41,11 +41,11 @@
 
 **Interfaces:** Adapter wraps the current Mac preference/sync APIs with captured identity/epoch, supplies finite supported languages and metadata-only sync status, and adopts a response only while `context.isCurrent()` and its owner still match. Both Settings entrypoints use the shared controller; demo remains clearly separate.
 
-- [ ] Add actual-entrypoint failing tests for footer/Command-Comma convergence, General language save/retry, sync/review and stale owner response.
-- [ ] Run those tests; expect old separate modal or missing General to fail.
-- [ ] Implement the adapter and stable entry/focus routing; expect no account-password mutation from navigation.
-- [ ] Run affected tests, `npm run check`, `npm test`, and complete Mac suite; inspect synthetic desktop/narrow/short states and native Settings.
-- [ ] Commit implementation and evidence.
+- [x] Add actual-entrypoint failing tests for footer/Command-Comma convergence, General language save/retry, sync/review and stale owner response.
+- [x] Run those tests; expect old separate modal or missing General to fail.
+- [x] Implement the adapter and stable entry/focus routing; expect no account-password mutation from navigation.
+- [x] Run affected tests, `npm run check`, `npm test`, and complete Mac suite; inspect synthetic desktop/narrow/short states and native Settings.
+- [x] Commit implementation and evidence.
 
 ## Final delivery
 
