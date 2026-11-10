@@ -46,7 +46,7 @@ let sharedWorkspaceHost=null;
 function accountWorkspace() {
   if(!sharedWorkspaceHost)sharedWorkspaceHost=createMacWorkspaceHost({getState:()=>app.state,nativeRequest:native?nativeRequest:undefined,
     onDeviceState:state=>updateState(state),
-    onBrowseTags:path=>{if(path)selectTag(path);else{app.page='records';if(!tagNavigation.state.open)tagNavigation.toggle();else render();}},
+    onBrowseTags:path=>{if(path)selectTag(path);else{app.page='records';if(!tagNavigation.state.open)tagNavigation.toggle();else render();const shell=document.querySelector('.shell');if(shell?.dataset.sidebarMode==='drawer'&&shell.dataset.sidebarState==='closed')sidebarLayout.toggle();document.getElementById('tag-query')?.focus({preventScroll:true});}},
     onDeviceReview:result=>{clearRecordFilter();app.reviewMode=true;app.search='';app.searchResult=result.records;app.searchNext=null;app.page='records';render();},
     onSaved:async()=>{if(app.state?.account?.status==='signed_in'){app.state=await api('state');void api('account/sync',{});void refreshView();render();}},
     onQueued:(receipt,item)=>{if(item?.body?.meta?.annotation_source)return;const text=item?.body?.text;if(typeof text==='string'&&app.capture===text){captureEditor.clear();app.capture='';void sharedWorkspaceHost.keepWritingDraft('',app.captureEnvelope);render();}},
@@ -337,7 +337,7 @@ function captureMarkup(){
 function captureSearchMarkup(){return `<div class="search" role="search">${icon('search',15)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:'<kbd aria-hidden="true">⌘ K</kbd>'}</div>`;}
 function recordsPane() {
   const available=tagNavigation.state.scope?tagNavigation.state.records:app.searchResult||[...new Map([...app.state.records,...(app.olderRecords||[])].map(item=>[item.id,item])).values()];
-  const records=available.filter(item=>item.text.toLowerCase().includes(app.search.toLowerCase()));
+  const records=tagNavigation.state.scope?available:available.filter(item=>item.text.toLowerCase().includes(app.search.toLowerCase()));
   if(!app.search&&!tagNavigation.state.scope)for(const item of inlineEditor.recoveries?.()||[])if(!records.some(record=>record.id===item.id))records.push(item);
   return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${captureMarkup()}${tagNavigation.scopeMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records">No notes in this tag match your search.</div>':''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${(tagNavigation.state.scope?Boolean(tagNavigation.state.cursor)&&!tagNavigation.state.loading:app.search?app.searchNext!==null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?'<button class="load-records" data-action="load-records">Earlier notes</button>':''}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
@@ -892,12 +892,12 @@ document.addEventListener('click', async event => {
     if(action==='select-tag'){selectTag(control.dataset.tag);return;}
     if(action==='tag-branch'){tagNavigation.branch(control.dataset.tag);return;}
     if(action==='retry-tags'){void tagNavigation.catalog();return;}
-    if(action==='retry-tagged'){void tagNavigation.load(false,true);return;}
+    if(action==='retry-tagged'){void tagNavigation.retry();return;}
     if(action==='clear-tag-filter'){clearTag();return;}
     if (action === 'load-records') {if(tagNavigation.state.scope)await tagNavigation.load(true);else await searchRecords(true);}
     if (action === 'clear-note-filter') {if(tagNavigation.state.scope){app.search='';clearTimeout(app.searchTimer);void tagNavigation.load();return;} clearRecordFilter(); render(); $('#search')?.focus(); }
     if (action === 'shared-capture') { await openAccountWorkspace('capture',{text:captureEditor.read()??app.capture});return; }
-    if (action === 'share-note') {const value=app.state.records.find(item=>item.id===control.dataset.id)||(app.olderRecords||[]).find(item=>item.id===control.dataset.id);if(value)accountWorkspace().shareNote(value);return;}
+    if (action === 'share-note') {const value=findRecord(control.dataset.id);if(value)accountWorkspace().shareNote(value);return;}
     if(action==='nav'&&control.dataset.page==='tags'){app.page='records';tagNavigation.toggle();return;}
     if (action === 'nav' && ['conversation','account-agent'].includes(control.dataset.page)) {await openAccountWorkspace(control.dataset.page==='conversation'?'conversation':control.dataset.page==='account-agent'?'agent':'records');return;}
     if (action === 'nav') { if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }

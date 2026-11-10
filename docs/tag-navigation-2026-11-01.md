@@ -1,5 +1,7 @@
 # Clickable tags and lightweight record scopes
 
+The later Mac directory iteration is recorded in [quiet Tags](quiet-tags-2026-11-11.md); the evidence below remains dated historical evidence.
+
 > Historical report recovered during the November 7 source integration. Its results describe the dated source and observed environment; fresh combined-source checks are recorded separately in `source-sync-2026-11-07.md`.
 Date: November 1, 2026, Asia/Singapore. Status: local implementation; no private-service activation, TestFlight upload or archive import.
 

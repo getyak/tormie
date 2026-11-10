@@ -23,7 +23,7 @@ async function fixture(t,{browseTags=false}={}){
       if(path==='/auth/session')return {user:{id:identity.userId,email:'synthetic@example.invalid',providers:['email']},session:{expires_at:'2027-11-10T00:00:00Z'}};
       if(path==='/onboarding'){if(options.method==='PUT')progress={...progress,...options.body,version:progress.version+1};return {onboarding:progress};}
       if(path==='/tags')return {tags:[]};
-      if(path.startsWith('/records/'))return {record:{id:path.split('/').at(-1),user_id:identity.userId,text:'Synthetic original',version:1,tags:['#Work/Design'],assets:[],captured_at:'2026-11-11T00:00:00Z'},versions:[]};
+      if(path.startsWith('/records/'))return {record:{id:path.split('/').at(-1),user_id:identity.userId,text:'Synthetic original',version:1,tags:['Work','C#'],assets:[],captured_at:'2026-11-11T00:00:00Z'},versions:[]};
       throw new Error('Unexpected synthetic request '+path);
     }});
   },browseTags);
@@ -87,6 +87,6 @@ test('host tag browsing exits the old Records surface and delegates only to the 
  await page.evaluate(()=>desktop.open('records',{tag:'#Work /设计'}));
  assert.deepEqual(await page.evaluate(()=>browsedTags),[null,'#Work /设计']);assert.equal(await page.locator('dialog').count(),0);
  await page.evaluate(()=>desktop.open('records',{source:{record_id:'20000000-0000-4000-8000-000000000001',version:1}}));
- await page.locator('[data-tag]').click();await page.waitForFunction(()=>!document.querySelector('dialog'));assert.equal(await page.evaluate(()=>browsedTags.at(-1)),'#Work/Design');
+ assert.equal(await page.locator('[data-tag]').getAttribute('data-tag'),'#Work');assert.equal(await page.getByRole('button',{name:'C#',exact:true}).count(),0);await page.locator('[data-tag]').click();await page.waitForFunction(()=>!document.querySelector('dialog'));assert.equal(await page.evaluate(()=>browsedTags.at(-1)),'#Work');
  await page.evaluate(async()=>{const pending=desktop.open('records',{tag:'#Retired'});identity={...identity,generation:2};await pending;});assert.equal(await page.evaluate(()=>browsedTags.includes('#Retired')),false);
 });

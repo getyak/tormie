@@ -1,15 +1,15 @@
 // Service-backed reading state; no drafts, credentials or record text are persisted here.
 export function createTagNavigation({request,getOwner,getQuery,onChange,icon,escape:esc}) {
-  let owner=getOwner(),directoryRequest=0,pageRequest=0;
+  let owner=getOwner(),directoryRequest=0,pageRequest=0,refreshPending=false,failedLoad=null;
   const state={open:false,filter:'',catalog:null,directoryError:'',directoryLoading:false,expanded:new Set(),scope:null,records:[],total:0,cursor:null,loading:false,error:''};
-  function reset(){directoryRequest++;pageRequest++;owner=getOwner();Object.assign(state,{open:false,filter:'',catalog:null,directoryError:'',directoryLoading:false,expanded:new Set(),scope:null,records:[],total:0,cursor:null,loading:false,error:''});}
+  function reset(){refreshPending=false;failedLoad=null;directoryRequest++;pageRequest++;owner=getOwner();Object.assign(state,{open:false,filter:'',catalog:null,directoryError:'',directoryLoading:false,expanded:new Set(),scope:null,records:[],total:0,cursor:null,loading:false,error:''});}
   const valid=(identity,sequence,kind)=>identity===getOwner()&&sequence===(kind==='directory'?directoryRequest:pageRequest);
   async function catalog(){const identity=getOwner(),sequence=++directoryRequest;owner=identity;state.directoryLoading=true;state.directoryError='';onChange();try{const result=await request('records/tags');if(!valid(identity,sequence,'directory'))return;state.catalog=result.tags;}catch(error){if(valid(identity,sequence,'directory'))state.directoryError=error.message;}finally{if(valid(identity,sequence,'directory')){state.directoryLoading=false;onChange();}}}
   async function load(more=false,refresh=false){
     if(!state.scope||more&&(state.loading||!state.cursor))return;
     const identity=getOwner(),sequence=++pageRequest,scope=state.scope,query=getQuery(),target=refresh?state.records.length:0;
     const current=()=>valid(identity,sequence,'page')&&state.scope===scope&&getQuery()===query;
-    state.loading=true;state.error='';if(!more&&!refresh)state.records=[];onChange();
+    state.loading=true;state.error='';failedLoad=null;if(!more&&!refresh)state.records=[];onChange();
     try{
       let cursor=more?state.cursor:null,records=[],result;const seen=new Set();
       do{
@@ -21,16 +21,16 @@ export function createTagNavigation({request,getOwner,getQuery,onChange,icon,esc
       }while(refresh&&cursor&&records.length<target);
       if(!current())return;
       state.records=[...new Map([...(more?state.records:[]),...records].map(item=>[item.id,item])).values()];state.total=result.total;state.cursor=cursor;
-    }catch(error){if(current())state.error=error.message;}
-    finally{if(current()){state.loading=false;onChange();}}
+    }catch(error){if(current()){state.error=error.message;failedLoad={more,refresh};}}
+    finally{if(current()){state.loading=false;onChange();if(refreshPending&&!state.error){refreshPending=false;void load(false,true);}}}
   }
-  function select(path){for(let index=path.indexOf('/');index>=0;index=path.indexOf('/',index+1))state.expanded.add(path.slice(0,index));state.open=true;pageRequest++;state.scope=path;state.records=[];state.total=0;state.cursor=null;state.error='';return load();}
-  function clear(){pageRequest++;state.scope=null;state.records=[];state.total=0;state.cursor=null;state.loading=false;state.error='';}
-  function queryChanged(){pageRequest++;state.records=[];state.cursor=null;state.total=0;state.error='';state.loading=true;}
+  function select(path){for(let index=path.indexOf('/');index>=0;index=path.indexOf('/',index+1))state.expanded.add(path.slice(0,index));state.open=true;refreshPending=false;failedLoad=null;if(!state.catalog&&!state.directoryLoading)void catalog();pageRequest++;state.scope=path;state.records=[];state.total=0;state.cursor=null;state.error='';return load();}
+  function clear(){refreshPending=false;failedLoad=null;pageRequest++;state.scope=null;state.records=[];state.total=0;state.cursor=null;state.loading=false;state.error='';}
+  function queryChanged(){refreshPending=false;failedLoad=null;pageRequest++;state.records=[];state.cursor=null;state.total=0;state.error='';state.loading=true;}
   function toggle(){state.open=!state.open;onChange();if(state.open)void catalog();}
   function setFilter(value){state.filter=value;onChange();}
   function branch(path){state.expanded.has(path)?state.expanded.delete(path):state.expanded.add(path);onChange();}
-  function dirty(){if(owner!==getOwner()){reset();return;}if(state.open)void catalog();if(state.scope)void load(false,true);}
+  function dirty(){if(owner!==getOwner()){reset();return;}if(state.open)void catalog();if(state.scope){if(state.loading)refreshPending=true;else void load(false,true);}}
   function markup(){
     if(!state.open)return '';
     const filter=state.filter.trim().toLocaleLowerCase(),catalog=state.catalog||[],paths=new Set(catalog.map(tag=>tag.path)),children=new Map();
@@ -41,5 +41,5 @@ export function createTagNavigation({request,getOwner,getQuery,onChange,icon,esc
   }
   function scopeMarkup(){return state.scope?`<div class="tag-scope"><span class="tag-scope-name">${icon('hash',13)}<span>${esc(state.scope.slice(1))}</span></span><span class="tag-scope-count" role="status">${state.loading?'Loading…':Number(state.total).toLocaleString()+' notes'}</span><button id="clear-tag-filter" data-action="clear-tag-filter" aria-label="Clear tag filter" title="Back to previous notes">${icon('close',14)}</button></div>`:'';}
   function resultMarkup(){return state.error?`<div class="tag-result-state" role="status"><p>${esc(state.error)}</p><button data-action="retry-tagged" aria-label="Retry tagged notes">Try again</button></div>`:state.loading&&!state.records.length?'<p class="tag-result-state" role="status">Finding notes…</p>':'';}
-  return {state,reset,catalog,load,select,clear,queryChanged,toggle,setFilter,branch,dirty,markup,scopeMarkup,resultMarkup};
+  return {state,reset,catalog,load,retry:()=>load(failedLoad?.more||false,failedLoad?.refresh||false),select,clear,queryChanged,toggle,setFilter,branch,dirty,markup,scopeMarkup,resultMarkup};
 }
