@@ -204,7 +204,7 @@ test('MCP agent advertisement requires read and write message scopes and source 
     assert.equal(tools.some(tool => tool.name === 'tormie_agent_run'), grants.includes('messages:write'));
     assert.ok(tools.some(tool => tool.name === 'tormie_runs_read'));
     if (grants.includes('messages:write')) {
-      const result = await client.callTool({ name: 'tormie_messages_create', arguments: { text: 'Synthetic source scope check.', sources: [{ record_id: randomUUID(), version: 1, quote: 'Synthetic quote.' }] } });
+      const result = await client.callTool({ name: 'tormie_messages_create', arguments: { text: 'Synthetic source scope check.', sources: [{ record_id: randomUUID(), version: 1, quote: 'Synthetic quote.' }], idempotency_key: 'synthetic-source-scope' } });
       assert.equal(result.isError, true);
       assert.ok(!api.requests.some(request => request.path === '/messages' && request.method === 'POST'));
     }
@@ -261,7 +261,7 @@ test('MCP write acknowledgements stay successful for large originals and message
   const saved = await call('tormie_notes_create', { text: longText, idempotency_key: 'synthetic-large-original' });
   assert.equal(saved.isError, undefined); assert.equal(saved.structuredContent.data.saved, true);
   const note = saved.structuredContent.data.record; assert.equal(api.notes.get(note.id).text, longText); assert.equal(note.version, 1); assert.ok(note.text_truncated);
-  const accepted = await call('tormie_agent_run', { text: longText, conversation_id: conversation });
+  const accepted = await call('tormie_agent_run', { text: longText, conversation_id: conversation, idempotency_key: 'synthetic-large-agent' });
   assert.equal(accepted.isError, undefined); assert.ok(accepted.structuredContent.data.accepted); assert.equal(accepted.structuredContent.data.run.status, 'pending');
   assert.equal(api.messages[0].text, longText);
   for (let n = 0; n < 11; n++) api.messages.push({ id: randomUUID(), conversation_id: conversation, text: 'Synthetic preview ' + 'x'.repeat(3000), role: 'user', sources: [{ record_id: note.id, version: 1, quote: 'Synthetic quote ' + 'x'.repeat(1000) }] });

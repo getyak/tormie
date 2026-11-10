@@ -5,11 +5,13 @@ import { TormieClient } from './client.mjs';
 import { importFlomo } from '../importer/index.mjs';
 import { exportWorkspace } from './export.mjs';
 import { runHarness } from './harness.mjs';
+import { workspaceStatus } from './workspace.mjs';
 
 const HELP = `Tormie CLI — local and remote account-scoped API client
 
 Set TORMIE_API_URL and TORMIE_TOKEN in the process environment.
 Global options: --base-url ORIGIN and --token-stdin (never a token argument).
+Writes: --idempotency-key KEY (1–200 visible ASCII characters, no whitespace).
 auth login --email ADDRESS [--password-stdin] [--token-stdout]
 auth session | auth logout
 notes list [--limit 60] [--cursor VALUE] [--q TEXT]
@@ -19,6 +21,7 @@ conversations list | conversations create [--title TEXT]
 messages list --conversation-id UUID [--cursor VALUE]
 messages create --text TEXT [--conversation-id UUID] [--request-ai]
 agent run --text TEXT [--conversation-id UUID]
+agent status [--expected-user-id UUID] [--expected-email ADDRESS]
 runs read --id UUID
 tokens list | tokens create --name NAME [--scopes records:read,messages:read]
 tokens revoke --id UUID
@@ -54,6 +57,7 @@ export async function runCli(args, { client, stdin = process.stdin } = {}) {
   client ??= new TormieClient({ baseUrl: flags['base-url'], token });
   const key = flags['idempotency-key'];
   if (group === 'config') return client.config();
+  if (group === 'agent' && command === 'status') return workspaceStatus(client, { expectedUserId: flags['expected-user-id'], expectedEmail: flags['expected-email'] });
   if (group === 'auth' && command === 'session') return client.session();
   if (group === 'auth' && command === 'logout') return client.request('/auth/logout', { method: 'POST', body: {}, key });
   if (group === 'auth' && command === 'login') {

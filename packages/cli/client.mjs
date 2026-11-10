@@ -19,15 +19,18 @@ export function apiOrigin(value = process.env.TORMIE_API_URL ?? 'http://127.0.0.
   return url.origin;
 }
 export class TormieClient {
-  constructor({ baseUrl, token = process.env.TORMIE_TOKEN, fetchImpl = fetch, timeoutMs = 60_000 } = {}) {
+  constructor({ baseUrl, token = process.env.TORMIE_TOKEN, fetchImpl = fetch, timeoutMs = 60_000, expectedUserId } = {}) {
     this.origin = apiOrigin(baseUrl);
     this.token = token;
     this.fetch = fetchImpl;
     this.timeoutMs = timeoutMs;
+    this.expectedUserId = expectedUserId;
   }
   async request(path, { method = 'GET', body, binary, headers = {}, key } = {}) {
     if (!path.startsWith('/') || path.startsWith('//') || path.split('?')[0].split('/').some(segment => ['.', '..'].includes(decodeURIComponent(segment)))) throw new Error('Invalid API path.');
+    if (key !== undefined && (typeof key !== 'string' || !/^[\x21-\x7e]{1,200}$/.test(key))) throw new ApiError(400, 'invalid_idempotency_key');
     const actualHeaders = { Accept: 'application/json', ...headers };
+    if (this.expectedUserId) actualHeaders['X-Tormie-User-ID'] = this.expectedUserId;
     if (this.token) actualHeaders.Authorization = `Bearer ${this.token}`;
     if (body !== undefined) actualHeaders['Content-Type'] = 'application/json';
     if (method !== 'GET' && method !== 'HEAD') actualHeaders['Idempotency-Key'] = key ?? randomUUID();
