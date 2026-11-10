@@ -35,7 +35,7 @@ export class ClientDraftStore {
     try{this.flush();}catch(error){if(previous)this.store.data.clientDrafts[key]=previous;else delete this.store.data.clientDrafts[key];throw error;}
     return {saved:true};
   }
-  remove(key){this.guard();this.key(key);const previous=this.store.data.clientDrafts[key];delete this.store.data.clientDrafts[key];try{this.flush();}catch(error){if(previous)this.store.data.clientDrafts[key]=previous;throw error;}return {removed:true};}
+  remove(key,options={}){this.guard();this.key(key);const previous=this.store.data.clientDrafts[key];if(Object.hasOwn(options,'expectedKey')){const expected=options.expectedKey;if(expected!==null&&(typeof expected!=='string'||expected.length>200))throw failure('The draft revision is invalid.');if(previous&&(previous.value?.key??null)!==expected)return {removed:false,changed:true};}delete this.store.data.clientDrafts[key];try{this.flush();}catch(error){if(previous)this.store.data.clientDrafts[key]=previous;throw error;}return {removed:true};}
   putAsset(id,bytes,type='application/octet-stream'){
     this.guard();this.directoryGuard();const file=this.file(id);const data=Buffer.from(bytes);
     if(!data.length||data.length>MAX_ORIGINAL_BYTES)throw failure('This original is empty or too large (30 MB maximum).',413);

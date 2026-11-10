@@ -21,15 +21,19 @@ export function createInlineCardEditor({
   function refresh(draft){
     if(!current(draft)||!draft.host)return;
     const record=getRecord(draft.id),changed=record&&record.version!==draft.expectedVersion;
-    draft.host.querySelector('[data-inline-save]').disabled=draft.saving||draft.closing||!draft.text.trim()||draft.text===draft.original||!!changed||!!record?.pendingEdit||!record||record.remoteDeleted;
-    draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing;
-    field(draft).readOnly=!!draft.closing;
+    draft.host.querySelector('[data-inline-save]').disabled=draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||!draft.text.trim()||draft.text===draft.original||!!changed||!!record?.pendingEdit||!record||record.remoteDeleted;
+    draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing||draft.composing;
+    field(draft).readOnly=!!(draft.closing||draft.loading||draft.restoreError);
+    for(const button of draft.host.querySelectorAll('[data-inline-format]'))button.disabled=!!(draft.closing||draft.loading||draft.restoreError||draft.composing);
     draft.host.querySelector('[data-inline-count]').textContent=String([...draft.text].length);
     const status=draft.host.querySelector('[data-inline-status]');
-    status.textContent=draft.error||(!record||record.remoteDeleted?'This original is unavailable. Your edit is kept.':draft.saving?'Saving…':'');
+    status.textContent=draft.loading?'Restoring edit…':draft.error||(!record||record.remoteDeleted?'This original is unavailable. Your edit is kept.':draft.saving?'Saving…':'');
     const conflict=draft.host.querySelector('[data-inline-conflict]');
+    const signature=changed?JSON.stringify([record.version,record.text]):'';
     const html=changed?'<p>This note changed. Your edit is kept.</p><details><summary>View current version '+record.version+'</summary><div class="inline-latest">'+escape(record.text)+'</div></details><button type="button" data-inline-rebase>Save my edit as a new version</button>':'';
-    if(conflict.innerHTML!==html)conflict.innerHTML=html;
+    if(draft.conflictSignature!==signature){draft.conflictSignature=signature;conflict.innerHTML=html;}
+    const retry=draft.host.querySelector('[data-inline-retry]');retry.hidden=!draft.restoreError;
+    const rebase=draft.host.querySelector('[data-inline-rebase]');if(rebase)rebase.disabled=!!(draft.loading||draft.restoreError||draft.saving||draft.composing||draft.closing||!draft.text.trim()||record?.pendingEdit);
   }
   function keep(draft){
     if(!current(draft))return;
@@ -38,10 +42,11 @@ export function createInlineCardEditor({
       text:draft.text,expectedVersion:draft.expectedVersion,key:crypto.randomUUID()
     }
     ;
+    draft.latestKey=snapshot.key;
     draft.queue=draft.queue.catch(()=>{
     }
     ).then(async()=>{
-      if(current(draft))await storage()?.save(key(draft.id),snapshot);
+      if(current(draft)){await storage()?.save(key(draft.id),snapshot);if(current(draft))draft.savedKey=snapshot.key;}
     }
     ).catch(error=>{
       if(current(draft)){
@@ -52,7 +57,7 @@ export function createInlineCardEditor({
     );
   }
   function change(draft){
-    if(!current(draft))return;
+    if(!current(draft)||draft.loading||draft.restoreError||draft.closing)return;
     draft.text=field(draft).value;
     draft.minimum=0;
     draft.revision++;
@@ -65,7 +70,7 @@ export function createInlineCardEditor({
     const host=document.createElement('div');
     host.className='inline-editor';
     host.dataset.inlineEditor=draft.id;
-    host.innerHTML='<textarea aria-label="Edit note" spellcheck="true"></textarea><div class="inline-edit-footer"><div class="inline-edit-tools" role="toolbar" aria-label="Edit note tools"><button type="button" data-inline-format="tag" aria-label="Add a tag">'+icon('hash',18)+'</button><button type="button" data-inline-format="bold" aria-label="Bold">'+icon('type',18)+'</button><button type="button" data-inline-format="list" aria-label="Add a list">'+icon('records',18)+'</button><button type="button" data-inline-format="code" aria-label="Code">'+icon('code',18)+'</button></div><span data-inline-count aria-hidden="true"></span><button type="button" data-inline-cancel aria-label="Cancel editing">Cancel</button><button type="button" data-inline-save aria-label="Save edit" title="Save edit (⌘ Return)">'+icon('save',18)+'</button></div><p data-inline-status role="status"></p><div data-inline-conflict></div>';
+    host.innerHTML='<textarea aria-label="Edit note" spellcheck="true"></textarea><div class="inline-edit-footer"><div class="inline-edit-tools" role="toolbar" aria-label="Edit note tools"><button type="button" data-inline-format="tag" aria-label="Add a tag">'+icon('hash',18)+'</button><button type="button" data-inline-format="bold" aria-label="Bold">'+icon('type',18)+'</button><button type="button" data-inline-format="list" aria-label="Add a list">'+icon('records',18)+'</button><button type="button" data-inline-format="code" aria-label="Code">'+icon('code',18)+'</button></div><span data-inline-count aria-hidden="true"></span><button type="button" data-inline-cancel aria-label="Cancel editing">Cancel</button><button type="button" data-inline-save aria-label="Save edit" title="Save edit (⌘ Return)">'+icon('save',18)+'</button></div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>Retry draft</button><div data-inline-conflict></div>';
     const input=host.querySelector('textarea');
     input.value=draft.text;
     input.addEventListener('input',()=>change(draft));
@@ -92,10 +97,12 @@ export function createInlineCardEditor({
     host.addEventListener('click',event=>{
       const button=event.target.closest('button');
       if(!button)return;
+      if(button.hasAttribute('data-inline-retry'))void restore(draft);
       if(button.hasAttribute('data-inline-save'))void save(draft);
       if(button.hasAttribute('data-inline-rebase'))void save(draft,true);
       if(button.hasAttribute('data-inline-cancel'))void cancel(draft);
       if(button.dataset.inlineFormat){
+        if(draft.loading||draft.restoreError||draft.closing||draft.composing)return;
         const kind=button.dataset.inlineFormat,from=input.selectionStart,to=input.selectionEnd,selected=input.value.slice(from,to),value=kind==='tag'?'#':kind==='bold'?'**'+selected+'**':kind==='list'?'- '+selected:'`'+selected+'`';
         input.focus({
           preventScroll:true
@@ -110,8 +117,19 @@ export function createInlineCardEditor({
     }
     );
     draft.host=host;
+    if(window.ResizeObserver){let width=0;draft.resize=new ResizeObserver(()=>{if(!current(draft)||!host.isConnected)return;const next=input.getBoundingClientRect().width;if(next!==width){width=next;grow(draft);}});draft.resize.observe(input);}
     return host;
   }
+  async function restore(draft){
+    const adapter=storage();if(!adapter){draft.loading=false;return;}
+    const attempt=(draft.restoreAttempt||0)+1;draft.restoreAttempt=attempt;draft.loading=true;draft.restoreError=false;draft.error='';refresh(draft);
+    try{const value=await adapter.read(key(draft.id));if(!current(draft)||draft.restoreAttempt!==attempt)return;
+      if(value!==null&&value!==undefined){if(typeof value.text!=='string'||!Number.isInteger(value.expectedVersion)||value.expectedVersion<1)throw new Error('This edit draft could not be read. Retry before writing.');draft.text=value.text;draft.expectedVersion=value.expectedVersion;draft.savedKey=value.key??null;field(draft).value=value.text;draft.dirty=true;}
+      draft.loading=false;grow(draft);refresh(draft);
+    }catch(error){if(current(draft)&&draft.restoreAttempt===attempt){draft.loading=false;draft.restoreError=true;draft.error=error.message||'This edit draft could not be restored. Retry before writing.';refresh(draft);}}
+  }
+  function retire(draft){draft.resize?.disconnect();draft.host.remove();drafts.delete(draft.id);if(active===draft.id)active=null;}
+  function resume(id){const draft=drafts.get(id);if(draft&&current(draft)){active=id;draft.focus=true;onChange();}}
   async function start(record,minimum=0){
     if(!record||record.remoteDeleted)return;
     let draft=drafts.get(record.id);
@@ -122,24 +140,7 @@ export function createInlineCardEditor({
       ;
       drafts.set(record.id,draft);
       createHost(draft);
-      const revision=draft.revision;
-      const adapter=storage();
-      if(adapter)Promise.resolve(adapter.read(key(record.id))).then(value=>{
-        if(!current(draft)||draft.revision!==revision||!value||typeof value.text!=='string'||!Number.isInteger(value.expectedVersion))return;
-        draft.text=value.text;
-        draft.expectedVersion=value.expectedVersion;
-        field(draft).value=value.text;
-        draft.dirty=true;
-        grow(draft);
-        refresh(draft);
-      }
-      ).catch(error=>{
-        if(current(draft)){
-          draft.error=error.message;
-          refresh(draft);
-        }
-      }
-      );
+      void restore(draft);
     }
     active=record.id;
     draft.focus=true;
@@ -147,6 +148,7 @@ export function createInlineCardEditor({
   }
   async function cancel(draft){
     if(!current(draft)||draft.saving||draft.closing||draft.composing)return;
+    const hadUnknownDraft=!!(draft.loading||draft.restoreError);
     draft.closing=true;
     refresh(draft);
     const owner=draft.owner;
@@ -154,11 +156,9 @@ export function createInlineCardEditor({
     try{
       await draft.queue;
       if(!current(draft))return;
-      await storage()?.remove(key(draft.id));
+      if(!hadUnknownDraft)await storage()?.remove(key(draft.id),{expectedKey:draft.savedKey??null});
       if(!current(draft)||owner!==getIdentity())return;
-      drafts.delete(draft.id);
-      draft.host.remove();
-      if(active===draft.id)active=null;
+      retire(draft);
       onChange();
     }
     catch(error){
@@ -170,7 +170,7 @@ export function createInlineCardEditor({
     }
   }
   async function save(draft,rebase=false){
-    if(!current(draft)||draft.saving||draft.closing||draft.composing||!draft.text.trim())return;
+    if(!current(draft)||draft.saving||draft.closing||draft.loading||draft.restoreError||draft.composing||!draft.text.trim()||(!rebase&&draft.text===draft.original))return;
     const record=getRecord(draft.id);
     if(!record||record.remoteDeleted){
       draft.error='This original is unavailable. Your edit is kept.';
@@ -186,7 +186,7 @@ export function createInlineCardEditor({
       refresh(draft);
       return;
     }
-    const version=rebase?record.version:draft.expectedVersion,text=draft.text,revision=draft.revision,request=++sequence;
+    const version=rebase?record.version:draft.expectedVersion,text=draft.text,revision=draft.revision,submittedKey=draft.latestKey??draft.savedKey??null,request=++sequence;
     draft.saving=true;
     draft.error='';
     draft.request=request;
@@ -199,13 +199,11 @@ export function createInlineCardEditor({
       }
       );
       if(!current(draft)||draft.request!==request)return;
-      if(draft.revision===revision){
-        await storage()?.remove(key(draft.id));
+      if(draft.revision===revision&&!draft.composing){
+        await storage()?.remove(key(draft.id),{expectedKey:submittedKey});
         if(!current(draft))return;
-        if(draft.revision===revision){
-          drafts.delete(draft.id);
-          draft.host.remove();
-          if(active===draft.id)active=null;
+        if(draft.revision===revision&&!draft.composing){
+          retire(draft);
         }
         else{
           draft.original=text;
@@ -271,7 +269,7 @@ export function createInlineCardEditor({
     sequence++;
     for(const draft of drafts.values()){
       if(draft.host){
-        field(draft).value='';
+        draft.resize?.disconnect();field(draft).value='';
         draft.host.remove();
       }
     }
@@ -279,14 +277,7 @@ export function createInlineCardEditor({
     active=null;
   }
   return {
-    start,beforeRender,attach,reset,orphan:()=>{
-      const draft=drafts.get(active);
-      return draft&&current(draft)&&!getRecord(active)?{
-        ...draft.record,inlineUnavailable:true
-      }
-      :null;
-    }
-    ,isEditing:id=>active===id,markup:id=>'<div data-inline-slot="'+escape(id)+'"></div>'
+    start,resume,beforeRender,attach,reset,recoveries:()=>[...drafts.values()].filter(draft=>current(draft)&&draft.dirty&&(!getRecord(draft.id)||getRecord(draft.id).remoteDeleted)).map(draft=>({...draft.record,text:draft.text,inlineUnavailable:true})),isEditing:id=>active===id,markup:id=>'<div data-inline-slot="'+escape(id)+'"></div>'
   }
   ;
 }

@@ -83,7 +83,7 @@ export function createMacDraftAdapter({getIdentity}) {
         if(!result){if(!entry?.retention)throw changed();result=await retained('',{body:{key,value:encoded},token:entry.retention});}
         state.drafts.set(key,{value:structuredClone(value),retention:result.retention||entry?.retention});
       },
-      async remove(key){const identity=pinned||getIdentity();keyFor(key,identity);if(!active(identity))throw changed();await hostRequest(query(key),{method:'DELETE',identity,getIdentity});ownerState(identity).drafts.delete(key);},
+      async remove(key,options={}){const identity=pinned||getIdentity();keyFor(key,identity);if(!active(identity))throw changed();const result=await hostRequest(query(key),{method:'DELETE',...(Object.hasOwn(options,'expectedKey')?{body:{expectedKey:options.expectedKey}}:{}),identity,getIdentity});if(result.removed!==false)ownerState(identity).drafts.delete(key);return result;},
     };
   }
   return view(null);

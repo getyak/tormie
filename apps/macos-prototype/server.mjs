@@ -650,7 +650,7 @@ const server = http.createServer(async (req, res) => {
       for await (const chunk of req) {size+=chunk.length;if(size>maximum)throw error('This draft is too large.',413);chunks.push(chunk);}
       if (asset && req.method === 'PUT') result=local.putAsset(asset[1],Buffer.concat(chunks),req.headers['content-type']||'application/octet-stream');
       else if (!asset && req.method === 'GET') {const key=requestURL.searchParams.get('key');result={value:local.read(key),retention:draftRetention.issue(requestStore,key,{fresh:requestURL.searchParams.get('retain')==='1'})};}
-      else if (!asset && req.method === 'DELETE') result=local.remove(requestURL.searchParams.get('key'));
+      else if (!asset && req.method === 'DELETE') {let options={};if(size){try{options=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This draft request could not be read.');}if(!options||Array.isArray(options)||typeof options!=='object')throw error('The draft revision is invalid.');}result=local.remove(requestURL.searchParams.get('key'),options);}
       else if (!asset && req.method === 'PUT') {let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This draft could not be read.');}const key=requestURL.searchParams.get('key');const editRecord=commonEditDraftRecordID(requestStore,key,expected);if(editRecord)assertNotDeleting(requestStore,editRecord);result={...local.save(key,body.value),retention:draftRetention.issue(requestStore,key)};}
       else throw error('This draft action is unavailable.',404);
       res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;

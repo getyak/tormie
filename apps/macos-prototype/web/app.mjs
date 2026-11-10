@@ -281,9 +281,10 @@ function recordCard(item) {
   const expanded = !collapsedRecords.has(item.id);
   const editing=inlineEditor.isEditing(item.id),displayText=item.pendingEdit?.status==='pending'?item.pendingEdit.text:item.text;
   const review = ((item.syncState==='conflict'&&!item.pendingEdit)||(item.remoteDeleted&&item.pendingEdit?.status==='conflict')) ? `<button class="pending-edit" data-action="review-original" data-id="${item.id}">Original needs review</button>` : item.pendingEdit ? `<button class="pending-edit" data-action="review-edit" data-id="${item.id}">${item.pendingEdit.status==='conflict'?'Edit needs review':'Edit saved here · waiting to sync'}</button>` : '';
-  return `<article class="record ${editing?'is-editing':''} ${!app.hideInspector&&item.id===app.selectedRecord?'selected':''}" tabindex="0" data-record="${item.id}" aria-label="Note from ${esc(date(item.createdAt))}"><div class="record-top"><time datetime="${esc(item.createdAt)}" title="${esc(new Date(item.createdAt).toLocaleString())}">${date(item.createdAt)}</time>${item.synthetic?'<span class="example-label">Example</span>':''}${item.pinned?'<span class="record-pinned">'+icon('pin',12)+' Pinned</span>':''}<div class="record-actions">${iconButton('invite-from-card','agents','Ask an Agent',`data-id="${item.id}"`)}${iconButton('share-note','open','Share card',`data-id="${item.id}"`)}${iconButton('record-menu','more','Note actions',`data-id="${item.id}" aria-haspopup="menu" aria-expanded="false"`)}</div></div>${editing?inlineEditor.markup(item.id):`<div class="record-body note-markdown ${long&&!expanded?'clamped':''}">${markdown(displayText, {preserveLineBreaks:true})}</div>`}${long&&!editing?`<button class="read-note" data-action="expand-note" data-id="${item.id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}</button>`:''}${mediaMarkup(item)}${review}${(item.receptionIssues||[]).map(issue=>`<p class="note-save-state">Saved · ${esc(agent(issue.agentId)?.name||'Agent')} needs setup. ${esc(issue.message)}</p>`).join('')}${recordWorkMarkup(item)}${item.syncState==='pending'?'<div class="note-save-state">Saved here · waiting to sync</div>':''}</article>`;
+  return `<article class="record ${editing?'is-editing':''} ${!app.hideInspector&&item.id===app.selectedRecord?'selected':''}" tabindex="0" data-record="${item.id}" aria-label="Note from ${esc(date(item.createdAt))}"><div class="record-top"><time datetime="${esc(item.createdAt)}" title="${esc(new Date(item.createdAt).toLocaleString())}">${date(item.createdAt)}</time>${item.synthetic?'<span class="example-label">Example</span>':''}${item.pinned?'<span class="record-pinned">'+icon('pin',12)+' Pinned</span>':''}<div class="record-actions">${iconButton('invite-from-card','agents','Ask an Agent',`data-id="${item.id}"`)}${iconButton('share-note','open','Share card',`data-id="${item.id}"`)}${iconButton('record-menu','more','Note actions',`data-id="${item.id}" aria-haspopup="menu" aria-expanded="false"`)}</div></div>${editing?inlineEditor.markup(item.id):`<div class="record-body note-markdown ${long&&!expanded?'clamped':''}">${markdown(displayText, {preserveLineBreaks:true})}</div>`}${long&&!editing?`<button class="read-note" data-action="expand-note" data-id="${item.id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}</button>`:''}${item.inlineUnavailable&&!editing?`<div class="inline-recovery">Unsent edit · original unavailable <button data-action="resume-inline" data-id="${esc(item.id)}">Resume edit</button></div>`:''}${mediaMarkup(item)}${review}${(item.receptionIssues||[]).map(issue=>`<p class="note-save-state">Saved · ${esc(agent(issue.agentId)?.name||'Agent')} needs setup. ${esc(issue.message)}</p>`).join('')}${recordWorkMarkup(item)}${item.syncState==='pending'?'<div class="note-save-state">Saved here · waiting to sync</div>':''}</article>`;
 }
 function clearRecordFilter() {
+  app.returningQuickRead=false;app.quickReadPosition=null;
   clearTimeout(app.searchTimer); searchGeneration++; viewRequest++;
   app.search = ''; app.searchResult = null; app.searchNext = null; app.reviewMode = false; app.viewRefreshing = false;
 }
@@ -293,13 +294,13 @@ function rememberRecordScroll(viewport=recordViewport()) {
   const notes=document.querySelector('.record-scroll');
   if(!viewport||!notes)return;
   if(app.quickNote||!viewport.clientHeight||!notes.getClientRects().length){app.recordReadSuspended=true;return;}
-  if(app.recordReadSuspended)return;
+  if(app.recordReadSuspended||app.returningQuickRead)return;
   const bounds=viewport.getBoundingClientRect();
   const anchor=[...notes.querySelectorAll('[data-record]')].find(node=>{const rect=node.getBoundingClientRect();return rect.bottom>bounds.top+1&&rect.top<bounds.bottom;});
   app.recordReadPosition={key:viewport.dataset.readKey,top:viewport.scrollTop,anchor:anchor?.dataset.record,offset:anchor?anchor.getBoundingClientRect().top-bounds.top:0};
 }
 function restoreRecordScroll() {
-  const viewport=recordViewport(),notes=document.querySelector('.record-scroll'),position=app.recordReadPosition;
+  const viewport=recordViewport(),notes=document.querySelector('.record-scroll'),position=app.returningQuickRead?app.quickReadPosition:app.recordReadPosition;
   if(!viewport||!notes)return;
   if(app.quickNote||!viewport.clientHeight||!notes.getClientRects().length){app.recordReadSuspended=true;return;}
   if(position?.key===viewport.dataset.readKey){
@@ -318,7 +319,7 @@ function captureSearchMarkup(){return `<div class="search" role="search">${icon(
 function recordsPane() {
   const available=app.searchResult||[...new Map([...app.state.records,...(app.olderRecords||[])].map(item=>[item.id,item])).values()];
   const records=available.filter(item=>item.text.toLowerCase().includes(app.search.toLowerCase()));
-  const unavailable=inlineEditor.orphan?.();if(unavailable&&!app.search)records.push(unavailable);
+  if(!app.search)for(const item of inlineEditor.recoveries?.()||[])if(!records.some(record=>record.id===item.id))records.push(item);
   return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${captureMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${(app.search?app.searchNext!==null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?'<button class="load-records" data-action="load-records">Earlier notes</button>':''}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
 
@@ -706,7 +707,8 @@ function insertWriting(kind) {
 }
 
 async function changeWindow(action) {
-  if(action==='quick'){rememberRecordScroll();app.quickReturnReading=(recordViewport()?.scrollTop||0)>0;}
+  if(action==='quick'){rememberRecordScroll();app.quickReadPosition=app.recordReadPosition?{...app.recordReadPosition}:null;app.returningQuickRead=false;app.quickReturnReading=(recordViewport()?.scrollTop||0)>0;}
+  if(action==='expand'&&app.quickReadPosition)app.returningQuickRead=true;
   if(action!=='pin')sidebarLayout.dismiss();
   if (native) { const result=await nativeRequest('window',{action}); if (!result?.ok) return; app.quickNote=!!result.compact; app.pinned=!!result.pinned; }
   else if (action==='pin') { toast('Keep on top is available in the Mac app.'); return; }
@@ -718,7 +720,8 @@ async function changeWindow(action) {
 }
 window.addEventListener('tormie-window-state',event=>{
   const value=event.detail;
-  if(value.compact&&!app.quickNote){rememberRecordScroll();app.quickReturnReading=(recordViewport()?.scrollTop||0)>0;}
+  if(value.compact&&!app.quickNote){rememberRecordScroll();app.quickReadPosition=app.recordReadPosition?{...app.recordReadPosition}:null;app.returningQuickRead=false;app.quickReturnReading=(recordViewport()?.scrollTop||0)>0;}
+  if(!value.compact&&app.quickNote&&app.quickReadPosition)app.returningQuickRead=true;
   const changed=app.quickNote!==!!value.compact||app.pinned!==!!value.pinned;
   app.quickNote=!!value.compact;app.pinned=!!value.pinned;
   if(changed&&app.state)render();
@@ -754,7 +757,7 @@ document.addEventListener('input', event => {
   if (input.id === 'review-edit-text') app.modal.draft = input.value;
   if (input.id === 'capture') { updateComposerText('capture',input.value); refreshRouting(); }
   if (input.id === 'reply') { updateComposerText('reply',input.value); updateMentionQuery('reply',{text:input.value,caret:input.selectionStart,collapsed:input.selectionStart===input.selectionEnd,inputType:event.inputType,isComposing:event.isComposing}); refreshRouting(); }
-  if (input.id === 'search') { app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
+  if (input.id === 'search') { app.returningQuickRead=false;app.quickReadPosition=null; app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
   if (input.dataset.setup) { app.setup[input.dataset.setup] = input.value; if (input.dataset.setup === 'name') { $('#preview-name').textContent = input.value || 'Pi'; $('#agent-form [type=submit]').textContent = app.setup.agentId ? 'Save setup' : 'Create ' + (input.value || 'Pi'); $('#agent-form [type=submit]').disabled = !input.value.trim(); } }
 });
 document.addEventListener('change', event => {
@@ -803,6 +806,7 @@ document.addEventListener('click', async event => {
     return;
   }
   const action = control.dataset.action;
+  if(action==='resume-inline'){inlineEditor.resume(control.dataset.id);return;}
   if(['nav','profile','account'].includes(action))sidebarLayout.dismiss();
   try {
     if(action==='record-menu'){await openCardMenu(control,control.dataset.id);return;}
@@ -916,9 +920,11 @@ document.addEventListener('contextmenu',event=>{
  const anchor=card.querySelector('[data-action="record-menu"]');if(anchor){event.preventDefault();void openCardMenu(anchor,card.dataset.record);}
 });
 
+document.addEventListener('wheel',event=>{if(event.target.closest?.('.record-scroll'))app.returningQuickRead=false;},{passive:true});
 document.addEventListener('scroll',event=>{if(!event.target.closest?.('.card-menu'))cardMenuRequest++;if(event.target?.classList?.contains('record-scroll'))rememberRecordScroll(event.target);},true);
 
 document.addEventListener('pointerdown',event=>{
+  if(event.target.closest?.('.record-scroll')){app.returningQuickRead=false;rememberRecordScroll();}
   if(!event.target.closest?.('[data-action="record-menu"],.card-menu'))cardMenuRequest++;
   if(event.target.closest?.('[data-action="select-mention"]')){event.preventDefault();return;}
   if(app.mentionQuery&&!event.target.closest?.('.mention-picker,[data-action="choose-recipient"]')){app.mentionQuery=null;refreshMentionPicker();}
@@ -926,6 +932,7 @@ document.addEventListener('pointerdown',event=>{
 window.addEventListener('resize',()=>{cardMenuRequest++;if(app.mentionQuery)refreshMentionPicker();requestAnimationFrame(restoreRecordScroll);});
 document.addEventListener('paste',event=>{if(event.target.id==='reply'){app.mentionQuery=null;refreshMentionPicker();}});
 document.addEventListener('keydown', event => {
+  if(event.target.closest?.('.record-scroll')&&['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))app.returningQuickRead=false;
   if(event.key==='Escape')cardMenuRequest++;
   if(event.key==='Tab' && app.modal?.type?.startsWith('record-result')) {
     const modal=document.querySelector('.record-result-modal');
@@ -984,7 +991,7 @@ function resetWorkspace(account) {
   app.capture = draftOwners.get(account.workspaceKey)?.capture || ''; app.reply = ''; app.search = ''; app.searchResult = null; app.olderRecords = []; app.olderOffset = 80; app.searchNext = null;
   app.captureEnvelope=draftOwners.get(account.workspaceKey)?.envelope||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.replyEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.mentionQuery=null;app.captureSend=null;app.replySend=null;replyDrafts.clear();app.renderedThread=null;
   recordsRevision = undefined; lastRenderedState = undefined; viewRequest++; app.selectedItem = null; app.reviewMode = false; app.viewRefreshing = false;
-  app.hideInspector = true; app.recordReadPosition = null; app.recordReadSuspended = false; collapsedRecords.clear();
+  app.hideInspector = true; app.returningQuickRead=false;app.quickReadPosition=null; app.recordReadPosition = null; app.recordReadSuspended = false; collapsedRecords.clear();
   capabilitySequence++; capabilityDrafts.clear(); app.capabilityBusy=false; app.libraryView={tab:'skills',search:''};
   app.modal = null; app.setup = null; app.page = 'records'; app.selectedRecord = null; app.selectedThread = null; app.selectedAgent = null; app.busy = false; app.recipient = draftOwners.get(account.workspaceKey)?.recipient || 'rules';
   app.state = emptyState(account); for (const pending of nativeRequests.values()) pending.resolve({cancelled:true}); nativeRequests.clear();

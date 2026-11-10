@@ -82,7 +82,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: browsing older not
   await page.locator('.record-scroll').evaluate((node,position)=>node.scrollTop+=document.querySelector(`[data-record="${position.id}"]`).getBoundingClientRect().top-position.top,visible);
   await page.getByRole('button',{name:'Quick note',exact:true}).click();await page.setViewportSize({width:420,height:340});
   assert.equal(await editor.innerText(),'Synthetic draft while browsing.');
-  await page.getByRole('button',{name:'Expand window',exact:true}).click();await page.setViewportSize({width:1200,height:820});
+  await page.getByRole('button',{name:'Expand window',exact:true}).click();await page.waitForTimeout(160);await page.setViewportSize({width:1200,height:820});
   await page.waitForFunction(({id,top})=>Math.abs(document.querySelector(`[data-record="${id}"]`).getBoundingClientRect().top-top)<2,visible);
   const expandedAnchor=await page.locator(`[data-record="${visible.id}"]`).boundingBox();assert.ok(Math.abs(expandedAnchor.y-visible.top)<2,'Quick note must retain the reading position');
   await page.keyboard.press('Meta+k');const search=page.getByRole('textbox',{name:'Search your records',exact:true});assert.equal(await search.evaluate(node=>node===document.activeElement),true);

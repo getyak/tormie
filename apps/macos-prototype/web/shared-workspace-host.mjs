@@ -10,7 +10,8 @@ const stamp=value=>value?JSON.stringify([value.origin,value.userId,value.generat
 export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},onQueued=()=>{},onSignOut,onMoreSettings,onError=()=>{}}) {
   const getIdentity=()=>{const account=getState()?.account;return account?.status==='signed_in'&&account.userId?{origin:account.origin,userId:account.userId,generation:account.generation,workspaceKey:account.workspaceKey}:null;};
   const request=createMacRequest({getIdentity});
-  const drafts=new WorkspaceDrafts({getIdentity,adapter:createMacDraftAdapter({getIdentity})});
+  const draftAdapter=createMacDraftAdapter({getIdentity});
+  const drafts=new WorkspaceDrafts({getIdentity,adapter:draftAdapter});
   const saved=(receipt,item)=>{onSaved(receipt,item);void acknowledgeFirstRecord({request,drafts,getIdentity},receipt,item).catch(onError);};
   const sharing=createMacSharing({getIdentity:()=>getIdentity()||{origin:location.origin,accountId:getState()?.workspaceKey||'demo',generation:getState()?.account?.generation},nativeRequest});
   const external=async url=>{if(nativeRequest){const result=await nativeRequest('openExternal',{url});if(result?.error)throw new Error(result.error);}else window.open(url,'_blank','noopener,noreferrer');};
@@ -49,7 +50,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
   }
   const editQueues=new Map();
   const editAction=(key,operation)=>{const identity=stamp(getIdentity());const pending=(editQueues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>{if(!identity||identity!==stamp(getIdentity()))throw new Error('The account changed. Reopen this edit.');return operation();});editQueues.set(key,pending);return pending;};
-  const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:key=>editAction(key,()=>drafts.remove(key))};
+  const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
   return {
     cardEdits,
     open:(kind,detail)=>desktop.open(kind,detail),

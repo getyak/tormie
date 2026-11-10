@@ -18,3 +18,6 @@
 .inline-latest { padding:12px; margin-top:8px; background:var(--field); color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
 .inline-editor button:focus-visible { outline:2px solid #279757; outline-offset:2px; }
 @media(max-width:600px){.inline-editor textarea{font-size:14px}.inline-edit-footer{gap:8px}.inline-edit-tools button{width:27px}}
+.inline-editor textarea { appearance:none; -webkit-appearance:none; border-radius:0; }
+.inline-recovery { margin-top:12px; color:#805342; font-size:12px; line-height:1.6; }
+.inline-recovery button,.inline-editor [data-inline-retry] { border:0; background:#edf4e9; color:#375a4b; border-radius:7px; padding:7px 10px; font:inherit; cursor:pointer; }

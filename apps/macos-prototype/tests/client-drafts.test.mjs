@@ -43,3 +43,7 @@ test('draft assets reject traversal, symlinks and oversized originals',t=>{
   assert.throws(()=>drafts.readAsset(id),/file|original|link/i);
   assert.equal(JSON.parse(readFileSync(local.path)).records.length,0);
 });
+
+test('conditional draft removal atomically preserves another writer and remains compatible with old clients',t=>{
+ const directory=mkdtempSync(join(tmpdir(),'tormie-conditional-draft-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));const local=new LocalStore(directory,{seed:false}),drafts=new ClientDraftStore(local);drafts.save('edit',{text:'Synthetic A',key:'A'});drafts.save('edit',{text:'Synthetic B',key:'B'});assert.equal(drafts.remove('edit',{expectedKey:'A'}).removed,false);assert.equal(drafts.read('edit').text,'Synthetic B');assert.equal(new ClientDraftStore(new LocalStore(directory,{seed:false})).read('edit').text,'Synthetic B');assert.equal(drafts.remove('edit',{expectedKey:'B'}).removed,true);drafts.save('legacy',{text:'Synthetic legacy'});assert.equal(drafts.remove('legacy').removed,true);
+});
