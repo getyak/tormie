@@ -121,6 +121,46 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(await page.evaluate(() => [editor === document.querySelector('textarea'), editor.selectionStart, editor.selectionEnd]), [true, 2, 8]);
     await page.emulateMedia({ reducedMotion: 'reduce' }); assert.equal(await page.locator('.sidebar').evaluate(node => getComputedStyle(node).transitionDuration), '0s');
   });
+  test(`${engine.name()}: same-owner shell replacement retains drawer/peek for navigation restoration`, async t => {
+    const page = await fixture(t, engine, { preference: JSON.stringify({ width: 300, collapsed: true }) });
+    await page.evaluate(() => {
+      window.replaceShell = () => {
+        const previous = shell, scroll = previous.querySelector('.sidebar-scroll');
+        const scrollTop = scroll.scrollTop, focusedName = document.activeElement?.getAttribute('aria-label');
+        const retainedEditor = previous.querySelector('textarea'), next = previous.cloneNode(true);
+        next.querySelector('textarea').replaceWith(retainedEditor);
+        previous.replaceWith(next); shell = next; layout.attach(shell);
+        // Match root restoration order: controller must expose the drawer before
+        // the retained navigation reading position and focused button can return.
+        const nextScroll = shell.querySelector('.sidebar-scroll'); nextScroll.scrollTop = scrollTop;
+        if (focusedName) [...nextScroll.querySelectorAll('button')].find(node => node.getAttribute('aria-label') === focusedName)?.focus({ preventScroll: true });
+        return { scrollTop: nextScroll.scrollTop, focusedName: document.activeElement?.getAttribute('aria-label'), editorRetained: retainedEditor === shell.querySelector('textarea') };
+      };
+    });
+    await page.setViewportSize({ width: 680, height: 380 }); await page.waitForFunction(() => shell.dataset.sidebarMode === 'drawer');
+    await page.locator('#toggle').click();
+    await page.getByRole('button', { name: 'Synthetic navigation 22', exact: true }).focus();
+    const scrollTop = await page.locator('.sidebar-scroll').evaluate(node => node.scrollTop); assert.ok(scrollTop > 500);
+    const restored = await page.evaluate(() => replaceShell());
+    assert.equal(await state(page), 'open');
+    assert.equal(await page.locator('.sidebar').evaluate(node => node.inert), false);
+    assert.deepEqual(restored, { scrollTop, focusedName: 'Synthetic navigation 22', editorRetained: true });
+    await page.evaluate(() => { layout.dismiss(); replaceShell(); }); assert.equal(await state(page), 'closed');
+    await page.locator('#toggle').click();
+    await page.evaluate(() => { layout.reset(); identity = { key: 'synthetic:b', generation: 2 }; replaceShell(); });
+    assert.equal(await state(page), 'closed');
+    // Even a caller that replaces an owner directly must not carry open chrome.
+    await page.locator('#toggle').click();
+    await page.evaluate(() => { identity = { key: 'synthetic:c', generation: 3 }; replaceShell(); });
+    assert.equal(await state(page), 'closed');
+    await page.setViewportSize({ width: 1000, height: 540 }); await page.waitForFunction(() => shell.dataset.sidebarMode === 'desktop');
+    await page.getByRole('button', { name: 'Outside', exact: true }).focus();
+    await page.mouse.move(25, 70); await page.waitForTimeout(180); assert.equal(await state(page), 'peek');
+    const bounds = await mainBounds(page);
+    await page.evaluate(() => replaceShell());
+    assert.equal(await state(page), 'peek'); assert.deepEqual(await mainBounds(page), bounds);
+    await page.evaluate(() => { layout.reset(); identity.generation++; replaceShell(); }); assert.equal(await state(page), 'rail');
+  });
   test(`${engine.name()}: corrupt, out-of-range and unavailable preferences fail safely`, async t => {
     const page = await fixture(t, engine, { preference: '{broken' });
     assert.equal((await mainBounds(page)).x, 252);

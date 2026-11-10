@@ -14,7 +14,7 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
     }
   } catch { /* Geometry remains usable when storage is unavailable. */ }
   let shell, sidebar, separator, scrim, win, observer, listeners = [];
-  let mode, peek = false, open = false, drag, enterTimer, leaveTimer, trigger;
+  let mode, attachedOwner, peek = false, open = false, drag, enterTimer, leaveTimer, trigger;
   const identity = () => JSON.stringify(getIdentity());
   const persist = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ width, collapsed })); } catch { /* Device preference is optional. */ } };
   const clearTimers = () => { clearTimeout(enterTimer); clearTimeout(leaveTimer); enterTimer = leaveTimer = undefined; };
@@ -128,10 +128,19 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
   }
   function attach(nextShell) {
     if (!nextShell) return;
-    if (shell === nextShell) { syncMode(); return; }
+    const owner = identity(), sameOwner = owner === attachedOwner, previousMode = mode;
+    if (shell === nextShell) {
+      if (!sameOwner) { reset(); attachedOwner = owner; }
+      syncMode(); return;
+    }
     detach(); shell = nextShell; sidebar = shell.querySelector('.sidebar'); separator = shell.querySelector('[data-sidebar-resize]'); scrim = shell.querySelector('.sidebar-scrim');
     if (!sidebar || !separator || !scrim) { shell = undefined; return; }
-    win = shell.ownerDocument.defaultView; mode = getMode(); peek = open = false;
+    win = shell.ownerDocument.defaultView; mode = getMode();
+    // Ordinary same-owner renders replace chrome, then restore its scroll/focus.
+    // Keep the panel visible for that restoration; route/reset and mode changes
+    // still close it before the replacement is attached.
+    if (!sameOwner || mode !== previousMode) { peek = open = false; trigger = undefined; }
+    attachedOwner = owner;
     on(separator, 'pointerdown', pointerDown); on(separator, 'pointermove', pointerMove); on(separator, 'pointerup', pointerUp);
     on(separator, 'pointercancel', pointerCancel); on(separator, 'lostpointercapture', pointerCancel); on(separator, 'keydown', resizeKey);
     on(sidebar, 'pointerenter', enter); on(sidebar, 'pointerleave', leave); on(sidebar, 'focusin', focusIn); on(sidebar, 'focusout', leave);
@@ -139,6 +148,6 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
     observer = new MutationObserver(syncMode); observer.observe(shell, { attributes: true, attributeFilter: ['class'] });
     paint();
   }
-  function dispose() { detach(); shell = sidebar = separator = scrim = win = undefined; }
+  function dispose() { detach(); peek = open = false; attachedOwner = mode = trigger = undefined; shell = sidebar = separator = scrim = win = undefined; }
   return { attach, toggle, dismiss, reset, dispose };
 }
