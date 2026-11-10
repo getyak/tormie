@@ -1,0 +1,104 @@
+/* One scrolling note pane. The retained writing document owns its own height. */
+[data-capture-layout="fluid"] .records-pane {
+  display: block;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 12px 84px;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd1c5 transparent;
+  overflow-anchor: none;
+  padding-bottom: 24px;
+}
+[data-capture-layout="fluid"] .feed-column {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  min-height: 0;
+}
+[data-capture-layout="fluid"] .capture-dock {
+  display: block;
+  flex: none;
+  min-height: 0;
+}
+[data-capture-layout="fluid"] .record-scroll {
+  flex: none;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+[data-capture-layout="fluid"] .capture {
+  display: block;
+  flex: none;
+  min-height: 0;
+  overflow: visible;
+  border: 1px solid #dce5dc;
+  transition: none;
+}
+[data-capture-layout="fluid"] .capture:focus-within {
+  border-color: #279757;
+  box-shadow: 0 0 0 1px #279757, 0 4px 16px #203a2510;
+}
+[data-capture-layout="fluid"] .capture-editor {
+  display: block;
+  flex: none;
+  min-height: 88px !important;
+}
+[data-capture-layout="fluid"] .capture-live,
+[data-capture-layout="fluid"] .capture-live .vditor-content,
+[data-capture-layout="fluid"] .capture-live .vditor-ir,
+[data-capture-layout="fluid"] .capture-live .vditor-ir .vditor-reset {
+  flex: none;
+  height: auto !important;
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+[data-capture-layout="fluid"] .capture-live .vditor-content {
+  display: block;
+}
+[data-capture-layout="fluid"] .capture-live .vditor-ir .vditor-reset,
+[data-capture-layout="fluid"] .capture-editor > textarea {
+  min-height: 88px !important;
+  font-size: 16px;
+  line-height: 1.7;
+  scroll-margin-block: 12px 84px;
+  transition: none;
+  animation: none;
+}
+[data-capture-layout="fluid"] .capture-editor > textarea {
+  display: block;
+  width: 100%;
+  flex: none;
+  max-height: none;
+  resize: none;
+  overflow: hidden;
+  overscroll-behavior: auto;
+}
+[data-capture-layout="fluid"] .capture-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 8px;
+  padding-block: 10px 4px;
+  background: var(--paper, #fff);
+  box-shadow: 0 -8px 10px -8px #203a2515;
+}
+[data-capture-layout="fluid"] .capture-footer .capture-tools {
+  flex: 0 0 auto;
+}
+[data-capture-layout="fluid"] .capture-footer select {
+  min-width: 0;
+  max-width: min(170px, 100%);
+}
+[data-capture-layout="fluid"] .capture-save:not(:disabled) {
+  background: #279757;
+  color: #fff;
+}
+[data-capture-layout="fluid"].quick-note .record-scroll {
+  display: none;
+}
