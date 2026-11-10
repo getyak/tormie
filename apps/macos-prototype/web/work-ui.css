@@ -56,3 +56,49 @@
   .capture-footer select { max-width: 134px; }
   .capture-save.mention-save { min-height: 32px; padding-inline: 10px; font-size: 12px; }
 }
+
+/* Writing stays within reach; only saved notes move beneath it. */
+.records-pane { display: flex; flex-direction: column; overflow: hidden; padding: 24px 32px 0; }
+.feed-column { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.capture-dock { flex: none; min-width: 0; }
+.pane-header.feed-heading { margin-bottom: 18px; min-height: 36px; }
+.search { border: 1px solid transparent; padding: 8px 12px; }
+.search:focus-within { border-color: #a9b39f; background: #f5f7f1; }
+.search-key { font: inherit; font-size: 11px; white-space: nowrap; color: #747b6c; }
+.capture { margin-bottom: 0; padding: 18px 20px 14px; }
+.capture-editor { min-height: 72px; }
+.capture-live.vditor { min-height: 0 !important; }
+.capture-live .vditor-ir, .capture-editor > textarea { max-height: clamp(72px,calc(100dvh - 420px),180px); overscroll-behavior: contain; }
+.capture-live .vditor-reset { min-height: 72px !important; }
+.capture-editor > textarea { min-height: 72px; resize: none; }
+.capture-dock .feed-status { min-height: 38px; padding-block: 8px; }
+.record-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; border-top: 1px solid #e7eae3; padding: 12px 4px 24px; margin-inline: -4px; scrollbar-width: thin; scrollbar-color: #cbd1c5 transparent; }
+.record-scroll:focus-visible { outline: 2px solid #9ba88e; outline-offset: -2px; border-radius: 3px; }
+.record-scroll .load-records { margin-top: 18px; }
+.quick-note .capture-dock { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.quick-note .record-scroll { display: none; }
+.quick-note .capture-editor, .quick-note .capture-live .vditor-reset { min-height: 0 !important; }
+.quick-note .capture-live .vditor-ir, .quick-note .capture-editor > textarea { max-height: none; }
+@media (max-width: 1200px) { .records-pane { padding-inline: 28px; } }
+@media (max-width: 600px) {
+  .records-pane { padding: 18px 18px 0; }
+  .search-key { display: none; }
+  .capture { padding: 16px 16px 12px; }
+}
+@media (max-height: 600px) {
+  .records-pane { padding-top: 16px; }
+  .pane-header.feed-heading { margin-bottom: 12px; min-height: 30px; }
+  .capture { padding: 12px 16px 10px; }
+  .capture-editor, .capture-editor > textarea { min-height: 58px; }
+  .capture-live .vditor-reset { min-height: 58px !important; }
+  .capture-live .vditor-ir, .capture-editor > textarea { max-height: clamp(58px,calc(100dvh - 410px),140px); }
+  .capture-dock .feed-status { min-height: 32px; padding-block: 5px; }
+  .quick-note .capture-live .vditor-ir, .quick-note .capture-editor > textarea { max-height: none; }
+}
+@media (max-width: 600px) and (max-height: 480px) {
+  .records-pane { padding: 10px 16px 12px; }
+  .capture-dock { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .record-scroll { display: none; }
+  .capture-editor, .capture-live .vditor-reset { min-height: 0 !important; }
+  .capture-live .vditor-ir, .capture-editor > textarea { max-height: none; }
+}

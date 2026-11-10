@@ -24,6 +24,7 @@ async function fixture(t, engine = chromium) {
     if(req.method()!=='GET'&&path!=='/api/records/view')mutations.push(path);
     if(path==='/api/account/status')return route.fulfill({json:{account}});
     if(path==='/api/state')return route.fulfill({json:state});
+    if(path==='/api/records/page'){const query=new URL(req.url()).searchParams.get('q')||'';return route.fulfill({json:{revision:state.recordsRevision,records:state.records.filter(note=>note.text.toLowerCase().includes(query.toLowerCase())),nextOffset:null}});}
     if(path==='/api/events')return route.fulfill({contentType:'text/event-stream',body:': synthetic\n\n'});
     if(path==='/api/records/view')return route.fulfill({json:{revision:'initial',records:state.records,earlier:[],nextOffset:null}});
     let file;
@@ -81,4 +82,56 @@ test('Mac quick capture keeps receiving controls and Save inside a 380 by 280 wi
   assert.ok(box.y>=0&&box.y+box.height<=280&&box.x+box.width<=380);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);
+});
+
+for(const engine of [chromium,webkit])test(`${engine.name()}: browsing older notes keeps capture reachable and retains the reading position on updates`,async t=>{
+  const {page,state,errors,mutations}=await fixture(t,engine);
+  state.records.push(...Array.from({length:28},(_,index)=>({id:'history-'+index,text:'Synthetic older note '+index+'.\nA small thought worth keeping.',version:1,createdAt:'2026-11-09T01:00:00Z',synthetic:true})));
+  state.recordsTotal=state.records.length;
+  await page.evaluate(next=>window.emitSyntheticState(next),state);
+  const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic draft while browsing.');
+  await editor.evaluate(node=>{window.retainedCapture=node;});
+  const capture=page.locator('.capture'),before=await capture.boundingBox();
+  const firstHistory=page.locator('[data-record="history-0"]'),start=await firstHistory.boundingBox();
+  await page.locator('[data-record="note"] .record-body').hover();await page.mouse.wheel(0,700);
+  await page.waitForFunction(top=>document.querySelector('[data-record="history-0"]').getBoundingClientRect().top<top-300,start.y);
+  const after=await capture.boundingBox();assert.equal(after.y,before.y,'capture must stay in place while notes scroll');
+  const footer=await page.locator('.capture-footer').boundingBox();assert.ok(footer.y>44&&footer.y+footer.height<820);
+  const visible=await page.locator('[data-record]').evaluateAll(nodes=>{const viewport=document.querySelector('.record-scroll').getBoundingClientRect();const node=nodes.find(item=>item.getBoundingClientRect().bottom>viewport.top+1);return {id:node.dataset.record,top:node.getBoundingClientRect().top};});
+  const reading=page.getByRole('region',{name:'Saved notes',exact:true});await reading.focus();
+  state.records.unshift({id:'fresh',text:'A synthetic newly synchronized note.',version:1,createdAt:'2026-11-10T03:00:00Z',synthetic:true});
+  state.recordsTotal=state.records.length;state.runs[1].text='A source check is still running.';
+  await page.evaluate(next=>window.emitSyntheticState(next),state);
+  const restored=await page.locator(`[data-record="${visible.id}"]`).boundingBox();assert.ok(Math.abs(restored.y-visible.top)<2,'new notes must not displace the reading anchor');
+  assert.equal(await reading.evaluate(node=>node===document.activeElement),true,'keyboard reading must retain focus on progress updates');
+  assert.equal(await editor.innerText(),'Synthetic draft while browsing.');assert.equal(await editor.evaluate(node=>node===window.retainedCapture),true);
+  await page.locator('[data-action="toggle-format"]').click();await page.getByRole('button',{name:'Heading',exact:true}).waitFor();
+  const expanded=await page.locator('.format-menu').boundingBox();assert.ok(expanded.y>44&&expanded.y+expanded.height<820);
+  await page.locator('[data-action="toggle-format"]').click();
+  await page.getByRole('button',{name:'Quick note',exact:true}).click();await page.setViewportSize({width:420,height:340});
+  assert.equal(await editor.innerText(),'Synthetic draft while browsing.');
+  await page.getByRole('button',{name:'Expand window',exact:true}).click();await page.setViewportSize({width:1200,height:820});
+  await page.waitForFunction(({id,top})=>Math.abs(document.querySelector(`[data-record="${id}"]`).getBoundingClientRect().top-top)<2,visible);
+  const expandedAnchor=await page.locator(`[data-record="${visible.id}"]`).boundingBox();assert.ok(Math.abs(expandedAnchor.y-visible.top)<2,'Quick note must retain the reading position');
+  await page.keyboard.press('Meta+k');const search=page.getByRole('textbox',{name:'Search your records',exact:true});assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+  await search.fill('older note 2');assert.equal(await page.locator('.record-scroll').evaluate(node=>node.scrollTop),0);
+  await page.getByRole('button',{name:'Show all notes',exact:true}).click();assert.equal(await page.locator('.record-scroll').evaluate(node=>node.scrollTop),0);
+  assert.equal(await editor.innerText(),'Synthetic draft while browsing.');
+  assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+});
+
+for(const engine of [chromium,webkit])test(`${engine.name()}: long writing scrolls inside capture without hiding tools or the note list`,async t=>{
+  const {page,errors,state}=await fixture(t,engine);await page.setViewportSize({width:900,height:500});
+  const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill(Array.from({length:35},(_,index)=>'Synthetic draft paragraph '+index+'.').join('\n\n'));
+  const footer=await page.locator('.capture-footer').boundingBox();assert.ok(footer.y>44&&footer.y+footer.height<500,'the writing tools must fit inside the window');
+  const viewport=await page.getByRole('region',{name:'Saved notes',exact:true}).boundingBox();assert.ok(viewport.height>=120,'older notes must retain useful reading space');
+  const inner=await editor.evaluate(node=>{const sizes=[];while(node&&!node.classList.contains('capture-editor')){sizes.push({height:node.clientHeight,content:node.scrollHeight});node=node.parentElement;}return sizes;});assert.ok(inner.some(size=>size.content>size.height+100),JSON.stringify(inner));
+  await page.getByRole('button',{name:'Markdown source',exact:true}).click();
+  const source=page.getByRole('textbox',{name:'New record Markdown source',exact:true});assert.match(await source.inputValue(),/Synthetic draft paragraph 34/);
+  const sourceBox=await source.boundingBox(),saveBox=await page.locator('[data-action="save-record"]').boundingBox();assert.ok(sourceBox.y>44&&sourceBox.y+sourceBox.height<500&&saveBox.y+saveBox.height<500);
+  const scroll=await source.evaluate(node=>{node.setSelectionRange(node.value.length,node.value.length);node.scrollTop=500;return node.scrollTop;});assert.ok(scroll>100);
+  state.runs[1].text='A synthetic progress update.';await page.evaluate(next=>window.emitSyntheticState(next),state);
+  assert.equal(await source.evaluate(node=>node.scrollTop),scroll,'source-mode reading must not jump on progress updates');
+  assert.equal(await source.evaluate(node=>node.selectionStart===node.value.length&&node===document.activeElement),true);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.deepEqual(errors,[]);
 });
