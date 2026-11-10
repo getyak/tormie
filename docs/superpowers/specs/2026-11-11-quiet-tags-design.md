@@ -1,0 +1,9 @@
+# Tags in the Mac writing workspace
+
+The owner reports that Tags still opens the old Records dialog. That entry currently redirects to the shared inspector without a source, which renders a large tag-button cloud. Replace that route with an expandable directory inside the existing sidebar. Use quiet text rows, muted counts, explicit branch disclosure and a compact tag search. Preserve the responsive rail, hover expansion, drawer, bottom account area and pinned capture.
+
+Selecting a path filters the existing note stream, with a single removable scope indicator beside its result count. Text search intersects the full path and descendants. Clearing restores the prior reading query, loaded notes and scroll anchor. Inline editing, card actions and exact-version AI references remain in the original workspace. Reading a tag never invokes AI.
+
+The directory and scoped pages come from the signed-in service rather than the first 80 cached cards. Require the server's exact tag-scope echo, preserve Unicode/space/slash paths, reject late owner/query responses, deduplicate pagination and show an explicit retry state on failure. Cache verified scoped originals through the existing synchronization merge so editing and card actions work for older uncached results. Never accept another account's records or overwrite pending edits/newer versions. The old original/version inspector remains available for deliberate inspection; it is no longer the Tags navigation surface.
+
+Acceptance: synthetic service and Chromium/WebKit tests cover directory navigation, hierarchy/search, service pagination, clear/back continuity, errors, inline editing, stale responses and narrow/rail layouts. Inspect the actual AppKit/WKWebView using synthetic data, then update the authorized local app while retaining its runtime, secure helper, identity and data. Keep the existing draft PR; no merge, hosted activation or distribution.

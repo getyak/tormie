@@ -11,7 +11,7 @@ export function loadWorkspaceStyles() {
 
 /** A common account workspace; Mac-only local execution remains in its host. */
 export function createDesktopWorkspace(options) {
-  const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source,deviceSettings}=options;
+  const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,onBrowseTags,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source,deviceSettings}=options;
   let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null;
   const reminders=createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
   void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
@@ -22,6 +22,7 @@ export function createDesktopWorkspace(options) {
     if(closed)return;
     const identity=getIdentity();if(!identity)throw new Error('Sign in to open your shared workspace.');
     const expected=fingerprint(identity);
+    if(next==='records'&&!detail.source&&!detail.record&&typeof onBrowseTags==='function'){await close();if(expected===fingerprint(getIdentity()))await onBrowseTags(detail.tag??null);return;}
     let annotationSource=null;
     if(next==='annotation'){
       const selected=detail.source;
@@ -49,7 +50,7 @@ export function createDesktopWorkspace(options) {
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;
     dialog.querySelector('[data-workspace-more]').hidden=true;
-      const common={embedded:true,deviceSettings,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());await close();if(expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut:typeof onSignOut==='function'?async()=>{const expected=fingerprint(getIdentity());await close();if(expected!==fingerprint(getIdentity()))return;try{await onSignOut();}catch(error){await open('settings');showError(error);}}:undefined,request,getIdentity,drafts,sharing,onSaved,onQueued,onChanged:onSaved,openExternal,getLocation,liveCaptions:typeof liveCaptions==='function'?liveCaptions():liveCaptions,source,onClose:close,reminders,
+      const common={embedded:true,deviceSettings,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());await close();if(expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut:typeof onSignOut==='function'?async()=>{const expected=fingerprint(getIdentity());await close();if(expected!==fingerprint(getIdentity()))return;try{await onSignOut();}catch(error){await open('settings');showError(error);}}:undefined,request,getIdentity,drafts,sharing,onSaved,onQueued,onChanged:onSaved,openExternal,getLocation,liveCaptions:typeof liveCaptions==='function'?liveCaptions():liveCaptions,source,onClose:close,reminders,onTag:typeof onBrowseTags==='function'?tag=>open('records',{tag}):undefined,
       onOriginal:source=>open('records',{source}).catch(showError),
       onReference:async source=>{const selectedIdentity=structuredClone(identity);if(fingerprint(selectedIdentity)!==fingerprint(getIdentity()))return;const conversation=await open('conversation');if(fingerprint(selectedIdentity)===fingerprint(getIdentity()))await conversation?.reference(source,{identity:selectedIdentity});},
       onConversation:agentID=>open('conversation',{agentID}).catch(showError),

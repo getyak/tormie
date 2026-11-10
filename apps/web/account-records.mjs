@@ -14,7 +14,7 @@ const dateInput = value => { const date = new Date(value); return new Date(date 
 
 /** Unchanged shared Web/WKWebView surface. Requests and callbacks carry the
  * captured account; importing or inspecting a source never authorizes a run. */
-export function createAccountRecords({ root, request, getIdentity, drafts, sharing, onReference = () => {}, onChanged = () => {}, scheduleReminder, cancelReminder, openExternal, reminders: reminderManager, onClose }) {
+export function createAccountRecords({ root, request, getIdentity, drafts, sharing, onReference = () => {}, onChanged = () => {}, scheduleReminder, cancelReminder, openExternal, reminders: reminderManager, onClose, onTag }) {
   let disposed = false, revision = 0, identity = null, storage = drafts, args = {}, mode = '', result = null, selected = null, selectedVersion = null;
   let edit = null, latest = null, busy = false, message = '', records = [], catalog = [], cursor = null, total = 0, reminders = [], reminderDate = '', editingReminder = null;
   let writeQueue = Promise.resolve(), reminderTimer = null, transcription = null, reviewedTranscriptVersion = null, loadRevision = 0;
@@ -95,7 +95,7 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
     bind('[data-copy]', 'click', async (_, __, token) => { const text = selected.text || ''; if (sharing?.copyText) await sharing.copyText(text, { ...ownerOptions(), isCurrent: () => valid(token) }); else await navigator.clipboard.writeText(text); if (valid(token)) status('Original text copied.'); });
     bind('[data-share]', 'click', (_, __, token) => { const note = clone(selected); return sharing.shareNote(note, { ...ownerOptions(), isCurrent: () => valid(token) }); });
     bind('[data-reference]', 'click', async (_, __, token) => { const ref = source(selected); await onReference(ref, { ...ownerOptions(), isCurrent: () => valid(token) }); if (valid(token)) status(`Version ${ref.version} attached to the conversation draft. Nothing sent.`); });
-    bind('[data-tag]', 'click', (_, node) => open({ tag: node.dataset.tag }));
+    bind('[data-tag]', 'click', (_, node) => onTag?onTag(node.dataset.tag):open({ tag: node.dataset.tag }));
     bind('[data-edit]', 'click', (_, __, token) => beginEdit(token));
     bind('[data-edit-form] textarea', 'input', (_, node) => { edit = { ...edit, text: node.value, key: crypto.randomUUID() }; status('Keeping edit draft…'); persist(editKey(), edit).catch(() => {}); });
     bind('[data-edit-form]', 'submit', event => { event.preventDefault(); return act(saveEdit); });

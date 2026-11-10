@@ -1,5 +1,5 @@
 const PREFIX='tormie-web-v1:'+new URL(self.registration.scope).pathname+':';
-const CACHE=PREFIX+'20261111-quiet-settings-v1';
+const CACHE=PREFIX+'20261111-quiet-tags-v1';
 const ASSETS=['./','./index.html','./style.css','./shell.css','./brand-shell.css','./components.css','./finishing.css','./boot.js','./app.js','./api.mjs','./workspace.mjs','./outbox.mjs','./companion.js','./companion.css','/design/tokens.css','/design/workspace.css','/design/assets/tormie/app-icon.png','/design/assets/tormie/idle.png'];
 ASSETS.push('./workspace-onboarding.mjs','./workspace-connections.mjs','./workspace-chat-tools.mjs','/design/workspace-onboarding.css','./share-core.mjs','./share-studio.mjs','/design/workspace-sharing.css','./workspace-cards.mjs','/design/workspace-cards.css','./workspace-motion.mjs','./workspace-feedback.mjs','./product-feedback.mjs','/design/workspace-auth.css','/design/workspace-demo.css','/design/workspace-motion.css','/design/workspace-feedback.css','./workspace-quiet.mjs','/design/workspace-quiet.css','./workspace-layout.mjs','./workspace-composer.mjs','/design/workspace-layout.css','/design/workspace-records.css','/design/workspace-composer.css');
 const OPTIONAL=['./companion/','./companion-preview.css','./companion-preview.js',...['wave','listening','thinking','saved','rest','photo'].map(name=>`/design/assets/tormie/${name}.png`)];

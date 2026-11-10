@@ -80,9 +80,9 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await close(web);await mac.reload();await mac.locator('[data-record="'+note.id+'"]').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"]').innerText(),/Synthetic cross-client/);
     const full=await api('/records/'+note.id);assert.equal(full.record.text,exact);assert.equal(full.record.meta.source,'web');assert.equal(app.store.db.prepare('SELECT COUNT(*) AS total FROM runs').get().total,0);
   });
-  await step('Mac common Tags/versions edits v2; Web inspector retains exact v1 and original bytes',async()=>{
-    assert.ok(note,'capture prerequisite');await close(mac);await commonPage(mac,'records');await common(mac).getByRole('button',{name:/^#parity \(/}).click();await common(mac).getByRole('button',{name:'Inspect version 1',exact:true}).click();
-    assert.equal(await common(mac).locator('[data-record-text]').textContent(),exact);await common(mac).getByRole('button',{name:'Edit as new version',exact:true}).click();await common(mac).getByRole('textbox',{name:'New version text',exact:true}).fill(edited);await common(mac).getByRole('button',{name:'Save new version',exact:true}).click();
+  await step('Mac scoped Notes edits inline to v2; Web inspector retains exact v1 and original bytes',async()=>{
+    assert.ok(note,'capture prerequisite');await close(mac);await mac.getByRole('button',{name:'Tags',exact:true}).click();await mac.getByRole('button',{name:'#parity, 1 notes',exact:true}).click();
+    const card=mac.locator('[data-record="'+note.id+'"]');await card.locator('.record-body').dblclick();const editor=card.getByRole('textbox',{name:'Edit note',exact:true});await editor.waitFor();assert.equal(await editor.inputValue(),exact);assert.equal(await common(mac).count(),0);await editor.fill(edited);await editor.press('Meta+Enter');
     await waitUntil(async()=>(await api('/records/'+note.id)).record,r=>r.version===2,'Mac v2');
     await close(web);await web.reload();await web.locator('[data-record="'+note.id+'"]').waitFor();await close(web);await web.locator('[data-record="'+note.id+'"] [data-card-menu]').click();await web.getByRole('menuitem',{name:'Open original',exact:true}).click();
     assert.equal(await common(web).locator('[data-record-text]').textContent(),edited);await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');assert.equal(await common(web).locator('[data-record-text]').textContent(),exact);
