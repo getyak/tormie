@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+# Actual Web/Mac/iOS adapters against one disposable Node/SQLite service.
+if [ "${1:-}" = "--cross-client-parity" ]; then
+  cd ../..
+  exec node --test tests/integration/native-client-parity.test.mjs
+fi
 mkdir -p build
 python3 Tests/fixture_server_tests.py
 bash test-offline.sh
@@ -18,6 +23,8 @@ xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/ChatTimeli
 build/chat-timeline-tests
 
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift ShareCardCore.swift Tests/ShareCardTests.swift -o build/share-card-tests
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/NativeLinkTests.swift -o build/native-link-tests
+build/native-link-tests
 build/share-card-tests
 
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/ServiceTests.swift -o build/service-tests
