@@ -150,9 +150,36 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
   }
   function replaceMention(query, token) {
     const current=session,info=selectionInfo();
-    if(!current||!info?.collapsed||info.caret!==query.end||info.text.slice(query.start,query.end)!=='@'+query.query)return null;
+    if(!current||!owned(current)||current.composing)return null;
+    const text=read(),switching=query.mode==='recipient';
+    if(text.slice(query.start,query.end)!=='@'+query.query)return null;
+    if(switching?text!==query.text:!info?.collapsed||info.caret!==query.end)return null;
     if(current.source) {
       current.raw.setRangeText(token,query.start,query.replace_end??query.end,'end');notify(current);return read();
+    }
+    if(switching) {
+      // A pill may be clicked with the caret elsewhere. Locate the exact authored
+      // occurrence using a detached parser round-trip, not visible text offsets.
+      // Refuse ambiguous rich structures instead of rewriting the document.
+      const input=editable(current),expected=text.slice(query.start,query.replace_end??query.end),walker=document.createTreeWalker(input,4);
+      let node;
+      while((node=walker.nextNode())) {
+        const content=node.textContent.replace(/\u00a0/g,' ');let from=-1;
+        while((from=content.indexOf(expected,from+1))!==-1) {
+          const path=[];let parent=node;
+          while(parent!==input){path.unshift([...parent.parentNode.childNodes].indexOf(parent));parent=parent.parentNode;}
+          const clone=input.cloneNode(true);let target=clone;for(const index of path)target=target.childNodes[index];
+          const startMarker='TORMIESTART'+crypto.randomUUID().replace(/-/g,''),endMarker='TORMIEEND'+crypto.randomUUID().replace(/-/g,'');
+          target.textContent=target.textContent.slice(0,from)+startMarker+target.textContent.slice(from,from+expected.length)+endMarker+target.textContent.slice(from+expected.length);
+          const marked=current.live.vditor.lute.VditorIRDOM2Md(clone.innerHTML).replace(/\u00a0/g,' ');
+          if(marked!==text.slice(0,query.start)+startMarker+expected+endMarker+text.slice(query.replace_end??query.end))continue;
+          const range=document.createRange();range.setStart(node,from);range.setEnd(node,from+expected.length);
+          input.focus({preventScroll:true});const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+          if(!document.execCommand('insertText',false,token))return null;
+          notify(current);return read();
+        }
+      }
+      return null;
     }
     const selection=window.getSelection(),node=selection.anchorNode,offset=selection.anchorOffset,length=query.end-query.start;
     if(node.nodeType!==3||offset<length||node.textContent.slice(offset-length,offset)!=='@'+query.query)return null;

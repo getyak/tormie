@@ -46,3 +46,36 @@ test('selection leaves a real writing space before a paragraph end and advances 
   assert.equal(draft.text.slice(0,8),'@Tormie ');assert.equal(draft.caret,8);assert.equal(draft.replace_end,suffix.startsWith(' ')?5:4);
  }
 });
+
+test('contact picker presents shared identity, one-line purpose and honest status without exposing instruction markup',async()=>{
+ const {agentIdentityMarkup}=await import('../web/mentions.mjs');
+ const person={id:'pi-research',name:'Research companion',kind:'pi',instructions:'Compare sources <script>never execute</script>\nKeep differences.',availability:'Needs connection',availabilityTone:'failed'};
+ const html=mentionPickerMarkup([person],0,'reply');
+ assert.match(html,/mention-description/);assert.match(html,/Compare sources &lt;script&gt;/);assert.doesNotMatch(html,/<script>/);
+ assert.match(html,/mention-picker-footer/);assert.match(html,/data-availability="attention"/);assert.match(html,/aria-label="Choose an Agent"/);
+ const identity=agentIdentityMarkup(person);assert.ok(html.includes(identity));assert.match(identity,/data-tone=/);assert.match(identity,/>R</);
+ assert.equal(agentIdentityMarkup({...person,name:'Renamed'}).match(/data-tone="([^"]+)/)[1],identity.match(/data-tone="([^"]+)/)[1]);
+});
+
+test('selected recipients render as composer-internal identity pills with adjacent switch and remove controls',async()=>{
+ const {recipientStripMarkup}=await import('../web/mentions.mjs');
+ const html=recipientStripMarkup({recipients:[agents[1]],envelope:{recipient_agent_ids:['pi-reading'],mentions:[],dispatch_mode:'single'},composer:'reply',version:3});
+ assert.match(html,/mention-recipient-avatar/);assert.match(html,/data-action="choose-recipient"/);assert.match(html,/aria-label="Change recipient: Pi"/);
+ assert.match(html,/aria-label="Remove Pi recipient"/);assert.match(html,/Based on this card v3/);assert.doesNotMatch(html,/>Reply to Pi</);
+ const escaped=recipientStripMarkup({recipients:[{id:'x',name:'<Reader>',kind:'pi',unavailable:true}],envelope:{dispatch_mode:'single'},composer:'capture'});
+ assert.match(escaped,/&lt;Reader&gt;/);assert.match(escaped,/Unavailable/);assert.doesNotMatch(escaped,/<Reader>/);
+});
+
+test('changing a recipient updates its authored draft token, preserving the body and exact source metadata',async()=>{
+ const {changeRecipientSelection}=await import('../web/mentions.mjs');
+ const original='@Pi Read 📝 this exact body.';
+ const input={recipient_agent_ids:['pi-reading'],mentions:[{agent_id:'pi-reading',display:'Pi',range_utf16:[0,3]}],dispatch_mode:'single'};
+ const next=changeRecipientSelection(original,'pi-reading',agents[0],input);
+ assert.equal(next.text,'@Tormie Read 📝 this exact body.');assert.deepEqual(next.recipient_agent_ids,['tormie']);assert.deepEqual(next.mentions[0].range_utf16,[0,7]);
+ assert.equal(original,'@Pi Read 📝 this exact body.');assert.deepEqual(input.recipient_agent_ids,['pi-reading']);
+ const persistent=changeRecipientSelection('Keep this body.','pi-reading',agents[0],{recipient_agent_ids:['pi-reading'],mentions:[],dispatch_mode:'single'});
+ assert.equal(persistent.text,'Keep this body.');assert.deepEqual(persistent.mentions,[]);assert.equal(persistent.replacement,null);
+ const whitespace=changeRecipientSelection('@Pi\t  Read this.','pi-reading',agents[0],input);
+ assert.equal(whitespace.text,'@Tormie\t  Read this.');assert.equal(whitespace.replacement,'@Tormie');assert.equal(whitespace.replace_end,3);
+ assert.throws(()=>changeRecipientSelection(original,'pi-reading',{...agents[0],name:'Invalid\nAgent'},input));
+});

@@ -100,6 +100,49 @@ export function removeMentionRecipient(input, id) {
   return {recipient_agent_ids:ids,mentions:(input.mentions||[]).filter(item=>item.agent_id!==id),dispatch_mode:ids.length===0?'none':ids.length===1?'single':input.dispatch_mode};
 }
 
-export function mentionPickerMarkup(agents,index=0,composer='capture') {
-  return '<div class="mention-picker" role="listbox" aria-label="Choose an Agent">'+(agents.length?agents.map((agent,item)=>'<button type="button" role="option" aria-selected="'+(index===item)+'" class="mention-option '+(index===item?'highlighted':'')+'" data-action="select-mention" data-composer="'+esc(composer)+'" data-id="'+esc(agent.id)+'"><span class="mention-avatar" aria-hidden="true">'+(agent.kind==='tormie'?'<img src="/wave.png" alt="">':'π')+'</span><span class="mention-name">'+esc(agent.name)+'<span class="mention-location">'+esc(agent.location|| (agent.kind==='tormie'?'Your account':'On My Mac'))+'</span></span><span class="mention-availability">'+esc(agent.availability||'')+'</span></button>').join(''):'<p class="mention-empty">No matching Agents.</p>')+'</div>';
+
+// Identity is decorative. Owned IDs and explicit selections remain the routing
+// authority; a renamed contact keeps its tint without changing an old draft.
+export function agentIdentityMarkup(agent = {}) {
+  const key=String(agent.id||agent.kind||'agent');let value=2166136261;
+  for(const point of key){value^=point.codePointAt(0);value=Math.imul(value,16777619);}
+  const tone=agent.kind==='tormie'?'sage':['sage','clay','ink','plum','sand'][(value>>>0)%5];
+  const name=String(agent.name||'Agent').trim();
+  const initial=/^(?:pi|π)(?:\b|\s|·)/iu.test(name)?'π':Array.from(name)[0]?.toLocaleUpperCase()||'A';
+  return '<span class="agent-identity" data-tone="'+tone+'" data-kind="'+esc(agent.kind||'personal')+'" aria-hidden="true">'+(agent.kind==='tormie'?'<img src="/wave.png" alt="">':esc(initial))+'</span>';
+}
+
+export function recipientStripMarkup({recipients=[],envelope={},composer='capture',version}={}) {
+  const chips=recipients.map(item=>'<span class="mention-recipient'+(item.unavailable?' is-unavailable':'')+'"><button type="button" class="mention-recipient-main" data-action="choose-recipient" data-composer="'+esc(composer)+'" data-id="'+esc(item.id)+'" aria-label="Change recipient: '+esc(item.name)+'" aria-haspopup="listbox"><span class="mention-recipient-avatar">'+agentIdentityMarkup(item)+'</span><span class="mention-recipient-name">'+esc(item.name)+'</span>'+(item.unavailable?'<span class="mention-offline">Unavailable</span>':'')+'<svg class="mention-chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m3.5 4.5 2.5 2.5 2.5-2.5"/></svg></button><button type="button" class="mention-recipient-remove" data-action="remove-mention" data-composer="'+esc(composer)+'" data-id="'+esc(item.id)+'" aria-label="Remove '+esc(item.name)+' recipient"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3.5 3.5 5 5m0-5-5 5"/></svg></button></span>').join('');
+  const context=composer==='reply'&&Number.isInteger(version)?'<span class="mention-source">Based on this card v'+version+'</span>':'';
+  const separately=recipients.length>1?'<button type="button" class="mention-separate '+(envelope.dispatch_mode==='separate'?'selected':'')+'" data-action="ask-separately" data-composer="'+esc(composer)+'" aria-pressed="'+(envelope.dispatch_mode==='separate')+'">'+(envelope.dispatch_mode==='separate'?'✓ ':'')+'Ask separately</button>':'';
+  const saveOnly=composer==='capture'&&recipients.length?'<button type="button" class="mention-save-only" data-action="save-only">Save only</button>':'';
+  return '<div class="mention-recipients" role="group" aria-label="Message recipients">'+chips+(recipients.length?'':composer==='reply'?'<span class="mention-source">Choose an Agent with @</span>':'')+separately+context+saveOnly+'</div>';
+}
+
+export function mentionPickerMarkup(agents,index=0,composer='capture',selectedIds=[]) {
+  const rows=agents.map((agent,item)=>{
+    const attention=agent.enabled===false||['failed','unavailable','attention','needs_setup'].includes(agent.availabilityTone);
+    const status=agent.availability||(agent.enabled===false?'Paused':'');
+    const description=String(agent.description||agent.instructions||(agent.kind==='tormie'?'A thinking companion for your notes.':'A personal Agent connected to this Mac.')).replace(/\s+/gu,' ').trim().slice(0,140);
+    const selected=selectedIds.includes(agent.id);
+    return '<button type="button" role="option" aria-selected="'+(index===item)+'" class="mention-option '+(index===item?'highlighted':'')+'" data-current="'+selected+'" data-availability="'+(attention?'attention':'available')+'" data-action="select-mention" data-composer="'+esc(composer)+'" data-id="'+esc(agent.id)+'"><span class="mention-avatar">'+agentIdentityMarkup(agent)+'</span><span class="mention-copy"><span class="mention-heading"><span class="mention-name">'+esc(agent.name)+'</span><span class="mention-location">'+esc(agent.location||(agent.kind==='tormie'?'Your account':'On My Mac'))+'</span></span><span class="mention-description">'+esc(description)+'</span></span><span class="mention-option-end">'+(selected?'<span class="mention-current" aria-label="Current recipient">✓</span>':'')+(status?'<span class="mention-availability"><span class="mention-status-dot" aria-hidden="true"></span>'+esc(status)+'</span>':'')+'<kbd class="mention-enter" aria-hidden="true">↵</kbd></span></button>';
+  }).join('');
+  return '<div class="mention-picker" role="listbox" aria-label="Choose an Agent"><div class="mention-picker-heading" aria-hidden="true"><span>'+ (composer==='reply'?'Reply with':'Ask an Agent')+'</span><span>'+agents.length+' '+(agents.length===1?'contact':'contacts')+'</span></div>'+(rows||'<div class="mention-empty"><strong>No matching Agents</strong><span>Try another name.</span></div>')+'<div class="mention-picker-footer" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Choose</span><span class="mention-escape"><kbd>esc</kbd> Close</span></div></div>';
+}
+
+export function changeRecipientSelection(text,previousId,agent,input=empty()) {
+  if(!input.recipient_agent_ids?.includes(previousId)||!agent?.id||!agent.name?.trim()||/[\r\n]/.test(agent.name))fail('Reopen recipient choices before changing this draft.');
+  if(previousId===agent.id)return {...input,text,replacement:null};
+  const ids=[...new Set(input.recipient_agent_ids.map(id=>id===previousId?agent.id:id))];
+  const target=input.mentions?.find(item=>item.agent_id===previousId);
+  let next={text,mentions:(input.mentions||[]).filter(item=>item.agent_id!==previousId),replacement:null};
+  if(target) {
+    const [start,end]=target.range_utf16;
+    if(text.slice(start,end)!=='@'+target.display||!allowedRange(text,start,end))fail('The selected mention no longer matches the draft.');
+    const token='@'+agent.name,nextText=text.slice(0,start)+token+text.slice(end);
+    const rebased=reconcileMentions(text,nextText,{...input,mentions:input.mentions.filter(item=>item.agent_id!==previousId)});
+    next={...rebased,text:nextText,mentions:[...rebased.mentions,{agent_id:agent.id,display:agent.name,range_utf16:[start,start+token.length]}],replacement:token,replace_start:start,replace_end:end,caret:start+token.length};
+  }
+  return {...next,recipient_agent_ids:ids,dispatch_mode:ids.length===1?'single':input.dispatch_mode==='separate'?'separate':null};
 }
