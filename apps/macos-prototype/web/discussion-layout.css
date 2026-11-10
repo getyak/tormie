@@ -11,3 +11,4 @@
 .workspace[data-discussion-mode="hidden"] > .inspector { display:none; }
 .discussion-resize[hidden],.discussion-scrim[hidden] { display:none; }
 .workspace[data-discussion-mode="split"] > .records-pane,.workspace[data-discussion-mode="split"] > .inspector,.workspace[data-discussion-mode="split"] > .discussion-resize { grid-row:1; }
+.discussion-resize::after { top:calc(50% - 18px);bottom:auto;height:36px;background:#b7c5b04d; }

@@ -41,3 +41,47 @@ for(const engine of [chromium,webkit]){
     await page.waitForFunction(()=>!document.querySelector('.workspace'));assert.equal(await page.evaluate(()=>document.body.style.userSelect),'');assert.equal(await page.locator('#reply').count(),0);await page.mouse.up();assert.deepEqual(errors,[]);
   });
 }
+
+for(const engine of [chromium,webkit]){
+  test(`${engine.name()}: focused AI reads the complete answer with one exact source and inspectable details`,async t=>{
+    const {page,state,old,errors,mutations}=await fixture(t,engine);const replyText='# Synthetic design review\n\n'+('A complete source-linked paragraph without automatic truncation. '.repeat(14)+'\n\n').repeat(4)+'The final synthetic recommendation is visible.';
+    state.threads[0].messages[0].text=replyText;state.runs[0].text=replyText;state.runs[0].accountSpaceVersion=2;state.runs[0].activity=[{label:'Read original',detail:'Exact version 1',status:'completed'}];await page.evaluate(next=>window.emitSyntheticState(next),state);await open(page);
+    const inspector=page.locator('.inspector');assert.equal(await inspector.getByText('On this record',{exact:true}).count(),0);
+    await inspector.locator('.markdown').getByText('The final synthetic recommendation is visible.',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await inspector.getByText('Read full reply',{exact:true}).count(),0);assert.equal(await inspector.locator('.message-head strong').count(),0);
+    assert.equal(await inspector.getByRole('button',{name:'Inspect original',exact:true}).count(),1);await inspector.locator('.discussion-source').getByText('v1',{exact:true}).waitFor();
+    assert.equal(await inspector.getByText('Account setup v2',{exact:true}).isVisible(),false);await inspector.locator('.message-details > summary').click();await inspector.getByText('Account setup v2',{exact:true}).waitFor();
+    await inspector.getByRole('button',{name:'Inspect original',exact:true}).click();await page.locator('.source-original').getByText(old,{exact:true}).waitFor();await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#record-work-completed .feedback-preview').isVisible(),false);assert.equal(await page.locator('#record-work-working .feedback-preview').isVisible(),true);
+    await inspector.locator('.discussion-actions > summary').click();await inspector.getByRole('button',{name:'Invite another',exact:true}).waitFor();await page.keyboard.press('Escape');assert.equal(await inspector.locator('.discussion-actions').getAttribute('open'),null);
+    assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
+  });
+  test(`${engine.name()}: conversation switching preserves separate drafts and legacy setup never sends`,async t=>{
+    const {page,state,errors,mutations}=await fixture(t,engine);state.runs[1].status='completed';state.runs[1].text='A synthetic second opinion.';state.threads[1].messages[0].text=state.runs[1].text;await page.evaluate(next=>window.emitSyntheticState(next),state);await open(page);
+    await page.locator('#reply').fill('First synthetic thread draft.');await page.locator('#thread-select').selectOption('second');await page.locator('#reply').fill('Second synthetic thread draft.');await page.locator('#thread-select').selectOption('earlier');assert.equal(await page.locator('#reply').inputValue(),'First synthetic thread draft.');await page.locator('#thread-select').selectOption('second');assert.equal(await page.locator('#reply').inputValue(),'Second synthetic thread draft.');
+    state.threads[1].requiresNewConversation=true;await page.evaluate(next=>window.emitSyntheticState(next),state);await page.getByText('This earlier conversation predates versioned Skills. Start with the current setup to continue.',{exact:true}).waitFor();assert.equal(await page.locator('[data-action="send-reply"]').isDisabled(),true);assert.equal(await page.locator('#reply').isDisabled(),true);assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+  });
+  test(`${engine.name()}: reduction keeps actual approval, failures and verified files visible`,async t=>{
+    const {page,state,errors,mutations}=await fixture(t,engine);const run=state.runs[1];run.status='awaiting_approval';run.toolRequests=[{id:'request',connectionName:'Synthetic service',name:'synthetic_read',arguments:{source:'version2'},status:'awaiting_approval'}];run.artifacts=[{id:'verified-file',name:'Synthetic result.txt',workspaceLabel:'Synthetic workspace'}];await page.evaluate(next=>window.emitSyntheticState(next),state);await page.locator('#record-work-working').click();
+    const inspector=page.locator('.inspector');await inspector.getByRole('button',{name:'Review tool call',exact:true}).waitFor();await inspector.getByText('Waiting for your decision. This tool call has not been sent.',{exact:true}).waitFor();await inspector.getByText('Synthetic result.txt',{exact:true}).waitFor();
+    run.status='failed';run.error='Synthetic provider is unavailable.';run.toolRequests[0].status='blocked';await page.evaluate(next=>window.emitSyntheticState(next),state);await inspector.getByText(run.error,{exact:true}).waitFor();assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+  });
+}
+
+test('capture Save stays anchored to the trailing edge when a split column wraps tools',async t=>{
+ const {page}=await fixture(t);await page.setViewportSize({width:1480,height:1000});await open(page);const footer=await page.locator('.capture-footer').boundingBox(),save=await page.locator('[data-action="save-record"]').boundingBox();assert.ok(Math.abs(footer.x+footer.width-save.x-save.width)<5,'wrapped Save must stay at the trailing edge');
+});
+
+test('resizing before reading keeps the conversation at its start',async t=>{
+ const {page}=await fixture(t);await open(page);await page.locator('#conversation').evaluate(n=>n.scrollTop=0);await page.getByRole('separator',{name:'Resize notes and AI'}).focus();await page.keyboard.press('End');assert.equal(await page.locator('#conversation').evaluate(n=>n.scrollTop),0);
+});
+
+test('asking again preserves the unsent follow-up in the earlier conversation',async t=>{
+ const {page,state}=await fixture(t);await open(page);await page.locator('#reply').fill('Keep this earlier synthetic follow-up.');
+ await page.route('**/api/records/note/again',async route=>{const next=structuredClone(state);next.threads.push({...next.threads[0],id:'fresh-thread',recordVersion:2,originalText:'Synthetic current version.',messages:[]});await route.fulfill({json:{state:next,threadId:'fresh-thread'}});});
+ await page.locator('.discussion-actions > summary').click();await page.getByRole('button',{name:'Ask again',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#thread-select')?.value==='fresh-thread');await page.locator('#thread-select').selectOption('earlier');assert.equal(await page.locator('#reply').inputValue(),'Keep this earlier synthetic follow-up.');
+});
+
+test('background refresh preserves keyboard focus on the discussion close control',async t=>{
+ const {page,state}=await fixture(t);await page.setViewportSize({width:650,height:620});await open(page);const close=page.getByRole('button',{name:'Close record discussion'});await close.focus();state.recordsRevision='keyboard-focus';await page.evaluate(next=>window.emitSyntheticState(next),state);assert.equal(await page.evaluate(()=>document.activeElement.id),'discussion-close');
+});

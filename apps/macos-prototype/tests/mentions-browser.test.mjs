@@ -196,7 +196,8 @@ test('recipient pills switch exact rich Markdown without touching repeated liter
   const replyPill=page.locator('#reply-routing [data-action="choose-recipient"]');await replyPill.click();
   await page.locator('.mention-option[data-id="tormie"]').click();
   assert.equal(await reply.inputValue(),'What is one useful next step?');
-  assert.equal(await page.locator('#reply-routing .mention-source').innerText(),'Based on this card v1');
+  assert.equal(await page.locator('#reply-routing .mention-source').count(),0);
+  assert.equal(await page.locator('.discussion-source b').innerText(),'v1');
   await screenshot(page,'agent-reply-selected-refined');
   for(const width of [420,380]) {
    await page.setViewportSize({width,height:620});await replyPill.click();
