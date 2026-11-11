@@ -2,14 +2,15 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s <booted-simulator-UDID> [--performance]\n' "$0"
-  printf 'Default: two functional UI tests. --performance: only the five-iteration scrolling test.\n'
+  printf 'Usage: %s <booted-simulator-UDID> [--performance|--composer]\n' "$0"
+  printf 'Default: three functional tests. --composer: typing, emoji and attachment flow only.\n'
+  printf '%s\n' '--performance: only the five-iteration scrolling test.'
   printf 'Uses a disposable 5000-note synthetic service on loopback port 4197; AI is disabled.\n'
 }
 if [[ $# -lt 1 || $# -gt 2 ]]; then usage >&2; exit 2; fi
 simulator_udid="$1"
 mode="${2:-functional}"
-if [[ "$mode" != functional && "$mode" != --performance ]]; then usage >&2; exit 2; fi
+if [[ "$mode" != functional && "$mode" != --performance && "$mode" != --composer ]]; then usage >&2; exit 2; fi
 if [[ ! "$simulator_udid" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
   printf 'Pass the UDID of an already booted disposable iOS simulator.\n' >&2
   exit 2
@@ -77,19 +78,34 @@ if [[ ! -f "$ready_file" ]]; then
 fi
 
 xcodegen --spec "$ios_dir/Tests/InteractionUI/project.yml" --project "$run_dir" --quiet
-TORMIE_BUNDLE_IDENTIFIER=com.tormie.prototype bash "$ios_dir/build.sh"
-xcrun simctl install "$simulator_udid" "$ios_dir/build/Tormie.app"
+test_app="${TORMIE_UI_APP:-$ios_dir/build/Tormie.app}"
+if [[ -z "${TORMIE_UI_APP:-}" ]]; then
+  TORMIE_BUNDLE_IDENTIFIER=com.tormie.prototype bash "$ios_dir/build.sh"
+fi
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$test_app/Info.plist")" != com.tormie.prototype ]]; then
+  printf 'The UI runner requires the separate com.tormie.prototype app.\n' >&2
+  exit 1
+fi
+xcrun simctl install "$simulator_udid" "$test_app"
+# This runner is for a disposable synthetic simulator. Preflight its photo
+# permission so a leftover system prompt cannot intercept paging/typing tests.
+# First-permission behavior is a separate acceptance flow.
+xcrun simctl privacy "$simulator_udid" grant photos com.tormie.prototype
 
 test_args=()
 if [[ "$mode" == --performance ]]; then
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testScrollingPerformance)
+elif [[ "$mode" == --composer ]]; then
+  test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testPagingAndComposerDuringSync)
 else
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testReadingAndInteractivePaging)
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testAgentSpaceAndAccountSettingsRemainDistinct)
+  test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testPagingAndComposerDuringSync)
 fi
+derived_data="${TORMIE_UI_DERIVED_DATA:-$run_dir/DerivedData}"
 xcodebuild test \
   -project "$run_dir/TormieInteractionUI.xcodeproj" -scheme TormieInteractionUI \
   -destination "platform=iOS Simulator,id=$simulator_udid" \
-  -derivedDataPath "$run_dir/DerivedData" -resultBundlePath "$run_dir/InteractionUI.xcresult" \
+  -derivedDataPath "$derived_data" -resultBundlePath "$run_dir/InteractionUI.xcresult" \
   -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO "${test_args[@]}" \
   2>&1 | tee "$run_dir/xcodebuild.log"

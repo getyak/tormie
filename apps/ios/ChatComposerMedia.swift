@@ -60,7 +60,7 @@ struct ChatLocalImage: View {
             let thumbnail = try? MediaPreviewDecoder.thumbnail(from: data) else { return nil }
           return UIImage(data: thumbnail.data)?.preparingForDisplay()
         }.value
-        guard !Task.isCancelled, store.state?.identity == media.owner else { return }
+        guard !Task.isCancelled, store.identity == media.owner else { return }
         image = decoded
       }
   }
@@ -366,7 +366,7 @@ struct LocalVoicePlayer: View {
   @State private var file: URL?
   var body: some View {
     Group {
-      if store.state?.identity == media.owner { ChatAudioPlayer(localURL: file, durationHint: media.durationSeconds) }
+      if store.identity == media.owner { ChatAudioPlayer(localURL: file, durationHint: media.durationSeconds) }
     }.task(id: media.id) {
       file = try? await store.chatMediaURL(media)
     }
@@ -385,10 +385,10 @@ struct ChatAttachmentReference: View {
       }
       ForEach(store.referenceAssets(for: source)) { asset in
         if asset.mimeType?.hasPrefix("image/") == true {
-          LiveImagePreview(client: store.client, identity: store.state?.identity,
+          LiveImagePreview(client: store.client, identity: store.identity,
             asset: source.viewingAsset ?? asset, height: 360, adaptive: true, opensViewer: true, alignment: .trailing)
         } else if asset.mimeType?.hasPrefix("audio/") == true {
-          ChatAudioPlayer(client: store.client, asset: asset, owner: store.state?.identity, compact: true)
+          ChatAudioPlayer(client: store.client, asset: asset, owner: store.identity, compact: true)
         } else {
           Button(action: onOpen) { Label(asset.filename ?? "Original file", systemImage: "doc").font(.subheadline).frame(minHeight: 44) }
         }

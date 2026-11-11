@@ -106,7 +106,7 @@ struct LiveMessageComposer: View {
       .onChange(of: Data(store.messageDraft.utf8)) { _, _ in
         store.scheduleChatDraftSave()
       }
-      .onChange(of: store.chatEmojiContext) { _, current in
+      .onChange(of: emoji != nil ? store.chatEmojiContext : nil) { _, current in
         if let emoji, current != emoji.context { invalidateEmoji() }
       }
       .onChange(of: store.reference) { _, _ in store.scheduleChatDraftSave() }
@@ -120,7 +120,7 @@ struct LiveMessageComposer: View {
       .onAppear { store.conversationComposerBusy = conversationBusy }
       .onChange(of: conversationBusy) { _, busy in store.conversationComposerBusy = busy }
       .onDisappear { importTask?.cancel(); chatVoice.interrupt(); invalidateEmoji(); store.conversationComposerBusy = false; store.scheduleChatDraftSave(immediate: true) }
-      .onChange(of: store.state?.identity) { _, _ in retireComposerPresentation() }
+      .onChange(of: store.identity) { _, _ in retireComposerPresentation() }
       .onChange(of: store.conversationPresentationKey) { _, _ in retireComposerPresentation() }
   }
   var body: some View {
@@ -145,7 +145,7 @@ struct LiveMessageComposer: View {
   }
   private func dismissAttachmentPanel() {
     let destination = attachmentDestination; attachmentDestination = nil
-    guard pickerOwner == store.state?.identity, pickerConversationKey == store.conversationPresentationKey else { return }
+    guard pickerOwner == store.identity, pickerConversationKey == store.conversationPresentationKey else { return }
     switch destination { case .photos: photos = true; case .files: files = true; case .text: focused = true; case .voice: voice = true; case nil: break }
   }
   private var attachmentPanel: some View {
@@ -158,8 +158,8 @@ struct LiveMessageComposer: View {
   }
   private func stageRecentImage(_ url: URL, _ mime: String) async {
     let owner = pickerOwner, context = pickerConversationKey
-    guard owner == store.state?.identity, context == store.conversationPresentationKey else { return }
-    if await store.stageChatMedia(url, mime: mime), owner == store.state?.identity, context == store.conversationPresentationKey { attachments = false }
+    guard owner == store.identity, context == store.conversationPresentationKey else { return }
+    if await store.stageChatMedia(url, mime: mime), owner == store.identity, context == store.conversationPresentationKey { attachments = false }
   }
   @ViewBuilder private var referenceTray: some View {
 if let reference = store.reference {
@@ -215,7 +215,9 @@ if let reference = store.reference {
       .submitLabel(.return).textInputAutocapitalization(.sentences)
       .accessibilityLabel("Message \(store.selectedConversationAgentName)").accessibilityIdentifier("message-draft")
       .background(ChatEmojiInputProbe(state: emojiInput, bodyText: draftBody).allowsHitTesting(false))
-      .onChange(of: textSelection) { _, _ in emojiInput.inspect(body: draftBody) }
+      .onChange(of: textSelection) { _, _ in
+        if emojiInput.tracksDiagnostics { emojiInput.inspect(body: draftBody) }
+      }
       .onKeyPress(keys: [.return], phases: .down) { press in
         guard press.modifiers.contains(EventModifiers.command), keyboardEnabled else { return .ignored }
         send(); return .handled
@@ -229,11 +231,11 @@ if let reference = store.reference {
   private var leadingActions: some View { HStack(spacing: 0) { attachmentMenu; emojiButton } }
   private var emojiButton: some View {
     Button(action: openEmoji) { icon("face.smiling", size: 44) }
-      .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || store.chatEmojiContext == nil)
+      .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || !store.canUseChatEmoji)
       .accessibilityLabel("Add emoji").accessibilityIdentifier("chat-emoji")
   }
   private func openEmoji() {
-    guard isActive, !busy, !chatVoice.active, store.chatEmojiContext != nil else { return }
+    guard isActive, !busy, !chatVoice.active, store.canUseChatEmoji else { return }
     let original = Data(store.messageDraft.utf8)
     guard let range = emojiInput.prepare(body: draftBody), Data(store.messageDraft.utf8) == original else {
       store.composerError = emojiInput.metadata.contains("marked=true")
@@ -278,7 +280,7 @@ if let reference = store.reference {
       Button {
         if !attachments { stopForPresentation() }
         focused = false
-        pickerOwner = store.state?.identity
+        pickerOwner = store.identity
         pickerConversationKey = store.conversationPresentationKey
         attachments.toggle()
       } label: { icon(attachments ? "xmark" : "plus", size: 44) }
@@ -321,11 +323,11 @@ if let reference = store.reference {
     importTask = Task {
       defer { importing = false; picked = [] }
       for item in items {
-        guard !Task.isCancelled, owner == store.state?.identity, context == store.conversationPresentationKey else { return }
+        guard !Task.isCancelled, owner == store.identity, context == store.conversationPresentationKey else { return }
         do {
           if let imported = try await item.loadTransferable(type: ImportedChatImage.self) {
             defer { try? FileManager.default.removeItem(at: imported.url.deletingLastPathComponent()) }
-            guard !Task.isCancelled, owner == store.state?.identity, context == store.conversationPresentationKey else { return }
+            guard !Task.isCancelled, owner == store.identity, context == store.conversationPresentationKey else { return }
             let mime = UTType(filenameExtension: imported.url.pathExtension)?.preferredMIMEType
               ?? item.supportedContentTypes.first?.preferredMIMEType ?? "image/jpeg"
             _ = await store.stageChatMedia(imported.url, mime: mime)
@@ -340,7 +342,7 @@ if let reference = store.reference {
     importTask = Task {
       defer { importing = false }
       for url in urls {
-        guard !Task.isCancelled, owner == store.state?.identity, context == store.conversationPresentationKey else { return }
+        guard !Task.isCancelled, owner == store.identity, context == store.conversationPresentationKey else { return }
         let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
         let mime = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType?.preferredMIMEType) ?? "application/octet-stream"
         _ = await store.stageChatMedia(url, mime: mime)

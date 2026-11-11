@@ -12,7 +12,7 @@ struct TormieAgentSpace:View {
  @Bindable var store:WorkspaceStore
  var agentID:String="tormie"
  var body:some View {
-  AgentSpaceWorkspace(store:store,initialAgentID:agentID).id((store.state?.identity.storageKey ?? "signed-out")+":"+agentID)
+  AgentSpaceWorkspace(store:store,initialAgentID:agentID).id((store.identity.storageKey ?? "signed-out")+":"+agentID)
  }
 }
 
@@ -56,7 +56,7 @@ private struct AgentSpaceWorkspace:View {
     .refreshable{await model.reload()}
     .interactiveDismissDisabled(model.busy)
   }.tint(liveInk)
-   .task(id:(store.state?.identity.storageKey ?? "")+":"+agentID){await model.activate(owner:store.state?.identity,client:store.client,agentID:agentID)}
+   .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID)}
    .onDisappear{model.deactivate()}
  }
  private var hero:some View {

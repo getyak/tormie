@@ -305,7 +305,7 @@ struct MessageReaction: Codable, Equatable, Sendable {
   var updatedAt: String
 }
 struct MessageReactionResponse: Decodable, Sendable { var message: ServiceMessage }
-struct ServiceMessage: Codable, Identifiable, Sendable {
+struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
   var id: String
   var conversationID: String?
   var role: String

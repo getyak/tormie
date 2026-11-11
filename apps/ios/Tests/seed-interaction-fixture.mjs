@@ -86,6 +86,16 @@ async function serveFixture(readyFile) {
       if (imported !== 5000 || first.total !== 5000) {
         throw new Error('Synthetic fixture record count did not match.');
       }
+      // These flows represent an established, populated workspace. Imports
+      // deliberately do not complete the first-use guide on a real account.
+      const { onboarding } = await client.request('/onboarding');
+      const skipped = await client.request('/onboarding', {
+        method: 'PUT', key: 'synthetic-interaction-skip-guide',
+        body: { expected_version: onboarding.version, status: 'skipped' },
+      });
+      if (skipped.onboarding.status !== 'skipped') {
+        throw new Error('Synthetic workspace guide state did not match.');
+      }
     } finally {
       await client.request('/auth/logout', { method: 'POST', body: {} });
     }
