@@ -1,18 +1,14 @@
-Tormie 0.1.22 — Private Preview
+Tormie 0.1.23 — Private Preview
 
-New in this preview:
-• Read your written caption and recognized words before compact original audio. The waveform shows actual sound strength and quiet spans. Original recordings and earlier text versions must remain reachable.
-• Drag the waveform horizontally and release to play from that position. Vertical dragging must still scroll the notes; a cancelled gesture must not start playback. Pointer hover previews a time without starting audio. Long recordings have an optional detail view.
-• Save a new voice capture, then open the same account on Web or Mac. Queued, transcribing, completed, failed and review-needed states should agree across clients. The original saves independently of recognition, and reconnecting must not create another original or repeat an accepted transcription.
-• Correct recognized words while another client is open. Your written caption stays unchanged. A late transcription must retain newer human words and offer review. When multiple originals are available, transcription must use only the ones you selected.
-• If you deliberately request a response after recording, it should wait for the selected transcription. Waiting or retrying that response must leave the next capture usable. Closing and reopening must retain the pending choice without silently choosing a different recording or text version.
-• Check short and long note lists while playing. The playhead should move smoothly; pause, background or remove the player to stop its motion. New words and processing updates must not recreate the original player.
+Seven-day Trash and Undo:
+• Delete a saved note from its actions. There is no confirmation dialog. Only a confirmed deletion should remove the note and show “Deleted. Recover from Trash within 7 days.” with Undo for six seconds.
+• Use Undo, then delete several different notes. Undo must restore the exact note and deletion it names. The latest notification can replace the previous one; earlier deleted notes must remain recoverable from Trash.
+• Open Trash from the normal menu. Check loading, empty, failed and longer lists. Each note shows its recovery deadline. Restore must preserve the original identity, words, attachments, tags, capture date and saved versions, without requesting AI or transcription.
+• Delete or restore while another client is open. The same saved version should return after Restore. Delayed sync, an older page or an older response must not bring back a deleted note or hide a restored one. A restore retry after a later edit should keep the newer words.
+• Try a failed connection, retry or version conflict using synthetic notes. A failed or uncertain request must retain an honest recovery state. Retrying must not create a duplicate note or repeat a completed deletion against a later restored note.
+• Keep unsent writing, pending captures and chat drafts while managing saved notes. Switching accounts must discard the previous account’s Trash, Undo and pending action authority.
+• Check that the recovery deadline is seven days after deletion. An expired deletion must not restore; automatic cleanup belongs to the shared service.
 
-Retained checks:
-• Keep Search, Markdown/source writing, Chinese composition, selection, undo, image/file insertion, deliberate one-shot location and account-owned draft recovery working. Complex Markdown tables, HTML and nesting remain source editing.
-• Swipe left from a card to enter the conversation; swipe right for Reference. Short/cancelled drags must retain the current page. An already revealed action closes before a separate page gesture. Referencing must never send automatically.
-• Keep the existing offline text/voice/video journals, image viewer, paginated tags, chat replies, Emoji, native capture controls, Watch transport and account isolation working.
+Use synthetic content. Check the Delete, Trash, Restore and Undo controls with VoiceOver and larger text on your device. Local source and Simulator checks do not establish physical-device accessibility or touch acceptance.
 
-Use synthetic content. Check physical microphone/speaker and Bluetooth behavior, VoiceOver adjustment, keyboard/IME, larger text, haptics and perceived playback smoothness on your device. Local and Simulator checks do not establish those physical-device results. Existing originals and versions must remain inspectable and recoverable.
-
-Existing Private Preview internal group and approved private-network service only. Connect to that network before signing in. No audience expansion, public link, external beta review or App Store submission.
+Existing Private Preview internal group and approved private-network service only. Connect to that network before signing in. No new testers, public link, external beta review or App Store submission.
