@@ -307,10 +307,6 @@ private struct SignInEntrance: ViewModifier {
         : .spring(duration: 0.24, bounce: 0).delay(delay), value: appeared)
   }
 }
-private enum WorkspaceSheet: String, Identifiable {
-  case capture, attachment, photos, voice, video, settings, search, agentSpace, conversationAgents, captureDrafts, connections
-  var id: String { rawValue }
-}
 // Gesture accumulation is deliberately unobserved. Only visible state changes
 // invalidate the workspace, not every point of a reading gesture.
 @MainActor private final class ReadingControlsTracker {
@@ -501,9 +497,9 @@ struct AccountWorkspace: View {
       case .video: VideoDiarySheet(store: store)
       case .voice: LiveVoiceSheet(store: store)
       case .settings: LiveSettings(store: store)
-      case .agentSpace: TormieAgentSpace(store: store, agentID: tab == 1 ? store.selectedConversationAgentID : "tormie")
+      case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID)
       case .conversationAgents:
-        ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = .agentSpace })
+        ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = store.selectedAgentSettings })
           .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
       case .connections: AgentConnectionsSheet(store: store)
       case .captureDrafts: CaptureDraftLibrary(store: store)
@@ -611,20 +607,20 @@ struct AccountWorkspace: View {
           Button("Write a record", systemImage: "keyboard") { sheet = .capture }
           Button("Voice recording", systemImage: "mic") { openShortcut(.voice) }
           Button("Record With Screen Locked", systemImage: "mic.circle") { systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true }
-          if !store.captureDrafts.isEmpty || !store.unsentMessageDrafts.isEmpty {
+          if !store.recoverableCaptures.isEmpty {
             Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
           }
           Divider()
           Button("Switch Agent", systemImage: "person.2") { sheet = .conversationAgents }
             .disabled(!store.canSwitchConversationAgent || chatVoice.active)
-          Button("Agent settings", systemImage: "slider.horizontal.3") { sheet = .agentSpace }
+          Button("Agent settings", systemImage: "slider.horizontal.3") { sheet = tab == 1 ? store.selectedAgentSettings : .agentSpace("tormie") }
           Button("App settings", systemImage: "gearshape") { sheet = .settings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
         } label: { headerSymbol("line.3.horizontal") }
           .buttonStyle(.plain).frame(width: 44, height: 44)
           .accessibilityLabel("Open menu").accessibilityIdentifier("workspace-menu")
         Spacer(minLength: 0)
-        Button { sheet = tab == 1 ? .conversationAgents : .agentSpace } label: {
+        Button { sheet = .identityButton(onChat: tab == 1) } label: {
           HStack(spacing: 6) {
             ConversationAgentMark(agentID: tab == 1 ? store.selectedConversationAgentID : "tormie",
               name: tab == 1 ? store.selectedConversationAgentName : "Tormie", size: 22)
@@ -1108,10 +1104,7 @@ struct LiveConversation: View {
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
-  private var rows: [ChatTimelineRow] {
-    ChatTimeline.rows(messages: store.messages, pending: store.conversationPendingMessages, active: store.conversationActiveRuns,
-      drafts: store.runDrafts, replyIDs: store.replyMessageIDs, order: store.conversationReplyOrder, anchors: store.replyAnchors)
-  }
+  private var rows: [ChatTimelineRow] { store.conversationTimelineRows }
   var body: some View {
     // Read presentation state in this view's body, before the deferred reader
     // and inset builders, so native scroll callbacks invalidate its shelf.
@@ -1188,7 +1181,7 @@ struct LiveConversation: View {
             context: (replyOwner?.storageKey ?? "") + "|" + (row.message?.id ?? row.id), onReply: onQuote) {
           Group {
           if !row.fromUser {
-            LiveAssistantBubble(store: store, message: row.message,
+            LiveAssistantBubble(store: store, message: row.message, partialText: row.partialText, failure: row.failure,
               runID: String(row.id.dropFirst(row.id.hasPrefix("run:") ? 4 : 0)),
               onSource: { reference in
                 beforeOriginalPresentation()
@@ -1596,6 +1589,8 @@ struct LiveMessageBubble: View {
 private struct LiveAssistantBubble: View {
   @Bindable var store: WorkspaceStore
   var message: ServiceMessage?
+  let partialText: String?
+  let failure: String?
   let runID: String
   var onSource: (SourceReference) -> Void
   var onQuote: (() -> Void)?
@@ -1604,11 +1599,11 @@ private struct LiveAssistantBubble: View {
   var body: some View {
     ChatMessageSurface(fromUser: false) {
       // Keep this exact renderer path from the empty run through completion.
-      AssistantMarkdown(text: message?.text ?? store.runDrafts[runID] ?? "")
+      AssistantMarkdown(text: message?.text ?? partialText ?? "")
       if let message {
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.selectedConversationAgentName)
       } else {
-        if let error = store.replyErrors[runID] {
+        if let error = failure {
           Text(error).font(.footnote).foregroundStyle(Color(red: 0.55, green: 0.25, blue: 0.23))
             .fixedSize(horizontal: false, vertical: true)
           if store.failedReplyMessage(runID) != nil {

@@ -1,6 +1,13 @@
 import Foundation
 
 // Disposable loopback routes, generated text, temporary files, no providers.
+private extension WorkspaceDisk {
+  func hold(ready: AsyncStream<Void>.Continuation, release: DispatchSemaphore) { ready.yield(); release.wait() }
+}
+private extension ChatMediaStore {
+  func hold(ready: AsyncStream<Void>.Continuation, release: DispatchSemaphore) { ready.yield(); release.wait() }
+}
+
 private final class AgentStoreFixture {
   let process = Process(), output = Pipe()
   let baseURL: URL
@@ -13,6 +20,7 @@ IDS={'tormie':'44444444-4444-4444-8444-444444444444',A:'55555555-5555-4555-8555-
 NAMES={'tormie':'Tormie',A:'Synthetic Alpha',B:'Synthetic Beta',C:'Unavailable'}
 HISTORY={a:[dict(id=str(uuid.uuid4()),conversation_id=c,agent_id=a,role='assistant',text='Synthetic history '+NAMES[a],sources=[],created_at='2026-11-11T00:00:00Z',status='complete')] for a,c in IDS.items()}
 selection=threading.Event();selection_release=threading.Event();send=threading.Event();send_release=threading.Event();primary_fetch=threading.Event();primary_release=threading.Event();hold_selection=False;hold_send=False;hold_primary=False;mode='partial';sent=[];runs={};changes=[];decisions=0;message_status=200
+beta_history=threading.Event();beta_release=threading.Event();hold_beta=False;beta_status=200;beta_send_status=200;sync_reads=0
 def run_value(run):
  r=dict(run);r['status']='running' if mode=='partial' else ('awaiting_approval' if mode=='approval' else mode);r['partial_text']='Synthetic partial '+r['agent_id']
  if mode=='approval':r['tool_requests']=[dict(id='99999999-9999-4999-8999-999999999999',connection_id='synthetic-connection',service='Synthetic service',tool='synthetic.lookup',arguments={},status='awaiting_approval')]
@@ -29,7 +37,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   try:self.wfile.write(raw)
   except BrokenPipeError:pass
  def do_GET(self):
-  global hold_selection,hold_send,hold_primary,mode,message_status
+  global hold_selection,hold_send,hold_primary,mode,message_status,hold_beta,beta_status,beta_send_status,sync_reads
   u=urllib.parse.urlsplit(self.path);q=urllib.parse.parse_qs(u.query);p=u.path
   if p=='/qa/hold-selection':hold_selection=True;selection.clear();selection_release.clear();return self.reply({})
   if p=='/qa/release-selection':hold_selection=False;selection_release.set();return self.reply({})
@@ -37,9 +45,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if p=='/qa/release-primary':hold_primary=False;primary_release.set();return self.reply({})
   if p=='/qa/hold-send':hold_send=True;send.clear();send_release.clear();return self.reply({})
   if p=='/qa/release-send':hold_send=False;send_release.set();return self.reply({})
+  if p=='/qa/hold-beta':hold_beta=True;beta_status=200;beta_history.clear();beta_release.clear();return self.reply({})
+  if p=='/qa/release-beta':hold_beta=False;beta_status=int(q.get('status',['200'])[0]);beta_release.set();return self.reply({})
+  if p=='/qa/beta-send-status':beta_send_status=int(q['value'][0]);return self.reply({})
+  if p=='/qa/publish-terminal':
+   for run_id in q['id']:
+    r=dict(runs[run_id],status='failed');changes.append(dict(seq=len(changes)+1,entity='run',id=run_id,operation='upsert',data=r))
+   return self.reply({})
   if p=='/qa/message-status':message_status=int(q.get('value',['200'])[0]);return self.reply({})
   if p=='/qa/mode':mode=q.get('value',['partial'])[0];return self.reply({})
-  if p=='/qa/state':return self.reply(dict(selection_started=selection.is_set(),send_started=send.is_set(),primary_started=primary_fetch.is_set(),sent=sent,decisions=decisions))
+  if p=='/qa/state':return self.reply(dict(beta_started=beta_history.is_set(),sync_reads=sync_reads,selection_started=selection.is_set(),send_started=send.is_set(),primary_started=primary_fetch.is_set(),sent=sent,decisions=decisions))
   if p=='/qa/publish':
    for a in [A,B]:
     m=dict(id=str(uuid.uuid4()),conversation_id=IDS[a],agent_id=a,role='assistant',text='Synthetic synced '+NAMES[a],sources=[],created_at='2026-11-11T00:04:00Z',status='complete');HISTORY[a].append(m);changes.append(dict(seq=len(changes)+1,entity='message',id=m['id'],operation='upsert',data=m))
@@ -52,12 +67,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
    return self.reply({'conversation':{'id':IDS[a],'title':NAMES[a]}})
   if p=='/api/v1/messages':
    c=q.get('conversation_id',[IDS['tormie']])[0];a=next(a for a,v in IDS.items() if v==c);older='cursor' in q
+   if hold_beta and a==B:beta_history.set();beta_release.wait(10)
+   if a==B and beta_status!=200:return self.reply({'error':{'code':'beta_history','message':'Synthetic Beta history denied'}},beta_status)
    if hold_primary and a=='tormie':primary_fetch.set();primary_release.wait(10)
    values=HISTORY[a] if not older else [dict(id='older-'+a,conversation_id=c,agent_id=a,role='user',text='Synthetic older '+a,sources=[],created_at='2026-11-10T00:00:00Z',status='complete')]
    return self.reply(dict(messages=values,conversation_id=c,next_cursor=None if older or a=='tormie' else 'older-'+a,runs=[run_value(r) for r in runs.values() if r['agent_id']==a]))
   if p.startswith('/api/v1/runs/'):return self.reply({'run':run_value(runs[p.split('/')[-1]])})
   if p=='/api/v1/sync':
-   cursor=int(q.get('cursor',['0'])[0]);return self.reply(dict(changes=changes[cursor:],cursor=str(len(changes)),has_more=False))
+   sync_reads+=1;cursor=int(q.get('cursor',['0'])[0]);return self.reply(dict(changes=changes[cursor:],cursor=str(len(changes)),has_more=False))
+  if p=='/api/v1/config':return self.reply(dict(auth=dict(mode='synthetic-loopback',providers={}),capabilities=dict(ai=False,voice=False,sync=True)))
   if p=='/api/v1/auth/session':return self.reply({'user':{'id':'12345678-1234-4234-8234-123456789012','email':'synthetic@example.test'}})
   if p=='/api/v1/records':return self.reply(dict(records=[],total=0,next_cursor=None))
   return self.reply({'error':{'message':'Unexpected synthetic route'}},404)
@@ -67,7 +85,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if p=='/api/v1/messages':
    sent.append(value)
    if hold_send:send.set();send_release.wait(10)
-   if message_status!=200:return self.reply({'error':{'code':'synthetic_delivery_rejected','message':'Synthetic queued delivery rejected'}},message_status)
+   status=beta_send_status if value.get('agent_id')==B and beta_send_status!=200 else message_status
+   if status!=200:return self.reply({'error':{'code':'synthetic_delivery_rejected','message':'Synthetic queued delivery rejected'}},status)
    a=value.get('agent_id','tormie');c=value.get('conversation_id',IDS[a]);m=dict(id=value['id'],conversation_id=c,agent_id=a,role='user',text=value['text'],sources=[],created_at='2026-11-11T00:02:00Z',status='complete');HISTORY[a].append(m)
    run=None
    if value.get('request_ai'):
@@ -117,7 +136,7 @@ print(server.server_port,flush=True);server.serve_forever()
     store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: true, voice: false, sync: true, chatTools: true))
     store.setChatVoiceActive(true)
     func control(_ route: String) async throws { _ = try await URLSession.shared.data(from: URL(string: route, relativeTo: fixture.baseURL)!) }
-    struct Probe: Decodable { var selectionStarted: Bool; var sendStarted: Bool; var primaryStarted: Bool; var decisions: Int; var sent: [[String: WireValue]] }
+    struct Probe: Decodable { var betaStarted: Bool; var syncReads: Int; var selectionStarted: Bool; var sendStarted: Bool; var primaryStarted: Bool; var decisions: Int; var sent: [[String: WireValue]] }
     enum WireValue: Decodable { case string(String), other
       init(from decoder: Decoder) throws { let c = try decoder.singleValueContainer(); self = (try? c.decode(String.self)).map(Self.string) ?? .other }
       var text: String? { if case let .string(value) = self { return value }; return nil }
@@ -191,12 +210,18 @@ print(server.server_port,flush=True);server.serve_forever()
     check(store.conversationActiveRuns.isEmpty && !store.activeRuns.isEmpty, "An inactive Agent reply retains global polling without a visible partial row")
     let run = store.activeRuns.first!
     try await waitUntil { store.runDrafts[run] != nil }
+    check(!store.conversationTimelineRows.contains { $0.id == "run:" + run || $0.partialText?.contains("Synthetic partial") == true },
+      "Alpha's assembled timeline hides Beta's streamed text")
     check(store.conversationReplyOrder.isEmpty && store.runDrafts[run]?.contains("Synthetic partial") == true, "Late partial output is retained only under its original Agent")
     check(await store.selectConversationAgent(beta) && store.conversationActiveRuns.contains(run) && store.conversationReplyOrder.contains(run), "Returning to the original Agent restores its active partial row")
+    check(store.conversationTimelineRows.first { $0.id == "run:" + run }?.partialText == "Synthetic partial " + beta, "Beta's actual row presents the retained streamed text")
     check(await store.selectConversationAgent("tormie"), "Switch away before a synthetic failure")
     try await control("/qa/mode?value=failed")
     try await waitUntil { !store.activeRuns.contains(run) }
     check(store.replyErrors[run] != nil && store.error == nil && store.conversationReplyOrder.isEmpty, "Inactive run failure cannot paint an error into the selected Agent")
+    check(!store.conversationTimelineRows.contains { $0.failure != nil || $0.id == "run:" + run }, "Primary timeline has no row or failure from Beta")
+    check(await store.selectConversationAgent(beta) && store.conversationTimelineRows.first { $0.id == "run:" + run }?.failure == "Synthetic scoped failure", "Returning to Beta restores the failed row with its actual error")
+    check(await store.selectConversationAgent("tormie"), "Primary selection is restored for sync")
     try await control("/qa/publish")
     await store.synchronize()
     check(store.state?.syncCursor == "2" && store.state?.agentChats?[alpha]?.messages.contains { $0.text == "Synthetic synced Synthetic Alpha" } == true && store.state?.agentChats?[beta]?.messages.contains { $0.text == "Synthetic synced Synthetic Beta" } == true, "Account-wide sync drains one cursor and updates both separate Agent caches")
@@ -305,12 +330,183 @@ print(server.server_port,flush=True);server.serve_forever()
     let unavailableSend = Task { await delivery.flush() }
     try await waitUntil { try await probe().sendStarted }
     check(await delivery.selectConversationAgent(alpha), "Service-wide failure is checked after switching away from its request")
+    delivery.messageDraft = "Alpha waits for the same service"; await delivery.sendMessage()
+    let waitingAlpha = delivery.pendingMessages.last!.id
     try await control("/qa/message-status?value=503"); try await control("/qa/release-send"); await unavailableSend.value
+    let outageAttempts = try await probe().sent
+    check(!outageAttempts.contains { $0["id"]?.text == waitingAlpha.uuidString.lowercased() } && delivery.pendingMessages.count == 2,
+      "An account-wide 503 stops the pass before the other Agent's head")
     check(delivery.error == "Synthetic queued delivery rejected" && delivery.notice?.contains("Sync retries") == true && delivery.deliveryFailures.isEmpty,
       "Actual service unavailability stays account-wide rather than becoming an Agent rejection")
     try await control("/qa/message-status?value=200"); await delivery.flush()
     check(delivery.pendingMessages.isEmpty && delivery.error == nil && delivery.notice == nil,
       "A recovered account-wide delivery clears its own error and retry notice")
+    // Beta stays rejected on every retry. A later Beta must stay behind its head while Alpha progresses.
+    delivery.syncing = true
+    check(await delivery.selectConversationAgent(beta), "Independent queue test opens Beta")
+    delivery.messageDraft = "Beta blocked head"; await delivery.sendMessage()
+    delivery.messageDraft = "Beta dependent second"; await delivery.sendMessage()
+    let betaHead = delivery.pendingMessages[0].id, betaSecond = delivery.pendingMessages[1].id
+    check(await delivery.selectConversationAgent(alpha), "Independent queue test opens Alpha")
+    delivery.messageDraft = "Alpha independent"; await delivery.sendMessage()
+    let alphaID = delivery.pendingMessages.last!.id
+    delivery.syncing = false
+    try await control("/qa/beta-send-status?value=403")
+    await delivery.flush()
+    let frozenBeta = delivery.pendingMessages.first?.wireBody
+    await delivery.flush()
+    let deliveries = try await probe().sent
+    check(delivery.pendingMessages.map(\.id) == [betaHead, betaSecond] && frozenBeta != nil && frozenBeta == delivery.pendingMessages.first?.wireBody,
+      "Persistent Beta rejection keeps exact body and both Beta queue positions")
+    check(deliveries.filter { $0["id"]?.text == alphaID.uuidString.lowercased() }.count == 1
+      && !deliveries.contains { $0["id"]?.text == betaSecond.uuidString.lowercased() }
+      && delivery.messages.contains { $0.id == alphaID.uuidString.lowercased() }, "Independent Alpha is acknowledged exactly once while Beta keeps FIFO")
+    try await control("/qa/beta-send-status?value=200"); await delivery.flush()
+
+    // A missing original is local to its target; the next target is still eligible.
+    check(await delivery.selectConversationAgent(beta), "Missing-original test opens Beta")
+    check(await delivery.stageChatMedia(original, mime: "text/plain"), "Original is staged before simulating a missing file")
+    let missingFile = try await delivery.chatMediaURL(delivery.chatMedia[0])
+    delivery.syncing = true; delivery.messageDraft = "Synthetic missing original"; await delivery.sendMessage()
+    let missingID = delivery.pendingMessages.first!.id
+    try FileManager.default.removeItem(at: missingFile)
+    check(await delivery.selectConversationAgent(alpha), "Missing-original test opens Alpha")
+    delivery.messageDraft = "Independent of missing Beta original"; await delivery.sendMessage()
+    delivery.syncing = false; await delivery.flush()
+    check(delivery.pendingMessages.map(\.id) == [missingID] && delivery.deliveryFailures[missingID] != nil
+      && delivery.messages.contains { $0.text == "Independent of missing Beta original" }, "Missing Beta original retains the receipt and permits Alpha acknowledgement")
+    try Data(contentsOf: original).write(to: missingFile)
+
+    // The menu, library and empty state share this exact collection. Stale editor callbacks cannot send.
+    check(await delivery.selectConversationAgent(beta), "Recovery test opens Beta")
+    delivery.syncing = true; delivery.messageDraft = "Synthetic undo kept for Beta"
+    check(await delivery.stageChatMedia(original, mime: "text/plain"), "Recovery test attaches an original to the unsent message")
+    await delivery.sendMessage(undoWindow: 60)
+    let undoID = delivery.pendingMessages.last!.id
+    try await waitUntil { delivery.pendingMessages.last?.canUndo(at: .now) == true && delivery.canSwitchConversationAgent }
+    let undone = await delivery.undoMessage(undoID)!
+    check(delivery.recoverableCaptures.map(\.id) == [undone.id] && delivery.recoverableCaptures.first?.text == undone.text,
+      "Beta recovery library exposes the actual undone message")
+    check(await delivery.selectConversationAgent(alpha) && delivery.recoverableCaptures.isEmpty,
+      "Switching to Alpha removes Beta's unsent words and original from recovery and its menu")
+    check(delivery.recoveryRecipient(for: undone) == "Synthetic Beta", "Recovery list and editor label the immutable Beta recipient even when Alpha is current")
+    delivery.updateUnsentCapture(undone.id, text: "Stale Alpha editor")
+    check(!(await delivery.resendMessage(undone, text: "Stale Beta editor")) && delivery.unsentMessageDrafts.first?.text == undone.text && !delivery.pendingMessages.contains { $0.id == undone.id },
+      "A stale recovery editor cannot submit while another recipient is selected")
+    check(await delivery.selectConversationAgent(beta), "Return to Beta to recover its frozen draft")
+    guard case .message(let recoverable) = delivery.recoverableCaptures.first else { fatalError("Missing Beta recovery row") }
+    let recovered = await delivery.resendMessage(recoverable, text: "Reviewed Beta recovery")
+    check(recoverable.attachments == undone.attachments && recoverable.agentID == beta && recovered,
+      "Reopening Beta preserves the original and resends to the frozen recipient")
+    check(delivery.pendingMessages.last?.conversationID == betaChat && delivery.pendingMessages.last?.text == "Reviewed Beta recovery", "Edited recovery journal retains the route")
+    // Dismissal does not derive the settings target from the underlying Notes page.
+    let pickerRoute = delivery.selectedAgentSettings
+    check(pickerRoute == .agentSpace(beta) && WorkspaceSheet.identityButton(onChat: false) == .agentSpace("tormie")
+      && WorkspaceSheet.identityButton(onChat: true) == .conversationAgents, "Picker settings and direct Notes title open their distinct concrete destinations")
+    delivery.pause()
+
+    let raceRoot = root.appendingPathComponent("handoff")
+    let raceDisk = WorkspaceDisk(cache: WorkspaceCache(root: raceRoot.appendingPathComponent("cache")))
+    let raceFiles = ChatMediaStore(root: raceRoot.appendingPathComponent("media"))
+    let handoff = WorkspaceStore(cache: raceDisk, chatFiles: raceFiles)
+    handoff.serverAddress = fixture.baseURL.absoluteString; handoff.session = session
+    handoff.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
+    await handoff.refreshConversationAgents()
+    check(await handoff.selectConversationAgent(beta), "Account handoff opens the outgoing secondary recipient")
+    handoff.messageDraft = "Outgoing Beta exact words"; handoff.referenceRecord(record)
+    check(await handoff.stageChatMedia(original, mime: "text/plain"), "Outgoing composer has an original")
+    let outgoingMedia = handoff.chatMedia
+    handoff.analyzeChatImages = true
+    let incoming = ServiceSession(user: otherUser, accessToken: "synthetic-opening")
+    let nextOwner = try WorkspaceIdentity(baseURL: fixture.baseURL, userID: otherUser.id)
+    let incomingMedia = try await raceFiles.stage(original, owner: nextOwner, mime: "text/plain")
+    let nextDraft = ChatDraftSnapshot(owner: nextOwner, text: "Incoming exact words", reference: record.reference,
+      referenceRecord: record, media: [incomingMedia], analyzeImages: true)
+    try await raceFiles.save(nextDraft, revision: 0)
+    let diskReady = AsyncStream<Void>.makeStream(), diskRelease = DispatchSemaphore(value: 0)
+    let mediaReady = AsyncStream<Void>.makeStream(), mediaRelease = DispatchSemaphore(value: 0)
+    let diskHold = Task.detached { await raceDisk.hold(ready: diskReady.continuation, release: diskRelease) }
+    let mediaHold = Task.detached { await raceFiles.hold(ready: mediaReady.continuation, release: mediaRelease) }
+    var diskIterator = diskReady.stream.makeAsyncIterator(), mediaIterator = mediaReady.stream.makeAsyncIterator()
+    _ = await diskIterator.next(); _ = await mediaIterator.next()
+    let previousGeneration = handoff.writingSessionID
+    let switchingAccount = Task { try await handoff.activate(incoming) }
+    try await waitUntil { handoff.writingSessionID != previousGeneration }
+    check(handoff.selectedConversationAgentID == "tormie" && handoff.messageDraft.isEmpty && handoff.reference == nil
+      && handoff.chatMedia.isEmpty && !handoff.analyzeChatImages && !handoff.canSendChat, "Suspended activation retires the old secondary input before its recipient can reset")
+    await handoff.sendMessage()
+    let stagedDuringHandoff = await handoff.stageChatMedia(original, mime: "text/plain")
+    check(handoff.pendingMessages.isEmpty && !stagedDuringHandoff,
+      "A Send or attachment callback during the blocked account checkpoint cannot journal under the reset recipient")
+    diskRelease.signal(); await diskHold.value
+    try await waitUntil { handoff.state?.identity == nextOwner }
+    await handoff.refreshConversationAgents()
+    // Simulate a stale platform text callback after the new cache appears but before its draft is readable.
+    handoff.messageDraft = "Stale deferred editor text"
+    check(!handoff.canSendChat, "Nonempty placeholder text still has no send authority while the incoming draft is loading")
+    await handoff.sendMessage()
+    check(handoff.pendingMessages.isEmpty, "The real send entry cannot submit a nonempty placeholder")
+    check(!(await handoff.selectConversationAgent(alpha)) && !handoff.canSwitchConversationAgent,
+      "Published account cannot switch its unrestored placeholder away while draft storage is held")
+    await handoff.prepareChatDraft(); handoff.scheduleChatDraftSave(immediate: true)
+    mediaRelease.signal(); await mediaHold.value; try await switchingAccount.value
+    let outgoing = try await raceFiles.load(owner: owner, agentID: beta)
+    let oldCache = try await raceDisk.load(identity: owner)
+    check(outgoing?.text == "Outgoing Beta exact words" && outgoing?.reference == record.reference && outgoing?.media == outgoingMedia
+      && outgoing?.analyzeImages == true && oldCache?.pendingMessages.isEmpty == true && handoff.pendingMessages.isEmpty,
+      "Immutable old-owner checkpoint retains exact secondary words, original, quote and consent with no send in either account")
+    check(await handoff.selectConversationAgent(alpha), "Selection opens when the new owner's draft restoration finishes")
+    check(await handoff.selectConversationAgent("tormie") && handoff.messageDraft == nextDraft.text && handoff.reference == nextDraft.reference
+      && handoff.referenceRecordSnapshot == record && handoff.chatMedia == [incomingMedia] && handoff.analyzeChatImages,
+      "Switching away and back preserves the previously unread file's exact text, reference, original and consent")
+    handoff.pause()
+
+    let refreshDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("history-refresh")))
+    let reload = WorkspaceStore(cache: refreshDisk)
+    reload.serverAddress = fixture.baseURL.absoluteString; reload.session = session
+    reload.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
+    await reload.refreshConversationAgents()
+    check(await reload.selectConversationAgent(beta), "Secondary refresh test opens Beta")
+    try await control("/qa/hold-beta")
+    let betaRefresh = Task { await reload.refresh() }
+    try await waitUntil { try await probe().betaStarted }
+    check(await reload.selectConversationAgent(alpha), "Alpha opens while Beta's background history is held")
+    let readsBefore = try await probe().syncReads
+    try await control("/qa/release-beta?status=403"); await betaRefresh.value
+    let refreshedCache = try await refreshDisk.load(identity: owner)
+    check(reload.hasLoadedWorkspace && reload.config?.auth.mode == "synthetic-loopback" && reload.error == nil && refreshedCache?.messages.contains { $0.text == "Synthetic history Tormie" } == true
+      && refreshedCache?.syncCursor == "2", "A late secondary 403 leaves Alpha clear and commits successful primary history and sync cursor")
+    try await waitUntil { try await probe().syncReads >= readsBefore + 2 }
+    check(reload.error == nil, "Periodic synchronization continues after the failed inactive history request")
+    try await control("/qa/release-beta?status=200")
+    check(await reload.selectConversationAgent(beta), "Open Beta for a mixed terminal sync page")
+    reload.config?.capabilities.ai = true
+    try await control("/qa/mode?value=partial")
+    reload.messageDraft = "Synthetic Beta terminal"; await reload.sendMessage()
+    let betaRun = reload.conversationActiveRuns.first!
+    check(await reload.selectConversationAgent("tormie"), "Open Tormie for its own mixed-page terminal")
+    reload.messageDraft = "Synthetic primary terminal"; await reload.sendMessage()
+    let primaryRun = reload.conversationActiveRuns.first!
+    try await control("/qa/publish-terminal?id=" + betaRun + "&id=" + primaryRun)
+    await reload.synchronize()
+    check(reload.conversationTimelineRows.first { $0.id == "run:" + primaryRun }?.failure == "Tormie couldn’t finish this reply.",
+      "Mixed page assigns the primary terminal error to the primary bubble")
+    check(await reload.selectConversationAgent(beta) && reload.conversationTimelineRows.first { $0.id == "run:" + betaRun }?.failure == "The Agent couldn’t finish this reply.",
+      "The secondary failed bubble retains its own fallback after both runs are reconciled")
+    reload.pause()
+    // A revoked session stops the whole outbox with both frozen routes intact on disk.
+    reload.config?.capabilities.ai = false; reload.syncing = true
+    reload.messageDraft = "Beta detects revoked session"; await reload.sendMessage()
+    check(await reload.selectConversationAgent(alpha), "Authentication boundary queues a second owned route")
+    reload.messageDraft = "Alpha stays local after revocation"; await reload.sendMessage()
+    let authIDs = reload.pendingMessages.map(\.id)
+    try await control("/qa/message-status?value=401")
+    reload.syncing = false; await reload.flush()
+    let authCache = try await refreshDisk.load(identity: owner)
+    let authAttempts = try await probe().sent
+    check(reload.session == nil && authCache?.pendingMessages.map(\.id) == authIDs && authIDs.count == 2
+      && !authAttempts.contains { $0["id"]?.text == authIDs[1].uuidString.lowercased() },
+      "An HTTP 401 retires the session before contacting Alpha and retains both queued messages")
     delivery.pause(); store.pause(); reopened.pause()
     print("\(checks) Agent conversation controller checks, 0 failures")
   }

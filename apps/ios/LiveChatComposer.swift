@@ -95,6 +95,7 @@ struct LiveMessageComposer: View {
   }
   private var composerLifecycle: some View {
     composerContent
+      .disabled(store.openingConversationDraft)
       .task(id: store.conversationPresentationKey) { await store.prepareChatDraft() }
       .task(id: store.voiceCaptionContextKey) { chatVoice.bind(store) }
       .onChange(of: Data(store.messageDraft.utf8)) { _, _ in
