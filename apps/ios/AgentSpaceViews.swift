@@ -144,6 +144,10 @@ struct ConversationAgentPicker:View {
  var body:some View {
   NavigationStack {
    List {
+    if store.loadingConversationAgents, !store.conversationAgents.isEmpty {
+     HStack(spacing:10){ProgressView();Text("Refreshing Agents…").font(.subheadline).foregroundStyle(.secondary)}
+      .frame(minHeight:44).listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
     if !store.conversationAgents.isEmpty {
      Section {
       ForEach(store.conversationAgents){agent in
