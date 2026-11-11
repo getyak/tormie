@@ -21,3 +21,5 @@
 .inline-editor textarea { appearance:none; -webkit-appearance:none; border-radius:0; }
 .inline-recovery { margin-top:12px; color:#805342; font-size:12px; line-height:1.6; }
 .inline-recovery button,.inline-editor [data-inline-retry] { border:0; background:#edf4e9; color:#375a4b; border-radius:7px; padding:7px 10px; font:inherit; cursor:pointer; }
+
+@media(pointer:coarse){.inline-editor textarea{font-size:16px}}

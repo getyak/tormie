@@ -123,3 +123,8 @@
  [data-capture-position="pinned"] .capture-dock { max-height:calc(100% - 72px); }
  [data-capture-position="pinned"] .capture-editor,[data-capture-position="pinned"] .capture-editor>textarea,[data-capture-position="pinned"] .capture-live .vditor-ir .vditor-reset { min-height:var(--capture-min-height,54px) !important; }
 }
+
+@media (pointer: coarse) {
+  [data-capture-layout="fluid"] .capture-live .vditor-ir .vditor-reset,
+  [data-capture-layout="fluid"] .capture-editor > textarea { font-size: 16px; }
+}

@@ -119,3 +119,7 @@
 #application.desktop-surface .capture { --capture-min-height:112px; }
 
 @media(max-height:420px){#application.desktop-surface .capture,#application.desktop-surface .capture:focus-within{--capture-min-height:44px;}}
+
+@media (pointer: coarse) {
+  #application.desktop-surface #captureInput { font-size: 16px; }
+}
