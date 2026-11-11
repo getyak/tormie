@@ -70,24 +70,47 @@ export function initPlayground(root, { onExample = () => {}, paused = false } = 
     } else command(playing ? 'pause' : 'play');
   });
   on(root.querySelector('#reset-playground'), 'click', () => { seek(0); if (!motionPaused) command('play'); });
+  const inertStates = new Map();
+  let previousMinHeight = '';
+  const expanded = () => dialog.dataset.expanded === 'true';
+  function closeExpanded() {
+    if (!expanded()) return;
+    delete dialog.dataset.expanded;
+    dialog.setAttribute('role', 'region'); dialog.removeAttribute('aria-modal');
+    document.body.classList.remove('playground-expanded');
+    root.style.minHeight = previousMinHeight;
+    inertStates.forEach((value, node) => { node.inert = value; }); inertStates.clear();
+    expand.setAttribute('aria-label', 'Expand case'); expand.setAttribute('aria-expanded', 'false');
+    window.scrollTo({ top: Number(dialog.dataset.scroll) || 0, behavior: 'instant' }); expand.focus({ preventScroll: true });
+  }
   on(expand, 'click', () => {
-    if (dialog.matches(':modal')) { dialog.close(); return; }
+    if (expanded()) { closeExpanded(); return; }
     dialog.dataset.scroll = String(window.scrollY);
-    dialog.close(); dialog.showModal(); dialog.dataset.expanded = 'true';
+    previousMinHeight = root.style.minHeight;
+    root.style.minHeight = `${root.getBoundingClientRect().height}px`;
+    const outside = [...document.querySelectorAll('body > header, body > footer, body > .skip-link, #main > section')].filter(node => node !== root);
+    outside.push(root.querySelector('.playground-intro'));
+    outside.filter(Boolean).forEach(node => { inertStates.set(node, node.inert); node.inert = true; });
+    dialog.dataset.expanded = 'true'; dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-modal', 'true');
     document.body.classList.add('playground-expanded');
     expand.setAttribute('aria-label', 'Close expanded case'); expand.setAttribute('aria-expanded', 'true'); expand.focus();
   });
-  on(dialog, 'close', () => {
-    if (dialog.open) return;
-    delete dialog.dataset.expanded; dialog.show(); document.body.classList.remove('playground-expanded');
-    expand.setAttribute('aria-label', 'Expand case'); expand.setAttribute('aria-expanded', 'false');
-    window.scrollTo({ top: Number(dialog.dataset.scroll) || 0, behavior: 'instant' }); expand.focus({ preventScroll: true });
+  on(document, 'keydown', event => {
+    if (!expanded()) return;
+    if (event.key === 'Escape') { event.preventDefault(); closeExpanded(); return; }
+    if (event.key !== 'Tab') return;
+    const targets = [...dialog.querySelectorAll('button:not(:disabled), iframe:not([hidden]), [href]')].filter(node => node.getClientRects().length);
+    const first = targets[0], last = targets.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
   });
+  on(document, 'focusin', event => { if (expanded() && !dialog.contains(event.target)) expand.focus(); });
+  on(document, 'pointerdown', event => { if (expanded() && !dialog.contains(event.target)) { event.preventDefault(); closeExpanded(); } });
   on(window, 'message', event => {
     if (event.origin !== location.origin) return;
     const frame = frames.find(item => event.source === item.contentWindow);
     if (!frame) return;
-    if (event.data?.type === 'tormie:sample-escape' && dialog.matches(':modal')) dialog.close();
+    if (event.data?.type === 'tormie:sample-escape' && expanded()) closeExpanded();
     if (event.data?.type === 'tormie:sample-ready') {
       frame.dataset.ready = 'true';
       command('motion', { paused: motionPaused }, frame);
@@ -115,6 +138,6 @@ export function initPlayground(root, { onExample = () => {}, paused = false } = 
   return {
     selectCase(key) { seek(({ walk: 0, read: 1, make: 3 })[key] ?? 0); onExample(key); },
     setPaused(value) { motionPaused = Boolean(value); frames.forEach(frame => command('motion', { paused: motionPaused }, frame)); if (motionPaused) { stage = 3; playing = false; paint(); } },
-    dispose() { command('pause'); loadObserver.disconnect(); viewObserver.disconnect(); listeners.forEach(remove => remove()); },
+    dispose() { closeExpanded(); command('pause'); loadObserver.disconnect(); viewObserver.disconnect(); listeners.forEach(remove => remove()); },
   };
 }
