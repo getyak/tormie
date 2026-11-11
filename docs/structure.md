@@ -10,6 +10,8 @@ External agent workspace inspection is shared by CLI/MCP in `packages/cli/worksp
 
 `server/run-tools.mjs` owns durable chat approvals and bounded tool continuations; `server/connection-catalog.mjs` supplies connection presets. `workspace-chat-tools.mjs` renders separate approval/result cards without creating user messages.
 
+`server/record-activity.mjs` reads bounded, interactive-only source-linked work. `apps/web/workspace-record-work.mjs` owns contextual state/result disclosures, a dedicated result reader and draft-only cross-record review preparation. Styling is in `design/workspace-record-work.css`; original saving and dispatch remain in `workspace.mjs`.
+
 This is a lightweight, multi-platform source layout. It is not a framework starter or a commitment to a production monorepo tool.
 
 ```text

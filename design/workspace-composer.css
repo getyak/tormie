@@ -76,7 +76,7 @@
   padding: 0;
   gap: 0;
   font-size: 0;
-  color: var(--tormie-muted);
+  color: #425349;
 }
 .connected-app .composer-mic::before {
   content: '';
@@ -171,4 +171,13 @@
 @media (min-width: 900px) and (pointer: fine) {
   .connected-app #captureInput,
   .connected-app .chat-input textarea { font-size: var(--tormie-text-body); }
+}
+/* Give optional tools readable weight without adding another primary action. */
+.connected-app .card-composer .capture-controls { border-top: 1px solid #edf0eb; padding-top: 8px; }
+.connected-app .card-composer #addFiles { display: inline-flex; align-items: center; gap: 7px; color: #425349; font-size: 14px; }
+.connected-app .card-composer #addFiles::before { content: ""; width: 18px; height: 18px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+.connected-app .composer-feedback .ask-option { color: #425349; font-size: 13px; }
+.connected-app .composer-preference-note { color: #59665f; }
+@media (max-height: 400px) {
+  .connected-app .card-composer .capture-controls { padding-top: 0; border-top: 0; }
 }

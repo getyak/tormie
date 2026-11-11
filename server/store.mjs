@@ -448,13 +448,22 @@ export class Store {
     const message = this.message(this.db.prepare('SELECT * FROM messages WHERE id=?').get(id)); this.event(user, 'message', id, message); return message;
   }
   createMessage(user, input, key) { return this.receipt(user, 'messages:create', key, input, () => this.insertMessage(user, input)); }
-  listMessages(user, { conversation_id, limit = 60, cursor = null } = {}) {
+  listMessages(user, { conversation_id, limit = 60, cursor = null, around = null } = {}) {
     const conversation = this.conversation(user, conversation_id); limit = Math.min(100, Math.max(1, Number(limit) || 60));
     const where = ['user_id=?', 'conversation_id=?']; const args = [user, conversation.id];
+    let offset = 0;
+    if (around) {
+      if (cursor) fail(400, 'invalid_message_context', 'Choose a message context or an earlier page.');
+      validateID(around);
+      const anchor = this.db.prepare('SELECT created_at,id FROM messages WHERE id=? AND user_id=? AND conversation_id=?').get(around, user, conversation.id);
+      if (!anchor) fail(404, 'not_found', 'Message not found in this conversation.');
+      const newer = this.db.prepare('SELECT count(*) n FROM messages WHERE user_id=? AND conversation_id=? AND (created_at > ? OR (created_at = ? AND id > ?))').get(user, conversation.id, anchor.created_at, anchor.created_at, anchor.id).n;
+      offset = Math.max(0, newer - Math.floor(limit / 2));
+    }
     if (cursor) { let p; try { p = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid message cursor.'); } if (!Array.isArray(p) || p.length !== 2) fail(400, 'invalid_cursor', 'Invalid message cursor.'); where.push('(created_at < ? OR (created_at = ? AND id < ?))'); args.push(p[0], p[0], p[1]); }
-    const rows = this.db.prepare(`SELECT * FROM messages WHERE ${where.join(' AND ')} ORDER BY created_at DESC,id DESC LIMIT ?`).all(...args, limit + 1);
+    const rows = this.db.prepare(`SELECT * FROM messages WHERE ${where.join(' AND ')} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`).all(...args, limit + 1, offset);
     const list = rows.slice(0, limit); const last = list.at(-1);
-    return { conversation_id: conversation.id, messages: list.reverse().map(row => this.message(row)), next_cursor: rows.length > limit ? Buffer.from(json([last.created_at, last.id])).toString('base64url') : null };
+    return { conversation_id: conversation.id, ...(around ? { around_message: around } : {}), messages: list.reverse().map(row => this.message(row)), next_cursor: rows.length > limit ? Buffer.from(json([last.created_at, last.id])).toString('base64url') : null };
   }
   sync(user, cursor = '0', limit = 100) {
     if (!/^\d+$/.test(String(cursor)) || !Number.isSafeInteger(Number(cursor))) fail(400, 'invalid_cursor', 'Invalid sync cursor.');
