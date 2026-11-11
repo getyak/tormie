@@ -180,7 +180,7 @@ test('switching away from a panel during a delayed draft commit preserves words 
 });
 
 test('pending recording blocks Send and keyboard submission without dropping the original',async t=>{
- const{page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();const audio=new AudioContext();const destination=audio.createMediaStreamDestination();const oscillator=audio.createOscillator();oscillator.connect(destination);oscillator.start();window.syntheticAudio=audio;Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>destination.stream}});});
+ const{page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();const audio=new AudioContext();const destination=audio.createMediaStreamDestination();const oscillator=audio.createOscillator();oscillator.connect(destination);oscillator.start();window.syntheticAudio=audio;document.addEventListener('click',()=>{void audio.resume();},{capture:true,once:true});Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>destination.stream}});});
  await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic words while recording');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
  await page.getByRole('textbox',{name:'Message',exact:true}).press('Control+Enter');await page.getByText('Finish or cancel the recording before sending.',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);

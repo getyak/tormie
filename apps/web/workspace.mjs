@@ -239,6 +239,7 @@ function beginAuthAttempt() {
   return attempt;
 }
 function authGate(message = '', unavailable = false) {
+  capabilitySession?.configurationController?.abort();
   voiceRecords.reset();
   bootNeedsRetry = false;
   webInlineEditor?.reset();webInlineEditor=null;inlineEditReceipts.clear();composingRecord=null;pendingRecordRender=false;fullCaptureLease=null;retainedCardDrafts.clear();
@@ -408,16 +409,10 @@ async function boot() {
     application.removeAttribute('aria-busy');
     attempt.finish();
     if (result.user || result.account) {
-      const opening = openSession(result), epoch = state.epoch;
+      const opening = openSession(result), session = capabilitySession;
+      session.configurationPending = true; session.configurationController = configController;
       configuration.then(outcome => {
-        if (!outcome.value || state.epoch !== epoch || !state.user) return;
-        state.config = outcome.value;
-        const label = $('#aiAvailability');
-        if (label) label.hidden = !!state.config.capabilities?.ai;
-        composerControls?.update();
-        // The verified account may already be usable before discovery returns.
-        // Attach capabilities to that mounted account; never reopen its session.
-        opening.then(() => attachWorkspaceCapabilities(epoch)).catch(error => { if (state.epoch === epoch && state.user) notice(error.message); });
+        acceptWorkspaceConfiguration(session, outcome);
       });
       await opening;
     }
@@ -434,6 +429,28 @@ async function boot() {
     else bootRecovery(navigator.onLine ? 'Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.' : 'You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.');
   } finally { attempt.finish(); }
 }
+function acceptWorkspaceConfiguration(session, outcome) {
+  if (!currentCapabilities(session)) return;
+  session.configurationPending = false; session.configurationController = null;
+  session.configurationFailed = !!outcome.error;
+  if (!outcome.value) return;
+  state.config = outcome.value;
+  const label = $('#aiAvailability');
+  if (label) label.hidden = !!state.config.capabilities?.ai;
+  composerControls?.update();
+  // Discovery attaches to this already verified account without reopening it.
+  void Promise.resolve(session.ready).then(() => attachWorkspaceCapabilities(session.epoch)).catch(error => { if (currentCapabilities(session)) notice(error.message); });
+}
+function retryWorkspaceConfiguration() {
+  const session = capabilitySession;
+  if (!currentCapabilities(session) || !session.configurationFailed || session.configurationPending || !navigator.onLine) return;
+  const controller = new AbortController();
+  session.configurationPending = true; session.configurationController = controller;
+  const deadline = setTimeout(() => controller.abort(), 20_000);
+  void new TormieAPI().request('/config', { signal: controller.signal })
+    .then(value => acceptWorkspaceConfiguration(session, { value }), error => acceptWorkspaceConfiguration(session, { error }))
+    .finally(() => clearTimeout(deadline));
+}
 function bootRecovery(message) {
   bootNeedsRetry = true;
   const application = $('#application');
@@ -443,6 +460,7 @@ function bootRecovery(message) {
   $('#retryBoot').onclick = boot;
 }
 async function openSession(result) {
+  capabilitySession?.configurationController?.abort();
   voiceRecords.reset();
   webInlineEditor?.reset();webInlineEditor=null;inlineEditReceipts.clear();composingRecord=null;pendingRecordRender=false;fullCaptureLease=null;retainedCardDrafts.clear();
   const previousShared=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void previousShared?.dispose();
@@ -451,7 +469,7 @@ async function openSession(result) {
   state.epoch++;
   state.saving = false; state.sending = false;
   const epoch = state.epoch;
-  capabilitySession = { epoch, pending: null, onboardingRead: null, layoutAccountBound: false, guideOpened: false };
+  capabilitySession = { epoch, pending: null, onboardingRead: null, ready: null, touched: false, initialViewSettled: false, guideOpened: false, acknowledgedRecordID: null, configurationFailed: false, configurationPending: false, configurationController: null };
   onboardingGuide?.dispose(); onboardingGuide = null;
   connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
   state.user = result.user || result.account;
@@ -461,27 +479,17 @@ async function openSession(result) {
   clearSelectedFiles(); discardVoice();
   state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
   state.onboarding = null; state.chatToolRuns = [];
-  if (state.config.capabilities?.onboarding) {
-    $('#application').className = 'app-loading';
-    $('#application').innerHTML = '<p role="status">Opening your workspace…</p>';
-    try { await readOnboardingProgress(capabilitySession); if (epoch !== state.epoch) return; }
-    catch (error) {
-      if (epoch !== state.epoch) return;
-      $('#application').innerHTML = '<p role="alert">Your workspace entry could not be loaded.</p><button type="button" id="retryOnboardingEntry" class="solid-button">Try again</button>';
-      $('#retryOnboardingEntry').onclick = () => openSession(result);
-      return;
-    }
-  }
   if (epoch !== state.epoch) return;
   shell();
-  enhanceWorkspace();
-  capabilitySession.layoutAccountBound = !!state.config.capabilities?.onboarding;
-  await Promise.all([loadRecords(), loadMessages()]);
-  await attachWorkspaceCapabilities(epoch);
+  const session = capabilitySession;
+  // Inspect restored history, drafts and queued originals before guidance can
+  // choose its initial entry. Optional guidance never gates capture or sync.
+  session.ready = Promise.all([loadRecords(), loadMessages(), refreshOutbox(), enhanceWorkspace()]);
+  await session.ready;
   if (epoch !== state.epoch || !state.user || !$('#workspace')) return;
-  await refreshOutbox();
-  await flushOutbox();
   startPolling();
+  void flushOutbox();
+  void attachWorkspaceCapabilities(epoch).catch(error => { if (currentCapabilities(session)) notice(error.message); });
   const entry=new URL(location.href),id=entry.searchParams.get('record'),cited=Number(entry.searchParams.get('version'));
   if(id&&/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)&&Number.isSafeInteger(cited)&&cited>0){
     entry.searchParams.delete('record');entry.searchParams.delete('version');history.replaceState(null,'',entry);
@@ -518,12 +526,17 @@ function mountLegacyGuide(session) {
   if (onboardingGuide || !state.onboarding || !currentCapabilities(session)) return;
   const isCurrent = () => currentCapabilities(session);
   onboardingGuide = mountOnboarding({ root: $('#application'), progress: state.onboarding, request, isCurrent,
+    focusOnMount: !session.touched && !hasWorkspaceDrafts(),
     onProgress: progress => { state.onboarding = progress; if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || progress.status === 'active'; },
     onView: view => { workspaceLayout?.setView(view, { focus: false }); quietWorkspace?.update(); cardWorkspace?.update(); },
     onSaved: () => loadRecords(),
     onMedia: kind => { workspaceLayout?.setView('records'); quietWorkspace?.update(); cardWorkspace?.update(); $('#askAfterSave').checked = false; if (kind === 'voice') recordVoice(); else $('#attachmentInput').click(); },
     onConnections: connections ? () => connections.open() : null
   });
+  if (session.acknowledgedRecordID) void onboardingGuide.recordSaved(session.acknowledgedRecordID);
+}
+function hasWorkspaceDrafts() {
+  return !!($('#captureInput')?.value || $('#chatInput')?.value || state.contexts.length || selectedMedia.length || voiceBlob || mediaRecorder || state.saving || state.sending || state.transcribing || retainedCardDrafts.size || state.queued.length);
 }
 async function attachWorkspaceCapabilities(epoch) {
   const session = capabilitySession;
@@ -541,51 +554,35 @@ async function attachWorkspaceCapabilities(epoch) {
   if (session.pending) return session.pending;
   session.pending = (async () => {
     try {
+      await session.ready;
+      if (!isCurrent() || !$('#workspace')) return;
       await readOnboardingProgress(session);
       if (!isCurrent() || !$('#workspace')) return;
       $('#lateOnboardingRecovery')?.remove();
       if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents').children.length;
-      if (!session.layoutAccountBound) {
-        // Replace only layout listeners/preferences. The mounted composers,
-        // references, media and user-authored values remain the same nodes.
-        workspaceLayout?.dispose();
-        workspaceLayout = mountWorkspaceLayout({ root: $('#application'), accountID: state.user.id,
-          initialView: state.onboarding?.status === 'active' ? 'chat' : 'records',
-          entryView: new URLSearchParams(location.search).get('view') === 'chat' ? 'chat' : null });
-        session.layoutAccountBound = true; quietWorkspace?.update(); cardWorkspace?.update();
+      const automaticEntry = state.onboarding?.status === 'active' && !session.touched && !session.hasLayoutPreference && !hasWorkspaceDrafts();
+      if (!session.initialViewSettled) {
+        session.initialViewSettled = true;
+        // Only untouched first-use entry chooses Chat. Late discovery must not
+        // replace layout listeners, a chosen surface, focus or reading position.
+        if (automaticEntry) {
+          workspaceLayout?.setView('chat', { focus: false }); quietWorkspace?.update(); cardWorkspace?.update();
+        }
       }
       if (sharedWorkspaceAvailable(state.config)) {
-        if (state.onboarding?.status === 'active' && !session.guideOpened) { session.guideOpened = true; await openCommonWorkspace('onboarding'); }
+        if (automaticEntry && !session.guideOpened) { session.guideOpened = true; await openCommonWorkspace('onboarding'); }
       } else mountLegacyGuide(session);
     } catch (error) {
       if (!isCurrent() || !$('#workspace') || $('#lateOnboardingRecovery')) return;
-      const application = $('#application');
-      const hasWork = $('#captureInput').value || $('#chatInput').value || state.contexts.length || selectedMedia.length || voiceBlob || mediaRecorder || state.saving || state.sending || state.transcribing || state.records.length || state.messages.length || state.chatToolRuns?.length || state.queued.length;
       const recovery = document.createElement('section'); recovery.id = 'lateOnboardingRecovery';
-      const message = document.createElement('p'); message.role = 'alert'; message.textContent = hasWork ? 'Your getting started guide could not be loaded. Your drafts are kept.' : 'Your workspace entry could not be loaded.';
-      const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'quiet-button'; retry.textContent = hasWork ? 'Try getting started again' : 'Try again';
-      let retained;
-      if (!hasWork) {
-        // Keep the empty entry's retry contract while retaining its exact nodes
-        // and account binding. No existing draft or reading surface is removed.
-        clearInterval(refreshTimer);
-        // A response admitted by the mounted shell must not update its cache
-        // after the corresponding DOM is detached. Retry reads fresh history.
-        state.request++; state.messageRequest++; state.busy = false; state.messageLoading = 0;
-        $('#recordList')?.removeAttribute('aria-busy');
-        retained = { nodes: document.createDocumentFragment(), className: application.className };
-        while (application.firstChild) retained.nodes.append(application.firstChild);
-        application.className = 'app-loading'; application.append(recovery);
-      } else application.querySelector('.workspace-alerts').append(recovery);
+      const message = document.createElement('p'); message.role = 'alert'; message.textContent = 'Your getting started guide could not be loaded. Your workspace is ready and your drafts are kept.';
+      const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'quiet-button'; retry.textContent = 'Try getting started again';
+      // The guide is optional even for an empty verified account. Keep capture,
+      // history, pending refreshes and local originals in their mounted shell.
+      $('#application .workspace-alerts').append(recovery);
       retry.onclick = async () => {
         if (!isCurrent()) return;
         recovery.remove();
-        if (retained) {
-          application.className = retained.className; application.append(retained.nodes);
-          renderRecords(); renderMessages(); chatTools?.replace(state.chatToolRuns || []);
-          await Promise.all([loadRecords(state.cursor, { silent: true }), loadMessages()]);
-          if (!isCurrent()) return;
-        }
         await attachWorkspaceCapabilities(epoch);
         if (isCurrent() && $('#workspace')) { await refreshOutbox(); await flushOutbox(); startPolling(); }
       };
@@ -615,8 +612,9 @@ function enhanceWorkspace() {
   $('#captureStatus').textContent = '';
   const captureOwner=state.epoch,captureInput=$('#captureInput'),captureHost=commonWorkspace();let captureRevision=0;
   captureInput.addEventListener('input',()=>{if(captureOwner!==state.epoch||!captureInput.isConnected||sharedBrowserWorkspace!==captureHost)return;captureRevision++;void captureHost.keepWritingDraft(captureInput.value);});
-  if(!captureInput.value){const revision=captureRevision;void captureHost.restoreWritingDraft().then(saved=>{if(saved&&captureOwner===state.epoch&&revision===captureRevision&&!captureInput.value&&captureInput.isConnected){captureInput.value=saved.text||'';composerControls?.update();cardWorkspace?.update();}}).catch(error=>notice(error.message));}
-  void captureHost.recoverCardDrafts().then(records=>{if(captureOwner!==state.epoch||sharedBrowserWorkspace!==captureHost)return;for(const record of records)retainedCardDrafts.set(record.id,record);renderRecords();}).catch(error=>notice(error.message));
+  const restoredRevision = captureRevision;
+  const restoredCapture = !captureInput.value ? captureHost.restoreWritingDraft().then(saved=>{if(saved&&captureOwner===state.epoch&&restoredRevision===captureRevision&&!captureInput.value&&captureInput.isConnected){captureInput.value=saved.text||'';composerControls?.update();cardWorkspace?.update();}}).catch(error=>notice(error.message)) : Promise.resolve();
+  const restoredEdits = captureHost.recoverCardDrafts().then(records=>{if(captureOwner!==state.epoch||sharedBrowserWorkspace!==captureHost)return;for(const record of records)retainedCardDrafts.set(record.id,record);renderRecords();}).catch(error=>notice(error.message));
   const clear = document.createElement('button');
   clear.id = 'clearSearch'; clear.type = 'button'; clear.className = 'quiet-button'; clear.textContent = 'Clear search'; clear.hidden = !$('#queryInput').value;
   $('#recordSearch').append(clear);
@@ -630,6 +628,7 @@ function enhanceWorkspace() {
   $('#recordList').addEventListener('dblclick',selectTag);
   $('#recordList').addEventListener('dblclick',event=>{if(event.defaultPrevented||event.target.closest('a,button,input,textarea,select,code,pre,[data-inline-editor],.voice-player'))return;const body=event.target.closest('.record-body');if(body)editCard(body.closest('[data-record]').dataset.record);});
   quietWorkspace = mountQuietWorkspace({ root: $('#application'), clearSearch });
+  return Promise.all([restoredCapture, restoredEdits]);
 }
 function clearSearch() {
   clearTimeout(searchTimer);
@@ -682,7 +681,14 @@ function shell() {
     if (event.isComposing || event.keyCode === 229) return;
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); id === 'captureInput' ? saveCapture() : sendMessage(); }
   });
-  workspaceLayout = mountWorkspaceLayout({ root: $('#application'), ...(state.config.capabilities?.onboarding ? { accountID: state.user.id, initialView: state.onboarding?.status === 'active' ? 'chat' : 'records', entryView: new URLSearchParams(location.search).get('view') === 'chat' ? 'chat' : null } : {}) });
+  // Unknown capabilities use the verified account's preference immediately;
+  // retained older services with a known no-guide config keep their legacy key.
+  const accountID = state.config.capabilities?.onboarding || (!state.config.auth && !state.config.providers) ? state.user.id : null;
+  const preferenceKey = 'tormie:workspace-layout:v1' + (accountID ? ':' + encodeURIComponent(accountID) : '');
+  try { capabilitySession.hasLayoutPreference = ['records', 'split', 'chat'].includes(JSON.parse(sessionStorage.getItem(preferenceKey))?.view); } catch { capabilitySession.hasLayoutPreference = false; }
+  workspaceLayout = mountWorkspaceLayout({ root: $('#application'), accountID, entryView: new URLSearchParams(location.search).get('view') === 'chat' ? 'chat' : null });
+  const session = capabilitySession;
+  for (const event of ['pointerdown', 'keydown', 'input', 'wheel']) $('#workspace').addEventListener(event, () => { if (currentCapabilities(session)) session.touched = true; }, { capture: true, passive: true });
   setStatus();
 }
 function toggleConversation(open) { workspaceLayout?.openConversation(open); quietWorkspace?.update(); cardWorkspace?.update(); }
@@ -1184,7 +1190,7 @@ async function flushOutbox() {
           const result = await request(item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: waiting.body, idempotencyKey: item.key, signal: flight.controller.signal, expectedUserID: owner });
           if ((item.kind === 'record' ? result.record?.id : result.message?.id) !== item.id) throw new APIError('The service did not confirm this queued item. Its device original is retained.', 502, 'sync_ack_invalid');
           accountAcknowledged = true;
-          if (item.kind === 'record') { recordsChanged = true; onboardingGuide?.recordSaved(item.id); } else messagesChanged = true;
+          if (item.kind === 'record') { recordsChanged = true; if (onboardingGuide) onboardingGuide.recordSaved(item.id); else if (capabilitySession?.epoch === epoch) capabilitySession.acknowledgedRecordID ||= item.id; } else messagesChanged = true;
           waiting = await outbox.acknowledge(owner, item.id,result.record);
           if (!state.user || state.epoch !== epoch) break;
           if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = 'Saved to your account.' + ($('#captureInput').value ? ' Your newer words are still a draft.' : '');
@@ -1415,7 +1421,7 @@ function diagnostics() {
   dialog('Connection details', `<div class="dialog-row"><span>Storage</span><span class="muted">Tormie account service</span></div><div class="dialog-row"><span>Account record cache</span><span class="muted">Not used</span></div><div class="dialog-row"><span>Explicitly saved offline notes, messages and media</span><span class="muted">Device outbox · pending account sync</span></div><div class="dialog-row"><span>Unsaved drafts and unqueued originals</span><span class="muted">Open tab only</span></div><p class="dialog-note">An account save is confirmed only after the service acknowledges it. Queued items use separate device storage until then. Cross-device updates need a connection. Timing measurements contain operation names and durations only.</p>${timings.map(item => `<div class="dialog-row"><span>${esc(item.operation)}</span><span class="muted">${item.durationMs} ms</span></div>`).join('')}`);
 }
 window.addEventListener('offline', () => { startPolling(); setStatus(); });
-window.addEventListener('online', () => { if (bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } startPolling(); setStatus(); refresh({ silent: true }); });
+window.addEventListener('online', () => { if (bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } retryWorkspaceConfiguration(); startPolling(); setStatus(); refresh({ silent: true }); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } startPolling(); if (document.visibilityState === 'visible') refresh({ silent: true }); });
 window.addEventListener('beforeunload', event => {
   if ($('#captureInput')?.value || $('#chatInput')?.value || selectedMedia.length || voiceBlob || mediaRecorder?.state === 'recording' || state.saving || state.sending) { event.preventDefault(); event.returnValue = ''; }

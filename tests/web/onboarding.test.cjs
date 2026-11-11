@@ -90,16 +90,23 @@ test('an unconfirmed real save keeps its draft and reuses one record on retry', 
  assert.equal(writes,2);assert.equal(app.store.listRecords(user.id).records.length,1);
 });
 
-test('entry failure offers a retry before mounting and an explicit chat link overrides an established default',async t=>{
+test('empty-account guide failure keeps capture mounted, retries inline and honors an explicit chat link',async t=>{
  const {page,origin,context}=await fixture(t);
  let reads=0;
  await page.route('**/api/v1/onboarding',async route=>{
   if(route.request().method()==='GET'&&reads++===0)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{message:'Synthetic interrupted entry'}})});
   return route.continue();
  });
- await page.goto(origin);await page.getByRole('button',{name:'Try again',exact:true}).waitFor();
- assert.equal(await page.locator('#workspace').count(),0);
- await page.getByRole('button',{name:'Try again',exact:true}).click();await page.locator('#onboardingGuide').waitFor();
+ await page.goto(origin);await page.locator('#workspace').waitFor({timeout:3000});await page.getByRole('button',{name:'Try getting started again',exact:true}).waitFor();
+ assert.equal(await page.locator('#captureInput').isVisible(),true);
+ await page.locator('#captureInput').evaluate(node=>{window.syntheticEntryCapture=node;});
+ await page.locator('#captureInput').fill('Synthetic draft authored while the empty-account guide is unavailable.');
+ assert.equal(await page.getByRole('button',{name:'Save',exact:true}).isEnabled(),true);
+ await page.getByRole('button',{name:'Try getting started again',exact:true}).click();await page.locator('#onboardingGuide').waitFor({state:'attached'});
+ assert.equal(await page.locator('#captureInput').inputValue(),'Synthetic draft authored while the empty-account guide is unavailable.');
+ assert.equal(await page.locator('#captureInput').evaluate(node=>node===syntheticEntryCapture),true);
+ assert.equal(await page.locator('#lateOnboardingRecovery').count(),0);
+ await page.locator('[data-card-nav="conversation"]').click();await page.locator('#onboardingGuide').waitFor();
  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
  const next=await context.newPage();await next.goto(origin+'/?view=chat');
  await next.locator('#workspace[data-view="chat"]').waitFor();
