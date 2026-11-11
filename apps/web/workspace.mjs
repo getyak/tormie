@@ -1,3 +1,4 @@
+import { recordingMimeType } from './capture-media.mjs';
 import {desktopCard,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {icon as desktopIcon} from './desktop-icons.mjs';
@@ -942,10 +943,18 @@ function conversationSource(source, assistant = false) {
   }).join('');
   return `<section class="chat-original">${media}${source.coordinate === 'derived_transcript' && source.quote ? `<details><summary>Transcript · unreviewed</summary><p>${esc(source.quote)}</p></details>` : ''}${button}</section>`;
 }
+const messageRowVersions=new WeakMap();
 function renderMessages() {
-  $('#messageList').innerHTML = state.messages.length ? state.messages.map(message => `<article data-message-id="${token(message.id)}" class="message ${message.role === 'assistant' ? 'assistant' : 'user'}"><span class="companion-author">${message.role === 'assistant' ? '<tormie-companion state="idle"></tormie-companion>' : ''}<span class="author">${message.role === 'assistant' ? 'Tormie · AI' : 'You'}</span></span><p class="message-body">${esc(messageText(message))}</p>${(message.sources || message.references || []).length ? (message.role === 'assistant' ? `<details class="message-sources"><summary>Sources</summary>${(message.sources || message.references || []).map(source => conversationSource(source, true)).join('')}</details>` : `<div class="message-sources" aria-label="Referenced sources">${(message.sources || message.references || []).map(source => conversationSource(source)).join('')}</div>`) : ''}${message.status === 'failed' ? '<p class="inline-error">The reply did not finish. Your message was saved.</p>' : ''}</article>`).join('') : '<div class="workspace-empty companion-empty"><button type="button" class="quiet-button" id="browseRecords">Browse records</button></div>';
-  document.querySelectorAll('[data-source-record]').forEach(button => button.onclick = () => openOriginal(button.dataset.sourceRecord, button.dataset.sourceVersion));
-  for (const row of document.querySelectorAll('[data-message-id]')) {
+  const list=$('#messageList'),scroller=$('#messageScroller'),atBottom=scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<64;
+  const top=scroller.getBoundingClientRect().top,anchor=[...list.children].find(row=>row.dataset.messageId&&row.getBoundingClientRect().bottom>top),anchorID=anchor?.dataset.messageId,anchorTop=anchor?.getBoundingClientRect().top;
+  const existing=new Map([...list.children].map(row=>[row.dataset.messageId,row])),template=document.createElement('template');
+  template.innerHTML = state.messages.length ? state.messages.map(message => `<article data-message-id="${token(message.id)}" class="message ${message.role === 'assistant' ? 'assistant' : 'user'}"><span class="companion-author">${message.role === 'assistant' ? '<tormie-companion state="idle"></tormie-companion>' : ''}<span class="author">${message.role === 'assistant' ? 'Tormie · AI' : 'You'}</span></span><p class="message-body">${esc(messageText(message))}</p>${(message.sources || message.references || []).length ? (message.role === 'assistant' ? `<details class="message-sources"><summary>Sources</summary>${(message.sources || message.references || []).map(source => conversationSource(source, true)).join('')}</details>` : `<div class="message-sources" aria-label="Referenced sources">${(message.sources || message.references || []).map(source => conversationSource(source)).join('')}</div>`) : ''}${message.status === 'failed' ? '<p class="inline-error">The reply did not finish. Your message was saved.</p>' : ''}</article>`).join('') : '<div class="workspace-empty companion-empty"><button type="button" class="quiet-button" id="browseRecords">Browse records</button></div>';
+  const versions=new Map(state.messages.map(message=>[message.id,JSON.stringify([state.epoch,message])])),ordered=[...template.content.children].map(row=>{const id=row.dataset.messageId,prior=existing.get(id);if(prior&&messageRowVersions.get(prior)===versions.get(id))return prior;messageRowVersions.set(row,versions.get(id));return row;});
+  const desired=new Set(ordered);for(const row of [...list.children])if(!desired.has(row))row.remove();let child=list.firstChild;for(const row of ordered){if(row===child)child=child.nextSibling;else list.insertBefore(row,child);}
+  if(atBottom)scroller.scrollTop=scroller.scrollHeight;else if(anchorID){const row=[...list.children].find(row=>row.dataset.messageId===anchorID);if(row)scroller.scrollTop+=row.getBoundingClientRect().top-anchorTop;}
+  list.querySelectorAll('[data-source-record]').forEach(button => button.onclick = () => openOriginal(button.dataset.sourceRecord, button.dataset.sourceVersion));
+  for (const row of list.querySelectorAll('[data-message-id]')) {
+    if(row.querySelector('.share-message-actions'))continue;
     const actions = document.createElement('div'); actions.className = 'share-message-actions';
     const share = document.createElement('button'); share.type = 'button'; share.className = 'quiet-button'; share.textContent = 'Share card';
     share.setAttribute('aria-label', 'Share this message as a card');
@@ -1322,7 +1331,7 @@ async function recordVoice() {
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { notice('Voice recording is unavailable in this browser. Use text or a supported browser over HTTPS.'); return; }
   try {
     mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(type => MediaRecorder.isTypeSupported(type));
+    const mimeType = recordingMimeType();
     mediaRecorder = new MediaRecorder(mediaStream, mimeType ? { mimeType } : undefined);
     voiceChunks = [];
     mediaRecorder.ondataavailable = event => { if (event.data.size) voiceChunks.push(event.data); };

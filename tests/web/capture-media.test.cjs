@@ -237,10 +237,10 @@ test('real MediaRecorder retains synthetic microphone original locally before an
     await capture.stopRecording(); oscillator.stop(); await audio.close();
     const attachment = capture.attachments()[0];
     await capture.clear();
-    return { size: attachment?.blob.size, durable: attachment?.durable, mime: attachment?.mime, calls: calls.length, tracks: sink.stream.getTracks().every(track => track.readyState === 'ended') };
+    return { size: attachment?.blob.size, durable: attachment?.durable, mime: attachment?.mime, filename:attachment?.filename, calls: calls.length, tracks: sink.stream.getTracks().every(track => track.readyState === 'ended') };
   });
   assert.ok(result.size > 0, 'recording produces original container bytes');
-  assert.equal(result.durable, true); assert.match(result.mime, /^audio\//); assert.equal(result.calls, 0); assert.equal(result.tracks, true);
+  assert.equal(result.durable, true); assert.match(result.mime, /^audio\/mp4/); assert.match(result.filename,/\.m4a$/); assert.equal(result.calls, 0); assert.equal(result.tracks, true);
 });
 
 test('account switch during active recording retains stopped bytes only for the original account', async t => {
@@ -297,4 +297,8 @@ test('shared live-caption bridge sends bounded 16kHz PCM and rejects late derive
   const result = await page.evaluate(() => pcmResult);
   assert.equal(result.error, undefined); assert.ok(result.frames.length > 0); assert.ok(result.frames.every(size => size === 6400));
   assert.deepEqual(result.previews, ['Synthetic live derived preview']); assert.equal(result.finished, 1);
+});
+
+test('recording format falls back only when AAC is unavailable and never changes a chosen original',async t=>{
+ const{page}=await fixture(t);const result=await page.evaluate(async()=>{const{recordingMimeType}=await import('/capture-media.mjs');const Original=window.MediaRecorder;try{window.MediaRecorder=class{static isTypeSupported(type){return type==='audio/webm;codecs=opus';}};const fallback=recordingMimeType();await capture.selectFiles([new File(['Synthetic legacy bytes'],'original.webm',{type:'audio/webm'})]);const chosen=capture.attachments()[0];return{fallback,mime:chosen.mime,filename:chosen.filename,bytes:await chosen.blob.text(),calls:calls.length};}finally{window.MediaRecorder=Original;}});assert.deepEqual(result,{fallback:'audio/webm;codecs=opus',mime:'audio/webm',filename:'original.webm',bytes:'Synthetic legacy bytes',calls:0});
 });

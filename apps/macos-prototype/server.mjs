@@ -598,7 +598,7 @@ const server = http.createServer(async (req, res) => {
   if (!origin || hostHeader !== new URL(origin).host) { res.writeHead(403); res.end('Local access only.'); return; }
   const requestURL = new URL(req.url, origin); const path = requestURL.pathname;
   res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
   if (path === '/internal/tools' && req.method === 'POST') {
     try {
       const token = String(req.headers.authorization || '').replace(/^Bearer /, '');

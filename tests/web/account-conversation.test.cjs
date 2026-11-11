@@ -302,3 +302,20 @@ test('native retained-original export keeps exact device bytes and invalidates a
 test('empty conversation history reaches its terminal guidance after loading finishes',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{syntheticMessages=[];await makeChat().open();});assert.equal(await page.getByText('Loading conversation…',{exact:true}).count(),0);await page.getByText('Leave a message when you want to talk.',{exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).isEnabled(),true);assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isEnabled(),true);
 });
+
+test('peer delivery appears without Refresh and keeps opened originals, selection and draft',async t=>{
+ const{page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();});
+ await page.getByText('Sources',{exact:true}).first().click();
+ await page.getByRole('checkbox',{name:'Select message by Tormie'}).check();
+ await page.getByRole('textbox',{name:'Message'}).fill('Unsent synthetic draft');
+ await page.evaluate(()=>{window.retainedRow=document.querySelector('[data-message-id]');window.retainedSource=retainedRow.querySelector('details');const audio=document.createElement('audio');audio.controls=true;retainedRow.append(audio);window.retainedAudio=audio;window.peerID=crypto.randomUUID();syntheticMessages.push({id:peerID,role:'user',text:'Synthetic peer delivery',sources:[]});});
+ await page.getByText('Synthetic peer delivery',{exact:true}).waitFor({timeout:5500});
+ assert.deepEqual(await page.evaluate(()=>({sameRow:document.querySelector('[data-message-id="'+ids.message+'"]')===retainedRow,sameAudio:retainedRow.querySelector('audio')===retainedAudio,sourceOpen:retainedSource.open,selected:retainedRow.querySelector('input[type="checkbox"]').checked,draft:document.querySelector('textarea').value,posted:calls.filter(c=>c.path==='/messages').length})),{sameRow:true,sameAudio:true,sourceOpen:true,selected:true,draft:'Unsent synthetic draft',posted:0});
+});
+
+test('peer updates preserve a reading anchor and never detach an unchanged media row',async t=>{
+ const{page}=await fixture(t);
+ await page.evaluate(async()=>{syntheticMessages=Array.from({length:18},(_,i)=>({id:crypto.randomUUID(),role:'user',text:'Synthetic paragraph '+i+'\n'+('Readable words. '.repeat(40)),sources:[]}));await makeChat().open();const scroller=document.querySelector('.message-scroller');scroller.style.height='260px';scroller.style.flex='none';window.readerRow=document.querySelectorAll('[data-message-id]')[8];scroller.scrollTop=readerRow.getBoundingClientRect().top-scroller.getBoundingClientRect().top+20;window.readerTop=readerRow.getBoundingClientRect().top;const audio=document.createElement('audio');audio.controls=true;readerRow.append(audio);window.removedMedia=false;new MutationObserver(records=>{if(records.some(record=>[...record.removedNodes].some(node=>node===readerRow||node.contains?.(readerRow))))removedMedia=true;}).observe(document.querySelector('[data-account-messages]'),{childList:true});syntheticMessages[0].text='Updated synthetic earlier paragraph';syntheticMessages.push({id:crypto.randomUUID(),role:'user',text:'Second peer arrival',sources:[]});});
+ await page.getByText('Second peer arrival',{exact:true}).waitFor({state:'attached',timeout:5500});
+ const result=await page.evaluate(()=>({removedMedia,anchorDelta:Math.abs(readerRow.getBoundingClientRect().top-readerTop)}));assert.equal(result.removedMedia,false);assert.ok(result.anchorDelta<2,JSON.stringify(result));
+});

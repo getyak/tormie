@@ -12,6 +12,11 @@ const mediaType = mime => mime.startsWith('video/') ? 'video' : mime.startsWith(
  * liveCaptions.start is an authenticated HOST bridge, never a raw browser WS.
  * It receives the active stream and must send 16kHz mono signed PCM, not blobs.
  */
+export function recordingMimeType({video=false}={}) {
+  const candidates=video?['video/webm;codecs=vp8,opus','video/mp4','video/webm']:['audio/mp4;codecs=mp4a.40.2','audio/mp4','audio/webm;codecs=opus','audio/webm'];
+  return candidates.find(type=>globalThis.MediaRecorder?.isTypeSupported?.(type));
+}
+
 export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile } = {}) {
   if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Capture requires an account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
@@ -176,8 +181,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: !!video });
       if (!current(bound, generation) || permission !== token) { stopTracks(stream); refreshIdentity(); return; }
       if (typeof MediaRecorder !== 'function') throw problem('capture_unavailable', 'Recording is unavailable here. Choose an original file instead.');
-      const candidates = video ? ['video/webm;codecs=vp8,opus', 'video/mp4', 'video/webm'] : ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'];
-      const mimeType = candidates.find(type => MediaRecorder.isTypeSupported?.(type));
+      const mimeType = recordingMimeType({video});
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       const session = { recorder, stream, bound, generation, chunks: [], cancelled: false, stopped: false, done: null, captionController: new AbortController(), bridge: null };
       recording = session; permission = null; caption = '';
