@@ -601,7 +601,13 @@ function renderModal() {
   let resultKey;
   const retainedForm = document.querySelector('#overlay form[data-cap-key]');
   if (value.type.startsWith('cap-')) {
-    ({title,body,footer}=capabilityModal({...app.state,capabilityBusy:app.capabilityBusy},value)); cls='cap-modal';
+    let presentation=value;
+    if(value.type==='cap-approval'){
+      const latest=app.state.runs.find(run=>run.id===value.runId)?.toolRequests?.find(request=>request.id===value.request?.id);
+      const unchanged=latest&&JSON.stringify([latest.arguments,latest.review])===JSON.stringify([value.request.arguments,value.request.review]);
+      presentation={...value,request:{...value.request,resolved:!unchanged||latest.status!=='awaiting_approval'}};
+    }
+    ({title,body,footer}=capabilityModal({...app.state,capabilityBusy:app.capabilityBusy},presentation)); cls='cap-modal';
   } else if(value.type==='research-source') {
     title='Original · version '+esc(value.ref.version);const result=value.result;
     body=value.loading?'<p class="muted">Reading this exact source…</p>':value.error?'<p class="notice error">'+esc(value.error)+'</p>':'<p class="small muted">'+(result.coordinate==='derived_transcript'?'Derived transcript':'Original text')+' · characters '+esc(result.range_codepoints?.[0])+'–'+esc(result.range_codepoints?.[1])+' of '+esc(result.total_codepoints)+'</p><div class="source-original">'+esc(result.text)+'</div>';
@@ -721,7 +727,7 @@ function rememberAbilities() {
 }
 function rememberCapabilityModal() {
   const form=document.querySelector('#overlay form'); if(!form?.matches?.('form')||!app.modal?.type.startsWith('cap-'))return;
-  const values={}; for(const [name,value] of new FormData(form)) {if(name==='token')continue;if(name==='requires'){values.requires||=[];values.requires.push(value);}else values[name]=value;}
+  const values={}; for(const [name,value] of new FormData(form)) {if(name==='token'||name==='client_secret')continue;if(name==='requires'){values.requires||=[];values.requires.push(value);}else values[name]=value;}
   values.requires||=[]; app.modal.values=values;
 }
 function refreshCapabilityValidity() {
@@ -736,7 +742,7 @@ async function capabilityMutation(operation,onSuccess) {
   const seq=++capabilitySequence,key=app.state.workspaceKey,generation=app.state.account.generation,modal=app.modal;
   const current=()=>seq===capabilitySequence&&key===app.state?.workspaceKey&&generation===app.state?.account?.generation;
   app.capabilityBusy=true;render();
-  try {const next=await operation();if(!current())return;updateState(next);onSuccess?.();if(app.modal===modal)app.modal=null;}
+  try {const next=await operation();if(!current())return;updateState(next);onSuccess?.(next);if(app.modal===modal)app.modal=null;}
   catch(error){if(!current())return;if(error.status===409){try{const latest=await api('state');if(current())updateState(latest);}catch{}}if(!current())return;if(modal&&app.modal===modal)modal.error=error.message;else toast(error.message);}
   finally {if(current()){app.capabilityBusy=false;render();}}
 }
@@ -754,11 +760,24 @@ async function submitCapabilityForm(form) {
     await capabilityMutation(()=>api('library/skills'+(values.id?'/'+values.id:''),input,values.id?'PATCH':'POST'),()=>toast(values.id?'New Skill version saved. Agent selections stay unchanged.':'Skill added to Library. Choose its Agents when ready.'));return;
   }
   if(form.getAttribute('id')==='cap-connection-form') {
-    const input={name:values.name,url:values.url,location:values.location,authType:values.authType,token:form.elements.token.value,id:values.id,expectedGeneration:values.expectedGeneration?Number(values.expectedGeneration):undefined};form.elements.token.value='';
-    await capabilityMutation(()=>api('library/connections'+(input.id?'/'+input.id:''),input,input.id?'PATCH':'POST'),()=>{toast('Connection checked. Select its tools for an Agent.');});return;
+    const input={name:values.name,url:values.url,location:values.location,authType:values.authType,token:form.elements.token.value,client_id:values.client_id,client_secret:form.elements.client_secret?.value,id:values.id,expectedGeneration:values.expectedGeneration?Number(values.expectedGeneration):undefined};form.elements.token.value='';if(form.elements.client_secret)form.elements.client_secret.value='';
+    await capabilityMutation(()=>api('library/connections'+(input.id?'/'+input.id:''),input,input.id?'PATCH':'POST'),next=>{openConnectionAuthorization(next);toast(next.authorization_url?'Continue authorization in your browser, then refresh Connections.':'Connection checked. Select its tools for an Agent.');});return;
   }
   if(form.getAttribute('id')==='cap-import-form')await capabilityMutation(()=>api('library/skills/import',{path:values.path}),()=>toast('Skill instructions imported. Scripts were not installed.'));
 }
+function openConnectionAuthorization(result) {
+  if(!result.authorization_url)return;
+  const url=new URL(result.authorization_url),origin=new URL(app.state.account.origin).origin;
+  if(url.origin!==origin||!url.pathname.startsWith('/api/v1/connections/')||url.username||url.password)throw new Error('The service authorization address could not be verified.');
+  const key=app.state.workspaceKey,generation=app.state.account.generation;
+  if(native)void nativeRequest('openExternal',{url:url.href}).then(response=>{if(key===app.state.workspaceKey&&generation===app.state.account.generation&&response?.error)toast(response.error);}).catch(error=>{if(key===app.state.workspaceKey&&generation===app.state.account.generation)toast(error.message);});
+  else window.open(url.href,'_blank','noopener,noreferrer');
+}
+window.addEventListener('focus',()=>{
+  if(app.state?.account?.status!=='signed_in'||app.page!=='library'||app.capabilityBusy)return;
+  const key=app.state.workspaceKey,generation=app.state.account.generation;
+  void api('library/refresh',{}).then(next=>{if(key===app.state?.workspaceKey&&generation===app.state?.account?.generation)updateState(next);}).catch(()=>{});
+});
 async function handleCapabilityAction(control) {
   if(app.capabilityBusy)return;
   const action=control.dataset.capAction;
@@ -769,11 +788,13 @@ async function handleCapabilityAction(control) {
     if(action==='new-skill')openCapabilityModal({type:'cap-skill'});
     if(action==='edit-skill')openCapabilityModal({type:'cap-skill',id:control.dataset.id,expectedVersion:Number(control.dataset.version)});
     if(action==='new-connection')openCapabilityModal({type:'cap-connection'});
+    if(action==='connect-gmail')await capabilityMutation(()=>api('library/connections',{preset_id:'gmail',name:'Gmail'}),next=>{openConnectionAuthorization(next);toast('Continue Gmail authorization in your browser, then refresh Connections.');});
+    if(action==='refresh-connections')await capabilityMutation(()=>api('library/refresh',{}),()=>toast('Account connections refreshed.'));
     if(action==='import-skill') {
       if(native){const key=app.state.workspaceKey,generation=app.state.account.generation;const result=await nativeRequest('chooseSkill');if(key!==app.state.workspaceKey||generation!==app.state.account.generation||!result?.path)return;openCapabilityModal({type:'cap-import',path:result.path});}
       else openCapabilityModal({type:'cap-import'});
     }
-    if(action==='check-connection')await capabilityMutation(()=>api('library/connections/'+control.dataset.id+'/check',{}),()=>{toast('Connection check finished.');});
+    if(action==='check-connection')await capabilityMutation(()=>api('library/connections/'+control.dataset.id+'/check',{}),next=>{openConnectionAuthorization(next);toast(next.authorization_url?'Continue authorization in your browser, then refresh Connections.':'Connection check finished.');});
     if(action==='disconnect-connection')await capabilityMutation(()=>api('library/connections/'+control.dataset.id,undefined,'DELETE'),()=>{toast('Disconnected. Agents can no longer call this service.');});
     if(action==='update-skill-binding'){rememberAbilities();const draft=abilityDraft(control.dataset.agentId),binding=draft.skills.find(item=>item.id===control.dataset.id);if(binding){binding.version=Number(control.dataset.version);draft.dirty=true;}render();}
     if(action==='repair-dependency') {

@@ -101,6 +101,7 @@ export function setAgentCapabilities(store,id,input) {
   const row=findConnection(store,binding.id),tools=unique(binding.tools||[],100,'tools'),autoApprovedTools=unique(binding.autoApprovedTools||[],100,'automatic approvals');
   if(['codex','claude'].includes(agent.kind)&&tools.length)fail('This Agent supports conversation and instruction Skills. Use Pi for file and service tools.');
   if(tools.some(name=>!row.tools.some(tool=>tool.name===name)))fail('Choose tools actually discovered from this connection.');
+  if(autoApprovedTools.some(name=>name==='gmail_send_message'||row.tools.find(tool=>tool.name===name)?.requiresConfirmation))fail('This tool always requires review.');
   if(autoApprovedTools.some(name=>!tools.includes(name)))fail('Automatic approval must use selected tools only.');
   if(row.kind==='workspace'&&autoApprovedTools.length)fail('File tool permissions belong to this workspace.');
   if(row.kind==='cards'){
@@ -108,7 +109,7 @@ export function setAgentCapabilities(store,id,input) {
    if(autoApprovedTools.includes('tormie_collection_save'))fail('Collection saves always require review.');
    return {id:row.id,tools,autoApprovedTools,scope:binding.scope||'selected',allowCollectionSave:binding.allowCollectionSave===true&&tools.includes('tormie_collection_save')};
   }
-  return {id:row.id,tools,autoApprovedTools};
+  return {id:row.id,tools,autoApprovedTools,...(row.accountOwned?{grantRevision:binding.grantRevision}:{})};
  });
  const next={skills,connections};
  if(JSON.stringify(agent.capabilities)!==JSON.stringify(next)) {agent.capabilities=next;agent.tools=connections.find(x=>x.id==='workspace-files')?.tools||[];agent.revision++;}
@@ -126,8 +127,8 @@ export function agentAbilities(store,agent) {
 }
 export function publicLibrary(store) {
  initializeCapabilities(store);
- return {skills:store.data.capabilityLibrary.skills.map(skill=>({...skill.versions.at(-1),id:skill.id,kind:skill.kind,usedBy:store.data.agents.flatMap(agent=>(agent.capabilities?.skills||[]).filter(x=>x.id===skill.id&&x.enabled).map(x=>({id:agent.id,name:agent.name,version:x.version})))})),
- connections:store.data.capabilityLibrary.connections.map(({id,name,kind,url,location,authType,status,tools,checkedAt,error,generation})=>({id,name,kind,url,location,authType,status,tools,checkedAt,error,generation,usedBy:store.data.agents.filter(agent=>agent.capabilities?.connections.some(x=>x.id===id&&x.tools.length)).map(agent=>({id:agent.id,name:agent.name}))}))};
+ return {gmail:store.data.capabilityLibrary.gmail,accountStatus:store.data.capabilityLibrary.accountStatus,skills:store.data.capabilityLibrary.skills.map(skill=>({...skill.versions.at(-1),id:skill.id,kind:skill.kind,usedBy:store.data.agents.flatMap(agent=>(agent.capabilities?.skills||[]).filter(x=>x.id===skill.id&&x.enabled).map(x=>({id:agent.id,name:agent.name,version:x.version})))})),
+ connections:store.data.capabilityLibrary.connections.map(({id,name,kind,url,location,authType,status,tools,checkedAt,error,generation,accountOwned,provider,account})=>({id,name,kind,url,location,authType,status,tools,checkedAt,error,generation,accountOwned,provider,account,usedBy:store.data.agents.filter(agent=>agent.capabilities?.connections.some(x=>x.id===id&&x.tools.length)).map(agent=>({id:agent.id,name:agent.name}))}))};
 }
 export function freezeCapabilities(store,agent) {
  const abilities=agentAbilities(store,agent);const blocked=abilities.skills.find(x=>x.enabled&&x.status!=='ready');if(blocked)fail(blocked.reason,409);

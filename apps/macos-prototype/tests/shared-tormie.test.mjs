@@ -97,3 +97,10 @@ test('direct Tormie messages use their own account conversation with no fabricat
  await f.bridge.execute(run,f.store,1);
  assert.equal(run.status,'completed');assert.deepEqual(f.calls.find(x=>x.path==='messages').body.sources,[]);assert.equal(f.calls.find(x=>x.path==='messages').body.text,'A direct synthetic question.');assert.equal(f.calls.filter(x=>x.path==='conversations').length,1);assert.equal(f.calls.filter(x=>x.path==='agents/tormie/conversation').length,0);assert.equal(f.store.data.records.length,0);
 });
+
+test('card grant refresh preserves independent account service grants and review snapshots',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const agent=f.store.data.agents.find(x=>x.id==='tormie');agent.capabilities.connections.push({id:'account-gmail',tools:['gmail_search'],autoApprovedTools:[]});
+ f.account.signedInRequest=async()=>({grant:{generation:1,enabled:false,tools:[],scope:{kind:'selected'}}});await f.bridge.refreshCardGrant(f.store,1,agent);assert.equal(agent.capabilities.connections.some(x=>x.id==='account-gmail'),true);
+ const run={threadId:'none'},review={type:'email',bcc:['synthetic@example.com'],body:'Exact synthetic'};f.bridge.applyReply({tool_requests:[{id:'c',review}]},run,f.store);assert.deepEqual(run.toolRequests[0].review,review);
+});
+test('account service grants advertise tool UI even when Tormie has no card grant',async()=>{const f=fixture();await f.bridge.refresh(f.store,1);f.store.data.capabilityLibrary={connections:[{id:'gmail',accountOwned:true,status:'connected'}]};const agent=f.store.data.agents.find(x=>x.id==='tormie');agent.cardToolsAvailable=false;agent.capabilities.connections.push({id:'gmail',tools:['gmail_search'],autoApprovedTools:[]});const {run}=runFixture(f);await f.bridge.execute(run,f.store,1);assert.equal(f.calls.find(x=>x.path==='messages').chatTools,true);});

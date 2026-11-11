@@ -16,6 +16,7 @@ import { discoverLocalHarnesses } from './local-harnesses.mjs';
 import { initializeCapabilities, createSkill, updateSkill, importSkill, createConnection, findConnection, replaceConnectionDiscovery, disconnectConnection, setAgentCapabilities, freezeCapabilities, validateFrozenCapabilities } from './capability-library.mjs';
 import { ConnectionOperations } from './connection-operations.mjs';
 import { CapabilityRuntime } from './capability-runtime.mjs';
+import {AccountConnections,requiresReview} from './account-connections.mjs';
 import { MCPService } from './mcp-service.mjs';
 import { SessionVault } from './session-vault.mjs';
 import { AccountSync } from './account-sync.mjs';
@@ -55,8 +56,9 @@ function serviceClient(ownerStore) {
   if (!capabilityClients.has(ownerStore)) capabilityClients.set(ownerStore, new MCPService({ secretStore: { read: connection => connection.authType === 'bearer' ? connectionSecret(ownerStore, connection.id, 'read') : {} } }));
   return capabilityClients.get(ownerStore);
 }
+const accountConnections = new AccountConnections({account,publish});
 const cards = new CardConnection({account,definitions:cardDefinitions});
-const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) => store === ownerStore && account.epoch === epoch && ['demo','signed_in'].includes(account.status), publish, validate:(ownerStore,context)=>cards.validateTurn(ownerStore,context), call: (connection, input, ownerStore, context) => connection.kind === 'cards' ? cards.call(connection,input,ownerStore,context) : serviceClient(ownerStore).call(connection, input) });
+const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) => store === ownerStore && account.epoch === epoch && ['demo','signed_in'].includes(account.status), publish, prepare:(connection,input,ownerStore,context)=>accountConnections.prepare(connection,input,ownerStore,context), cancel:(connection,input,ownerStore,context)=>accountConnections.call(connection,input,ownerStore,context), validate:(ownerStore,context)=>cards.validateTurn(ownerStore,context), call: (connection, input, ownerStore, context) => connection.accountOwned ? accountConnections.call(connection,input,ownerStore,context) : connection.kind === 'cards' ? cards.call(connection,input,ownerStore,context) : serviceClient(ownerStore).call(connection, input) });
 
 const sharedTormie = new SharedTormie({account,publish});
 
@@ -69,7 +71,7 @@ function snapshot() {
 function publish(targetStore = store) {
   targetStore.save(); if (targetStore !== store) return;
   const data = snapshot();
-  if (account.status === 'signed_in' && account.store === store) void sharedTormie.refresh(store, account.epoch);
+  if (account.status === 'signed_in' && account.store === store) { void sharedTormie.refresh(store, account.epoch); void accountConnections.refresh(store,account.epoch).then(()=>capabilityRuntime.reconcile(store)); }
   for (const peer of peers) {
     if (peer.key !== account.workspaceKey || peer.epoch !== account.epoch) {
       peer.response.write('event: workspace_changed\ndata: ' + JSON.stringify({ account: account.public() }) + '\n\n'); peer.response.end(); peers.delete(peer); continue;
@@ -381,12 +383,14 @@ async function route(method, path, input, query, context) {
     const result=await account.signedInRequest('card-tools/call',{method:'POST',body:{name:'tormie_collection_save',arguments:{title:input.title,draft,expected_revision:input.expected_revision??0,reviewed:true,...(input.collection_id?{collection_id:input.collection_id}:{})},scope:{kind:'selected',refs:refs.map(({record_id,version})=>({record_id,version}))},approved:true},receipt:validText(input.receipt,'Save identity',150)},context.epoch);
     if(!current())throw error('The workspace changed.',409);store.data.collections||=[];const collection=result.result?.collection;if(collection){store.data.collections=store.data.collections.filter(x=>x.id!==collection.id);store.data.collections.unshift(collection);publish();}return result;
   }
-  if (method === 'GET' && path === '/api/library') return snapshot();
+  if (method === 'GET' && path === '/api/library') {await accountConnections.refresh(store,context.epoch,{force:true});return snapshot();}
+  if(method==='POST'&&path==='/api/library/refresh'){await accountConnections.refresh(store,context.epoch,{force:true});if(!current())throw error('The workspace changed.',409);capabilityRuntime.reconcile(store);return snapshot();}
   if (method === 'POST' && path === '/api/library/skills') { createSkill(store, input); publish(); return snapshot(); }
   if (method === 'POST' && path === '/api/library/skills/import') { importSkill(store, input.path); publish(); return snapshot(); }
   const skillMatch = path.match(/^\/api\/library\/skills\/([^/]+)$/);
   if (method === 'PATCH' && skillMatch) { updateSkill(store, skillMatch[1], input); publish(); return snapshot(); }
   if (method === 'POST' && path === '/api/library/connections') {
+    if(account.status==='signed_in'&&input.location!=='local'){const result=await accountConnections.create(store,context.epoch,input);return {...snapshot(),...result};}
     const client = serviceClient(store); client.validate({ ...input, id: randomUUID(), tools: [] });
     if (input.authType === 'bearer' && (typeof input.token !== 'string' || !input.token || input.token.length > 8192 || /[\s\x00-\x1f\x7f]/.test(input.token))) throw error('Enter a valid access token.');
     rejectTokenMetadata(input.token, input.name, input.url);
@@ -412,6 +416,8 @@ async function route(method, path, input, query, context) {
     } finally { operation.finish(); }
     publish(); return snapshot();
   }
+  const accountConnectionMatch=path.match(/^\/api\/library\/connections\/([^/]+)(?:\/(check))?$/);
+  if(accountConnectionMatch){const row=store.data.capabilityLibrary.connections.find(x=>x.id===accountConnectionMatch[1]);if(row?.accountOwned&&['POST','PATCH','DELETE'].includes(method)){const result=await accountConnections.manage(store,context.epoch,row,method,input);capabilityRuntime.reconcile(store);return {...snapshot(),...result};}}
   const connectionMatch = path.match(/^\/api\/library\/connections\/([^/]+)(?:\/(check))?$/);
   if (connectionMatch && method === 'PATCH' && !connectionMatch[2]) {
     const connection=findConnection(store,connectionMatch[1]);
@@ -445,7 +451,20 @@ async function route(method, path, input, query, context) {
   }
   if (connectionMatch && method === 'DELETE' && !connectionMatch[2]) { connectionOperations.invalidate(store, connectionMatch[1]); const connection = disconnectConnection(store, connectionMatch[1]); capabilityRuntime.reconcile(store); publish(); if (connection.authType === 'bearer') await connectionSecret(store, connection.id, 'clear'); if (!current()) throw error('The workspace changed.',409); return snapshot(); }
   const abilitiesMatch = path.match(/^\/api\/agents\/([^/]+)\/capabilities$/);
-  if (abilitiesMatch && method === 'PATCH') { if (store.require('agents',abilitiesMatch[1]).kind === 'tormie') { await sharedTormie.saveCardGrant(store,context.epoch,input); return snapshot(); } setAgentCapabilities(store, abilitiesMatch[1], input); capabilityRuntime.reconcile(store); publish(); return snapshot(); }
+  if (abilitiesMatch && method === 'PATCH') {
+    const agent=store.require('agents',abilitiesMatch[1]);if(input.expectedRevision!==agent.revision)throw error('This Agent setup changed. Reopen abilities before saving.',409);
+    const safe=structuredClone(input);for(const binding of safe.connections||[]){const row=store.data.capabilityLibrary.connections.find(x=>x.id===binding.id);binding.autoApprovedTools=(binding.autoApprovedTools||[]).filter(name=>!requiresReview(row?.tools.find(x=>x.name===name)));}
+    if(agent.kind==='tormie'){
+      if(safe.skills?.length||safe.connections?.some(x=>x.id!=='tormie-cards'&&!store.data.capabilityLibrary.connections.some(row=>row.id===x.id&&row.accountOwned)))throw error('Tormie uses account connections and its account Skills.');
+      if(agent.cardToolsAvailable||safe.connections?.some(x=>x.id==='tormie-cards'))await sharedTormie.saveCardGrant(store,context.epoch,safe);
+      await accountConnections.saveGrants(store,context.epoch,agent,safe);await accountConnections.refresh(store,context.epoch,{force:true});
+    }else{
+      const staging={...store,data:structuredClone(store.data),require(collection,id){return this.data[collection].find(x=>x.id===id);}};setAgentCapabilities(staging,agent.id,safe);
+      if(account.status==='signed_in')await accountConnections.saveGrants(store,context.epoch,agent,safe);
+      if(!current())throw error('The workspace changed.',409);setAgentCapabilities(store,agent.id,safe);if(account.status==='signed_in')await accountConnections.refresh(store,context.epoch,{force:true});
+    }
+    if(!current())throw error('The workspace changed.',409);capabilityRuntime.reconcile(store);publish();return snapshot();
+  }
   const decisionMatch = path.match(/^\/api\/runs\/([^/]+)\/tools\/([^/]+)\/decision$/);
   if (decisionMatch && method === 'POST') { const run=store.require('runs',decisionMatch[1]); if(store.require('agents',run.agentId).kind==='tormie')await sharedTormie.decide(run,store,context.epoch,decisionMatch[2],input.approved);else capabilityRuntime.decide(store, decisionMatch[1], decisionMatch[2], input.approved); return snapshot(); }
   if (method === 'GET' && path === '/api/records/tags') return readTagCatalog({account,store,epoch:context.epoch});
@@ -475,7 +494,7 @@ async function route(method, path, input, query, context) {
     const run = admit(sample, agent, { receipt: 'example-' + agent.id + '-' + sample.id });
     return { recordId: sample.id, threadId: run.threadId, runId: run.id, state: snapshot() };
   }
-  if (method === 'POST' && path === '/api/agents/tormie/refresh') { await sharedTormie.refresh(store, context.epoch, {force:true}); return snapshot(); }
+  if (method === 'POST' && path === '/api/agents/tormie/refresh') { await sharedTormie.refresh(store, context.epoch, {force:true}); await accountConnections.refresh(store,context.epoch,{force:true}); return snapshot(); }
   if (method === 'GET' && path === '/api/state') return snapshot();
   if (method === 'PATCH' && path === '/api/preferences') {
     if(!['demo','signed_in'].includes(account.status))throw error('Open your workspace before changing settings.',401);

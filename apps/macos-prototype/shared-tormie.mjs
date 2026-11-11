@@ -33,13 +33,15 @@ export class SharedTormie {
    if(!grant||!Number.isSafeInteger(grant.generation)||!Array.isArray(grant.tools)||!['selected','library'].includes(grant.scope?.kind))throw fail('Card tool setup could not be verified.');
    if(agent.accountCardGrant&&agent.accountCardGrant.generation!==grant.generation)agent.revision++;
    agent.accountCardGrant=grant;agent.cardToolsAvailable=true;
-   agent.capabilities={skills:[],connections:[{id:'tormie-cards',tools:grant.enabled?grant.tools:[],autoApprovedTools:grant.enabled?grant.tools.filter(x=>x!=='tormie_collection_save'):[],scope:grant.scope.kind,allowCollectionSave:grant.allow_collection_save===true}]};
+   const binding={id:'tormie-cards',tools:grant.enabled?grant.tools:[],autoApprovedTools:grant.enabled?grant.tools.filter(x=>x!=='tormie_collection_save'):[],scope:grant.scope.kind,allowCollectionSave:grant.allow_collection_save===true};
+   const connections=(agent.capabilities?.connections||[]).map(row=>row.id==='tormie-cards'?binding:row);if(!connections.some(row=>row.id==='tormie-cards'))connections.push(binding);
+   agent.capabilities={skills:agent.capabilities?.skills||[],connections};
   } catch(error){this.assert(store,epoch);agent.cardToolsAvailable=false;}
  }
  async saveCardGrant(store,epoch,input) {
   this.assert(store,epoch);const agent=store.data.agents.find(x=>x.id==='tormie');
   if(!agent||input.expectedRevision!==agent.revision)throw fail('Tormie setup changed. Reopen abilities before saving.');
-  if(input.skills?.length||input.connections?.some(x=>x.id!=='tormie-cards'))throw fail('Local Skills and services belong to a personal Agent.');
+  if(input.skills?.length||input.connections?.some(x=>x.id!=='tormie-cards'&&!store.data.capabilityLibrary?.connections.some(row=>row.id===x.id&&row.accountOwned)))throw fail('Local Skills and services belong to a personal Agent.');
   const binding=input.connections?.find(x=>x.id==='tormie-cards');
   const {grant}=await this.account.signedInRequest('agents/tormie/card-tools',{method:'PATCH',receipt:'mac-card-grant-'+randomUUID(),body:{expected_generation:agent.accountCardGrant?.generation??0,enabled:!!binding?.tools.length,tools:binding?.tools||[],scope:{kind:binding?.scope==='library'?'library':'selected',...(binding?.scope==='library'?{}:{refs:[]})},allow_collection_save:binding?.allowCollectionSave===true}},epoch);
   this.assert(store,epoch);agent.accountCardGrant=grant;await this.refreshCardGrant(store,epoch,agent);agent.revision++;this.publish(store);
@@ -69,7 +71,7 @@ export class SharedTormie {
   run.remoteRequest ||= {id:randomUUID(),agent_id:'tormie',conversation_id:thread.remoteConversationId,text:(run.followup||run.requestText||defaultCardRequest)+(language?'\n\nReply language preference: '+language:''),sources:thread.direct?[]:[{record_id:thread.recordId,version:thread.recordVersion,quote:thread.originalText,purpose:'reference'}],request_ai:true};
   this.activity(run,'Shared with Tormie',thread.direct?'Direct conversation · account setup selected by the service':'Original · version '+thread.recordVersion+' · account setup selected by the service');this.publish(store);
   let admitted;
-  try {admitted=await this.account.signedInRequest('messages',{method:'POST',body:run.remoteRequest,receipt:'mac-tormie-message-'+run.id,chatTools:agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true},epoch);}
+  try {admitted=await this.account.signedInRequest('messages',{method:'POST',body:run.remoteRequest,receipt:'mac-tormie-message-'+run.id,chatTools:agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true||agent.capabilities?.connections.some(grant=>grant.tools.length&&store.data.capabilityLibrary?.connections.some(row=>row.id===grant.id&&row.accountOwned&&row.status==='connected'))},epoch);}
   catch(error){if(!this.current(store,epoch)){run.status='interrupted';throw fail('The account changed. The account request may still finish remotely.');}run.status='interrupted';throw fail('The request was not confirmed. Check the account conversation before asking again; it has not been retried.');}
   this.assert(store,epoch);this.verify(admitted.run,run);run.remoteRunId=admitted.run.id;this.publish(store);
   if(run.status==='cancel_requested'||!store.data.agents.find(x=>x.id==='tormie')?.enabled){await this.cancel(run,store,epoch);return;}
@@ -89,7 +91,7 @@ export class SharedTormie {
   }
  }
  applyReply(remote,run,store){
-  run.toolRequests=(Array.isArray(remote.tool_requests)?remote.tool_requests:[]).map(item=>({id:item.id,connectionId:item.connection_id,connectionName:item.service,name:item.tool,arguments:item.arguments,status:item.status==='complete'?'completed':item.status,result:item.result,error:item.error,remote:true}));
+  run.toolRequests=(Array.isArray(remote.tool_requests)?remote.tool_requests:[]).map(item=>({id:item.id,connectionId:item.connection_id,connectionName:item.service,name:item.tool,arguments:item.arguments,review:structuredClone(item.review),status:item.status==='complete'?'completed':item.status,result:item.result,error:item.error,remote:true}));
   run.accountSpaceVersion=Number.isSafeInteger(remote.space_version)?remote.space_version:null;
   run.memorySources=(Array.isArray(remote.memory_sources)?remote.memory_sources:[]).slice(0,128).filter(ref=>uuid(ref.record_id)&&Number.isSafeInteger(ref.version)&&ref.version>0&&typeof ref.quote==='string').map(({record_id,version,quote,source_hash,coordinate,kind})=>({record_id,version,quote:quote.slice(0,16000),...(source_hash?{source_hash}:{}),...(coordinate?{coordinate}:{}),...(kind?{kind}:{})}));
   run.memorySourcesRedacted=remote.memory_sources_redacted===true;

@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
+import {requiresReview} from './account-connections.mjs';
 
 const liveStates=new Set(['starting','running','awaiting_approval']);
 const failure=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -9,8 +10,8 @@ const denied=()=>({isError:true,content:[{type:'text',text:'This service tool ca
  * active run. The public UI decides the immutable request, never a model-supplied
  * approval flag. Frozen grants are always intersected with current authority. */
 export class CapabilityRuntime {
- constructor({current,publish,call,validate,approvalTimeoutMs=90000}) {
-  this.current=current;this.publish=publish;this.call=call;this.validate=validate;this.approvalTimeoutMs=approvalTimeoutMs;
+ constructor({current,publish,call,prepare,cancel,validate,approvalTimeoutMs=90000}) {
+  this.current=current;this.publish=publish;this.call=call;this.prepare=prepare;this.cancel=cancel;this.validate=validate;this.approvalTimeoutMs=approvalTimeoutMs;
   this.tokens=new Map();this.threadTokens=new Map();this.active=new Map();this.pending=new Map();this.calls=new Map();
  }
  register(threadId,context) {
@@ -38,12 +39,13 @@ export class CapabilityRuntime {
   const grant=agent.capabilities?.connections.find(x=>x.id===input.connectionId);
   const connection=store.data.capabilityLibrary.connections.find(x=>x.id===input.connectionId);
   if(!frozen||!grant?.tools.includes(input.name))throw failure('This service tool is not allowed by the current Agent permission.');
+  if(frozen.grantRevision!==undefined&&frozen.grantRevision!==grant.grantRevision)throw failure('This service grant changed. Start a new conversation with the current setup.');
   const tool=frozen.tools.find(x=>x.name===input.name);
   if(!tool)throw failure('This service tool was not included in this run’s permission.');
   if(!connection||connection.status!=='connected')throw failure('This connection is no longer available. Reconnect it before another call.');
   const currentTool=connection.tools.find(x=>x.name===input.name);
   if(connection.generation!==frozen.generation||currentTool?.schemaHash!==tool.schemaHash)throw failure('This service tool changed. Review its schema and grant again.');
-  return {...context,connection,tool,autoApproved:frozen.autoApprovedTools.includes(input.name)&&grant.autoApprovedTools.includes(input.name)};
+  return {...context,connection,tool,autoApproved:!requiresReview(tool)&&!requiresReview(currentTool)&&frozen.autoApprovedTools.includes(input.name)&&grant.autoApprovedTools.includes(input.name),authority:fingerprint({agentRevision:agent.revision,grant,generation:connection.generation,schemaHash:currentTool.schemaHash,source:context.run.direct?null:store.data.records.find(x=>x.id===context.run.recordId)})};
  }
  describe(token,input) {
   const {connection,tool}=this.service(token,input);
@@ -70,7 +72,17 @@ export class CapabilityRuntime {
   const {run,store}=initial;
   const request={id:randomUUID(),callId:input.callId,connectionId:input.connectionId,connectionName:initial.connection.name,name:input.name,arguments:structuredClone(input.arguments),schemaHash:initial.tool.schemaHash,fingerprint:identity,status:'awaiting_approval',createdAt:new Date().toISOString()};
   run.toolRequests.push(request);
+  const recheck=()=>{const latest=this.service(token,input);if(latest.authority!==initial.authority)throw failure('The source or Agent grant changed. Review this call again.');return latest;};
   try {
+   if(initial.connection.accountOwned){
+    if(!this.prepare)throw failure('The account service broker is unavailable.');request.status='preparing';this.publish(store);
+    const prepared=await this.prepare(initial.connection,{name:request.name,arguments:structuredClone(request.arguments),requestId:request.id,signal:initial.controller.signal},store,{run,epoch:initial.epoch});
+    const latest=recheck();if(typeof prepared?.callId!=='string')throw failure('The account call could not be prepared.');
+    const grant=latest.agent.capabilities.connections.find(x=>x.id===input.connectionId);
+    if(prepared.generation!==undefined&&prepared.generation!==latest.connection.generation||prepared.schemaHash!==undefined&&prepared.schemaHash!==request.schemaHash||prepared.grantRevision!==undefined&&prepared.grantRevision!==grant.grantRevision)throw failure('The account service schema or grant changed. Refresh abilities before another run.');
+    request.preparedCallId=prepared.callId;request.review=structuredClone(prepared.review);request.generation=prepared.generation;request.grantRevision=prepared.grantRevision;request.status='awaiting_approval';
+    if(request.name==='gmail_send_message'&&request.review?.type!=='email')throw failure('This send request has no verified email review.');
+   }
    if(!initial.autoApproved) {
     run.status='awaiting_approval';
     const approved=await new Promise((resolve,reject)=>{
@@ -78,13 +90,14 @@ export class CapabilityRuntime {
      this.pending.set(request.id,{run,store,token,input,resolve:value=>{clearTimeout(timer);this.pending.delete(request.id);resolve(value);},reject:error=>{clearTimeout(timer);this.pending.delete(request.id);reject(error);}});
      this.publish(store);
     });
-    if(!approved){request.status='declined';request.result=denied();return request.result;}
+    if(!approved){request.status='declined';if(request.preparedCallId)await this.cancel?.(initial.connection,{preparedCallId:request.preparedCallId},store,{run,epoch:initial.epoch,reviewed:true,approved:false});request.result=denied();return request.result;}
    }
-   const current=this.service(token,input);
+   if(initial.connection.accountOwned)await this.validateContext(token,input);
+   const current=recheck();
    if(!initial.autoApproved&&request.status!=='approved')throw failure('This exact tool request has not been approved.');
    if(initial.autoApproved&&!current.autoApproved)throw failure('The automatic tool grant changed. Review this call again.');
    request.status='dispatching';request.dispatchedAt=new Date().toISOString();run.status='running';this.publish(store);
-   const result=await this.call(current.connection,{name:input.name,arguments:request.arguments,expectedSchemaHash:request.schemaHash,signal:current.controller.signal,isCurrent:()=>{try{const latest=this.service(token,input);return !initial.autoApproved||latest.autoApproved;}catch{return false;}}},store,{run,epoch:current.epoch,reviewed:!initial.autoApproved&&request.status==='dispatching',requestId:request.id});
+   const result=await this.call(current.connection,{name:input.name,arguments:request.arguments,expectedSchemaHash:request.schemaHash,preparedCallId:request.preparedCallId,signal:current.controller.signal,isCurrent:()=>{try{const latest=recheck();return !initial.autoApproved||latest.autoApproved;}catch{return false;}}},store,{run,epoch:current.epoch,reviewed:!initial.autoApproved&&request.status==='dispatching',requestId:request.id});
    this.context(token,input.runId);request.status='completed';request.result=result;request.finishedAt=new Date().toISOString();return result;
   } catch(error) {
    request.status=error.code==='connection_call_uncertain'||request.status==='dispatching'&&!error.code?'uncertain':request.status==='expired'?'expired':'blocked';

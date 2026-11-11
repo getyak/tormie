@@ -10,7 +10,7 @@ function fixture(options={}) {
  const store={data:{agents:[agent],records:[{id:'record'}],capabilityLibrary:{connections:[connection]},runs:[]},save(){}};
  const profile={tools:['read'],capabilitySnapshot:{connections:[{...structuredClone(grant),generation:1,tools:[structuredClone(tool)]}]}};
  const run={id:'run',threadId:'thread',agentId:'a',recordId:'record',status:'running',profile,toolRequests:[]};store.data.runs.push(run);
- const runtime=new CapabilityRuntime({current:()=>current,publish:()=>{},call:async(...args)=>{calls++;return options.call?options.call(...args):{content:[{type:'text',text:'Actual synthetic result'}]};},approvalTimeoutMs:options.timeout||200});
+ const runtime=new CapabilityRuntime({current:()=>current,publish:()=>{},call:async(...args)=>{calls++;return options.call?options.call(...args):{content:[{type:'text',text:'Actual synthetic result'}]};},prepare:options.prepare,validate:options.validate,approvalTimeoutMs:options.timeout||200});
  const token=runtime.register('thread',{profile,store,epoch:1});runtime.begin(run,store,1);
  const input={runId:'run',callId:'call-one',connectionId:'service',name:'lookup',arguments:{query:'synthetic'}};
  return {runtime,token,input,run,store,agent,connection,get calls(){return calls;},stale(){current=false;}};
@@ -81,3 +81,18 @@ test('direct chats validate their owned run without a fabricated record and reta
  f.agent.enabled=false;await assert.rejects(f.runtime.validateContext(f.token,{runId:f.run.id}),/Agent|available/);f.runtime.end(f.run);
  const g=fixture();g.store.data.records=[];await assert.rejects(g.runtime.validateContext(g.token,{runId:g.run.id}),/original|available/);g.runtime.end(g.run);
 });
+
+test('account preparation freezes trusted review before approval and rechecks async ownership and grants',async()=>{
+ let release;const gate=new Promise(resolve=>release=resolve);const f=fixture({prepare:async()=>{await gate;return {callId:'durable',review:{type:'email',body:'Exact synthetic body'}};}});f.connection.accountOwned=true;
+ const pending=f.runtime.invoke(f.token,f.input);assert.equal(f.run.toolRequests[0].status,'preparing');assert.equal(f.calls,0);f.agent.capabilities.connections[0].tools=[];release();await assert.rejects(pending,/permission|grant|allowed/i);assert.equal(f.calls,0);f.runtime.close();
+});
+test('Gmail send ignores forged automatic grants and forwards its prepared receipt after review',async()=>{
+ const f=fixture({auto:true,prepare:async()=>({callId:'durable',review:{type:'email',body:'Exact synthetic body'}}),call:async(_connection,options,_store,context)=>{assert.equal(options.preparedCallId,'durable');assert.equal(context.reviewed,true);return {content:[]};}});f.connection.accountOwned=true;f.connection.tools[0].name='gmail_send_message';f.run.profile.capabilitySnapshot.connections[0].tools[0].name='gmail_send_message';f.agent.capabilities.connections[0].tools=['gmail_send_message'];f.agent.capabilities.connections[0].autoApprovedTools=['gmail_send_message'];f.run.profile.capabilitySnapshot.connections[0].autoApprovedTools=['gmail_send_message'];f.input.name='gmail_send_message';
+ const pending=f.runtime.invoke(f.token,f.input);await new Promise(resolve=>setImmediate(resolve));assert.equal(f.calls,0);assert.equal(f.run.status,'awaiting_approval');assert.equal(f.run.toolRequests[0].review.body,'Exact synthetic body');f.runtime.decide(f.store,'run',f.run.toolRequests[0].id,true);await pending;assert.equal(f.calls,1);f.runtime.close();
+});
+for(const change of ['owner','source','schema','grant revision'])test('account preparation rejects a changed '+change+' before it can display approval or dispatch',async()=>{
+ let release;const gate=new Promise(resolve=>release=resolve);const f=fixture({prepare:async()=>{await gate;return {callId:'durable',review:{type:'email'}};}});f.connection.accountOwned=true;
+ const pending=f.runtime.invoke(f.token,f.input);if(change==='owner')f.stale();if(change==='source')f.store.data.records[0].text='Synthetic explicit later edit';if(change==='schema')f.connection.tools[0].schemaHash='new';if(change==='grant revision')f.agent.capabilities.connections[0].grantRevision=2;release();await assert.rejects(pending,/active|source|grant|schema|changed/);assert.equal(f.calls,0);assert.equal(f.runtime.pending.size,0);f.runtime.close();
+});
+test('a service prepare receipt with a different schema cannot substitute a newer tool under an older run grant',async()=>{const f=fixture({prepare:async()=>({callId:'durable',generation:1,schemaHash:'different-schema'})});f.connection.accountOwned=true;await assert.rejects(f.runtime.invoke(f.token,f.input),/schema|changed/);assert.equal(f.calls,0);assert.equal(f.runtime.pending.size,0);f.runtime.close();});
+test('an older conversation cannot reuse a service grant after its independent revision changes',async()=>{const f=fixture({auto:true});f.run.profile.capabilitySnapshot.connections[0].grantRevision=1;f.agent.capabilities.connections[0].grantRevision=2;await assert.rejects(f.runtime.invoke(f.token,f.input),/grant|changed/);assert.equal(f.calls,0);f.runtime.close();});
