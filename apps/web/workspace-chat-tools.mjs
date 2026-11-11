@@ -15,14 +15,35 @@ function resultSources(value) {
 
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
-export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, onOriginal }) {
-  const runs = new Map(), keys = new Map(), busy = new Set(), errors = new Map();
+export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, onOriginal, onChange }) {
+  const runs = new Map(), keys = new Map(), busy = new Set(), errors = new Map(), decisions = new Map();
   let disposed = false;
   const labels = { pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
-  function render() {
+  async function decide(id, approved) {
+    if (disposed || busy.has(id) || !isCurrent() || (decisions.has(id) && decisions.get(id) !== approved)) return;
+    const run = [...runs.values()].find(run => run.tool_requests?.some(item => run.id + ':' + item.id === id));
+    const item = run?.tool_requests?.find(item => run.id + ':' + item.id === id);
+    if (!item || !['pending','awaiting_approval'].includes(item.status)) return;
+    const mail=item.tool==='gmail_send_message',preview=mail&&/^[a-f0-9]{64}$/.test(item.review_digest)?emailReview(item.review):null;
+    if (approved && mail && !preview) return;
+    decisions.set(id,approved);
+    const identity=id+':'+approved;
+    busy.add(id); errors.delete(id); render();
+    try {
+      if(getDecisionKey)keys.set(identity,await getDecisionKey(run,item,approved));else if(!keys.has(identity))keys.set(identity,crypto.randomUUID());
+      if(disposed||!isCurrent())return;
+      const result=await request('/runs/'+encodeURIComponent(run.id)+'/tools/'+encodeURIComponent(item.id)+'/decision',{method:'POST',body:{approved,...(approved&&mail&&preview?{confirmation:{type:'email_send',review_digest:item.review_digest}}:{})},idempotencyKey:keys.get(identity)});
+      if(!disposed&&isCurrent()) { if(result.run?.id!==run.id)throw new Error('The service returned a different tool run. Refresh before deciding again.');accept(result.run);await onRun(result.run); }
+    } catch(error) {
+      if(!disposed&&isCurrent())errors.set(id,error.message+' Refresh to check the current decision. Retrying reuses this decision.');
+    } finally { busy.delete(id);render(); }
+  }
+  function render(authoritative = false) {
     if (disposed || !isCurrent()) return;
+    if(onChange)onChange([...runs.values()].map(run=>({...run,tool_requests:(run.tool_requests||[]).filter(item=>item.tool!=='gmail_send_message')})),{busy,errors,decisions},authoritative);
     const ids = new Set();
     for (const run of runs.values()) for (const item of run.tool_requests || []) {
+      if(onChange && item.tool!=='gmail_send_message')continue;
       const id = run.id + ':' + item.id; ids.add(id);const sources=resultSources(item.result);
       const mail=item.tool==='gmail_send_message',preview=mail&&/^[a-f0-9]{64}$/.test(item.review_digest)?emailReview(item.review):null,pending=['pending','awaiting_approval'].includes(item.status);
       let card = [...root.children].find(node => node.dataset.chatTool === id);
@@ -34,19 +55,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       const opened = card.querySelector('.chat-tool-arguments')?.open;
       card.innerHTML = markup; card._markup = markup;
       if (opened !== undefined && card.querySelector('.chat-tool-arguments')) card.querySelector('.chat-tool-arguments').open = opened;
-      card.querySelectorAll('[data-decision]').forEach(button => button.onclick = async () => {
-        if (busy.has(id) || !isCurrent()) return;
-        const approved = button.dataset.decision === 'allow', identity = id + ':' + approved;
-        busy.add(id); errors.delete(id); render();
-        try {
-          if(getDecisionKey)keys.set(identity,await getDecisionKey(run,item,approved));else if(!keys.has(identity))keys.set(identity,crypto.randomUUID());
-          if(disposed||!isCurrent())return;
-          const result = await request('/runs/' + encodeURIComponent(run.id) + '/tools/' + encodeURIComponent(item.id) + '/decision', { method: 'POST', body: { approved, ...(approved&&mail&&preview?{confirmation:{type:'email_send',review_digest:item.review_digest}}:{}) }, idempotencyKey: keys.get(identity) });
-          if (!disposed && isCurrent()) { if(result.run?.id!==run.id)throw new Error('The service returned a different tool run. Refresh before deciding again.');accept(result.run);await onRun(result.run); }
-        } catch (error) {
-          if (!disposed && isCurrent()) errors.set(id, error.message + ' Refresh to check the current decision. Retrying reuses this decision.');
-        } finally { busy.delete(id); render(); }
-      });
+      card.querySelectorAll('[data-decision]').forEach(button => button.onclick = () => decide(id, button.dataset.decision === 'allow'));
       card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The source did not open.');render();}}});
     }
     for (const card of [...root.children]) if (!ids.has(card.dataset.chatTool)) card.remove();
@@ -59,8 +68,9 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
     runs.set(run.id,value);
   }
   return {
+    decide,
     update(run) { if (run?.id) { accept(run); render(); } },
-    replace(values) {const keep=new Set();for (const run of values || []) if (run.id){keep.add(run.id);accept(run);}for(const id of runs.keys())if(!keep.has(id))runs.delete(id);render();},
-    dispose() { disposed = true; runs.clear(); keys.clear(); errors.clear(); root.replaceChildren(); }
+    replace(values) {const keep=new Set();for (const run of values || []) if (run.id){keep.add(run.id);accept(run);}for(const id of runs.keys())if(!keep.has(id))runs.delete(id);render(true);},
+    dispose() { disposed = true; runs.clear(); keys.clear(); errors.clear(); decisions.clear(); root.replaceChildren(); }
   };
 }

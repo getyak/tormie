@@ -8,7 +8,7 @@ Conversational onboarding is owned by `server/onboarding.mjs`. Remote MCP connec
 
 External agent workspace inspection is shared by CLI/MCP in `packages/cli/workspace.mjs`; `packages/mcp/errors.mjs` projects redacted operation/retry outcomes. MCP pins the verified account and requires caller-owned keys for writes. See the [agent interface record](agent-interface-2026-11-10.md).
 
-`server/run-tools.mjs` owns durable chat approvals and bounded tool continuations; `server/connection-catalog.mjs` supplies connection presets. `workspace-chat-tools.mjs` renders separate approval/result cards without creating user messages.
+`server/run-tools.mjs` owns durable chat approvals and bounded tool continuations; `server/connection-catalog.mjs` supplies connection presets. `workspace-chat-tools.mjs` owns approval decisions without creating user messages. The editable `apps/web/assistant-ui/` React island renders replies and tool cards through the existing external store; `workspace-chat-attachments.mjs` stages unsent original files. `scripts/build-chat.mjs` bundles the island for the fixed Web resource allowlist.
 
 `server/record-activity.mjs` reads bounded, interactive-only source-linked work. `apps/web/workspace-record-work.mjs` owns contextual state/result disclosures, a dedicated result reader and draft-only cross-record review preparation. Styling is in `design/workspace-record-work.css`; original saving and dispatch remain in `workspace.mjs`.
 

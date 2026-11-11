@@ -1,0 +1,116 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { workspace } = require('./helpers/workspace.cjs');
+const { chooseView } = require('./helpers/ui.cjs');
+
+test('assistant-ui renders safe rich replies, copies exact text and prepares an unsent reply', async t => {
+  const f = await workspace(t), { page } = f;
+  const text = 'A **small plan**\n\n- Read the original\n- Keep an open evening\n\n```js\nconst quiet = true;\n```\n\n<script>window.unsafe = true</script>\n[unsafe](javascript:alert(1))';
+  f.messages.push({ id: randomUUID(), role: 'assistant', text });
+  await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
+  await page.locator('.aui-markdown strong').getByText('small plan').waitFor();
+  assert.equal(await page.locator('.aui-markdown li').count(), 2);
+  assert.equal(await page.evaluate(() => window.unsafe), undefined);
+  assert.equal(await page.locator('.aui-markdown a[href^="javascript:"]').count(), 0);
+  await f.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: 'Copy message', exact: true }).click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), text);
+  await page.locator('#chatInput').fill('My next thought');
+  await page.getByRole('button', { name: 'Reply to this message', exact: true }).click();
+  const draft = await page.locator('#chatInput').inputValue();
+  assert.ok(draft.includes('My next thought')); assert.ok(draft.includes('> A **small plan**'));
+  assert.equal(f.calls.filter(c => c.endpoint === '/messages' && c.method === 'POST').length, 0);
+});
+
+test('partial replies reconcile to one saved message without taking the draft', async t => {
+  const f = await workspace(t), { page } = f;
+  const runID = randomUUID(), replyID = randomUUID();
+  let run = { id: runID, status: 'running', partial_text: 'A reply arriving', tool_requests: [] };
+  await page.route('**/api/v1/messages*', route => route.fulfill({ json: { messages: f.messages, runs: [run] } }));
+  await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
+  await page.getByText('A reply arriving', { exact: true }).waitFor();
+  await page.locator('#chatInput').fill('Keep my draft');
+  f.messages.push({ id: replyID, role: 'assistant', text: 'A reply arriving in full.' });
+  run = { ...run, status: 'complete', message_id: replyID, partial_text: 'A reply arriving in full.' };
+  await page.getByText('A reply arriving in full.', { exact: true }).waitFor();
+  assert.equal(await page.locator('.message.assistant').count(), 1);
+  assert.equal(await page.locator('#chatInput').inputValue(), 'Keep my draft');
+});
+
+test('attachments stay unsent until Send, preserve originals and precede the referring message', async t => {
+  const f = await workspace(t), { page } = f;
+  await chooseView(page, 'chat');
+  await page.locator('#chatInput').fill('Keep this typed draft');
+  await page.locator('#chatAttachmentInput').setInputFiles({ name: 'synthetic-original.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic exact original bytes.') });
+  await page.getByText('synthetic-original.txt', { exact: true }).waitFor();
+  assert.equal(f.calls.filter(c => c.method === 'POST').length, 0);
+  await page.getByRole('button', { name: 'Remove synthetic-original.txt', exact: true }).click();
+  assert.equal(await page.locator('#chatInput').inputValue(), 'Keep this typed draft');
+  await page.locator('#chatInput').fill('');
+  await page.locator('#chatAttachmentInput').setInputFiles({ name: 'synthetic-original.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic exact original bytes.') });
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('.message.user').waitFor();
+  const message = f.calls.find(c => c.endpoint === '/messages' && c.method === 'POST');
+  assert.ok(message); assert.equal(message.body.text, ''); assert.equal(message.body.sources[0].purpose, 'attachment');
+  const original = f.records.find(record => record.id === message.body.sources[0].record_id);
+  assert.ok(original); assert.equal(original.text, ''); assert.equal(original.assets.length, 1);
+  assert.equal(f.uploadBytes.get(original.assets[0].id).toString(), 'Synthetic exact original bytes.');
+  const writes = f.calls.filter(c => c.method === 'POST');
+  assert.ok(writes.findIndex(c => c.endpoint === '/records') < writes.findIndex(c => c.endpoint === '/messages'));
+  assert.equal(writes.some(c => c.endpoint.endsWith('/feedback') || c.endpoint === '/voice/transcribe'), false);
+});
+
+test('an ambiguous approval retries the same choice and key; uncertain tool results cannot rerun', async t => {
+  const f = await workspace(t), { page } = f;
+  const runID = randomUUID(), requestID = randomUUID(), decisions = [];
+  let run = { id: runID, status: 'awaiting_approval', tool_requests: [{ id: requestID, service: 'Synthetic calendar', tool: 'create_event', status: 'pending', arguments: { title: 'A quiet evening', when: '2026-11-12T18:00' } }] };
+  await page.route('**/api/v1/config', route => route.fulfill({ json: { auth: { providers: { email: true } }, capabilities: { ai: true, sync: true, chat_tools: true } } }));
+  await page.route('**/api/v1/messages*', route => route.fulfill({ json: { messages: f.messages, runs: [run] } }));
+  await page.route('**/api/v1/runs/**', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: { run } });
+    decisions.push({ body: route.request().postDataJSON(), key: route.request().headers()['idempotency-key'] });
+    if (decisions.length === 1) return route.abort('failed');
+    run = { ...run, status: 'failed', tool_requests: run.tool_requests.map(item => ({ ...item, status: 'uncertain', error: { message: 'The service did not confirm the outcome.' } })) };
+    return route.fulfill({ json: { run } });
+  });
+  await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
+  await page.getByRole('button', { name: 'Allow once', exact: true }).click();
+  const retry = page.getByRole('button', { name: 'Retry Allow once', exact: true }); await retry.waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Decline', exact: true }).isDisabled(), true);
+  await retry.click();
+  await page.getByText('Outcome unconfirmed · check the external service before trying again', { exact: true }).waitFor();
+  assert.deepEqual(decisions[0], decisions[1]); assert.deepEqual(decisions[0].body, { approved: true });
+  assert.equal(await page.locator('[data-chat-tool] button').count(), 0);
+});
+
+test('long replies preserve the reading position; mobile cards and reduced motion remain usable', async t => {
+  const f = await workspace(t), { page } = f;
+  f.messages.push({ id: randomUUID(), role: 'assistant', text: Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}. A synthetic note to return to later.`).join('\n\n') });
+  let run = { id: randomUUID(), status: 'running', partial_text: 'New words', tool_requests: [] };
+  await page.route('**/api/v1/messages*', route => route.fulfill({ json: { messages: f.messages, runs: [run] } }));
+  await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
+  await page.getByText('New words', { exact: true }).waitFor();
+  await page.locator('#messageScroller').evaluate(node => { node.scrollTop = 100; node.dispatchEvent(new Event('scroll')); });
+  await page.waitForTimeout(100);
+  run = { ...run, partial_text: 'New words continuing below the fold.' };
+  await page.getByText('New words continuing below the fold.', { exact: true }).waitFor({ state: 'attached' });
+  assert.ok(Math.abs(await page.locator('#messageScroller').evaluate(node => node.scrollTop) - 100) < 5);
+  await page.getByRole('button', { name: 'Latest', exact: true }).click();
+  await page.waitForFunction(() => { const node = document.querySelector('#messageScroller'); return node.scrollHeight - node.scrollTop - node.clientHeight < 75; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await page.screenshot({ path: '.local/web-tests/assistant-ui-phone.png' });
+});
+
+test('an earlier message page does not replay the latest completed run as an unsourced reply', async t => {
+  const f = await workspace(t), { page } = f;
+  const historical = { id: randomUUID(), role: 'assistant', text: 'Synthetic earlier reply with its own source.' };
+  const run = { id: randomUUID(), status: 'complete', message_id: randomUUID(), partial_text: 'Synthetic latest reply from a different page.', tool_requests: [] };
+  await page.route('**/api/v1/messages*', route => route.fulfill({ json: { messages: [historical], runs: [run], next_cursor: 'synthetic-earlier-page' } }));
+  await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
+  await page.getByText(historical.text, { exact: true }).waitFor();
+  assert.equal(await page.getByText(run.partial_text, { exact: true }).count(), 0);
+  assert.equal(await page.locator('.message.assistant').count(), 1);
+});

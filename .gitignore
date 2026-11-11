@@ -37,3 +37,6 @@ apps/ios/Tormie.xcodeproj/
 *.mobileprovision
 *.xcarchive/
 *.ipa
+
+# Bundled from the editable assistant-ui components
+apps/web/assistant-ui.generated.mjs

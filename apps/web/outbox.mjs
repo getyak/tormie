@@ -56,7 +56,7 @@ export class Outbox {
       return items.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     });
   }
-  async enqueue(userId, { id, key, kind, body, askFeedback = false, media = [],transcriptionRequested=false,transcriptionAssetIDs=[] }) {
+  async prepare(userId, { id, key, kind, body, askFeedback = false, media = [], transcriptionRequested=false, transcriptionAssetIDs=[] }) {
     const primaryKey = this.key(userId, id);
     if (!['record', 'message'].includes(kind) || typeof key !== 'string' || !key || key.length > 180 || !body || typeof body !== 'object' || body.id !== id || typeof body.text !== 'string') throw new OutboxError('outbox_invalid', 'This item could not be prepared for device storage.');
     const allowed = kind === 'record' ? ['id', 'text', 'kind', 'assets', 'meta', 'captured_at', 'tags'] : ['id', 'text', 'sources', 'request_ai', 'conversation_id'];
@@ -87,19 +87,34 @@ export class Outbox {
     }
     const inputFingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body: frozenBody,transcriptionRequested:transcriptionRequested===true,...(transcriptionRequested?{transcriptionSources:{assets:transcriptionAssetIDs,media:selectedMedia.map(item=>item.id)}}:{}), media: originals.map(item => [item.id, item.key, item.filename, item.mime, item.blob.size, item.sha256]) }))));
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body:frozenBody,media:originals.map(item=>[item.id,item.key,item.filename,item.mime,item.blob.size,item.sha256])}))));
+    return { primaryKey, item: { origin: this.origin, userId, id, key, kind, body: frozenBody, baseAssetCount: (frozenBody.assets || []).length, media: originals, inputFingerprint, legacyFingerprint, transcriptionRequested:kind==='record'&&transcriptionRequested===true,transcriptionKey:crypto.randomUUID(),transcriptionAssetIDs, askFeedback: kind === 'record' && !!askFeedback, stage: 'pending', status: 'pending', size, createdAt: new Date().toISOString() } };
+  }
+  async enqueue(userId, input) {
+    return (await this.enqueueBatch(userId, [input]))[0];
+  }
+  async enqueueBatch(userId, inputs) {
+    const owner = this.owner(userId);
+    if (!Array.isArray(inputs) || !inputs.length || inputs.length > this.maxItems || new Set(inputs.map(item => item.id)).size !== inputs.length) throw new OutboxError('outbox_invalid', 'This save batch could not be prepared.');
+    // Hash and own every Blob before opening IndexedDB's short-lived transaction.
+    // All originals and the referring message commit together, or none do.
+    const prepared = [];
+    for (const input of inputs) prepared.push(await this.prepare(userId, input));
     return this.transaction('readwrite', async store => {
-      const prior = await requestValue(store.get(primaryKey));
-      if (prior) {
-        if (prior.key !== key || (prior.inputFingerprint ? prior.inputFingerprint !== inputFingerprint && !(prior.transcriptionRequested===undefined&&!transcriptionRequested&&prior.inputFingerprint===legacyFingerprint) : JSON.stringify(prior.body) !== JSON.stringify(frozenBody))) throw new OutboxError('outbox_conflict', 'A different save already uses this item ID. Export the queued original before retrying.');
-        return prior;
+      const existing = await requestValue(store.index('owner').getAll(IDBKeyRange.only(owner), 101));
+      const accepted = [], additions = [];
+      for (const { primaryKey, item } of prepared) {
+        const prior = existing.find(value => value.id === item.id);
+        if (prior) {
+          if (prior.key !== item.key || (prior.inputFingerprint ? prior.inputFingerprint !== item.inputFingerprint && !(prior.transcriptionRequested===undefined&&!item.transcriptionRequested&&prior.inputFingerprint===item.legacyFingerprint) : JSON.stringify(prior.body) !== JSON.stringify(item.body))) throw new OutboxError('outbox_conflict', 'A different save already uses this item ID. Export the queued original before retrying.');
+          accepted.push(prior);
+        } else { accepted.push(item); additions.push({ primaryKey, item }); }
       }
-      const existing = await requestValue(store.index('owner').getAll(IDBKeyRange.only(this.owner(userId)), 101));
-      if (existing.length >= this.maxItems || existing.reduce((sum, item) => sum + item.size, 0) + size > this.maxBytes) throw new OutboxError('outbox_quota', 'This account’s device outbox is full. Sync or export queued items first. Your new words remain in this tab.');
-      const item = { origin: this.origin, userId, id, key, kind, body: frozenBody, baseAssetCount: (frozenBody.assets || []).length, media: originals, inputFingerprint,transcriptionRequested:kind==='record'&&transcriptionRequested===true,transcriptionKey:crypto.randomUUID(),transcriptionAssetIDs, askFeedback: kind === 'record' && !!askFeedback, stage: 'pending', status: 'pending', size, createdAt: new Date().toISOString() };
-      await requestValue(store.put(item));
-      return item;
+      if (existing.length + additions.length > this.maxItems || existing.reduce((sum, item) => sum + item.size, 0) + additions.reduce((sum, entry) => sum + entry.item.size, 0) > this.maxBytes) throw new OutboxError('outbox_quota', 'This account’s device outbox is full. Sync or export queued items first. Your new words and files remain in this tab.');
+      for (const { item } of additions) await requestValue(store.put(item));
+      return accepted;
     });
   }
+
   async update(userId, id, edit) {
     const primaryKey = this.key(userId, id);
     return this.transaction('readwrite', async store => {
