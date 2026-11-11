@@ -11,7 +11,7 @@ export function createTagNavigation({request,getOwner,getQuery,onChange,icon,esc
     const current=()=>valid(identity,sequence,'page')&&state.scope===scope&&getQuery()===query;
     state.loading=true;state.error='';failedLoad=null;if(!more&&!refresh)state.records=[];onChange();
     try{
-      let cursor=more?state.cursor:null,records=[],result;const seen=new Set();
+      let cursor=more?state.cursor:null,records=[],result;const seen=new Set(cursor?[cursor]:[]);
       do{
         const params=new URLSearchParams({tag:scope,q:query});if(cursor)params.set('cursor',cursor);
         result=await request('records/tag-page?'+params);if(!current())return;

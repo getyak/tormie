@@ -311,6 +311,43 @@ function clearRecordFilter() {
 }
 function recordReadKey() { return JSON.stringify([app.state.workspaceKey,app.search,app.reviewMode,tagNavigation.state.scope]); }
 function recordViewport(){return document.querySelector('.record-scroll');}
+let recordPageAttempt=null,recordPageFailure=null,recordContinuationFrame=0;
+function recordPageKey(){
+  if(!app.state||app.reviewMode)return null;
+  const cursor=tagNavigation.state.scope?tagNavigation.state.cursor:app.search?app.searchNext:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal?app.olderOffset||80:null;
+  return cursor===null||cursor===undefined?null:JSON.stringify([cardOwner(),recordReadKey(),app.state.recordsRevision,cursor]);
+}
+function recordContinuationMarkup(){
+  const key=recordPageKey();
+  if(!key)return '';
+  const error=recordPageFailure?.key===key?recordPageFailure.message:'';
+  if(tagNavigation.state.scope&&tagNavigation.state.error)return '';
+  return `<div id="record-continuation" class="record-continuation" role="status">${error?`<span>${esc(error)}</span><button class="load-records" data-action="load-records" aria-label="Retry earlier notes">Try again</button>`:recordPageAttempt?.key===key?'Loading earlier notes…':''}</div>`;
+}
+function scheduleRecordContinuation(){
+  if(recordContinuationFrame)return;
+  recordContinuationFrame=requestAnimationFrame(()=>{
+    recordContinuationFrame=0;
+    const viewport=recordViewport(),key=recordPageKey();
+    if(!key||app.page!=='records'||app.quickNote||app.modal||composing||app.viewRefreshing||tagNavigation.state.loading||tagNavigation.state.error||recordPageFailure?.key===key||!viewport?.clientHeight||!viewport.getClientRects().length)return;
+    // Start one viewport ahead, including short pages after a resize or append.
+    if(viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<=Math.max(600,viewport.clientHeight))void loadEarlierRecords();
+  });
+}
+async function loadEarlierRecords(){
+  const key=recordPageKey(),context=JSON.stringify([cardOwner(),recordReadKey()]);
+  if(!key||recordPageAttempt?.context===context||app.viewRefreshing||tagNavigation.state.loading)return;
+  const attempt={key,context};recordPageAttempt=attempt;recordPageFailure=null;
+  render();
+  try{
+    if(tagNavigation.state.scope)await tagNavigation.load(true);
+    else await searchRecords(true);
+  }catch(error){
+    if(recordPageAttempt===attempt&&recordPageKey()===key)recordPageFailure={key,message:error.message||'Earlier notes could not load.'};
+  }finally{
+    if(recordPageAttempt===attempt){recordPageAttempt=null;render();}
+  }
+}
 function rememberRecordScroll(viewport=recordViewport()) {
   const notes=document.querySelector('.record-scroll');
   if(!viewport||!notes)return;
@@ -349,7 +386,7 @@ function applyVoiceRecord(record){
 }
 function recordsPane() {
   const records=displayedRecords();
-  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${captureMarkup()}${tagNavigation.scopeMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records">No notes in this tag match your search.</div>':''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${(tagNavigation.state.scope?Boolean(tagNavigation.state.cursor)&&!tagNavigation.state.loading:app.search?app.searchNext!==null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?'<button class="load-records" data-action="load-records">Earlier notes</button>':''}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
+  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${captureMarkup()}${tagNavigation.scopeMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records">No notes in this tag match your search.</div>':''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${recordContinuationMarkup()}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
 
 function activityMarkup(run) {
@@ -510,6 +547,7 @@ function render() {
   if (focusId && (app.modal?.type!=='source'||focused?.closest?.('#overlay')) && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
   if (focused?.isConnected && focused.closest?.('#overlay')) focused.focus({preventScroll:true});
   for (const [id,top] of textareaScrolls) { const el=document.getElementById(id); if(el) el.scrollTop=top; }
+  scheduleRecordContinuation();
 }
 
 function renderModal() {
@@ -806,7 +844,7 @@ document.addEventListener('input', event => {
   if (input.id === 'capture') { updateComposerText('capture',input.value); refreshRouting(); }
   if (input.id === 'reply') { updateComposerText('reply',input.value); updateMentionQuery('reply',{text:input.value,caret:input.selectionStart,collapsed:input.selectionStart===input.selectionEnd,inputType:event.inputType,isComposing:event.isComposing}); refreshRouting(); }
   if(input.id==='tag-query'){tagNavigation.setFilter(input.value);return;}
-  if (input.id === 'search') {if(tagNavigation.state.scope)tagNavigation.queryChanged(); app.returningQuickRead=false;app.quickReadPosition=null; app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
+  if (input.id === 'search') {searchGeneration++;viewRequest++;app.viewRefreshing=false;app.searchNext=null;recordPageFailure=null;if(tagNavigation.state.scope)tagNavigation.queryChanged(); app.returningQuickRead=false;app.quickReadPosition=null; app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
   if (input.dataset.setup) { app.setup[input.dataset.setup] = input.value; if (input.dataset.setup === 'name') { $('#preview-name').textContent = input.value || 'Pi'; $('#agent-form [type=submit]').textContent = app.setup.agentId ? 'Save setup' : 'Create ' + (input.value || 'Pi'); $('#agent-form [type=submit]').disabled = !input.value.trim(); } }
 });
 document.addEventListener('change', event => {
@@ -906,7 +944,7 @@ document.addEventListener('click', async event => {
     if(action==='retry-tags'){void tagNavigation.catalog();return;}
     if(action==='retry-tagged'){void tagNavigation.retry();return;}
     if(action==='clear-tag-filter'){clearTag();return;}
-    if (action === 'load-records') {if(tagNavigation.state.scope)await tagNavigation.load(true);else await searchRecords(true);}
+    if (action === 'load-records') await loadEarlierRecords();
     if (action === 'clear-note-filter') {if(tagNavigation.state.scope){app.search='';clearTimeout(app.searchTimer);void tagNavigation.load();return;} clearRecordFilter(); render(); $('#search')?.focus(); }
     if (action === 'shared-capture') { await openAccountWorkspace('capture',{text:captureEditor.read()??app.capture});return; }
     if (action === 'share-note') {const value=findRecord(control.dataset.id);if(value)accountWorkspace().shareNote(value);return;}
@@ -989,7 +1027,7 @@ document.addEventListener('contextmenu',event=>{
 });
 
 document.addEventListener('wheel',event=>{if(event.target.closest?.('.record-scroll'))app.returningQuickRead=false;},{passive:true});
-document.addEventListener('scroll',event=>{if(!event.target.closest?.('.card-menu'))cardMenuRequest++;if(event.target?.classList?.contains('record-scroll'))rememberRecordScroll(event.target);},true);
+document.addEventListener('scroll',event=>{if(!event.target.closest?.('.card-menu'))cardMenuRequest++;if(event.target?.classList?.contains('record-scroll')){rememberRecordScroll(event.target);scheduleRecordContinuation();}},true);
 
 document.addEventListener('pointerdown',event=>{
   if(!event.target.closest?.('.discussion-actions'))for(const menu of document.querySelectorAll('.discussion-actions[open]'))menu.open=false;
@@ -998,7 +1036,7 @@ document.addEventListener('pointerdown',event=>{
   if(event.target.closest?.('[data-action="select-mention"]')){event.preventDefault();return;}
   if(app.mentionQuery&&!event.target.closest?.('.mention-picker,[data-action="choose-recipient"]')){app.mentionQuery=null;refreshMentionPicker();}
 });
-window.addEventListener('resize',()=>{cardMenuRequest++;if(app.mentionQuery)refreshMentionPicker();requestAnimationFrame(restoreRecordScroll);});
+window.addEventListener('resize',()=>{cardMenuRequest++;if(app.mentionQuery)refreshMentionPicker();requestAnimationFrame(()=>{restoreRecordScroll();scheduleRecordContinuation();});});
 document.addEventListener('paste',event=>{if(event.target.id==='reply'){app.mentionQuery=null;refreshMentionPicker();}});
 document.addEventListener('keydown', event => {
   if(event.target.closest?.('.record-scroll')&&['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))app.returningQuickRead=false;
@@ -1056,6 +1094,7 @@ function mediaMarkup(item) {
 }
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
+  recordPageAttempt=null;recordPageFailure=null;cancelAnimationFrame(recordContinuationFrame);recordContinuationFrame=0;
   tagNavigation.reset();app.tagReturn=null;sidebarLayout.reset();discussionLayout.reset();captureLayout.reset();inlineEditor.reset();
   cardMenuRequest++;cardMenu.close();
   voiceRecords?.dispose();voiceRecords=null;
@@ -1141,7 +1180,8 @@ async function searchRecords(more = false) {
   const result = await api('records/page?q=' + encodeURIComponent(query) + '&offset=' + offset);
   if (request !== searchGeneration || view !== viewRequest || revision !== app.state.recordsRevision || key !== app.state.workspaceKey || app.search !== query) return;
   if (result.revision !== app.state.recordsRevision) { void refreshView(); return; }
-  if (query) { app.searchResult = more ? [...(app.searchResult || []), ...result.records] : result.records; app.searchNext = result.nextOffset; }
+  if(result.nextOffset!==null&&(!Number.isInteger(result.nextOffset)||result.nextOffset<=offset))throw new Error('The next page could not be verified. Try again.');
+  if (query) { app.searchResult = [...new Map([...(more?app.searchResult||[]:[]),...result.records].map(item=>[item.id,item])).values()]; app.searchNext = result.nextOffset; }
   else { app.olderRecords = [...(app.olderRecords || []), ...result.records]; app.olderOffset = result.nextOffset ?? app.state.recordsTotal; }
   render();
 }

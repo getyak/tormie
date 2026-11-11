@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-11 — Continuous Mac note browsing
+
+The owner requested automatic continuation instead of the Earlier notes button, with no noticeable break in reading. The Mac feed now starts the next page about one viewport before the end, preserving the visible original, mounted media and writing draft. Ordinary notes, search and service-backed tag scopes use the same continuation trigger. Failed pages wait for deliberate retry; retired searches and accounts cannot admit late results. See [implementation and actual verification](macos-continuous-notes-2026-11-11.md). This local Mac delivery does not claim a Web, iOS or shared-service deployment.
+
 ## 2026-11-11 — Text-first voice, real waveforms and shared processing
 
 The owner selected the text-first direction, requested visible real amplitude/quiet regions and drag-to-play positioning, then explicitly authorized implementation across Web, iOS and macOS. Extend the existing shared browser UI and native SwiftUI client rather than creating another desktop product. Original audio remains immutable; typed captions, derived words and human corrections remain distinguishable. A static cached waveform supports navigation without decoding every original in the list. Shared durable transcription jobs expose progress/retry/review across devices, join duplicate work and cannot replace a newer human version. Recording-time captions remain temporary feedback; reads and synchronization do not authorize historical ASR or AI. Implementation details and acceptance boundaries are in [the design](superpowers/specs/2026-11-11-shared-voice-waveform-design.md) and [plan](superpowers/plans/2026-11-11-shared-voice-waveform.md).
