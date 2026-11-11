@@ -155,11 +155,11 @@ function composerEnvelope(composer) {
 }
 
 function topbar(authorized = true) {
-  return `<header class="topbar ${app.sidebarOpen?'drawer-open':''}"><span class="native-window-space" aria-hidden="true"></span>${authorized && !app.quickNote ? iconButton('toggle-sidebar', 'sidebar', 'Toggle sidebar') : ''}${app.quickNote ? '<span class="quick-title">Quick note</span>' : `<span class="wordmark chrome-wordmark ${!authorized||app.sidebarHidden?'is-visible':''}" data-brand>Tormie</span>`}<div class="titlebar-drag"></div>${authorized ? `<div class="window-actions">${iconButton('toggle-pin','pin',app.pinned ? 'Stop keeping on top' : 'Keep on top',`aria-pressed="${app.pinned}"`)}${iconButton('toggle-quick',app.quickNote ? 'expand' : 'shrink',app.quickNote ? 'Expand window' : 'Quick note',`aria-pressed="${app.quickNote}"`)}</div>` : ''}</header>`;
+  return `<header class="topbar ${app.sidebarOpen?'drawer-open':''}"><span class="native-window-space" aria-hidden="true"></span>${authorized && !app.quickNote ? iconButton('toggle-sidebar', 'sidebar', 'Toggle sidebar') : ''}${app.quickNote ? '<span class="quick-title">Quick note</span>' : !authorized ? '<span class="wordmark chrome-wordmark">Tormie</span>' : ''}<div class="titlebar-drag"></div>${authorized ? `<div class="window-actions">${iconButton('toggle-pin','pin',app.pinned ? 'Stop keeping on top' : 'Keep on top',`aria-pressed="${app.pinned}"`)}${iconButton('toggle-quick',app.quickNote ? 'expand' : 'shrink',app.quickNote ? 'Expand window' : 'Quick note',`aria-pressed="${app.quickNote}"`)}</div>` : ''}</header>`;
 }
 function sidebar() {
   const selected = app.page === 'setup' || app.page === 'profile' ? 'agents' : app.page;
-  return `<aside class="sidebar"><div class="sidebar-identity"><span class="wordmark" data-brand>Tormie</span></div><nav class="nav" aria-label="Main navigation">${['records','agents','library','activity'].map(page=>`<button class="${selected===page?'selected':''}" data-action="nav" data-page="${page}">${icon(page,18)}<span>${page==='records'?'Notes':page==='agents'?'Agents':page==='library'?'Library':'Activity'}</span>${page==='records'?`<span class="nav-count">${Number(app.state.recordsTotal||0).toLocaleString()}</span>`:''}</button>`).join('')}</nav><div class="agent-group"><p>Your agents</p>${app.state.agents.map(item=>`<button class="agent-nav ${app.page==='profile'&&item.id===app.selectedAgent?'selected':''} ${app.page==='records'&&activeRecipientIds().includes(item.id)?'recipient-current':''}" data-action="profile" data-id="${item.id}"><span class="agent-nav-avatar">${agentIdentityMarkup(item)}</span><span class="agent-nav-copy"><span class="name" title="${esc(item.name)}">${esc(item.name)}</span><span class="agent-nav-state">${esc(agentReadiness(item,app.state.host,app.state.runs).text)}</span></span><span class="local-glyph">${icon(item.kind==='tormie'?'agents':'laptop',14)}</span></button>`).join('')}<button class="agent-nav add-agent" data-action="add-agent">${icon('plus',15)}<span>Add an Agent</span></button></div><div class="sidebar-note">A little space for<br>what’s on your mind.</div><div class="sidebar-bottom"><button class="host-state" data-action="host">${icon('laptop',18)}<span>On this Mac<span class="caption">${app.state.host.checking?'Checking Pi…':app.state.host.connected?'Pi connected':'Pi unavailable'}</span></span><span class="dot ${app.state.host.connected?'sage':'offline'}"></span></button>${accountRow(app.state.account)}</div></aside>`;
+  return `<aside class="sidebar"><nav class="nav" aria-label="Main navigation">${['records','agents','library','activity'].map(page=>`<button class="${selected===page?'selected':''}" data-action="nav" data-page="${page}">${icon(page,18)}<span>${page==='records'?'Notes':page==='agents'?'Agents':page==='library'?'Library':'Activity'}</span>${page==='records'?`<span class="nav-count">${Number(app.state.recordsTotal||0).toLocaleString()}</span>`:''}</button>`).join('')}</nav><div class="agent-group"><p>Your agents</p>${app.state.agents.map(item=>`<button class="agent-nav ${app.page==='profile'&&item.id===app.selectedAgent?'selected':''} ${app.page==='records'&&activeRecipientIds().includes(item.id)?'recipient-current':''}" data-action="profile" data-id="${item.id}"><span class="agent-nav-avatar">${agentIdentityMarkup(item)}</span><span class="agent-nav-copy"><span class="name" title="${esc(item.name)}">${esc(item.name)}</span><span class="agent-nav-state">${esc(agentReadiness(item,app.state.host,app.state.runs).text)}</span></span><span class="local-glyph">${icon(item.kind==='tormie'?'agents':'laptop',14)}</span></button>`).join('')}<button class="agent-nav add-agent" data-action="add-agent">${icon('plus',15)}<span>Add an Agent</span></button></div><div class="sidebar-note">A little space for<br>what’s on your mind.</div><div class="sidebar-bottom"><button class="host-state" data-action="host">${icon('laptop',18)}<span>On this Mac<span class="caption">${app.state.host.checking?'Checking Pi…':app.state.host.connected?'Pi connected':'Pi unavailable'}</span></span><span class="dot ${app.state.host.connected?'sage':'offline'}"></span></button>${accountRow(app.state.account)}</div></aside>`;
 }
 function recordWorkEntries(item) {
   const latestByAgent = new Map();
@@ -200,7 +200,7 @@ function recordCard(item) {
 }
 function clearRecordFilter() {
   clearTimeout(app.searchTimer); searchGeneration++; viewRequest++;
-  app.search = ''; app.searchResult = null; app.searchNext = null; app.reviewMode = false; app.viewRefreshing = false;
+  app.search = ''; app.searchResult = null; app.searchNext = null; app.reviewMode = false; app.viewRefreshing = false; app.noteFilterOpen=false; app.noteFilterError=null;
 }
 function recordReadKey() { return JSON.stringify([app.state.workspaceKey,app.search,app.reviewMode]); }
 function rememberRecordScroll(viewport=document.querySelector('.record-scroll')) {
@@ -221,10 +221,21 @@ function restoreRecordScroll() {
   }
   app.recordReadSuspended=false;rememberRecordScroll(viewport);
 }
+function closeNoteFilter(focus=false) {
+  app.noteFilterOpen=false;
+  const menu=$('#note-filter-menu');if(menu)menu.hidden=true;
+  const toggle=$('#note-filter-toggle');toggle?.setAttribute('aria-expanded','false');
+  if(focus)toggle?.focus({preventScroll:true});
+}
+function noteFilterMarkup() {
+  const scope=app.reviewMode?'review':'all';
+  return `<div class="note-filter"><h1><button id="note-filter-toggle" class="feed-title-button" data-action="toggle-note-filter" aria-label="Tormie" aria-haspopup="menu" aria-controls="note-filter-menu" aria-expanded="${Boolean(app.noteFilterOpen)}"><span class="wordmark" data-brand>Tormie</span>${icon('down',14)}</button></h1>${app.reviewMode||app.search?`<span class="note-filter-context">${app.reviewMode?'Needs review':'Search results'}</span>`:''}<div id="note-filter-menu" class="note-filter-menu" role="menu" aria-label="Filter notes" ${app.noteFilterOpen?'':'hidden'}>${[{id:'all',title:'All notes',detail:'Every saved note'},{id:'review',title:'Needs review',detail:'Sync and edit conflicts'}].map(item=>`<button id="note-filter-${item.id}" role="menuitemradio" aria-checked="${scope===item.id}" data-action="filter-notes" data-filter="${item.id}"><span><strong>${item.title}</strong><span>${item.detail}</span></span><span class="note-filter-check">${scope===item.id?icon('check',14):''}</span></button>`).join('')}</div></div>`;
+}
+
 function recordsPane() {
   const available = app.searchResult || [...new Map([...app.state.records,...(app.olderRecords||[])].map(item=>[item.id,item])).values()];
   const records = available.filter(item=>item.text.toLowerCase().includes(app.search.toLowerCase()));
-  return `<section class="records-pane"><div class="feed-column"><div class="capture-dock"><div class="pane-header feed-heading"><h1>${app.reviewMode?'Notes to review':app.search?'Search results':'All notes'}</h1><div class="search" role="search">${icon('search',16)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${!app.search&&!app.reviewMode?'<kbd class="search-key" aria-hidden="true">⌘ K</kbd>':''}${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:''}</div></div><div class="capture"><div id="capture-slot"></div><div class="format-menu" ${app.formatting?'':'hidden'}><button data-action="format-note" data-format="heading">Heading</button><button data-action="format-note" data-format="bold">Bold</button><button data-action="format-note" data-format="list">List</button><button data-action="format-note" data-format="task">To-do</button><button data-action="format-note" data-format="quote">Quote</button><button data-action="format-note" data-format="code">Code</button><button data-action="format-note" data-format="table">Table</button></div><div class="capture-footer"><div class="capture-tools">${iconButton('insert-tag','hash','Add a tag')}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">&lt;/&gt;</button></div><span class="capture-key">⌘ ↵</span><div id="capture-routing">${routingMarkup('capture')}</div><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ${app.recipient==='rules'?'selected':''}>Use my rules</option><option value="none" ${app.recipient==='none'?'selected':''}>Save only</option>${app.recipient==='mentions'?'<option value="mentions" selected>Selected Agents</option>':''}${app.state.agents.map(item=>`<option value="${esc(item.id)}" ${app.recipient===item.id?'selected':''}>Ask ${esc(item.name)}</option>`).join('')}</select><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${esc(captureSaveText())}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div><div class="feed-status"><span>${app.state.account.status==='signed_in'?esc(syncLabel(app.state.account)):'Example notes stay on this Mac'}</span><span class="feed-local">${app.reviewMode?records.length.toLocaleString()+' notes to review':app.search?records.length.toLocaleString()+' matching notes loaded':records.length.toLocaleString()+' of '+Number(app.state.recordsTotal||records.length).toLocaleString()+' notes'}</span></div></div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):`<div class="no-records">${app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${(app.search?app.searchNext!==null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?'<button class="load-records" data-action="load-records">Earlier notes</button>':''}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
+  return `<section class="records-pane"><div class="feed-column"><div class="capture-dock"><div class="pane-header feed-heading">${noteFilterMarkup()}<div class="search" role="search">${icon('search',16)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${!app.search&&!app.reviewMode?'<kbd class="search-key" aria-hidden="true">⌘ K</kbd>':''}${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:''}</div></div><div class="capture"><div id="capture-slot"></div><div class="format-menu" ${app.formatting?'':'hidden'}><button data-action="format-note" data-format="heading">Heading</button><button data-action="format-note" data-format="bold">Bold</button><button data-action="format-note" data-format="list">List</button><button data-action="format-note" data-format="task">To-do</button><button data-action="format-note" data-format="quote">Quote</button><button data-action="format-note" data-format="code">Code</button><button data-action="format-note" data-format="table">Table</button></div><div class="capture-footer"><div class="capture-tools">${iconButton('insert-tag','hash','Add a tag')}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">&lt;/&gt;</button></div><span class="capture-key">⌘ ↵</span><div id="capture-routing">${routingMarkup('capture')}</div><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ${app.recipient==='rules'?'selected':''}>Use my rules</option><option value="none" ${app.recipient==='none'?'selected':''}>Save only</option>${app.recipient==='mentions'?'<option value="mentions" selected>Selected Agents</option>':''}${app.state.agents.map(item=>`<option value="${esc(item.id)}" ${app.recipient===item.id?'selected':''}>Ask ${esc(item.name)}</option>`).join('')}</select><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${esc(captureSaveText())}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div><div class="feed-status"><span>${app.state.account.status==='signed_in'?esc(syncLabel(app.state.account)):'Example notes stay on this Mac'}</span><span class="feed-local">${app.reviewMode?(app.viewRefreshing?'Loading review notes…':app.noteFilterError?'Review list unavailable':records.length.toLocaleString()+' notes to review'):app.search?records.length.toLocaleString()+' matching notes loaded':records.length.toLocaleString()+' of '+Number(app.state.recordsTotal||records.length).toLocaleString()+' notes'}</span></div></div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):`<div class="no-records">${app.noteFilterError?`<p>${esc(app.noteFilterError)}</p><button class="text-button" data-action="filter-notes" data-filter="review">Try again</button>`:app.viewRefreshing?'Loading notes…':app.reviewMode?'Nothing needs review.':app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${(app.search||app.reviewMode?app.searchNext!=null:app.state.hasMoreRecords&&(app.olderOffset||80)<app.state.recordsTotal)?`<button class="load-records" data-action="load-records" ${app.viewRefreshing?'disabled':''}>${app.reviewMode?'More notes':'Earlier notes'}</button>`:''}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
 
 function activityMarkup(run) {
@@ -369,7 +380,7 @@ function render() {
 }
 
 function renderModal() {
-  const value = app.modal; if (!value) { $('#overlay').innerHTML = ''; return; }
+  const value = app.modal; if(value&&app.noteFilterOpen)closeNoteFilter(); if (!value) { $('#overlay').innerHTML = ''; return; }
   let title; let body; let footer = ''; let cls = '';
   let resultKey;
   const retainedForm = document.querySelector('#overlay form[data-cap-key]');
@@ -640,7 +651,7 @@ document.addEventListener('input', event => {
   if (input.id === 'review-edit-text') app.modal.draft = input.value;
   if (input.id === 'capture') { updateComposerText('capture',input.value); refreshRouting(); }
   if (input.id === 'reply') { updateComposerText('reply',input.value); updateMentionQuery('reply',{text:input.value,caret:input.selectionStart,collapsed:input.selectionStart===input.selectionEnd,inputType:event.inputType,isComposing:event.isComposing}); refreshRouting(); }
-  if (input.id === 'search') { app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
+  if (input.id === 'search') { closeNoteFilter();app.noteFilterError=null;app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
   if (input.dataset.setup) { app.setup[input.dataset.setup] = input.value; if (input.dataset.setup === 'name') { $('#preview-name').textContent = input.value || 'Pi'; $('#agent-form [type=submit]').textContent = app.setup.agentId ? 'Save setup' : 'Create ' + (input.value || 'Pi'); $('#agent-form [type=submit]').disabled = !input.value.trim(); } }
 });
 document.addEventListener('change', event => {
@@ -723,9 +734,11 @@ document.addEventListener('click', async event => {
     if (action === 'open-demo') { authGeneration++; const result = await api('account/demo', {}); await adoptWorkspace(result.account); }
     if (action === 'adopt-workspace') { const result = await api('account/status'); await adoptWorkspace(result.account); }
     if (action === 'oauth') await signInProvider(control.dataset.provider);
-    if (action === 'load-records') await searchRecords(true);
+    if (action === 'load-records') {if(app.reviewMode)await refreshView({forFilter:true,moreReview:true});else await searchRecords(true);}
+    if(action==='toggle-note-filter'){if(app.noteFilterOpen)closeNoteFilter(true);else{app.noteFilterOpen=true;render();$('#note-filter-menu [aria-checked="true"]')?.focus({preventScroll:true});}return;}
+    if(action==='filter-notes'){const review=control.dataset.filter==='review';clearRecordFilter();if(review){app.reviewMode=true;app.searchResult=[];app.viewRefreshing=true;}render();$('#note-filter-toggle')?.focus({preventScroll:true});if(review)await refreshView({forFilter:true});return;}
     if (action === 'clear-note-filter') { clearRecordFilter(); render(); $('#search')?.focus(); }
-    if (action === 'nav') { if (control.dataset.page === 'records') { clearRecordFilter(); app.hideInspector = true; } app.sidebarOpen = false; app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
+    if (action === 'nav') { closeNoteFilter(); if (control.dataset.page === 'records') { clearRecordFilter(); app.hideInspector = true; } app.sidebarOpen = false; app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
     if (action === 'profile') { app.sidebarOpen = false; app.selectedAgent = control.dataset.id; app.page = 'profile'; app.profileTab = 'overview'; app.newlyCreated = false; render(); }
     if (action === 'profile-tab') { app.profileTab = control.dataset.tab; render(); }
     if (action === 'add-agent') { app.modal = { type: 'discover' }; renderModal(); }
@@ -782,6 +795,7 @@ document.addEventListener('click', async event => {
 document.addEventListener('scroll',event=>{if(event.target?.classList?.contains('record-scroll'))rememberRecordScroll(event.target);},true);
 
 document.addEventListener('pointerdown',event=>{
+  if(app.noteFilterOpen&&!event.target.closest?.('.note-filter'))closeNoteFilter();
   if(event.target.closest?.('[data-action="select-mention"]')){event.preventDefault();return;}
   if(app.mentionQuery&&!event.target.closest?.('.mention-picker,[data-action="choose-recipient"]')){app.mentionQuery=null;refreshMentionPicker();}
 });
@@ -790,6 +804,14 @@ document.addEventListener('paste',event=>{if(event.target.id==='reply'){app.ment
 document.addEventListener('keydown', event => {
   if (!event.target.isConnected || event.defaultPrevented) return;
   if (event.isComposing || composing || event.keyCode === 229) return;
+  if(app.noteFilterOpen&&event.key==='Escape'){event.preventDefault();closeNoteFilter(true);return;}
+  if(event.target.closest?.('.note-filter')&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
+    event.preventDefault();const wasOpen=app.noteFilterOpen;if(!wasOpen){app.noteFilterOpen=true;render();}
+    const options=[...document.querySelectorAll('#note-filter-menu [role="menuitemradio"]')],current=options.indexOf(document.activeElement);
+    const index=event.key==='Home'?0:event.key==='End'?options.length-1:!wasOpen||current<0?(event.key==='ArrowUp'?options.length-1:0):(current+(event.key==='ArrowUp'?-1:1)+options.length)%options.length;
+    options[index]?.focus({preventScroll:true});return;
+  }
+  if(app.noteFilterOpen&&event.key==='Tab')closeNoteFilter(true);
   if((event.metaKey||event.ctrlKey)&&event.key===','){event.preventDefault();openSettings();return;}
   if(app.mentionQuery&&(event.target.id==='reply'||captureEditor.contains(event.target)||event.target.id==='capture'||event.target.closest?.('.mention-picker'))) {
     if(event.key==='Escape'){event.preventDefault();app.mentionQuery=null;refreshMentionPicker();refreshRouting();return;}
@@ -836,7 +858,7 @@ function resetWorkspace(account) {
   $('#app').replaceChildren(); $('#overlay').replaceChildren(); $('#toast').textContent='';
   app.capture = draftOwners.get(account.workspaceKey)?.capture || ''; app.reply = ''; app.search = ''; app.searchResult = null; app.olderRecords = []; app.olderOffset = 80; app.searchNext = null;
   app.captureEnvelope=draftOwners.get(account.workspaceKey)?.envelope||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.replyEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.mentionQuery=null;app.captureSend=null;app.replySend=null;replyDrafts.clear();app.renderedThread=null;
-  recordsRevision = undefined; lastRenderedState = undefined; viewRequest++; app.selectedItem = null; app.reviewMode = false; app.viewRefreshing = false;
+  recordsRevision = undefined; lastRenderedState = undefined; viewRequest++; app.selectedItem = null; app.reviewMode = false; app.viewRefreshing = false; app.noteFilterOpen=false;app.noteFilterError=null;
   app.hideInspector = true; app.sidebarOpen = false; app.recordReadPosition = null; app.recordReadSuspended = false; expandedRecords.clear();
   capabilitySequence++; capabilityDrafts.clear(); app.capabilityBusy=false; app.libraryView={tab:'skills',search:''};
   app.modal = null; app.setup = null; app.page = 'records'; app.selectedRecord = null; app.selectedThread = null; app.selectedAgent = null; app.busy = false; app.recipient = draftOwners.get(account.workspaceKey)?.recipient || 'rules';
@@ -851,16 +873,17 @@ function updateState(next) {
   if (changed && (app.search || app.reviewMode || app.olderRecords?.length || app.selectedRecord)) void refreshView();
   if (visual !== lastRenderedState) { lastRenderedState = visual; render(); }
 }
-async function refreshView() {
-  const request = ++viewRequest; const revision = app.state.recordsRevision; const query = app.search; const selectedId = app.selectedRecord;
+async function refreshView({forFilter=false,moreReview=false}={}) {
+  if(forFilter)app.noteFilterError=null;
+  const request = ++viewRequest; const revision = app.state.recordsRevision; const query = app.search; const selectedId = app.selectedRecord; const review=app.reviewMode;
   const key = app.state.workspaceKey; const generation = app.state.account.generation;
   app.viewRefreshing = true;
   try {
-    const result = await api('records/view', { query, review:app.reviewMode, searchLimit:Math.max(60,app.searchResult?.length || 0), earlierLimit:app.olderRecords?.length || 0, selectedId });
-    if (result.revision !== revision || request !== viewRequest || key !== app.state.workspaceKey || generation !== app.state.account.generation || revision !== app.state.recordsRevision || query !== app.search) return;
-    app.searchResult = result.records; app.searchNext = result.nextOffset; app.olderRecords = result.earlier; app.olderOffset = 80 + result.earlier.length;
+    const result = await api('records/view', { query, review, searchLimit:Math.max(60,(app.searchResult?.length || 0)+(moreReview?60:0)), earlierLimit:app.olderRecords?.length || 0, selectedId });
+    if (result.revision !== revision || request !== viewRequest || key !== app.state.workspaceKey || generation !== app.state.account.generation || revision !== app.state.recordsRevision || query !== app.search || review !== app.reviewMode) return;
+    app.noteFilterError=null;app.searchResult = result.records; app.searchNext = result.nextOffset; app.olderRecords = result.earlier; app.olderOffset = 80 + result.earlier.length;
     if (selectedId === app.selectedRecord) { app.selectedItem = result.selected; if (!result.selected && !app.state.records.some(item=>item.id===selectedId)) { app.selectedRecord = null; app.selectedThread = null; } }
-  } catch (failure) { if (request === viewRequest) toast(failure.message); }
+  } catch (failure) { if (request === viewRequest) {if(forFilter)app.noteFilterError='Notes could not be loaded. Try again.';toast(failure.message);} }
   finally { if (request === viewRequest) { app.viewRefreshing = false; render(); } }
 }
 function connectEvents() {

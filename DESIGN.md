@@ -1,5 +1,7 @@
 # Tormie design baseline
 
+The owner's latest November 11 correction places **Tormie** in the main feed heading as a clickable scope filter. The standalone sidebar wordmark and signed-in titlebar wordmark are removed. This supersedes the placement in the earlier wordmark paragraph below; see [the feed filter record](docs/macos-feed-filter-2026-11-11.md).
+
 The Mac navigation now uses a single rounded Tormie wordmark in the sidebar, with a compact titlebar fallback when navigation is absent. Notes is a deliberate navigation control; All notes is a quieter contextual heading. This is a local working treatment following the owner's November 11 visual correction, not a final global brand asset. See [the wordmark and navigation record](docs/macos-wordmark-navigation-2026-11-11.md).
 
 The November 11 Mac refinement groups existing Agent work into collapsed Sources, Activity and Results, with adjacent executor identity and actual run state. Raised surfaces indicate selection or a pending decision; original notes keep their existing reading treatment. Exact-version sources, selected delegation excerpts and verified outputs remain distinguishable. See [the implementation and acceptance record](docs/macos-agent-work-refinement-2026-11-11.md).

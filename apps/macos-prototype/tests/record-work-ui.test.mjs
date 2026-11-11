@@ -7,7 +7,7 @@ import { chromium, webkit } from 'playwright';
 async function fixture(t, engine = chromium) {
   const browser=await engine.launch({headless:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1200,height:820}}),errors=[],mutations=[];
-  page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(6000);
+  page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(6000);page.setDefaultNavigationTimeout(30000);
   const account={status:'demo',workspaceKey:'synthetic:work',generation:1};
   const old='Synthetic original before the edit.';
   const long='# A useful result\n\nA source-linked interpretation.\n\n## What to try\n\n'+('A small, reversible next step with a source you can reopen.\n\n'.repeat(7));
@@ -26,7 +26,7 @@ async function fixture(t, engine = chromium) {
     if(path==='/api/state')return route.fulfill({json:state});
     if(path==='/api/records/page'){const query=new URL(req.url()).searchParams.get('q')||'';return route.fulfill({json:{revision:state.recordsRevision,records:state.records.filter(note=>note.text.toLowerCase().includes(query.toLowerCase())),nextOffset:null}});}
     if(path==='/api/events')return route.fulfill({contentType:'text/event-stream',body:': synthetic\n\n'});
-    if(path==='/api/records/view')return route.fulfill({json:{revision:'initial',records:state.records,earlier:[],nextOffset:null}});
+    if(path==='/api/records/view'){const input=req.postDataJSON(),found=input.review?state.records.filter(note=>note.syncState==='conflict'||note.pendingEdit?.status==='conflict'):state.records,limit=input.review?Math.max(60,input.searchLimit||0):found.length;return route.fulfill({json:{revision:state.recordsRevision,records:found.slice(0,limit),earlier:[],nextOffset:limit<found.length?limit:null}});}
     if(path==='/wave.png')return route.fulfill({body:await readFile(new URL('../../../design/assets/tormie/wave.png',import.meta.url)),contentType:'image/png'});
     let file;
     if(path.startsWith('/vendor/vditor/'))file=new URL('../../../node_modules/vditor/'+path.slice(15),import.meta.url);
@@ -38,7 +38,7 @@ async function fixture(t, engine = chromium) {
   return {page,errors,mutations,old,state};
 }
 
-for(const engine of [chromium,webkit])test(`${engine.name()}: workspace identity follows sidebar visibility without displacing capture`,async t=>{
+for(const engine of [chromium,webkit])test(`${engine.name()}: the feed owns the single Tormie filter across window layouts`,async t=>{
   const {page,errors,mutations}=await fixture(t,engine);
   const shots=process.env.TORMIE_BRAND_EVIDENCE;
   if(shots){await mkdir(shots,{recursive:true});const before=shots+'/'+engine.name()+'-before.png';try{await readFile(before);}catch{await page.screenshot({path:before});}}
@@ -48,7 +48,8 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: workspace identity
   await editor.fill('An unsent synthetic thought.');
   await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
   assert.equal(await page.locator('[data-brand]:visible').count(),1);
-  await page.locator('.topbar [data-brand]').waitFor();
+  assert.equal(await page.locator('.topbar [data-brand],.sidebar [data-brand]').count(),0);
+  await page.getByRole('button',{name:'Tormie',exact:true}).waitFor();
   await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
   assert.equal(await page.locator('[data-brand]:visible').count(),1);
   assert.equal(await editor.innerText(),'An unsent synthetic thought.');
@@ -61,13 +62,13 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: workspace identity
   const addAgent=group.getByRole('button',{name:'Add an Agent',exact:true});await addAgent.scrollIntoViewIfNeeded();
   const addBounds=await addAgent.boundingBox();assert.ok(addBounds.y>=44&&addBounds.y+addBounds.height<=400);
   await page.setViewportSize({width:720,height:760});
-  await page.locator('.topbar [data-brand]').waitFor();
+  await page.getByRole('button',{name:'Tormie',exact:true}).waitFor();
   assert.equal(await page.locator('[data-brand]:visible').count(),1);
   await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
   const notes=page.locator('.nav [data-page="records"]');await notes.waitFor();
   assert.equal(await page.locator('[data-brand]:visible').count(),1);
   await page.setViewportSize({width:600,height:480});
-  assert.equal(await page.locator('[data-brand]:visible').count(),1,'short capture windows retain their compact identity');
+  assert.equal(await page.locator('[data-brand]:visible').count(),0,'automatic compact capture has no extra brand chrome');
   await page.setViewportSize({width:1200,height:820});
   await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
   assert.equal(await page.locator('[data-brand]:visible').count(),1,'resizing an open drawer must not hide both wordmarks');
@@ -81,6 +82,59 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: workspace identity
   await page.locator('.quick-title').getByText('Quick note',{exact:true}).waitFor();
   const save=await page.locator('[data-action="save-record"]').boundingBox();assert.ok(save.x+save.width<=380&&save.y+save.height<=280);
   if(shots)await page.screenshot({path:shots+'/'+engine.name()+'-quick.png'});
+  assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+});
+
+for(const engine of [chromium,webkit])test(`${engine.name()}: Tormie filters notes while preserving the draft and the original capture editor`,async t=>{
+  const {page,state,errors,mutations}=await fixture(t,engine);
+  state.records[1].syncState='conflict';await page.evaluate(next=>window.emitSyntheticState(next),state);
+  const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic draft kept while filtering.');
+  await editor.evaluate(node=>window.filterCapture=node);
+  const toggle=page.getByRole('button',{name:'Tormie',exact:true});await toggle.click();
+  const menu=page.getByRole('menu',{name:'Filter notes'});await menu.waitFor();
+  const shots=process.env.TORMIE_FILTER_EVIDENCE;if(shots){await mkdir(shots,{recursive:true});await page.screenshot({path:shots+'/'+engine.name()+'-filter-menu.png'});}
+  await page.getByRole('menuitemradio',{name:'Needs review',exact:false}).click();
+  await page.locator('[data-record="ordinary"]').waitFor();
+  assert.equal(await page.locator('[data-record="note"]').count(),0);
+  if(shots)await page.screenshot({path:shots+'/'+engine.name()+'-review-filter.png'});
+  assert.equal(await toggle.evaluate(node=>node===document.activeElement),true);
+  await toggle.press('ArrowDown');await menu.waitFor();
+  await page.getByRole('menuitemradio',{name:'All notes',exact:false}).press('Enter');
+  await page.locator('[data-record="note"]').waitFor();
+  assert.equal(await editor.innerText(),'Synthetic draft kept while filtering.');
+  assert.equal(await editor.evaluate(node=>node===window.filterCapture),true);
+  await toggle.click();await page.keyboard.press('Escape');assert.equal(await menu.isVisible(),false);
+  assert.equal(await toggle.evaluate(node=>node===document.activeElement),true);
+  assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+});
+
+test('note filtering ignores a late review response, recovers read failures and keeps pagination within its scope',async t=>{
+  const {page,state,errors,mutations}=await fixture(t);
+  let release,started,settled;
+  const waiting=new Promise(resolve=>{release=resolve;}),began=new Promise(resolve=>{started=resolve;}),done=new Promise(resolve=>{settled=resolve;});
+  const slow=async route=>{started();await waiting;await route.fulfill({json:{revision:state.recordsRevision,records:[],earlier:[],nextOffset:null}});settled();};
+  await page.route('**/api/records/view',slow,{times:1});
+  const toggle=page.getByRole('button',{name:'Tormie',exact:true});
+  await toggle.click();await page.getByRole('menuitemradio',{name:'Needs review',exact:false}).click();await began;
+  await toggle.click();await page.getByRole('menuitemradio',{name:'All notes',exact:false}).click();
+  release();await done;await page.locator('[data-record="note"]').waitFor();
+  assert.equal(await page.locator('.note-filter-context').count(),0);
+  let fail=true;
+  await page.route('**/api/records/view',async route=>fail?route.fulfill({status:503,json:{error:'Synthetic read failure'}}):route.fallback());
+  await toggle.click();await page.getByRole('menuitemradio',{name:'Needs review',exact:false}).click();
+  await page.getByText('Notes could not be loaded. Try again.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.feed-local').innerText(),'Review list unavailable');
+  assert.equal(await page.getByText('Nothing needs review.',{exact:true}).count(),0);
+  fail=false;await page.getByRole('button',{name:'Try again',exact:true}).click();
+  await page.getByText('Nothing needs review.',{exact:true}).waitFor();
+  state.records.push(...Array.from({length:70},(_,index)=>({id:'review-'+index,text:'Synthetic note needing review '+index,version:1,createdAt:'2026-11-10T00:00:00Z',syncState:'conflict',synthetic:true})));
+  state.recordsRevision='review-pages';state.hasMoreRecords=true;state.recordsTotal=500;
+  await page.evaluate(next=>window.emitSyntheticState(next),state);
+  await page.waitForFunction(()=>document.querySelectorAll('[data-record]').length===60);
+  await page.getByRole('button',{name:'More notes',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('[data-record]').length===70);
+  assert.equal(await page.locator('[data-record="note"]').count(),0);
+  assert.equal(await page.getByRole('button',{name:'Earlier notes',exact:true}).count(),0);
   assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
 });
 

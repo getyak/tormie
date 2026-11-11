@@ -14,7 +14,7 @@ import { agentReadiness } from '../web/agent-readiness.mjs';
 function surface(search = '') {
   const events = new Map(); const elements = []; const frames = []; const historyWrites = [];
   const root = { clears: 0, replaceChildren() { this.clears++; for (const element of elements) element.isConnected=false; } };
-  const overlay = { replaceChildren() {} }; const toast = { textContent:'' }; const save={disabled:true,clicks:0,click(){this.clicks++;}};
+  const overlay = { replaceChildren() {} }; const toast = { textContent:'' }; const save={disabled:true,clicks:0,setAttribute(){},click(){this.clicks++;}};
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
     querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:elements.find(element=>'#'+element.id===selector)||save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
@@ -168,9 +168,9 @@ test('a filtered list identifies itself and offers a clear path back to the full
  const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.account.status='demo';app.state.recordsTotal=5024;
  app.state.records=[{id:'normal',text:'An ordinary note.',version:1,createdAt:'2026-11-09T10:00:00Z'},{id:'match',text:'capability-demo synthetic note.',version:1,createdAt:'2026-11-09T11:00:00Z'}];
  app.search='capability-demo';let html=f.get('recordsPane')();
- assert.match(html,/<h1>Search results<\/h1>/);assert.match(html,/aria-label="Show all notes"/);assert.ok(!html.includes('An ordinary note.'));
+ assert.match(html,/note-filter-context">Search results<\/span>/);assert.match(html,/aria-label="Show all notes"/);assert.ok(!html.includes('An ordinary note.'));
  f.get('clearRecordFilter')();html=f.get('recordsPane')();
- assert.match(html,/<h1>All notes<\/h1>/);assert.ok(html.includes('An ordinary note.'));assert.match(html,/2 of 5,024 notes/);
+ assert.match(html,/data-action="toggle-note-filter"/);assert.match(html,/data-brand>Tormie<\/span>/);assert.ok(html.includes('An ordinary note.'));assert.match(html,/2 of 5,024 notes/);
 });
 
 const testAgents=()=>[{id:'tormie',name:'Tormie',kind:'tormie',enabled:true,accountSetup:{status:'ready'}},{id:'pi-reading',name:'Pi',kind:'pi',enabled:true}];
