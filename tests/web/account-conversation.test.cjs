@@ -39,7 +39,7 @@ async function fixture(t) {
       else if(path==='/messages') result={message:{...options.body,user_id:ids.owner,role:'user',status:'complete'},run:{id:options.body.request_ai?ids.run:null,status:options.body.request_ai?'pending':'not_requested'}};
       else if(path.includes('/conversation')) {const agent=decodeURIComponent(path.split('/')[2]);if(!conversationIDs.has(agent))conversationIDs.set(agent,crypto.randomUUID());result={conversation:{id:conversationIDs.get(agent)}};}
       else if(path.startsWith('/messages?')) result={conversation_id:new URLSearchParams(path.split('?')[1]).get('conversation_id')||ids.conversation,messages:window.syntheticMessages,next_cursor:window.nextCursor||null};
-      else if(path.endsWith('/reaction')) result={message:{...syntheticMessages[0],reactions:[{actor:'assistant',emoji:'👍'},...(options.body.emoji?[{actor:'user',emoji:options.body.emoji}]:[])]}};
+      else if(path.endsWith('/reaction')) {result={message:{...syntheticMessages[0],reactions:[{actor:'assistant',emoji:'👍'},...(options.body.emoji?[{actor:'user',emoji:options.body.emoji}]:[])]}};syntheticMessages[0]=result.message;}
       else if(path.startsWith('/runs/')) result={run:{id:ids.run,status:window.runStatus||'running',partial_text:window.partial||'Synthetic partial',message_id:ids.message}};
       else result={record:{id:ids.record,text:'Current source',version:3},versions:[{version:2,snapshot:{id:ids.record,text:'Exact old original',version:2}}]};
       const stage = path==='/assets'?'asset':path==='/records'?'record':path==='/messages'?'message':path.endsWith('/feedback')?'feedback':path.endsWith('/reaction')?'reaction':null;
@@ -53,6 +53,34 @@ async function fixture(t) {
   });
   await setup();return{page,setup};
 }
+
+test('Conversation stays contained in both desktop hosts with compact input and deliberate message actions',async t=>{
+ const {page}=await fixture(t);
+ for(const host of ['mac','web']){
+  const hostCSS=await readFile(join(rootPath,host==='mac'?'apps/macos-prototype/web/styles.css':'apps/web/style.css'),'utf8');
+  const style=await page.addStyleTag({content:hostCSS});
+  await page.addStyleTag({url:'/desktop-workspace.css'});await page.addStyleTag({url:'/account-conversation.css'});await page.addStyleTag({url:'/capture-media.css'});
+  await page.evaluate(async()=>{
+   window.chat?.dispose?.();document.body.innerHTML='<dialog class="desktop-workspace-dialog" data-workspace-kind="conversation"><header class="desktop-workspace-heading"><strong>Tormie</strong><nav><button>Conversation</button></nav><button>Close</button></header><main class="desktop-workspace-content"><section id="chat"></section></main></dialog>';
+   syntheticMessages=Array.from({length:24},(_,i)=>({id:crypto.randomUUID(),role:i%2?'assistant':'user',text:'Synthetic conversation '+i+' · '+('Readable words. '.repeat(i%2?30:3)),sources:[]}));
+   document.querySelector('dialog').showModal();await makeChat().open();
+  });
+  for(const viewport of [{width:1280,height:820},{width:390,height:640}]){
+   await page.setViewportSize(viewport);
+   const metrics=await page.evaluate(()=>{
+    const content=document.querySelector('.desktop-workspace-content'),chat=document.querySelector('#chat'),scroller=document.querySelector('.account-conversation .message-scroller'),form=document.querySelector('.conversation-composer'),input=form.querySelector('textarea');
+    return{contentOverflow:content.scrollHeight-content.clientHeight,rootHeight:chat.clientHeight,contentHeight:content.clientHeight,scrolls:scroller.scrollHeight>scroller.clientHeight,inputHeight:input.getBoundingClientRect().height,formBottom:form.getBoundingClientRect().bottom,dialogBottom:document.querySelector('dialog').getBoundingClientRect().bottom,overflow:document.documentElement.scrollWidth>innerWidth};
+   });
+   assert.ok(metrics.contentOverflow<=1,host+' has no outer conversation scroll');assert.ok(Math.abs(metrics.rootHeight-metrics.contentHeight)<=1,host+' fills the available pane');assert.equal(metrics.scrolls,true);assert.ok(metrics.inputHeight<=70);assert.ok(metrics.formBottom<=metrics.dialogBottom);assert.equal(metrics.overflow,false);
+   assert.equal(await page.getByRole('button',{name:'Reply',exact:true}).first().isVisible(),false);
+   assert.equal(await page.getByRole('button',{name:'Record voice',exact:true}).isVisible(),false);
+  }
+  const last=page.locator('.message').last();await last.locator('.conversation-message-menu summary').click();await last.getByRole('button',{name:'Reply',exact:true}).click();await page.getByText(/Reply to Tormie/).waitFor();
+  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'');assert.equal(await page.evaluate(()=>calls.some(call=>call.path==='/messages')),false);
+  await page.getByText('Attachments',{exact:true}).click();assert.equal(await page.getByRole('button',{name:'Record voice',exact:true}).isVisible(),true);
+  await style.evaluate(element=>element.remove());
+ }
+});
 
 test('durable media-only enqueue precedes all network; reload preserves exact original bytes and IDs',async t=>{
  const{page,setup}=await fixture(t);
@@ -99,7 +127,7 @@ test('rendered safe Markdown retains full text without remote images; source/ver
 
 test('reply keeps exact visible quote plus typed draft through restart and reference selection never sends',async t=>{
  const{page,setup}=await fixture(t);await page.evaluate(async()=>{syntheticMessages[0].text='Exact 🧠 quote\nSecond line';await makeChat().open();});
- await page.getByRole('textbox',{name:'Message'}).fill('Typed draft remains');await page.getByRole('button',{name:'Reply',exact:true}).first().click();
+ await page.getByRole('textbox',{name:'Message'}).fill('Typed draft remains');await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('button',{name:'Reply',exact:true}).first().click();
  await page.evaluate(()=>chat.reference({record_id:ids.record,version:2,quote:'Exact old original'}));
  await page.waitForFunction(async()=>!!(await drafts.read('account-conversation:tormie'))?.reply);
  assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
@@ -111,7 +139,7 @@ test('reply keeps exact visible quote plus typed draft through restart and refer
 
 test('user reactions have explicit actor display and change only the selected message',async t=>{
  const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());
- await page.getByRole('button',{name:'React',exact:true}).click();await page.getByRole('button',{name:'React 👍',exact:true}).click();
+ await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('button',{name:'React',exact:true}).click();await page.getByRole('button',{name:'React 👍',exact:true}).click();
  await page.waitForFunction(()=>calls.some(c=>c.path.endsWith('/reaction')));
  const change=await page.evaluate(()=>calls.find(c=>c.path.endsWith('/reaction')));assert.equal(change.path,'/messages/30000000-0000-4000-8000-000000000001/reaction');assert.deepEqual(change.body,{emoji:'👍'});
  await page.getByText('Tormie reacted 👍',{exact:true}).waitFor();await page.getByText('You reacted 👍',{exact:true}).waitFor();
@@ -119,7 +147,7 @@ test('user reactions have explicit actor display and change only the selected me
 
 test('multiple selection shares only explicitly selected messages without requesting AI',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{syntheticMessages.push({id:crypto.randomUUID(),role:'user',text:'Unselected synthetic private context',sources:[]});await makeChat().open();});
- await page.getByRole('checkbox',{name:'Select message by Tormie'}).check();await page.getByRole('button',{name:'Share selected',exact:true}).click();
+ await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('checkbox',{name:'Select message by Tormie'}).check();await page.getByRole('button',{name:'Share selected',exact:true}).click();
  const result=await page.evaluate(()=>({shared,posts:calls.filter(c=>c.path==='/messages').length}));assert.equal(result.posts,0);assert.equal(result.shared[0].selected.length,1);assert.equal(result.shared[0].messages.length,1);assert.equal(result.shared[0].messages[0].id,'30000000-0000-4000-8000-000000000001');assert.equal('sources' in result.shared[0].messages[0],false);
 });
 
@@ -181,7 +209,7 @@ test('switching away from a panel during a delayed draft commit preserves words 
 
 test('pending recording blocks Send and keyboard submission without dropping the original',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();const audio=new AudioContext();const destination=audio.createMediaStreamDestination();const oscillator=audio.createOscillator();oscillator.connect(destination);oscillator.start();window.syntheticAudio=audio;document.addEventListener('click',()=>{void audio.resume();},{capture:true,once:true});Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>destination.stream}});});
- await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+ await page.getByText('Attachments',{exact:true}).click();await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic words while recording');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
  await page.getByRole('textbox',{name:'Message',exact:true}).press('Control+Enter');await page.getByText('Finish or cancel the recording before sending.',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);
  await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,450)));await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.getByRole('link',{name:'Download original',exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic words while recording');await page.evaluate(()=>syntheticAudio.close());
@@ -189,15 +217,15 @@ test('pending recording blocks Send and keyboard submission without dropping the
 
 test('reaction retry after a lost acknowledgement and restart keeps its original idempotency identity',async t=>{
  const{page,setup}=await fixture(t);await page.evaluate(async()=>{lost.reaction=1;await makeChat().open();});
- await page.getByRole('button',{name:'React',exact:true}).click();await page.getByRole('button',{name:'React 👍',exact:true}).click();await page.getByText('Synthetic lost acknowledgement',{exact:true}).waitFor();
+ await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('button',{name:'React',exact:true}).click();await page.getByRole('button',{name:'React 👍',exact:true}).click();await page.getByText('Synthetic lost acknowledgement',{exact:true}).waitFor();
  const key=await page.evaluate(()=>calls.find(call=>call.path.endsWith('/reaction')).key);
- await page.reload();await setup();await page.evaluate(()=>makeChat().open());await page.getByRole('button',{name:'React',exact:true}).click();await page.getByRole('button',{name:'React 👍',exact:true}).click();await page.getByText('You reacted 👍',{exact:true}).waitFor();
+ await page.reload();await setup();await page.evaluate(()=>makeChat().open());await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('button',{name:'React',exact:true}).click();await page.getByRole('button',{name:'React 👍',exact:true}).click();await page.getByText('You reacted 👍',{exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>calls.find(call=>call.path.endsWith('/reaction')).key),key);assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);
 });
 
 test('emoji entry edits the selected body range while preserving an unsent reply quote',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{syntheticMessages[0].text='Synthetic exact quoted words';await makeChat().open();});
- await page.getByRole('textbox',{name:'Message',exact:true}).fill('Body text');await page.getByRole('button',{name:'Reply',exact:true}).first().click();await page.getByRole('textbox',{name:'Message',exact:true}).evaluate(input=>{input.focus();input.setSelectionRange(4,4);});await page.getByRole('button',{name:'Emoji',exact:true}).click();await page.getByRole('button',{name:'🧠',exact:true}).click();
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Body text');await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('button',{name:'Reply',exact:true}).first().click();await page.getByRole('textbox',{name:'Message',exact:true}).evaluate(input=>{input.focus();input.setSelectionRange(4,4);});await page.getByRole('button',{name:'Emoji',exact:true}).click();await page.getByRole('button',{name:'🧠',exact:true}).click();
  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Body🧠 text');await page.getByText('Synthetic exact quoted words',{exact:true}).last().waitFor();assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);
 });
 
@@ -306,7 +334,7 @@ test('empty conversation history reaches its terminal guidance after loading fin
 test('peer delivery appears without Refresh and keeps opened originals, selection and draft',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();});
  await page.getByText('Sources',{exact:true}).first().click();
- await page.getByRole('checkbox',{name:'Select message by Tormie'}).check();
+ await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('checkbox',{name:'Select message by Tormie'}).check();
  await page.getByRole('textbox',{name:'Message'}).fill('Unsent synthetic draft');
  await page.evaluate(()=>{window.retainedRow=document.querySelector('[data-message-id]');window.retainedSource=retainedRow.querySelector('details');const audio=document.createElement('audio');audio.controls=true;retainedRow.append(audio);window.retainedAudio=audio;window.peerID=crypto.randomUUID();syntheticMessages.push({id:peerID,role:'user',text:'Synthetic peer delivery',sources:[]});});
  await page.getByText('Synthetic peer delivery',{exact:true}).waitFor({timeout:5500});
