@@ -57,7 +57,7 @@ test('message recovery retains every active tool run alongside a bounded recent 
   app.store.db.prepare('UPDATE runs SET status=?,created_at=?,error=? WHERE id=?').run(status,'2026-11-07T00:00:00.000Z',status==='failed'?JSON.stringify({code:'ai_queue_full',message:'Synthetic queue full.',retryable:true}):null,run.id);
   return run;
  }
- const active=['awaiting_approval','pending','running'].map(status=>savedRun(user.id,conversation.id,status));
+ const active=['awaiting_approval','waiting_for_agent','pending','running'].map(status=>savedRun(user.id,conversation.id,status));
  const terminal=Array.from({length:24},()=>savedRun(user.id,conversation.id,'failed'));
  const custom=app.agents.create(user.id,{name:'Synthetic other conversation'},'custom-agent');
  const foreignConversation=savedRun(user.id,app.agents.conversation(user.id,custom.id).id,'awaiting_approval',custom.id);
@@ -65,7 +65,7 @@ test('message recovery retains every active tool run alongside a bounded recent 
  const foreignOwner=savedRun(other.id,app.store.primaryConversation(other.id).id,'awaiting_approval');
  const read=async()=>{const response=await fetch(`http://127.0.0.1:${server.address().port}/api/v1/messages`,{headers:{Authorization:'Bearer '+session.token}});assert.equal(response.status,200);return response.json();};
  const recovered=(await read()).runs;
- assert.equal(recovered.length,23);
+ assert.equal(recovered.length,20+active.length);
  for(const run of active)assert.ok(recovered.some(item=>item.id===run.id),run.status+' must remain reachable after later failures');
  assert.deepEqual(recovered.filter(run=>run.status==='failed').map(run=>run.id),terminal.slice(-20).reverse().map(run=>run.id));
  assert.equal(new Set(recovered.map(run=>run.id)).size,recovered.length);

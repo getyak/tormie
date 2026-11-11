@@ -1493,7 +1493,7 @@ private struct SavedVoiceTextKey: Hashable {
   private func watch(_ run: ServiceRun, after messageID: String? = nil) {
     guard let runID = run.id else { return }
     if config?.capabilities.chatTools == true, !(run.toolRequests ?? []).isEmpty { toolRuns[runID] = run }
-    guard ["pending", "running", "awaiting_approval"].contains(run.status), let client else {
+    guard ["pending", "running", "awaiting_approval", "waiting_for_agent"].contains(run.status), let client else {
       return
     }
     guard pollTasks[runID] == nil else { return }

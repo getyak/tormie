@@ -1,5 +1,15 @@
 # Tormie API v1 implementation contract
 
+## November 11 Agent collaboration and web research (source implementation)
+
+- `GET /config.capabilities.agent_collaboration` advertises source support; `web_search` reports actual server configuration availability without exposing its key. These do not establish deployment or provider acceptance.
+- Agent collaboration and web research are discoverable built-in tools in the existing session-authorized chat tool pipeline. Delegation and every public web query/fetch require exact-argument approval. API tokens do not silently gain these chat authorities.
+- A session-originated message can narrow its tool set with `builtin_tools_only:true`. This is frozen on the run, excludes external MCP discovery and rejects previously loaded external tools on execution. The Mac account adapter uses it for card, collaboration and web tools; it does not opt account MCP connections into that Mac entry point.
+- `GET /agent-directory` returns same-account Agent metadata. Session-only `/agent-hosts` registration and `/agent-hosts/:id/heartbeat`, `/claim`, `/tasks/:task/result`, plus host DELETE, bind to the enrolling sign-in and expected account. Mac presence expires after 45 seconds. `GET /agent-delegations/:id` inspects a durable owned task.
+- Runs add `delegation` as a separate invocation kind and `waiting_for_agent` as a durable state. Waiting parents release workers and block later turns only in their own conversation. Child results restore the original typed tool continuation once. A terminal uncertain outcome can still carry a separate pending stop request to its Mac.
+- Web tools return typed external sources, requested URLs, retrieval times and truncation. Public URLs never become account original sources automatically. DeepSeek target retrieval does not attest a final redirect URL or target HTTP status.
+- Full protocol and verification boundaries are in the [collaboration contract](agent-collaboration-contract-2026-11-11.md), [web adapter contract](dsh-web-search-2026-11-11.md) and [tool assessment](tools-exploration-2026-11-11.md).
+
 ## November 5 message reactions (source implementation; deployment pending)
 
 - `GET /config.capabilities.message_reactions` advertises the additive contract.

@@ -21,7 +21,7 @@ export class SharedTormie {
    if(agent&&agent.kind!=='tormie')throw fail('The local contact identity conflicts with Tormie.');
    if(!agent){agent={id:'tormie',kind:'tormie',enabled:true,routing:'manual',tags:[],revision:1,createdAt:new Date().toISOString(),tools:[],skillPaths:[],capabilities:{skills:[],connections:[]}};store.data.agents.unshift(agent);}
    if(agent.accountSetup && agent.accountSetup.version!==space.version) agent.revision++;
-   agent.name=String(space.profile?.name||'Tormie').slice(0,80);agent.instructions=String(space.profile?.tagline||'Your account’s thinking companion.').slice(0,600);agent.workspaceLabel='Your Tormie account';agent.provider=runtime?.provider||'Tormie';agent.model=runtime?.model||'Account model';
+   agent.name=String(space.profile?.name||'Tormie').slice(0,80);agent.instructions=String(space.profile?.tagline||'Your account’s thinking companion.').slice(0,600);agent.workspaceLabel='Your Tormie account';agent.provider=runtime?.provider||'Tormie';agent.model=runtime?.model||'Account model';agent.accountToolsAvailable=runtime?.agent_collaboration===true||runtime?.web_search===true;
    agent.accountSetup={version:space.version,skills:space.skills.map(({id,name,enabled})=>({id,name,enabled})),memoryCount:space.memory.filter(x=>x.enabled).length,sourceMemoryCount:space.memory.filter(x=>x.enabled&&x.sources?.length).length,configured:runtime?.configured===true,checkedAt:new Date().toISOString(),status:runtime?.configured?'ready':'unavailable'};
    await this.refreshCardGrant(store,epoch,agent);
    this.publish(store);
@@ -47,7 +47,7 @@ export class SharedTormie {
  async decide(run,store,epoch,requestID,approved){
   this.assert(store,epoch);if(typeof approved!=='boolean'||run.status!=='awaiting_approval'||!run.toolRequests?.some(x=>x.id===requestID&&x.status==='awaiting_approval'))throw fail('This exact tool request is no longer waiting.');
   const {run:remote}=await this.account.signedInRequest('runs/'+run.remoteRunId+'/tools/'+requestID+'/decision',{method:'POST',body:{approved},receipt:'mac-tool-decision-'+run.id+'-'+requestID+'-'+approved},epoch);
-  this.assert(store,epoch);this.verify(remote,run);this.applyReply(remote,run,store);run.status=remote.status==='pending'?'starting':remote.status==='awaiting_approval'?'awaiting_approval':'running';this.publish(store);
+  this.assert(store,epoch);this.verify(remote,run);this.applyReply(remote,run,store);run.status=remote.status==='pending'?'starting':remote.status==='awaiting_approval'?'awaiting_approval':remote.status==='waiting_for_agent'?'waiting_for_agent':'running';this.publish(store);
  }
  activity(run,label,detail){run.activity.push({id:randomUUID(),label,detail,status:'completed',at:new Date().toISOString()});}
  async execute(run,store,epoch) {
@@ -66,10 +66,10 @@ export class SharedTormie {
   if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}
   run.remoteConversationId=thread.remoteConversationId;
   const language=replyLanguageInstruction(run.replyLanguage,{generated:!run.followup&&(!run.requestText||run.requestText===defaultCardRequest)});
-  run.remoteRequest ||= {id:randomUUID(),agent_id:'tormie',conversation_id:thread.remoteConversationId,text:(run.followup||run.requestText||defaultCardRequest)+(language?'\n\nReply language preference: '+language:''),sources:[{record_id:thread.recordId,version:thread.recordVersion,quote:thread.originalText,purpose:'reference'}],request_ai:true};
+  run.remoteRequest ||= {id:randomUUID(),agent_id:'tormie',builtin_tools_only:true,conversation_id:thread.remoteConversationId,text:(run.followup||run.requestText||defaultCardRequest)+(language?'\n\nReply language preference: '+language:''),sources:[{record_id:thread.recordId,version:thread.recordVersion,quote:thread.originalText,purpose:'reference'}],request_ai:true};
   this.activity(run,'Shared with Tormie','Original · version '+thread.recordVersion+' · account setup selected by the service');this.publish(store);
   let admitted;
-  try {admitted=await this.account.signedInRequest('messages',{method:'POST',body:run.remoteRequest,receipt:'mac-tormie-message-'+run.id,chatTools:agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true},epoch);}
+  try {admitted=await this.account.signedInRequest('messages',{method:'POST',body:run.remoteRequest,receipt:'mac-tormie-message-'+run.id,chatTools:agent.accountToolsAvailable===true||(agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true)},epoch);}
   catch(error){if(!this.current(store,epoch)){run.status='interrupted';throw fail('The account changed. The account request may still finish remotely.');}run.status='interrupted';throw fail('The request was not confirmed. Check the account conversation before asking again; it has not been retried.');}
   this.assert(store,epoch);this.verify(admitted.run,run);run.remoteRunId=admitted.run.id;this.publish(store);
   if(run.status==='cancel_requested'||!store.data.agents.find(x=>x.id==='tormie')?.enabled){await this.cancel(run,store,epoch);return;}
@@ -81,8 +81,8 @@ export class SharedTormie {
    if(remote.status==='complete'){if(!run.text.trim())throw fail('The service finished without a readable reply.');run.status='completed';run.finishedAt=new Date().toISOString();this.activity(run,'Finished','Reply confirmed by Tormie · account setup v'+run.accountSpaceVersion);this.publish(store);return;}
    if(remote.status==='failed'){run.status='failed';throw fail('Tormie could not finish this reply. Your original is saved.',503);}
    if(remote.status==='cancelled'){run.status='cancelled';run.finishedAt=new Date().toISOString();this.publish(store);return;}
-   if(!['pending','running','awaiting_approval'].includes(remote.status))throw fail('This account run needs an unsupported action. Open the account conversation to inspect it.');
-   run.status=run.status==='cancel_requested'?'cancel_requested':remote.status==='pending'?'starting':remote.status==='awaiting_approval'?'awaiting_approval':'running';if(previous!==run.status+'\n'+run.text)this.publish(store);
+   if(!['pending','running','awaiting_approval','waiting_for_agent'].includes(remote.status))throw fail('This account run needs an unsupported action. Open the account conversation to inspect it.');
+   run.status=run.status==='cancel_requested'?'cancel_requested':remote.status==='pending'?'starting':remote.status==='awaiting_approval'?'awaiting_approval':remote.status==='waiting_for_agent'?'waiting_for_agent':'running';if(previous!==run.status+'\n'+run.text)this.publish(store);
    if(Date.now()-began>this.timeoutMs){run.status='interrupted';throw fail('Tormie is still working in your account. Check the conversation before requesting another reply.');}
    await this.wait();this.assert(store,epoch);
    try{remote=(await this.account.signedInRequest('runs/'+run.remoteRunId,{},epoch)).run;}catch(error){run.status='interrupted';throw fail('Tormie’s status could not be confirmed. It may still finish in your account; check the conversation before asking again.');}

@@ -1,0 +1,20 @@
+import {fail,validateID} from './store.mjs';
+
+export async function collaborationRoute(tools,request,response,{path,method,session,json,data}) {
+  if (!path.startsWith('/agent-hosts') && path !== '/agent-directory' && !path.startsWith('/agent-delegations/')) return false;
+  if (session.kind !== 'session') fail(403,'session_required','Use an interactive sign-in for Agent collaboration.');
+  const user=session.user_id,hash=session.hash;
+  if(path==='/agent-directory'&&method==='GET'){json(response,200,{agents:tools.listAgents(user)});return true;}
+  if(path==='/agent-hosts'&&method==='POST'){json(response,200,tools.registerHost(user,hash,await data(request)));return true;}
+  const host=path.match(/^\/agent-hosts\/([^/]+)(?:\/(heartbeat|claim|tasks\/([^/]+)\/result))?$/);
+  if(host){
+    validateID(host[1]);
+    if(!host[2]&&method==='DELETE'){json(response,200,tools.revokeHost(user,hash,host[1]));return true;}
+    if(method==='POST'&&host[2]==='heartbeat'){json(response,200,tools.heartbeatHost(user,hash,host[1],await data(request)));return true;}
+    if(method==='POST'&&host[2]==='claim'){await data(request);json(response,200,tools.claimTask(user,hash,host[1]));return true;}
+    if(method==='POST'&&host[3]){validateID(host[3]);json(response,200,{task:tools.completeTask(user,hash,host[1],host[3],await data(request))});return true;}
+  }
+  const task=path.match(/^\/agent-delegations\/([^/]+)$/);
+  if(task&&method==='GET'){validateID(task[1]);tools.reconcile();json(response,200,{task:tools.getTask(user,task[1])});return true;}
+  return false;
+}

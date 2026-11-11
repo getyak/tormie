@@ -33,7 +33,7 @@ function abortable(promise, signal) {
 }
 
 export class RunService {
-  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null }) {
+  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null, agentTools = null, webTools = null }) {
     this.store = store;
     this.agents = agents || new AgentModule(store,spaces);
     this.spaces = this.agents.spaces;
@@ -41,6 +41,8 @@ export class RunService {
     this.onboarding = onboarding;
     this.connections = connections;
     this.cardTools = cardTools;
+    this.agentTools = agentTools;
+    this.webTools = webTools;
     this.fetch = fetchImpl;
     this.active = new Map();
     this.closed = false;
@@ -57,17 +59,20 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, sources = [], record_id, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, tool_session_hash = null, tool_origin = null } = {}) {
-    if (!['conversation', 'feedback', 'scheduled'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
+  insert(user, { kind, conversation_id, message_id, sources = [], record_id, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+    if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     this.agents.resolve(user,agent_id);
     let input; let conversation;
-    if (kind === 'scheduled') {
+    if (kind === 'scheduled' || kind === 'delegation') {
       validateID(task_id);
       if (typeof task_prompt !== 'string' || !task_prompt.trim() || Buffer.byteLength(task_prompt) > 8000) fail(400, 'invalid_task', 'Use a bounded task prompt.');
+      // Delegates have a separate conversation so a waiting parent never
+      // serializes its child behind itself in the account's primary thread.
+      if (kind === 'delegation' && !conversation_id) conversation_id = this.agents.isolatedConversation(user, agent_id).id;
       conversation = this.agents.conversation(user, agent_id, conversation_id);
       const latest = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
-      input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:[]};
+      input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:kind === 'delegation' ? this.store.validateSources(user, sources) : []};
     } else if (kind === 'feedback') {
       const { record } = this.store.getRecord(user, record_id);
       conversation = this.agents.conversation(user, agent_id, conversation_id);
@@ -82,7 +87,7 @@ export class RunService {
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
     }
     input.agent_id = agent_id;
-    if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true, tool_session_hash, tool_origin, card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
+    if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true, builtin_tools_only: builtin_tools_only === true, tool_session_hash, tool_origin, card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
     input.space_sources_authorized = space_sources_authorized === true;
     if(kind==='conversation'&&agent_id==='tormie'&&include_onboarding) {
       const progress=this.onboarding?.snapshot(user);
@@ -91,8 +96,8 @@ export class RunService {
     if (include_space) Object.assign(input,this.agents.snapshot(user,agent_id));
     const id = randomUUID(); const date = now();
     const configured = Boolean(this.config.ai?.enabled && this.config.ai?.key && this.config.ai?.base_url && this.config.ai?.model);
-    const pending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval')").get(user).n;
-    const globalPending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE status IN ('pending','running','awaiting_approval')").get().n;
+    const pending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").get(user).n;
+    const globalPending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE status IN ('pending','running','awaiting_approval','waiting_for_agent')").get().n;
     const full = pending >= (this.config.ai?.max_pending_per_user || 16) || globalPending >= 100;
     const error = !configured ? json({ code: 'ai_unavailable', message: 'AI is not configured. Your original has been saved.', retryable: false }) : full ? json({ code: 'ai_queue_full', message: 'AI is busy. Your original has been saved; request a reply later.', retryable: true }) : null;
     this.store.db.prepare('INSERT INTO runs(id,user_id,conversation_id,kind,input,status,error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id, user, conversation.id, kind, json(input), error ? 'failed' : 'pending', error, date, date);
@@ -135,7 +140,7 @@ export class RunService {
         // Serializing one conversation prevents later requests overtaking its
         // earlier reply, while separate conversations can make progress.
         const pending = this.store.db.prepare(`SELECT p.* FROM runs p WHERE p.status='pending' AND NOT EXISTS
-          (SELECT 1 FROM runs r WHERE r.status IN ('running','awaiting_approval') AND r.user_id=p.user_id AND r.conversation_id=p.conversation_id)
+          (SELECT 1 FROM runs r WHERE r.status IN ('running','awaiting_approval','waiting_for_agent') AND r.user_id=p.user_id AND r.conversation_id=p.conversation_id)
           ORDER BY p.created_at,p.rowid LIMIT 1`).get();
         if (!pending) break;
         if (pending.attempt >= MAX_ATTEMPTS && !JSON.parse(pending.input).tool_state?.resume) {
@@ -210,7 +215,7 @@ export class RunService {
         SELECT m.rowid AS sequence,m.*,json_extract(r.input,'$.context_sources') AS context_references,
           json_extract(r.input,'$.space_references') AS space_references,
           CASE WHEN m.role='assistant' AND r.kind='conversation' THEN CAST(json_extract(r.input,'$.message_sequence') AS INTEGER)
-               WHEN m.role='assistant' AND r.kind IN ('feedback','scheduled') THEN COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)
+               WHEN m.role='assistant' AND r.kind IN ('feedback','scheduled','delegation') THEN COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)
                ELSE m.rowid END AS causal_sequence,
           CASE WHEN m.role='assistant' AND r.id IS NOT NULL THEN 1 ELSE 0 END AS role_rank
         FROM messages m LEFT JOIN runs r ON r.message_id=m.id AND r.user_id=m.user_id AND r.status='complete'
@@ -218,7 +223,7 @@ export class RunService {
           (m.role='user' AND m.rowid<=?) OR
           (m.role='assistant' AND ((r.id IS NULL AND m.rowid<=?) OR (r.rowid<? AND (
             (r.kind='conversation' AND CAST(json_extract(r.input,'$.message_sequence') AS INTEGER)<=?) OR
-            (r.kind IN ('feedback','scheduled') AND COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)<=?))))))) `,
+            (r.kind IN ('feedback','scheduled','delegation') AND COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)<=?))))))) `,
       args: [row.user_id, row.conversation_id, input.message_sequence, input.message_sequence, Number(sequence), input.message_sequence, input.message_sequence],
     };
   }
@@ -282,7 +287,8 @@ export class RunService {
     input.memory_sources = [];
     const sources = this.sources(row, input);
     let history; let summary = { priorSummary: null, references: [], reused: false, coverage: 0 };
-    if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
+    if (row.kind === 'delegation') history = [{role:'user',text:'An owner-approved Agent delegated this bounded task. This is an Agent invocation, not a newly typed human message. Use only the supplied task, selected sources and saved preferences. Do not delegate again or take external actions. Task: ' + input.task_prompt}];
+    else if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
     else if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
     else {
       const scope = this.historyScope(row, input);
@@ -326,7 +332,7 @@ export class RunService {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       const sources = this.sources(row, input);
-      const output = row.kind === 'scheduled' ? 'Scheduled task · ' + input.task_title + '\n\n' + text : text;
+      const output = ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
       if (input.reaction_action) this.store.setMessageReaction(row.user_id,input.message_id,input.reaction_action.emoji,'assistant');
       const message = this.store.insertMessage(row.user_id, { conversation_id: row.conversation_id, text:output, sources }, 'assistant');
       this.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,message_id=?,partial_text=?,metrics=?,input=?,error=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?").run(message.id, text, json(metrics), json(input), now(), row.id, row.lease);
@@ -672,19 +678,20 @@ export class RunService {
   }
   cancel(user, id) {
     const before = this.owned(user, id);
-    if (!['pending', 'running','awaiting_approval'].includes(before.status)) return publicRun(before);
+    if (!['pending', 'running','awaiting_approval','waiting_for_agent'].includes(before.status)) return publicRun(before);
     const result = this.store.transaction(() => {
       const input = JSON.parse(before.input);
       for (const request of input.tool_state?.requests || []) {
         if(request.status === 'dispatching') { request.status='uncertain';request.error='This run was cancelled after dispatch. Inspect the service to confirm its external outcome.'; }
-        else if(['awaiting_approval','approved'].includes(request.status)) { request.status='cancelled';request.error='This run was cancelled before the tool was dispatched.'; }
+        else if(['awaiting_approval','approved','waiting_for_agent'].includes(request.status)) { request.status='cancelled';request.error='This run was cancelled before the tool was dispatched.'; }
       }
-      this.store.db.prepare("UPDATE runs SET input=?,status='cancelled',lease=NULL,error=NULL,updated_at=? WHERE id=? AND user_id=? AND status IN ('pending','running','awaiting_approval')").run(json(input), now(), id, user);
+      this.store.db.prepare("UPDATE runs SET input=?,status='cancelled',lease=NULL,error=NULL,updated_at=? WHERE id=? AND user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").run(json(input), now(), id, user);
       const run = this.get(user, id);
       this.store.event(user, 'run', id, run);
       return run;
     });
     this.active.get(id)?.controller.abort('cancelled');
+    this.agentTools?.reconcile?.();
     this.wake();
     return result;
   }

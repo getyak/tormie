@@ -9,8 +9,8 @@ import { tormieProfile, agentIdentity, agentAvatar } from './tormie-agent-ui.mjs
 
 const $ = value => document.querySelector(value);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-const active = run => run && ['queued', 'starting', 'running', 'cancel_requested', 'awaiting_approval'].includes(run.status);
-const label = status => ({ queued: 'Waiting', starting: 'Connecting', running: 'Working', awaiting_approval: 'Needs your approval', completed: 'Completed', failed: 'Couldn’t finish', cancelled: 'Stopped', cancel_requested: 'Stopping…', interrupted: 'Needs checking' })[status] || status;
+const active = run => run && ['queued', 'starting', 'running', 'cancel_requested', 'awaiting_approval', 'waiting_for_agent'].includes(run.status);
+const label = status => ({ queued: 'Waiting', starting: 'Connecting', running: 'Working', awaiting_approval: 'Needs your approval', waiting_for_agent: 'Waiting for another Agent', completed: 'Completed', failed: 'Couldn’t finish', cancelled: 'Stopped', cancel_requested: 'Stopping…', interrupted: 'Needs checking' })[status] || status;
 const time = value => new Date(value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 const date = value => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' · ' + time(value);
 const app = { state: null, page: 'records', selectedRecord: null, selectedThread: null, selectedAgent: null, profileTab: 'overview', capture: '', recipient: 'rules', reply: '', search: '', modal: null, newlyCreated: false, setup: null, busy: false, hideInspector: true, sidebarOpen: false, sidebarHidden: false, quickNote: false, pinned: false, formatting: false };

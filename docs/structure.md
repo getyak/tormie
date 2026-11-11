@@ -1,5 +1,7 @@
 # Repository map
 
+Built-in collaboration lives in `server/agent-collaboration.mjs`, with session-bound outbound host routes in `server/collaboration-http.mjs`. `server/web-search.mjs` adapts the official DeepSeek Search/Fetch APIs. Both reuse `server/run-tools.mjs`. The Mac helper's `agent-host.mjs` registers local Pi contacts, claims tasks and persists result acknowledgements without passing an account credential to Pi. See the [dated tool assessment](tools-exploration-2026-11-11.md).
+
 Conversational onboarding is owned by `server/onboarding.mjs`. Remote MCP connections use `server/connections.mjs` and its DNS-pinned `connections-network.mjs` transport, distinct from `packages/mcp/` exposing Tormie to other clients. Web surfaces are `workspace-onboarding.mjs`/`workspace-connections.mjs`; native policy and views are in `ConversationOnboarding.swift`, `OnboardingGuidance.swift` and `AgentConnections*.swift`. See the [delivery record](onboarding-and-connections-2026-10-31.md).
 
 `server/run-tools.mjs` owns durable chat approvals and bounded tool continuations; `server/connection-catalog.mjs` supplies connection presets. `workspace-chat-tools.mjs` renders separate approval/result cards without creating user messages.

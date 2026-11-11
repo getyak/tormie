@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-11 — Agent collaboration and explicit web research
+
+The owner requested Agent availability discovery, bounded delegation with confirmed result return, and DeepSeek Harness search/web access. The source implementation reuses the existing discovery and exact-argument approval runner. Account Agents and session-bound Mac Pi hosts share a durable task ledger; waiting parents own no execution worker, child invocations are visibly delegated work, and uncertain side effects are never automatically repeated. Shared excerpts do not grant access to an entire original or archive. Web research uses the official independent DeepSeek Search/Fetch APIs, a server-only key and a separate explicit enablement flag. This is source implementation, not service deployment or app distribution. See the [tool assessment](tools-exploration-2026-11-11.md) and [design](superpowers/specs/2026-11-11-agent-collaboration-and-web-design.md).
+
 ## 2026-11-08 — Separate Reference from conversation paging
 
 The owner identified the conflicting leftward card gestures and requested rightward Reference. Native Notes rows now use the leading action: in LTR, leftward motion on a closed card belongs to interactive conversation paging, while rightward motion reveals Reference or invokes it with a full native swipe. A revealed row still closes before a separate page gesture. Preserve semantic layout-direction handling, exact-version unsent references, typed drafts and menu/accessibility alternatives. This supersedes only the November 6 trailing-action direction; current evidence and remaining acceptance gates are in [the correction record](reference-paging-direction-2026-11-08.md) and [design](superpowers/specs/2026-11-08-reference-paging-direction-design.md).

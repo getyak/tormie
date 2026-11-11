@@ -5,7 +5,7 @@ import { escapeHTML as esc } from './api.mjs';
 export function createChatTools({ root, request, isCurrent, onRun }) {
   const runs = new Map(), keys = new Map(), busy = new Set(), errors = new Map();
   let disposed = false;
-  const labels = { pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
+  const labels = { waiting_for_agent:'Waiting for delegated Agent…', pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
   function render() {
     if (disposed || !isCurrent()) return;
     const ids = new Set();

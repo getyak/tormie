@@ -22,7 +22,7 @@ export class CapabilityRuntime {
   const session=this.tokens.get(token),active=session&&this.active.get(session.threadId);
   if(!active||active.run.id!==runId||session.store!==active.store||session.epoch!==active.epoch||!this.current(active.store,active.epoch)||!liveStates.has(active.run.status))throw failure('This workspace or run is no longer active.');
   const agent=active.store.data.agents.find(x=>x.id===active.run.agentId);
-  if(!agent?.enabled||!active.store.data.records.some(x=>x.id===active.run.recordId))throw failure('This Agent or original is no longer available.');
+  if(!agent?.enabled||(!active.run.delegation&&!active.store.data.records.some(x=>x.id===active.run.recordId)))throw failure('This Agent or original is no longer available.');
   return {...active,profile:active.run.profile||session.profile,agent};
  }
  async validateContext(token,input){const context=this.context(token,input.runId);try{await this.validate?.(context.store,{run:context.run,epoch:context.epoch,isCurrent:()=>{try{this.context(token,input.runId);return true;}catch{return false;}}});}catch(error){context.run.contextError=error.message;this.publish(context.store);throw error;}this.context(token,input.runId);return {valid:true};}
