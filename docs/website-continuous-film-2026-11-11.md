@@ -1,6 +1,16 @@
 # Continuous website film — November 11, 2026
 
-Status: implementation complete and locally verified; publication pending. Publication remains authorized. This replaces the earlier six-panel presentation following the owner’s rejection of its static appearance.
+Status: published and verified on [tormie.com](https://tormie.com/), under the owner’s existing publication authorization. This replaces the earlier six-panel presentation following the owner’s rejection of its static appearance.
+
+## Accepted public deployment
+
+Runtime source: `404038c`. Cloudflare Worker version: `e9d33111-de3d-4ea6-9e93-e559098d8a19`. Later documentation-only commits do not change the assets. The same Worker, domain bindings and independent invitation database were reused. The device chapter retains optional direct links to the actual Web sandbox and labeled Mac browser preview.
+
+Final public-browser acceptance passed **1440 × 900, 1000 × 700, 768 × 1024, 390 × 844 and 320 × 667**, including focused text occlusion checks. Native wheel scrolling produced 58 distinct foreground transforms during the sampled motion. Persistent objects, reverse seeking, idle stability, exact originals, reduced motion, short-window reading restoration, pause/resume, keyboard navigation to the artifact, real HTML download and privacy-page back navigation all passed. The run recorded **zero application errors and zero case API requests**. A real public scroll recording also passed renderer disposal/remount and duplicate-object checks.
+
+Live HTML matched both the built script and stylesheet, contained the restored preview links and no rejected footer, retained `no-transform` and had no injected analytics beacon. Root/sample/privacy returned 200, www/HTTP retained 308 and intake GET retained 405. An initial direct IPv6 HTTP probe timed out; the accepted IPv4 probe and full public Chromium run succeeded. No production form submission, applicant access, private account operation, DNS/mail change or paid CI was performed.
+
+Final local checks: website **27 passed**; root **471 passed, zero failed, one existing optional skip**; source/build/whitespace checks passed. Screenshots and the real scroll recording remain outside Git.
 
 ## Experience and implementation
 
@@ -24,4 +34,4 @@ Root serial regression passed **471 tests, zero failures and one existing option
 
 Final layer acceptance samples each visible paragraph/definition line with the browser’s actual hit stack, requiring the focused object to be in front. It passed for all seven focus objects on 320 × 667 after floating photographs were placed behind the reply and captions. Independent review confirmed the final third caption is fully readable and reported no remaining release blocker. Headings have disjoint reveal ranges, tested at 1,401 stopped positions, so stopping mid-transition does not layer titles.
 
-Public publication results are recorded after they complete. Screenshots, motion recordings and temporary scripts remain outside Git. Local and public evidence, authored illustration and actual provider/native execution are distinct. No native build or physical-device acceptance is claimed.
+The accepted public runtime and evidence are recorded above. Screenshots, motion recordings and temporary scripts remain outside Git. Local and public evidence, authored illustration and actual provider/native execution are distinct. No native build or physical-device acceptance is claimed.

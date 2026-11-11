@@ -13,4 +13,4 @@
 - [x] Implement continuous, reversible motion tracks and a progressive Three.js depth field with phone-specific composition.
 - [x] Preserve full semantic reading, reduced-motion/static fallback, real HTML export and independent sample routes.
 - [x] Inspect intermediate frames and real scrolling; run local checks and independent review.
-- [ ] Publish using the existing authorized configuration and verify the public experience.
+- [x] Publish using the existing authorized configuration and verify the public experience.
