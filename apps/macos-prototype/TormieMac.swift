@@ -155,6 +155,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = URL(fileURLWithPath: node).deletingLastPathComponent().path + ":" + URL(fileURLWithPath: pi).deletingLastPathComponent().path + ":/opt/homebrew/bin:/usr/bin:/bin"
         environment["TORMIE_PI_BIN"] = pi
+        for kind in ["codex", "claude"] {
+            if let executable = settings[kind] { environment["TORMIE_\(kind.uppercased())_BIN"] = executable }
+        }
+        if let model = settings["piModelKey"] { environment["TORMIE_PI_MODEL_KEY"] = model }
         environment["PI_TELEMETRY"] = "0"
         if let dataRoot = settings["data"] { environment["TORMIE_PROTO_DATA"] = dataRoot }
         environment["TORMIE_KEYCHAIN_HELPER"] = resource.appendingPathComponent("TormieSessionVault").path

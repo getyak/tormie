@@ -37,8 +37,8 @@ export class CardConnection {
   const live=store.data.agents.find(item=>item.id===run.agentId)?.capabilities?.connections.find(item=>item.id==='tormie-cards');
   if(!frozen?.tools?.length||!live?.tools.length||previous.some(request=>!live.tools.includes(request.name)&&request.name))throw failure('Card access changed. Start a new conversation under the current grant.');
   const liveIdentity=JSON.stringify(live);
-  const scope=frozen.scope==='library'&&live.scope==='library'?{kind:'library'}:{kind:'selected',refs:[{record_id:run.recordId,version:run.recordVersion}]};
-  const refs=new Map();refs.set(run.recordId+':'+run.recordVersion,{record_id:run.recordId,version:run.recordVersion});
+  const scope=frozen.scope==='library'&&live.scope==='library'?{kind:'library'}:{kind:'selected',refs:run.direct?[]:[{record_id:run.recordId,version:run.recordVersion}]};
+  const refs=new Map();if(!run.direct)refs.set(run.recordId+':'+run.recordVersion,{record_id:run.recordId,version:run.recordVersion});
   const visit=value=>{if(!value||typeof value!=='object')return;if(typeof value.record_id==='string'&&Number.isInteger(value.version)){const ref={record_id:value.record_id,version:value.version,...(value.source_hash?{source_hash:value.source_hash}:{})};refs.set(ref.record_id+':'+ref.version,ref);}for(const item of Object.values(value))visit(item);};
   for(const request of previous){if(request.status==='completed')visit(request.arguments);visit(request.result?.structuredContent?.data??request.result);if(request.result?.content)for(const item of request.result.content)if(item.type==='text'){try{visit(JSON.parse(item.text));}catch{}}}
   if(refs.size>100)throw failure('This conversation has too many source versions. Start a new conversation with selected context.');
@@ -51,7 +51,7 @@ export class CardConnection {
   const frozen=run.profile?.capabilitySnapshot?.connections.find(item=>item.id==='tormie-cards');
   const live=store.data.agents.find(item=>item.id===run.agentId)?.capabilities?.connections.find(item=>item.id==='tormie-cards');
   if(!frozen||!live?.tools.includes(input.name))throw failure('This card tool is not selected for this Agent.');
-  const scope=frozen.scope==='library'&&live.scope==='library'?{kind:'library'}:{kind:'selected',refs:[{record_id:run.recordId,version:run.recordVersion}]};
+  const scope=frozen.scope==='library'&&live.scope==='library'?{kind:'library'}:{kind:'selected',refs:run.direct?[]:[{record_id:run.recordId,version:run.recordVersion}]};
   const save=input.name==='tormie_collection_save';
   if(save&&(!frozen.allowCollectionSave||!live.allowCollectionSave||!reviewed))throw failure('Review this collection save and grant derivative collection permission first.');
   const result=await this.account.signedInRequest('card-tools/call',{method:'POST',body:{name:input.name,arguments:input.arguments,scope,...(save?{approved:true}:{} )},receipt:'card-tool:'+run.id+':'+(requestId||input.callId||hash(input.arguments))},epoch);

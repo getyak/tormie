@@ -1,3 +1,5 @@
+export const localConnection=(agent,state={})=>agent?.kind==='pi'||!agent?.kind?state.host||{}:state.harnesses?.find(item=>item.kind===agent.kind)||{};
+
 const working = new Set(['queued', 'starting', 'running', 'cancel_requested', 'awaiting_approval']);
 
 // A local connection check is not a successful model request. Keep the current
@@ -26,7 +28,8 @@ export function agentReadiness(agent, host = {}, runs = []) {
 export function harnessPresentation(candidate, host = {}) {
   if (candidate.kind === 'pi' && host.checking) return { text: 'Checking connection', detail: 'Your local sign-in stays on this Mac.' };
   if (candidate.kind === 'pi' && host.connected) return { text: 'Connection checked', detail: 'Create an Agent, then try one record.' };
+  if(candidate.kind!=='pi'&&candidate.connected)return {text:'Sign-in checked',detail:'Ready to create an Agent and send a message.'};
   if (!candidate.installed) return { text: candidate.status === 'invalid' ? 'Check installation' : 'Not found', detail: 'Check again after setting it up on this Mac.' };
   if (candidate.status === 'probe_error') return { text: 'Found · needs checking', detail: 'The version check did not finish. No record was sent.' };
-  return { text: 'Found on this Mac', detail: candidate.kind === 'pi' ? 'Check its connection before creating an Agent.' : 'Not connected to Tormie yet. Your existing setup stays in place.' };
+  return { text: 'Found on this Mac', detail: candidate.kind === 'pi' ? 'Check its connection before creating an Agent.' : candidate.connectionError||'Sign in to '+candidate.displayName+', then check again.' };
 }

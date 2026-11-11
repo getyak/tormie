@@ -4,7 +4,7 @@ source_root="$(cd "$(dirname "$0")" && pwd)"
 bundle_path="${1:-$source_root/../../outputs/Tormie Pi Prototype.app}"
 node_path="$(command -v node)"
 # An explicit command permits an account-only verification bundle when the optional local Harness is unavailable.
-pi_path="${TORMIE_PI_BIN:-$(command -v pi)}"
+pi_path="${TORMIE_PI_BIN:-$(command -v pi || true)}"
 mkdir -p "$bundle_path/Contents/MacOS" "$bundle_path/Contents/Resources/prototype"
 "$node_path" "$source_root/package-connections.mjs" "$bundle_path/Contents/Resources/prototype/node_modules"
 "$node_path" "$source_root/package-editor.mjs" "$bundle_path/Contents/Resources/prototype/vendor/vditor"
@@ -40,7 +40,12 @@ python3 - "$bundle_path" "$node_path" "$pi_path" "${TORMIE_PROTO_DATA:-}" "${TOR
 import json, plistlib, sys
 from pathlib import Path
 bundle=Path(sys.argv[1])
+import shutil, os
 runtime={'node':sys.argv[2],'pi':sys.argv[3]}
+for kind in ('codex','claude'):
+    executable=shutil.which(kind)
+    if executable: runtime[kind]=executable
+if os.environ.get('TORMIE_PI_MODEL_KEY'): runtime['piModelKey']=os.environ['TORMIE_PI_MODEL_KEY']
 if sys.argv[4]: runtime['data']=sys.argv[4]
 runtime['service']=sys.argv[5]
 (bundle/'Contents/Resources/runtime.json').write_text(json.dumps(runtime))

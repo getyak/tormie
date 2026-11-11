@@ -9,7 +9,7 @@ import { createTagNavigation } from '../web/tag-navigation.mjs';
 import { createCaptureEditor } from '../web/capture-editor.mjs';
 import { markdown } from '../web/markdown.mjs';
 import * as mentions from '../web/mentions.mjs';
-import { agentReadiness } from '../web/agent-readiness.mjs';
+import { agentReadiness, localConnection } from '../web/agent-readiness.mjs';
 
 // Execute the real client event handlers in a DOM-free harness. No browser, account
 // session, model, or archive is involved in this delayed-input boundary check.
@@ -20,7 +20,7 @@ function surface(search = '') {
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
     querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:elements.find(element=>'#'+element.id===selector)||save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
-  const context = vm.createContext({...desktopView,voiceRecordMarkup,document,window,createTagNavigation,createCaptureEditor,createInlineCardEditor:()=>({attach(){},beforeRender(){},reset(){},isEditing(){return false;},orphan(){return null;}}),createDiscussionLayout:()=>({attach(){},reset(){}}),createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
+  const context = vm.createContext({...desktopView,createRecordTrash:()=>({reset(){}}),voiceRecordMarkup,document,window,createTagNavigation,createCaptureEditor,createInlineCardEditor:()=>({attach(){},beforeRender(){},reset(){},isEditing(){return false;},orphan(){return null;}}),createDiscussionLayout:()=>({attach(){},reset(){}}),createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,localConnection,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,cancelAnimationFrame(){},requestAnimationFrame:fn=>frames.push(fn)});
   let source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8').replace(/^import .+;\n/gm,'');
   source=source.slice(0,source.lastIndexOf('\nrender();\ntry { const bootstrap'));
   vm.runInContext(source,context);

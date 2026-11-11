@@ -73,3 +73,11 @@ test('a known pre-dispatch schema failure is blocked without claiming an uncerta
  const f=fixture({auto:true,call:()=>{throw Object.assign(new Error('Tool schema changed'),{code:'connection_tool_changed'});}});
  await assert.rejects(f.runtime.invoke(f.token,f.input),/schema changed/i);assert.equal(f.run.toolRequests[0].status,'blocked');f.runtime.close();
 });
+
+test('direct chats validate their owned run without a fabricated record and retain current grants',async()=>{
+ const f=fixture();f.run.direct=true;f.run.recordId=null;f.store.data.records=[];
+ assert.deepEqual(await f.runtime.validateContext(f.token,{runId:f.run.id}),{valid:true});
+ assert.deepEqual(f.runtime.authorizeFile(f.token,{runId:f.run.id,name:'read'}),{allowed:true});
+ f.agent.enabled=false;await assert.rejects(f.runtime.validateContext(f.token,{runId:f.run.id}),/Agent|available/);f.runtime.end(f.run);
+ const g=fixture();g.store.data.records=[];await assert.rejects(g.runtime.validateContext(g.token,{runId:g.run.id}),/original|available/);g.runtime.end(g.run);
+});

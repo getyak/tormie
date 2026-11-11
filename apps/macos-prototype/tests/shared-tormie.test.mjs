@@ -90,3 +90,10 @@ test('account card grants remain separate and a tool approval is forwarded with 
  run.status='awaiting_approval';await f.bridge.decide(run,f.store,1,toolRequest.id,true);
  assert.equal(f.calls.at(-1).path,'runs/'+f.remoteID+'/tools/'+toolRequest.id+'/decision');assert.deepEqual(f.calls.at(-1).body,{approved:true});
 });
+
+
+test('direct Tormie messages use their own account conversation with no fabricated source note',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run,thread}=runFixture(f);f.store.data.records=[];thread.direct=true;thread.recordId=null;thread.recordVersion=null;delete thread.originalText;run.direct=true;run.recordId=null;run.recordVersion=null;run.followup='A direct synthetic question.';
+ await f.bridge.execute(run,f.store,1);
+ assert.equal(run.status,'completed');assert.deepEqual(f.calls.find(x=>x.path==='messages').body.sources,[]);assert.equal(f.calls.find(x=>x.path==='messages').body.text,'A direct synthetic question.');assert.equal(f.calls.filter(x=>x.path==='conversations').length,1);assert.equal(f.calls.filter(x=>x.path==='agents/tormie/conversation').length,0);assert.equal(f.store.data.records.length,0);
+});

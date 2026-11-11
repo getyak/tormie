@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectedPiTools, selectedSkillInstructions } from '../pi-environment.mjs';
+import { selectedPiTools, selectedSkillInstructions, cardRunPrompt, withPreferredPiModel, localModelFailure } from '../pi-environment.mjs';
 test('the explicit Pi allowlist includes the registered service tool only when granted',()=>{
  const service={id:'service',tools:[{name:'lookup'}]};
  assert.deepEqual(selectedPiTools({tools:['read'],capabilitySnapshot:{connections:[service]}}),['read','tormie_service']);
@@ -29,4 +29,15 @@ test('an Agent switched into a card discussion receives the frozen source before
  assert.match(prompt,/Source reference:.*exact-id/);assert.match(prompt,/Exact synthetic older original/);assert.match(prompt,/version: 3/);assert.match(prompt,/Compare it/);
  const continued=cardRunPrompt({id:'later',followup:'Make it shorter.'},{...thread,messages:[{role:'assistant',runId:'new',text:'A finished reply.'}]},'/synthetic/source.json');
  assert.doesNotMatch(continued,/Exact synthetic older original/);assert.match(continued,/Make it shorter/);
+});
+
+test('a direct chat keeps the frozen language and authored question without fabricating a record',()=>{
+ const prompt=cardRunPrompt({id:'direct',replyLanguage:'zh-Hans',followup:'My exact question.'},{direct:true,messages:[]});
+ assert.match(prompt,/Simplified Chinese/);assert.match(prompt,/My exact question/);assert.doesNotMatch(prompt,/Source reference|original record|undefined/);
+});
+
+
+test('the app-local Pi model default resolves only an available model and preserves the original host',()=>{
+ const host={provider:'old',model:'invalid-key-model',models:[{provider:'working',id:'flash',name:'Working Flash'}]};const preferred=withPreferredPiModel(host,'working/flash');assert.equal(preferred.model,'flash');assert.equal(preferred.provider,'working');assert.equal(host.model,'invalid-key-model');assert.equal(withPreferredPiModel(host,'missing'),host);
+ assert.match(localModelFailure('Pi','401 invalid_key'),/Edit setup/);assert.match(localModelFailure('Pi','429 quota'),/usage limit/);assert.doesNotMatch(localModelFailure('Pi','private diagnostic secret'),/private diagnostic/);
 });

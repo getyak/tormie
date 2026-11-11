@@ -52,22 +52,22 @@ export class SharedTormie {
  activity(run,label,detail){run.activity.push({id:randomUUID(),label,detail,status:'completed',at:new Date().toISOString()});}
  async execute(run,store,epoch) {
   this.assert(store,epoch);const thread=store.data.threads.find(x=>x.id===run.threadId),record=store.data.records.find(x=>x.id===run.recordId);
-  if(!thread||!record)throw fail('This original is no longer available.');
-  if(record.synthetic)await this.refresh(store,epoch,{force:true});this.assert(store,epoch);
+  if(!thread||!record&&!thread.direct)throw fail('This original is no longer available.');
+  if(record?.synthetic)await this.refresh(store,epoch,{force:true});this.assert(store,epoch);
   const agent=store.data.agents.find(x=>x.id==='tormie');if(!agent?.enabled||agent.accountSetup?.status!=='ready')throw fail('Check Tormie’s account connection before asking for a reply.');
-  if(record.synthetic&&agent.accountSetup.memoryCount)throw fail('Use a test account without saved Memory for the isolated example.');
+  if(record?.synthetic&&agent.accountSetup.memoryCount)throw fail('Use a test account without saved Memory for the isolated example.');
   run.status='starting';this.publish(store);
   const began=Date.now();
-  while(store.data.records.find(item=>item.id===run.recordId)?.syncState!=='synced') {this.assert(store,epoch);if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}const current=store.data.records.find(item=>item.id===run.recordId);if(!current||current.syncState==='conflict'||Date.now()-began>12000)throw fail('Your note is saved on this Mac. Finish syncing it before asking Tormie.');await this.wait();}
+  while(!thread.direct&&store.data.records.find(item=>item.id===run.recordId)?.syncState!=='synced') {this.assert(store,epoch);if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}const current=store.data.records.find(item=>item.id===run.recordId);if(!current||current.syncState==='conflict'||Date.now()-began>12000)throw fail('Your note is saved on this Mac. Finish syncing it before asking Tormie.');await this.wait();}
   if(!thread.remoteConversationId){
-   const response=record.synthetic?await this.account.signedInRequest('conversations',{method:'POST',body:{title:'Tormie · synthetic Mac acceptance'},receipt:'mac-tormie-conversation-'+thread.id},epoch):await this.account.signedInRequest('agents/tormie/conversation',{},epoch);
+   const response=thread.direct?await this.account.signedInRequest('conversations',{method:'POST',body:{title:'Conversation with Tormie'},receipt:'mac-tormie-conversation-'+thread.id},epoch):record.synthetic?await this.account.signedInRequest('conversations',{method:'POST',body:{title:'Tormie · synthetic Mac acceptance'},receipt:'mac-tormie-conversation-'+thread.id},epoch):await this.account.signedInRequest('agents/tormie/conversation',{},epoch);
    this.assert(store,epoch);if(!uuid(response.conversation?.id))throw fail('The account conversation could not be verified.');thread.remoteConversationId=response.conversation.id;this.publish(store);
   }
   if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}
   run.remoteConversationId=thread.remoteConversationId;
   const language=replyLanguageInstruction(run.replyLanguage,{generated:!run.followup&&(!run.requestText||run.requestText===defaultCardRequest)});
-  run.remoteRequest ||= {id:randomUUID(),agent_id:'tormie',conversation_id:thread.remoteConversationId,text:(run.followup||run.requestText||defaultCardRequest)+(language?'\n\nReply language preference: '+language:''),sources:[{record_id:thread.recordId,version:thread.recordVersion,quote:thread.originalText,purpose:'reference'}],request_ai:true};
-  this.activity(run,'Shared with Tormie','Original · version '+thread.recordVersion+' · account setup selected by the service');this.publish(store);
+  run.remoteRequest ||= {id:randomUUID(),agent_id:'tormie',conversation_id:thread.remoteConversationId,text:(run.followup||run.requestText||defaultCardRequest)+(language?'\n\nReply language preference: '+language:''),sources:thread.direct?[]:[{record_id:thread.recordId,version:thread.recordVersion,quote:thread.originalText,purpose:'reference'}],request_ai:true};
+  this.activity(run,'Shared with Tormie',thread.direct?'Direct conversation · account setup selected by the service':'Original · version '+thread.recordVersion+' · account setup selected by the service');this.publish(store);
   let admitted;
   try {admitted=await this.account.signedInRequest('messages',{method:'POST',body:run.remoteRequest,receipt:'mac-tormie-message-'+run.id,chatTools:agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true},epoch);}
   catch(error){if(!this.current(store,epoch)){run.status='interrupted';throw fail('The account changed. The account request may still finish remotely.');}run.status='interrupted';throw fail('The request was not confirmed. Check the account conversation before asking again; it has not been retried.');}
@@ -75,7 +75,7 @@ export class SharedTormie {
   if(run.status==='cancel_requested'||!store.data.agents.find(x=>x.id==='tormie')?.enabled){await this.cancel(run,store,epoch);return;}
   let remote=admitted.run;
   while(true){
-   this.assert(store,epoch);if(['completed','cancelled','failed'].includes(run.status))return;if(!store.data.records.some(x=>x.id===run.recordId))throw fail('The original was removed while Tormie was working.');
+   this.assert(store,epoch);if(['completed','cancelled','failed'].includes(run.status))return;if(!thread.direct&&!store.data.records.some(x=>x.id===run.recordId))throw fail('The original was removed while Tormie was working.');
    this.verify(remote,run);const previous=run.status+'\n'+run.text;
    this.applyReply(remote,run,store);
    if(remote.status==='complete'){if(!run.text.trim())throw fail('The service finished without a readable reply.');run.status='completed';run.finishedAt=new Date().toISOString();this.activity(run,'Finished','Reply confirmed by Tormie · account setup v'+run.accountSpaceVersion);this.publish(store);return;}

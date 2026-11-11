@@ -4,7 +4,7 @@ A runnable macOS preview for the built-in account Tormie, shared-account records
 
 ## Run
 
-Requirements: macOS 14+, Xcode command-line tools, Node 22+ and an installed Pi with a working model configured. The implementation was exercised with Pi 0.87.1. The bundle uses this Mac’s installed Node and Pi paths; it is a local prototype, not a portable/notarized distribution.
+Requirements: macOS 14+, Xcode command-line tools, Node 22+ and an installed Pi, Codex or Claude Code with a working model configured. Pi is required for the file and service-tool workflow. The implementation was exercised with Pi 0.87.1. The bundle uses this Mac’s installed Node and Pi paths; it is a local prototype, not a portable/notarized distribution.
 
 Build a bundle, then open it:
 
@@ -47,9 +47,15 @@ A new capture is saved locally before its frozen upload is retried with one stab
 
 Synchronization, restoration and remote/imported records never invoke Pi, capture feedback or transcription. Only an explicit invitation or this Mac’s later capture receiving rules can do so. Example records remain in a separate workspace and are not copied into a signed-in account. The optional `q` preview URL parameter starts with a filtered view for synthetic-only acceptance screenshots.
 
+## Connect and chat
+
+Add an Agent checks Pi RPC and the installed Codex / Claude Code sign-in independently. Each available client has its own Continue button. Creating a contact opens its empty conversation; clicking a contact in the sidebar or Agents list opens that contact’s chat. Agent details is a separate entrance for setup and abilities. Opening does not invoke a model.
+
+Direct conversations keep their own durable messages and independent unsent drafts while switching contacts. They do not create a source note. Codex and Claude Code currently support chat and selected instruction Skills; file and service tools remain with Pi. Their adapters send only the current Tormie thread, keep existing CLI sessions separate, and require a successful terminal result and process exit before confirming a reply. See [implementation and verification](../../docs/macos-agent-connect-chat-2026-11-11.md).
+
 ## Try the complete flow
 
-1. Open Agents → Add an Agent → Continue with Pi.
+1. Open Agents → Add an Agent → Continue with Pi, Codex or Claude Code. The file workflow below uses Pi.
 2. Give the contact a name, choose its workspace, and leave receiving set to When invited. Setup exposes the model, read/write/edit tool choices, Quiet planning and an optional selected SKILL.md file. After creation, Abilities manages the contact’s versioned Skills and individual tool grants. Pi keeps its existing credentials and global default; per-contact model selection does not change it. After successful runs, new contacts prefer the last model that worked here.
 3. Create the contact and choose Try a record. The synthetic reading example is shared with Pi as an immutable versioned source. Actual public text and tool events stream into its discussion.
 4. Open the file row to inspect a read-back, hashed, immutable local preview. Reveal on My Mac opens the actual verified file through the native bridge. Files are local; no phone/cloud synchronization is claimed.
@@ -93,7 +99,7 @@ The latest November 9 run, including the note-list filter fix, passed all 112 Ma
 
 ## Boundaries and next integration
 
-The built-in account Tormie and local Pi are executable in this slice. This Mac preview now shares existing iOS account authentication and original-record synchronization. The existing Web/iPhone application code and shared API/database are unchanged. Other local harnesses, phone-driven local dispatch, cloud-tool approvals from this Mac and Pi reply/file synchronization remain separate integration work. No unsupported contact is shown as connected. Selected Pi resources are explicit; global Pi extensions, arbitrary shell tools and MCP services are not silently inherited.
+The built-in account Tormie, local Pi and the bounded Codex / Claude Code chat adapters are executable in this slice. This Mac preview now shares existing iOS account authentication and original-record synchronization. The existing Web/iPhone application code and shared API/database are unchanged. Phone-driven local dispatch, cloud-tool approvals from this Mac and Pi reply/file synchronization remain separate integration work. No unsupported contact is shown as connected. Selected Pi resources are explicit; global Pi extensions, arbitrary shell tools and MCP services are not silently inherited.
 
 The native shell hosts a reusable shared workspace UI that can also run at the printed loopback URL. The local helper should then become an account-paired host adapter behind the existing owned Agent module, preserving record-version and thread identities. The prototype’s local JSON is acceptance storage, not a proposed replacement for Tormie’s current shared service.
 

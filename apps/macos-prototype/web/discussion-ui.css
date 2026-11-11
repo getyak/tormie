@@ -86,3 +86,15 @@
   .inspector .mention-recipient { max-width:100%; }
   .inspector .reply-composer .notice { max-height:55px;overflow:auto; }
 }
+
+/* Standalone Agent conversation uses the existing reply and activity components. */
+.workspace > .agent-chat {position:relative;inset:auto;display:flex;flex:1;flex-direction:column;width:100%;max-width:none;min-width:0;height:100%;box-shadow:none;border:0;background:#fff;}
+.agent-chat .inspector-heading {border-bottom:1px solid #eef0eb;}
+.agent-chat .reply-wrap {width:100%;max-width:800px;margin-inline:auto;box-sizing:border-box;}
+.agent-chat .reply-composer {width:100%;box-sizing:border-box;}
+.agent-chat .reply-actions {justify-content:space-between;}
+.direct-chat-empty {min-height:240px;height:60%;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;color:#68736a;gap:12px;}
+.direct-chat-empty h3 {font-size:22px;color:#303a32;font-weight:500;margin:0;}
+.direct-chat-empty p {font-size:14px;margin:0;}
+.direct-chat-avatar .agent-identity {width:56px;height:56px;}
+.agent-chat .discussion-controls .button {min-height:36px;}

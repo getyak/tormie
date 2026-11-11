@@ -99,6 +99,7 @@ export function setAgentCapabilities(store,id,input) {
  const connections=input.connections.map(binding=>{
   if(seenConnections.has(binding.id))fail('Choose each connection once.');seenConnections.add(binding.id);
   const row=findConnection(store,binding.id),tools=unique(binding.tools||[],100,'tools'),autoApprovedTools=unique(binding.autoApprovedTools||[],100,'automatic approvals');
+  if(['codex','claude'].includes(agent.kind)&&tools.length)fail('This Agent supports conversation and instruction Skills. Use Pi for file and service tools.');
   if(tools.some(name=>!row.tools.some(tool=>tool.name===name)))fail('Choose tools actually discovered from this connection.');
   if(autoApprovedTools.some(name=>!tools.includes(name)))fail('Automatic approval must use selected tools only.');
   if(row.kind==='workspace'&&autoApprovedTools.length)fail('File tool permissions belong to this workspace.');

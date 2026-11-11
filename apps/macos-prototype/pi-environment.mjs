@@ -17,6 +17,17 @@ export function cardRunPrompt(run,thread,snapshotPath) {
  const prior=thread.messages.some(message=>message.role==='assistant'&&message.runId!==run.id&&message.text?.trim());
  const language=replyLanguageInstruction(run.replyLanguage,{generated:!run.followup});
  const header='[Tormie run: '+run.id+']\n'+(language?'Reply language preference: '+language+'\n\n':'');
- if(run.followup&&prior)return header+run.followup;
+ if(thread.direct||run.followup&&prior)return header+run.followup;
  return header+'Source reference: '+JSON.stringify({record_id:thread.recordId,version:thread.recordVersion})+'\nA preserved original record has been shared with you:\n\n'+thread.originalText+'\n\nRecord version: '+thread.recordVersion+'. The exact source is also available at '+snapshotPath+'. Analyze this note using the context already available and the selected Skills and tools when useful. Keep disagreements and uncertainty visible. This record was shared in the local prototype. If you create a useful plan or draft, save a Markdown file in this workspace and explain the result. A preferences.json may be available in this workspace. Service tools may be requested only through selected connections and Tormie’s approval flow.'+(run.followup?'\n\nThe person’s current request (separate from the original):\n'+run.followup:'');
+}
+
+// An app-local default never writes Pi's own configuration.
+export function withPreferredPiModel(host,key) {
+ const model=host.models?.find(item=>item.provider+'/'+item.id===key);
+ return model?{...host,provider:model.provider,model:model.id,modelName:model.name,modelDefault:'Tormie default'}:host;
+}
+export function localModelFailure(name,diagnostic='') {
+ if(/\b401\b|invalid[_ ](?:api[_ ]?)?key|unauthori[sz]ed/i.test(diagnostic))return name+'’s selected model rejected its sign-in. Open Agent details → Edit setup to choose another model, or sign in again in '+name+'.';
+ if(/\b429\b|quota|rate.limit|insufficient.{0,20}(?:credit|balance)/i.test(diagnostic))return name+'’s selected model has reached its usage limit. Choose another model in Agent details → Edit setup, or try again later.';
+ return name+' could not finish this reply. Check its model connection, then ask again.';
 }

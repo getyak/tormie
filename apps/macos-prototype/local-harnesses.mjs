@@ -101,7 +101,7 @@ function probeVersion(installation, { env, home, timeoutMs, maxOutputBytes }) {
  */
 export async function discoverLocalHarnesses({
   env = process.env, home = homedir(), systemBinDirs = ['/opt/homebrew/bin', '/usr/local/bin'],
-  maxNvmVersions = 16, maxNvmEntries = 128, probeTimeoutMs = 2000, maxOutputBytes = 4096,
+  maxNvmVersions = 16, maxNvmEntries = 128, probeTimeoutMs = 5000, maxOutputBytes = 4096,
   now = () => new Date()
 } = {}) {
   const checkedAt = now().toISOString();
@@ -132,7 +132,7 @@ export async function discoverLocalHarnesses({
         continue;
       }
       if (seenTargets.has(installation.realpath)) continue; seenTargets.add(installation.realpath);
-      const version = await probeVersion(installation, { env, home: root, timeoutMs: bounded(probeTimeoutMs, 2000, 10000), maxOutputBytes: bounded(maxOutputBytes, 4096, 65536) });
+      const version = await probeVersion(installation, { env, home: root, timeoutMs: bounded(probeTimeoutMs, 5000, 10000), maxOutputBytes: bounded(maxOutputBytes, 4096, 65536) });
       return { ...candidate, ...installation, installed: true, discoverySource: location.source, ...version };
     }
     return invalid || candidate;

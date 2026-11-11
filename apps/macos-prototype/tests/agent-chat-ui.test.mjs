@@ -1,0 +1,17 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {fixture} from './helpers/mac-surface.mjs';
+test('Agent clicks open an empty chat without sending and preserve separate drafts',async t=>{
+ const {page,state,errors}=await fixture(t);for(const item of state.agents)Object.assign(item,{tools:[],skills:[],tags:[],workspaceLabel:'Synthetic',workspace:'/synthetic',routing:'manual'});const calls=[];
+ await page.route('**/api/agents/*/chat',route=>{const id=new URL(route.request().url()).pathname.split('/')[3];calls.push(id);let thread=state.threads.find(x=>x.direct&&x.agentId===id);if(!thread){thread={id:'direct-'+id,direct:true,recordId:null,recordVersion:null,agentId:id,agentRevision:1,messages:[]};state.threads.push(thread);}return route.fulfill({json:{threadId:thread.id,state}});});
+ await page.locator('#sidebar-agent-one').click();await page.getByRole('textbox',{name:'Reply to Pi',exact:true}).waitFor();assert.equal(await page.locator('.agent-chat').count(),1);assert.equal(state.runs.length,2);
+ await page.locator('#reply').fill('An unsent thought for Pi');
+ await page.locator('#sidebar-agent-two').click();await page.getByRole('textbox',{name:'Reply to Review companion',exact:true}).waitFor();assert.equal(await page.locator('#reply').inputValue(),'');await page.locator('#reply').fill('A different draft');
+ await page.locator('#sidebar-agent-one').click();await page.getByRole('textbox',{name:'Reply to Pi',exact:true}).waitFor();assert.equal(await page.locator('#reply').inputValue(),'An unsent thought for Pi');assert.equal(state.runs.length,2);assert.deepEqual(errors,[]);assert.deepEqual(calls,['one','two','one']);
+ let sent=0;await page.route('**/api/threads/direct-one/messages',route=>{sent++;assert.equal(route.request().postDataJSON().text,'An unsent thought for Pi');return route.fulfill({json:{threadId:'direct-one',state}});});
+ await page.locator('#reply').press('Meta+Enter');await page.waitForTimeout(100);assert.equal(sent,1,JSON.stringify({errors,toast:await page.locator('#toast').innerText(),disabled:await page.locator('[data-action=send-reply]').isDisabled()}));assert.equal(await page.locator('#reply').inputValue(),'');assert.equal(sent,1);
+ await page.getByRole('button',{name:'Agent details',exact:true}).click();await page.getByRole('heading',{name:'Pi',exact:true}).waitFor();
+});
+test('every signed-in Harness has a usable setup entrance',async t=>{
+ const {page,state,errors}=await fixture(t);state.harnesses=['pi','codex','claude'].map(kind=>({kind,displayName:{pi:'Pi',codex:'Codex',claude:'Claude Code'}[kind],installed:true,status:'detected',connected:true,version:'1.2.3'}));await page.route('**/api/state',route=>route.fulfill({json:state}));await page.evaluate(state=>window.emitSyntheticState(state),state);await page.waitForTimeout(100);
+ await page.locator('#sidebar-add-agent').click();await page.getByRole('button',{name:'Continue with Codex',exact:true}).click();await page.getByRole('heading',{name:'Set up Codex',exact:true}).waitFor();assert.equal(await page.locator('#agent-name').inputValue(),'Codex');assert.equal(await page.locator('input[name="tool"]').count(),0);assert.deepEqual(errors,[]);
+});
