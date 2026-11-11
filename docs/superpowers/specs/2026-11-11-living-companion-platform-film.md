@@ -1,0 +1,9 @@
+# Living companion and platform relay
+
+Preserve the accepted continuous scroll film. Restore the original procedural paper companion in the opening, with idle breathing/blinking beside an unfolding envelope. Keep motion user-controlled through the journey; let visible replies finish in short streaming fragments when the visitor pauses. Respect reduced motion, document visibility, reverse navigation and renderer disposal.
+
+Replace the three geometric photo illustrations with original generated photographic scenes: a doorway, a cafe and a river in a coherent Kyoto morning. Show concise location content without AI/example badges, per the owner's explicit visual instruction. Preserve generated provenance privately in the asset record; do not describe these as personal or documentary photographs. Use genuine Claude, ChatGPT, Codex, Pi and OpenClaw brand marks, with scoped handoff/composition visuals rather than invented connected-account states.
+
+Replace the old capture-marketing chapter with a continuous platform relay built from actual rendered application screenshots: Watch capture, iPhone voice/original, processing/derived text, Web record and Mac continuation. Use the isolated test account and newly created synthetic multilingual material only. English leads, with Japanese/German/Russian/Chinese notes. Retain exact original sources, transcript distinction and actual location affordances. No private records, credentials or applicant data may enter public screenshots.
+
+Fresh server and native/browser identity checks precede test writes. Record whether each screenshot comes from an actual native/simulator runtime, a Web client, a native preview or a fixture host. Do not substitute an invented UI for a failed platform capture. Installed builds, live service/ASR, device transport and website animation are separate evidence. Existing publication authorization continues; keep paid CI at zero.

@@ -62,7 +62,7 @@ function ellipse(parent, material, x, y, z, sx, sy, sz = 0.027) {
   return mesh;
 }
 
-function createCompanion() {
+export function createCompanion() {
   const companion = new THREE.Group();
   const paper = new THREE.MeshPhysicalMaterial({
     color: PAPER,

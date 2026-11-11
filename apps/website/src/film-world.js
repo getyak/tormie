@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCompanion } from './scene.js';
 
 /** Scroll-driven folded sheets behind the readable, persistent DOM objects. */
 export function mountPaperWorld(host) {
@@ -6,6 +7,7 @@ export function mountPaperWorld(host) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 1, .1, 70);
   const group = new THREE.Group();scene.add(group);
+  const {companion,eyes,arms}=createCompanion();scene.add(companion);
   const material = new THREE.MeshStandardMaterial({color: '#f6f5e9',roughness:.8,metalness:0,side:THREE.DoubleSide,transparent:true,opacity:.82});
   const edgeMaterial = new THREE.LineBasicMaterial({color:'#a2b39a',transparent:true,opacity:.25});
   const geometry = new THREE.PlaneGeometry(1.15,1.55,10,10);
@@ -32,6 +34,13 @@ export function mountPaperWorld(host) {
     if(now-last>(now-changed<180?15:40)){
       last=now;const t=now*.00012, p=progress;
       const orbit=.2+Math.min(p,3)*.18;
+      const departure=THREE.MathUtils.smoothstep(p,.8,1.85),mobile=innerWidth<800;
+      const presence=1-departure;companion.visible=presence>.002;
+      companion.scale.setScalar((mobile?.87:1.18)*presence);
+      companion.position.set((mobile?.55:2.75)+departure*.9,(mobile?-.15:1.12)+Math.sin(now*.0013)*.065+departure*.6,1.15);
+      companion.rotation.set(-.02+Math.sin(now*.0007)*.012,-.13+Math.sin(now*.0008)*.10,-.06+Math.sin(now*.0011)*.018);
+      const blinkPhase=(now*.001)%5.8,blink=Math.exp(-Math.pow((blinkPhase-4.8)/.075,2));eyes.scale.y=1-blink*.94;
+      arms[0].rotation.z=Math.sin(now*.0011)*.045;arms[1].rotation.z=-Math.sin(now*.0011)*.06;
       camera.position.set(Math.sin(orbit)*1.4,1.1-p*.15,15-Math.sin(p/7*Math.PI)*1.7);camera.lookAt(0,0,0);
       group.position.x=innerWidth<800?0:2.2;group.rotation.z=-.12+p*.085;
       material.opacity=.3*(1-Math.min(1,Math.max(0,(p-5)/2))*.75);edgeMaterial.opacity=material.opacity*.48;
@@ -52,6 +61,7 @@ export function mountPaperWorld(host) {
   return {
     setProgress(value){progress=value;changed=performance.now();},
     setVisible(value){visible=Boolean(value);if(visible)start();else{cancelAnimationFrame(raf);raf=0;}},
-    dispose(){if(disposed)return;disposed=true;cancelAnimationFrame(raf);observer.disconnect();document.removeEventListener('visibilitychange',visibility);geometry.dispose();edges.dispose();material.dispose();edgeMaterial.dispose();renderer.dispose();renderer.domElement.remove();},
+    dispose(){if(disposed)return;disposed=true;cancelAnimationFrame(raf);observer.disconnect();document.removeEventListener('visibilitychange',visibility);geometry.dispose();edges.dispose();material.dispose();edgeMaterial.dispose();
+      const geometries=new Set(),materials=new Set();companion.traverse(node=>{if(node.geometry)geometries.add(node.geometry);for(const item of (Array.isArray(node.material)?node.material:[node.material]))if(item)materials.add(item);});geometries.forEach(item=>item.dispose());materials.forEach(item=>item.dispose());renderer.dispose();renderer.domElement.remove();},
   };
 }

@@ -48,5 +48,6 @@ export function sampleFilm(time, { width = 1440, height = 900 } = {}) {
     poses[`print${i}`] = sampleTrack([frame(3.65, (mobile ? 0 : 290) + spread, 200, .35, 0, (i-1)*15, (i-1)*12),frame(4.45, (mobile ? 0 : 280) + spread, 235, mobile ? .68 : 1, 1, (i-1)*-7, (i-1)*8),frame(5.25, (mobile ? 0 : 230) + spread, 250, .6, .75, -15, (i-1)*5),frame(6.1, (mobile ? 0 : 170) + spread, 80, .8, .75, 0, 0),frame(6.65, (mobile ? 0 : 170) + spread, 65, .85, 0)],t);
     poses[`print${i}`].x *= ratio;poses[`print${i}`].y *= ratio*Math.min(1,height/(mobile?844:800));
   }
+  if(mobile&&height<=740)poses.captions.y+=35;
   return poses;
 }
