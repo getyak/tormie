@@ -27,6 +27,83 @@ function fixture(t, recognize = async () => transcript('Synthetic recognized wor
   return { store, user, asset, save, get jobs() { return jobs; }, replace(service) { jobs = service; } };
 }
 
+function multiSource(f) {
+  const id = randomUUID();
+  f.store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id, f.user.id, 'b'.repeat(64), 'second.mp4', 'video/mp4', 64, '/synthetic/second.mp4', new Date().toISOString());
+  return f.store.createRecord(f.user.id, { kind: 'file', text: 'Original multi-source caption.', assets: [f.asset.id, id], meta: { source: 'web' } }, randomUUID());
+}
+
+test('an explicit source selects only the attached original the person requested', async t => {
+  const seen = [], f = fixture(t, async (_user, asset) => { seen.push(asset.id); return transcript('Selected second original.'); });
+  const record = multiSource(f), second = record.assets[1].id;
+  const admitted = f.jobs.submit(f.user.id, record.id, { expected_version: 1, asset_id: second }, 'second-only');
+  assert.equal(admitted.job.asset_id, second);assert.deepEqual(admitted.job.asset_ids, [second]);
+  f.jobs.start();
+  const done = await eventually(() => f.jobs.get(f.user.id, record.id), r => r.job?.status === 'complete');
+  assert.deepEqual(seen, [second]);assert.equal(done.record.text, record.text);
+  assert.equal(done.record.meta.transcript.original_asset_id, second);
+  assert.equal(done.record.meta.transcripts[second].text, 'Selected second original.');
+  assert.equal(done.record.meta.transcripts[f.asset.id], undefined);
+  assert.throws(() => f.jobs.submit(f.user.id, record.id, { expected_version: 1, asset_id: f.asset.id }, 'second-only'), { code: 'idempotency_mismatch' });
+});
+
+test('a selected batch is one durable job and one revision, retaining each original and derived source', async t => {
+  const seen = [], f = fixture(t, async (_user, asset) => { seen.push(asset.id); return transcript(asset.id === f.asset.id ? 'First audible words.' : 'Second audible words.'); });
+  const record = multiSource(f), ids = record.assets.map(a => a.id);
+  const first = f.jobs.submit(f.user.id, record.id, { expected_version: 1, asset_ids: ids.toReversed() }, 'batch');
+  const peer = f.jobs.submit(f.user.id, record.id, { expected_version: 1, asset_ids: ids }, 'peer-batch');
+  assert.equal(first.job.id, peer.job.id);assert.deepEqual(first.job.asset_ids, ids);
+  assert.throws(() => f.jobs.submit(f.user.id, record.id, { expected_version: 1, asset_id: ids[0] }, 'different-intent'), { code: 'transcription_busy' });
+  f.jobs.start();
+  const done = await eventually(() => f.jobs.get(f.user.id, record.id), r => r.job?.status === 'complete');
+  assert.deepEqual(seen, ids);assert.equal(done.record.version, 2);assert.equal(done.record.text, record.text);
+  assert.equal(done.record.meta.transcript.text, 'First audible words.\n\nSecond audible words.');
+  assert.deepEqual(done.record.meta.transcript.original_asset_ids, ids);
+  assert.equal(done.record.meta.transcript.original_asset_id, undefined, 'A combined transcript must not claim only one source.');
+  for (const id of ids) assert.equal(done.record.meta.transcripts[id].original_asset_id, id);
+  assert.equal(f.store.getRecord(f.user.id, record.id).versions.length, 2);
+  assert.equal(f.jobs.submit(f.user.id, record.id, { expected_version: 1, asset_ids: ids.toReversed() }, 'batch').job.id, first.job.id);
+});
+
+test('invalid, duplicated or unattached source selectors never dispatch recognition', t => {
+  const f = fixture(t, async () => assert.fail('No invalid source may leave the service.')), record = multiSource(f);
+  for (const fields of [{ asset_id: randomUUID() }, { asset_id: '' }, { asset_ids: [] }, { asset_ids: [f.asset.id, f.asset.id] }, { asset_ids: 'all' }, { asset_id: f.asset.id, asset_ids: [f.asset.id] }]) {
+    assert.throws(() => f.jobs.submit(f.user.id, record.id, { expected_version: 1, ...fields }, randomUUID()), e => e.code === 'invalid_voice_sources');
+  }
+  assert.equal(f.store.db.prepare('SELECT count(*) n FROM record_voice_jobs').get().n, 0);
+});
+
+test('repeated attachment links to the same original retain compatible admission and one derived result', async t => {
+  let calls = 0;
+  const f = fixture(t, async () => { calls++; return transcript('One unique original.'); });
+  const record = f.store.createRecord(f.user.id, { kind: 'audio', text: 'Keep the duplicate links.', assets: [f.asset.id, f.asset.id] }, 'repeated-links');
+  const first = f.jobs.submit(f.user.id, record.id, { expected_version: 1 }, 'legacy-duplicate');
+  assert.equal(f.jobs.submit(f.user.id, record.id, { expected_version: 1, asset_id: f.asset.id }, 'explicit-duplicate').job.id, first.job.id);
+  f.jobs.start();
+  const done = await eventually(() => f.jobs.get(f.user.id, record.id), r => r.job?.status === 'complete');
+  assert.equal(calls, 1);assert.equal(done.record.meta.transcript.text, 'One unique original.');
+  assert.equal(done.record.assets.length, 2);assert.equal(done.record.version, 2);
+});
+
+test('explicit batch retry reuses confirmed partial results and never silently rewrites a human aggregate', async t => {
+  const seen = []; let failSecond = true;
+  const f = fixture(t, async (_user, asset) => { seen.push(asset.id); if (asset.id !== f.asset.id && failSecond) throw new Error('Synthetic second-source outage'); return transcript(asset.id === f.asset.id ? 'First saved result.' : 'Second saved result.'); });
+  const record = multiSource(f), ids = record.assets.map(a => a.id);
+  f.jobs.submit(f.user.id, record.id, { expected_version: 1, asset_ids: ids }, 'partial');f.jobs.start();
+  await eventually(() => f.jobs.latest(f.user.id, record.id), r => r?.status === 'failed');
+  assert.equal(f.store.getRecord(f.user.id, record.id).record.version, 1);
+  failSecond = false;
+  f.jobs.submit(f.user.id, record.id, { expected_version: 1, asset_ids: ids }, 'retry-partial');
+  await eventually(() => f.jobs.latest(f.user.id, record.id), r => r?.status === 'complete');
+  assert.deepEqual(seen, [ids[0], ids[1], ids[1]], 'A confirmed first result survives retry of the second source.');
+  f.store.updateRecord(f.user.id, record.id, { expected_version: 2, transcript_text: 'Human-edited combined words.' }, 'human');
+  f.jobs.submit(f.user.id, record.id, { expected_version: 3, asset_id: ids[1] }, 'retranscribe-one');
+  const review = await eventually(() => f.jobs.get(f.user.id, record.id), r => r.job?.status === 'needs_review');
+  assert.equal(review.record.version, 3);assert.equal(review.record.meta.transcript.text, 'Human-edited combined words.');
+  assert.equal(review.job.result_text, 'Second saved result.');
+  assert.equal(review.job.error.code, 'edited_transcript');
+});
+
 test('admission is durable, joins same-version work and replays one operation without dispatch on read', async t => {
   let calls = 0;
   const f = fixture(t, async () => { calls++; return transcript('Synthetic result.'); });

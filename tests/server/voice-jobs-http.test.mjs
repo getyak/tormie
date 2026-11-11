@@ -68,6 +68,30 @@ test('HTTP attached transcript correction keeps the caption and exposes its curr
   const search=await f.request('/records?q='+encodeURIComponent('Human corrected'),null,f.token);assert.equal(search.body.records[0].id,record.id);
 });
 
+test('HTTP selected-source and batch admissions dispatch only the exact selected original bytes',async t=>{
+  const seen=[];
+  const f=await fixture(t,async(_url,options)=>{
+    const original=Buffer.from(JSON.parse(options.body).audio.data,'base64');seen.push(original[20]);
+    return Response.json({result:{text:'Synthetic source '+original[20]}},{headers:{'X-Api-Status-Code':'20000000'}});
+  });
+  const second=Buffer.from(f.audio);second[20]=2;
+  const uploaded=await f.request('/assets',second,f.token,'second-upload');
+  const ids=[f.asset.id,uploaded.body.asset.id];
+  const saved=await f.request('/records',{kind:'file',text:'Keep both originals.',assets:ids},f.token,'multi-save');
+  const path='/records/'+saved.body.record.id+'/transcription';
+  const selected=await f.request(path,{expected_version:1,asset_id:ids[1]},f.token,'exact-second');
+  assert.equal(selected.status,202);assert.deepEqual(selected.body.job.asset_ids,[ids[1]]);
+  const first=await settle(()=>f.request(path,null,f.token),'complete');
+  assert.deepEqual(seen,[2]);assert.equal(first.body.record.meta.transcript.text,'Synthetic source 2');
+  const batch=await f.request(path,{expected_version:2,asset_ids:ids},f.token,'exact-batch');
+  assert.equal(batch.status,202);assert.deepEqual(batch.body.job.asset_ids,ids);
+  const done=await settle(()=>f.request(path,null,f.token),'complete');
+  assert.deepEqual(seen,[2,0,2]);assert.equal(done.body.record.version,3);assert.equal(done.body.record.text,'Keep both originals.');
+  assert.equal(done.body.record.meta.transcript.text,'Synthetic source 0\n\nSynthetic source 2');
+  assert.equal(done.body.record.meta.transcripts[ids[0]].text,'Synthetic source 0');
+  assert.equal(done.body.record.meta.transcripts[ids[1]].text,'Synthetic source 2');
+});
+
 test('closing during original IO fences provider dispatch before the service close returns',async t=>{
   let calls=0;
   const f=await fixture(t,async()=>{calls++;return Response.json({result:{text:'Unexpected late dispatch.'}},{headers:{'X-Api-Status-Code':'20000000'}});});

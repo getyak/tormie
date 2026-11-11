@@ -10,10 +10,26 @@ const publicFailure = (code = 'transcription_failed', retryable = true) => ({
   code, message: code === 'transcription_interrupted'
     ? 'Audio is saved. Transcription was interrupted. Retry when ready.'
     : code === 'version_conflict' ? 'Newer words are kept. Review the recording before trying again.'
+      : code === 'edited_transcript' ? 'Your corrected transcript is kept. Review the new words before replacing it.'
       : code === 'original_unavailable' ? 'The original is no longer available.'
         : 'Audio is saved. Text could not be created. Try again when ready.', retryable,
 });
 const contentOnly = value => { const { voice_processing, ...record } = value; return record; };
+const mediaOriginals = record => [...new Map((record.assets || []).filter(item => /^(audio|video)\//.test(item.mime_type)).map(item => [item.id, item])).values()];
+const sourceIDs = row => row.asset_ids ? JSON.parse(row.asset_ids) : [row.asset_id];
+const sameSources = (row, ids) => JSON.stringify(sourceIDs(row)) === JSON.stringify(ids);
+const validResult = result => result?.derived === true && typeof result.text === 'string' && result.text.trim()
+  && Buffer.byteLength(result.text) <= 1024 * 1024 && ['doubao', 'whisper'].includes(result.provider);
+const selectedInput = input => {
+  const single = Object.hasOwn(input, 'asset_id'), batch = Object.hasOwn(input, 'asset_ids');
+  if (!single && !batch) return {};
+  const ids = single ? [input.asset_id] : input.asset_ids;
+  if ((single && batch) || !Array.isArray(ids) || !ids.length || ids.length > 20
+    || ids.some(id => typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) || new Set(ids).size !== ids.length) {
+    fail(400, 'invalid_voice_sources', 'Choose up to 20 distinct attached audio or video originals.');
+  }
+  return single ? { asset_id: ids[0] } : { asset_ids: [...ids].sort() };
+};
 
 /** Durable admissions and account sync; external dispatch is serialized and explicit. */
 export class VoiceJobService {
@@ -26,6 +42,8 @@ export class VoiceJobService {
       created_at TEXT NOT NULL,updated_at TEXT NOT NULL,error TEXT,result_text TEXT);
       CREATE INDEX IF NOT EXISTS voice_job_record ON record_voice_jobs(user_id,record_id,created_at DESC);
       CREATE INDEX IF NOT EXISTS voice_job_pending ON record_voice_jobs(status,created_at);`);
+    const columns = new Set(store.db.prepare('PRAGMA table_info(record_voice_jobs)').all().map(column => column.name));
+    for (const name of ['asset_ids', 'partial_results']) if (!columns.has(name)) store.db.exec(`ALTER TABLE record_voice_jobs ADD COLUMN ${name} TEXT`);
     store.voiceJobs = this;
     // A provider request may have completed immediately before a crash. Do not
     // silently spend a second recognition request under an exactly-once claim.
@@ -34,7 +52,7 @@ export class VoiceJobService {
   }
   view(row) {
     if (!row) return null;
-    return { id: row.id, record_id: row.record_id, asset_id: row.asset_id,
+    return { id: row.id, record_id: row.record_id, asset_id: row.asset_id, asset_ids: sourceIDs(row),
       expected_version: row.expected_version, status: row.status, attempt: row.attempt,
       updated_at: row.updated_at, ...(row.error ? { error: JSON.parse(row.error) } : {}),
       ...(row.status === 'needs_review' && row.result_text ? { result_text: row.result_text } : {}) };
@@ -43,19 +61,21 @@ export class VoiceJobService {
     return this.view(this.store.db.prepare('SELECT * FROM record_voice_jobs WHERE user_id=? AND record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(user, id));
   }
   get(user, id) { const { record } = this.store.getRecord(user, id); return { job: this.latest(user, id), record }; }
-  original(user, id, expectedVersion) {
+  original(user, id, expectedVersion, requested) {
     const { record } = this.store.getRecord(user, id);
     if (record.version !== expectedVersion) fail(409, 'version_conflict', 'This original has newer words. Review it before transcribing.');
-    const asset = record.assets?.find(item => item.mime_type?.startsWith('audio/'))
-      || record.assets?.find(item => item.mime_type?.startsWith('video/'));
-    if (!asset) fail(422, 'voice_required', 'Choose an original audio or video recording.');
-    this.store.asset(user, asset.id);
-    return { record, asset };
+    const media = mediaOriginals(record);
+    if (!media.length) fail(422, 'voice_required', 'Choose an original audio or video recording.');
+    const ids = requested || [(media.find(item => item.mime_type.startsWith('audio/')) || media[0]).id];
+    const assets = media.filter(item => ids.includes(item.id));
+    if (assets.length !== ids.length) fail(400, 'invalid_voice_sources', 'Choose audio or video originals attached to this record.');
+    for (const asset of assets) this.store.asset(user, asset.id);
+    return { record, assets };
   }
   submit(user, id, input, key) {
     if (this.closed) fail(503, 'voice_unavailable', 'Transcription is unavailable. The original is retained.', true);
     if (!Number.isSafeInteger(input?.expected_version) || input.expected_version < 1) fail(400, 'invalid_version', 'Choose a saved record version.');
-    const payload = { expected_version: input.expected_version }, route = 'records:transcription:' + id;
+    const payload = { expected_version: input.expected_version, ...selectedInput(input) }, route = 'records:transcription:' + id;
     const prior = this.store.lookupReceipt(user, route, key, payload);
     if (prior) {
       const { record } = this.store.getRecord(user, id);
@@ -63,11 +83,12 @@ export class VoiceJobService {
       if (!job) fail(409, 'transcription_receipt_missing', 'Review the recording before trying again.');
       return { job, record };
     }
-    const { asset } = this.original(user, id, input.expected_version);
+    const { assets } = this.original(user, id, input.expected_version, payload.asset_ids || (payload.asset_id ? [payload.asset_id] : undefined));
+    const ids = assets.map(asset => asset.id);
     const receipt = this.store.receipt(user, route, key, payload, () => {
       const previous = this.store.db.prepare('SELECT * FROM record_voice_jobs WHERE user_id=? AND record_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(user, id);
       if (previous && active.has(previous.status)) {
-        if (previous.expected_version !== input.expected_version || previous.asset_id !== asset.id) fail(409, 'transcription_busy', 'Finish the current transcription before starting another version.', true);
+        if (previous.expected_version !== input.expected_version || !sameSources(previous, ids)) fail(409, 'transcription_busy', 'Finish the current transcription before choosing different originals or another version.', true);
         return { job_id: previous.id };
       }
       const count = this.store.db.prepare("SELECT count(*) n FROM record_voice_jobs WHERE status IN ('queued','processing') AND user_id=?").get(user).n;
@@ -75,8 +96,9 @@ export class VoiceJobService {
       if (count >= 50 || total >= 500) fail(429, 'voice_queue_full', 'Finish queued transcriptions before adding another.', true);
       const jobID = randomUUID(), stamp = now(previous?.updated_at);
       const attempt = previous?.expected_version === input.expected_version ? previous.attempt + 1 : 1;
-      this.store.db.prepare("INSERT INTO record_voice_jobs(id,user_id,record_id,asset_id,expected_version,status,attempt,created_at,updated_at) VALUES(?,?,?,?,?,'queued',?,?,?)")
-        .run(jobID, user, id, asset.id, input.expected_version, attempt, stamp, stamp);
+      const partial = previous?.status === 'failed' && previous.expected_version === input.expected_version && sameSources(previous, ids) ? previous.partial_results : null;
+      this.store.db.prepare("INSERT INTO record_voice_jobs(id,user_id,record_id,asset_id,asset_ids,partial_results,expected_version,status,attempt,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'queued',?,?,?)")
+        .run(jobID, user, id, ids[0], JSON.stringify(ids), partial, input.expected_version, attempt, stamp, stamp);
       this.emitRecord(user, id);
       return { job_id: jobID };
     });
@@ -110,18 +132,25 @@ export class VoiceJobService {
       while (!this.closed) {
         const job = this.store.db.prepare("SELECT * FROM record_voice_jobs WHERE status='queued' ORDER BY created_at,rowid LIMIT 1").get();
         if (!job) break;
-        let asset;
-        try { asset = this.original(job.user_id, job.record_id, job.expected_version).asset; }
+        let assets;
+        try { assets = this.original(job.user_id, job.record_id, job.expected_version, sourceIDs(job)).assets; }
         catch (error) { this.change(job, 'failed', publicFailure(error.code === 'version_conflict' ? 'version_conflict' : 'original_unavailable', false)); continue; }
         this.change(job, 'processing');
+        const results = job.partial_results ? JSON.parse(job.partial_results) : {};
         try {
-          const result = await this.recognize(job.user_id, asset, { signal: this.shutdown.signal });
-          if (this.closed) break;
-          if (result?.derived !== true || typeof result.text !== 'string' || !result.text.trim()
-            || Buffer.byteLength(result.text) > 1024 * 1024 || !['doubao', 'whisper'].includes(result.provider)) {
-            this.change(job, 'failed', publicFailure('transcription_failed')); continue;
+          for (const asset of assets) {
+            if (results[asset.id]) continue;
+            this.original(job.user_id, job.record_id, job.expected_version, sourceIDs(job));
+            const result = await this.recognize(job.user_id, asset, { signal: this.shutdown.signal });
+            if (this.closed) break;
+            if (!validResult(result)) throw new Error('Invalid recognition result.');
+            results[asset.id] = { text: result.text, provider: result.provider, derived: true, original_asset_id: asset.id };
+            const encoded = JSON.stringify(results);
+            if (Buffer.byteLength(encoded) > 1024 * 1024) fail(413, 'transcript_too_large', 'The selected transcripts exceed this record’s limit.');
+            this.store.db.prepare('UPDATE record_voice_jobs SET partial_results=? WHERE id=? AND user_id=?').run(encoded, job.id, job.user_id);
           }
-          this.finish(job, result);
+          if (this.closed) break;
+          this.finish(job, results);
         } catch (error) {
           if (this.closed) break;
           if (error?.code === 'voice_busy') {
@@ -131,12 +160,14 @@ export class VoiceJobService {
             this.retryTimer.unref?.();
             break;
           }
-          this.change(job, 'failed', publicFailure());
+          const partial = assets.map(asset => results[asset.id]?.text).filter(Boolean).join('\n\n');
+          if (error?.code === 'version_conflict' && partial) this.change(job, 'needs_review', publicFailure('version_conflict', false), partial);
+          else this.change(job, 'failed', publicFailure());
         }
       }
     } finally { this.running = false; }
   }
-  finish(job, transcript) {
+  finish(job, results) {
     this.store.transaction(() => {
       const row = this.store.db.prepare('SELECT * FROM records WHERE user_id=? AND id=? AND deleted_at IS NULL').get(job.user_id, job.record_id);
       const record = row && contentOnly(this.store.record(row));
@@ -146,16 +177,39 @@ export class VoiceJobService {
         this.store.db.prepare("UPDATE record_voice_jobs SET status='failed',error=?,updated_at=? WHERE id=?").run(JSON.stringify(publicFailure('original_unavailable', false)), stamp, job.id);
         return;
       }
-      if (record.version !== job.expected_version || !record.assets.some(asset => asset.id === job.asset_id)) {
+      const ids = sourceIDs(job), selectedText = ids.map(id => results[id].text).join('\n\n');
+      if (record.version !== job.expected_version || !ids.every(id => record.assets.some(asset => asset.id === id))) {
         this.store.db.prepare("UPDATE record_voice_jobs SET status='needs_review',result_text=?,error=?,updated_at=? WHERE id=?")
-          .run(transcript.text, JSON.stringify(publicFailure('version_conflict', false)), stamp, job.id);
+          .run(selectedText, JSON.stringify(publicFailure('version_conflict', false)), stamp, job.id);
         this.emitRecord(job.user_id, job.record_id); return;
       }
+      const media = mediaOriginals(record);
+      if (media.length > 1 && record.meta.transcript?.edited) {
+        this.store.db.prepare("UPDATE record_voice_jobs SET status='needs_review',result_text=?,error=?,updated_at=? WHERE id=?")
+          .run(selectedText, JSON.stringify(publicFailure('edited_transcript', false)), stamp, job.id);
+        this.emitRecord(job.user_id, job.record_id); return;
+      }
+      const transcripts = {};
+      for (const asset of media) {
+        const prior = record.meta.transcripts?.[asset.id];
+        if (prior?.derived === true && typeof prior.text === 'string') transcripts[asset.id] = prior;
+      }
+      const old = record.meta.transcript;
+      if (old?.derived && old.original_asset_id && !transcripts[old.original_asset_id]
+        && media.some(asset => asset.id === old.original_asset_id)) {
+        const oldText = old.text ?? (record.meta.text_layer === 'derived_transcript' ? record.text : undefined);
+        if (typeof oldText === 'string') transcripts[old.original_asset_id] = { text: oldText, provider: old.provider, derived: true, original_asset_id: old.original_asset_id };
+      }
+      Object.assign(transcripts, results);
+      const knownIDs = media.map(asset => asset.id).filter(id => transcripts[id]);
+      const providers = new Set(knownIDs.map(id => transcripts[id].provider));
+      const transcript = { text: knownIDs.map(id => transcripts[id].text).join('\n\n'), provider: providers.size === 1 ? [...providers][0] : 'multiple', derived: true,
+        ...(knownIDs.length === 1 ? { original_asset_id: knownIDs[0] } : { original_asset_ids: knownIDs }) };
       const bodyDerived = !record.text || record.meta.text_layer === 'derived_transcript'
         || (!record.meta.text_layer && record.meta.source === 'ios' && record.meta.transcript?.derived === true);
       const text = bodyDerived ? transcript.text : record.text;
       const meta = { ...record.meta, text_layer: bodyDerived ? 'derived_transcript' : 'original_text', transcription_failed: false,
-        transcript: { text: transcript.text, provider: transcript.provider, derived: true, original_asset_id: job.asset_id },
+        transcript, ...(media.length > 1 ? { transcripts } : {}),
         text_sha256: sha(text), parent_version: record.version };
       if (Buffer.byteLength(JSON.stringify(meta)) > 1024 * 1024) fail(413, 'transcript_too_large', 'The transcript exceeds this record’s metadata limit. The original is retained.');
       const result = { ...record, text, meta, version: record.version + 1, updated_at: stamp };
