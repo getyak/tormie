@@ -1,6 +1,14 @@
 # Scroll-led website refinement — November 11, 2026
 
-Status: implemented and reviewed locally; publication acceptance is recorded below when complete. The owner has authorized updating the existing public website.
+Status: published and verified on [tormie.com](https://tormie.com/#playground), under the owner’s existing publication authorization.
+
+## Accepted public deployment
+
+Runtime source: `9111125`. Cloudflare Worker version: `1afa57bf-6f43-42d4-95d6-5f82d09e1014`. Later documentation-only commits do not change these assets. The existing website Worker, independent invitation database and domain bindings were reused.
+
+The complete public-browser run passed six scenes forward/backward, idle stability, wheel scrolling over the visual, exact originals, real gallery download, all six viewport sizes below, reduced motion, pause/resume and privacy-page back navigation. It recorded **zero application errors and zero network API requests**. Live HTML matched the exact built main asset, retained `no-transform` and contained no injected analytics beacon. Homepage, sample and privacy returned 200; www/HTTP redirects retained 308; intake GET retained 405. No form submission or applicant-data access was made.
+
+Final local checks: website **24/24 passed**, root **471 passes, zero failures and one existing optional skip**; source checks, build and whitespace checks passed. No paid CI ran. Screenshots and the accepted HTML artifact are saved outside Git.
 
 ## Visitor experience
 

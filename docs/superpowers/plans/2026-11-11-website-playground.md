@@ -26,4 +26,4 @@ The owner’s latest correction supersedes the homepage player/expansion control
 - [x] Map ordinary document scrolling to the desktop visual; show every scene inline on mobile and when motion is disabled.
 - [x] Keep external-agent work illustrative, semantic reading order complete and the artifact link keyboard accessible.
 - [x] Complete built-Worker browser acceptance, independent review and local regression checks.
-- [ ] Publish through the existing authorized website configuration and verify the public runtime.
+- [x] Publish through the existing authorized website configuration and verify the public runtime.
