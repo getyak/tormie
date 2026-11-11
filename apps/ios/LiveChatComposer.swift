@@ -95,7 +95,7 @@ struct LiveMessageComposer: View {
       .onChange(of: Data(store.messageDraft.utf8)) { _, _ in
         store.scheduleChatDraftSave()
       }
-      .onChange(of: store.chatEmojiContext) { _, current in
+      .onChange(of: emoji != nil ? store.chatEmojiContext : nil) { _, current in
         if let emoji, current != emoji.context { invalidateEmoji() }
       }
       .onChange(of: store.reference) { _, _ in store.scheduleChatDraftSave() }
@@ -228,7 +228,9 @@ if let reference = store.reference {
       .submitLabel(.return).textInputAutocapitalization(.sentences)
       .accessibilityLabel("Message Tormie").accessibilityIdentifier("message-draft")
       .background(ChatEmojiInputProbe(state: emojiInput, bodyText: draftBody).allowsHitTesting(false))
-      .onChange(of: textSelection) { _, _ in emojiInput.inspect(body: draftBody) }
+      .onChange(of: textSelection) { _, _ in
+        if emojiInput.tracksDiagnostics { emojiInput.inspect(body: draftBody) }
+      }
       .onKeyPress(keys: [.return], phases: .down) { press in
         guard press.modifiers.contains(EventModifiers.command), keyboardEnabled else { return .ignored }
         send(); return .handled
@@ -242,11 +244,11 @@ if let reference = store.reference {
   private var leadingActions: some View { HStack(spacing: 2) { attachmentMenu; emojiButton } }
   private var emojiButton: some View {
     Button(action: openEmoji) { icon("face.smiling", size: 44) }
-      .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || store.chatEmojiContext == nil)
+      .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || !store.canUseChatEmoji)
       .accessibilityLabel("Add emoji").accessibilityIdentifier("chat-emoji")
   }
   private func openEmoji() {
-    guard isActive, !busy, !chatVoice.active, store.chatEmojiContext != nil else { return }
+    guard isActive, !busy, !chatVoice.active, store.canUseChatEmoji else { return }
     let original = Data(store.messageDraft.utf8)
     guard let range = emojiInput.prepare(body: draftBody), Data(store.messageDraft.utf8) == original else {
       store.composerError = emojiInput.metadata.contains("marked=true")

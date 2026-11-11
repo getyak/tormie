@@ -1869,6 +1869,11 @@ private struct SavedVoiceTextKey: Hashable {
       media: chatMedia, analyzeImages: analyzeChatImages)
   }
   var canRecordChatVoice: Bool { chatVoiceContext != nil && config?.capabilities.chatMedia != false }
+  // Rendering a button must not encode the draft's complete source and media
+  // snapshots. Exact byte-bound context is created only for an Emoji action.
+  var canUseChatEmoji: Bool {
+    !savingMessage && !preparingChatMedia && chatVoiceContext != nil
+  }
   var chatEmojiContext: ChatEmojiContext? {
     guard !savingMessage, !preparingChatMedia, let current = chatVoiceContext, let session else { return nil }
     let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]

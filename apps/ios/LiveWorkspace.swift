@@ -876,7 +876,8 @@ struct LiveRecords: View {
               onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
               onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
               transcriptionState: store.voiceTextState(for: item.record))
-              .id(item.id)
+              // ForEach already supplies the stable record ID. An additional
+              // row ID forces List to discover IDs through the row content.
               .task(id: isActive && scope.selectedTag == nil) {
                 await store.prefetchRecords(near: item.id, isActive: isActive && scope.selectedTag == nil)
               }
