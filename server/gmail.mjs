@@ -15,7 +15,7 @@ const token = value => bounded(value, 8192) && !/[\s\x00-\x1f\x7f]/.test(value);
 // canonicalization out of the initial plain-text composer.
 const email = value => headerSafe(value) && value.length <= 254 && /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+(?:\.[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(value) && value.split('@')[0].length <= 64 && value.split('@')[1].split('.').every(label => label.length <= 63);
 const resourceID = value => bounded(value, 200) && /^[A-Za-z0-9_-]+$/.test(value);
-const messageID = value => headerSafe(value) && value.length <= 254 && /^<[^<>\s@]+@[^<>\s@]+>$/.test(value);
+const messageID = value => bounded(value, 254) && headerSafe(value) && /^<[^<>\s@]+@[^<>\s@]+>$/.test(value);
 const recipientsSchema = { type: 'array', maxItems: 100, items: { type: 'string', format: 'email', maxLength: 254 } };
 const composeSchema = {
   type: 'object', additionalProperties: false, required: ['to', 'subject', 'body'],
@@ -85,11 +85,14 @@ async function request(url, init, options, sideEffect = false) {
   try {
     const signal = AbortSignal.any([AbortSignal.timeout(15000), ...(options.signal ? [options.signal] : [])]);
     result = await responseJSON(await (options.fetchImpl ?? fetch)(url, { ...init, redirect: 'error', signal }));
+    // A revoked lease after a mail POST cannot establish that Gmail had no
+    // effect. Keep this post-dispatch guard inside the uncertainty boundary.
+    if (sideEffect) await guard(options);
   } catch {
     if (sideEffect) fail(502, 'gmail_call_uncertain', 'This mail action may have reached Gmail. Inspect Gmail before approving another action.');
     fail(502, 'gmail_provider_failed', 'Gmail could not complete this request. Reconnect if access was revoked.');
   }
-  await guard(options);
+  if (!sideEffect) await guard(options);
   return result;
 }
 async function access(options) {

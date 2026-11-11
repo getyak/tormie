@@ -185,6 +185,28 @@ test('send does not retry after transport failure, unauthorized, redirect or inv
   }
 });
 
+test('successful mail POST followed by lease revocation or abort remains explicitly uncertain', async () => {
+  for (const name of ['gmail_create_draft','gmail_send_message']) for (const reason of ['lease','abort']) {
+    const controller=new AbortController();let dispatched=false,calls=0;
+    const input=base();input.check=()=>{if(dispatched&&reason==='lease')throw new Error('synthetic lease revoked');};
+    await assert.rejects(provider.gmailCall({...input,name,arguments:compose,signal:controller.signal,fetchImpl:async()=>{
+      calls++;dispatched=true;if(reason==='abort')controller.abort(new Error('synthetic abort after dispatch'));
+      return name==='gmail_create_draft'?json({id:'draft1',message:{id:'message1',threadId:'thread1'}}):json({id:'message1',threadId:'thread1'});
+    }}),error=>error.code==='gmail_call_uncertain'&&!error.message.includes('synthetic'));
+    assert.equal(calls,1);
+  }
+});
+
+test('malformed Unicode in every reply context field fails canonical review before network', async () => {
+  for (const field of ['thread_id','in_reply_to','references']) for (const name of ['gmail_create_draft','gmail_send_message']) {
+    const args={...compose,[field]:field==='thread_id'?'broken\ud800':'<broken\ud800@example.net>'};
+    assert.throws(()=>provider.gmailReview(args),error=>error.code==='invalid_gmail_arguments');
+    let calls=0;
+    await assert.rejects(provider.gmailCall({...base(),name,arguments:args,fetchImpl:async()=>{calls++;return json({id:'message1'});}}),error=>error.code==='invalid_gmail_arguments');
+    assert.equal(calls,0);
+  }
+});
+
 test('bounded provider response and MIME depth fail without exposing provider contents', async () => {
   for(const body of ['x'.repeat(1100000),'{synthetic-provider-secret']) {
     await assert.rejects(provider.gmailCall({...base(),name:'gmail_search',arguments:{query:'synthetic'},fetchImpl:async()=>new Response(body)}),error=>!error.message.includes('synthetic-provider-secret'));
