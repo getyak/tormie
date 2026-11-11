@@ -230,7 +230,11 @@ private struct QASharedVoiceScene: View {
     .task {
       await store.configure()
       guard let response = try? await store.client?.record(recordID) else { return }
-      store.state?.records = RecordMerge.apply(existing: store.records, incoming: [response.record])
+      // Snapshot before opening the observable state's modifying accessor.
+      let merged = RecordMerge.apply(existing: store.records, incoming: [response.record])
+      store.state?.records = merged
+      QAMetrics.mark("shared-voice-record-ready", ["version": response.record.version,
+        "audioAssets": response.record.assets?.filter { $0.mimeType?.hasPrefix("audio/") == true }.count ?? 0])
     }
   }
 }

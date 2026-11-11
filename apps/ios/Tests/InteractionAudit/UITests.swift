@@ -748,7 +748,14 @@ import XCTest
       "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName,
       "TORMIE_QA_SHARED_VOICE": "1", "TORMIE_QA_WAVEFORM_CANCEL": cancelGesture ? "1" : "0"]
     app.launch()
-    XCTAssertTrue(app.descendants(matching: .any)["voice-seek"].firstMatch.waitForExistence(timeout: 30))
+    let found = app.descendants(matching: .any)["voice-seek"].firstMatch.waitForExistence(timeout: 30)
+    if !found {
+      snapshot("shared-voice-startup-failed")
+      if app.state == .runningForeground || app.state == .runningBackground {
+        try? app.debugDescription.write(toFile: root + "/" + runName + "-startup-hierarchy.txt", atomically: true, encoding: .utf8)
+      }
+    }
+    XCTAssertTrue(found)
   }
   private func sharedVoiceStatus() async throws -> [String: Any] {
     let url = URL(string: (config["origin"] as! String) + "/qa/shared-voice-status")!
