@@ -45,6 +45,13 @@ import Foundation
     let humanQuote = ChatReplyText.quoting(id: UUID().uuidString, text: "Synthetic human message", draft: "An unsent response", author: "You")
     check(ChatReplyText.split(humanQuote)?.author == "You", "Quoting a human keeps authorship distinct from Tormie")
     check(String(RecordMarkdown.cardText("  Plain original.  ").characters) == "  Plain original.  ", "Plain card reading preserves literal whitespace without Markdown work")
+    let paragraphs = "第一段第一行\n第一段第二行\n\n**第二段**\n下一行"
+    let paragraphBytes = Data(paragraphs.utf8)
+    check(String(RecordMarkdown.cardText(paragraphs).characters) == "第一段第一行\n第一段第二行\n\n第二段\n下一行",
+      "Record reading preserves authored line breaks and blank paragraph boundaries")
+    check(String(RecordMarkdown.cardText("- First\n- Second").characters) == "• First\n• Second",
+      "Adjacent list items keep compact spacing")
+    check(Data(paragraphs.utf8) == paragraphBytes, "Reading leaves the original bytes intact")
     let card = RecordMarkdown.cardText("# Heading\n\n**Strong** and `code`\n\n- [x] Done\n\n| A | B |\n| --- | --- |\n| c | d |")
     let cardWords = String(card.characters)
     check(cardWords.contains("Heading") && cardWords.contains("Strong and code") && !cardWords.contains("**"), "Cards render restrained inline formatting")

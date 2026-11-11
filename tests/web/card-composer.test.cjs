@@ -67,9 +67,9 @@ for (const viewport of [
       const font = Number.parseFloat(before.fontSize), line = Number.parseFloat(before.lineHeight);
       node.style.fontSize = `${font * 2}px`;
       const after = getComputedStyle(node);
-      return { font: Number.parseFloat(after.fontSize), line: Number.parseFloat(after.lineHeight), expectedMinimum: line * 2 };
+      return { originalFont: font, font: Number.parseFloat(after.fontSize), line: Number.parseFloat(after.lineHeight), expectedMinimum: line * 2 };
     });
-    assert.equal(leading.font, 32, 'the stress enlarges actual browser text');
+    assert.equal(leading.font, leading.originalFont * 2, 'the stress doubles actual browser text at its current reading size');
     assert.ok(leading.line >= leading.font * 1.5 && leading.line >= leading.expectedMinimum, `enlarged ${leading.font}px text needs scalable leading; got ${leading.line}px`);
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await page.waitForFunction(()=>document.querySelector('#captureInput').getBoundingClientRect().height>200);assert.equal(await page.locator('.capture-dock').evaluate(node=>node.scrollHeight>node.clientHeight),true,'long enlarged originals grow and remain scrollable in the capture dock');

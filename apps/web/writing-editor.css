@@ -1,7 +1,7 @@
 /* One quiet content treatment for editing, saved originals and Agent replies. */
 :root {
-  --writing-size: 16px;
-  --writing-leading: 1.75;
+  --writing-size: 15px;
+  --writing-leading: 1.65;
   --writing-ink: #373b35;
   --writing-muted: #62685e;
   --writing-rule: #e3e6df;
@@ -178,3 +178,6 @@
 @media(max-width:600px) {
   :root { --writing-size: 15px; }
 }
+
+.capture textarea,
+.reply-composer textarea { font-size: var(--writing-size); line-height: var(--writing-leading); }
