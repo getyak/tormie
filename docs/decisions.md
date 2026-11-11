@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-11 — Shared account connections and confirmed Gmail sends
+
+The owner authorized user-added MCP services, one account connection with independent Tormie/Pi tool grants, and Gmail reading, note-based replies, drafts and sending after confirmation. The implementation keeps credentials in the shared connection broker and preserves separate Agent permissions. Gmail sending always uses a single-use persisted review of the complete message; drafts remain a separate action. Reconnecting a different mailbox requires a new connection and fresh grants. Source originals remain unchanged. See [implementation and actual acceptance boundaries](shared-mcp-gmail-2026-11-11.md); real Google consent, service deployment and distribution are separate evidence.
+
 ## 2026-11-11 — Continuous Mac note browsing
 
 The owner requested automatic continuation instead of the Earlier notes button, with no noticeable break in reading. The Mac feed now starts the next page about one viewport before the end, preserving the visible original, mounted media and writing draft. Ordinary notes, search and service-backed tag scopes use the same continuation trigger. Failed pages wait for deliberate retry; retired searches and accounts cannot admit late results. See [implementation and actual verification](macos-continuous-notes-2026-11-11.md). This local Mac delivery does not claim a Web, iOS or shared-service deployment.

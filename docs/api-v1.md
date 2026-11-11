@@ -154,6 +154,16 @@ These additive local routes are advertised by `/config.capabilities.onboarding` 
 
 These outbound HTTPS MCP connections are distinct from Tormie's existing stdio server. See the [scope and verification record](onboarding-and-connections-2026-10-31.md).
 
+## Account connection library and Gmail (November 11 implementation)
+
+`/config.capabilities.shared_connections` advertises the account library. `GET /connections` returns credential-free `connections` plus `gmail.available`. `POST /connections` accepts generic MCP `{name,url,auth:{type,token?,client_id?,client_secret?}}` or `{preset_id:"gmail",name?}` and grants no Agent access. `POST /connections/:id/connect`, `PATCH /connections/:id` (expected generation plus replacement bearer token), and `DELETE /connections/:id` manage the shared account connection. Each public connection has a generation, discovered schemas/hashes and independent Agent grants/revisions. OAuth returns only a one-use service authorization URL; provider tokens are encrypted on the service.
+
+`PUT /agents/:agent/connections/:id/policy` names `{enabled,tools,auto_approved_tools,expected_generation}`. A changed catalog conflicts with stale setup. Gmail send is never automatic. Legacy connection routes retain the original Agent's grant rather than expanding it to other Agents.
+
+`POST /agents/:agent/connections/:id/calls` freezes `{name,arguments,sources?}` into a durable pending call; GET `/.../calls/:call` inspects it. POST `/.../calls/:call/decision` accepts `{approved,automatic?}` and executes only the stored request. Identities, sources, catalog and grant revisions are rechecked. Prepared calls are originating-session bound, expire after ten minutes and have terminal decline/expiry states. A claimed external dispatch cannot repeat after lost acknowledgement or restart. All routes require the owning live interactive session; existing scoped API tokens gain no administration or send authority.
+
+Gmail tools are `gmail_search`, `gmail_read_thread`, `gmail_create_draft` and `gmail_send_message`. Compose arguments are complete plain-text messages rather than mutable draft ids. A trusted send review includes verified From, To/Cc/Bcc, full subject/body and reply context; unsupported attachments fail before dispatch. Cloud chat binds approval to its persisted tool request, while the Mac/Pi helper uses the shared prepared-call contract. [Setup and exact verification boundaries](shared-mcp-gmail-2026-11-11.md).
+
 ## Clickable record tags (local November 1 implementation)
 
 This additive implementation is locally verified separately from private-service or native distribution. `/config.capabilities.record_tags` advertises the feature when deployed.
