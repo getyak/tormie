@@ -28,6 +28,9 @@ struct ChatMediaDraft: Codable, Identifiable, Equatable, Sendable {
   var transcribeOnSend: Bool? = nil
   var transcriptionFailed: Bool? = nil
   var durationSeconds: Double? = nil
+  var voiceJobID: String? = nil
+  var voiceJobExpectedVersion: Int? = nil
+  var voiceJobAssetID: String? = nil
   var supportsPhotoUnderstanding: Bool {
     kind == "image" && viewingMime != nil
   }

@@ -23,8 +23,9 @@ struct LiveRecordRow: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.timeZone) private var timeZone
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   private var record: ServiceRecord { item.record }
-  private var canExpand: Bool { overflows || item.preview.hasOmittedText }
+  private var canExpand: Bool { overflows || item.preview.hasOmittedText || item.attachedTranscriptPreview?.hasOmittedText == true }
   private var imageAsset: ServiceAsset? {
     record.assets?.first { $0.mimeType?.lowercased().hasPrefix("image/") == true }
   }
@@ -104,6 +105,7 @@ struct LiveRecordRow: View {
     VStack(alignment: .leading, spacing: 6) {
       if let audioAsset {
         if !record.text.isEmpty { originalText.padding(.bottom, 4) }
+        attachedWords
         ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, compact: true)
         if record.meta?.transcriptionFailed == true || transcriptionState != .idle {
           transcriptionRecovery
@@ -117,6 +119,7 @@ struct LiveRecordRow: View {
           }
         } else { originalText }
       }
+      if audioAsset == nil { attachedWords }
       if let imageAsset, record.text.isEmpty {
         LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 340, adaptive: true, opensViewer: true)
       }
@@ -125,6 +128,16 @@ struct LiveRecordRow: View {
           .font(record.text.isEmpty ? .body : .caption).foregroundStyle(.secondary)
           .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
       }
+    }
+  }
+  @ViewBuilder private var attachedWords: some View {
+    if let recognized = record.attachedTranscriptText {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(record.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
+        Text(showsFullText || expanded ? recognized : item.attachedTranscriptPreview?.text ?? recognized)
+          .font(.body).lineSpacing(4).textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+      }.padding(.bottom, 4)
     }
   }
   @ViewBuilder private var originalText: some View {
@@ -167,11 +180,14 @@ struct LiveRecordRow: View {
       HStack(spacing: 8) {
         Image(systemName: "text.bubble").foregroundStyle(.secondary)
         Text(transcriptionState == .inProgress ? "Turning audio into text…"
+          : transcriptionState == .needsReview ? "Recognized text is ready to review."
           : (record.text.isEmpty ? "Audio saved. Text unavailable." : "Couldn’t update the text."))
           .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
         if transcriptionState == .inProgress { ProgressView().controlSize(.small) }
-        else {
+        else if transcriptionState == .needsReview {
+          Button("Review", action: onOpen).frame(minHeight: 44)
+        } else {
           Button("Retry", systemImage: "arrow.clockwise") {
             guard let onRetryTranscription else { onOpen(); return }
             Task { @MainActor in
@@ -218,6 +234,7 @@ struct FocusedRecordView: View {
   var onShare: (ShareCardDocument) -> Void
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   @State private var copied = false
   @State private var contentHeight: CGFloat = 200
   @AccessibilityFocusState private var closeFocused: Bool
@@ -277,7 +294,7 @@ struct FocusedRecordView: View {
           .accessibilityIdentifier("record-focus-edit")
       }.padding(.bottom, 4)
       Divider().padding(.horizontal, 12)
-      if item.record.canTranscribeOriginalAudio, let onRetryTranscription {
+      if (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio), let onRetryTranscription {
         Button {
           Task { @MainActor in _ = await onRetryTranscription(UUID()) }
         } label: {

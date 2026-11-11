@@ -120,6 +120,24 @@ struct CaptureOutbox: Codable, Sendable {
   }
   mutating func acknowledge(_ id: UUID) { items.removeAll { $0.id == id } }
 }
+struct QueuedVoiceTranscription: Codable, Identifiable, Sendable {
+  var id: UUID
+  var recordID: String
+  var expectedVersion: Int
+  var blocked: Bool? = nil
+  // Nil belongs only to an older admitted/retry body which omitted selection.
+  var assetID: String? = nil
+}
+struct QueuedVoiceFeedback: Codable, Identifiable, Sendable {
+  var id: UUID
+  var recordID: String
+  var expectedVersion: Int
+  var jobID: String? = nil
+  var needsReview: Bool? = nil
+  // New explicit post-ASR choices include that derived layer; older receipts
+  // retain the exact body omission they were originally admitted with.
+  var includeTranscript: Bool? = nil
+}
 struct CachedAgentConversation: Codable, Sendable {
   var conversationID: String
   var messages: [ServiceMessage] = []
@@ -133,6 +151,8 @@ struct CachedWorkspace: Codable, Sendable {
   var agentChats: [String: CachedAgentConversation]? = nil
   var selectedConversationAgentID: String? = nil
   var pending = CaptureOutbox()
+  var pendingTranscriptions: [QueuedVoiceTranscription]? = nil
+  var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil
   var pendingMessages: [QueuedMessage] = []
   var mediaDrafts: [QueuedCapture]? = nil
   var messageDrafts: [QueuedMessage]? = nil
@@ -293,8 +313,19 @@ enum RecordMerge {
     guard !incoming.isEmpty else { return existing }
     var map = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
     var changed = false
-    for record in incoming {
+    for var record in incoming {
       if let current = map[record.id], current.version > record.version { continue }
+      if let current = map[record.id], current.version == record.version,
+        let prior = current.voiceProcessing {
+        let before = RecordTimestamp.date(prior.updatedAt) ?? .distantPast
+        let after = record.voiceProcessing.flatMap { RecordTimestamp.date($0.updatedAt) } ?? .distantPast
+        let regressesSameJob = record.voiceProcessing.map {
+          $0.id == prior.id && before == after && ((!prior.isActive && $0.isActive) || (prior.status == "processing" && $0.status == "queued"))
+        } ?? false
+        if record.voiceProcessing == nil || before > after || regressesSameJob {
+          record.voiceProcessing = prior
+        }
+      }
       if map[record.id] == record { continue }
       map[record.id] = record
       changed = true

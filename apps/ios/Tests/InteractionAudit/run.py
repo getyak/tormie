@@ -218,8 +218,23 @@ def prepare(root, revision, phase):
                 'guard let engine else {\n      if QAMetrics.chatVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        try? storage.finish(identity: owner, id: id); reload()\n        let draft = try? storage.load(identity: owner, id: id)\n        let bytes = draft.flatMap { try? Data(contentsOf: storage.audioURL(identity: owner, draft: $0)) }\n        QAMetrics.mark("chat-voice-stopped", ["id": id.uuidString, "recording": recording, "starting": starting, "phase": draft?.phase ?? "missing", "bytesRetained": bytes == Data(("SYNTHETIC recorder stand-in " + id.uuidString).utf8), "attemptAccepted": QAMetrics.chatVoiceAttempt.map { startAttempt.accepts($0, ownerKey: owner.storageKey) } ?? false])\n      }; return\n    }')
 
         if name == 'ChatComposerMedia.swift':
+            text = text.replace('func prepare(localURL: URL?, durationHint: Double?) async {',
+                'func prepare(localURL: URL?, durationHint: Double?) async {\n    QAMetrics.mark("voice-player-prepare")')
+            text = text.replace('private func seekAndPlay(_ seconds: Double) {',
+                'private func seekAndPlay(_ seconds: Double) {\n    QAMetrics.mark("waveform-commit", ["seconds": seconds])')
             text = text.replace('if capture.savedURL == nil { voice.handsFree(store) }',
                 'if capture.savedURL == nil { voice.handsFree(store) }\n      if QAMetrics.chatVoiceStandIn { QAMetrics.voiceReviewEntry(capture, active: voice.active) }')
+        if name == 'VoiceWaveform.swift':
+            text = text.replace('@objc func step(_ link: CADisplayLink) {',
+                '@objc func step(_ link: CADisplayLink) {\n    QAMetrics.playheadTicks += 1')
+            text = text.replace('position = min(duration, max(0, seconds))\n    updatePosition(updatesAccessibility: false)',
+                'position = min(duration, max(0, seconds))\n    QAMetrics.playheadSample(seconds)\n    updatePosition(updatesAccessibility: false)')
+            text = text.replace('if changed { rebuild() }',
+                'if changed { rebuild(); QAMetrics.mark("waveform-data", ["status": waveform?.status ?? "none", "bins": waveform?.peaks.count ?? 0]) }')
+            text = text.replace('case .began, .changed:\n      pendingPosition',
+                'case .began, .changed:\n      if gesture.state == .began, ProcessInfo.processInfo.environment["TORMIE_QA_WAVEFORM_CANCEL"] == "1" {\n        QAMetrics.mark("waveform-cancel-injected")\n        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { gesture.isEnabled = false; gesture.isEnabled = true }\n      }\n      pendingPosition')
+            text = text.replace('case .cancelled, .failed:\n      pendingPosition',
+                'case .cancelled, .failed:\n      QAMetrics.mark("waveform-cancelled")\n      pendingPosition')
 
         if name == 'WorkspaceStore.swift':
             # Count each reference invocation in the generated QA client only.
@@ -306,7 +321,7 @@ def seed_image(root, config):
     body = {'text': 'SYNTHETIC GET-366 IMAGE. ' + 'Image and text keep their width. ' * 20, 'kind': 'image', 'assets': [asset['id']], 'captured_at': (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=90)).isoformat(), 'meta': {'source': 'ios'}}
     with urllib.request.urlopen(urllib.request.Request(endpoint + 'records', data=json.dumps(body).encode(), headers=headers), timeout=10) as response:
         record = json.load(response)['record']
-    config.update(image_record=record['id'], records=5001)
+    config.update(image_record=record['id'], records=config.get('records', 5000) + 1)
     (root / 'synthetic-config.json').write_text(json.dumps(config))
 
 
@@ -338,7 +353,7 @@ def run(args):
             if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
             time.sleep(0.1)
         config = json.loads(config_path.read_text()); seed_image(root, config)
-        metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': 5001, 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps, weak pager sampling, bounded post-reply native viewport probes; reduced-motion branch injected locally; deterministic meter only in the synthetic recorder scene'}
+        metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': config['records'], 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps, weak pager sampling, bounded post-reply native viewport probes; reduced-motion branch injected locally; deterministic meter in synthetic recorder; optional UIKit waveform cancellation in generated QA source only'}
         metadata['owner_approved_pause_exception'] = exception
         metadata['qa_bundle'] = QA_BUNDLE
         metadata['working_tree_diff_sha256'] = hashlib.sha256(subprocess.check_output(['git', 'diff', 'HEAD'], cwd=REPO)).hexdigest()

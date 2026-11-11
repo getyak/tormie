@@ -111,6 +111,8 @@ struct LiveWorkspace: View {
     ZStack {
       if store.session != nil {
         AccountWorkspace(store: store).id(store.state?.identity.storageKey).transition(handoff)
+          .environment(\.voiceWaveformsEnabled, store.config?.capabilities.voiceWaveforms == true)
+          .environment(\.sharedVoiceJobsEnabled, store.config?.capabilities.voiceJobs == true)
       } else if store.restoringSession {
         WorkspaceStateView(kind: .loading, title: "Opening Tormie…")
       } else {

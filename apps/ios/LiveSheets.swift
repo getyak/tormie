@@ -629,7 +629,15 @@ struct LiveRecordDetail: View {
   @State private var reminderTarget: ReminderEditorTarget?
   @State private var transcribing = false
   @State private var transcriptionRequest = UUID()
-  var current: ServiceRecord { store.inspectedRecord?.record ?? record }
+  @State private var editingTranscript = false
+  @State private var transcriptDraft = ""
+  @State private var editingBasis: ServiceRecord?
+  @State private var transcriptBasis: ServiceRecord?
+  var current: ServiceRecord {
+    let detail = store.inspectedRecord?.record ?? record
+    guard let synced = store.records.first(where: { $0.id == detail.id }) else { return detail }
+    return RecordMerge.apply(existing: [detail], incoming: [synced]).first ?? detail
+  }
   var body: some View {
     NavigationStack {
       ScrollView {
@@ -641,12 +649,42 @@ struct LiveRecordDetail: View {
             RecordTaggedText(text: current.text, catalog: current.tags ?? [])
               .font(.body).lineSpacing(5).textSelection(.enabled)
           }
+          if let words = current.attachedTranscriptText {
+            VStack(alignment: .leading, spacing: 8) {
+              Text(current.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
+              if editingTranscript {
+                TextEditor(text: $transcriptDraft).font(.body).frame(minHeight: 180)
+                HStack {
+                  Button("Cancel") { editingTranscript = false }.disabled(saving)
+                  Spacer()
+                  Button("Save corrected text") {
+                    saving = true
+                    Task {
+                      if await store.editTranscript(record: transcriptBasis ?? current, text: transcriptDraft) { editingTranscript = false }
+                      saving = false
+                    }
+                  }.disabled(saving || transcriptDraft.utf8.count > 256_000)
+                }.frame(minHeight: 44)
+              } else {
+                Text(words).font(.body).lineSpacing(5).textSelection(.enabled)
+                Button("Correct recognized text") { transcriptDraft = words; transcriptBasis = current; editingTranscript = true }.frame(minHeight: 44).disabled(editing || saving)
+              }
+            }
+          }
+          if current.voiceProcessing?.status == "needs_review", let words = current.voiceProcessing?.resultText {
+            VStack(alignment: .leading, spacing: 8) {
+              Text("Recognized text to review").font(.headline)
+              Text("The record changed while transcription was running. Your saved words are kept.").font(.caption).foregroundStyle(.secondary)
+              Text(words).font(.body).textSelection(.enabled)
+              Button("Copy recognized text") { UIPasteboard.general.string = words }.frame(minHeight: 44)
+            }
+          }
           if let assets = current.assets {
             ForEach(assets) { asset in
               LiveAssetView(client: store.client, asset: asset, identity: store.state?.identity)
             }
           }
-          if current.kind == "audio", current.text.isEmpty, store.canTranscribeVoice, store.config?.voice?.recordTranscript == true {
+          if (store.config?.capabilities.voiceJobs == true ? current.hasOriginalAudio : current.canTranscribeOriginalAudio), store.canTranscribeVoice, store.config?.voice?.recordTranscript == true {
             Button(transcribing ? "Transcribing…" : "Transcribe with Doubao", systemImage: "text.bubble") {
               let original = current
               transcribing = true
@@ -655,7 +693,7 @@ struct LiveRecordDetail: View {
                 if completed { transcriptionRequest = UUID() }
                 transcribing = false
               }
-            }.disabled(transcribing || saving || editing).frame(minHeight: 44)
+            }.disabled(transcribing || saving || editing || editingTranscript || store.voiceTextState(for: current) == .inProgress).frame(minHeight: 44)
               .accessibilityIdentifier("record-transcribe")
           }
           if let meta = current.meta {
@@ -693,6 +731,10 @@ struct LiveRecordDetail: View {
             }
           }
           Text("Version \(current.version)").font(.footnote).foregroundStyle(.secondary)
+          if store.voiceFeedbackNeedsReview(for: current) {
+            Text("The record changed before your requested AI feedback. Review it and ask again when ready.")
+              .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          }
           if let versions = store.inspectedRecord?.versions, !versions.isEmpty {
             Divider()
             Text("Previous versions").font(.headline)
@@ -700,6 +742,10 @@ struct LiveRecordDetail: View {
               VStack(alignment: .leading, spacing: 7) {
                 Text("Version \(version.version)").font(.caption.weight(.semibold))
                 Text(version.text).font(.body).textSelection(.enabled)
+                if version.meta?.textLayer != "derived_transcript", let words = version.meta?.transcript?.text {
+                  Text(version.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
+                  Text(words).font(.body).textSelection(.enabled)
+                }
               }
             }
           }
@@ -746,15 +792,16 @@ struct LiveRecordDetail: View {
             Button("Save version") {
               saving = true
               Task {
-                if await store.edit(record: current, text: draft) { editing = false }
+                if await store.edit(record: editingBasis ?? current, text: draft) { editing = false }
                 saving = false
               }
             }.disabled(saving || OriginalText.validate(draft) == nil)
           } else {
             Button("Edit") {
               draft = current.text
+              editingBasis = current
               editing = true
-            }
+            }.disabled(saving || editingTranscript)
           }
         }
       }

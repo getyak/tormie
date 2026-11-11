@@ -60,6 +60,8 @@ struct ServiceConfig: Decodable, Sendable {
     var mcpConnections: Bool? = nil
     var chatTools: Bool? = nil
     var recordTags: Bool? = nil
+    var voiceJobs: Bool? = nil
+    var voiceWaveforms: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
@@ -131,8 +133,10 @@ struct TranscriptProvenance: Codable, Equatable, Sendable {
   var provider: String
   var derived: Bool
   var originalAssetID: String?
+  var text: String? = nil
+  var edited: Bool? = nil
   enum CodingKeys: String, CodingKey {
-    case provider, derived
+    case provider, derived, text, edited
     case originalAssetID = "originalAssetId"
   }
 }
@@ -160,6 +164,11 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
   var tags: [String]?
   var assets: [ServiceAsset]?
   var meta: RecordMetadata?
+  var voiceProcessing: VoiceProcessing? = nil
+  var attachedTranscriptText: String? {
+    guard !bodyIsDerivedTranscript, let text = meta?.transcript?.text, !text.isEmpty else { return nil }
+    return text
+  }
   var bodyIsDerivedTranscript: Bool {
     if let layer = meta?.textLayer { return layer == "derived_transcript" }
     return meta?.source == "ios" && meta?.transcript?.derived == true
@@ -168,6 +177,62 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
   var attachmentReference: SourceReference {
     SourceReference(recordID: id, version: version, quote: text, purpose: "attachment", kind: kind,
       assets: assets, coordinate: bodyIsDerivedTranscript ? "derived_transcript" : "original_text")
+  }
+}
+struct VoiceProcessing: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var recordID: String
+  var assetID: String
+  var expectedVersion: Int
+  var status: String
+  var attempt: Int
+  var updatedAt: String
+  var error: VoiceServiceError? = nil
+  var resultText: String? = nil
+  var assetIDs: [String]? = nil
+  var sourceAssetIDs: [String] { assetIDs ?? [assetID] }
+  var isActive: Bool { status == "queued" || status == "processing" }
+  enum CodingKeys: String, CodingKey {
+    case id, expectedVersion, status, attempt, updatedAt, error, resultText
+    case recordID = "recordId", assetID = "assetId", assetIDs = "assetIds"
+  }
+}
+struct VoiceServiceError: Codable, Equatable, Sendable {
+  var code: String?
+  var message: String
+  var retryable: Bool?
+  enum CodingKeys: String, CodingKey { case code, message, retryable }
+  init(code: String?, message: String, retryable: Bool?) { self.code = code; self.message = message; self.retryable = retryable }
+  init(from decoder: Decoder) throws {
+    if let message = try? decoder.singleValueContainer().decode(String.self) {
+      self.init(code: nil, message: message, retryable: nil)
+    } else {
+      let values = try decoder.container(keyedBy: CodingKeys.self)
+      self.init(code: try values.decodeIfPresent(String.self, forKey: .code),
+        message: try values.decode(String.self, forKey: .message),
+        retryable: try values.decodeIfPresent(Bool.self, forKey: .retryable))
+    }
+  }
+}
+struct VoiceJobResponse: Decodable, Sendable { var job: VoiceProcessing?; var record: ServiceRecord }
+struct VoiceWaveformResponse: Decodable, Sendable { var waveform: VoiceWaveform }
+struct VoiceAudioRange: Sendable { let data: Data; let totalBytes: Int64 }
+struct VoiceWaveform: Codable, Equatable, Sendable {
+  var schemaVersion: Int
+  var status: String
+  var durationSeconds: Double?
+  var startSeconds: Double
+  var endSeconds: Double?
+  var peaks: [Double]
+  var rms: [Double]
+  var error: VoiceServiceError? = nil
+  var isValid: Bool {
+    schemaVersion == 1 && ["queued", "processing", "complete", "failed"].contains(status)
+      && peaks.count <= 256 && rms.count <= 256 && peaks.count == rms.count
+      && (peaks + rms).allSatisfy { $0.isFinite && (0...1).contains($0) }
+      && startSeconds.isFinite && startSeconds >= 0
+      && (durationSeconds == nil || (durationSeconds!.isFinite && durationSeconds! >= 0))
+      && (endSeconds == nil || (endSeconds!.isFinite && endSeconds! >= startSeconds))
   }
 }
 struct RecordPage: Decodable, Sendable {
@@ -185,6 +250,7 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var text: String
   var createdAt: String?
   var assets: [ServiceAsset]? = nil
+  var meta: RecordMetadata? = nil
   var id: Int { version }
 }
 struct MessageReaction: Codable, Equatable, Sendable {
@@ -507,6 +573,10 @@ struct ServiceClient: Sendable {
       body: json(["text": text, "expected_version": record.version, "tags": record.tags ?? []]),
       idempotency: UUID().uuidString)
   }
+  func editTranscript(_ record: ServiceRecord, text: String) async throws -> RecordResponse {
+    try await request("records/" + record.id, method: "PATCH",
+      body: json(["transcript_text": text, "expected_version": record.version]), idempotency: UUID().uuidString)
+  }
   func agentsForConversation() async throws -> [AgentIdentity] {
     let response: AgentListResponse = try await request("agents")
     return response.agents
@@ -552,9 +622,11 @@ struct ServiceClient: Sendable {
     let result: RunResponse = try await request("runs/" + id)
     return result.run
   }
-  func feedback(_ record: ServiceRecord, idempotency: UUID? = nil) async throws -> ServiceRun {
+  func feedback(_ record: ServiceRecord, idempotency: UUID? = nil, includeTranscript: Bool = false) async throws -> ServiceRun {
+    var payload: [String: Any] = ["expected_version": record.version]
+    if includeTranscript { payload["include_transcript"] = true }
     let response: RunResponse = try await request(
-      "records/" + record.id + "/feedback", method: "POST", body: json([:]),
+      "records/" + record.id + "/feedback", method: "POST", body: json(payload),
       idempotency: (idempotency ?? UUID()).uuidString)
     return response.run
   }
@@ -591,6 +663,73 @@ struct ServiceClient: Sendable {
   func transcribe(record: ServiceRecord, id: UUID) async throws -> RecordResponse {
     try await request("records/" + record.id + "/transcript", method: "POST",
       body: json(["expected_version": record.version]), idempotency: id.uuidString)
+  }
+  func requestTranscription(recordID: String, expectedVersion: Int, assetID: String?, id: UUID) async throws -> VoiceJobResponse {
+    guard UUID(uuidString: recordID) != nil, expectedVersion > 0,
+      assetID == nil || UUID(uuidString: assetID!) != nil else { throw WorkspaceError.invalidResponse }
+    var payload: [String: Any] = ["expected_version": expectedVersion]
+    if let assetID { payload["asset_id"] = assetID }
+    return try await request("records/" + recordID + "/transcription", method: "POST",
+      body: json(payload), idempotency: id.uuidString)
+  }
+  func transcription(_ recordID: String) async throws -> VoiceJobResponse {
+    guard UUID(uuidString: recordID) != nil else { throw WorkspaceError.invalidResponse }
+    return try await request("records/" + recordID + "/transcription")
+  }
+  func waveform(asset: ServiceAsset, start: Double? = nil, end: Double? = nil) async throws -> VoiceWaveform {
+    guard UUID(uuidString: asset.id) != nil else { throw WorkspaceError.invalidResponse }
+    var query: [URLQueryItem] = []
+    if let start, let end {
+      guard start.isFinite, end.isFinite, start >= 0, end > start else { throw WorkspaceError.invalidResponse }
+      query = [.init(name: "start", value: String(start)), .init(name: "end", value: String(end))]
+    }
+    let response: VoiceWaveformResponse = try await request("assets/" + asset.id + "/waveform", query: query)
+    guard response.waveform.isValid else { throw WorkspaceError.invalidResponse }
+    return response.waveform
+  }
+  /// The URL carries no credentials. The native resource loader attaches these
+  /// owner-bound headers to each HEAD/range request and refuses redirects.
+  func audioPlaybackRequest(asset: ServiceAsset, owner: WorkspaceIdentity) throws -> URLRequest {
+    guard expectedUserID == owner.userID, let token,
+      (try? WorkspaceIdentity(baseURL: baseURL, userID: owner.userID).origin) == owner.origin,
+      asset.mimeType?.lowercased().hasPrefix("audio/") == true,
+      UUID(uuidString: asset.id) != nil else { throw WorkspaceError.notAuthenticated }
+    var request = URLRequest(url: baseURL.appendingPathComponent("api/v1/assets/" + asset.id),
+      cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    request.setValue(owner.userID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID")
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    return request
+  }
+  func audioRange(asset: ServiceAsset, owner: WorkspaceIdentity, start: Int64, end: Int64) async throws -> VoiceAudioRange {
+    guard start >= 0, end >= start, end - start < 131_072 else { throw WorkspaceError.invalidResponse }
+    var request = try audioPlaybackRequest(asset: asset, owner: owner)
+    request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.urlCache = nil; configuration.httpCookieStorage = nil; configuration.urlCredentialStorage = nil
+    let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    return try await withTaskCancellationHandler {
+      defer { session.invalidateAndCancel() }
+      let (stream, response) = try await session.bytes(for: request)
+      guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
+      try await checkAuthentication(status: http.statusCode)
+      guard http.statusCode == 206,
+        let contentRange = http.value(forHTTPHeaderField: "Content-Range"), contentRange.hasPrefix("bytes "),
+        let slash = contentRange.firstIndex(of: "/"), let total = Int64(contentRange[contentRange.index(after: slash)...]),
+        total > start, total <= 1_073_741_824 else { throw WorkspaceError.invalidResponse }
+      let actualEnd = min(end, total - 1)
+      guard contentRange == "bytes \(start)-\(actualEnd)/\(total)" else { throw WorkspaceError.invalidResponse }
+      let count = Int(actualEnd - start + 1)
+      var data = Data(); data.reserveCapacity(count)
+      for try await byte in stream {
+        guard data.count < count else { throw WorkspaceError.invalidResponse }
+        if data.count.isMultiple(of: 4096) { try Task.checkCancellation() }
+        data.append(byte)
+      }
+      try Task.checkCancellation()
+      guard data.count == count else { throw WorkspaceError.invalidResponse }
+      return VoiceAudioRange(data: data, totalBytes: total)
+    } onCancel: { session.invalidateAndCancel() }
   }
   func sync(cursor: String) async throws -> SyncPage {
     try await request(

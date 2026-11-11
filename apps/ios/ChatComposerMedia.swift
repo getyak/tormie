@@ -70,6 +70,7 @@ struct ChatLocalImage: View {
   var player: AVPlayer?
   var loading = false
   var playing = false
+  var advancing = false
   var position = 0.0
   var duration = 0.0
   var error: String?
@@ -80,16 +81,18 @@ struct ChatLocalImage: View {
   private var seekID = UUID()
   private var task: Task<Void, Never>?
   private var downloadedFile: URL?
+  private var stream: AuthenticatedVoiceStream?
   private var timeObserver: Any?
   private var stateObserver: NSKeyValueObservation?
   private var itemObserver: NSKeyValueObservation?
   private var endObserver: NSObjectProtocol?
   func stop() {
     requestID = UUID(); seekID = UUID(); task?.cancel(); task = nil
-    player?.pause(); playing = false; loading = false; resumeAfterSeek = false; seeking = false
+    player?.pause(); playing = false; advancing = false; loading = false; resumeAfterSeek = false; seeking = false
   }
   func release() {
     stop()
+    stream?.cancel(); stream = nil
     if let timeObserver { player?.removeTimeObserver(timeObserver) }; timeObserver = nil
     stateObserver = nil; itemObserver = nil
     if let endObserver { NotificationCenter.default.removeObserver(endObserver) }; endObserver = nil
@@ -104,10 +107,10 @@ struct ChatLocalImage: View {
     guard !Task.isCancelled, requestID == request, let seconds, seconds.isFinite, seconds > 0 else { return }
     duration = seconds
   }
-  func toggle(localURL: URL?, client: ServiceClient?, asset: ServiceAsset?, owner: WorkspaceIdentity?) {
+  func toggle(localURL: URL?, client: ServiceClient?, asset: ServiceAsset?, owner: WorkspaceIdentity?, streaming: Bool = false) {
     if loading { stop(); return }
     if let player {
-      if playing { player.pause(); playing = false }
+      if playing { player.pause(); playing = false; advancing = false }
       else {
         if duration > 0, position >= duration - 0.1 { player.seek(to: .zero) }
         play(player)
@@ -121,16 +124,22 @@ struct ChatLocalImage: View {
     task = Task {
       var temporary: URL?
       do {
-        let file: URL
-        if let localURL { file = localURL }
+        let next: AVPlayer
+        if let localURL { next = AVPlayer(url: localURL) }
         else {
           guard let client, let asset, let owner,
             (try? WorkspaceIdentity(baseURL: client.baseURL, userID: owner.userID).origin) == owner.origin else { throw WorkspaceError.notAuthenticated }
-          file = try await client.audioPlaybackFile(asset: asset, owner: owner); temporary = file
+          if streaming {
+            _ = try client.audioPlaybackRequest(asset: asset, owner: owner)
+            let loader = AuthenticatedVoiceStream(client: client, source: asset, owner: owner)
+            stream = loader; next = AVPlayer(playerItem: loader.playerItem())
+          } else {
+            let file = try await client.audioPlaybackFile(asset: asset, owner: owner); temporary = file
+            next = AVPlayer(url: file)
+          }
         }
         try Task.checkCancellation()
         guard requestID == request else { throw CancellationError() }
-        let next = AVPlayer(url: file)
         if position > 0 {
           await next.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
           try Task.checkCancellation()
@@ -149,6 +158,7 @@ struct ChatLocalImage: View {
           Task { @MainActor in
             guard let self, let next, self.player === next else { return }
             self.playing = next.timeControlStatus != .paused
+            self.advancing = next.timeControlStatus == .playing
           }
         }
         itemObserver = next.currentItem?.observe(\.status, options: [.initial, .new]) { [weak self, weak next] _, _ in
@@ -160,7 +170,7 @@ struct ChatLocalImage: View {
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: next.currentItem, queue: .main) { [weak self, weak next] _ in
           Task { @MainActor in
             guard let self, let next, self.player === next else { return }
-            self.playing = false; self.position = self.duration
+            self.playing = false; self.advancing = false; self.position = self.duration
           }
         }
         loading = false; play(next)
@@ -174,7 +184,13 @@ struct ChatLocalImage: View {
   }
   func beginSeek() {
     let resume = playing || (seeking && resumeAfterSeek)
-    seekID = UUID(); seeking = true; resumeAfterSeek = resume; player?.pause()
+    seekID = UUID(); seeking = true; resumeAfterSeek = resume; advancing = false; player?.pause()
+  }
+  func seekAndPlay(to seconds: Double, localURL: URL?, client: ServiceClient?, asset: ServiceAsset?, owner: WorkspaceIdentity?, streaming: Bool) {
+    guard duration > 0, seconds.isFinite else { return }
+    position = min(duration, max(0, seconds))
+    if player != nil { beginSeek(); resumeAfterSeek = true; seek(to: position) }
+    else if !loading { toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: streaming) }
   }
   func seek(to seconds: Double) {
     guard duration > 0, seconds.isFinite else { seeking = false; return }
@@ -203,8 +219,8 @@ struct ChatLocalImage: View {
       NotificationCenter.default.post(name: .tormiePauseChatAudio, object: playbackID)
       try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
       try AVAudioSession.sharedInstance().setActive(true)
-      player.play(); playing = true; error = nil
-    } catch { self.error = "Audio output is unavailable. Tap Play to retry."; playing = false }
+      player.play(); playing = true; advancing = player.timeControlStatus == .playing; error = nil
+    } catch { self.error = "Audio output is unavailable. Tap Play to retry."; playing = false; advancing = false }
   }
 }
 
@@ -218,13 +234,19 @@ struct ChatAudioPlayer: View {
   var compact = false
   @State private var playback = VoicePlayback()
   @State private var seekPosition = 0.0
+  @State private var previewing = false
+  @State private var waveform: VoiceWaveform?
+  @State private var detailedWaveform: VoiceWaveform?
+  @State private var waveformUnavailable = false
+  @State private var detailCenter: Double?
+  @Environment(\.voiceWaveformsEnabled) private var waveformsEnabled
   @Environment(\.scenePhase) private var phase
   @Environment(\.dynamicTypeSize) private var typeSize
   private var key: String { (owner?.storageKey ?? "local") + "|" + (asset?.id ?? localURL?.path ?? "") }
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: compact ? 8 : 12) {
-        Button { playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner) } label: {
+        Button { playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled) } label: {
           Group {
             if playback.loading { Image(systemName: "xmark").font(.body.weight(.medium)) }
             else { Image(systemName: playback.playing ? "pause.fill" : "play.fill").font(.body.weight(.semibold)) }
@@ -235,11 +257,9 @@ struct ChatAudioPlayer: View {
           .accessibilityIdentifier("voice-play")
         VStack(alignment: .leading, spacing: 2) {
           if playback.duration > 0 {
-            Slider(value: Binding(get: { playback.seeking ? seekPosition : min(playback.position, playback.duration) }, set: { seekPosition = $0 }),
-              in: 0...playback.duration, onEditingChanged: { editing in
-                if editing { seekPosition = playback.position; playback.beginSeek() }
-                else { playback.seek(to: seekPosition) }
-              }).tint(liveVoiceTint).accessibilityLabel("Playback position").accessibilityIdentifier("voice-seek")
+            VoiceWaveformSeek(waveform: waveform, duration: playback.duration, position: playback.position,
+              start: 0, end: playback.duration, advancing: playback.advancing && phase == .active, playbackTime: playbackClock, onPreview: preview,
+              onCommit: seekAndPlay).frame(minHeight: 44)
             if !compact { HStack {
               Text(clock(playback.position)); Spacer(minLength: 8); Text(clock(playback.duration))
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
@@ -251,17 +271,41 @@ struct ChatAudioPlayer: View {
           }
         }
         if compact, playback.duration > 0 {
-          Text(clock(playback.playing || playback.position > 0 ? max(0, playback.duration - playback.position) : playback.duration))
+          Text(clock(previewing ? seekPosition : (playback.playing || playback.position > 0 ? max(0, playback.duration - playback.position) : playback.duration)))
             .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
-            .accessibilityLabel("Time remaining")
+            .accessibilityLabel(previewing ? "Preview time" : "Time remaining")
         }
       }
+      if waveformsEnabled, playback.duration > 90 {
+        Button(detailCenter == nil ? "Show audio detail" : "Hide audio detail") {
+          detailCenter = detailCenter == nil ? playback.position : nil
+        }.font(.caption).frame(minHeight: 44).buttonStyle(.plain).foregroundStyle(liveVoiceTint)
+        if let detailCenter {
+          let start = max(0, min(playback.duration - 30, detailCenter - 15))
+          let end = min(playback.duration, start + 30)
+          VStack(alignment: .leading, spacing: 0) {
+            Text(clock(start) + "–" + clock(end)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            VoiceWaveformSeek(waveform: detailedWaveform, duration: playback.duration, position: playback.position,
+              start: start, end: end, advancing: playback.advancing && phase == .active, playbackTime: playbackClock,
+              onPreview: preview, onCommit: seekAndPlay).frame(minHeight: 44)
+          }.task(id: start) {
+            detailedWaveform = nil
+            guard let client, let asset else { return }
+            let result = try? await client.waveform(asset: asset, start: start, end: end)
+            guard !Task.isCancelled else { return }; detailedWaveform = result
+          }
+        }
+      }
+      if waveformUnavailable { Text("Waveform unavailable. You can still play and seek.").font(.caption).foregroundStyle(.secondary) }
       if let error = playback.error { Text(error).font(.caption).foregroundStyle(.secondary) }
     }.padding(.horizontal, compact ? 4 : 0)
       .frame(minHeight: compact ? 44 : 58)
       .background(compact ? liveVoiceTint.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
       .accessibilityElement(children: .contain)
       .task(id: key) { await playback.prepare(localURL: localURL, durationHint: durationHint) }
+      .task(id: key + String(waveformsEnabled) + String(phase == .active)) {
+        if phase == .active { await loadWaveform() }
+      }
       .onChange(of: key) { _, _ in playback.release() }
       .onChange(of: playback.position) { _, _ in playback.checkFailure() }
       .onReceive(NotificationCenter.default.publisher(for: .tormiePauseChatAudio)) { playback.pauseOther($0) }
@@ -271,6 +315,44 @@ struct ChatAudioPlayer: View {
       }
       .onChange(of: phase) { _, next in if next != .active { playback.stop() } }
       .onDisappear { playback.release() }
+  }
+  private func seekAndPlay(_ seconds: Double) {
+    playback.seekAndPlay(to: seconds, localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled)
+  }
+  private var playbackClock: () -> Double? {
+    let player = playback.player
+    return { [weak player] in
+      guard let player, player.timeControlStatus == .playing else { return nil }
+      let seconds = player.currentTime().seconds
+      return seconds.isFinite ? seconds : nil
+    }
+  }
+  private func preview(_ value: Double?) {
+    previewing = value != nil; seekPosition = value ?? playback.position
+  }
+  private func loadWaveform() async {
+    waveform = nil; waveformUnavailable = false; detailedWaveform = nil; detailCenter = nil
+    guard waveformsEnabled, let client, let asset, let owner,
+      (try? WorkspaceIdentity(baseURL: client.baseURL, userID: owner.userID)) == owner else { return }
+    let cacheKey = key + "|" + (asset.sha256 ?? "")
+    if let cached = await VoiceWaveformCache.shared.value(key: cacheKey) {
+      waveform = cached
+      if let duration = cached.durationSeconds, duration > 0 { playback.duration = duration }
+      return
+    }
+    do {
+      for attempt in 0..<8 {
+        try Task.checkCancellation()
+        let next = try await client.waveform(asset: asset)
+        try Task.checkCancellation()
+        if let duration = next.durationSeconds, duration > 0 { playback.duration = duration }
+        waveform = next
+        if next.status == "complete" { await VoiceWaveformCache.shared.put(next, key: cacheKey); return }
+        if next.status == "failed" { waveformUnavailable = true; return }
+        try await Task.sleep(for: .milliseconds(attempt < 2 ? 500 : 1500))
+      }
+      waveformUnavailable = true
+    } catch { if !Task.isCancelled { waveformUnavailable = true } }
   }
   private func clock(_ seconds: Double) -> String {
     let safe = seconds.isFinite ? min(86_400, max(0, seconds)) : 0

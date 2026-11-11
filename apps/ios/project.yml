@@ -89,6 +89,7 @@ targets:
       - path: ChatComposerEmoji.swift
       - path: ChatMessageActions.swift
       - path: ChatMessagePan.swift
+      - path: VoiceWaveform.swift
       - path: ChatComposerMedia.swift
       - path: LiveSheets.swift
       - path: build/release-resources/Assets.xcassets

@@ -109,6 +109,7 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
       revealed: swipeWasRevealed, rightToLeft: rightToLeft)
   }
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    if let control = touch.view, control is VoiceWaveformControl || control.superview is VoiceWaveformControl { return false }
     if gestureRecognizer === hold {
       guard active, let cell, cell.window === window,
         bounds.contains(touch.location(in: self)), !cell.configurationState.isSwiped else { return false }
