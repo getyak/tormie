@@ -1,51 +1,35 @@
-# Interactive website refinement — November 11, 2026
+# Scroll-led website refinement — November 11, 2026
 
-Status: published and verified on [tormie.com](https://tormie.com/#playground), following the owner's publication authorization and focused-case correction.
-
-## Accepted public deployment
-
-Runtime source: `c78c36d`. Cloudflare Worker version: `a1219ed6-c877-4ce3-bad1-5dcd6fbac8fc`. Later documentation-only commits do not change the deployed assets. The existing website Worker, independent invitation database and root/www bindings were reused; no private application service, DNS/mail configuration, native build or testing audience changed.
-
-The final public-browser run passed the entire animated case, all four chapter controls, exact originals, result revision/edit/download, retained frame state through expansion/Escape, keyboard platform switching and 320/390/768/1440 layouts. Reduced motion remained operable. It recorded zero application errors and zero network API calls from the case. A separate 320-pixel check confirmed the complete three-shot outcome and revision control fit; screenshots remain outside Git. Homepage, playground and privacy returned 200, www/HTTP retained 308, and intake GET retained 405. No application was submitted and no applicant data was read.
-
-Final website tests: **22/22 passed**; source checks and production build passed. The complete root serial run retained **471 passes, zero failures and one existing optional skip**. These are local test results, separate from the real public browser and HTTP acceptance; no paid CI ran.
-
-Public acceptance caught automatic Cloudflare analytics injection conflicting with the unchanged restrictive CSP. HTML now preserves its cache policy and adds `no-transform`, which [Cloudflare documents as preventing automatic beacon injection](https://developers.cloudflare.com/web-analytics/get-started/). Live HTML confirmed no injected beacon. No analytics account setting or CSP network allowance was added. It also caught iframe interaction problems after native modal promotion; expansion now keeps the frame in its existing context with a fixed overlay, background inertness, keyboard containment and focus restoration. Normal unforced Edit clicks and the complete live regression passed after that correction. An initial network-idle navigation wait timed out; the accepted run waited for the actual interface instead.
-
-
-## Focused case, following owner feedback
-
-The homepage now tells one complete story: a saved idea for a photo essay, two selected earlier notes, inspectable source-based work and an editable/downloadable Markdown outline. Four chapter controls support direct navigation, finite autoplay, pause and replay. A ten-minute variation retains its own confirmed edits; returning to the full variation preserves its edits too. Slow iframe startup retains the visitor's requested chapter/playback intent. The original thought and cited versions remain unchanged.
-
-The tutorial footer, visible list headings and old static conversation section were removed. The case window is capped at 1,120 CSS pixels with a 620-pixel desktop interior; mobile uses a single reading surface per chapter. It remains an explicitly labeled authored example, not a live-model or native-runtime claim. The direct Web and Mac sandbox routes remain available independently.
-
-Updated acceptance: website suite **21/21 passed**; root source checks passed. A parallel root run hit a 30-second existing MCP-onboarding browser wait; the complete serial rerun passed **471 tests, zero failures, one existing optional skip**. Built-Worker browser checks passed the whole animation, source reads, saved-original invariance, smaller output, actual Markdown download/edit, pause/resume, expansion/Escape, platform keyboard navigation, 320/390/768/1440 layouts and reduced motion, with no application errors or network API calls. Independent review found delayed-load intent loss and variant edit loss; both were reproduced and corrected, then passed their browser regressions. The earlier acceptance below records the initial sandbox iteration.
-
+Status: implemented and reviewed locally; publication acceptance is recorded below when complete. The owner has authorized updating the existing public website.
 
 ## Visitor experience
 
-The homepage now leads to an operable sample workspace before the existing iPhone chapter. Three fictional cases cover a walk, finding a place to read and developing an idea. Web and Mac tabs retain separate mounted sessions; expanding the workspace uses the same iframe nodes and preserves unsent drafts. Reset and example switching deliberately start a fresh session.
+One fictional photo-essay idea unfolds through six scenes: capture, two earlier originals, selected context, a grounded Tormie reply, illustrative ChatGPT captions and an illustrative Codex gallery. Native document scrolling advances and reverses the desktop scenes. There are no required chapter clicks, autoplay timers, embedded homepage frames or nested scrolling surfaces. Input words and source connections follow scroll position; idle time does not advance the story.
 
-Web uses the repository's actual account client with a website-only synthetic transport. Visitors can save text, search, follow Unicode/hierarchical tags, inspect originals/versions, attach an unsent reference and explicitly send a message. Replies are labeled scripts. Save feedback is an explicit, default-off example option. Public sample adaptations change labels, companion asset paths, the outbox namespace and unnecessary peer polling; the private client source remains unchanged.
+The scene window stays beside the narrative on desktop screens at least 1000 × 680 CSS pixels. Smaller or shorter windows, reduced motion and the existing global animation pause place all six scenes inline. This preserves readable text and complete outputs. Desktop visual scenes are decorative; complete source/reply/caption text remains in semantic reading order. The download link sits in the narrative, outside the hidden decorative viewport.
 
-Mac is explicitly a browser recreation of the capture-first local prototype. It supports capture, search, original inspection, deliberate scripted analysis and correcting an interpretation. Confirmed corrections and unfinished correction drafts are retained by original ID/version within that example session. It is not a native process, an installable Mac release or evidence of current native acceptance.
+The case ends with a concrete three-frame gallery. Its actual `slow-mornings.html` download contains the same captions and three exact fictional original source texts. It opens without scripts or external assets. Captions and illustrations are authored demonstration content. The site does not execute ChatGPT or Codex and does not claim automatic provider integration.
 
-The paper-world hero now offers three deliberate modes and visible source threads. Selecting a paper note through Three.js raycasting opens its matching example. Clicks are distinguished from drags; ordinary example buttons provide the same content without WebGL. Medium-width iPhone presentation reflows to avoid the rotated device crossing the viewport edge. Section introductions remain readable while their optional entrance motion settles.
+The Three.js paper-world hero and independently accessible Web/Mac sample routes remain. The old timed four-chapter example still exists at `/playground/?story=1`, separate from the main story. Its previous homepage chapter/player/expansion controls were replaced following the owner’s scroll-first correction. The tutorial footer, redundant record-list headings and duplicate static conversation remain removed.
 
-## Boundaries
+## Data and service boundaries
 
-All initial records, replies and audio remain synthetic. User-entered text is handled only inside the example session. The preview replaces fetch before the Web client loads and never falls through to a network transport. Production CSP additionally sets `connect-src 'none'` and `form-action 'none'` on the exact playground documents. No microphone, camera, filesystem, provider, private account or application service is accessed. No service worker is registered. Temporary queued originals use the website-specific outbox namespace; sample records reset on reload.
+All example content is fictional. The new homepage story uses a shared source/context/caption/gallery package and makes no network API requests. Exact originals and selected versions remain separate from interpretations and later outputs. The independent Web sample still uses the actual client with its isolated in-memory synthetic transport; Mac remains a labeled browser recreation, not a native runtime or public Mac release. No private identity, record, filesystem, microphone, model or service is accessed.
 
-Only `/playground/` and `/playground/index.html` permit same-origin framing. Other documents retain frame denial and the existing permissions policy. Invitation fields, consent, independent database and intake handling are unchanged. Browser acceptance created no applicant row and sent no email.
+Only `/playground/` and `/playground/index.html` permit same-origin framing, with `connect-src 'none'` and `form-action 'none'`. Other documents retain frame denial. The invitation form and independent website database are unchanged. No applicant row was read or submitted during acceptance.
 
-## Verification actually run
+The existing HTML `Cache-Control: no-transform` protection remains. This prevents Cloudflare’s automatic analytics injection from conflicting with the restrictive CSP, as documented by [Cloudflare](https://developers.cloudflare.com/web-analytics/get-started/). No analytics setting, service credentials, DNS/mail binding or paid plan changes are part of this revision.
 
-- Website suite: **19/19 passed**, including idempotent local saves, old-version reads, explicit scripted feedback receipts, Unicode/hierarchical tag updates, the existing intake behavior and the exact framing boundary.
-- Repository `npm run check` passed. Complete root suite: **472 total, 471 passed, zero failures, one existing optional private-resident-overlay skip**. No native source changed or native build ran.
-- Production Vite build and whitespace checks passed. The existing Three.js chunk remains progressive (about 153 kB gzip); the sample workspace/CSS load separately from the homepage. The bundler reports its existing large 3D chunk warning.
-- Browser plugin was unavailable; local Playwright Chromium exercised the actual built Cloudflare Worker, with production response policies. Verified save/search/tag filtering, unsent exact-version reference, deliberate Send, explicit save feedback, Mac capture/analysis/source/correction, retained correction drafts, platform keyboard wrapping and expanded-view Escape with unchanged drafts.
-- Homepage, Web frame and Mac frame had no horizontal overflow at **320, 390, 768 and 1440 CSS pixels**. Reduced motion retained capture controls; a WebGL-disabled browser retained the image fallback and functional Mac sample. Privacy navigation/back remained usable. An actual raycast click on a 3D paper note selected the reading example.
-- The accepted browser run reported **zero application errors and zero network API requests**. Headless GPU readback emitted graphics-driver performance warnings during screenshots; these are not an application console-clean claim.
-- Independent source/browser review identified a platform-selector collision, missing save-feedback message, discarded Mac corrections and incomplete tag parsing. Each was reproduced, corrected and checked by a failing-then-passing unit or browser regression. Screenshots and temporary verification scripts remain outside Git.
+## Local acceptance
 
-No public deployment, native distribution, real-model response, physical-device interaction, Safari/Firefox acceptance or exhaustive screen-reader certification is claimed. Local tests are not GitHub Actions results; this task used no paid CI.
+Website tests: **24 passed**, including exact source/immutability preservation, consistent standalone artifact content, HTML escaping, the independent synthetic transport and existing website Worker behavior. Repository source checks and production build passed; the existing progressive Three.js chunk warning remains.
+
+Built-Worker browser acceptance passed all six chapters forward and backward, wheel scrolling over the scene, idle stability, exact original text, caption/gallery consistency and a real HTML download. Layouts checked: **320 × 740, 390 × 844, 768 × 1024, 1000 × 600, 1000 × 700 and 1440 × 1000**. The short desktop layout now reflows inline after acceptance found a clipped gallery in the fixed scene. Reduced motion, global pause/resume and privacy-page back navigation passed. The run recorded zero application errors and zero network API requests. Screenshots and temporary verification scripts remain outside Git.
+
+Independent source/browser review found no remaining release-blocking issue and confirmed reverse scrolling, inline motion-paused content, the 390-pixel reduced-motion layout and actual download. Static source connections also remain visible when resizing from desktop into the inline layout.
+
+An initial complete root run recorded 470 passes, one local test-service connection reset in an existing offline-outbox test and one existing optional skip. The clean complete serial rerun passed **471 tests with zero failures and one existing optional skip**. No native source changed; no native build, physical-device, Safari/Firefox or exhaustive screen-reader acceptance is claimed. All tests run locally without paid GitHub Actions.
+
+## Earlier published iteration
+
+The preceding four-chapter homepage was published from `c78c36d` as Worker `a1219ed6-c877-4ce3-bad1-5dcd6fbac8fc` and passed public browser/HTTP acceptance. It preserved source inspection, outline edits/downloads and isolated sample routes. Those results describe the earlier presentation, not evidence for the new scroll-led runtime.

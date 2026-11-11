@@ -16,3 +16,14 @@ No private records or service connection; no paid CI; English product text; pres
 - [x] Run browser interaction and layout checks, website tests/build, repository checks/tests and final source review. Record only observed results.
 
 Actual results and corrected review findings are recorded in `docs/website-playground-2026-11-11.md`. Public publication was authorized, completed and verified; the owner’s focused-case correction supersedes the initial sandbox presentation.
+
+
+## Scroll-led revision
+
+The owner’s latest correction supersedes the homepage player/expansion controls above. Preserve the independent sandbox routes and use the same immutable fictional sources.
+
+- [x] Render six coherent scenes with a shared source/context/caption/gallery package and a standalone HTML artifact.
+- [x] Map ordinary document scrolling to the desktop visual; show every scene inline on mobile and when motion is disabled.
+- [x] Keep external-agent work illustrative, semantic reading order complete and the artifact link keyboard accessible.
+- [x] Complete built-Worker browser acceptance, independent review and local regression checks.
+- [ ] Publish through the existing authorized website configuration and verify the public runtime.

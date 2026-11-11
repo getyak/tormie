@@ -83,7 +83,7 @@
           </p>
           <div class="hero-actions">
             <a href="#playground" class="button primary"
-              >Try it for yourself <span aria-hidden="true">↗</span></a
+              >Follow a thought <span aria-hidden="true">↗</span></a
             ><a href="#testflight" class="quiet-link"
               >Now on TestFlight <span aria-hidden="true">↗</span></a
             >
@@ -118,18 +118,23 @@
           <p>
             A memory companion.<br /><span>Made to make room for you.</span>
           </p>
-          <div class="platform-list" aria-label="Explore Tormie platforms"><a href="#playground">Web workspace</a><a href="#playground" data-open-mac>Mac local preview</a><a href="#why">iPhone + Watch beta</a></div>
+          <div class="platform-list" aria-label="Explore Tormie platforms"><a href="#playground">Web workspace</a><a href="/playground/?platform=mac">Mac local preview</a><a href="#why">iPhone + Watch beta</a></div>
         </div>
       </section>
 
-      <section id="playground" class="playground-section section-pad" aria-labelledby="playground-title">
+      <section id="playground" class="scroll-story section-pad" aria-labelledby="playground-title">
         <span id="demo" aria-hidden="true"></span>
-        <div class="playground-intro"><h2 id="playground-title">A passing thought.<br /><em>A place to start.</em></h2><div class="platform-tabs" role="tablist" aria-label="Case presentation"><button type="button" id="platform-web" data-platform="web" role="tab" aria-selected="true" aria-controls="sample-web">Web</button><button type="button" id="platform-mac" data-platform="mac" role="tab" aria-selected="false" aria-controls="sample-mac" tabindex="-1">macOS</button></div></div>
-        <div role="region" id="expanded-playground" class="playground-dialog" aria-label="A thought becomes a photo essay">
-          <div class="product-window" data-platform="web"><div class="product-window-chrome"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="window-location">Tormie for Web</span><div class="window-tools"><button type="button" id="reset-playground" aria-label="Replay from the beginning"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6a7 7 0 1 1-1 7M4 2v5h5"/></svg></button><button type="button" id="expand-playground" aria-label="Expand case" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
-            <iframe id="sample-web" data-sample-platform="web" title="A thought becomes a photo essay: Web case" loading="lazy" referrerpolicy="no-referrer"></iframe><iframe id="sample-mac" data-sample-platform="mac" title="A thought becomes a photo essay: Mac case preview" loading="lazy" referrerpolicy="no-referrer" hidden></iframe>
-            <nav class="story-chapters" aria-label="Case chapters"><button type="button" id="play-story" aria-label="Play the case" data-playing="false"><svg class="story-play-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 3 8 5-8 5z" fill="currentColor"/></svg><svg class="story-pause-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zm5 0h3v10H9z" fill="currentColor"/></svg></button><button type="button" data-story-chapter="0" aria-current="step"><span>01</span>The thought</button><button type="button" data-story-chapter="1" aria-current="false"><span>02</span>The connection</button><button type="button" data-story-chapter="2" aria-current="false"><span>03</span>The work</button><button type="button" data-story-chapter="3" aria-current="false"><span>04</span>The result</button></nav>
+        <div class="scroll-story-intro"><h2 id="playground-title">A passing thought.<br /><em>Something you can make.</em></h2><p class="scroll-story-disclosure">An illustrative workflow with fictional notes.</p></div>
+        <div class="scroll-story-layout">
+          <div class="scroll-steps">
+            <article class="scroll-step" data-scroll-step="0"><div class="scroll-copy"><span class="scroll-step-number">01</span><h3>Start before<br />it makes sense.</h3><p>A little photo essay. A weekend. An idea you haven’t quite found the shape of.</p></div></article>
+            <article class="scroll-step" data-scroll-step="1"><div class="scroll-copy"><span class="scroll-step-number">02</span><h3>Some of the pieces<br />are already here.</h3><p>The walk you noticed. The rule you made for small projects. Earlier notes give this new thought its context.</p></div></article>
+            <article class="scroll-step" data-scroll-step="2"><div class="scroll-copy"><span class="scroll-step-number">03</span><h3>A thread,<br />pulled together.</h3><p>Tormie brings the idea, the details and your limits into one selected context. The originals stay intact.</p></div></article>
+            <article class="scroll-step" data-scroll-step="3"><div class="scroll-copy"><span class="scroll-step-number">04</span><h3>A reply with<br />a place to start.</h3><p>Three photographs, one morning, your phone. A small plan grounded in what you actually wrote.</p></div></article>
+            <article class="scroll-step" data-scroll-step="4"><div class="scroll-copy"><span class="scroll-step-number">05</span><h3>Let ChatGPT<br />find the words.</h3><p>The selected context and outline travel together. A caption for each frame, with the same quiet feeling.</p></div></article>
+            <article class="scroll-step" data-scroll-step="5"><div class="scroll-copy"><span class="scroll-step-number">06</span><h3>Let Codex make<br />a little more of it.</h3><p>The outline and captions become a small gallery. One page you can open, change and keep.</p></div></article>
           </div>
+          <div class="scroll-visual"><div class="scroll-frame"><div class="scroll-window-bar"><span class="scroll-window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="scroll-scene-label">A thought lands</span><span class="scroll-workflow-label">Illustrative workflow</span></div><div class="scroll-viewport"></div></div></div>
         </div>
       </section>
 

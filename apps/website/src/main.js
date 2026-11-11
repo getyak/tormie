@@ -112,7 +112,7 @@ async function loadScene() {
     if (epoch !== sceneEpoch || document.hidden) return;
     scene = initScene($("#hero-scene"), { reducedMotion: motionPaused, onSelect: index => {
       playground?.selectCase(["walk", "read", "make", "walk"][index]);
-      $("#playground").scrollIntoView({ behavior: motionPaused ? "instant" : "smooth" });
+
     } });
     scene?.setMode(selectedSceneMode);
     scene?.setPaused(motionPaused);
@@ -141,7 +141,6 @@ for (const button of document.querySelectorAll("[data-scene-mode]")) button.addE
   if (!scene && !motionPaused) await loadScene();
   scene?.setMode(selectedSceneMode);
 });
-for (const link of document.querySelectorAll("[data-open-mac]")) link.addEventListener("click", () => $("#platform-mac").click());
 const heroScene = $("#hero-scene");
 $(".scene-action").addEventListener("click", async () => {
   if (!scene && !motionPaused) await loadScene();

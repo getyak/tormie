@@ -2,6 +2,20 @@
 
 Status: owner-requested website refinement; implementation choices below are the builder's calls. Browser previews are separate from native release acceptance.
 
+## Latest correction: understand the story by scrolling
+
+The owner requested a complete flow that needs no clicking: input → links to earlier notes → combined context → grounded reply → examples of extending the work with ChatGPT and Codex. This supersedes the earlier chapter controls, autoplay and expanded iframe on the homepage. Publication is already authorized.
+
+Use six chapters with native document scrolling. On desktop a proportioned scene window stays beside the narrative, while scroll position draws connections, assembles context and changes scenes. Reversing scroll reverses the sequence. There is no timer-driven progression, wheel interception, horizontal scrolling or embedded scroll trap. On mobile and with motion disabled, all six scenes appear inline, with readable text rather than a scaled desktop window.
+
+Carry the same three fictional originals through the whole case, visibly distinguish the selected context and later outputs, and show a finished three-frame gallery. ChatGPT captions and the Codex gallery are labeled illustrative examples; the site does not claim installed integrations or execute a provider. A real standalone HTML download includes the gallery, captions and exact original source text. No private data, account login or external model request is needed.
+
+Keep the paper-world Three.js hero and independent Web/Mac sandbox routes. Desktop decorative scenes are hidden from assistive technology; complete scene text remains in the narrative reading order. The artifact link stays in that order, outside the decorative viewport. Motion settings reflow scenes inline, rather than hiding content.
+
+Acceptance covers six stages forward/backward through native scroll, idle stability, wheel scrolling over the visual, exact originals, caption/gallery consistency, actual standalone download, 320/390/768/1000/1440 layouts, short desktop height, reduced motion, global pause, page restore, application errors and network API isolation. Local checks and existing independent website Worker tests run without paid CI.
+
+## Earlier iteration (superseded presentation)
+
 ## Owner correction and publication authorization
 
 After viewing the working sandbox, the owner authorized public publication and requested a focused animated case instead of a generic workspace tutorial. Remove the instruction footer, redundant “All records”/“All notes” headings and the duplicate static conversation. The primary case now runs from a saved photo-essay thought through three inspectable original sources and observable Agent activity to a concrete outline. Its full and ten-minute variants are editable and downloadable. Use one proportioned product window, four meaningful chapter controls and finite playback; no fake provider execution, continuous loop or private account access. The visible illustrative-run disclosure opens the fictional-data/no-model explanation. Earlier approaches below record the initial prototype and are superseded where this correction differs.
