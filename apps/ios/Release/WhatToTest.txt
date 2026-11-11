@@ -1,14 +1,9 @@
-Tormie 0.1.23 — Private Preview
+Tormie 0.1.24 — Private Preview
 
-Seven-day Trash and Undo:
-• Delete a saved note from its actions. There is no confirmation dialog. Only a confirmed deletion should remove the note and show “Deleted. Recover from Trash within 7 days.” with Undo for six seconds.
-• Use Undo, then delete several different notes. Undo must restore the exact note and deletion it names. The latest notification can replace the previous one; earlier deleted notes must remain recoverable from Trash.
-• Open Trash from the normal menu. Check loading, empty, failed and longer lists. Each note shows its recovery deadline. Restore must preserve the original identity, words, attachments, tags, capture date and saved versions, without requesting AI or transcription.
-• Delete or restore while another client is open. The same saved version should return after Restore. Delayed sync, an older page or an older response must not bring back a deleted note or hide a restored one. A restore retry after a later edit should keep the newer words.
-• Try a failed connection, retry or version conflict using synthetic notes. A failed or uncertain request must retain an honest recovery state. Retrying must not create a duplicate note or repeat a completed deletion against a later restored note.
-• Keep unsent writing, pending captures and chat drafts while managing saved notes. Switching accounts must discard the previous account’s Trash, Undo and pending action authority.
-• Check that the recovery deadline is seven days after deletion. An expired deletion must not restore; automatic cleanup belongs to the shared service.
+Compact reading and original paragraphs:
+• On Notes, check Chinese and English originals with ordinary line breaks, blank paragraphs, lists and inline formatting. Line breaks must remain visible after expanding or holding a note.
+• Record text uses a 16-point base and follows Dynamic Type. Check ordinary and larger system text, six-line previews, Show More and the full reader.
+• Desktop Web and Mac reading, writing and conversation text use a compact 15-pixel baseline with comfortable line spacing.
+• Original words, versions, attachments, seven-day Trash and existing voice delivery remain intact. Styling must not save an edit or request AI/transcription.
 
-Use synthetic content. Check the Delete, Trash, Restore and Undo controls with VoiceOver and larger text on your device. Local source and Simulator checks do not establish physical-device accessibility or touch acceptance.
-
-Existing Private Preview internal group and approved private-network service only. Connect to that network before signing in. No new testers, public link, external beta review or App Store submission.
+Use synthetic notes for acceptance. Existing Private Preview internal group and private-network service only. No new testers, public link, external review or App Store submission.
