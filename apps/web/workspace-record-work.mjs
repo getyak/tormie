@@ -112,12 +112,12 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
     if (!retryKeys.has(entry.run.id)) retryKeys.set(entry.run.id, crypto.randomUUID());
     button.disabled = true;
     try {
-      const result = await request('/records/' + encodeURIComponent(recordID) + '/feedback', { method: 'POST', body: { expected_version: source.version }, idempotencyKey: retryKeys.get(entry.run.id) });
+      const result = await request('/records/' + encodeURIComponent(recordID) + '/feedback', { method: 'POST', body: { expected_version: source.version, ...(entry.sources.some(item => item.record_id === recordID && item.version === source.version && item.coordinate === 'derived_transcript') ? { include_transcript: true } : {}) }, idempotencyKey: retryKeys.get(entry.run.id) });
       if (!isCurrent() || disposed) return;
       if (!result.run?.id) throw new Error('The response request was not confirmed. Retry to check the same request.');
       activity.delete(entry.run.id);
-      track(result.run, { kind: 'capture', recordId: recordID, sources: [source] });
-      onRun(result.run, { kind: 'capture', recordId: recordID, sources: [source] });
+      track(result.run, { kind: 'capture', recordId: recordID, sources: entry.sources.filter(item => item.record_id === recordID && item.version === source.version) });
+      onRun(result.run, { kind: 'capture', recordId: recordID, sources: entry.sources.filter(item => item.record_id === recordID && item.version === source.version) });
     } catch (error) { if (isCurrent()) onNotice(error.message); }
     finally { if (button.isConnected) button.disabled = false; }
   }

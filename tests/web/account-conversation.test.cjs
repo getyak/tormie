@@ -347,3 +347,19 @@ test('peer updates preserve a reading anchor and never detach an unchanged media
  await page.getByText('Second peer arrival',{exact:true}).waitFor({state:'attached',timeout:5500});
  const result=await page.evaluate(()=>({removedMedia,anchorDelta:Math.abs(readerRow.getBoundingClientRect().top-readerTop)}));assert.equal(result.removedMedia,false);assert.ok(result.anchorDelta<2,JSON.stringify(result));
 });
+
+
+test('reopening a loaded exact-version reference preserves the existing composer and reuses its message',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  window.source={record_id:ids.record,version:2,quote:'Exact old original'};
+  syntheticMessages=[{id:ids.message,role:'user',text:'Existing reference context',sources:[source]}];
+  await makeChat().open();
+ });
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Keep this unsent draft');
+ await page.evaluate(()=>chat.reference(source));
+ assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Keep this unsent draft');
+ assert.equal(await page.locator('.conversation-reference').count(),0);
+ assert.equal(await page.evaluate(()=>document.activeElement.dataset.messageId),await page.evaluate(()=>ids.message));
+ assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/messages'&&row.body).length),0);
+});

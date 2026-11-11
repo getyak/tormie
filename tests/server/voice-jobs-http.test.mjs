@@ -1,3 +1,4 @@
+import { recordActivity } from '../../server/record-activity.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -138,6 +139,8 @@ test('explicit post-transcription feedback freezes caption and recognized words 
     {version:2,quote:'Keep this original written caption.',coordinate:'original_text'},
     {version:2,quote:'Synthetic shared transcript.',coordinate:'derived_transcript'},
   ]);
+  const activity=recordActivity(f.app.store,f.app.runs,f.user.id,record.id);
+  assert.deepEqual(activity.activity.find(entry=>entry.run.id===first.body.run.id).sources.map(source=>source.coordinate),['original_text','derived_transcript'],'Reloaded activity retains the exact layers needed by a feedback retry.');
   const context=f.app.runs.context(f.app.store.db.prepare('SELECT * FROM runs WHERE id=?').get(first.body.run.id),structuredClone(input));
   const modelInput=JSON.stringify(context.messages);
   assert.ok(modelInput.includes('Keep this original written caption.')&&modelInput.includes('Synthetic shared transcript.'));

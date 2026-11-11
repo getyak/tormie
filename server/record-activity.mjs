@@ -15,6 +15,6 @@ export function recordActivity(store, runs, user, value) {
   return { activity: rows.map(row => {
     const input = JSON.parse(row.input);
     const message = row.message_id && store.db.prepare("SELECT * FROM messages WHERE id=? AND user_id=? AND role='assistant'").get(row.message_id, user);
-    return { agent_name: runs.agents.resolve(user, input.agent_id || 'tormie').name, run: runs.get(user, row.id), sources: input.sources.map(({ record_id, version }) => ({ record_id, version })), message: message ? store.message(message) : null };
+    return { agent_name: runs.agents.resolve(user, input.agent_id || 'tormie').name, run: runs.get(user, row.id), sources: input.sources.map(({ record_id, version, coordinate }) => ({ record_id, version, ...(coordinate ? { coordinate } : {}) })), message: message ? store.message(message) : null };
   }) };
 }

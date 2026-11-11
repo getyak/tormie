@@ -50,6 +50,7 @@ test('pending and failed work survive reload and a retry freezes the visible sou
   entry.run.status = 'running'; entry.message = null;
   await page.reload();
   await page.getByText('Preparing response…', { exact: true }).waitFor();
+  entry.sources.push({...entry.sources[0],coordinate:'derived_transcript'});
   entry.run.status = 'failed'; entry.run.error = { message: 'Synthetic temporary failure.', retryable: true };
   await page.reload();
   const retry = page.getByRole('button', { name: 'Retry response', exact: true });
@@ -61,7 +62,7 @@ test('pending and failed work survive reload and a retry freezes the visible sou
   });
   await retry.click();
   await page.getByText('Synthetic terminal failure.', { exact: true }).waitFor();
-  assert.deepEqual(retryCalls[0].body, { expected_version: 1 });
+  assert.deepEqual(retryCalls[0].body, { expected_version: 1, include_transcript: true });
   assert.ok(retryCalls[0].key);
   records[0].version = 2;
   await page.reload();

@@ -360,6 +360,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(!opened)await open({agentID});
     if(!current(selectedOwner,token))throw problem('conversation_identity','The account changed after this source was selected.');
     const source=normalizedSource(value);
+    const existing=messages.find(message=>(message.sources||message.references||[]).some(item=>item.record_id===source.record_id&&item.version===source.version&&(item.coordinate||'original_text')===(source.coordinate||'original_text')));
+    if(existing){
+      const row=messageRows.get(existing.id)?.row;
+      if(row){row.scrollIntoView({block:'center'});row.tabIndex=-1;row.focus({preventScroll:true});}
+      announce('Opened the existing reference context.');return;
+    }
     if(!composer.references.some(item=>item.record_id===source.record_id&&item.version===source.version&&item.quote===source.quote))composer.references.push(source);
     composer.prepared=null;await saveDraft();if(current(selectedOwner,token)){renderContexts();announce('Reference attached · not sent.');ui.input.focus();}
   }
