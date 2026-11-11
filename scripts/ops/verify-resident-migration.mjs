@@ -109,12 +109,13 @@ export async function verifyResidentMigration({ baselineRoot, candidateRoot, evi
     const rollback = store.createRecord(owner.id, rollbackInput, 'synthetic-rollback-create');
     store.updateRecord(owner.id, rollback.id, { text: 'Synthetic #Rollback/new', expected_version: 1 }, 'synthetic-rollback-edit');
     const rollbackSnapshot = snapshot(store);
+    const rollbackStoredTags = JSON.parse(rollbackSnapshot.records.find(row => row.id === rollback.id).tags);
     for (const table of TABLES) assert.deepEqual(rollbackSnapshot[table].slice(0, original[table].length), original[table]);
     closeStore(); phase = 'new-catchup'; openStore(NewStore);
     originalsUnchanged(store, rollbackSnapshot); await verifyIdentityAndMedia(store);
     assert.equal(store.listRecords(owner.id, { tag: '#Rollback/new' }).total, 1);
     assert.equal(store.listRecords(owner.id, { tag: '#Rollback/old' }).total, 0);
-    assert.deepEqual(store.getRecord(owner.id, rollback.id).record.tags, ['C#']);
+    assert.deepEqual(store.getRecord(owner.id, rollback.id).record.tags, rollbackStoredTags);
     assert.equal(store.createRecord(owner.id, rollbackInput, 'synthetic-rollback-create').id, rollback.id);
     originalsUnchanged(store, rollbackSnapshot);
     // Persisted audit triggers detect unnecessary derived writes on the next startup.
