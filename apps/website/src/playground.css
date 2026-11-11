@@ -4,7 +4,7 @@
 .film { position: relative; background: #f4f2eb; }
 .film-stage { position: sticky; top: 0; height: 100svh; width: 100%; overflow: hidden; isolation: isolate; }
 .film-stage[hidden] { display: none; }
-.film-active { height: 820svh; }
+.film-active { height: 560svh; }
 .film-light { position: absolute; inset: 0; background: radial-gradient(ellipse at 70% 48%,#e6ebda 0,transparent 58%),radial-gradient(ellipse at 28% 105%,#ddd8c133,transparent 60%); opacity: .9; }
 .film-world { position: absolute; inset: 0; opacity: .85; pointer-events: none; }
 .film-world canvas { width: 100%; height: 100%; display: block; }
@@ -114,7 +114,7 @@
 @media(min-width:761px) and (max-width:980px) { .capture-grid { grid-template-columns:1fr;gap:26px; }.capture-copy { max-width:580px; }.capture-art.iphone-stage { width:100%;max-width:680px;justify-self:center; } }
 @media(max-width:799px) {
  .header { height:77px;padding-inline:22px; }.header nav { display:none; }.wordmark { font-size:26px; }.wordmark svg { width:29px;height:34px; }.nav-cta { font-size:10px;padding:10px 12px; }.header-actions { gap:12px; }
- .film-active { height:820svh; }.film-meta { left:22px;right:22px;top:97px;font-size:8px; }.film-heading,.film-heading-0 { top:140px;left:22px;width:calc(100% - 44px);max-width:520px; }.film-heading-title,.film-heading-0 .film-heading-title { font-size:clamp(34px,7.8vw,49px);line-height:1.05;letter-spacing:-.055em; }.film-heading p { font-size:12px;line-height:1.75;margin-top:15px;max-width:310px; }.film-headings { z-index:12; }.film-objects { perspective:900px;perspective-origin:50% 50%; }
+ .film-active { height:560svh; }.film-meta { left:22px;right:22px;top:97px;font-size:8px; }.film-heading,.film-heading-0 { top:140px;left:22px;width:calc(100% - 44px);max-width:520px; }.film-heading-title,.film-heading-0 .film-heading-title { font-size:clamp(34px,7.8vw,49px);line-height:1.05;letter-spacing:-.055em; }.film-heading p { font-size:12px;line-height:1.75;margin-top:15px;max-width:310px; }.film-headings { z-index:12; }.film-objects { perspective:900px;perspective-origin:50% 50%; }
  .film-paper,.film-object-original .film-paper { width:min(330px,84vw);padding:21px 24px 25px; }.film-paper p { font-size:15px;margin-top:16px;line-height:1.8; }.new-thought p { min-height:174px;font-size:18px; }.film-paper-meta { font-size:9px; }.import-folder { width:min(320px,80vw);height:245px; }.import-folder-front { inset:70px -4px -3px;padding:24px; }.import-folder-front strong { font-size:22px; }.import-file { font-size:10px; }
  .film-packet { width:min(325px,83vw);padding:23px; }.film-packet h3 { font-size:33px;margin:22px 0; }.film-packet dl>div { grid-template-columns:70px 1fr;gap:10px;margin:12px 0; }.film-packet dd { font-size:12px; }.packet-originals { margin-top:17px;padding-top:13px; }.packet-originals span { font-size:8px;padding:4px 7px; }
  .film-reply { width:min(338px,87vw);padding:23px 25px; }.film-reply>p { font-size:16px;line-height:1.85;min-height:207px;margin:20px 0; }.film-source-tags { gap:5px; }.film-source-tags span { font-size:8px;padding:4px 7px; }

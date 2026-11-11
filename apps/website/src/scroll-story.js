@@ -77,7 +77,7 @@ export function mountScrollStory(root, { paused = false } = {}) {
   function tick(now){
     raf=0;if(disposed||suspended||!animated||!visible||document.hidden)return;
     const delta=last?Math.min(50,now-last):16;last=now;
-    current+=(target-current)*(1-Math.exp(-delta/85));if(Math.abs(current-target)<.00015)current=target;
+    current+=(target-current)*(1-Math.exp(-delta/60));if(Math.abs(current-target)<.00015)current=target;
     paint();if(Math.abs(current-target)>.0001)raf=requestAnimationFrame(tick);
   }
   function request(){if(!raf&&animated&&!suspended&&!disposed&&visible&&!document.hidden)raf=requestAnimationFrame(tick);}
