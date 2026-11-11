@@ -1,14 +1,6 @@
 import AVKit
 import SwiftUI
 
-// Undo opens its own durable draft, leaving any newer composer untouched.
-enum CaptureEditSelection: Identifiable {
-  case record(QueuedCapture)
-  case message(QueuedMessage)
-  var id: UUID { switch self { case .record(let item): item.id; case .message(let item): item.id } }
-  var text: String { switch self { case .record(let item): item.text; case .message(let item): item.text } }
-}
-
 struct CaptureDraftLibrary: View {
   @Environment(\.dismiss) private var dismiss
   @Bindable var store: WorkspaceStore
@@ -16,26 +8,28 @@ struct CaptureDraftLibrary: View {
   var body: some View {
     NavigationStack {
       List {
-        ForEach(store.captureDrafts) { draft in
-          let kind = draft.kind ?? draft.localMedia?.kind
-          let title = kind == "audio" ? "Voice draft" : (kind == "video" ? "Video draft" : (draft.localMedia?.filename ?? "Capture draft"))
-          let symbol = kind == "audio" ? "waveform" : (kind == "video" ? "video" : (kind == "image" ? "photo" : "doc"))
-          Button { selected = .record(draft) } label: {
-            Label(draft.text.isEmpty ? title : draft.text,
-              systemImage: symbol).lineLimit(2).frame(minHeight: 44)
-          }
-        }
-        ForEach(store.unsentMessageDrafts) { draft in
-          Button { selected = .message(draft) } label: {
-            Label(draft.text.isEmpty ? "Message draft" : draft.text, systemImage: "bubble.left").lineLimit(2).frame(minHeight: 44)
+        ForEach(store.recoverableCaptures) { item in
+          Button { selected = item } label: {
+            switch item {
+            case .record(let draft):
+              let kind = draft.kind ?? draft.localMedia?.kind
+              let title = kind == "audio" ? "Voice draft" : (kind == "video" ? "Video draft" : (draft.localMedia?.filename ?? "Capture draft"))
+              let symbol = kind == "audio" ? "waveform" : (kind == "video" ? "video" : (kind == "image" ? "photo" : "doc"))
+              Label(draft.text.isEmpty ? title : draft.text, systemImage: symbol).lineLimit(2).frame(minHeight: 44)
+            case .message(let draft):
+              VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: "To " + store.recoveryRecipient(for: draft)).font(.caption).foregroundStyle(.secondary)
+                Label(draft.text.isEmpty ? "Message draft" : draft.text, systemImage: "bubble.left").lineLimit(2)
+              }.frame(minHeight: 44)
+            }
           }
         }
       }.navigationTitle("Unsent captures")
-        .overlay { if store.captureDrafts.isEmpty && store.unsentMessageDrafts.isEmpty { Text("Unsent recordings stay here.").foregroundStyle(.secondary) } }
+        .overlay { if store.recoverableCaptures.isEmpty { Text("Unsent captures stay here.").foregroundStyle(.secondary) } }
     }.sheet(item: $selected, onDismiss: {
-      if store.captureDrafts.isEmpty && store.unsentMessageDrafts.isEmpty { dismiss() }
+      if store.recoverableCaptures.isEmpty { dismiss() }
     }) { CaptureDraftEditor(store: store, selection: $0) }
-      .onChange(of: store.captureDrafts.count + store.unsentMessageDrafts.count) { old, new in
+      .onChange(of: store.recoverableCaptures.count) { old, new in
         if old > 0, new == 0, selected == nil { dismiss() }
       }
 
@@ -66,6 +60,7 @@ struct CaptureDraftEditor: View {
             else if let media = capture.localMedia { Label(media.filename, systemImage: "doc") }
             Text(capture.transcriptProvider == nil ? "Caption" : "Transcript · editable").font(.caption).foregroundStyle(.secondary)
           case .message(let message):
+            Text(verbatim: "To " + store.recoveryRecipient(for: message)).font(.subheadline.weight(.medium))
             ForEach(message.attachments ?? []) { media in
               if media.kind == "image" { ChatLocalImage(store: store, media: media, height: 180) }
               else if media.kind == "audio" { UnsentVoiceTranscript(store: store, messageID: message.id, media: media) }

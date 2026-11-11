@@ -8,7 +8,7 @@ import XCTest
   var config: [String: Any] { (try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-config.json")))) as! [String: Any] }
   var firstID: String { ((config["fixtures"] as! [[String: Any]]).first { $0["index"] as? Int == 0 }!["id"] as! String) }
   var firstCard: XCUIElement { app.descendants(matching: .any)["record-card-" + firstID].firstMatch }
-  var workspaceIdentity: XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "tormie-agent-space", "tormie-account-settings")).firstMatch }
+  var workspaceIdentity: XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@ OR identifier == %@", "tormie-agent-space", "tormie-account-settings", "conversation-agent-picker")).firstMatch }
   override func setUpWithError() throws { continueAfterFailure = false }
   override func tearDownWithError() throws {
     // A failed delayed-update assertion must not leave later cases offline/slow.

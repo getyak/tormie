@@ -8,12 +8,13 @@ struct ChatMessageActions: ViewModifier {
   var onSelect: (() -> Void)?
   var onReact: (() -> Void)?
   var onSource: (SourceReference) -> Void
+  var assistantName = "Tormie"
   @State private var sharing: ShareCardDocument?
   @State private var showTime = false
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   func body(content: Content) -> some View {
     content.accessibilityElement(children: .contain)
-    .accessibilityLabel(message?.role == "user" ? "Your message" : "Tormie message")
+    .accessibilityLabel(message?.role == "user" ? "Your message" : assistantName + " message")
     .accessibilityIdentifier(message.map { "chat-message-" + $0.id } ?? "chat-streaming-reply")
     .contextMenu {
       Group {
@@ -72,6 +73,7 @@ struct ChatMessageActions: ViewModifier {
 struct ChatReactionStrip: View {
   let message: ServiceMessage
   var onReact: (() -> Void)?
+  var assistantName = "Tormie"
   var body: some View {
     if let reactions = message.reactions, !reactions.isEmpty {
       HStack(spacing: 6) {
@@ -81,7 +83,7 @@ struct ChatReactionStrip: View {
               Text(emoji).font(.callout).padding(.horizontal, 9).frame(minHeight: 32)
                 .background(liveSurface, in: Capsule())
             }.buttonStyle(.plain).frame(minHeight: 44)
-              .accessibilityLabel((entry.element.actor == "user" ? "Your reaction, " : "Tormie’s reaction, ") + emoji)
+              .accessibilityLabel((entry.element.actor == "user" ? "Your reaction, " : assistantName + "’s reaction, ") + emoji)
               .accessibilityHint("Change your reaction")
           }
         }
@@ -126,7 +128,7 @@ struct ChatReactionSheet: View {
           if (store.messages.first { $0.id == message.id } ?? message).reactions?.contains(where: { $0.actor == "user" }) == true {
             Button("Remove my reaction", role: .destructive) { save(nil) }.frame(minHeight: 44)
           }
-          Text("Your reaction is saved with this message. Tormie can see it the next time you send a message.")
+          Text("Your reaction is saved with this message. \(store.selectedConversationAgentName) can see it the next time you send a message.")
             .font(.footnote).foregroundStyle(.secondary)
           if saving { ProgressView("Saving reaction…") }
           if let error { Text(error).font(.footnote).foregroundStyle(.red) }

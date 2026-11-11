@@ -142,6 +142,7 @@ struct CachedAgentConversation: Codable, Sendable {
   var conversationID: String
   var messages: [ServiceMessage] = []
   var nextCursor: String? = nil
+  var agentName: String? = nil
 }
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
@@ -226,6 +227,8 @@ struct ChatTimelineRow: Identifiable {
   enum Content { case message(ServiceMessage), pending(QueuedMessage), replying(String) }
   let id: String
   let content: Content
+  var partialText: String? = nil
+  var failure: String? = nil
   var fromUser: Bool {
     switch content { case .message(let message): message.role == "user"; case .pending: true; case .replying: false }
   }
@@ -248,7 +251,7 @@ enum ChatTimeline {
     return result
   }
   static func rows(messages: [ServiceMessage], pending: [QueuedMessage], active: Set<String>,
-    drafts: [String: String], replyIDs: [String: String], order: [String], anchors: [String: String]) -> [ChatTimelineRow] {
+    drafts: [String: String], replyIDs: [String: String], order: [String], anchors: [String: String], errors: [String: String] = [:]) -> [ChatTimelineRow] {
     func key(_ id: String) -> String { replyIDs[id.lowercased()].map { "run:" + $0 } ?? id.lowercased() }
     let acknowledged = Set(messages.map { $0.id.lowercased() })
     let slots = Set(order)
@@ -263,7 +266,9 @@ enum ChatTimeline {
     for id in runs {
       let row: ChatTimelineRow
       if let message = completed[id] { row = ChatTimelineRow(id: "run:" + id, content: .message(message)) }
-      else if active.contains(id) || drafts[id] != nil { row = ChatTimelineRow(id: "run:" + id, content: .replying(id)) }
+      else if active.contains(id) || drafts[id] != nil {
+        row = ChatTimelineRow(id: "run:" + id, content: .replying(id), partialText: drafts[id], failure: errors[id])
+      }
       else { continue }
       if let anchor = anchors[id]?.lowercased(),
         let index = rows.firstIndex(where: { $0.id == (lastSlot[anchor] ?? key(anchor)) }) {
