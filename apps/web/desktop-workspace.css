@@ -13,6 +13,13 @@
 [data-workspace-kind=settings] [data-workspace-title] { display:block;font-size:14px;font-weight:600; }
 [data-workspace-kind=settings] [data-workspace-close] { margin-left:auto;min-height:32px;padding:5px 10px;font-size:12px;color:#687763; }
 .desktop-workspace-heading [hidden] { display:none; }
+/* Conversation owns one viewport. Only its messages and expanded draft scroll. */
+.desktop-workspace-dialog[data-workspace-kind=conversation] { display:flex;flex-direction:column;width:min(1040px,calc(100vw - 32px));font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+[data-workspace-kind=conversation] .desktop-workspace-heading { flex:none;min-height:56px;padding:6px 16px;gap:12px;font-size:13px;box-sizing:border-box; }
+[data-workspace-kind=conversation] .desktop-workspace-heading button { min-height:36px;padding:6px 10px; }
+[data-workspace-kind=conversation] .desktop-workspace-content { flex:1;min-height:0;height:auto;overflow:hidden;padding:0; }
+[data-workspace-kind=conversation] .account-conversation { height:100%;overflow:hidden; }
+@media(max-width:600px) { .desktop-workspace-dialog[data-workspace-kind=conversation] { width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0; }[data-workspace-kind=conversation] .desktop-workspace-heading { padding:6px 8px;gap:4px; }[data-workspace-kind=conversation] .desktop-workspace-heading nav { width:auto; } }
 [data-workspace-kind=settings] .desktop-workspace-content { flex:1;min-height:0;height:auto;overflow:hidden;padding:0; }
 [data-workspace-kind=settings] .account-settings,[data-workspace-kind=settings] .as-layout { height:100%;min-height:0; }
 @media(max-width:680px) { .desktop-workspace-dialog[data-workspace-kind=settings] { width:calc(100vw - 20px);height:calc(100dvh - 20px);border-radius:13px; }.desktop-workspace-dialog[data-workspace-kind=settings] .desktop-workspace-heading { flex-wrap:nowrap; } }
