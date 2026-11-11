@@ -5,14 +5,21 @@ const UNAVAILABLE = "Please try again later.";
 
 function secure(response, url) {
   const headers = new Headers(response.headers);
+  const playground = url.pathname === '/playground/' || url.pathname === '/playground/index.html';
+  // Keep the authored document intact; do not inject an analytics script that
+  // conflicts with its CSP. Cloudflare Web Analytics honors no-transform.
+  if (headers.get('Content-Type')?.includes('text/html')) {
+    const cache = headers.get('Cache-Control') || 'public, max-age=0, must-revalidate';
+    if (!/(?:^|,)\s*no-transform\s*(?:,|$)/i.test(cache)) headers.set('Cache-Control', `${cache}, no-transform`);
+  }
   headers.set(
     "Content-Security-Policy",
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; connect-src " + (playground ? "'none'" : "'self'") + "; object-src 'none'; base-uri 'self'; form-action " + (playground ? "'none'" : "'self'") + "; frame-ancestors " + (playground ? "'self'" : "'none'"),
   );
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-  headers.set("X-Frame-Options", "DENY");
+  headers.set("X-Frame-Options", playground ? "SAMEORIGIN" : "DENY");
   if (
     url.protocol === "https:" &&
     ["tormie.com", "www.tormie.com"].includes(url.hostname)

@@ -6,12 +6,12 @@
     <meta name="theme-color" content="#f4f2eb" />
     <meta
       name="description"
-      content="Tormie is a memory companion for the things you notice, say and save. Keep your originals. Find a thread. Now testing on TestFlight."
+      content="Capture a thought, reconnect with your notes, and turn a small idea into something you can keep. Explore Tormie across your devices."
     />
     <meta property="og:title" content="Tormie — Your life, in good company." />
     <meta
       property="og:description"
-      content="A little place for your thoughts, and a companion to come back to. Explore Tormie and request TestFlight access."
+      content="Your notes, connected. Follow a thought from a voice recording to a small creative project."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://tormie.com/" />
@@ -23,12 +23,7 @@
     <link rel="canonical" href="https://tormie.com/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Tormie — Your life, in good company.</title>
-    <link
-      rel="preload"
-      as="image"
-      href="/assets/companion.webp"
-      fetchpriority="high"
-    />
+
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -47,7 +42,7 @@
         ><span>tormie</span></a
       >
       <nav aria-label="Main navigation">
-        <a href="#why">The little things</a><a href="#demo">Meet Tormie</a>
+        <a href="#playground">The story</a><a href="#why">On your devices</a><a href="#principles">Our approach</a>
       </nav>
       <div class="header-actions">
         <button
@@ -70,514 +65,52 @@
       </div>
     </header>
     <main id="main">
-      <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <p class="eyebrow">
-            <span class="status-dot"></span>A little place for your thoughts
-          </p>
-          <h1 id="hero-title">
-            Your life,<br />in good<br /><em>company.</em>
-          </h1>
-          <p class="hero-description">
-            For the things you notice, the thoughts you almost lose, and the
-            person you’re becoming.
-          </p>
-          <div class="hero-actions">
-            <a href="#demo" class="button primary"
-              >Meet Tormie <span aria-hidden="true">↗</span></a
-            ><a href="#testflight" class="quiet-link"
-              >Now on TestFlight <span aria-hidden="true">↗</span></a
-            >
-          </div>
+      <section id="playground" class="film" aria-labelledby="hero-title">
+        <span id="demo" aria-hidden="true"></span>
+        <div class="film-stage" hidden aria-hidden="true">
+          <div class="film-light"></div><div class="film-world"></div><div class="film-grain"></div>
+          <div class="film-headings"></div>
+          <svg class="film-threads" aria-hidden="true"><path data-thread="0"/><path data-thread="1"/><path data-thread="2"/></svg>
+          <div class="film-objects"></div>
+          <div class="film-meta"><span class="film-current-label">Import</span></div>
+          <div class="film-guide"><div class="film-guide-line"><i></i></div><span class="film-scroll-cue">Scroll to unfold <span aria-hidden="true">↓</span></span><span class="film-progress-label">Import <i>—</i> Connect <i>—</i> Make</span></div>
         </div>
-        <div class="hero-art">
-          <div class="scene-halo" aria-hidden="true"></div>
-          <div class="scene" id="hero-scene">
-            <img
-              class="scene-fallback"
-              src="/assets/companion.webp"
-              alt="Tormie, a friendly folded-paper companion"
-              width="630"
-              height="630"
-              fetchpriority="high"
-            />
-          </div>
-          <div class="floating-thought">
-            <span class="tiny-label">A THOUGHT, KEPT</span>
-            <p>“Take the long way<br />home more often.”</p>
-            <span class="thought-scribble" aria-hidden="true"
-              >↳ just for me</span
-            >
-          </div>
-          <button class="scene-action" type="button">
-            <span class="scene-action-icon" aria-hidden="true">✳</span
-            ><span>A little hello</span>
-          </button>
-          <span class="scene-note">An illustrative little paper world</span>
+        <div class="film-transcript">
+          <article data-film-step="0"><h1 id="hero-title">Bring your notes.<br />See what happens.</h1><p>Two old notes. A new idea. A small project for the weekend.</p></article>
+          <article data-film-step="1"><h2>One more thought.</h2><p>A photo essay on slow mornings. Something you could finish this weekend.</p></article>
+          <article data-film-step="2"><h2>The pieces<br />find each other.</h2><p>A walk you noticed. A rule you set yourself. The earlier notes come back into focus.</p></article>
+          <article data-film-step="3"><h2>Three notes.<br />One clear thread.</h2><p>The idea, the details, your limits. Tormie gathers the context, keeping the originals intact.</p></article>
+          <article data-film-step="4"><h2>Now there’s<br />a place to start.</h2><p>Three photographs. Your phone. One morning. A plan grounded in what you actually wrote.</p></article>
+          <article data-film-step="5"><h2>Your context.<br />Your agents.</h2><p>The selected notes and outline become words for each photograph.</p></article>
+          <article data-film-step="6"><h2>And the idea<br />becomes a thing.</h2><p>The same material becomes a little gallery. Open it, change it, keep it.</p></article>
         </div>
-        <div class="hero-foot">
-          <p>
-            A memory companion.<br /><span>Made to make room for you.</span>
-          </p>
-          <div
-            class="platform-list"
-            aria-label="TestFlight for iPhone, with Apple Watch companion"
-          >
-            <span class="platform-icon" aria-hidden="true">▯</span> iPhone
-            <span class="platform-separator">+</span
-            ><span class="watch-icon" aria-hidden="true"></span> Apple Watch
-          </div>
-        </div>
+        <div class="film-artifact"><a class="gallery-download" download="slow-mornings.html">Keep the gallery <span aria-hidden="true">↓</span></a></div>
       </section>
 
-      <section id="why" class="capture-section section-pad">
-        <div class="section-topline">
-          <span class="chapter">01 — THE LITTLE THINGS</span
-          ><span class="handwritten">Worth keeping.</span>
+      <section id="why" class="device-relay" aria-labelledby="devices-title">
+        <div class="relay-stage" hidden aria-hidden="true">
+          <div class="relay-halo"></div>
+          <div class="relay-headings"></div>
+          <div class="relay-objects"></div>
+          <div class="relay-route"><span data-relay-platform="0">Watch</span><i></i><span data-relay-platform="1">iPhone</span><i></i><span data-relay-platform="3">Web</span><i></i><span data-relay-platform="4">Mac</span></div>
+          <div class="relay-place">Kyoto <span>京都</span><i>35.01° N · 135.77° E</i></div>
         </div>
-        <div class="capture-grid">
-          <div class="capture-copy">
-            <h2>Not everything<br />needs to be<br /><em>a big thing.</em></h2>
-            <p>
-              A sentence on a walk. A photo of the light. Something you’re not
-              ready to make sense of yet.
-            </p>
-            <p>
-              Say it, write it, or save it. Tormie gives it a place to land.
-            </p>
-            <div
-              class="capture-tabs"
-              role="tablist"
-              aria-label="Ways to capture"
-            >
-              <button
-                id="capture-voice"
-                role="tab"
-                aria-selected="true"
-                aria-controls="capture-example"
-                data-capture="voice"
-              >
-                Voice</button
-              ><button
-                id="capture-text"
-                role="tab"
-                aria-selected="false"
-                aria-controls="capture-example"
-                data-capture="text"
-                tabindex="-1"
-              >
-                Text</button
-              ><button
-                id="capture-photo"
-                role="tab"
-                aria-selected="false"
-                aria-controls="capture-example"
-                data-capture="photo"
-                tabindex="-1"
-              >
-                Photo
-              </button>
-            </div>
-          </div>
-          <div
-            class="capture-art iphone-stage"
-            id="iphone-stage"
-            data-capture-mode="voice"
-          >
-            <div class="iphone-aura" aria-hidden="true"></div>
-            <div class="iphone-ground" aria-hidden="true"></div>
-            <div class="phone-paper phone-paper-back" aria-hidden="true">
-              <span>A THOUGHT, KEPT</span>
-              <p>Some things<br />just need a place<br />to land.</p>
-              <i>the little things ↗</i>
-            </div>
-            <div class="iphone-lift">
-              <div class="iphone-tilt">
-                <div
-                  class="iphone-device"
-                  role="group"
-                  aria-label="Illustrative Tormie iPhone experience"
-                >
-                  <div
-                    class="iphone-button iphone-action-button"
-                    aria-hidden="true"
-                  ></div>
-                  <div
-                    class="iphone-button iphone-volume-up"
-                    aria-hidden="true"
-                  ></div>
-                  <div
-                    class="iphone-button iphone-volume-down"
-                    aria-hidden="true"
-                  ></div>
-                  <div
-                    class="iphone-button iphone-power"
-                    aria-hidden="true"
-                  ></div>
-                  <div class="iphone-screen">
-                    <div class="iphone-status" aria-hidden="true">
-                      <span>9:41</span>
-                      <div class="iphone-island"></div>
-                      <div class="iphone-status-icons">
-                        <svg viewBox="0 0 17 12">
-                          <path
-                            d="M1 11V8h2v3zm4 0V6h2v5zm4 0V3h2v8zm4 0V0h2v11Z"
-                            fill="currentColor"
-                          /></svg
-                        ><svg viewBox="0 0 17 12">
-                          <path
-                            d="M1 4c4-4 11-4 15 0M4 7c3-3 6-3 9 0m-6 3q1.5-1.5 3 0"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.6"
-                            stroke-linecap="round"
-                          /></svg
-                        ><span class="iphone-battery"></span>
-                      </div>
-                    </div>
-                    <div class="iphone-app-header" aria-hidden="true">
-                      <span class="iphone-glass-icon"
-                        ><svg viewBox="0 0 18 18">
-                          <path
-                            d="M4 6h10M4 10h7"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.2"
-                            stroke-linecap="round"
-                          /></svg></span
-                      ><span class="iphone-title"
-                        ><img
-                          src="/assets/companion-small.webp"
-                          alt=""
-                          width="22"
-                          height="22"
-                        />Tormie</span
-                      ><span class="iphone-glass-icon"
-                        ><svg viewBox="0 0 18 18">
-                          <circle
-                            cx="8"
-                            cy="8"
-                            r="4"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.2"
-                          />
-                          <path
-                            d="m11 11 3 3"
-                            stroke="currentColor"
-                            stroke-width="1.2"
-                            stroke-linecap="round"
-                          /></svg
-                      ></span>
-                    </div>
-                    <div class="iphone-feed-heading">
-                      <span>Notes</span><span>Your little space.</span>
-                    </div>
-                    <div class="iphone-note-area">
-                      <article
-                        class="sample-note iphone-note"
-                        id="capture-example"
-                        role="tabpanel"
-                        aria-labelledby="capture-voice"
-                      >
-                        <div class="note-top">
-                          <span>Today, a little slower.</span
-                          ><svg
-                            class="paper-sign"
-                            viewBox="0 0 24 24"
-                            aria-hidden="true"
-                          >
-                            <path
-                              d="m3 5 14-2 4 15-10 4-8-5Z"
-                              fill="none"
-                              stroke="currentColor"
-                              stroke-width="1.2"
-                            />
-                            <path
-                              d="m17 3-1 6 5 9"
-                              fill="none"
-                              stroke="currentColor"
-                            />
-                          </svg>
-                        </div>
-                        <div id="capture-body"></div>
-                        <div class="note-bottom">
-                          <span>#ordinary-days</span
-                          ><span class="tiny-label">SYNTHETIC EXAMPLE</span>
-                        </div>
-                      </article>
-                      <div class="iphone-next-note" aria-hidden="true">
-                        <span>ONE MORE LITTLE THING</span>
-                        <p>
-                          The light through the window.<br />I’m glad I noticed.
-                        </p>
-                        <div class="iphone-next-lines"><i></i><i></i></div>
-                      </div>
-                    </div>
-                    <div
-                      class="iphone-dock"
-                      role="group"
-                      aria-label="Preview capture on iPhone"
-                    >
-                      <button
-                        type="button"
-                        data-phone-capture="text"
-                        aria-label="Preview text capture"
-                        aria-pressed="false"
-                      >
-                        <svg viewBox="0 0 22 22" aria-hidden="true">
-                          <path
-                            d="M5 5h12M11 5v13M8 18h6"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.4"
-                            stroke-linecap="round"
-                          /></svg
-                        ><span>Text</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-phone-capture="voice"
-                        aria-label="Preview voice capture"
-                        aria-pressed="true"
-                      >
-                        <svg viewBox="0 0 22 22" aria-hidden="true">
-                          <rect
-                            x="8"
-                            y="3"
-                            width="6"
-                            height="10"
-                            rx="3"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.4"
-                          />
-                          <path
-                            d="M5 10v1a6 6 0 0 0 12 0v-1M11 17v3m-3 0h6"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.4"
-                            stroke-linecap="round"
-                          /></svg
-                        ><span>Voice</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-phone-capture="photo"
-                        aria-label="Preview photo capture"
-                        aria-pressed="false"
-                      >
-                        <svg viewBox="0 0 22 22" aria-hidden="true">
-                          <rect
-                            x="3"
-                            y="4"
-                            width="16"
-                            height="14"
-                            rx="3"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.4"
-                          />
-                          <circle
-                            cx="14.5"
-                            cy="8.5"
-                            r="1.5"
-                            fill="currentColor"
-                          />
-                          <path
-                            d="m4 16 5-6 5 6 3-3 2 2"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.3"
-                            stroke-linejoin="round"
-                          /></svg
-                        ><span>Photo</span>
-                      </button>
-                    </div>
-                    <div class="iphone-home-indicator" aria-hidden="true"></div>
-                  </div>
-                  <div class="iphone-edge-shine" aria-hidden="true"></div>
-                </div>
-              </div>
-            </div>
-            <div class="phone-paper phone-paper-front" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <path
-                  d="m4 5 13-2 4 15-11 4-7-5Z"
-                  fill="none"
-                  stroke="currentColor"
-                />
-                <path
-                  d="m17 3-1 6 5 9"
-                  fill="none"
-                  stroke="currentColor"
-                /></svg
-              ><span>Always an original.<br />Always yours.</span>
-            </div>
-            <p class="iphone-disclosure">
-              Illustrative iPhone view · synthetic examples
-            </p>
-          </div>
+        <div class="relay-transcript">
+          <article data-relay-step="0"><h2 id="devices-title">Catch it.<br />Right there.</h2><p>A few words by the river. Start with your voice.</p></article>
+          <article data-relay-step="1"><h2>Your voice.<br />Kept whole.</h2><p>The recording stays an original. Its words become a record you can return to.</p></article>
+          <article data-relay-step="2"><h2>The words<br />take shape.</h2><p>Audio becomes text, with the recording still attached.</p></article>
+          <article data-relay-step="3"><h2>A little more<br />room to see.</h2><p>Open the same thought on the web. Bring a few more alongside it.</p></article>
+          <article data-relay-step="4"><h2>Pick up<br />on your Mac.</h2><p>Your voice, your photographs, your words. A morning worth coming back to.</p></article>
+          <article data-relay-step="5"><h2>In your<br />own words.</h2><p>Some mornings are worth keeping. In every language you call your own.</p></article>
         </div>
-      </section>
-
-      <section id="demo" class="demo-section section-pad">
-        <div class="section-topline">
-          <span class="chapter">02 — A THREAD TO COME BACK TO</span
-          ><span class="demo-disclosure"
-            >Interactive, scripted demo · stays in this page</span
-          >
-        </div>
-        <div class="demo-heading">
-          <h2>A little distance.<br /><em>A new perspective.</em></h2>
-          <p>
-            Come back to what you saved.<br />Bring a note into the
-            conversation.<br />See the original behind the reply.
-          </p>
-        </div>
-        <div
-          class="demo-workspace"
-          aria-label="Interactive Tormie demonstration"
-        >
-          <div class="demo-sidebar">
-            <div class="demo-brand">
-              <img
-                src="/assets/companion-small.webp"
-                alt=""
-                width="35"
-                height="35"
-              /><span>Your little space</span>
-            </div>
-            <div class="demo-sidebar-label">A FEW MOMENTS</div>
-            <div
-              class="demo-note-list"
-              role="tablist"
-              aria-label="Example original records"
-              aria-orientation="vertical"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected="true"
-                id="record-walk"
-                aria-controls="demo-conversation"
-                data-record="walk"
-              >
-                <span class="demo-note-date">THURSDAY · 18:42</span
-                ><span>The long way home</span
-                ><small>#ordinary-days</small></button
-              ><button
-                type="button"
-                role="tab"
-                aria-selected="false"
-                id="record-work"
-                aria-controls="demo-conversation"
-                data-record="work"
-                tabindex="-1"
-              >
-                <span class="demo-note-date">MONDAY · 09:15</span
-                ><span>Before the noise</span
-                ><small>#a-little-space</small></button
-              ><button
-                type="button"
-                role="tab"
-                aria-selected="false"
-                id="record-make"
-                aria-controls="demo-conversation"
-                data-record="make"
-                tabindex="-1"
-              >
-                <span class="demo-note-date">SATURDAY · 11:03</span
-                ><span>Making something small</span
-                ><small>#things-i-love</small>
-              </button>
-            </div>
-            <div class="demo-sidebar-foot">
-              <span class="status-dot"></span>Examples, never private notes.
-            </div>
-          </div>
-          <div
-            id="demo-conversation"
-            class="demo-conversation"
-            role="tabpanel"
-            aria-labelledby="record-walk"
-          >
-            <div class="conversation-top">
-              <span>With Tormie</span
-              ><span class="tiny-label">EXAMPLE CONVERSATION</span>
-            </div>
-            <div class="conversation-content">
-              <div class="reference-card">
-                <span class="tiny-label">YOUR ORIGINAL · VERSION 1</span>
-                <p id="demo-original"></p>
-                <button class="source-link" type="button" data-open-source>
-                  Read the original <span aria-hidden="true">↗</span>
-                </button>
-              </div>
-              <div class="demo-question" id="demo-question"></div>
-              <div class="companion-reply">
-                <img
-                  src="/assets/companion-small.webp"
-                  alt=""
-                  width="34"
-                  height="34"
-                />
-                <div>
-                  <span class="reply-name"
-                    >Tormie <span>· illustrative interpretation</span></span
-                  >
-                  <p id="demo-answer"></p>
-                  <div class="reply-actions">
-                    <button type="button" data-open-source>
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path
-                          d="M6 3H3v10h10V9M8 2h6v6M7 9l7-7"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.2"
-                        /></svg
-                      >1 original</button
-                    ><button type="button" id="correct-demo">
-                      Correct this
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <form id="correction-form" class="correction-form" hidden>
-                <label for="correction"
-                  >Your correction to this example interpretation</label
-                ><textarea id="correction" rows="3" maxlength="700"></textarea>
-                <div>
-                  <button class="button small" type="submit">
-                    Keep this correction</button
-                  ><button
-                    type="button"
-                    class="text-button"
-                    id="cancel-correction"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-              <p id="demo-notice" class="demo-notice" role="status"></p>
-            </div>
-            <div class="demo-bottom">
-              <span>Choose another moment to follow its thread.</span
-              ><span aria-hidden="true">↖</span>
-            </div>
-          </div>
-        </div>
-        <p class="demo-caption">
-          Your original stays intact. Tormie’s interpretation stays open to you.
-        </p>
       </section>
 
       <section
-        class="principles-section section-pad"
+        id="principles" class="principles-section section-pad"
         aria-labelledby="principles-title"
       >
         <div class="section-topline">
-          <span class="chapter">03 — A COMPANION, WITH BOUNDARIES</span
+          <span class="chapter">A COMPANION, WITH BOUNDARIES</span
           ><span class="fold-mark" aria-hidden="true">⌑</span>
         </div>
         <div class="principles-grid">
@@ -740,31 +273,13 @@
     </main>
     <footer class="footer">
       <a href="#" class="wordmark">tormie<span class="footer-period">.</span></a
-      ><span>A memory companion, made personal.</span>
+      ><span>Your notes. Your next idea.</span>
       <div>
         <a href="/privacy/">Privacy</a
         ><a href="#testflight">TestFlight access ↗</a
         ><span>© <span id="year">2026</span> Tormie</span>
       </div>
     </footer>
-    <dialog
-      id="source-dialog"
-      class="source-dialog"
-      aria-labelledby="source-title"
-    >
-      <div class="source-dialog-head">
-        <span class="tiny-label">THE ORIGINAL · VERSION 1</span
-        ><button type="button" id="close-source" aria-label="Close original">
-          ×
-        </button>
-      </div>
-      <h2 id="source-title"></h2>
-      <p id="source-text"></p>
-      <div class="source-provenance">
-        <span>Unchanged synthetic source</span
-        ><span>Separate from the interpretation</span>
-      </div>
-    </dialog>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
