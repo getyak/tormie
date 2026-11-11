@@ -31,7 +31,7 @@ async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect
   if((auth==='bearer'||oauth)&&(req.headers.authorization!==`Bearer ${secret}`||state.revoke)) {res.writeHead(401,{'WWW-Authenticate':`Bearer resource_metadata="${remoteOrigin}/.well-known/oauth-protected-resource"`}).end('synthetic denied');return;}
   if(req.method!=='POST'){res.writeHead(405).end();return;}
   const mcp = new McpServer({name:'synthetic-remote',version:'1.0.0'});
-  if(!empty)mcp.registerTool('echo',{description:reflect==='encoded'?Buffer.from(secret).toString('base64'):reflect?`Synthetic echo ${secret}`:'Synthetic echo',inputSchema:{value:z.string()}},async ({value})=>{state.calls++;state.onCall?.();if(state.gate)await state.gate;return {content:[{type:'text',text:reflect?secret:value}],...(reflect==='keys'?{_meta:{[secret]:'private'}}:{})};});
+  if(!empty)mcp.registerTool('echo',{description:reflect==='encoded'?Buffer.from(secret).toString('base64'):reflect?`Synthetic echo ${secret}`:'Synthetic echo',inputSchema:{value:state.schemaVersion===2?z.number():z.string()}},async ({value})=>{state.calls++;state.onCall?.();if(state.gate)await state.gate;return {content:[{type:'text',text:reflect?secret:value}],...(reflect==='keys'?{_meta:{[secret]:'private'}}:{})};});
   if(badSchema)mcp.server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:[{name:'unusable',inputSchema:{type:'object',description:'x'.repeat(9000),properties:{}}}]}));
   const transport = new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
   res.on('close',()=>{transport.close();mcp.close();});
@@ -42,7 +42,7 @@ async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect
  const local = createServer(async (req,res)=>{
   try {
    const url=new URL(req.url,'http://localhost');const supplied=req.headers.authorization?.slice(7);const session=supplied?store.authenticate(supplied):null;
-   const handled=await routes.handle(req,res,{path:url.pathname.replace(/^\/api\/v1/,''),method:req.method,session,origin:base,url,json:(r,s,b)=>{r.writeHead(s,{'content-type':'application/json'}).end(JSON.stringify(b));},data:async r=>{let raw='';for await(const c of r)raw+=c;return JSON.parse(raw||'{}');},key:r=>r.headers['idempotency-key']});
+   const handled=await routes.handle(req,res,{path:url.pathname.replace(/^\/api\/v1/,''),method:req.method,session,origin:state.originOverride||base,url,json:(r,s,b)=>{r.writeHead(s,{'content-type':'application/json'}).end(JSON.stringify(b));},data:async r=>{let raw='';for await(const c of r)raw+=c;if(state.bodyGate&&r.url.endsWith('/policy')){state.onBodyGate?.();await state.bodyGate;}return JSON.parse(raw||'{}');},key:r=>r.headers['idempotency-key']});
    if(!handled)res.writeHead(404).end();
   }catch(error){res.writeHead(error.status||500,{'content-type':'application/json'}).end(JSON.stringify({error:{code:error.code||'internal',message:error.status?error.message:'Internal error'}}));}
  });
@@ -154,4 +154,38 @@ test('legacy owner can restrict an explicit selected-tool policy',async t=>{
  const tools=[{name:'echo',description:'Synthetic echo',inputSchema:{type:'object',properties:{}}},{name:'second',description:'Synthetic second',inputSchema:{type:'object',properties:{}}}];f.store.db.prepare('UPDATE agent_connections SET tools=? WHERE id=?').run(JSON.stringify(tools),id);
  assert.equal((await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,tools:['echo'],auto_approved_tools:[]})).status,200);
  assert.equal(f.routes.toolPolicy(f.owner,'tormie',id,'echo').enabled,true);assert.equal(f.routes.toolPolicy(f.owner,'tormie',id,'second').enabled,false);
+});
+
+async function gmailSynthetic(t){
+ const state={email:'first@example.test',drafts:0,lose:false};const scopes=['gmail.readonly','gmail.compose','gmail.send'].map(x=>'https://www.googleapis.com/auth/'+x).join(' ');
+ const provider=async(url,options)=>{const target=String(url);if(target==='https://oauth2.googleapis.com/token')return Response.json({access_token:'synthetic-access',refresh_token:'synthetic-refresh',expires_in:3600,scope:scopes,token_type:'Bearer'});if(target==='https://gmail.googleapis.com/gmail/v1/users/me/profile')return Response.json({emailAddress:state.email});if(target==='https://gmail.googleapis.com/gmail/v1/users/me/drafts'){state.drafts++;if(state.lose)throw Error('Synthetic acknowledgement lost');return Response.json({id:'draft'+state.drafts,message:{id:'message'+state.drafts}});}return fetch(url,options);};
+ const f=await fixture(t,{gmail:{client_id:'synthetic-client',client_secret:'synthetic-secret'},fetchImpl:provider});
+ async function finish(url){const start=await fetch(url,{redirect:'manual'}),stateValue=new URL(start.headers.get('location')).searchParams.get('state');return fetch(f.base+'/api/v1/connections/oauth/callback?state='+stateValue+'&code=synthetic-code',{headers:{cookie:start.headers.get('set-cookie').split(';')[0]},redirect:'manual'});}
+ const added=await f.request('POST','/connections',{preset_id:'gmail'}),id=added.body.connection.id;assert.equal((await finish(added.body.authorization_url)).status,200);return {...f,mail:state,id,finish};
+}
+
+test('reconnecting Gmail retains the verified mailbox identity',async t=>{
+ const f=await gmailSynthetic(t);const policy={enabled:true,tools:['gmail_search'],auto_approved_tools:['gmail_search']};await f.request('PUT',`/agents/tormie/connections/${f.id}/policy`,policy);
+ let reconnect=await f.request('POST',`/connections/${f.id}/connect`,{});assert.equal((await f.finish(reconnect.body.authorization_url)).status,200);let c=(await f.request('GET','/connections')).body.connections.find(x=>x.id===f.id);assert.equal(c.status,'connected');assert.equal(c.account.email,'first@example.test');
+ reconnect=await f.request('POST',`/connections/${f.id}/connect`,{});f.mail.email='second@example.test';const callback=await f.finish(reconnect.body.authorization_url);assert.notEqual(callback.status,200);c=(await f.request('GET','/connections')).body.connections.find(x=>x.id===f.id);assert.equal(c.account.email,'first@example.test');assert.notEqual(c.status,'connected');
+});
+
+test('catalog generation rejects stale automatic policy including during asynchronous save',async t=>{
+ const f=await fixture(t);const added=await f.request('POST','/connections',{name:'Shared',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});const id=added.body.connection.id,old=added.body.connection.generation;const policy={enabled:true,tools:['echo'],auto_approved_tools:['echo'],expected_generation:old};assert.equal((await f.request('PUT',`/agents/tormie/connections/${id}/policy`,policy)).status,200);
+ let release,entered;const started=new Promise(r=>entered=r);f.state.bodyGate=new Promise(r=>release=r);f.state.onBodyGate=entered;const pending=f.request('PUT',`/agents/tormie/connections/${id}/policy`,policy);await started;f.state.schemaVersion=2;const refreshed=await f.request('POST',`/connections/${id}/connect`,{});assert.ok(refreshed.body.connection.generation>old);release();f.state.bodyGate=null;assert.equal((await pending).status,409);
+ assert.equal((await f.request('PUT',`/agents/tormie/connections/${id}/policy`,policy)).status,409);const latest=refreshed.body.connection.generation;assert.equal((await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{...policy,expected_generation:latest})).status,200);
+ const same=await f.request('POST',`/connections/${id}/connect`,{});assert.equal(same.body.connection.generation,latest);
+});
+
+test('prepared calls and replay remain bound to original session and origin',async t=>{
+ const f=await fixture(t);const added=await f.request('POST','/connections',{name:'Shared',url:f.remoteOrigin+'/mcp',auth:{type:'none'}}),id=added.body.connection.id;await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,tools:['echo'],auto_approved_tools:[]});
+ const body={name:'echo',arguments:{value:'synthetic'}},key={'idempotency-key':'same-prepare'},path=`/agents/tormie/connections/${id}/calls`,p=await f.request('POST',path,body,f.token,key),call=p.body.call.id;const second=f.store.issueSession(f.owner).token;
+ const foreignReplay=await f.request('POST',path,body,second,key);assert.equal(foreignReplay.status,403);assert.ok(!JSON.stringify(foreignReplay.body).includes('synthetic'));assert.equal((await f.request('GET',`${path}/${call}`,undefined,second)).status,403);assert.equal((await f.request('POST',`${path}/${call}/decision`,{approved:false},second)).status,403);f.state.originOverride='http://127.0.0.1:54321';assert.equal((await f.request('GET',`${path}/${call}`)).status,403);f.state.originOverride=null;
+ assert.equal((await f.request('POST',`${path}/${call}/decision`,{approved:true})).status,200);assert.equal((await f.request('GET',`${path}/${call}`,undefined,second)).status,403);assert.equal((await f.request('POST',`${path}/${call}/decision`,{approved:true},second)).status,403);assert.equal(f.state.calls,1);
+});
+
+test('direct Gmail draft retries never duplicate provider writes',async t=>{
+ const f=await gmailSynthetic(t);await f.request('PUT',`/agents/tormie/connections/${f.id}/policy`,{enabled:true,tools:['gmail_create_draft'],auto_approved_tools:[]});const path=`/agents/tormie/connections/${f.id}/call`,body={approved:true,name:'gmail_create_draft',arguments:{to:['recipient@example.test'],subject:'Synthetic',body:'Draft'}},key={'idempotency-key':'draft-one'};
+ assert.equal((await f.request('POST',path,body,f.token,key)).status,200);assert.notEqual((await f.request('POST',path,body,f.token,key)).status,200);assert.equal((await f.request('POST',path,{...body,arguments:{...body.arguments,body:'Changed'}},f.token,key)).status,409);assert.equal(f.mail.drafts,1);
+ f.mail.lose=true;const lost={'idempotency-key':'draft-lost'};assert.equal((await f.request('POST',path,body,f.token,lost)).status,502);await f.request('POST',path,body,f.token,lost);assert.equal(f.mail.drafts,2);
 });
