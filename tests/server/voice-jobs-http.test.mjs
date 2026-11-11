@@ -122,3 +122,33 @@ test('deferred feedback rejects a changed expected version and freezes the admit
   const frozen=JSON.parse(f.app.store.db.prepare('SELECT input FROM runs WHERE id=?').get(first.body.run.id).input);
   assert.equal(frozen.sources[0].version,2);
 });
+
+test('explicit post-transcription feedback freezes caption and recognized words as separate exact sources',async t=>{
+  const f=await fixture(t);f.app.runs.wake=()=>{};
+  const record=await f.save('Keep this original written caption.');
+  const path='/records/'+record.id;
+  const missingVersion=await f.request(path+'/feedback',{include_transcript:true},f.token,'unversioned-derived');
+  assert.equal(missingVersion.status,400);assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,0);
+  await f.request(path+'/transcription',{expected_version:1,asset_id:f.asset.id},f.token,'words');
+  await settle(()=>f.request(path+'/transcription',null,f.token),'complete');
+  const first=await f.request(path+'/feedback',{expected_version:2,include_transcript:true},f.token,'derived-feedback');
+  assert.equal(first.status,202);
+  const input=JSON.parse(f.app.store.db.prepare('SELECT input FROM runs WHERE id=?').get(first.body.run.id).input);
+  assert.deepEqual(input.sources.map(({version,quote,coordinate})=>({version,quote,coordinate})),[
+    {version:2,quote:'Keep this original written caption.',coordinate:'original_text'},
+    {version:2,quote:'Synthetic shared transcript.',coordinate:'derived_transcript'},
+  ]);
+  const context=f.app.runs.context(f.app.store.db.prepare('SELECT * FROM runs WHERE id=?').get(first.body.run.id),structuredClone(input));
+  const modelInput=JSON.stringify(context.messages);
+  assert.ok(modelInput.includes('Keep this original written caption.')&&modelInput.includes('Synthetic shared transcript.'));
+  assert.ok(modelInput.includes('derived_transcript')&&modelInput.includes('original_text'),'The model sees labeled layers, not an unlabeled concatenation.');
+  const legacy=await f.request(path+'/feedback',{},f.token,'legacy-caption-feedback');
+  const legacyInput=JSON.parse(f.app.store.db.prepare('SELECT input FROM runs WHERE id=?').get(legacy.body.run.id).input);
+  assert.equal(legacyInput.sources.length,1);assert.equal(legacyInput.sources[0].coordinate,'original_text');
+  f.app.store.updateRecord(f.user.id,record.id,{expected_version:2,transcript_text:'A later human correction.'},'after-derived-feedback');
+  const replay=await f.request(path+'/feedback',{expected_version:2,include_transcript:true},f.token,'derived-feedback');
+  assert.equal(replay.status,202);assert.equal(replay.body.run.id,first.body.run.id);
+  const frozen=JSON.parse(f.app.store.db.prepare('SELECT input FROM runs WHERE id=?').get(first.body.run.id).input);
+  assert.equal(frozen.sources[1].quote,'Synthetic shared transcript.');
+  assert.equal((await f.request(path+'/feedback',{expected_version:2},f.token,'derived-feedback')).status,409,'A receipt cannot silently lose its authorized text layer.');
+});

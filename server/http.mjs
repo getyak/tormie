@@ -318,10 +318,12 @@ export function createApplication({ config = configuration(), store = null, fetc
         const input = (request.headers['content-type'] || '').startsWith('application/json') ? await data(request) : {};
         const expected = Object.hasOwn(input, 'expected_version');
         if (expected && (!Number.isSafeInteger(input.expected_version) || input.expected_version < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
-        const payload = { record_id: id, ...(expected ? { expected_version: input.expected_version } : {}) };
+        if (Object.hasOwn(input, 'include_transcript') && typeof input.include_transcript !== 'boolean') fail(400, 'invalid_feedback_sources', 'Choose whether to include the derived transcript.');
+        if (input.include_transcript === true && !expected) fail(400, 'source_version_required', 'Choose the saved transcript version before requesting feedback.');
+        const payload = { record_id: id, ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
         const run = store.receipt(user, 'feedback:' + id, key(request), payload, () => {
           if (expected && store.getRecord(user, id).record.version !== input.expected_version) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
-          return runs.insert(user, { kind: 'feedback', record_id: id, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
+          return runs.insert(user, { kind: 'feedback', record_id: id, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
         });
         runs.wake(); return json(response, 202, { run });
       }

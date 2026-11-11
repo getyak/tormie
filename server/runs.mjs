@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { compileContext } from './context.mjs';
 import { RunTools, publicToolRequests, decideRunTool, reconcileToolDispatch, reconcileOrphanToolRuns } from './run-tools.mjs';
 import { Fault, fail, validateID } from './store.mjs';
+import { recordTextLayer } from './record-text.mjs';
 
 const now = () => new Date().toISOString();
 const json = JSON.stringify;
@@ -57,7 +58,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, sources = [], record_id, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, sources = [], record_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     this.agents.resolve(user,agent_id);
@@ -72,7 +73,13 @@ export class RunService {
       const { record } = this.store.getRecord(user, record_id);
       conversation = this.agents.conversation(user, agent_id, conversation_id);
       const contextSequence = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
-      input = { record_id: record.id, context_sequence: Number(contextSequence), sources: this.store.validateSources(user, [{ record_id: record.id, version: record.version }]) };
+      const primary = recordTextLayer(record);
+      const references = [{ record_id: record.id, version: record.version, coordinate: primary.coordinate }];
+      if (include_transcript && primary.coordinate !== 'derived_transcript') {
+        recordTextLayer(record, 'derived_transcript');
+        references.push({ record_id: record.id, version: record.version, coordinate: 'derived_transcript' });
+      }
+      input = { record_id: record.id, context_sequence: Number(contextSequence), sources: this.store.validateSources(user, references) };
     } else {
       validateID(message_id);
       const message = this.store.db.prepare("SELECT rowid AS sequence,* FROM messages WHERE id=? AND user_id=? AND role='user'").get(message_id, user);
