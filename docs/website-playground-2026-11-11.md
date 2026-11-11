@@ -1,6 +1,17 @@
 # Interactive website refinement — November 11, 2026
 
-Status: the owner authorized publication after the initial preview, then requested the focused case described below. Updated local acceptance is complete; public verification is recorded separately after deployment.
+Status: published and verified on [tormie.com](https://tormie.com/#playground), following the owner's publication authorization and focused-case correction.
+
+## Accepted public deployment
+
+Runtime source: `c78c36d`. Cloudflare Worker version: `a1219ed6-c877-4ce3-bad1-5dcd6fbac8fc`. Later documentation-only commits do not change the deployed assets. The existing website Worker, independent invitation database and root/www bindings were reused; no private application service, DNS/mail configuration, native build or testing audience changed.
+
+The final public-browser run passed the entire animated case, all four chapter controls, exact originals, result revision/edit/download, retained frame state through expansion/Escape, keyboard platform switching and 320/390/768/1440 layouts. Reduced motion remained operable. It recorded zero application errors and zero network API calls from the case. A separate 320-pixel check confirmed the complete three-shot outcome and revision control fit; screenshots remain outside Git. Homepage, playground and privacy returned 200, www/HTTP retained 308, and intake GET retained 405. No application was submitted and no applicant data was read.
+
+Final website tests: **22/22 passed**; source checks and production build passed. The complete root serial run retained **471 passes, zero failures and one existing optional skip**. These are local test results, separate from the real public browser and HTTP acceptance; no paid CI ran.
+
+Public acceptance caught automatic Cloudflare analytics injection conflicting with the unchanged restrictive CSP. HTML now preserves its cache policy and adds `no-transform`, which [Cloudflare documents as preventing automatic beacon injection](https://developers.cloudflare.com/web-analytics/get-started/). Live HTML confirmed no injected beacon. No analytics account setting or CSP network allowance was added. It also caught iframe interaction problems after native modal promotion; expansion now keeps the frame in its existing context with a fixed overlay, background inertness, keyboard containment and focus restoration. Normal unforced Edit clicks and the complete live regression passed after that correction. An initial network-idle navigation wait timed out; the accepted run waited for the actual interface instead.
+
 
 ## Focused case, following owner feedback
 

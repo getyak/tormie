@@ -15,4 +15,4 @@ No private records or service connection; no paid CI; English product text; pres
 - [x] Integrate responsive playground, cases, expansion and accessible Three.js modes into the homepage.
 - [x] Run browser interaction and layout checks, website tests/build, repository checks/tests and final source review. Record only observed results.
 
-Actual results and corrected review findings are recorded in `docs/website-playground-2026-11-11.md`. Public publication remains separate.
+Actual results and corrected review findings are recorded in `docs/website-playground-2026-11-11.md`. Public publication was authorized, completed and verified; the owner’s focused-case correction supersedes the initial sandbox presentation.
