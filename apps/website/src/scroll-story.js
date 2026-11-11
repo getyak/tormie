@@ -108,7 +108,7 @@ export function mountScrollStory(root, { paused = false } = {}) {
     if(!animated){world?.dispose();world=null;epoch++;worldLoading=false;if(preserve&&was)steps[Math.min(6,Math.round(keep))].scrollIntoView({block:'center',behavior:'instant'});}
     else {if(preserve&&!was)scrollTo({top:start+keep/7*travel,behavior:'instant'});target=clamp((scrollY-start)/travel)*7;current=target;paint();loadWorld();}
   }
-  const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting&&entry.intersectionRect.height>0;world?.setVisible(visible);if(visible){readScroll();request();}else{cancelAnimationFrame(raf);raf=0;streams.forEach(stream=>stream.pause());}},{threshold:0});observer.observe(root);
+  const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting&&entry.intersectionRect.height>0;world?.setVisible(visible);if(visible){readScroll();request();}else{cancelAnimationFrame(raf);raf=0;streams.forEach(stream=>stream.pause());}},{threshold:[0,.0001]});observer.observe(root);
   on(window,'scroll',readScroll);
   on(document,'visibilitychange',()=>{if(document.hidden){cancelAnimationFrame(raf);raf=0;streams.forEach(stream=>stream.pause());}else{last=0;readScroll();}});
   // Keyboard access to the artifact moves the film to its complete, visible outcome.

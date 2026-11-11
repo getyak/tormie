@@ -43,7 +43,7 @@ export function mountDeviceRelay(root,{paused=false}={}){
     measure();if(animated){current=target=clamp((scrollY-start)/travel)*relayDuration;paint();}
   }
   function restoreReadingPosition(time){if(time==null)return;measure();if(animated){current=target=time;scrollTo({top:start+time/relayDuration*travel,behavior:'instant'});paint();}else steps[Math.min(5,Math.round(time))].scrollIntoView({block:'center',behavior:'instant'});}
-  const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting&&entry.intersectionRect.height>0;if(visible){readScroll();}else{cancelAnimationFrame(raf);raf=0;stream.pause();}},{threshold:0});observer.observe(root);
+  const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting&&entry.intersectionRect.height>0;if(visible){readScroll();}else{cancelAnimationFrame(raf);raf=0;stream.pause();}},{threshold:[0,.0001]});observer.observe(root);
   on(window,'scroll',readScroll);
   on(document,'visibilitychange',()=>{if(document.hidden){cancelAnimationFrame(raf);raf=0;stream.pause();}else{last=0;readScroll();}});
   layout();
