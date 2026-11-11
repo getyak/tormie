@@ -24,6 +24,7 @@ import { createConnectionRoutes } from './connections.mjs';
 import { CardToolRoutes } from './card-tool-routes.mjs';
 import { requireIdentityContext, assertIdentityEmailIntegrity } from './identity-context.mjs';
 import {TrashCleanupService,TRASH_RETENTION_DAYS} from './record-trash.mjs';
+import { recordReplySummaries, recordReplies } from './record-replies.mjs';
 
 const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read'];
 const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_email_mismatch', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
@@ -291,11 +292,26 @@ export function createApplication({ config = configuration(), store = null, fetc
     const spaceVersion = path.match(/^\/agent-space\/versions\/(\d+)$/);
     if (spaceVersion && method === 'GET') { scope(session, 'space:read');const document=agents.spaceVersion(user, Number(spaceVersion[1]),agentID);if(document.memory.some(x=>x.sources.length))scope(session,'records:read');return json(response, 200, {space:document}); }
     if (path === '/tags' && method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.listTags(user)); }
-    if (path === '/records' && method === 'GET') { scope(session, 'records:read'); return json(response, 200, store.listRecords(user, Object.fromEntries(url.searchParams))); }
     if(path==='/records/trash'&&method==='GET'){scope(session,'records:read');return json(response,200,store.listTrashedRecords(user,Object.fromEntries(url.searchParams)));}
     const restorePath=path.match(/^\/records\/([0-9a-f-]+)\/restore$/i);
     if(restorePath&&method==='POST'){scope(session,'records:write');scope(session,'records:read');return json(response,200,store.restoreRecord(user,validateID(restorePath[1]),await data(request),key(request)));}
     if (path === '/record-activity' && method === 'GET') { sessionOnly(session); return json(response, 200, recordActivity(store, runs, user, url.searchParams.get('ids'))); }
+    if(path==='/record-replies'&&method==='GET') {
+      scope(session,'records:read');scope(session,'messages:read');
+      const ids=[...new Set((url.searchParams.get('record_ids')||'').split(',').filter(Boolean))];
+      if(ids.length>100)fail(400,'too_many_records','Use at most 100 original records.');
+      ids.forEach(validateID);
+      const records=ids.length?store.db.prepare(`SELECT id FROM records WHERE user_id=? AND deleted_at IS NULL AND id IN (${ids.map(()=>'?').join(',')})`).all(user,...ids):[];
+      return json(response,200,{reply_summaries:recordReplySummaries(store,user,records)});
+    }
+    if (path === '/records' && method === 'GET') {
+      scope(session, 'records:read');
+      const includeReplies=url.searchParams.get('include_replies')==='true';
+      if(includeReplies)scope(session,'messages:read');
+      const page=store.listRecords(user,Object.fromEntries(url.searchParams));
+      if(includeReplies)page.reply_summaries=recordReplySummaries(store,user,page.records);
+      return json(response,200,page);
+    }
     if (path === '/records' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); const record = store.createRecord(user, input, key(request)); return json(response, 201, { record, feedback: { status: 'not_requested', text: null } }); }
     if (path === '/records/import' && method === 'POST') { scope(session, 'records:write'); const input = await data(request); return json(response, 200, store.importRecords(user, input.records, key(request) || input.batch_id)); }
     const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/transcription$/i);
@@ -321,6 +337,13 @@ export function createApplication({ config = configuration(), store = null, fetc
         const transcript = await recognize(user, asset);
         return json(response, 200, { record: store.saveRecordTranscript(user, id, input.expected_version, transcript, asset.id, key(request)) });
       } finally { release(); }
+    }
+    const recordReplyPath=path.match(/^\/records\/([0-9a-f-]+)\/replies$/i);
+    if(recordReplyPath&&method==='GET') {
+      scope(session,'records:read');scope(session,'messages:read');
+      const result=recordReplies(store,user,validateID(recordReplyPath[1]),Object.fromEntries(url.searchParams));
+      result.messages=result.messages.map(message=>provenanceView(session,message));
+      return json(response,200,result);
     }
     const recordPath = path.match(/^\/records\/([0-9a-f-]+)(\/feedback)?$/i);
     if (recordPath) {

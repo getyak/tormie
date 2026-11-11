@@ -12,6 +12,9 @@ struct LiveRecordRow: View {
   var onOpen: () -> Void
   var onEdit: () -> Void = {}
   var onFocus: () -> Void = {}
+  var replySummary: RecordReplySummary? = nil
+  var replyUnread = false
+  var onReplies: (() -> Void)? = nil
   var onRetryTranscription: ((UUID) async -> Bool)? = nil
   var transcriptionState: SavedVoiceTextState = .idle
   var showsFullText = false
@@ -62,6 +65,9 @@ struct LiveRecordRow: View {
           } else { Text("Time unavailable") }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
+        if !showsFullText, let replySummary, replySummary.count > 0, let onReplies {
+          RecordReplyIndicator(summary: replySummary, unread: replyUnread, action: onReplies)
+        }
         if !showsFullText {
         Button(action: focus) {
           Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))

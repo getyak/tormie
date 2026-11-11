@@ -42,6 +42,7 @@ targets:
       - path: ChatMedia.swift
       - path: RecordFeed.swift
       - path: LiveRecordCard.swift
+      - path: RecordReplyViews.swift
       - path: ShareCardCore.swift
       - path: ShareCardRenderer.swift
       - path: ShareCardStudio.swift

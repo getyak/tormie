@@ -19,6 +19,9 @@ The owner requested design and implementation of the discussed UI direction. The
 ## 2026-11-10 — Structured agent access and verifiable retry
 
 The owner requested better agent operability with API/structured tools ahead of accessibility/DOM and vision fallback. The local implementation extends the existing MCP and CLI with fresh workspace identity/capability inspection, optional expected-account checks and account-pinned requests. MCP writes now require a stable caller-supplied retry key; uncertain errors remain distinct from saved receipts, and original ID/version reads verify results. Existing source, scope and explicit-AI boundaries remain in force. See [implementation and actual verification](agent-interface-2026-11-10.md); local acceptance does not imply service deployment or generic background GUI support.
+## 2026-11-11 — Quiet reply indicators inside iOS card metadata
+
+The owner approved the reviewed top-right conversation symbol and explicitly declined reply previews and explanatory card copy. Reuse the existing metadata row and retain count only for multiple completed replies, with a subtle unread dot. Saved-reply inspection and exact-version sources live in a native sheet; Continue locates the existing primary conversation without sending or replacing drafts. Historical owner-scoped reads, account-bound reply caching and stale-summary protection support the entrance. This preserves the current single-primary-conversation iOS boundary; it does not introduce Agent chat switching. See [design](superpowers/specs/2026-11-11-record-replies-design.md). Local verification, service deployment and distribution remain distinct.
 
 ## 2026-11-08 — Separate Reference from conversation paging
 

@@ -143,6 +143,56 @@ struct CachedAgentConversation: Codable, Sendable {
   var messages: [ServiceMessage] = []
   var nextCursor: String? = nil
   var agentName: String? = nil
+struct RecordReplySummary: Codable, Equatable, Sendable {
+  var recordID: String
+  var count: Int
+  var latestMessageID: String
+  var latestCreatedAt: String? = nil
+  func hasUnread(lastReadMessageID: String?) -> Bool { count > 0 && latestMessageID != lastReadMessageID }
+  enum CodingKeys: String, CodingKey {
+    case recordID = "recordId", count, latestMessageID = "latestMessageId", latestCreatedAt
+  }
+  static func index(messages: [ServiceMessage], conversationID: String?, summaries: [String: Self] = [:]) -> [String: Self] {
+    guard let conversationID else { return [:] }
+    var grouped: [String: [String: ServiceMessage]] = [:]
+    for message in messages where message.role == "assistant" && (message.status == nil || message.status == "complete")
+      && message.conversationID == conversationID {
+      for id in Set((message.sources ?? []).map(\.recordID)) { grouped[id, default: [:]][message.id] = message }
+    }
+    var result: [String: Self] = [:]
+    for (recordID, values) in grouped {
+      let latest = values.values.max { $0.createdAt < $1.createdAt || ($0.createdAt == $1.createdAt && $0.id < $1.id) }!
+      result[recordID] = Self(recordID: recordID, count: values.count, latestMessageID: latest.id, latestCreatedAt: latest.createdAt)
+    }
+    for (recordID, summary) in summaries {
+      guard let boundary = summary.latestCreatedAt else {
+        if summary.count >= (result[recordID]?.count ?? 0) { result[recordID] = summary }
+        continue
+      }
+      let newer = (grouped[recordID] ?? [:]).values.filter {
+        $0.createdAt > boundary || ($0.createdAt == boundary && $0.id > summary.latestMessageID)
+      }
+      if let latest = newer.max(by: { $0.createdAt < $1.createdAt || ($0.createdAt == $1.createdAt && $0.id < $1.id) }) {
+        result[recordID] = Self(recordID: recordID, count: summary.count + newer.count, latestMessageID: latest.id, latestCreatedAt: latest.createdAt)
+      } else { result[recordID] = summary }
+    }
+    return result
+  }
+}
+
+struct RecordReplyContext: Identifiable, Sendable {
+  let record: ServiceRecord
+  let owner: WorkspaceIdentity
+  let sessionID: UUID
+  var id: String { record.id + "|" + sessionID.uuidString }
+}
+
+enum RecordReplyTimeline {
+  static func merging(_ cached: [ServiceMessage], with incoming: [ServiceMessage]) -> [ServiceMessage] {
+    var unique = Dictionary(cached.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    for message in incoming { unique[message.id] = message }
+    return unique.values.sorted { $0.createdAt > $1.createdAt || ($0.createdAt == $1.createdAt && $0.id > $1.id) }
+  }
 }
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
@@ -151,6 +201,9 @@ struct CachedWorkspace: Codable, Sendable {
   var primaryConversationID: String? = nil
   var agentChats: [String: CachedAgentConversation]? = nil
   var selectedConversationAgentID: String? = nil
+  var recordReplySummaries: [String: RecordReplySummary]? = nil
+  var recordReplyReadIDs: [String: String]? = nil
+  var recordReplyMessages: [String: [ServiceMessage]]? = nil
   var pending = CaptureOutbox()
   var pendingTranscriptions: [QueuedVoiceTranscription]? = nil
   var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil

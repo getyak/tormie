@@ -97,6 +97,20 @@ import Foundation
     check(reading.displayText == "  Leading words\nSecond line", "Reading omits only trailing empty lines and keeps leading whitespace")
     check(reading.record.text == whitespace.text && reading.record.reference.quote == whitespace.text,
       "Reading whitespace cleanup never rewrites saved originals or source snapshots")
+    let replySource = SourceReference(recordID: "short", version: 1, quote: "Earlier original")
+    func reply(_ id: String, _ role: String = "assistant", _ conversation: String = "primary", _ status: String = "complete") -> ServiceMessage {
+      ServiceMessage(id: id, conversationID: conversation, role: role, text: "Synthetic saved reply",
+        sources: [replySource, replySource], createdAt: "2026-11-11T00:00:00Z", status: status)
+    }
+    let replyIndex = RecordReplySummary.index(messages: [reply("a"), reply("b"), reply("c", "user"),
+      reply("d", "assistant", "other-agent"), reply("e", "assistant", "primary", "partial")], conversationID: "primary")
+    check(replyIndex["short"]?.count == 2 && replyIndex["short"]?.latestMessageID == "b",
+      "Only complete explicit-source replies in the existing conversation count, even with duplicate references")
+    check(replyIndex["short"]?.hasUnread(lastReadMessageID: "a") == true
+      && replyIndex["short"]?.hasUnread(lastReadMessageID: "b") == false,
+      "Reading an older reply cannot clear a newer reply's dot")
+    check(RecordReplySummary.index(messages: [reply("a")], conversationID: nil).isEmpty,
+      "An unverified conversation cannot supply card reply identity")
     print("\(checks) record feed checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

@@ -241,6 +241,7 @@ struct RecordPage: Decodable, Sendable {
   var nextCursor: String?
   var total: Int
   var tagScope: String? = nil
+  var replySummaries: [RecordReplySummary]? = nil
 }
 struct RecordDeletionReceipt: Decodable, Equatable, Sendable {
   var deleted: Bool
@@ -287,6 +288,7 @@ struct RecordTrashNotice: Identifiable, Sendable {
   let receipt: RecordDeletionReceipt
   let shownAt: Date
 }
+struct RecordReplySummaryPage: Decodable, Sendable { var replySummaries: [RecordReplySummary] }
 struct RecordResponse: Decodable, Sendable {
   var record: ServiceRecord
   var versions: [RecordVersion]?
@@ -573,7 +575,7 @@ struct ServiceClient: Sendable {
     let _: EmptyResponse = try await request("auth/logout", method: "POST", body: json([:]))
   }
   func records(cursor: String? = nil, query: String = "", tag: String? = nil) async throws -> RecordPage {
-    var items = [URLQueryItem(name: "limit", value: String(Self.recordPageSize))]
+    var items = [URLQueryItem(name: "limit", value: String(Self.recordPageSize)), URLQueryItem(name: "include_replies", value: "true")]
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
     if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
     if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
@@ -593,6 +595,15 @@ struct ServiceClient: Sendable {
       body: json(["expected_deleted_at": receipt.deletedAt]), idempotency: requestID.uuidString.lowercased())
   }
   func record(_ id: String) async throws -> RecordResponse { try await request("records/" + id) }
+  func recordReplies(_ id: String, cursor: String? = nil, limit: Int = 60) async throws -> MessagePage {
+    var query = [URLQueryItem(name: "limit", value: String(limit))]
+    if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+    return try await request("records/" + id + "/replies", query: query)
+  }
+  func recordReplySummaries(_ ids: [String]) async throws -> [RecordReplySummary] {
+    let page: RecordReplySummaryPage = try await request("record-replies", query: [URLQueryItem(name: "record_ids", value: ids.joined(separator: ","))])
+    return page.replySummaries
+  }
   func captureBody(_ capture: QueuedCapture) throws -> Data {
     var metadata: [String: Any] = [
       "source": "ios", "timezone": capture.timezone ?? TimeZone.current.identifier,

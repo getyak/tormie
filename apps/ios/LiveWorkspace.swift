@@ -875,6 +875,7 @@ struct LiveRecords: View {
   @State private var latest = LatestScrollState()
   @State private var paging = RecordPagingTracker()
   @State private var returnRecordID: String?
+  @State private var replyContext: RecordReplyContext?
   @Environment(\.selectRecordTag) private var selectTag
   private var scope: RecordTagScope { store.recordTagScope }
   private var feed: RecordFeedSnapshot { scope.selectedTag == nil ? store.recordFeed : scope.snapshot }
@@ -885,6 +886,7 @@ struct LiveRecords: View {
     return localCalendar
   }
   var body: some View {
+    let replyIndex = store.recordReplyIndex
     ScrollViewReader { proxy in
     List {
         Color.clear.frame(height: 64).id("records-start").accessibilityHidden(true)
@@ -901,6 +903,12 @@ struct LiveRecords: View {
               item: item, client: store.client, identity: feed.identity, isActive: isActive,
               onReference: { onReference(item.record) }, onOpen: { onOpen(item.record) },
               onEdit: { onEdit(item.record) }, onFocus: { onFocus(item) },
+              replySummary: replyIndex[item.id],
+              replyUnread: replyIndex[item.id]?.hasUnread(lastReadMessageID: store.recordReplyReadIDs[item.id]) == true,
+              onReplies: {
+                guard let owner = feed.identity, owner == store.state?.identity else { return }
+                replyContext = RecordReplyContext(record: item.record, owner: owner, sessionID: store.writingSessionID)
+              },
               onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
               transcriptionState: store.voiceTextState(for: item.record))
               // ForEach already supplies the stable record ID. An additional
@@ -964,7 +972,8 @@ struct LiveRecords: View {
           content: new.contentHeight, bottomInset: new.bottomInset) {
         Task { await store.loadMoreRecords(automatically: true) }
       }
-    }.onChange(of: store.recordFeed.identity) { _, _ in paging.policy = RecordPagingPolicy() }
+    }.onChange(of: store.recordFeed.identity) { _, _ in paging.policy = RecordPagingPolicy(); replyContext = nil }
+      .sheet(item: $replyContext) { context in RecordRepliesSheet(store: store, context: context) }
     .onScrollPhaseChange { _, phase in
       onScrollActivity(phase == .interacting || phase == .decelerating)
     }.overlay { if scope.selectedTag == nil { RecordListPlaceholder(store: store) } }
