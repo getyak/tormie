@@ -135,7 +135,7 @@ test('restarting with an in-flight prepared call preserves uncertainty',async t=
  await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,tools:['echo'],auto_approved_tools:[]});
  const prepared=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'echo',arguments:{value:'synthetic'}});const call=prepared.body.call.id;
  f.store.db.prepare("UPDATE connection_calls SET status='dispatching' WHERE id=?").run(call);
- const restarted=createConnectionRoutes({store:f.store,agents:f.agents,config:{directory:f.directory,connections:{test_network:{allow_loopback:true,lookup}}}});await restarted.close();
+ const restarted=createConnectionRoutes({store:f.store,agents:f.agents,config:{directory:f.directory,connections:{test_network:{allow_loopback:true}}}});await restarted.close();
  const result=await f.request('GET',`/agents/tormie/connections/${id}/calls/${call}`);assert.equal(result.body.call.status,'uncertain');await f.request('POST',`/agents/tormie/connections/${id}/calls/${call}/decision`,{approved:true});assert.equal(f.state.calls,0);
 });
 
