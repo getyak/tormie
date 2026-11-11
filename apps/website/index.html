@@ -23,12 +23,7 @@
     <link rel="canonical" href="https://tormie.com/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Tormie — Your life, in good company.</title>
-    <link
-      rel="preload"
-      as="image"
-      href="/assets/companion.webp"
-      fetchpriority="high"
-    />
+
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -47,7 +42,7 @@
         ><span>tormie</span></a
       >
       <nav aria-label="Main navigation">
-        <a href="#playground">Try Tormie</a><a href="#why">On your devices</a><a href="#principles">Our approach</a>
+        <a href="#playground">The story</a><a href="#why">On your devices</a><a href="#principles">Our approach</a>
       </nav>
       <div class="header-actions">
         <button
@@ -70,72 +65,27 @@
       </div>
     </header>
     <main id="main">
-      <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <p class="eyebrow">
-            <span class="status-dot"></span>A little place for your thoughts
-          </p>
-          <h1 id="hero-title">
-            Your life,<br />in good<br /><em>company.</em>
-          </h1>
-          <p class="hero-description">
-            A place for the thoughts you almost lose. A companion to return to them with. Your original words, always in reach.
-          </p>
-          <div class="hero-actions">
-            <a href="#playground" class="button primary"
-              >Follow a thought <span aria-hidden="true">↗</span></a
-            ><a href="#testflight" class="quiet-link"
-              >Now on TestFlight <span aria-hidden="true">↗</span></a
-            >
-          </div>
-        </div>
-        <div class="hero-art">
-          <div class="scene-halo" aria-hidden="true"></div>
-          <div class="scene" id="hero-scene">
-            <img
-              class="scene-fallback"
-              src="/assets/companion.webp"
-              alt="Tormie, a friendly folded-paper companion"
-              width="630"
-              height="630"
-              fetchpriority="high"
-            />
-          </div>
-          <div class="floating-thought">
-            <span class="tiny-label">A THOUGHT, KEPT</span>
-            <p>“Take the long way<br />home more often.”</p>
-            <span class="thought-scribble" aria-hidden="true"
-              >↳ just for me</span
-            >
-          </div>
-          <button class="scene-action" type="button">
-            <span class="scene-action-icon" aria-hidden="true">✳</span
-            ><span>A little hello</span>
-          </button>
-          <div class="scene-modes" role="group" aria-label="Explore the paper world"><button type="button" data-scene-mode="capture" aria-pressed="true">Keep a thought</button><button type="button" data-scene-mode="connect" aria-pressed="false">Find a thread</button><button type="button" data-scene-mode="return" aria-pressed="false">Come back</button></div><span class="scene-note" id="scene-description" role="status">Drag to turn. Select a paper note to explore.</span>
-        </div>
-        <div class="hero-foot">
-          <p>
-            A memory companion.<br /><span>Made to make room for you.</span>
-          </p>
-          <div class="platform-list" aria-label="Explore Tormie platforms"><a href="#playground">Web workspace</a><a href="/playground/?platform=mac">Mac local preview</a><a href="#why">iPhone + Watch beta</a></div>
-        </div>
-      </section>
-
-      <section id="playground" class="scroll-story section-pad" aria-labelledby="playground-title">
+      <section id="playground" class="film" aria-labelledby="hero-title">
         <span id="demo" aria-hidden="true"></span>
-        <div class="scroll-story-intro"><h2 id="playground-title">A passing thought.<br /><em>Something you can make.</em></h2><p class="scroll-story-disclosure">An illustrative workflow with fictional notes.</p></div>
-        <div class="scroll-story-layout">
-          <div class="scroll-steps">
-            <article class="scroll-step" data-scroll-step="0"><div class="scroll-copy"><span class="scroll-step-number">01</span><h3>Start before<br />it makes sense.</h3><p>A little photo essay. A weekend. An idea you haven’t quite found the shape of.</p></div></article>
-            <article class="scroll-step" data-scroll-step="1"><div class="scroll-copy"><span class="scroll-step-number">02</span><h3>Some of the pieces<br />are already here.</h3><p>The walk you noticed. The rule you made for small projects. Earlier notes give this new thought its context.</p></div></article>
-            <article class="scroll-step" data-scroll-step="2"><div class="scroll-copy"><span class="scroll-step-number">03</span><h3>A thread,<br />pulled together.</h3><p>Tormie brings the idea, the details and your limits into one selected context. The originals stay intact.</p></div></article>
-            <article class="scroll-step" data-scroll-step="3"><div class="scroll-copy"><span class="scroll-step-number">04</span><h3>A reply with<br />a place to start.</h3><p>Three photographs, one morning, your phone. A small plan grounded in what you actually wrote.</p></div></article>
-            <article class="scroll-step" data-scroll-step="4"><div class="scroll-copy"><span class="scroll-step-number">05</span><h3>Let ChatGPT<br />find the words.</h3><p>The selected context and outline travel together. A caption for each frame, with the same quiet feeling.</p></div></article>
-            <article class="scroll-step" data-scroll-step="5"><div class="scroll-copy"><span class="scroll-step-number">06</span><h3>Let Codex make<br />a little more of it.</h3><p>The outline and captions become a small gallery. One page you can open, change and keep.</p></div></article>
-          </div>
-          <div class="scroll-visual"><div class="scroll-frame"><div class="scroll-window-bar"><span class="scroll-window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="scroll-scene-label">A thought lands</span><span class="scroll-workflow-label">Illustrative workflow</span></div><div class="scroll-viewport"></div></div></div>
+        <div class="film-stage" hidden aria-hidden="true">
+          <div class="film-light"></div><div class="film-world"></div><div class="film-grain"></div>
+          <div class="film-headings"></div>
+          <svg class="film-threads" aria-hidden="true"><path data-thread="0"/><path data-thread="1"/><path data-thread="2"/></svg>
+          <div class="film-objects"></div>
+          <div class="film-meta"><span>Fictional notes · illustrative workflow</span><span class="film-current-label">Import</span></div>
+          <div class="film-guide"><div class="film-guide-line"><i></i></div><span class="film-scroll-cue">Scroll to unfold <span aria-hidden="true">↓</span></span><span class="film-progress-label">Import <i>—</i> Connect <i>—</i> Make</span></div>
         </div>
+        <div class="film-transcript">
+          <p class="film-disclosure">Fictional notes · illustrative workflow</p>
+          <article data-film-step="0"><h1 id="hero-title">Bring your notes.<br />See what happens.</h1><p>Two old notes. A new idea. A small project for the weekend.</p></article>
+          <article data-film-step="1"><h2>One more thought.</h2><p>A photo essay on slow mornings. Something you could finish this weekend.</p></article>
+          <article data-film-step="2"><h2>The pieces<br />find each other.</h2><p>A walk you noticed. A rule you set yourself. The earlier notes come back into focus.</p></article>
+          <article data-film-step="3"><h2>Three notes.<br />One clear thread.</h2><p>The idea, the details, your limits. Tormie gathers the context, keeping the originals intact.</p></article>
+          <article data-film-step="4"><h2>Now there’s<br />a place to start.</h2><p>Three photographs. Your phone. One morning. A plan grounded in what you actually wrote.</p></article>
+          <article data-film-step="5"><h2>The context<br />goes with you.</h2><p>In this ChatGPT example, the selected notes and outline become words for each photograph.</p></article>
+          <article data-film-step="6"><h2>And the idea<br />becomes a thing.</h2><p>In this Codex example, the same material becomes a little gallery. Open it, change it, keep it.</p></article>
+        </div>
+        <div class="film-artifact"><a class="gallery-download" download="slow-mornings.html">Keep the gallery <span aria-hidden="true">↓</span></a></div>
       </section>
 
       <section id="why" class="capture-section section-pad">

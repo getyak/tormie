@@ -11,10 +11,8 @@ let motionPaused = reducedQuery.matches;
 try {
   motionPaused ||= localStorage.getItem("tormie:website:motion") === "paused";
 } catch {}
-let scene;
 let phoneExperience;
 let playground;
-let selectedSceneMode = "capture";
 let motionContext;
 const motionButton = $(".motion-toggle");
 function applyMotion() {
@@ -24,40 +22,12 @@ function applyMotion() {
     "aria-label",
     motionPaused ? "Enable animations" : "Pause animations",
   );
-  scene?.setPaused(motionPaused);
   phoneExperience?.setPaused(motionPaused);
   playground?.setPaused(motionPaused);
   motionContext?.revert();
   motionContext = null;
   if (motionPaused) return;
   motionContext = gsap.context(() => {
-    gsap.from(".hero-copy > *", {
-      y: 23,
-      opacity: 0,
-      stagger: 0.1,
-      duration: 0.9,
-      ease: "power3.out",
-      clearProps: "all",
-    });
-    gsap.from(".floating-thought", {
-      y: 50,
-      rotation: -4,
-      opacity: 0,
-      delay: 0.35,
-      duration: 1.4,
-      ease: "power3.out",
-      clearProps: "opacity",
-    });
-    gsap.to(".floating-thought", {
-      y: -18,
-      rotation: 1,
-      scrollTrigger: {
-        trigger: ".hero",
-        start: "top top",
-        end: "bottom top",
-        scrub: 1.2,
-      },
-    });
     for (const section of document.querySelectorAll(
       ".capture-section, .principles-section, .access-section",
     )) {
@@ -87,7 +57,6 @@ motionButton.addEventListener("click", () => {
     );
   } catch {}
   applyMotion();
-  if (!motionPaused && !scene) loadScene();
 });
 reducedQuery.addEventListener("change", () => {
   motionPaused = reducedQuery.matches;
@@ -101,76 +70,7 @@ function mountPhoneExperience() {
     });
 }
 mountPhoneExperience();
-let sceneLoading = false;
-let sceneEpoch = 0;
-async function loadScene() {
-  if (sceneLoading || scene) return;
-  sceneLoading = true;
-  const epoch = sceneEpoch;
-  try {
-    const { initScene } = await import("./scene.js");
-    if (epoch !== sceneEpoch || document.hidden) return;
-    scene = initScene($("#hero-scene"), { reducedMotion: motionPaused, onSelect: index => {
-      playground?.selectCase(["walk", "read", "make", "walk"][index]);
-
-    } });
-    scene?.setMode(selectedSceneMode);
-    scene?.setPaused(motionPaused);
-  } catch {
-    $("#hero-scene").dataset.sceneFallback = "true";
-  } finally {
-    if (epoch === sceneEpoch) sceneLoading = false;
-  }
-}
-if (!motionPaused) {
-  if ("requestIdleCallback" in window)
-    requestIdleCallback(loadScene, { timeout: 1200 });
-  else setTimeout(loadScene, 300);
-}
-function selectSceneMode(mode) {
-  selectedSceneMode = mode;
-  for (const control of document.querySelectorAll("[data-scene-mode]")) control.setAttribute("aria-pressed", String(control.dataset.sceneMode === mode));
-  $("#scene-description").textContent = ({ capture: "A thought has a place to land.", connect: "Separate moments. A thread you can follow.", return: "The original is always here to return to." })[mode];
-  scene?.setMode(mode);
-}
-playground = initPlayground($("#playground"), { paused: motionPaused, onExample: key => {
-  selectSceneMode(key === "walk" ? "capture" : key === "read" ? "return" : "connect");
-} });
-for (const button of document.querySelectorAll("[data-scene-mode]")) button.addEventListener("click", async () => {
-  selectSceneMode(button.dataset.sceneMode);
-  if (!scene && !motionPaused) await loadScene();
-  scene?.setMode(selectedSceneMode);
-});
-const heroScene = $("#hero-scene");
-$(".scene-action").addEventListener("click", async () => {
-  if (!scene && !motionPaused) await loadScene();
-  scene?.setMode("hello");
-  if (!motionPaused) {
-    gsap.fromTo(
-      ".scene-action-icon",
-      { rotation: 0 },
-      {
-        rotation: 180,
-        duration: 0.8,
-        ease: "power3.out",
-        clearProps: "transform",
-      },
-    );
-    gsap.fromTo(
-      ".scene-fallback",
-      { y: 0 },
-      { y: -14, yoyo: true, repeat: 1, duration: 0.3 },
-    );
-  }
-});
-ScrollTrigger.create({
-  trigger: ".hero",
-  start: "top top",
-  end: "bottom top",
-  onUpdate: (self) => {
-    if (!motionPaused) scene?.setProgress(self.progress);
-  },
-});
+playground = initPlayground($("#playground"), { paused: motionPaused });
 
 const heights = [
   8, 12, 16, 8, 20, 26, 14, 18, 11, 22, 17, 26, 14, 8, 19, 23, 10, 17, 8, 13,
@@ -227,9 +127,7 @@ function renderCapture(mode) {
         if (label) label.textContent = "Audio unavailable";
       }
     });
-  scene?.setMode(
-    mode === "voice" ? "capture" : mode === "text" ? "connect" : "return",
-  );
+
 }
 sampleAudio.addEventListener("ended", stopAudio);
 renderCapture("voice");
@@ -330,21 +228,17 @@ form.querySelector("#email").addEventListener("input", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopAudio();
-  else if (!motionPaused && !scene) loadScene();
 });
 $("#year").textContent = String(new Date().getFullYear());
 window.addEventListener("pagehide", () => {
   stopAudio();
   phoneExperience?.dispose();
   phoneExperience = null;
-  sceneEpoch++;
-  scene?.dispose();
-  scene = null;
-  sceneLoading = false;
+  playground?.suspend();
 });
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) {
     mountPhoneExperience();
-    if (!motionPaused) loadScene();
+    playground?.resume();
   }
 });

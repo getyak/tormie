@@ -1,101 +1,109 @@
 import { creativeSources, creativeReply, creativeCaptions, buildCreativePackage, galleryMarkup, landscape, escapeHTML as esc } from './creative-package.mjs';
+import { sampleFilm, sampleHeading, clamp } from './film-motion.mjs';
 
-const companion = '<img src="/assets/companion-small.webp" width="34" height="34" alt="">';
-const flow = '<svg class="context-flow" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"><path d="M100 0C100 100 300 30 300 155M300 0v155M500 0C500 100 300 30 300 155"/></svg>';
-const titles = ['A thought lands', 'Earlier notes resurface', 'One clear context', 'A reply with a starting point', 'A handoff to ChatGPT', 'A little gallery with Codex'];
-
-function note(source, index, extra = '') {
-  return `<article class="scroll-note ${extra}" data-source="${index}"><div class="scroll-note-date">${esc(source.date)}<span>Original</span></div><p>${esc(source.text)}</p></article>`;
+const labels = ['Import', 'A new thought', 'Connections', 'Selected context', 'Tormie', 'ChatGPT example', 'Codex example'];
+const smooth = (a, b, value) => {const x=clamp((value-a)/(b-a));return x*x*(3-2*x);};
+function sourceCard(source, extra='') {
+  return `<div class="film-paper ${extra}"><div class="film-paper-meta"><span>${esc(source.date)}</span><span>Original · v${source.version}</span></div><p>${esc(source.text)}</p><span class="film-paper-fold" aria-hidden="true"></span></div>`;
+}
+function objectMarkup() {
+  return {
+    import: `<div class="import-folder"><div class="import-folder-back"></div><div class="import-folder-front"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M14 3v14m-5-5 5 5 5-5M5 18v6h18v-6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><strong>Your notes</strong><span>2 originals, brought along.</span></div><div class="import-file">what-caught-my-eye.md</div><div class="import-file">keep-it-small.md</div></div>`,
+    original: sourceCard(creativeSources[0], 'new-thought'),
+    prior0: sourceCard(creativeSources[1]),
+    prior1: sourceCard(creativeSources[2]),
+    packet: `<div class="film-packet"><div class="film-paper-meta"><span>Selected context</span><span>3 originals · v1</span></div><h3>Slow mornings</h3><dl><div><dt>The idea</dt><dd>A small photo essay for the weekend.</dd></div><div><dt>The thread</dt><dd>Doorway light. A café opening. The river.</dd></div><div><dt>Your limits</dt><dd>Three photos. Your phone. One morning.</dd></div></dl><div class="packet-originals"><span>The idea</span><span>The walk</span><span>Keep it small</span></div></div>`,
+    reply: `<div class="film-reply"><div class="film-agent"><img src="/assets/companion-small.webp" width="38" height="38" alt=""><div><strong>Tormie</strong><span>From your own words</span></div></div><p data-film-reply>${esc(creativeReply)}</p><div class="film-source-tags"><span>The idea</span><span>The walk</span><span>Keep it small</span></div></div>`,
+    captions: `<div class="film-captions"><div class="film-agent"><span class="film-agent-symbol" aria-hidden="true">✳</span><strong>ChatGPT</strong><span>Caption example</span></div>${creativeCaptions.map((caption,i)=>`<div class="film-caption"><span>0${i+1}</span><p data-caption="${i}">${esc(caption.text)}</p></div>`).join('')}</div>`,
+    gallery: `<div class="film-gallery"><div class="film-gallery-bar"><span class="film-codex-mark" aria-hidden="true">⌁</span><strong>Codex</strong><span>Gallery example</span></div><div class="film-gallery-inputs">Original context <span>+</span> Outline <span>+</span> Captions</div><div class="gallery-browser"><div class="gallery-browser-bar"><span aria-hidden="true">● ● ●</span><span>slow-mornings.html</span><span aria-hidden="true">↗</span></div>${galleryMarkup()}</div></div>`,
+    ...Object.fromEntries(creativeCaptions.map((caption,i)=>[`print${i}`,`<figure class="film-print">${landscape(caption.scene)}<figcaption>${esc(caption.title)}</figcaption></figure>`])),
+  };
 }
 
-function scenes() {
-  return [
-    `<div class="capture-sheet"><div class="capture-window-label">A thought on the way home</div><div class="capture-original"><span class="capture-fold" aria-hidden="true">↳</span><p data-input-copy aria-label="${esc(creativeSources[0].text)}">${esc(creativeSources[0].text)}</p><span class="input-caret" aria-hidden="true"></span></div><div class="capture-receipt"><span>✓</span>Saved. Still your words.</div></div>`,
-    `<div class="notes-association"><div class="association-current">${note(creativeSources[0], 0)}</div><div class="association-earlier">${note(creativeSources[1], 1)}${note(creativeSources[2], 2)}</div><svg class="association-lines" viewBox="0 0 600 400" preserveAspectRatio="none" aria-hidden="true"><path d="M255 200C330 200 260 85 350 85M255 200C330 200 260 315 350 315"/></svg></div>`,
-    `<div class="context-assembly"><div class="context-clips"><span>The new idea</span><span>The walk</span><span>The small-project rule</span></div>${flow}<div class="context-packet"><div class="context-packet-top"><span>Selected context</span><span>3 originals · v1</span></div><h3>Slow mornings</h3><dl><div><dt>The idea</dt><dd>A small photo essay for the weekend.</dd></div><div><dt>The thread</dt><dd>Doorway light. A café opening. The river.</dd></div><div><dt>Your limits</dt><dd>Three photos. Your phone. One morning.</dd></div><div><dt>What stays yours</dt><dd>The originals, and the choice to share.</dd></div></dl></div></div>`,
-    `<div class="grounded-reply"><div class="scroll-agent-heading">${companion}<div><strong>Tormie</strong><span>From your own words</span></div></div><p class="reply-prose">${esc(creativeReply)}</p><div class="reply-source-strip"><span>The idea</span><span>The walk</span><span>Keep it small</span></div><div class="reply-outline">${creativeCaptions.map((caption, i) => `<div><span class="outline-art">${landscape(caption.scene)}</span><span>0${i + 1}</span><strong>${esc(caption.title)}</strong></div>`).join('')}</div></div>`,
-    `<div class="handoff-scene"><div class="handoff-context"><span class="handoff-label">The context goes with it</span><div class="mini-context"><span>01</span><strong>Your three originals</strong><p>Exact words. Selected versions.</p></div><div class="mini-context"><span>02</span><strong>The small-project rule</strong><p>Three photos, on your terms.</p></div><div class="mini-context"><span>03</span><strong>Tormie’s outline</strong><p>A beginning, a gesture, a quiet ending.</p></div></div><div class="handoff-arrow" aria-hidden="true">⟶</div><div class="chatgpt-copy"><div class="external-agent-title"><span class="external-agent-mark" aria-hidden="true">✳</span><strong>ChatGPT</strong><span>Caption example</span></div>${creativeCaptions.map((caption, i) => `<div class="caption-draft" style="--caption-index:${i}"><span>0${i + 1}</span><p>“${esc(caption.text)}”</p></div>`).join('')}</div></div>`,
-    `<div class="codex-scene"><div class="external-agent-title"><span class="codex-mark" aria-hidden="true">⌁</span><strong>Codex</strong><span>Gallery example</span></div><div class="codex-inputs"><span>Original context</span><i>+</i><span>Outline</span><i>+</i><span>Captions</span></div><div class="gallery-browser"><div class="gallery-browser-bar"><span aria-hidden="true"><i></i><i></i><i></i></span><span>slow-mornings.html</span><span aria-hidden="true">↗</span></div>${galleryMarkup()}</div><a class="gallery-download" href="#" download="slow-mornings.html">Keep the gallery<span aria-hidden="true">↓</span></a></div>`,
-  ];
-}
-
-/** All scenes are reachable through ordinary document scroll, including mobile. */
-export function mountScrollStory(root, { paused = false, onExample = () => {} } = {}) {
-  if (!root) return { setPaused() {}, selectCase() {}, dispose() {} };
-  const steps = [...root.querySelectorAll('[data-scroll-step]')];
-  const viewport = root.querySelector('.scroll-viewport');
-  const sceneHTML = scenes();
-  const panels = steps.map((step, index) => {
-    const panel = document.createElement('div'); panel.className = `scroll-scene scroll-scene-${index}`; panel.dataset.scene = String(index); panel.innerHTML = sceneHTML[index];
-    step.append(panel); return panel;
-  });
-  const pkg = buildCreativePackage();
-  const galleryURL = URL.createObjectURL(new Blob([pkg.html], { type: 'text/html' }));
-  const download = root.querySelector('.gallery-download');
-  download.href = galleryURL; steps[5].querySelector('.scroll-copy').append(download);
-  const alternatives = [creativeSources[0].text, creativeSources.slice(1).map(source => source.text).join('\n\n'), 'Selected context: the idea, the walk and the small-project rule. Three photos, your phone, one morning.', creativeReply, creativeCaptions.map(caption => caption.text).join('\n\n'), 'Codex handoff example: the selected originals, outline and captions become the standalone Slow mornings gallery.'];
-  steps.forEach((step, index) => { const text = document.createElement('p'); text.className = 'scroll-text-alt'; text.textContent = alternatives[index]; step.querySelector('.scroll-copy').append(text); });
-  let quiet = paused, desktop = false, frame = 0, active = -1, disposed = false;
-  // Short windows use the full reading layout instead of clipping a fixed scene.
-  const media = matchMedia('(min-width: 1000px) and (min-height: 680px)');
-  const listeners = [];
-  const on = (target, name, callback) => { target.addEventListener(name, callback, { passive: true }); listeners.push(() => target.removeEventListener(name, callback)); };
-  function layout() {
-    desktop = media.matches && !quiet;
-    root.classList.toggle('scroll-story-sticky', desktop);
-    root.classList.toggle('scroll-story-static', !desktop);
-    panels.forEach((panel, index) => {
-      (desktop ? viewport : steps[index]).append(panel);
-      panel.style.cssText = ''; panel.inert = false; panel.removeAttribute('aria-hidden');
+/** A single camera-like stage; every foreground object keeps its DOM identity. */
+export function mountScrollStory(root, { paused = false } = {}) {
+  if (!root) return {setPaused(){},suspend(){},resume(){},dispose(){}};
+  const stage=root.querySelector('.film-stage'), objectsHost=root.querySelector('.film-objects');
+  const steps=[...root.querySelectorAll('[data-film-step]')], headingHost=root.querySelector('.film-headings');
+  const headings=steps.map((step,i)=>{const el=document.createElement('div');el.className=`film-heading film-heading-${i}`;el.innerHTML=`<div class="film-heading-title">${step.querySelector('h1,h2').innerHTML}</div><p>${esc(step.querySelector('p').textContent)}</p>`;headingHost.append(el);return el;});
+  stage.removeAttribute('aria-hidden');
+  [...stage.children].forEach(child=>child.setAttribute('aria-hidden','true'));
+  const objects=Object.fromEntries(Object.entries(objectMarkup()).map(([key,html])=>{const el=document.createElement('div');el.className=`film-object film-object-${key}`;el.dataset.filmObject=key;el.innerHTML=html;objectsHost.append(el);return [key,el];}));
+  const alternate=['Fictional notes. Illustrative workflow. '+creativeSources.slice(1).map(item=>item.text).join('\n\n'),creativeSources[0].text,'The current original connects to the two earlier original versions.','Three originals form selected context. Your original words are preserved.',creativeReply,creativeCaptions.map(item=>item.text).join('\n\n'),'A standalone gallery made from the same outline and captions.'];
+  steps.forEach((step,i)=>{const text=document.createElement('p');text.className='film-alt';text.textContent=alternate[i];step.append(text);});
+  const artifact=root.querySelector('.film-artifact'), download=root.querySelector('.gallery-download');
+  const galleryURL=URL.createObjectURL(new Blob([buildCreativePackage().html],{type:'text/html'}));download.href=galleryURL;
+  const input=objects.original.querySelector('p'), reply=objects.reply.querySelector('[data-film-reply]');
+  const threads=[...root.querySelectorAll('[data-thread]')];
+  let quiet=Boolean(paused), animated=false, disposed=false, suspended=false, visible=true;
+  let current=0,target=0,raf=0,last=0,start=0,travel=1,width=innerWidth,height=innerHeight,world=null,worldLoading=false,epoch=0;
+  const listeners=[];
+  const on=(node,name,callback)=>{node.addEventListener(name,callback,{passive:true});listeners.push(()=>node.removeEventListener(name,callback));};
+  function measure(){width=innerWidth;height=innerHeight;start=scrollY+root.getBoundingClientRect().top;travel=Math.max(1,root.offsetHeight-height);stage.querySelector('svg.film-threads').setAttribute('viewBox',`0 0 ${width} ${height}`);}
+  function pose(el,p){el.style.transform=`translate3d(${p.x}px,${p.y}px,${p.z}px) translate(-50%,-50%) rotateX(${p.rx}deg) rotateY(${p.ry}deg) rotateZ(${p.rz}deg) scale(${p.scale})`;el.style.opacity=String(p.opacity);}
+  function words(el,text,progress){const all=text.split(' ');const value=all.slice(0,Math.max(1,Math.ceil(clamp(progress)*all.length))).join(' ');if(el.textContent!==value)el.textContent=value;}
+  function paint(){
+    if(!animated)return;
+    const poses=sampleFilm(current,{width,height});
+    for(const [key,p] of Object.entries(poses))pose(objects[key],p);
+    headings.forEach((el,i)=>{
+      const heading=sampleHeading(current,i);el.style.opacity=String(heading.opacity);el.style.transform=`translate3d(0,${heading.y}px,0)`;
     });
-    viewport.parentElement.hidden = !desktop;
-    viewport.setAttribute('aria-hidden', String(desktop));
-    active = -1; request();
+    words(input,creativeSources[0].text,(current-.55)/.65);words(reply,creativeReply,(current-3.5)/.5);
+    objects.captions.querySelectorAll('[data-caption]').forEach((el,i)=>words(el,creativeCaptions[i].text,(current-4.65-i*.16)/.45));
+    const edgeOpacity=smooth(1.6,2.15,current)*(1-smooth(2.85,3.45,current));
+    threads.slice(0,2).forEach((path,i)=>{const a=poses.original,b=poses[`prior${i}`],x=width/2,y=height/2;path.setAttribute('d',`M${x+a.x+90} ${y+a.y} C${x+a.x+230} ${y+a.y},${x+b.x-200} ${y+b.y},${x+b.x-80} ${y+b.y}`);path.style.opacity=String(edgeOpacity);path.style.strokeDashoffset=String(1000*(1-smooth(1.55+i*.15,2.6,current)));});
+    const a=poses.packet,b=poses.captions;threads[2].setAttribute('d',`M${width/2+a.x} ${height/2+a.y} C${width/2+a.x+180} ${height/2+a.y-100},${width/2+b.x-180} ${height/2+b.y+100},${width/2+b.x} ${height/2+b.y}`);threads[2].style.opacity=String(smooth(4.5,4.95,current)*(1-smooth(5.75,6.15,current)));threads[2].style.strokeDashoffset=String(1000*(1-smooth(4.6,5.6,current)));
+    root.style.setProperty('--film-progress',String(current/7));
+    const done=smooth(6.45,6.85,current);artifact.style.opacity=String(done);artifact.style.pointerEvents=done>.8?'auto':'none';
+    root.dataset.filmTime=current.toFixed(4);root.dataset.filmBeat=String(Math.min(6,Math.round(current)));
+    root.querySelector('.film-current-label').textContent=labels[Math.min(6,Math.round(current))];
+    world?.setProgress(current);
   }
-  function update() {
-    frame = 0;
-    if (disposed) return;
-    const height = innerHeight, center = height * .5;
-    const rects = steps.map(step => step.getBoundingClientRect());
-    let position = 0;
-    for (let index = 0; index < rects.length - 1; index++) {
-      const from = rects[index].top + rects[index].height / 2, to = rects[index + 1].top + rects[index + 1].height / 2;
-      if (center >= from) position = index + Math.min(1, (center - from) / Math.max(1, to - from));
-    }
-    position = Math.max(0, Math.min(5, position));
-    const selected = desktop ? Math.round(position) : rects.reduce((best, rect, index) => Math.abs(rect.top + Math.min(rect.height, height) / 2 - center) < Math.abs(rects[best].top + Math.min(rects[best].height, height) / 2 - center) ? index : best, 0);
-    root.dataset.scrollStage = String(selected);
-    steps.forEach((step, index) => step.classList.toggle('scroll-step-current', selected === index));
-    if (selected !== active) {
-      active = selected;
-      root.querySelector('.scroll-scene-label').textContent = titles[selected];
-      onExample(selected < 2 ? 'walk' : selected < 4 ? 'read' : 'make');
-    }
-    if (!desktop) {
-      root.querySelector('[data-input-copy]').textContent = creativeSources[0].text;
-      return;
-    }
-    panels.forEach((panel, index) => {
-      const distance = position - index, opacity = selected === index ? 1 : 0;
-      panel.style.opacity = String(opacity);
-      panel.style.transform = `translate3d(${distance * -30}px,${Math.abs(distance) * 12}px,0) scale(${1 - Math.min(1, Math.abs(distance)) * .035})`;
-      panel.style.visibility = opacity > 0 ? 'visible' : 'hidden';
-      panel.inert = true; panel.setAttribute('aria-hidden', 'true');
-    });
-    const inputProgress = Math.max(0, Math.min(1, (height * .82 - rects[0].top) / (height * .68)));
-    const words = creativeSources[0].text.split(' ');
-    root.querySelector('[data-input-copy]').textContent = words.slice(0, Math.max(1, Math.round(inputProgress * words.length))).join(' ');
-    root.style.setProperty('--input-progress', String(inputProgress));
-    root.style.setProperty('--connection-progress', String(Math.max(0, Math.min(1, position - .5))));
-    root.style.setProperty('--assembly-progress', String(Math.max(0, Math.min(1, position - 1.1))));
-    root.style.setProperty('--caption-progress', String(Math.max(0, Math.min(1, position - 3.25))));
+  function tick(now){
+    raf=0;if(disposed||suspended||!animated||!visible||document.hidden)return;
+    const delta=last?Math.min(50,now-last):16;last=now;
+    current+=(target-current)*(1-Math.exp(-delta/85));if(Math.abs(current-target)<.00015)current=target;
+    paint();if(Math.abs(current-target)>.0001)raf=requestAnimationFrame(tick);
   }
-  function request() { if (!frame && !disposed) frame = requestAnimationFrame(update); }
-  on(window, 'scroll', request); on(window, 'resize', layout); on(media, 'change', layout);
+  function request(){if(!raf&&animated&&!suspended&&!disposed&&visible&&!document.hidden)raf=requestAnimationFrame(tick);}
+  function readScroll(){if(animated){target=clamp((scrollY-start)/travel)*7;request();}}
+  async function loadWorld(){
+    if(quiet||!animated||suspended||world||worldLoading||disposed)return;
+    const generation=epoch;worldLoading=true;
+    try{const {mountPaperWorld}=await import('./film-world.js');if(generation!==epoch||quiet||suspended||disposed)return;world=mountPaperWorld(root.querySelector('.film-world'));world.setProgress(current);world.setVisible(visible);}catch{root.dataset.webglFallback='true';}finally{if(generation===epoch)worldLoading=false;}
+  }
+  function layout(preserve=false){
+    const was=animated;
+    let keep=current;
+    if(preserve&&!was){
+      const center=innerHeight*.5;
+      const index=steps.reduce((best,step,i)=>{const rect=step.getBoundingClientRect(),prior=steps[best].getBoundingClientRect();return Math.abs(rect.top+Math.min(rect.height,innerHeight)/2-center)<Math.abs(prior.top+Math.min(prior.height,innerHeight)/2-center)?i:best;},0);
+      keep=[0,1.2,2.4,3.3,4.4,5.4,6.9][index];
+    }
+    animated=!quiet&&innerHeight>=600;
+    root.classList.toggle('film-active',animated);root.classList.toggle('film-static',!animated);stage.hidden=!animated;
+    if(animated){Object.values(objects).forEach(el=>objectsHost.append(el));stage.append(artifact);}
+    else {
+      for(const [key,index] of Object.entries({import:0,prior0:0,prior1:0,original:1,packet:3,reply:4,captions:5,gallery:6}))steps[index].append(objects[key]);
+      steps[6].append(artifact);input.textContent=creativeSources[0].text;reply.textContent=creativeReply;objects.captions.querySelectorAll('[data-caption]').forEach((el,i)=>el.textContent=creativeCaptions[i].text);
+      artifact.style.opacity='1';artifact.style.pointerEvents='auto';cancelAnimationFrame(raf);raf=0;
+    }
+    measure();
+    if(!animated){world?.dispose();world=null;epoch++;worldLoading=false;if(preserve&&was)steps[Math.min(6,Math.round(keep))].scrollIntoView({block:'center',behavior:'instant'});}
+    else {if(preserve&&!was)scrollTo({top:start+keep/7*travel,behavior:'instant'});target=clamp((scrollY-start)/travel)*7;current=target;paint();loadWorld();}
+  }
+  const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;world?.setVisible(visible);if(visible){readScroll();request();}else{cancelAnimationFrame(raf);raf=0;}},{threshold:0});observer.observe(root);
+  on(window,'scroll',readScroll);on(window,'resize',()=>{const shouldAnimate=!quiet&&innerHeight>=600;if(shouldAnimate!==animated)layout(true);else{measure();readScroll();paint();}});
+  on(document,'visibilitychange',()=>{if(document.hidden){cancelAnimationFrame(raf);raf=0;}else{last=0;readScroll();}});
+  // Keyboard access to the artifact moves the film to its complete, visible outcome.
+  on(download,'focus',()=>{if(animated&&current<6.7){target=current=7;scrollTo({top:start+travel,behavior:'instant'});paint();}});
   layout();
   return {
-    setPaused(value) { quiet = Boolean(value); layout(); },
-    selectCase(key) { steps[({ walk: 0, read: 2, make: 5 })[key] ?? 0].scrollIntoView({ block: 'center', behavior: quiet ? 'instant' : 'smooth' }); },
-    dispose() { disposed = true; cancelAnimationFrame(frame); listeners.forEach(remove => remove()); URL.revokeObjectURL(galleryURL); },
+    setPaused(value){quiet=Boolean(value);layout(true);},
+    selectCase(key){const time=({walk:1.2,read:2.4,make:7})[key]??0;if(animated)scrollTo({top:start+time/7*travel,behavior:quiet?'instant':'smooth'});else steps[Math.min(6,Math.floor(time))].scrollIntoView({block:'start'});},
+    suspend(){suspended=true;epoch++;worldLoading=false;cancelAnimationFrame(raf);raf=0;world?.dispose();world=null;},
+    resume(){suspended=false;last=0;measure();readScroll();loadWorld();},
+    dispose(){disposed=true;suspended=true;epoch++;cancelAnimationFrame(raf);observer.disconnect();listeners.forEach(remove=>remove());world?.dispose();URL.revokeObjectURL(galleryURL);},
   };
 }

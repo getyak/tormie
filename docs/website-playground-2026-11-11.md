@@ -1,5 +1,7 @@
 # Scroll-led website refinement — November 11, 2026
 
+The later [continuous-film revision](website-continuous-film-2026-11-11.md) supersedes this six-panel presentation. This record describes the earlier accepted deployment.
+
 Status: published and verified on [tormie.com](https://tormie.com/#playground), under the owner’s existing publication authorization.
 
 ## Accepted public deployment
