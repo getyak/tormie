@@ -14,11 +14,11 @@ The owner requested immediate deletion without confirmation, a bottom notificati
 
 `GET /api/v1/config` advertises `capabilities.record_trash: true` and `limits.trash_retention_days: 7`.
 
-`DELETE /api/v1/records/:id` retains the current `Idempotency-Key` and `{expected_version}` contract. Success additionally returns `{deleted: true, record_id, version, deleted_at, expires_at}`. A stable key never deletes again after a later restore.
+`DELETE /api/v1/records/:id` retains the current `Idempotency-Key` and `{expected_version}` contract. Success additionally returns `{deleted: true, record_id, version, deleted_at, expires_at, sync_seq}`. A stable key never deletes again after a later restore.
 
 `GET /api/v1/records/trash?limit=60&cursor=opaque` requires `records:read` and returns `{records: [Record & {deleted_at, expires_at}], next_cursor, total, retention_days: 7}`. Order is descending deletion time and ID. Ordinary record/version routes still return 404 for a trashed original.
 
-`POST /api/v1/records/:id/restore` requires `records:write` and `records:read`, an `Idempotency-Key`, and `{expected_deleted_at: ISO-string}` from the deletion receipt or Trash item. It returns `{restored: true, record: Record}`. A stale deletion cycle cannot restore a later deletion. Deadline, source ownership and exact cycle validation happen atomically. Restore publishes a normal record upsert; delete publishes a tombstone. Same-version upserts after deletion must restore the feed on every client.
+`POST /api/v1/records/:id/restore` requires `records:write` and `records:read`, an `Idempotency-Key`, and `{expected_deleted_at: ISO-string}` from the deletion receipt or Trash item. It returns `{restored: true, record: Record, sync_seq}`. A stale deletion cycle cannot restore a later deletion. Deadline, source ownership and exact cycle validation happen atomically. Restore publishes a normal record upsert; delete publishes a tombstone. Same-version upserts after deletion must restore the feed on every client.
 
 ## Implementation calls
 
@@ -27,3 +27,5 @@ Use the existing `deleted_at` marker plus a distinct recoverable deletion ledger
 ## Verification
 
 Synthetic tests cover seven-day boundary times; exact deletion cycles; idempotent delete/restore after lost responses; account isolation; pagination and tag/search counts; shared-asset preservation; sync replay; deleted source access; automatic cleanup; toast expiry/Undo; multiple deletions; account switches; and offline/failed restore. Run repository checks, relevant browser/HTTP tests, native tests and a simulator build. Local installation, shared-service deployment and Apple distribution are separate evidence scopes. Routine data operations use only the verified dedicated test account and synthetic records; credentials and private records stay outside Git.
+
+Delete/Restore acknowledgments carry `sync_seq`, the authoritative per-record mutation boundary in the service change stream. A successful Restore replay returns current content (possibly a newer version) and the latest record sequence. Clients keep owner-bound per-record sequence barriers across cache restoration and ignore earlier/equal record events while consuming the rest of a page normally. This prevents both in-flight pages and historical sync backlog from undoing a newer confirmed local action.

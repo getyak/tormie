@@ -53,6 +53,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_owner_time ON messages(user_id,conversation_id,created_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,entity TEXT NOT NULL,id TEXT NOT NULL,operation TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS changes_owner ON changes(user_id,seq);
+      CREATE INDEX IF NOT EXISTS changes_record_sequence ON changes(user_id,entity,id,seq);
       CREATE TABLE IF NOT EXISTS receipts(user_id TEXT,route TEXT,key TEXT,payload_hash TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(user_id,route,key));
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT,kind TEXT NOT NULL,input TEXT NOT NULL,status TEXT NOT NULL,attempt INTEGER NOT NULL DEFAULT 0,lease TEXT,error TEXT,message_id TEXT,partial_text TEXT DEFAULT '',metrics TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS pending_runs ON runs(status,created_at);
@@ -77,7 +78,8 @@ export class Store {
   }
   close() { this.db.close(); }
   transaction(work) { this.db.exec('BEGIN IMMEDIATE'); try { const result = work(); this.db.exec('COMMIT'); return result; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
-  event(user, entity, id, data, operation = 'upsert') { this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()); }
+  event(user, entity, id, data, operation = 'upsert') { return Number(this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()).lastInsertRowid); }
+  recordChangeSequence(user,id){return this.db.prepare("SELECT max(seq) seq FROM changes WHERE user_id=? AND entity='record' AND id=?").get(user,id).seq||0;}
   lookupReceipt(user, route, key, payload) {
     if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
     const prior = this.db.prepare('SELECT * FROM receipts WHERE user_id=? AND route=? AND key=?').get(user, route, key);
@@ -337,8 +339,8 @@ export class Store {
       const deleted_at = this.recordTrash.deletionTime(id);
       const retention=this.recordTrash.admit(user,id,deleted_at);
       this.db.prepare('UPDATE records SET deleted_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL').run(deleted_at, id, user);
-      this.event(user, 'record', id, { id, deleted_at, version: record.version }, 'delete');
-      return { deleted: true, record_id: id, version: record.version,...retention };
+      const sync_seq=this.event(user, 'record', id, { id, deleted_at, version: record.version }, 'delete');
+      return { deleted: true, record_id: id, version: record.version,...retention,sync_seq };
     });
     const current=this.db.prepare('SELECT deleted_at FROM records WHERE id=? AND user_id=?').get(id,user);
     if(result.deleted_at&&current?.deleted_at!==result.deleted_at)fail(409,'stale_deletion','This deletion was already restored or replaced. Refresh your notes.');

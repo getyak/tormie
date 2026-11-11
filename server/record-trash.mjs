@@ -72,7 +72,7 @@ export class RecordTrash {
       if(ledger.deleted_at!==expected)fault(409,'stale_deletion','This note has a different deletion. Refresh Trash before restoring.');
       const payload={expected_deleted_at:expected},route='records:restore:'+id;
       const prior=this.store.lookupReceipt(user,route,key,payload);
-      if(prior&&ledger.restored_at&&!row.deleted_at)return {restored:true,record:this.store.record(row)};
+      if(prior&&ledger.restored_at&&!row.deleted_at)return {restored:true,record:this.store.record(row),sync_seq:this.store.recordChangeSequence(user,id)};
       if(ledger.purged_at||Date.parse(ledger.expires_at)<=this.clock().getTime())fault(410,'trash_expired','The seven-day recovery period has ended.');
       if(!row.deleted_at||ledger.restored_at)fault(409,'already_restored','This note was already restored. Refresh your notes.');
       if(row.deleted_at!==expected)fault(409,'stale_deletion','This note has a different deletion. Refresh Trash before restoring.');
@@ -80,8 +80,8 @@ export class RecordTrash {
       this.store.db.prepare('UPDATE records SET deleted_at=NULL,updated_at=? WHERE id=? AND user_id=?').run(stamp,id,user);
       this.store.db.prepare('UPDATE record_trash SET restored_at=? WHERE record_id=? AND user_id=?').run(stamp,id,user);
       const record=this.store.record({...row,deleted_at:null,updated_at:stamp});this.store.indexTags(record);
-      this.store.event(user,'record',id,record);
-      const result={restored:true,record};
+      const sync_seq=this.store.event(user,'record',id,record);
+      const result={restored:true,record,sync_seq};
       // The outer transaction owns mutation, exact-cycle check and receipt together.
       this.store.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)').run(user,route,key,this.store.receiptHash(payload),encode(result));
       return result;

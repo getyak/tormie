@@ -25,16 +25,27 @@ test('move to Trash preserves exact originals, versions and dates; Restore publi
   const receipt=store.deleteRecord(user.id,note.id,{expected_version:2},'delete');
   assert.equal(receipt.deleted_at,'2026-11-11T01:00:00.000Z');
   assert.equal(receipt.expires_at,'2026-11-18T01:00:00.000Z');
+  assert.equal(receipt.sync_seq,store.sync(user.id,'0').changes.at(-1).seq);
   assert.equal(store.listRecords(user.id).total,0);assert.equal(store.listTags(user.id).tags.length,0);
   assert.throws(()=>store.getRecord(user.id,note.id),expectCode('not_found'));
   const trash=store.listTrashedRecords(user.id);assert.equal(trash.total,1);assert.equal(trash.retention_days,7);
   assert.equal(trash.records[0].text,edited.text);assert.equal(trash.records[0].expires_at,receipt.expires_at);
   const result=restore(store,user,note,receipt);assert.equal(result.restored,true);
   assert.equal(result.record.id,note.id);assert.equal(result.record.version,2);assert.equal(result.record.text,edited.text);
+  assert.ok(result.sync_seq>receipt.sync_seq);
   assert.equal(result.record.captured_at,note.captured_at);assert.equal(result.record.deleted_at,null);
   assert.equal(store.getRecord(user.id,note.id).versions.length,2);assert.equal(store.listTags(user.id).tags[0].path,'#Work');
   assert.equal(store.listTrashedRecords(user.id).total,0);
   assert.equal(store.sync(user.id,'0').changes.at(-1).operation,'upsert');
+});
+
+test('a lost Restore response replays current content with its authoritative record sequence',t=>{
+  const {store,user}=fixture(t),note=store.createRecord(user.id,{text:'Synthetic first version'},'create');
+  const receipt=store.deleteRecord(user.id,note.id,{},'delete'),first=restore(store,user,note,receipt);
+  const edited=store.updateRecord(user.id,note.id,{text:'Synthetic later version',expected_version:1},'later-edit');
+  const replay=restore(store,user,note,receipt);
+  assert.equal(replay.record.version,edited.version);assert.equal(replay.record.text,edited.text);
+  assert.ok(replay.sync_seq>first.sync_seq);assert.equal(replay.sync_seq,store.recordChangeSequence(user.id,note.id));
 });
 
 test('same-millisecond delete cycles reject old Undo and old receipts without undoing a later action',t=>{
