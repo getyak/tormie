@@ -4,6 +4,7 @@ import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { reactionEmoji } from './message-reactions.mjs';
 import { normalizeTag, extractTags, mergeTags } from './tags.mjs';
+import {RecordTrash} from './record-trash.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -30,7 +31,7 @@ export function passwordHash(value, salt = randomBytes(16).toString('hex')) {
 }
 
 export class Store {
-  constructor(directory) {
+  constructor(directory,options={}) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.directory = directory;
     this.db = new DatabaseSync(join(directory, 'tormie.sqlite'));
@@ -72,6 +73,7 @@ export class Store {
         this.indexTags(record);
       }
     });
+    this.recordTrash=new RecordTrash(this,options);
   }
   close() { this.db.close(); }
   transaction(work) { this.db.exec('BEGIN IMMEDIATE'); try { const result = work(); this.db.exec('COMMIT'); return result; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
@@ -82,7 +84,16 @@ export class Store {
     if (!prior) return undefined;
     const serialized = json(payload);
     if (prior.payload_hash !== sha(json(orderedJSON(JSON.parse(serialized)))) && prior.payload_hash !== sha(serialized)) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.');
-    return parsed(prior.result);
+    return this.receiptResult(user,route,parsed(prior.result));
+  }
+  receiptHash(payload){return sha(json(orderedJSON(payload)));}
+  receiptResult(user,route,value){
+    if(value?.record_expired)fail(410,'record_expired','This original has passed its recovery period.');
+    if(route==='records:create'||/^records:(?:edit|transcript):/.test(route)){
+      const row=value?.id?this.db.prepare('SELECT deleted_at FROM records WHERE id=? AND user_id=?').get(value.id,user):null;
+      if(row?.deleted_at)fail(409,'record_in_trash','This original is in Trash. Restore it before continuing.');
+    }
+    return value;
   }
   receipt(user, route, key, payload, work) {
     if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
@@ -91,7 +102,7 @@ export class Store {
     const legacyHash = sha(serialized);
     return this.transaction(() => {
       const prior = this.db.prepare('SELECT * FROM receipts WHERE user_id=? AND route=? AND key=?').get(user, route, key);
-      if (prior) { if (prior.payload_hash !== hash && prior.payload_hash !== legacyHash) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.'); return parsed(prior.result); }
+      if (prior) { if (prior.payload_hash !== hash && prior.payload_hash !== legacyHash) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.'); return this.receiptResult(user,route,parsed(prior.result)); }
       const result = work();
       this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)').run(user, route, key, hash, json(result));
       return result;
@@ -312,22 +323,30 @@ export class Store {
   deleteRecord(user, id, input = {}, key) {
     const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};
     if (Object.hasOwn(payload, 'expected_version') && (!Number.isSafeInteger(payload.expected_version) || payload.expected_version < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
-    return this.receipt(user, 'records:delete:' + id, key, payload, () => {
+    const result=this.receipt(user, 'records:delete:' + id, key, payload, () => {
       const { record } = this.getRecord(user, id);
       if (Object.hasOwn(payload, 'expected_version') && payload.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before deleting.');
       if (this.activeRecordTranscriptions?.has(user + ':' + id)) fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
+      if(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_voice_jobs'").get()&&this.db.prepare("SELECT 1 FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").get(user,id))fail(409,'record_busy','Finish transcription of this original before deleting it.');
       const pending = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval')").all(user);
       for (const row of pending) {
         const value = parsed(row.input);
         const references = [...(value.sources || []), ...(value.context_sources || []), ...(value.memory_sources || []), ...(value.space_references || [])];
         if (value.record_id === id || references.some(source => source.record_id === id)) fail(409, 'record_busy', 'Finish active work on this original before deleting it.');
       }
-      const deleted_at = now();
+      const deleted_at = this.recordTrash.deletionTime(id);
+      const retention=this.recordTrash.admit(user,id,deleted_at);
       this.db.prepare('UPDATE records SET deleted_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL').run(deleted_at, id, user);
       this.event(user, 'record', id, { id, deleted_at, version: record.version }, 'delete');
-      return { deleted: true, record_id: id, version: record.version };
+      return { deleted: true, record_id: id, version: record.version,...retention };
     });
+    const current=this.db.prepare('SELECT deleted_at FROM records WHERE id=? AND user_id=?').get(id,user);
+    if(result.deleted_at&&current?.deleted_at!==result.deleted_at)fail(409,'stale_deletion','This deletion was already restored or replaced. Refresh your notes.');
+    if(result.expires_at&&Date.parse(result.expires_at)<=this.recordTrash.clock().getTime())fail(410,'trash_expired','The seven-day recovery period has ended.');
+    return result;
   }
+  listTrashedRecords(user,options){return this.recordTrash.list(user,options);}
+  restoreRecord(user,id,input,key){validateID(id);return this.recordTrash.restore(user,id,input,key);}
   beginRecordTranscription(user, id, expectedVersion) {
     // Validation and acquisition are synchronous with deletion's transaction;
     // no provider await can leave a saved original unprotected between them.
@@ -439,7 +458,10 @@ export class Store {
     if (!/^\d+$/.test(String(cursor)) || !Number.isSafeInteger(Number(cursor))) fail(400, 'invalid_cursor', 'Invalid sync cursor.');
     limit = Math.min(100, Math.max(1, Number(limit) || 100));
     const rows = this.db.prepare('SELECT * FROM changes WHERE user_id=? AND seq>? ORDER BY seq LIMIT ?').all(user, Number(cursor), limit + 1); const page = rows.slice(0, limit);
-    return { changes: page.map(row => ({ seq: row.seq, entity: row.entity, id: row.id, operation: row.operation, data: parsed(row.data) })), cursor: String(page.at(-1)?.seq || cursor), has_more: rows.length > limit, server_time: now() };
+    return { changes: page.map(row => {
+      const deleted=row.entity==='record'?this.db.prepare('SELECT deleted_at FROM records WHERE user_id=? AND id=?').get(user,row.id)?.deleted_at:null;
+      return {seq:row.seq,entity:row.entity,id:row.id,operation:deleted?'delete':row.operation,data:deleted?{id:row.id,deleted_at:deleted}:parsed(row.data)};
+    }), cursor: String(page.at(-1)?.seq || cursor), has_more: rows.length > limit, server_time: now() };
   }
   run(row) { return row ? { ...row, input: undefined, metrics: parsed(row.metrics), error: row.error ? parsed(row.error) : null } : null; }
 }

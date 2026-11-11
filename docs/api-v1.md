@@ -70,6 +70,17 @@ Startup rejects stored provider-email/account mismatches with `identity_email_mi
 
 ## Records and assets
 
+The service advertises `capabilities.record_trash: true` and `limits.trash_retention_days: 7`. Note Delete moves the acknowledged version into recoverable Trash without a confirmation step in clients. The bottom `Deleted. Recover from Trash within 7 days.` notification offers Undo for six seconds.
+
+- `DELETE /records/:id`: `{ "expected_version": 1 }` with a stable `Idempotency-Key` -> `{ "deleted": true, "record_id": "uuid", "version": 1, "deleted_at": "ISO", "expires_at": "ISO" }`. Existing active-run/transcription guards remain. Ordinary source/version reads return 404 while trashed.
+- `GET /records/trash?limit=60&cursor=opaque` requires `records:read` -> `{ "records": [Record with deleted_at and expires_at], "next_cursor": null, "total": 0, "retention_days": 7 }`. Descending deletion time, then ID; expired notes are excluded.
+- `POST /records/:id/restore` requires `records:read`, `records:write`, a stable `Idempotency-Key` and `{ "expected_deleted_at": "ISO" }` -> `{ "restored": true, "record": Record }`. The exact deletion cycle is checked atomically; original ID, version, captured time, attachments and revisions are preserved. Restore advances `updated_at` and emits a normal record upsert without AI/ASR.
+
+A repeated delete or restore cannot override a later deletion/restore cycle: stale receipts return `409 stale_deletion`. Restore at or beyond its per-note seven-day deadline returns `410 trash_expired`. A successful restore receipt remains retryable while that same cycle stays restored. Purged content receipts retain their key/hash with a payload-free sentinel; replay returns `410 record_expired`, preventing a lost create acknowledgment from recreating an expired note.
+
+Cleanup starts with the service and runs independently of clients, draining bounded batches. Only newly admitted Trash ledger entries are eligible: pre-feature tombstones are not backfilled or retroactively purged. Expiry removes original record content, revisions and record-specific processing copies, rewrites record sync payloads to tombstones, and collects attachments only when no surviving record/revision or independently saved message source references them. Physical cleanup failures remain queued for retry. Independently saved messages/quotations and backups retain their own policy; this does not promise secure erasure of SQLite free pages or backups. Same-version restore upserts are authoritative after earlier sync deletes.
+
+
 Record shape: `{ "id": "uuid", "user_id": "uuid", "text": "unaltered original", "kind": "text|audio|image|video|file", "created_at": "ISO", "updated_at": "ISO", "captured_at": "ISO", "version": 1, "tags": [], "assets": [], "meta": { "schema_version": 1, "source": "web|ios|cli|mcp|flomo", "source_id": null, "source_hash": "sha256", "timezone": "Asia/Shanghai", "original_html": null }, "deleted_at": null }`.
 
 - `GET /records?limit=60&cursor=opaque&q=...` -> `{ "records": [], "next_cursor": null, "total": 0, "server_time": "ISO" }`. Newest captured records first, with stable ID tie-break. `q` performs bounded server-side text/tag search.

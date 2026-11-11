@@ -18,7 +18,7 @@ The owner requested immediate deletion without confirmation, a bottom notificati
 
 `GET /api/v1/records/trash?limit=60&cursor=opaque` requires `records:read` and returns `{records: [Record & {deleted_at, expires_at}], next_cursor, total, retention_days: 7}`. Order is descending deletion time and ID. Ordinary record/version routes still return 404 for a trashed original.
 
-`POST /api/v1/records/:id/restore` requires `records:write`, an `Idempotency-Key`, and `{expected_deleted_at: ISO-string}` from the deletion receipt or Trash item. It returns `{restored: true, record: Record}`. A stale deletion cycle cannot restore a later deletion. Deadline, source ownership and exact cycle validation happen atomically. Restore publishes a normal record upsert; delete publishes a tombstone. Same-version upserts after deletion must restore the feed on every client.
+`POST /api/v1/records/:id/restore` requires `records:write` and `records:read`, an `Idempotency-Key`, and `{expected_deleted_at: ISO-string}` from the deletion receipt or Trash item. It returns `{restored: true, record: Record}`. A stale deletion cycle cannot restore a later deletion. Deadline, source ownership and exact cycle validation happen atomically. Restore publishes a normal record upsert; delete publishes a tombstone. Same-version upserts after deletion must restore the feed on every client.
 
 ## Implementation calls
 

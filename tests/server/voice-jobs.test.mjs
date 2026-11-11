@@ -225,7 +225,10 @@ test('ownership, input versions and deleted originals are checked before dispatc
   assert.equal(calls, 0);
   f.jobs.submit(f.user.id, record.id, { expected_version: 1 }, 'delete');f.jobs.start();
   await eventually(() => f.jobs.latest(f.user.id, record.id), job => job?.status === 'processing');
-  f.store.deleteRecord(f.user.id, record.id, { expected_version: 1 }, 'remove');
+  assert.throws(()=>f.store.deleteRecord(f.user.id,record.id,{expected_version:1},'remove'),{code:'record_busy'});
+  // Simulate a legacy/imported tombstone arriving outside today's admission
+  // guard. An already-dispatched provider must still never resurrect it.
+  f.store.db.prepare('UPDATE records SET deleted_at=? WHERE id=? AND user_id=?').run(new Date().toISOString(),record.id,f.user.id);
   pending.resolve(transcript('Do not resurrect this original.'));
   await eventually(() => f.jobs.latest(f.user.id, record.id), job => job?.status === 'failed');
   assert.equal(f.store.listRecords(f.user.id).records.length, 0);
