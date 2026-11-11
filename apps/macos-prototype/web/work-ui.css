@@ -319,3 +319,5 @@
   .sidebar-open>.sidebar { padding-top:12px; }
 }
 @media (prefers-reduced-motion:reduce) { .record { transition:none; } }
+
+.quick-note .note-filter { display:none; }

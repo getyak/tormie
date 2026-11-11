@@ -62,6 +62,23 @@ private final class ChangeFlag: @unchecked Sendable {
     expect(primaryChange.value && store.messages.isEmpty,
       "A primary conversation change hides another Agent's messages")
     store.state?.primaryConversationID = nil
+    let voiceOriginal = store.records[0]
+    store.state?.pendingTranscriptions = [QueuedVoiceTranscription(id: UUID(), recordID: voiceOriginal.id, expectedVersion: voiceOriginal.version)]
+    let voicePending = watch { _ = store.voiceTextState(for: voiceOriginal) }
+    expect(store.voiceTextState(for: voiceOriginal) == .inProgress, "A focused original observes durable transcription admission")
+    store.state?.pendingTranscriptions = []
+    expect(voicePending.value && store.voiceTextState(for: voiceOriginal) == .idle,
+      "Removing a settled transcription invalidates its focused playback state")
+    let voiceCompletion = watch { _ = store.voiceTextState(for: voiceOriginal) }
+    store.state?.records[0].voiceProcessing = VoiceProcessing(id: "synthetic-job", recordID: voiceOriginal.id,
+      assetID: "synthetic-audio", expectedVersion: 1, status: "failed", attempt: 1, updatedAt: "2026-11-12T00:00:00Z")
+    expect(voiceCompletion.value && store.voiceTextState(for: voiceOriginal) == .failed,
+      "A shared terminal voice failure invalidates the captured focused original")
+    let terminalVoice = watch { _ = store.voiceTextState(for: voiceOriginal) }
+    store.state?.records[0].voiceProcessing?.status = "complete"
+    store.state?.records[0].version += 1
+    expect(terminalVoice.value && store.voiceTextState(for: voiceOriginal) == .idle,
+      "A shared voice completion publishes the new version to the captured focused original")
     let signOutRecords = watch { _ = store.records.count }
     let signOutChat = watch { _ = store.messages.count }
     store.state = nil

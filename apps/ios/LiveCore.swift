@@ -120,7 +120,7 @@ struct CaptureOutbox: Codable, Sendable {
   }
   mutating func acknowledge(_ id: UUID) { items.removeAll { $0.id == id } }
 }
-struct QueuedVoiceTranscription: Codable, Identifiable, Sendable {
+struct QueuedVoiceTranscription: Codable, Equatable, Identifiable, Sendable {
   var id: UUID
   var recordID: String
   var expectedVersion: Int

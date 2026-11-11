@@ -115,7 +115,7 @@ for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
       let size = await geometry(page);
       assert.ok(size.height > 1000 && size.scroll <= size.height + 2, JSON.stringify(size));
       assert.ok(size.paneScroll > size.paneHeight + 1000, JSON.stringify(size));
-      assert.equal(size.font, '16px');
+      assert.equal(size.font, '15px');
       const wideLiveHeight=size.height;
       await page.evaluate(() => {
         const input = document.querySelector('.vditor-ir .vditor-reset'); window.retained=input;

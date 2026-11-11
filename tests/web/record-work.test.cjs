@@ -61,7 +61,7 @@ test('pending and failed work survive reload and a retry freezes the visible sou
     return route.fulfill({ json: { run: { id: randomUUID(), status: 'failed', kind: 'feedback', error: { message: 'Synthetic terminal failure.', retryable: false } } } });
   });
   await retry.click();
-  await page.getByText('Synthetic terminal failure.', { exact: true }).waitFor();
+  await page.locator('[data-record-work]').getByText('Synthetic terminal failure.', { exact: true }).waitFor();
   assert.deepEqual(retryCalls[0].body, { expected_version: 1, include_transcript: true });
   assert.ok(retryCalls[0].key);
   records[0].version = 2;

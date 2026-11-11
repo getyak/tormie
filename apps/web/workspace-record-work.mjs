@@ -30,10 +30,10 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
   const activity = new Map(), opened = new Set(), retryKeys = new Map();
   let disposed = false, refreshing = false, scope = '', generation = 0, unavailable = false;
   let returnFocus;
-  const toolbar = root.querySelector('.card-feed-toolbar');
+  const toolbar = root.querySelector('.card-feed-toolbar') || root.querySelector('.toolbar');
   const review = doc.createElement('button');
   review.type = 'button'; review.id = 'reviewRecords'; review.className = 'record-review-button'; review.textContent = 'Review records';
-  toolbar?.insertBefore(review, toolbar.querySelector('#recordSearch'));
+  toolbar?.insertBefore(review, toolbar.querySelector('#recordSearch') || toolbar.querySelector('.workspace-controls'));
   const recovery = doc.createElement('button');
   recovery.type = 'button'; recovery.className = 'record-work-recovery quiet-button'; recovery.textContent = 'Work status unavailable · Retry'; recovery.hidden = true;
   toolbar?.after(recovery);

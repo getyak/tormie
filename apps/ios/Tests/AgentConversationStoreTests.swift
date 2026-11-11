@@ -507,6 +507,23 @@ print(server.server_port,flush=True);server.serve_forever()
     check(reload.session == nil && authCache?.pendingMessages.map(\.id) == authIDs && authIDs.count == 2
       && !authAttempts.contains { $0["id"]?.text == authIDs[1].uuidString.lowercased() },
       "An HTTP 401 retires the session before contacting Alpha and retains both queued messages")
+    let correctionStore = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("correction-cache"))))
+    correctionStore.serverAddress = fixture.baseURL.absoluteString; correctionStore.session = session
+    correctionStore.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
+    await correctionStore.refreshConversationAgents()
+    correctionStore.messageDraft = "Primary correction draft"
+    check(await correctionStore.selectConversationAgent(alpha), "Reply correction starts from a separate Agent")
+    correctionStore.messageDraft = "Alpha draft stays separate"
+    let savedReply = ServiceMessage(id: UUID().uuidString.lowercased(), conversationID: primary, role: "assistant", text: "Synthetic prior interpretation",
+      sources: [record.reference], createdAt: "2026-11-12T00:00:00Z", status: "complete")
+    let replyContext = RecordReplyContext(record: record, owner: owner, sessionID: correctionStore.writingSessionID)
+    check(await correctionStore.continueRecordReply(savedReply, context: replyContext, correction: "Synthetic human correction"),
+      "A correction reopens its primary conversation before editing the draft")
+    check(correctionStore.selectedConversationAgentID == "tormie" && correctionStore.messageDraft == "Primary correction draft\n\nSynthetic human correction",
+      "The correction joins the preserved Tormie draft")
+    check(await correctionStore.selectConversationAgent(alpha) && correctionStore.messageDraft == "Alpha draft stays separate",
+      "The unrelated Agent draft receives no correction text")
+    correctionStore.pause()
     delivery.pause(); store.pause(); reopened.pause()
     print("\(checks) Agent conversation controller checks, 0 failures")
   }

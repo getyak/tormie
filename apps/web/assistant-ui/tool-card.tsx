@@ -38,6 +38,6 @@ export function ToolCard({ toolCallId, respondToApproval }: ToolCallMessagePartP
     {item.result !== undefined && <section className="chat-tool-result"><h4>Result from {item.service}</h4><Result value={item.result} /></section>}
     {errorText && <p className="aui-error">{errorText}</p>}
     {error && <p className="aui-error" role="alert">{error}</p>}
-    {pending && <div className="chat-tool-actions"><button type="button" className="aui-button aui-primary" disabled={busy || choice === false} onClick={() => respondToApproval({ approved: true })}>{busy ? 'Saving choice…' : choice === true && error ? 'Retry Allow once' : 'Allow once'}</button><button type="button" className="aui-button" disabled={busy || choice === true} onClick={() => respondToApproval({ approved: false })}>{choice === false && error ? 'Retry Decline' : 'Decline'}</button></div>}
+    {pending && <div className="chat-tool-actions"><button type="button" className="aui-button aui-primary" disabled={busy} onClick={() => respondToApproval({ approved: true })}>{busy ? 'Saving choice…' : choice === true && error ? 'Retry Allow once' : 'Allow once'}</button><button type="button" className="aui-button" disabled={busy} onClick={() => respondToApproval({ approved: false })}>{choice === false && error ? 'Retry Decline' : 'Decline'}</button></div>}
   </article>;
 }

@@ -201,7 +201,7 @@ test('lost brief-feedback acknowledgement retries only frozen feedback after the
 
 test('switching away from a panel during a delayed draft commit preserves words and references',async t=>{
  const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());
- await page.evaluate(async()=>{await chat.reference({record_id:ids.record,version:2,quote:'Exact old original'});const pin=drafts.forIdentity.bind(drafts);let release;const gate=new Promise(resolve=>release=resolve);window.releaseDraft=release;drafts.forIdentity=owner=>{const storage=pin(owner);return{read:key=>storage.read(key),remove:key=>storage.remove(key),save:async(key,value)=>{if(key.startsWith('account-conversation:'))await gate;return storage.save(key,value);}};};});
+ await page.evaluate(async()=>{await chat.reference({record_id:ids.record,version:1,quote:'Exact old original'});const pin=drafts.forIdentity.bind(drafts);let release;const gate=new Promise(resolve=>release=resolve);window.releaseDraft=release;drafts.forIdentity=owner=>{const storage=pin(owner);return{read:key=>storage.read(key),remove:key=>storage.remove(key),save:async(key,value)=>{if(key.startsWith('account-conversation:'))await gate;return storage.save(key,value);}};};});
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic durable panel draft');
  await page.evaluate(async()=>{chat.dispose();const reopened=makeChat().open();releaseDraft();await reopened;});
  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic durable panel draft');await page.getByText('Unsent reference',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);

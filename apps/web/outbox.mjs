@@ -59,9 +59,10 @@ export class Outbox {
   async prepare(userId, { id, key, kind, body, askFeedback = false, media = [], transcriptionRequested=false, transcriptionAssetIDs=[] }) {
     const primaryKey = this.key(userId, id);
     if (!['record', 'message'].includes(kind) || typeof key !== 'string' || !key || key.length > 180 || !body || typeof body !== 'object' || body.id !== id || typeof body.text !== 'string') throw new OutboxError('outbox_invalid', 'This item could not be prepared for device storage.');
-    const allowed = kind === 'record' ? ['id', 'text', 'kind', 'assets', 'meta', 'captured_at', 'tags'] : ['id', 'text', 'sources', 'request_ai', 'conversation_id'];
+    const allowed = kind === 'record' ? ['id', 'text', 'kind', 'assets', 'meta', 'captured_at', 'tags'] : ['id', 'text', 'sources', 'request_ai', 'conversation_id', 'agent_id'];
     const frozenBody = JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(body).filter(([name]) => allowed.includes(name)))));
     if (kind === 'message' && (frozenBody.sources || []).some(source => !UUID.test(source.record_id || '') || !Number.isInteger(source.version) || source.version < 1)) throw new OutboxError('outbox_source', 'Each queued reference needs an exact original version.');
+    if(kind==='message' && frozenBody.agent_id!==undefined && frozenBody.agent_id!=='tormie' && !UUID.test(frozenBody.agent_id))throw new OutboxError('outbox_agent','Choose an exact Agent recipient.');
     const bodySize = new TextEncoder().encode(JSON.stringify(frozenBody)).byteLength;
     if (!Array.isArray(media) || media.length > 20 || (kind !== 'record' && media.length)) throw new OutboxError('outbox_media', 'Choose at most 20 original files for a record.');
     if(!Array.isArray(transcriptionAssetIDs)||transcriptionAssetIDs.length>20||transcriptionAssetIDs.some(id=>!UUID.test(id)))throw new OutboxError('outbox_selection','Choose the exact original recordings for transcription.');

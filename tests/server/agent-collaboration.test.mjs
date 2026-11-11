@@ -339,3 +339,14 @@ for (const status of ['failed', 'uncertain', 'complete']) {
     assert.equal(f.store.db.prepare('SELECT status FROM runs WHERE id=?').get(f.id).status, 'cancelled');
   });
 }
+
+
+test('delegation selects each exact same-version text layer without substituting the caption',t=>{
+ const f=fixture(t),recordID=randomUUID();
+ const sources=[{record_id:recordID,version:2,coordinate:'original_text',source_hash:'caption-hash',quote:'Synthetic original caption.'},{record_id:recordID,version:2,coordinate:'derived_transcript',source_hash:'transcript-hash',quote:'Synthetic recognized words.'}];
+ const service=Object.create(module.AgentCollaboration.prototype);service.store={validateSources:(_user,refs)=>refs};
+ const selected=service.selectedSources(f.user,sources.map(({record_id,version,coordinate,source_hash,quote})=>({record_id,version,coordinate,source_hash,quote})),{sources});
+ assert.deepEqual(selected,sources);
+ assert.equal(service.selectedSources(f.user,[{record_id:recordID,version:2}],{sources})[0].coordinate,'original_text');
+ assert.throws(()=>service.selectedSources(f.user,[{record_id:recordID,version:2,coordinate:'derived_transcript',quote:'Synthetic original caption.'}],{sources}),e=>e.code==='delegation_source_denied');
+});

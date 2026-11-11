@@ -47,6 +47,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private(set) var identity: WorkspaceIdentity?
   private(set) var records: [ServiceRecord] = []
+  private var pendingVoiceTranscriptions: [QueuedVoiceTranscription] = []
   private var primaryMessages: [ServiceMessage] = []
   private(set) var recordReplySummaries: [String: RecordReplySummary] = [:]
   private(set) var recordReplyReadIDs: [String: String] = [:]
@@ -271,18 +272,18 @@ private struct SavedVoiceTextKey: Hashable {
   private var savedVoiceTextStates: [SavedVoiceTextKey: SavedVoiceTextState] = [:]
   @ObservationIgnored private var savedVoiceRequestIDs: [SavedVoiceTextKey: UUID] = [:]
   func voiceTextState(for record: ServiceRecord) -> SavedVoiceTextState {
-    guard let owner = state?.identity else { return .idle }
-    let current = state?.records.first(where: { $0.id == record.id && $0.version >= record.version }) ?? record
+    guard let owner = identity else { return .idle }
+    let current = records.first(where: { $0.id == record.id && $0.version >= record.version }) ?? record
     if savedVoiceTextStates.contains(where: { key, phase in
       phase == .inProgress && key.origin == owner.origin && key.userID == owner.userID && key.recordID == record.id
     }) { return .inProgress }
-    if state?.pendingTranscriptions?.contains(where: { $0.recordID == record.id && $0.blocked != true }) == true { return .inProgress }
+    if pendingVoiceTranscriptions.contains(where: { $0.recordID == record.id && $0.blocked != true }) == true { return .inProgress }
     if let job = current.voiceProcessing {
       if job.isActive { return .inProgress }
       if job.status == "failed" { return .failed }
       if job.status == "needs_review" { return .needsReview }
     }
-    if let pending = state?.pendingTranscriptions?.first(where: { $0.recordID == record.id && $0.expectedVersion == current.version }) {
+    if let pending = pendingVoiceTranscriptions.first(where: { $0.recordID == record.id && $0.expectedVersion == current.version }) {
       return pending.blocked == true ? .failed : .inProgress
     }
     return savedVoiceTextStates[voiceTextKey(record, owner: owner)] ?? .idle
@@ -323,6 +324,7 @@ private struct SavedVoiceTextKey: Hashable {
   private func publishWorkspace(_ next: CachedWorkspace?, replacing previous: CachedWorkspace?) {
     if identity != next?.identity { identity = next?.identity }
     if previous?.records != next?.records { records = next?.records ?? [] }
+    if pendingVoiceTranscriptions != (next?.pendingTranscriptions ?? []) { pendingVoiceTranscriptions = next?.pendingTranscriptions ?? [] }
     if previous?.messages != next?.messages || previous?.primaryConversationID != next?.primaryConversationID {
       let primary = next?.primaryConversationID
       let visible = (next?.messages ?? []).filter {
@@ -400,11 +402,15 @@ private struct SavedVoiceTextKey: Hashable {
     state?.recordReplyReadIDs?[context.record.id] = messageID
     do { try await persist() } catch { /* The saved reply remains readable; a later checkpoint can retain the dot state. */ }
   }
-  @discardableResult func continueRecordReply(_ message: ServiceMessage, context: RecordReplyContext) async -> Bool {
+  @discardableResult func continueRecordReply(_ message: ServiceMessage, context: RecordReplyContext, correction: String? = nil) async -> Bool {
     guard isCurrentRecordReplyContext(context), message.canPrepareReply, message.role == "assistant",
       let primary = state?.primaryConversationID, message.conversationID == primary,
       (message.sources ?? []).contains(where: { $0.recordID == context.record.id }) else { return false }
     guard await selectConversationAgent("tormie"), isCurrentRecordReplyContext(context) else { return false }
+    if let correction {
+      messageDraft += (messageDraft.isEmpty ? "" : "\n\n") + correction
+      scheduleChatDraftSave(immediate: true)
+    }
     applyMessages([message])
     conversationTargetMessageID = message.id
     onboarding.choosePage(1)

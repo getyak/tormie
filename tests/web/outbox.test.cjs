@@ -454,3 +454,19 @@ test('messages waiting for a blocked original cannot starve an unrelated queued 
   assert.equal(app.store.listRecords(a.id).records.length, 1);
   assert.equal(app.store.listMessages(a.id).messages.length, 0);
 });
+
+
+test('the legacy durable outbox retains the exact custom Agent recipient through real service delivery',async t=>{
+ const {app,a,page}=await fixture(t,{serviceWorkers:'block'});
+ const agent=app.agents.create(a.id,{name:'Synthetic scoped reader'},randomUUID());
+ const conversation=app.agents.conversation(a.id,agent.id);
+ const result=await page.evaluate(async({owner,agent,conversation})=>{
+  const {Outbox}=await import('/outbox.mjs'),box=new Outbox(),id=crypto.randomUUID(),key=crypto.randomUUID();
+  const item=await box.enqueue(owner,{id,key,kind:'message',body:{id,text:'Synthetic custom-Agent follow-up.',sources:[],request_ai:false,agent_id:agent,conversation_id:conversation}});
+  const saved=await fetch('/api/v1/messages',{method:'POST',headers:{'Content-Type':'application/json','X-Tormie-User-ID':owner,'Idempotency-Key':key},body:JSON.stringify(item.body)});
+  return {queued:item.body,status:saved.status,result:await saved.json()};
+ },{owner:a.id,agent:agent.id,conversation:conversation.id});
+ assert.equal(result.queued.agent_id,agent.id);assert.equal(result.status,201);
+ assert.equal(result.result.message.conversation_id,conversation.id);
+ assert.equal(app.agents.conversation(a.id,agent.id,conversation.id).id,conversation.id);
+});

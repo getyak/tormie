@@ -20,7 +20,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
   let disposed = false;
   const labels = { waiting_for_agent:'Waiting for delegated Agent…', pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
   async function decide(id, approved) {
-    if (disposed || busy.has(id) || !isCurrent() || (decisions.has(id) && decisions.get(id) !== approved)) return;
+    if (disposed || busy.has(id) || !isCurrent()) return;
     const run = [...runs.values()].find(run => run.tool_requests?.some(item => run.id + ':' + item.id === id));
     const item = run?.tool_requests?.find(item => run.id + ':' + item.id === id);
     if (!item || !['pending','awaiting_approval'].includes(item.status)) return;

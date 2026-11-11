@@ -77,7 +77,7 @@ test('an ambiguous approval retries the same choice and key; uncertain tool resu
   await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
   await page.getByRole('button', { name: 'Allow once', exact: true }).click();
   const retry = page.getByRole('button', { name: 'Retry Allow once', exact: true }); await retry.waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Decline', exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'Decline', exact: true }).isDisabled(), false);
   await retry.click();
   await page.getByText('Outcome unconfirmed · check the external service before trying again', { exact: true }).waitFor();
   assert.deepEqual(decisions[0], decisions[1]); assert.deepEqual(decisions[0].body, { approved: true });

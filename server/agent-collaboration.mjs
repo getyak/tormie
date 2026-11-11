@@ -10,7 +10,7 @@ const object = value => value && typeof value === 'object' && !Array.isArray(val
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const canonical = value => Array.isArray(value) ? value.map(canonical) : object(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const digest = value => sha(JSON.stringify(canonical(value)));
-const refSchema = { type: 'object', properties: { record_id: { type: 'string' }, version: { type: 'integer', minimum: 1 }, source_hash: { type: 'string' }, quote: { type: 'string', maxLength: 16000 } }, required: ['record_id', 'version'], additionalProperties: false };
+const refSchema = { type: 'object', properties: { record_id: { type: 'string' }, version: { type: 'integer', minimum: 1 }, coordinate: { type: 'string', enum: ['original_text','derived_transcript'] }, source_hash: { type: 'string' }, quote: { type: 'string', maxLength: 16000 } }, required: ['record_id', 'version'], additionalProperties: false };
 const definition = (name, description, properties = {}, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
 export const agentToolDefinitions = [
   definition('tormie_agents_list', 'List other Agents in this account and their current online, busy, paused or unavailable status. A Mac is online only after a recent authenticated heartbeat. This reads metadata and never delegates work.'),
@@ -183,8 +183,8 @@ export class AgentCollaboration {
   selectedSources(user, refs, input) {
     if (!Array.isArray(refs) || refs.length > 20) fail(400, 'invalid_agent_arguments', 'Select at most twenty exact source versions.');
     const result = refs.map(ref => {
-      if (!object(ref) || Object.keys(ref).some(key => !['record_id', 'version', 'source_hash', 'quote'].includes(key)) || !Number.isInteger(ref.version) || ref.version < 1) fail(400, 'delegation_source_denied', 'Delegate only exact sources from this request.');
-      const admitted = (input.sources || []).find(source => source.record_id === ref.record_id && source.version === ref.version);
+      if (!object(ref) || Object.keys(ref).some(key => !['record_id', 'version', 'coordinate', 'source_hash', 'quote'].includes(key)) || !Number.isInteger(ref.version) || ref.version < 1) fail(400, 'delegation_source_denied', 'Delegate only exact sources from this request.');
+      const admitted = (input.sources || []).find(source => source.record_id === ref.record_id && source.version === ref.version && (source.coordinate || 'original_text') === (ref.coordinate || 'original_text'));
       if (!admitted || ref.source_hash !== undefined && ref.source_hash !== admitted.source_hash || ref.quote !== undefined && (typeof ref.quote !== 'string' || !admitted.quote.includes(ref.quote))) fail(403, 'delegation_source_denied', 'This source or quote is outside the originating request.');
       return { record_id: admitted.record_id, version: admitted.version, source_hash: admitted.source_hash, quote: ref.quote ?? admitted.quote, coordinate: admitted.coordinate || 'original_text' };
     });

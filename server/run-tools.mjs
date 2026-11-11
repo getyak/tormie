@@ -162,7 +162,7 @@ export class RunTools {
     const request = { id: randomUUID(), call_id: call.id, connection_id: tool.connection_id, service: tool.service, tool: tool.name, arguments: args, generation: tool.generation, schema_hash: tool.schema_hash, status: 'awaiting_approval' };
     const policy = this.policy(request);
     if (policy.grant_revision !== undefined) request.grant_revision = policy.grant_revision;
-    if (tool.connection_id !== CARD_CONNECTION_ID && this.service.connections.reviewTool) {
+    if (tool.connection_id !== CARD_CONNECTION_ID && !this.adapter(tool.connection_id) && this.service.connections.reviewTool) {
       const review = await this.service.connections.reviewTool(this.row.user_id, this.input.agent_id || 'tormie', tool.connection_id, tool.name, structuredClone(args));
       if (review) request.review = review;
       this.authorize(); this.policy(request);

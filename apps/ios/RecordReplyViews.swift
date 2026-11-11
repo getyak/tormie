@@ -132,8 +132,7 @@ private struct RecordReplyCorrection: View {
             Button("Use draft") {
               guard store.isCurrentRecordReplyContext(context), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
               let correction = "> " + message.text.replacingOccurrences(of: "\n", with: "\n> ") + "\n\n" + text
-              store.messageDraft += (store.messageDraft.isEmpty ? "" : "\n\n") + correction
-              Task { if await store.continueRecordReply(message, context: context) { dismiss() } }
+              Task { if await store.continueRecordReply(message, context: context, correction: correction) { dismiss() } }
             }.disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }
         }

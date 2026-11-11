@@ -1280,7 +1280,8 @@ async function flushOutbox() {
     const items = await outbox.list(owner);
     // Save originals before optional work on records already acknowledged. The
     // stable sort preserves the causal order of unsaved conversation messages.
-    for (const item of items.filter(entry => entry.status === 'pending').sort((a,b)=>Number(a.stage!=='pending')-Number(b.stage!=='pending')).slice(0, 10)) {
+    let attempted=0;
+    for (const item of items.filter(entry => entry.status === 'pending').sort((a,b)=>Number(a.stage!=='pending')-Number(b.stage!=='pending'))) {
       if (!state.user || state.epoch !== epoch || !navigator.onLine) break;
       // A referring message waits for its queued originals, including a blocked
       // upload. createdAt ties and account refreshes cannot reverse this order.
@@ -1288,6 +1289,8 @@ async function flushOutbox() {
         const dependencies = await outbox.list(owner);
         if (dependencies.some(entry => entry.kind === 'record' && entry.stage === 'pending' && item.body.sources.some(source => source.record_id === entry.id))) continue;
       }
+      if(attempted>=10)break;
+      attempted++;
       let accountAcknowledged = ['feedback','transcription','transcription_wait','transcription_review'].includes(item.stage);
       try {
         let waiting = item;
