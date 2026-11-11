@@ -133,3 +133,5 @@
 @media(max-width:799px) and (max-height:740px) { .film-captions { padding:18px 20px; }.film-caption { margin-top:12px;padding-top:11px; }.film-caption p { font-size:12px;line-height:1.75;min-height:50px;margin-top:6px; } }
 
 .film-static .film-disclosure { font-size:10px;color:#6f8063;margin-bottom:0; }
+
+.platform-previews { display:flex;gap:24px;flex-wrap:wrap;margin:25px 0 32px;font-size:12px;color:#4c6b43; }.platform-previews a { border-bottom:1px solid #a9ba9b;padding-bottom:5px; }.platform-previews a span { margin-left:8px; }.capture-section,.principles-section,.access-section { scroll-margin-top:88px; }
