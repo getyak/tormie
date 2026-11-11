@@ -54,3 +54,5 @@ Keep source records, media, transcripts, reference snapshots, later interpretati
 ## Public website
 
 `apps/website/` builds a separate public marketing site. `src/scene.js` owns progressive 3D presentation; `src/main.js` owns local synthetic demonstrations and the consented application form. `worker/index.mjs` serves public assets and the bounded early-access endpoint. Its D1 schema, tests and deployment template remain within that directory; private application data and account-specific deployment state are excluded.
+
+`src/playground.js` owns homepage platform/example/expanded-view controls. The separate `playground/` Vite entry uses `src/playground/sample-api.mjs` to run the real Web client against isolated in-memory examples; `src/playground/mac.js` is the labeled browser recreation of the local Mac preview. `vite.config.js` confines client-label, asset and outbox adaptations to this public build. See [verification and boundaries](website-playground-2026-11-11.md).

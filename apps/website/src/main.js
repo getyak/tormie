@@ -1,4 +1,5 @@
 import "./style.css";
+import { initPlayground } from "./playground.js";
 import { initIPhoneShowcase } from "./iphone.js";
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -12,6 +13,8 @@ try {
 } catch {}
 let scene;
 let phoneExperience;
+let playground;
+let selectedSceneMode = "capture";
 let motionContext;
 const motionButton = $(".motion-toggle");
 function applyMotion() {
@@ -62,8 +65,8 @@ function applyMotion() {
           "h2, .section-topline, .capture-copy > p, .principles-list",
         ),
         {
-          y: 35,
-          opacity: 0,
+          y: 20,
+          opacity: 0.7,
           duration: 0.8,
           stagger: 0.08,
           ease: "power2.out",
@@ -118,7 +121,11 @@ async function loadScene() {
   try {
     const { initScene } = await import("./scene.js");
     if (epoch !== sceneEpoch || document.hidden) return;
-    scene = initScene($("#hero-scene"), { reducedMotion: motionPaused });
+    scene = initScene($("#hero-scene"), { reducedMotion: motionPaused, onSelect: index => {
+      playground?.selectCase(["walk", "read", "make", "walk"][index]);
+      $("#playground").scrollIntoView({ behavior: motionPaused ? "instant" : "smooth" });
+    } });
+    scene?.setMode(selectedSceneMode);
     scene?.setPaused(motionPaused);
   } catch {
     $("#hero-scene").dataset.sceneFallback = "true";
@@ -131,6 +138,21 @@ if (!motionPaused) {
     requestIdleCallback(loadScene, { timeout: 1200 });
   else setTimeout(loadScene, 300);
 }
+function selectSceneMode(mode) {
+  selectedSceneMode = mode;
+  for (const control of document.querySelectorAll("[data-scene-mode]")) control.setAttribute("aria-pressed", String(control.dataset.sceneMode === mode));
+  $("#scene-description").textContent = ({ capture: "A thought has a place to land.", connect: "Separate moments. A thread you can follow.", return: "The original is always here to return to." })[mode];
+  scene?.setMode(mode);
+}
+playground = initPlayground($("#playground"), { onExample: key => {
+  selectSceneMode(key === "walk" ? "capture" : key === "read" ? "return" : "connect");
+} });
+for (const button of document.querySelectorAll("[data-scene-mode]")) button.addEventListener("click", async () => {
+  selectSceneMode(button.dataset.sceneMode);
+  if (!scene && !motionPaused) await loadScene();
+  scene?.setMode(selectedSceneMode);
+});
+for (const link of document.querySelectorAll("[data-open-mac]")) link.addEventListener("click", () => $("#platform-mac").click());
 const heroScene = $("#hero-scene");
 $(".scene-action").addEventListener("click", async () => {
   if (!scene && !motionPaused) await loadScene();

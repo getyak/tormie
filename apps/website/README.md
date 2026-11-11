@@ -13,6 +13,14 @@ npm run build
 
 The Vite development server shows the experience; the built Cloudflare assets/Worker are authoritative for directory URLs, response headers and the application endpoint. `src/scene.js` is a progressively loaded original Three.js paper sculpture. The image fallback and all semantic content remain usable without WebGL. A visible control and system reduced-motion preference govern animation. The audio sample is synthetic system speech; all note/conversation examples are fictional and local.
 
+## Interactive playground
+
+The homepage embeds `/playground/` with independent Web and Mac sessions. Web builds the existing `apps/web/workspace.mjs` client; `vite.config.js` adapts only public-sample presentation, original asset references and the outbox namespace. `src/playground/sample-api.mjs` replaces fetch before that client loads, implements bounded in-memory records/messages with immutable versions and idempotent mutations, and refuses all unsupported or external requests. It reuses the service's pure tag parser. No service worker or real account is initialized. Saving and searching work; all replies are explicitly scripted. Session records reset on reload; any transient outbox uses a website-specific IndexedDB namespace.
+
+The Mac surface is a browser recreation of the capture-first local Mac prototype, not an embedded native process or public Mac release. It supports text capture, search, original inspection, deliberate scripted analysis and per-original interpretation corrections/drafts retained within the session. Platform switching and expanded presentation keep each frame mounted; choosing another example or resetting explicitly starts fresh.
+
+Only the exact `/playground/` and `/playground/index.html` documents allow same-origin framing. Their production CSP forbids network connections and form submissions. Other documents retain frame denial. The public invitation form is outside the playground and continues to submit only its consented contact fields to the independent website intake.
+
 `public/assets/companion*.webp` are optimized derivatives of the selected generated brand assets in `design/assets/tormie`; the source images are preserved. `social-card.png` retains the existing icon artwork. No template code, third-party product artwork, personal photographs or application records are imported. Product-template research informed presentation pacing; the page and sculpture are original implementations. Three.js and GSAP remain dependencies under their respective upstream licenses; no repository license is selected by this work.
 
 ## Deploy on Cloudflare

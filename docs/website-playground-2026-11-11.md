@@ -1,0 +1,31 @@
+# Interactive website refinement — November 11, 2026
+
+Status: implemented and verified locally against the built website Worker. Public publication is a separate final step; this record does not claim the new assets are live.
+
+## Visitor experience
+
+The homepage now leads to an operable sample workspace before the existing iPhone chapter. Three fictional cases cover a walk, finding a place to read and developing an idea. Web and Mac tabs retain separate mounted sessions; expanding the workspace uses the same iframe nodes and preserves unsent drafts. Reset and example switching deliberately start a fresh session.
+
+Web uses the repository's actual account client with a website-only synthetic transport. Visitors can save text, search, follow Unicode/hierarchical tags, inspect originals/versions, attach an unsent reference and explicitly send a message. Replies are labeled scripts. Save feedback is an explicit, default-off example option. Public sample adaptations change labels, companion asset paths, the outbox namespace and unnecessary peer polling; the private client source remains unchanged.
+
+Mac is explicitly a browser recreation of the capture-first local prototype. It supports capture, search, original inspection, deliberate scripted analysis and correcting an interpretation. Confirmed corrections and unfinished correction drafts are retained by original ID/version within that example session. It is not a native process, an installable Mac release or evidence of current native acceptance.
+
+The paper-world hero now offers three deliberate modes and visible source threads. Selecting a paper note through Three.js raycasting opens its matching example. Clicks are distinguished from drags; ordinary example buttons provide the same content without WebGL. Medium-width iPhone presentation reflows to avoid the rotated device crossing the viewport edge. Section introductions remain readable while their optional entrance motion settles.
+
+## Boundaries
+
+All initial records, replies and audio remain synthetic. User-entered text is handled only inside the example session. The preview replaces fetch before the Web client loads and never falls through to a network transport. Production CSP additionally sets `connect-src 'none'` and `form-action 'none'` on the exact playground documents. No microphone, camera, filesystem, provider, private account or application service is accessed. No service worker is registered. Temporary queued originals use the website-specific outbox namespace; sample records reset on reload.
+
+Only `/playground/` and `/playground/index.html` permit same-origin framing. Other documents retain frame denial and the existing permissions policy. Invitation fields, consent, independent database and intake handling are unchanged. Browser acceptance created no applicant row and sent no email.
+
+## Verification actually run
+
+- Website suite: **19/19 passed**, including idempotent local saves, old-version reads, explicit scripted feedback receipts, Unicode/hierarchical tag updates, the existing intake behavior and the exact framing boundary.
+- Repository `npm run check` passed. Complete root suite: **472 total, 471 passed, zero failures, one existing optional private-resident-overlay skip**. No native source changed or native build ran.
+- Production Vite build and whitespace checks passed. The existing Three.js chunk remains progressive (about 153 kB gzip); the sample workspace/CSS load separately from the homepage. The bundler reports its existing large 3D chunk warning.
+- Browser plugin was unavailable; local Playwright Chromium exercised the actual built Cloudflare Worker, with production response policies. Verified save/search/tag filtering, unsent exact-version reference, deliberate Send, explicit save feedback, Mac capture/analysis/source/correction, retained correction drafts, platform keyboard wrapping and expanded-view Escape with unchanged drafts.
+- Homepage, Web frame and Mac frame had no horizontal overflow at **320, 390, 768 and 1440 CSS pixels**. Reduced motion retained capture controls; a WebGL-disabled browser retained the image fallback and functional Mac sample. Privacy navigation/back remained usable. An actual raycast click on a 3D paper note selected the reading example.
+- The accepted browser run reported **zero application errors and zero network API requests**. Headless GPU readback emitted graphics-driver performance warnings during screenshots; these are not an application console-clean claim.
+- Independent source/browser review identified a platform-selector collision, missing save-feedback message, discarded Mac corrections and incomplete tag parsing. Each was reproduced, corrected and checked by a failing-then-passing unit or browser regression. Screenshots and temporary verification scripts remain outside Git.
+
+No public deployment, native distribution, real-model response, physical-device interaction, Safari/Firefox acceptance or exhaustive screen-reader certification is claimed. Local tests are not GitHub Actions results; this task used no paid CI.

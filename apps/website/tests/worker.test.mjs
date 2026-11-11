@@ -412,3 +412,18 @@ test("redirects public www hostname and secures preview static responses", async
     );
   }
 });
+
+test('only the exact playground documents allow same-origin framing', async () => {
+  const env = { ASSETS: { fetch: async () => new Response('sample', { headers: { 'Content-Type': 'text/html' } }) } };
+  for (const path of ['/playground/', '/playground/index.html']) {
+    const response = await worker.fetch(new Request(origin + path), env);
+    assert.equal(response.headers.get('X-Frame-Options'), 'SAMEORIGIN');
+    assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'self'/);
+    assert.match(response.headers.get('Permissions-Policy'), /microphone=\(\)/);
+  }
+  for (const path of ['/', '/privacy/', '/playground/other', '/playground-unsafe/']) {
+    const response = await worker.fetch(new Request(origin + path), env);
+    assert.equal(response.headers.get('X-Frame-Options'), 'DENY');
+    assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+  }
+});

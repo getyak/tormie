@@ -1,0 +1,27 @@
+import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
+
+export default defineConfig({
+  build: { rollupOptions: { input: {
+    main: fileURLToPath(new URL('./index.html', import.meta.url)),
+    playground: fileURLToPath(new URL('./playground/index.html', import.meta.url)),
+  } } },
+  plugins: [{
+    name: 'isolate-public-sample',
+    transform(code, id) {
+      if (!id.includes('/apps/web/')) return;
+      if (id.endsWith('/outbox.mjs')) return code.replaceAll("'tormie-outbox-v1'", "'tormie-website-sample-outbox-v1'");
+      if (id.endsWith('/workspace.mjs')) return code
+        .replaceAll('/design/assets/tormie/app-icon.png', '/assets/companion-small.webp')
+        .replaceAll('Saved to your account.', 'Saved in this example session.')
+        .replaceAll('Tormie · AI', 'Tormie · scripted example')
+        .replaceAll('id="askAfterSave" type="checkbox" checked', 'id="askAfterSave" type="checkbox"')
+        .replaceAll('Brief response to text', 'Scripted reply after saving')
+        .replaceAll('function startPolling() {', 'function startPolling() { return; // The in-memory public example has no remote peers.\n')
+        .replaceAll("$('#accountButton').onclick = account", "$('#accountButton').onclick = () => dialog('About this example', '<p>This is a sample workspace. Notes stay in this browser session and reset when you reload. Replies are scripted examples.</p>')")
+        .replaceAll('onAccount: account,', "onAccount: () => dialog('About this example', '<p>This is a sample workspace. Notes stay in this browser session and reset when you reload. Replies are scripted examples.</p>'),");
+      if (id.endsWith('/workspace-composer.mjs')) return code.replaceAll('Uses only typed text, after saving.', 'Shows a fixed example. No model call.');
+      if (id.endsWith('/companion.js')) return code.replaceAll(/\/design\/assets\/tormie\/[^'`]+\.png/g, '/assets/companion-small.webp');
+    },
+  }],
+});

@@ -406,7 +406,7 @@ function disposeTree(root) {
   textures.forEach((texture) => texture.dispose());
 }
 
-export function initScene(container, { reducedMotion = false } = {}) {
+export function initScene(container, { reducedMotion = false, onSelect = () => {} } = {}) {
   if (!container) return inertScene();
   let renderer;
   let scene;
@@ -431,6 +431,9 @@ export function initScene(container, { reducedMotion = false } = {}) {
   let dragging = false;
   let dragYaw = 0;
   let previousPointerX = 0;
+  let pointerDownX = 0;
+  let pointerDownY = 0;
+  const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const smoothedPointer = new THREE.Vector2();
   const listeners = [];
@@ -585,6 +588,21 @@ export function initScene(container, { reducedMotion = false } = {}) {
       world.add(note);
       return note;
     });
+    // The curves reveal a relationship only in the deliberate thread mode.
+    const threads = notes.map((note) => {
+      const curve = new THREE.QuadraticBezierCurve3(
+        note.position.clone(),
+        new THREE.Vector3(note.position.x * 0.5, note.position.y + 0.45, 0.2),
+        new THREE.Vector3(0, 0.2, 0.4),
+      );
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(curve.getPoints(40)),
+        new THREE.LineBasicMaterial({ color: '#78956a', transparent: true, opacity: 0, depthWrite: false }),
+      );
+      line.userData.curve = curve;
+      world.add(line);
+      return line;
+    });
 
     const glassMaterial = new THREE.MeshPhysicalMaterial({
       color: "#96b58f",
@@ -631,6 +649,7 @@ export function initScene(container, { reducedMotion = false } = {}) {
           ? Math.sin((helloTime / 1.6) * Math.PI) ** 2
           : 0;
       const connect = modeAmounts.connect;
+      threads.forEach(thread => { thread.material.opacity = connect * 0.6; });
       const capture = modeAmounts.capture;
       const returning = modeAmounts.return;
       companion.position.y =
@@ -659,7 +678,7 @@ export function initScene(container, { reducedMotion = false } = {}) {
         const phase = index * 1.6;
         note.position.x =
           base[0] +
-          side * (connect * 0.22 + currentProgress * 0.2 - capture * 0.14);
+          side * (connect * 0.32 + currentProgress * 0.2 - capture * 0.22);
         note.position.y =
           base[1] +
           currentProgress * (index % 2 === 0 ? 0.28 : -0.1) +
@@ -675,6 +694,18 @@ export function initScene(container, { reducedMotion = false } = {}) {
           base[5] +
           (animate ? Math.sin(elapsed * 0.45 + phase) * 0.027 : 0) +
           currentProgress * side * 0.1;
+      });
+      if (connect > 0.002) threads.forEach((thread, index) => {
+        const curve = thread.userData.curve;
+        curve.v0.copy(notes[index].position);
+        curve.v1.set(notes[index].position.x * 0.5, notes[index].position.y + 0.45, 0.2);
+        const points = thread.geometry.attributes.position;
+        const point = new THREE.Vector3();
+        for (let i = 0; i < points.count; i++) {
+          curve.getPoint(i / (points.count - 1), point);
+          points.setXYZ(i, point.x, point.y, point.z);
+        }
+        points.needsUpdate = true;
       });
       glass.rotation.y = currentProgress * 0.15;
       crystal.rotation.y = 0.4 + (animate ? elapsed * 0.08 : 0);
@@ -796,6 +827,8 @@ export function initScene(container, { reducedMotion = false } = {}) {
         if (event.isPrimary === false) return;
         dragging = true;
         previousPointerX = event.clientX;
+        pointerDownX = event.clientX;
+        pointerDownY = event.clientY;
         canvas.setPointerCapture?.(event.pointerId);
       },
       { passive: true },
@@ -803,7 +836,18 @@ export function initScene(container, { reducedMotion = false } = {}) {
     const endDrag = () => {
       dragging = false;
     };
-    on(canvas, "pointerup", endDrag, { passive: true });
+    on(canvas, "pointerup", event => {
+      const isClick = dragging && Math.hypot(event.clientX - pointerDownX, event.clientY - pointerDownY) < 7;
+      endDrag();
+      if (!isClick) return;
+      const bounds = canvas.getBoundingClientRect();
+      raycaster.setFromCamera(new THREE.Vector2(
+        ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+        -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
+      ), camera);
+      const hit = raycaster.intersectObjects(notes, true)[0];
+      if (hit) { const index = notes.findIndex(note => note === hit.object || note.children.includes(hit.object)); if (index >= 0) onSelect(index); }
+    }, { passive: true });
     on(canvas, "pointercancel", endDrag, { passive: true });
     on(canvas, "lostpointercapture", endDrag, { passive: true });
     on(

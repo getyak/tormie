@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#f4f2eb" />
     <meta
       name="description"
-      content="Tormie is a memory companion for the things you notice, say and save. Keep your originals. Find a thread. Now testing on TestFlight."
+      content="Keep a thought. Find a thread. Try Tormie’s interactive Web workspace and Mac preview, explore iPhone capture, and request TestFlight access."
     />
     <meta property="og:title" content="Tormie — Your life, in good company." />
     <meta
@@ -47,7 +47,7 @@
         ><span>tormie</span></a
       >
       <nav aria-label="Main navigation">
-        <a href="#why">The little things</a><a href="#demo">Meet Tormie</a>
+        <a href="#playground">Try Tormie</a><a href="#why">On your devices</a><a href="#principles">Our approach</a>
       </nav>
       <div class="header-actions">
         <button
@@ -79,12 +79,11 @@
             Your life,<br />in good<br /><em>company.</em>
           </h1>
           <p class="hero-description">
-            For the things you notice, the thoughts you almost lose, and the
-            person you’re becoming.
+            A place for the thoughts you almost lose. A companion to return to them with. Your original words, always in reach.
           </p>
           <div class="hero-actions">
-            <a href="#demo" class="button primary"
-              >Meet Tormie <span aria-hidden="true">↗</span></a
+            <a href="#playground" class="button primary"
+              >Try it for yourself <span aria-hidden="true">↗</span></a
             ><a href="#testflight" class="quiet-link"
               >Now on TestFlight <span aria-hidden="true">↗</span></a
             >
@@ -113,21 +112,24 @@
             <span class="scene-action-icon" aria-hidden="true">✳</span
             ><span>A little hello</span>
           </button>
-          <span class="scene-note">An illustrative little paper world</span>
+          <div class="scene-modes" role="group" aria-label="Explore the paper world"><button type="button" data-scene-mode="capture" aria-pressed="true">Keep a thought</button><button type="button" data-scene-mode="connect" aria-pressed="false">Find a thread</button><button type="button" data-scene-mode="return" aria-pressed="false">Come back</button></div><span class="scene-note" id="scene-description" role="status">Drag to turn. Select a paper note to explore.</span>
         </div>
         <div class="hero-foot">
           <p>
             A memory companion.<br /><span>Made to make room for you.</span>
           </p>
-          <div
-            class="platform-list"
-            aria-label="TestFlight for iPhone, with Apple Watch companion"
-          >
-            <span class="platform-icon" aria-hidden="true">▯</span> iPhone
-            <span class="platform-separator">+</span
-            ><span class="watch-icon" aria-hidden="true"></span> Apple Watch
-          </div>
+          <div class="platform-list" aria-label="Explore Tormie platforms"><a href="#playground">Web workspace</a><a href="#playground" data-open-mac>Mac local preview</a><a href="#why">iPhone + Watch beta</a></div>
         </div>
+      </section>
+
+      <section id="playground" class="playground-section section-pad" aria-labelledby="playground-title">
+        <div class="playground-intro"><div><p><span class="status-dot"></span>A working little space. No sign-in.</p><h2 id="playground-title">Make yourself<br /><em>at home.</em></h2></div><p>A thought saved. An original revisited.<br />A conversation you choose to begin.<br />Try the small things that make Tormie yours.</p></div>
+        <div class="playground-options"><div class="platform-tabs" role="tablist" aria-label="Try a platform"><button type="button" id="platform-web" data-platform="web" role="tab" aria-selected="true" aria-controls="sample-web"><svg viewBox="0 0 20 18" aria-hidden="true"><rect x="1" y="1" width="18" height="15" rx="3"/><path d="M1 5h18M5 3h.1M8 3h.1"/></svg>Web</button><button type="button" id="platform-mac" data-platform="mac" role="tab" aria-selected="false" aria-controls="sample-mac" tabindex="-1"><svg viewBox="0 0 20 18" aria-hidden="true"><rect x="2" y="1" width="16" height="11" rx="2"/><path d="M10 12v4M5 16h10"/></svg>macOS</button></div><span class="platform-disclosure" id="platform-state">Real Web client · sample session</span></div>
+        <dialog open id="expanded-playground" class="playground-dialog" aria-label="Interactive Tormie playground">
+        <div class="product-window" data-platform="web"><div class="product-window-chrome"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="window-location">Tormie for Web</span><div class="window-tools"><button type="button" id="reset-playground" aria-label="Reset current example" title="Reset current example"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6a7 7 0 1 1-1 7M4 2v5h5"/></svg></button><button type="button" id="expand-playground" aria-label="Expand playground" aria-expanded="false" title="Expand or close playground"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
+        <iframe id="sample-web" data-sample-platform="web" title="Interactive Tormie Web workspace with synthetic notes" loading="lazy" referrerpolicy="no-referrer"></iframe><iframe id="sample-mac" data-sample-platform="mac" title="Interactive browser recreation of the local Tormie Mac preview" loading="lazy" referrerpolicy="no-referrer" hidden></iframe>
+        <div class="playground-window-foot"><p id="playground-hint">Write a thought and save it. Open a note’s menu to reference its original in a conversation.</p><span class="sample-local">Stays in this example</span></div></div></dialog>
+        <div class="example-choices" role="group" aria-label="Choose an example session"><button type="button" data-example="walk" aria-pressed="true"><span>A moment to keep</span><strong>The long way home</strong><small>A walk, a little light, a thought worth saving.</small></button><button type="button" data-example="read" aria-pressed="false"><span>A place to begin</span><strong>Room for two pages</strong><small>Return to an intention, in your own words.</small></button><button type="button" data-example="make" aria-pressed="false"><span>An idea to follow</span><strong>Something taking shape</strong><small>Bring an original into a conversation.</small></button></div><p class="example-reset-note">Fictional notes and scripted replies. Switching examples or reloading starts a fresh session. Nothing is sent to a model.</p>
       </section>
 
       <section id="why" class="capture-section section-pad">
@@ -573,7 +575,7 @@
       </section>
 
       <section
-        class="principles-section section-pad"
+        id="principles" class="principles-section section-pad"
         aria-labelledby="principles-title"
       >
         <div class="section-topline">
