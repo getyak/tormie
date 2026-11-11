@@ -1,5 +1,5 @@
 import {proxyAccountAsset} from './asset-proxy.mjs';
-import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, localTrash, restoreLocalTrash, cleanupLocalTrash, cardState, commonEditDraftRecordID } from './card-state.mjs';
+import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, setRecordMutationBarrier, localTrash, restoreLocalTrash, cleanupLocalTrash, cardState, commonEditDraftRecordID } from './card-state.mjs';
 import { normalizeRecord, mergeRemoteRecord } from './account-sync.mjs';
 import { installCaptionProxy } from './caption-proxy.mjs';
 import { CardConnection, installCardConnection, loadCardCatalog } from './card-connection.mjs';
@@ -327,6 +327,21 @@ function artifactById(id) {
   throw error('This file was not found.', 404);
 }
 
+async function verifyMissingMutationSeq(store,id,result,epoch,kind) {
+  if(Number.isSafeInteger(result.sync_seq)&&result.sync_seq>=0)return result;
+  const stamp=()=>JSON.stringify([store.data.cardState?.mutationGeneration?.[id],store.data.cardState?.observedSeq?.[id],store.data.cardState?.deleted?.[id]?.seq,store.data.records.find(record=>record.id===id)?.cloudSeq]);
+  const before=stamp();let current;
+  try{current=await account.signedInRequest('records/'+id,{},epoch);}catch(failure){if(failure.status!==404)throw failure;}
+  if(!account.current(epoch,store)||before!==stamp())throw Object.assign(error('This note changed before the operation was confirmed. Refresh your notes.',409),{code:'stale_deletion'});
+  if(kind==='delete'){
+    if(current?.record)throw Object.assign(error('This deletion was already restored. Refresh your notes.',409),{code:'stale_deletion'});
+    return result;
+  }
+  if(!current?.record)throw Object.assign(error('This restoration was superseded. Refresh your notes.',409),{code:'stale_deletion'});
+  if(current.record.id!==id||current.record.user_id!==store.data.owner?.id||current.record.version<result.record.version)throw error('The current restored original could not be verified.',502);
+  return {...result,record:current.record};
+}
+
 async function route(method, path, input, query, context) {
   const store = context.store;
   if (method === 'GET' && path === '/api/account/status') return { account: account.public(), host };
@@ -550,9 +565,11 @@ async function route(method, path, input, query, context) {
       if(result.restored!==true||result.record?.id!==id||result.record?.user_id!==store.data.owner?.id)throw error('Restoration could not be verified. Retry the same restore request.',502);
       const marker=store.data.cardState?.deleted?.[id];
       if(marker?.deleted_at&&marker.deleted_at!==input.expected_deleted_at)throw error('This deletion changed. Refresh Trash.',409);
+      result=await verifyMissingMutationSeq(store,id,result,context.epoch,'restore');
       normalizeRecord(result.record);
+      if(result.record.version<(marker?.version||1)||!setRecordMutationBarrier(store,id,result.sync_seq))throw Object.assign(error('This restoration was superseded. Refresh your notes.',409),{code:'stale_deletion'});
       delete store.data.cardState?.deleted?.[id];delete store.data.cardState?.trash?.[id];
-      mergeRemoteRecord(store,result.record);
+      mergeRemoteRecord(store,result.record,null,{authoritative:true});
     }
     publish();return {...result,state:snapshot()};
   }
@@ -567,6 +584,8 @@ async function route(method, path, input, query, context) {
       const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:{expected_version:input.expectedVersion},receipt:input.receipt},context.epoch);
       if(!account.current(context.epoch,store))throw error('The workspace changed before deletion was confirmed.',409);
       if(result.deleted!==true||result.record_id!==id||result.deleted_at!==replay.deleted_at||result.version!==input.expectedVersion)throw error('Deletion is not confirmed. Retry the same deletion request.',502);
+      await verifyMissingMutationSeq(store,id,result,context.epoch,'delete');
+      if(!setRecordMutationBarrier(store,id,result.sync_seq))throw Object.assign(error('This deletion was superseded. Refresh your notes.',409),{code:'stale_deletion'});store.save();
       return {...result,state:snapshot()};
     }
     const current=()=>context.epoch===account.epoch&&((account.status==='demo'&&store===demoStore)||(account.status==='signed_in'&&account.store===store));
@@ -587,6 +606,7 @@ async function route(method, path, input, query, context) {
         if (!current()) throw error('The workspace changed before deletion was confirmed.',409);
         if (result.deleted!==true || result.record_id!==id || result.version!==input.expectedVersion) throw error('The service did not confirm this deletion. Retry with the same deletion identity.',502);
         if(!Number.isFinite(Date.parse(result.deleted_at))||!Number.isFinite(Date.parse(result.expires_at)))throw error('The service did not confirm a recovery deadline. Retry the same deletion request.',502);
+        await verifyMissingMutationSeq(store,id,result,context.epoch,'delete');
         confirmed=result;
         // A synchronization event may already have removed the saved record.
         // Never discard a queued original or active operation that appeared meanwhile.

@@ -89,15 +89,24 @@ export function deletionReceipt(store,id,input,now=Date.now()) {
   if(previous?.expires_at&&Date.parse(previous.expires_at)<=now)throw Object.assign(fail('This note’s seven-day recovery period has ended.',410),{code:'trash_expired'});
   return previous;
 }
+export function setRecordMutationBarrier(store,id,seq) {
+  const state=cardState(store);state.mutationSeq ||= {};state.mutationGeneration ||= {};
+  const known=Number.isSafeInteger(seq)&&seq>=0;
+  const observed=Math.max(Number(state.mutationSeq[id]||0),Number(state.observedSeq?.[id]||0),Number(state.deleted?.[id]?.seq||0),Number(store.data.records.find(record=>record.id===id)?.cloudSeq||0));
+  if(known&&seq<observed)return false;
+  state.mutationSeq[id]=known?seq:null;state.mutationGeneration[id]=(state.mutationGeneration[id]||0)+1;
+  return true;
+}
 export function finishDeletion(store,id,input,receipt={}) {
   const previous=deletionReceipt(store,id,input,receipt.now??Date.now());if(previous)return {...previous,record_id:id,deleted:true};
   const state=cardState(store);state.deleted ||= {};state.deleteReceipts ||= {};state.trash ||= {};
+  if(!receipt.local&&!setRecordMutationBarrier(store,id,receipt.sync_seq))throw Object.assign(fail('This deletion was superseded. Refresh your notes.',409),{code:'stale_deletion'});
   const original=store.data.records.find(record=>record.id===id);
   const now=receipt.now??Date.now(),deleted_at=receipt.deleted_at||new Date(Math.max(now,(state.lastDeletionAt||0)+1)).toISOString();
   const expires_at=receipt.expires_at||new Date(Date.parse(deleted_at)+7*86400000).toISOString();
   state.lastDeletionAt=Date.parse(deleted_at);state.deletionCycles ||= {};state.deletionCycles[id]=deleted_at;
-  const confirmed={id,version:input.expectedVersion,record_id:id,deleted:true,deleted_at,expires_at};
-  state.deleted[id]={version:input.expectedVersion,deleted_at,seq:state.deleted[id]?.seq??Number(store.data.cloudSync?.cursor||0)};state.deleteReceipts[input.receipt]=confirmed;
+  const confirmed={id,version:input.expectedVersion,record_id:id,deleted:true,deleted_at,expires_at,...(Number.isSafeInteger(receipt.sync_seq)?{sync_seq:receipt.sync_seq}:{})};
+  state.deleted[id]={version:input.expectedVersion,deleted_at,seq:Number.isSafeInteger(receipt.sync_seq)?receipt.sync_seq:state.deleted[id]?.seq??0};state.deleteReceipts[input.receipt]=confirmed;
   if(receipt.local&&original)state.trash[id]={record:structuredClone(original),deleted_at,expires_at};
   delete state.pins?.[id];
   store.data.records=store.data.records.filter(record=>record.id!==id);

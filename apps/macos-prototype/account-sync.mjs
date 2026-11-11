@@ -20,12 +20,20 @@ export function normalizeRecord(remote) {
     cloud: true, syncState: 'synced', synthetic: ['macos-acceptance', 'macos-example'].includes(remote.meta?.source) };
 }
 
-export function mergeRemoteRecord(store, remote, seq = null) {
+function observeRecordSeq(store,id,seq){
+  if(!Number.isSafeInteger(seq)||seq<0)return;
+  const state=store.data.cardState ||= {pins:{},deleted:{},deleteReceipts:{}};state.observedSeq ||= {};state.observedSeq[id]=Math.max(state.observedSeq[id]||0,seq);
+}
+export function mergeRemoteRecord(store, remote, seq = null, {authoritative=false}={}) {
   if (!remote || !validUUID(remote.id)) return;
   if (store.data.owner?.id && remote.user_id !== store.data.owner.id) throw failure('A record could not be verified for this workspace.', 502);
   const incoming = normalizeRecord(remote);
+  const barrier=store.data.cardState?.mutationSeq?.[remote.id];
+  if(!authoritative&&seq!==null&&Number.isSafeInteger(barrier)&&seq<=barrier)return;
   const marker=store.data.cardState?.deleted?.[remote.id];
-  if(marker){if(seq===null||seq<=Number(marker.seq||0))return;delete store.data.cardState.deleted[remote.id];delete store.data.cardState.trash?.[remote.id];}
+  if(marker&&incoming.version<(marker.version||1))return;
+  if(marker){if(!authoritative&&(seq===null||!Number.isSafeInteger(barrier)||seq<=Number(marker.seq||0)))return;delete store.data.cardState.deleted[remote.id];delete store.data.cardState.trash?.[remote.id];}
+  observeRecordSeq(store,remote.id,seq);
   const index = store.data.records.findIndex(record => record.id === incoming.id);
   const current = store.data.records[index];
   if (current?.cloudSeq && seq !== null && current.cloudSeq >= seq) return;
@@ -211,12 +219,35 @@ export class AccountSync {
       await this.flushOutbox(store, epoch); if (!valid()) return;
       let more = true; let pages = 0;
       while (more && valid()) {
+        const mutationGeneration={...store.data.cardState?.mutationGeneration};
         const page = await this.signedInRequest('sync?cursor=' + encodeURIComponent(store.data.cloudSync.cursor) + '&limit=100', {}, epoch); if (!valid()) return;
         if (!/^\d+$/.test(String(page.cursor)) || !Number.isSafeInteger(Number(page.cursor)) || Number(page.cursor) < Number(store.data.cloudSync.cursor) || (page.has_more && Number(page.cursor) === Number(store.data.cloudSync.cursor))) throw failure('The synchronization cursor could not be verified.', 502);
-        for (const change of page.changes || []) {
+        for (let change of page.changes || []) {
           if (change.entity !== 'record') continue;
+          const generation=store.data.cardState?.mutationGeneration?.[change.id]||0;
+          const barrier=store.data.cardState?.mutationSeq?.[change.id];
+          if(!Number.isSafeInteger(barrier)&&(mutationGeneration[change.id]||0)!==generation)continue;
+          if(Number.isSafeInteger(barrier)&&change.seq<=barrier)continue;
+          let authoritative=false;
+          // Older fixtures/services omit acknowledgement seq. Resolve this
+          // record's current canonical state instead of trusting backlog order.
+          if(barrier===null||(!Number.isSafeInteger(barrier)&&store.data.cardState?.deleted?.[change.id])){
+            try{
+              const result=await this.signedInRequest('records/'+change.id,{},epoch);if(!valid())return;
+              if((store.data.cardState?.mutationGeneration?.[change.id]||0)!==generation)continue;
+              if(result.record?.id!==change.id)throw failure('The synchronized record identity could not be verified.',502);
+              change={...change,operation:'upsert',data:result.record};authoritative=true;
+            }catch(error){
+              if(!valid())return;if((store.data.cardState?.mutationGeneration?.[change.id]||0)!==generation)continue;
+              if(error.status!==404)throw error;
+              change={...change,operation:'delete',data:{id:change.id,deleted_at:store.data.cardState?.deleted?.[change.id]?.deleted_at}};
+            }
+          }
           if (change.operation === 'delete' || change.data?.deleted_at) {
             await this.removed(change.id, store); if (!valid()) return;
+            const latestBarrier=store.data.cardState?.mutationSeq?.[change.id];
+            if(Number.isSafeInteger(latestBarrier)?change.seq<=latestBarrier:(store.data.cardState?.mutationGeneration?.[change.id]||0)!==generation)continue;
+            observeRecordSeq(store,change.id,change.seq);
             const pending = store.data.outbox.some(item => item.recordId === change.id);
             if(!pending){
               store.data.cardState ||= {pins:{},deleted:{},deleteReceipts:{}};store.data.cardState.deleted ||= {};
@@ -226,8 +257,8 @@ export class AccountSync {
             else store.data.records = store.data.records.filter(record => record.id !== change.id);
           } else {
             let record = change.data;
-            if (!record || typeof record.text !== 'string') { record = (await this.signedInRequest('records/' + change.id, {}, epoch)).record; if (!valid()) return; }
-            mergeRemoteRecord(store, record, change.seq);
+            if (!record || typeof record.text !== 'string') { record = (await this.signedInRequest('records/' + change.id, {}, epoch)).record; if (!valid()) return;const latestBarrier=store.data.cardState?.mutationSeq?.[change.id];if(Number.isSafeInteger(latestBarrier)?change.seq<=latestBarrier:(store.data.cardState?.mutationGeneration?.[change.id]||0)!==generation)continue; }
+            mergeRemoteRecord(store, record, change.seq,{authoritative});
           }
         }
         store.data.cloudSync.cursor = String(page.cursor); more = !!page.has_more; pages++;
