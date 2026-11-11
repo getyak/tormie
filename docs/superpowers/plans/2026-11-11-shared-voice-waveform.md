@@ -42,9 +42,9 @@
 
 **Interfaces:** consume the spec's API verbatim through existing authenticated host bindings. Keep waveform/ASR controls functional against older services with truthful fallback.
 
-- [ ] Add failing behavioral cases for caption/transcript hierarchy, hover without audio loading, click/drag seek/play, keyboard, vertical/cancelled touch, same-version job updates and retained playback nodes.
-- [ ] Implement one shared quiet player, bounded waveform cache/visibility loading and processing actions; integrate saved/new capture admission with stable retry identity and account generations.
-- [ ] Exercise both desktop hosts and narrow views with real synthetic audio; run focused tests and Mac build; report full suites run by parent integration.
+- [x] Add failing behavioral cases for caption/transcript hierarchy, hover without audio loading, click/drag seek/play, keyboard, vertical/cancelled touch, same-version job updates and retained playback nodes.
+- [x] Implement one shared quiet player, bounded waveform cache/visibility loading and processing actions; integrate saved/new capture admission with stable retry identity and account generations.
+- [x] Exercise both desktop hosts and narrow views with real synthetic audio; run focused tests and Mac build; report full suites run by parent integration.
 
 ### Task 3: Native iOS experience
 
@@ -52,15 +52,17 @@
 
 **Interfaces:** consume waveform/job shapes from the spec. Add optional decoding so old services/caches remain readable. Saved transcript layers and same-version job state must be reflected in feed preparation.
 
-- [ ] Add failing native cases for model decoding, same-version progress, saved-first job admission/recovery, cancellation and stale-version handling.
-- [ ] Implement lazy authenticated streaming, static waveform rendering/position accessibility, horizontal seek/release-to-play, bounded caching and job-based capture/saved-record transcription with old-service fallback.
-- [ ] Run appropriate native tests, type checks and full Simulator build. Coordinate actual Simulator device use with the parent; do not change another worktree's installed app.
+- [x] Add failing native cases for model decoding, same-version progress, saved-first job admission/recovery, cancellation and stale-version handling.
+- [x] Implement lazy authenticated streaming, static waveform rendering/position accessibility, horizontal seek/release-to-play, bounded caching and job-based capture/saved-record transcription with old-service fallback.
+- [x] Run appropriate native tests, type checks and full Simulator build. Coordinate actual Simulator device use with the parent; do not change another worktree's installed app.
 
 ### Task 4: Integration and delivery evidence
 
 **Files:** update API/design/decisions and add a dated verification record; synthetic cross-client tests where needed.
 
-- [ ] Inspect all diffs, add regressions for integration gaps and fix them within the requested scope.
-- [ ] Run `npm run check`, `npm test`, serialized Mac tests/build, native tests/build and meaningful browser/native acceptance.
-- [ ] Review concurrency, ownership, originals, unsupported formats and performance limits independently.
-- [ ] Commit reviewable changes and report exact evidence and any unverified deployment/physical-device boundaries. No paid CI, private deployment or Apple publication is part of this implementation request.
+- [x] Inspect all diffs, add regressions for integration gaps and fix them within the requested scope.
+- [x] Run `npm run check`, `npm test`, serialized Mac tests/build, native tests/build and meaningful browser/native acceptance.
+- [x] Review concurrency, ownership, originals, unsupported formats and performance limits independently.
+- [x] Commit reviewable changes and report exact evidence and any unverified deployment/physical-device boundaries. No paid CI, private deployment or Apple publication is part of this implementation request.
+
+Final local evidence: [shared voice delivery](../../shared-voice-waveform-2026-11-11.md). Source check passed; repository suite 803 passed with one existing private-source skip; Mac suite 380 passed; native final focused checks 74 passed; actual Web/Mac/Swift parity 2 passed; both voice Simulator cases and the separate 5,000-note scroll case passed. No deployment or distribution is claimed.
