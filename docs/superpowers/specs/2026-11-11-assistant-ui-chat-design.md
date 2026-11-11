@@ -12,7 +12,7 @@ The conversation should make reading a reply easy and acting on a request delibe
 
 ## Experience
 
-Use the existing system font, white paper, ink #252a28, sage #375a4b, muted #66736b and line #e3e8e3. Assistant replies are open, readable content; human messages have quiet contained bubbles. A narrow reading column and grouped action row establish hierarchy. Sources open exact original versions. Copy, Reply and Share remain deliberate local actions.
+Use the existing system font, white paper, ink #252a28, sage #375a4b, muted #66736b and line #e3e8e3. Under the owner's November 11 follow-up, assistant replies have a pale paper surface, a light sage-gray border, rounded corners and inset content; human messages have quiet contained bubbles. The assistant's frame groups its identity, reply, sources and actions, while standalone tool events keep their existing cards. A narrow reading column and grouped action row establish hierarchy. Sources open exact original versions. Copy, Reply and Share remain deliberate local actions.
 
 Tool cards show the connected service, exact tool name, state and human-readable argument values. Exact JSON remains inspectable. Pending requests show Allow once and Decline. Running, completed, declined, failed and uncertain outcomes use text as well as icons. A failed decision preserves its first choice and idempotency key for retry. An uncertain tool outcome never offers an automatic rerun. Tool events never create human messages.
 

@@ -7,6 +7,7 @@
 .aui-thread { max-width: 720px; margin: 0 auto; min-width: 0; color: var(--aui-ink); font-family: var(--tormie-font-sans); }
 .connected-app #messageList .aui-message { display: block; width: 100%; max-width: 100%; border: 0; border-radius: 0; box-shadow: none; background: transparent; padding: 0; margin: 0 0 30px; min-width: 0; }
 .connected-app #messageList .aui-message.user { width: fit-content; max-width: 85%; margin-left: auto; padding: 14px 18px 8px; background: #f3f5f2; border-radius: 18px 18px 5px 18px; }
+.connected-app #messageList .aui-message.assistant { width: calc(100% - 24px); padding: 18px 20px 12px; border: 1px solid #dfe6da; border-radius: 18px 18px 18px 6px; background: #fcfdfb; box-shadow: 0 2px 8px #25372c04; }
 .aui-message-author { display: flex; align-items: center; gap: 9px; color: var(--aui-ink); font-size: 13px; font-weight: 600; line-height: 28px; margin-bottom: 10px; }
 .aui-message.user .aui-message-author { color: var(--aui-muted); font-size: 11px; line-height: 18px; margin-bottom: 6px; }
 .aui-message-author time { color: var(--aui-muted); font-size: 11px; font-weight: 400; margin-left: 2px; }
@@ -115,6 +116,7 @@
   .connected-app #conversationPane #messageForm { padding: 8px 14px max(12px, env(safe-area-inset-bottom)); }
   .aui-message-content { font-size: 14px; }
   .connected-app #messageList .aui-message.user { max-width: 91%; padding: 12px 14px 6px; }
+  .connected-app #messageList .aui-message.assistant { width: calc(100% - 10px); padding: 14px 15px 10px; border-radius: 16px 16px 16px 5px; }
   .connected-app #messageList .aui-tool { padding: 14px; }
   .aui-icon-button, .aui-more-actions > summary { width: 40px; height: 40px; }
   .aui-arguments dl > div { grid-template-columns: minmax(65px, 27%) minmax(0, 1fr); gap: 8px; }
