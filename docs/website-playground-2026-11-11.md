@@ -1,6 +1,15 @@
 # Interactive website refinement — November 11, 2026
 
-Status: implemented and verified locally against the built website Worker. Public publication is a separate final step; this record does not claim the new assets are live.
+Status: the owner authorized publication after the initial preview, then requested the focused case described below. Updated local acceptance is complete; public verification is recorded separately after deployment.
+
+## Focused case, following owner feedback
+
+The homepage now tells one complete story: a saved idea for a photo essay, two selected earlier notes, inspectable source-based work and an editable/downloadable Markdown outline. Four chapter controls support direct navigation, finite autoplay, pause and replay. A ten-minute variation retains its own confirmed edits; returning to the full variation preserves its edits too. Slow iframe startup retains the visitor's requested chapter/playback intent. The original thought and cited versions remain unchanged.
+
+The tutorial footer, visible list headings and old static conversation section were removed. The case window is capped at 1,120 CSS pixels with a 620-pixel desktop interior; mobile uses a single reading surface per chapter. It remains an explicitly labeled authored example, not a live-model or native-runtime claim. The direct Web and Mac sandbox routes remain available independently.
+
+Updated acceptance: website suite **21/21 passed**; root source checks passed. A parallel root run hit a 30-second existing MCP-onboarding browser wait; the complete serial rerun passed **471 tests, zero failures, one existing optional skip**. Built-Worker browser checks passed the whole animation, source reads, saved-original invariance, smaller output, actual Markdown download/edit, pause/resume, expansion/Escape, platform keyboard navigation, 320/390/768/1440 layouts and reduced motion, with no application errors or network API calls. Independent review found delayed-load intent loss and variant edit loss; both were reproduced and corrected, then passed their browser regressions. The earlier acceptance below records the initial sandbox iteration.
+
 
 ## Visitor experience
 

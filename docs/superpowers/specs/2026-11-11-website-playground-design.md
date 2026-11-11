@@ -2,6 +2,11 @@
 
 Status: owner-requested website refinement; implementation choices below are the builder's calls. Browser previews are separate from native release acceptance.
 
+## Owner correction and publication authorization
+
+After viewing the working sandbox, the owner authorized public publication and requested a focused animated case instead of a generic workspace tutorial. Remove the instruction footer, redundant “All records”/“All notes” headings and the duplicate static conversation. The primary case now runs from a saved photo-essay thought through three inspectable original sources and observable Agent activity to a concrete outline. Its full and ten-minute variants are editable and downloadable. Use one proportioned product window, four meaningful chapter controls and finite playback; no fake provider execution, continuous loop or private account access. The visible illustrative-run disclosure opens the fictional-data/no-model explanation. Earlier approaches below record the initial prototype and are superseded where this correction differs.
+
+
 The website should explain Tormie by letting a visitor use it. Preserve the folded-paper identity, existing iPhone illustration and early-access intake. Lead with a working Web workspace, add a browser recreation of the local Mac preview, and connect the paper-world interaction to three everyday examples.
 
 ## Approach

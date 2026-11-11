@@ -123,13 +123,14 @@
       </section>
 
       <section id="playground" class="playground-section section-pad" aria-labelledby="playground-title">
-        <div class="playground-intro"><div><p><span class="status-dot"></span>A working little space. No sign-in.</p><h2 id="playground-title">Make yourself<br /><em>at home.</em></h2></div><p>A thought saved. An original revisited.<br />A conversation you choose to begin.<br />Try the small things that make Tormie yours.</p></div>
-        <div class="playground-options"><div class="platform-tabs" role="tablist" aria-label="Try a platform"><button type="button" id="platform-web" data-platform="web" role="tab" aria-selected="true" aria-controls="sample-web"><svg viewBox="0 0 20 18" aria-hidden="true"><rect x="1" y="1" width="18" height="15" rx="3"/><path d="M1 5h18M5 3h.1M8 3h.1"/></svg>Web</button><button type="button" id="platform-mac" data-platform="mac" role="tab" aria-selected="false" aria-controls="sample-mac" tabindex="-1"><svg viewBox="0 0 20 18" aria-hidden="true"><rect x="2" y="1" width="16" height="11" rx="2"/><path d="M10 12v4M5 16h10"/></svg>macOS</button></div><span class="platform-disclosure" id="platform-state">Real Web client · sample session</span></div>
-        <dialog open id="expanded-playground" class="playground-dialog" aria-label="Interactive Tormie playground">
-        <div class="product-window" data-platform="web"><div class="product-window-chrome"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="window-location">Tormie for Web</span><div class="window-tools"><button type="button" id="reset-playground" aria-label="Reset current example" title="Reset current example"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6a7 7 0 1 1-1 7M4 2v5h5"/></svg></button><button type="button" id="expand-playground" aria-label="Expand playground" aria-expanded="false" title="Expand or close playground"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
-        <iframe id="sample-web" data-sample-platform="web" title="Interactive Tormie Web workspace with synthetic notes" loading="lazy" referrerpolicy="no-referrer"></iframe><iframe id="sample-mac" data-sample-platform="mac" title="Interactive browser recreation of the local Tormie Mac preview" loading="lazy" referrerpolicy="no-referrer" hidden></iframe>
-        <div class="playground-window-foot"><p id="playground-hint">Write a thought and save it. Open a note’s menu to reference its original in a conversation.</p><span class="sample-local">Stays in this example</span></div></div></dialog>
-        <div class="example-choices" role="group" aria-label="Choose an example session"><button type="button" data-example="walk" aria-pressed="true"><span>A moment to keep</span><strong>The long way home</strong><small>A walk, a little light, a thought worth saving.</small></button><button type="button" data-example="read" aria-pressed="false"><span>A place to begin</span><strong>Room for two pages</strong><small>Return to an intention, in your own words.</small></button><button type="button" data-example="make" aria-pressed="false"><span>An idea to follow</span><strong>Something taking shape</strong><small>Bring an original into a conversation.</small></button></div><p class="example-reset-note">Fictional notes and scripted replies. Switching examples or reloading starts a fresh session. Nothing is sent to a model.</p>
+        <span id="demo" aria-hidden="true"></span>
+        <div class="playground-intro"><h2 id="playground-title">A passing thought.<br /><em>A place to start.</em></h2><div class="platform-tabs" role="tablist" aria-label="Case presentation"><button type="button" id="platform-web" data-platform="web" role="tab" aria-selected="true" aria-controls="sample-web">Web</button><button type="button" id="platform-mac" data-platform="mac" role="tab" aria-selected="false" aria-controls="sample-mac" tabindex="-1">macOS</button></div></div>
+        <dialog open id="expanded-playground" class="playground-dialog" aria-label="A thought becomes a photo essay">
+          <div class="product-window" data-platform="web"><div class="product-window-chrome"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="window-location">Tormie for Web</span><div class="window-tools"><button type="button" id="reset-playground" aria-label="Replay from the beginning"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6a7 7 0 1 1-1 7M4 2v5h5"/></svg></button><button type="button" id="expand-playground" aria-label="Expand case" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg></button></div></div>
+            <iframe id="sample-web" data-sample-platform="web" title="A thought becomes a photo essay: Web case" loading="lazy" referrerpolicy="no-referrer"></iframe><iframe id="sample-mac" data-sample-platform="mac" title="A thought becomes a photo essay: Mac case preview" loading="lazy" referrerpolicy="no-referrer" hidden></iframe>
+            <nav class="story-chapters" aria-label="Case chapters"><button type="button" id="play-story" aria-label="Play the case" data-playing="false"><svg class="story-play-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 3 8 5-8 5z" fill="currentColor"/></svg><svg class="story-pause-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zm5 0h3v10H9z" fill="currentColor"/></svg></button><button type="button" data-story-chapter="0" aria-current="step"><span>01</span>The thought</button><button type="button" data-story-chapter="1" aria-current="false"><span>02</span>The connection</button><button type="button" data-story-chapter="2" aria-current="false"><span>03</span>The work</button><button type="button" data-story-chapter="3" aria-current="false"><span>04</span>The result</button></nav>
+          </div>
+        </dialog>
       </section>
 
       <section id="why" class="capture-section section-pad">
@@ -423,163 +424,12 @@
         </div>
       </section>
 
-      <section id="demo" class="demo-section section-pad">
-        <div class="section-topline">
-          <span class="chapter">02 — A THREAD TO COME BACK TO</span
-          ><span class="demo-disclosure"
-            >Interactive, scripted demo · stays in this page</span
-          >
-        </div>
-        <div class="demo-heading">
-          <h2>A little distance.<br /><em>A new perspective.</em></h2>
-          <p>
-            Come back to what you saved.<br />Bring a note into the
-            conversation.<br />See the original behind the reply.
-          </p>
-        </div>
-        <div
-          class="demo-workspace"
-          aria-label="Interactive Tormie demonstration"
-        >
-          <div class="demo-sidebar">
-            <div class="demo-brand">
-              <img
-                src="/assets/companion-small.webp"
-                alt=""
-                width="35"
-                height="35"
-              /><span>Your little space</span>
-            </div>
-            <div class="demo-sidebar-label">A FEW MOMENTS</div>
-            <div
-              class="demo-note-list"
-              role="tablist"
-              aria-label="Example original records"
-              aria-orientation="vertical"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected="true"
-                id="record-walk"
-                aria-controls="demo-conversation"
-                data-record="walk"
-              >
-                <span class="demo-note-date">THURSDAY · 18:42</span
-                ><span>The long way home</span
-                ><small>#ordinary-days</small></button
-              ><button
-                type="button"
-                role="tab"
-                aria-selected="false"
-                id="record-work"
-                aria-controls="demo-conversation"
-                data-record="work"
-                tabindex="-1"
-              >
-                <span class="demo-note-date">MONDAY · 09:15</span
-                ><span>Before the noise</span
-                ><small>#a-little-space</small></button
-              ><button
-                type="button"
-                role="tab"
-                aria-selected="false"
-                id="record-make"
-                aria-controls="demo-conversation"
-                data-record="make"
-                tabindex="-1"
-              >
-                <span class="demo-note-date">SATURDAY · 11:03</span
-                ><span>Making something small</span
-                ><small>#things-i-love</small>
-              </button>
-            </div>
-            <div class="demo-sidebar-foot">
-              <span class="status-dot"></span>Examples, never private notes.
-            </div>
-          </div>
-          <div
-            id="demo-conversation"
-            class="demo-conversation"
-            role="tabpanel"
-            aria-labelledby="record-walk"
-          >
-            <div class="conversation-top">
-              <span>With Tormie</span
-              ><span class="tiny-label">EXAMPLE CONVERSATION</span>
-            </div>
-            <div class="conversation-content">
-              <div class="reference-card">
-                <span class="tiny-label">YOUR ORIGINAL · VERSION 1</span>
-                <p id="demo-original"></p>
-                <button class="source-link" type="button" data-open-source>
-                  Read the original <span aria-hidden="true">↗</span>
-                </button>
-              </div>
-              <div class="demo-question" id="demo-question"></div>
-              <div class="companion-reply">
-                <img
-                  src="/assets/companion-small.webp"
-                  alt=""
-                  width="34"
-                  height="34"
-                />
-                <div>
-                  <span class="reply-name"
-                    >Tormie <span>· illustrative interpretation</span></span
-                  >
-                  <p id="demo-answer"></p>
-                  <div class="reply-actions">
-                    <button type="button" data-open-source>
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <path
-                          d="M6 3H3v10h10V9M8 2h6v6M7 9l7-7"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.2"
-                        /></svg
-                      >1 original</button
-                    ><button type="button" id="correct-demo">
-                      Correct this
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <form id="correction-form" class="correction-form" hidden>
-                <label for="correction"
-                  >Your correction to this example interpretation</label
-                ><textarea id="correction" rows="3" maxlength="700"></textarea>
-                <div>
-                  <button class="button small" type="submit">
-                    Keep this correction</button
-                  ><button
-                    type="button"
-                    class="text-button"
-                    id="cancel-correction"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-              <p id="demo-notice" class="demo-notice" role="status"></p>
-            </div>
-            <div class="demo-bottom">
-              <span>Choose another moment to follow its thread.</span
-              ><span aria-hidden="true">↖</span>
-            </div>
-          </div>
-        </div>
-        <p class="demo-caption">
-          Your original stays intact. Tormie’s interpretation stays open to you.
-        </p>
-      </section>
-
       <section
         id="principles" class="principles-section section-pad"
         aria-labelledby="principles-title"
       >
         <div class="section-topline">
-          <span class="chapter">03 — A COMPANION, WITH BOUNDARIES</span
+          <span class="chapter">A COMPANION, WITH BOUNDARIES</span
           ><span class="fold-mark" aria-hidden="true">⌑</span>
         </div>
         <div class="principles-grid">
@@ -749,24 +599,6 @@
         ><span>© <span id="year">2026</span> Tormie</span>
       </div>
     </footer>
-    <dialog
-      id="source-dialog"
-      class="source-dialog"
-      aria-labelledby="source-title"
-    >
-      <div class="source-dialog-head">
-        <span class="tiny-label">THE ORIGINAL · VERSION 1</span
-        ><button type="button" id="close-source" aria-label="Close original">
-          ×
-        </button>
-      </div>
-      <h2 id="source-title"></h2>
-      <p id="source-text"></p>
-      <div class="source-provenance">
-        <span>Unchanged synthetic source</span
-        ><span>Separate from the interpretation</span>
-      </div>
-    </dialog>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

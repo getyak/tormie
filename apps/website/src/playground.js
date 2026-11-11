@@ -1,36 +1,53 @@
-/** Site controls never inspect, serialize or send a visitor's example content. */
-export function initPlayground(root, { onExample = () => {} } = {}) {
-  if (!root) return { dispose() {} };
+/** One authored case. The embedded example owns its local originals and outcome. */
+export function initPlayground(root, { onExample = () => {}, paused = false } = {}) {
+  if (!root) return { dispose() {}, setPaused() {} };
   const platforms = [...root.querySelectorAll('button[data-platform]')];
-  const cases = [...root.querySelectorAll('[data-example]')];
+  const chapters = [...root.querySelectorAll('[data-story-chapter]')];
   const frames = [...root.querySelectorAll('iframe')];
-  const windowShell = root.querySelector('.product-window');
+  const shell = root.querySelector('.product-window');
   const expand = root.querySelector('#expand-playground');
   const dialog = root.querySelector('#expanded-playground');
-  let activePlatform = 'web', activeCase = 'walk', loaded = false;
+  const playButton = root.querySelector('#play-story');
   const listeners = [];
-  const on = (target, name, callback) => { target.addEventListener(name, callback); listeners.push(() => target.removeEventListener(name, callback)); };
-  function loadFrame(frame) {
-    if (!frame.hasAttribute('src')) frame.src = `/playground/?platform=${frame.dataset.samplePlatform}&case=${activeCase}`;
+  const pending = new Map();
+  let platform = 'web', stage = paused ? 3 : 0, playing = false, visible = false, started = false, motionPaused = paused;
+  const on = (target, name, fn) => { target.addEventListener(name, fn); listeners.push(() => target.removeEventListener(name, fn)); };
+  const currentFrame = () => frames.find(frame => frame.dataset.samplePlatform === platform);
+  function command(action, extra = {}, frame = currentFrame()) {
+    if (frame?.dataset.ready === 'true') frame.contentWindow.postMessage({ type: 'tormie:story-command', action, ...extra }, location.origin);
   }
-  function selectPlatform(platform) {
-    activePlatform = platform;
-    platforms.forEach(button => { const active = button.dataset.platform === platform; button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; });
-    for (const frame of frames) {
-      frame.hidden = frame.dataset.samplePlatform !== platform;
-      if (!frame.hidden) loadFrame(frame);
-    }
-    windowShell.dataset.platform = platform;
+  function paint() {
+    playButton.disabled = motionPaused;
+    chapters.forEach(button => {
+      const selected = Number(button.dataset.storyChapter) === stage;
+      button.setAttribute('aria-current', selected ? 'step' : 'false');
+      button.dataset.complete = String(Number(button.dataset.storyChapter) < stage);
+    });
+    playButton.dataset.playing = String(playing);
+    playButton.setAttribute('aria-label', playing ? 'Pause the case' : stage === 3 ? 'Replay the case' : 'Play the case');
+    playButton.title = playing ? 'Pause' : stage === 3 ? 'Replay' : 'Play';
+    root.dataset.storyStage = String(stage);
+  }
+  function load(frame) {
+    if (!frame.hasAttribute('src')) frame.src = `/playground/?story=1&platform=${frame.dataset.samplePlatform}&chapter=${stage}`;
+  }
+  function selectPlatform(next) {
+    command('pause');
+    platform = next;
+    platforms.forEach(button => { const selected = button.dataset.platform === platform; button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1; });
+    frames.forEach(frame => { frame.hidden = frame.dataset.samplePlatform !== platform; });
+    shell.dataset.platform = platform;
     root.querySelector('#window-location').textContent = platform === 'web' ? 'Tormie for Web' : 'Tormie on Mac';
-    root.querySelector('#platform-state').textContent = platform === 'web' ? 'Real Web client · sample session' : 'Local Mac preview · browser recreation';
-    root.querySelector('#playground-hint').textContent = platform === 'web' ? 'Write a thought and save it. Open a note’s menu to reference its original in a conversation.' : 'Save a thought, then choose “Discuss with Tormie” to try a source-linked example analysis.';
+    const frame = currentFrame();
+    if (frame.dataset.ready !== 'true') pending.set(frame, { stage, play: false });
+    load(frame);
+    command('seek', { stage });
+    playing = false; paint();
   }
-  function selectCase(key) {
-    if (!['walk', 'read', 'make'].includes(key)) return;
-    activeCase = key;
-    cases.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.example === key)));
-    for (const frame of frames) if (frame.hasAttribute('src')) frame.src = `/playground/?platform=${frame.dataset.samplePlatform}&case=${key}`;
-    onExample(key);
+  function seek(next) {
+    started = true; stage = next; playing = false;
+    if (currentFrame().dataset.ready !== 'true') pending.set(currentFrame(), { stage, play: false });
+    load(currentFrame()); command('seek', { stage }); paint();
   }
   platforms.forEach((button, index) => {
     on(button, 'click', () => selectPlatform(button.dataset.platform));
@@ -42,45 +59,62 @@ export function initPlayground(root, { onExample = () => {} } = {}) {
       if (target) { event.preventDefault(); target.focus(); selectPlatform(target.dataset.platform); }
     });
   });
-  cases.forEach(button => on(button, 'click', () => selectCase(button.dataset.example)));
-  on(root.querySelector('#reset-playground'), 'click', () => { frames.find(frame => frame.dataset.samplePlatform === activePlatform).src = `/playground/?platform=${activePlatform}&case=${activeCase}`; });
+  chapters.forEach(button => on(button, 'click', () => seek(Number(button.dataset.storyChapter))));
+  on(playButton, 'click', () => {
+    started = true;
+    if (motionPaused) return;
+    if (currentFrame().dataset.ready !== 'true') {
+      playing = !playing;
+      pending.set(currentFrame(), { stage, play: playing });
+      load(currentFrame()); paint();
+    } else command(playing ? 'pause' : 'play');
+  });
+  on(root.querySelector('#reset-playground'), 'click', () => { seek(0); if (!motionPaused) command('play'); });
   on(expand, 'click', () => {
     if (dialog.matches(':modal')) { dialog.close(); return; }
-    const scroll = window.scrollY;
-    dialog.close();
-    dialog.showModal();
-    dialog.dataset.expanded = 'true';
+    dialog.dataset.scroll = String(window.scrollY);
+    dialog.close(); dialog.showModal(); dialog.dataset.expanded = 'true';
     document.body.classList.add('playground-expanded');
-    expand.setAttribute('aria-label', 'Close expanded playground');
-    expand.setAttribute('aria-expanded', 'true');
-    expand.focus();
-    dialog.dataset.scroll = String(scroll);
+    expand.setAttribute('aria-label', 'Close expanded case'); expand.setAttribute('aria-expanded', 'true'); expand.focus();
   });
   on(dialog, 'close', () => {
     if (dialog.open) return;
-    delete dialog.dataset.expanded;
-    dialog.show();
-    document.body.classList.remove('playground-expanded');
-    expand.setAttribute('aria-label', 'Expand playground');
-    expand.setAttribute('aria-expanded', 'false');
-    window.scrollTo({ top: Number(dialog.dataset.scroll) || 0, behavior: 'instant' });
-    expand.focus({ preventScroll: true });
+    delete dialog.dataset.expanded; dialog.show(); document.body.classList.remove('playground-expanded');
+    expand.setAttribute('aria-label', 'Expand case'); expand.setAttribute('aria-expanded', 'false');
+    window.scrollTo({ top: Number(dialog.dataset.scroll) || 0, behavior: 'instant' }); expand.focus({ preventScroll: true });
   });
-  // A dialog owns its embedded keyboard context; let Escape also work from it.
   on(window, 'message', event => {
-    if (event.origin !== location.origin || !frames.some(frame => event.source === frame.contentWindow)) return;
-    if (event.data?.type === 'tormie:sample-ready') { root.dataset.sampleReady = 'true'; }
+    if (event.origin !== location.origin) return;
+    const frame = frames.find(item => event.source === item.contentWindow);
+    if (!frame) return;
     if (event.data?.type === 'tormie:sample-escape' && dialog.matches(':modal')) dialog.close();
+    if (event.data?.type === 'tormie:sample-ready') {
+      frame.dataset.ready = 'true';
+      command('motion', { paused: motionPaused }, frame);
+      const intent = pending.get(frame);
+      pending.delete(frame);
+      if (intent) {
+        command('seek', { stage: intent.stage }, frame);
+        if (intent.play && frame === currentFrame() && visible && !motionPaused) command('play', {}, frame);
+      } else if (frame === currentFrame() && visible && !started && !motionPaused) { started = true; command('play'); }
+    }
+    if (event.data?.type === 'tormie:story-state' && frame === currentFrame() && Number.isInteger(event.data.stage) && event.data.stage >= 0 && event.data.stage <= 3) {
+      if (frame.dataset.ready !== 'true' && pending.has(frame)) return;
+      stage = event.data.stage; playing = event.data.playing === true; paint();
+    }
   });
-  const observer = new IntersectionObserver(entries => {
-    if (loaded || !entries.some(entry => entry.isIntersecting)) return;
-    loaded = true; selectPlatform(activePlatform); observer.disconnect();
-  }, { rootMargin: '450px' });
-  observer.observe(root);
-  // Keep direct anchor entries usable, including browsers without scroll animation.
-  on(window, 'hashchange', () => { if (location.hash === '#playground') { loaded = true; selectPlatform(activePlatform); } });
+  const loadObserver = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) { load(currentFrame()); loadObserver.disconnect(); } }, { rootMargin: '400px' });
+  loadObserver.observe(root);
+  const viewObserver = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    if (!visible) command('pause');
+    else if (!started && !motionPaused) { load(currentFrame()); if (currentFrame().dataset.ready === 'true') { started = true; command('play'); } }
+  }, { threshold: .3 });
+  viewObserver.observe(shell);
+  paint();
   return {
-    selectCase,
-    dispose() { observer.disconnect(); listeners.forEach(remove => remove()); },
+    selectCase(key) { seek(({ walk: 0, read: 1, make: 3 })[key] ?? 0); onExample(key); },
+    setPaused(value) { motionPaused = Boolean(value); frames.forEach(frame => command('motion', { paused: motionPaused }, frame)); if (motionPaused) { stage = 3; playing = false; paint(); } },
+    dispose() { command('pause'); loadObserver.disconnect(); viewObserver.disconnect(); listeners.forEach(remove => remove()); },
   };
 }

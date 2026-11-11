@@ -21,6 +21,7 @@ export default defineConfig({
         .replaceAll("$('#accountButton').onclick = account", "$('#accountButton').onclick = () => dialog('About this example', '<p>This is a sample workspace. Notes stay in this browser session and reset when you reload. Replies are scripted examples.</p>')")
         .replaceAll('onAccount: account,', "onAccount: () => dialog('About this example', '<p>This is a sample workspace. Notes stay in this browser session and reset when you reload. Replies are scripted examples.</p>'),");
       if (id.endsWith('/workspace-composer.mjs')) return code.replaceAll('Uses only typed text, after saving.', 'Shows a fixed example. No model call.');
+      if (id.endsWith('/workspace-cards.mjs')) return code.replaceAll("title.textContent = 'All records';", "title.textContent = ''; title.hidden = true;");
       if (id.endsWith('/companion.js')) return code.replaceAll(/\/design\/assets\/tormie\/[^'`]+\.png/g, '/assets/companion-small.webp');
     },
   }],

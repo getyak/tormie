@@ -26,6 +26,7 @@ function applyMotion() {
   );
   scene?.setPaused(motionPaused);
   phoneExperience?.setPaused(motionPaused);
+  playground?.setPaused(motionPaused);
   motionContext?.revert();
   motionContext = null;
   if (motionPaused) return;
@@ -58,7 +59,7 @@ function applyMotion() {
       },
     });
     for (const section of document.querySelectorAll(
-      ".capture-section, .demo-section, .principles-section, .access-section",
+      ".capture-section, .principles-section, .access-section",
     )) {
       gsap.from(
         section.querySelectorAll(
@@ -75,18 +76,6 @@ function applyMotion() {
         },
       );
     }
-    gsap.from(".demo-workspace", {
-      y: 65,
-      scale: 0.96,
-      duration: 1.2,
-      ease: "power3.out",
-      scrollTrigger: {
-        trigger: ".demo-workspace",
-        start: "top 88%",
-        once: true,
-      },
-      clearProps: "transform",
-    });
   });
 }
 motionButton.addEventListener("click", () => {
@@ -144,7 +133,7 @@ function selectSceneMode(mode) {
   $("#scene-description").textContent = ({ capture: "A thought has a place to land.", connect: "Separate moments. A thread you can follow.", return: "The original is always here to return to." })[mode];
   scene?.setMode(mode);
 }
-playground = initPlayground($("#playground"), { onExample: key => {
+playground = initPlayground($("#playground"), { paused: motionPaused, onExample: key => {
   selectSceneMode(key === "walk" ? "capture" : key === "read" ? "return" : "connect");
 } });
 for (const button of document.querySelectorAll("[data-scene-mode]")) button.addEventListener("click", async () => {
@@ -273,108 +262,6 @@ for (const button of document.querySelectorAll("[data-phone-capture]")) {
 }
 keyboardTabs("[data-capture]", false, (tab) =>
   renderCapture(tab.dataset.capture),
-);
-
-const records = {
-  walk: {
-    title: "The long way home",
-    original:
-      "I took the long way home today. No headphones, no shortcut. The light on the buildings was worth the extra fifteen minutes.",
-    question: "What felt different about today?",
-    answer:
-      "You gave yourself a little unclaimed time. It might be the slower pace, or simply noticing something you normally walk past. Does that feel true to you?",
-  },
-  work: {
-    title: "Before the noise",
-    original:
-      "An hour in the morning before I open messages. Just a notebook, a window, and one thing I actually want to make. I would like more days to start this way.",
-    question: "What am I making room for?",
-    answer:
-      "There’s a small boundary in this note: a little time for your own attention before anyone else needs it. The notebook seems less like a system and more like permission to begin.",
-  },
-  make: {
-    title: "Making something small",
-    original:
-      "Made a tiny paper bird with my niece. Completely uneven wings. We spent an hour making it fly from the kitchen table. I forgot to look at my phone.",
-    question: "What would I like to keep from this?",
-    answer:
-      "Maybe the uneven wings belong in the memory too. You made something together, and it didn’t need to turn out perfectly to take up the whole afternoon. I could be reading too much into it — you get to decide.",
-  },
-};
-const corrections = new Map();
-let activeRecord = "walk";
-function renderRecord(key) {
-  activeRecord = key;
-  const record = records[key];
-  $("#demo-original").textContent = record.original;
-  $("#demo-question").textContent = record.question;
-  $("#demo-answer").textContent = corrections.get(key) || record.answer;
-  $("#correction-form").hidden = true;
-  $("#demo-notice").textContent = corrections.has(key)
-    ? "Your local example correction is kept. The original is unchanged."
-    : "";
-  $("#demo-conversation").setAttribute("aria-labelledby", `record-${key}`);
-  for (const tab of document.querySelectorAll("[data-record]")) {
-    const selected = tab.dataset.record === key;
-    tab.setAttribute("aria-selected", String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-  }
-  if (!motionPaused)
-    gsap.fromTo(
-      ".conversation-content > :not(form)",
-      { opacity: 0.45, y: 6 },
-      { opacity: 1, y: 0, duration: 0.35, stagger: 0.025, clearProps: "all" },
-    );
-}
-for (const tab of document.querySelectorAll("[data-record]"))
-  tab.addEventListener("click", () => renderRecord(tab.dataset.record));
-keyboardTabs("[data-record]", true, (tab) => renderRecord(tab.dataset.record));
-renderRecord("walk");
-const sourceDialog = $("#source-dialog");
-for (const button of document.querySelectorAll("[data-open-source]"))
-  button.addEventListener("click", () => {
-    $("#source-title").textContent = records[activeRecord].title;
-    $("#source-text").textContent = records[activeRecord].original;
-    sourceDialog.showModal();
-  });
-$("#close-source").addEventListener("click", () => sourceDialog.close());
-sourceDialog.addEventListener("click", (event) => {
-  if (event.target === sourceDialog) {
-    const box = sourceDialog.getBoundingClientRect();
-    if (
-      event.clientX < box.left ||
-      event.clientX > box.right ||
-      event.clientY < box.top ||
-      event.clientY > box.bottom
-    )
-      sourceDialog.close();
-  }
-});
-$("#correct-demo").addEventListener("click", () => {
-  $("#correction-form").hidden = false;
-  $("#correction").setCustomValidity("");
-  $("#correction").value =
-    corrections.get(activeRecord) || records[activeRecord].answer;
-  $("#correction").focus();
-});
-$("#cancel-correction").addEventListener("click", () => {
-  $("#correction-form").hidden = true;
-  $("#correct-demo").focus();
-});
-$("#correction-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const value = $("#correction").value.trim();
-  if (!value) {
-    $("#correction").setCustomValidity("Add a correction, or choose Cancel.");
-    $("#correction").reportValidity();
-    return;
-  }
-  corrections.set(activeRecord, value);
-  renderRecord(activeRecord);
-  $("#correct-demo").focus();
-});
-$("#correction").addEventListener("input", () =>
-  $("#correction").setCustomValidity(""),
 );
 
 const form = $("#access-form");
