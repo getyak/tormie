@@ -1,5 +1,13 @@
 # Tormie API v1 implementation contract
 
+## November 11 record reply reads (local implementation)
+
+`GET /records?include_replies=true` adds `reply_summaries` for only that original page. Each summary contains `record_id`, completed-reply `count`, `latest_message_id` and `latest_created_at`. Ordinary record pages retain their existing shape and scope. The opt-in additionally requires `messages:read`.
+
+`GET /record-replies?record_ids=id1,id2` refreshes summaries for at most 100 distinct UUIDs. It requires `records:read` and `messages:read`, skips deleted/unavailable/foreign originals without exposing their existence, and returns no source text. `GET /records/:id/replies?limit=60&cursor=...` requires both scopes and an existing owned original; it returns `{messages,next_cursor,conversation_id}` with the ordinary provenance redaction and a maximum page size of 100. Paging uses the descending `(created_at,id)` pair.
+
+These reads follow the existing primary Tormie conversation. They include completed assistant messages with an explicit source pointing to the original, deduplicate multiple versions/references within one message, and exclude user messages, incomplete work, other conversations and separately stored Memory provenance. They do not start a run, create a conversation message or change an original. Native counts can combine this historical snapshot with known newer completed messages. Messages in this contract remain append-only; future message-deletion support must also revise the snapshot-merging rule. Service deployment is separate from these source changes.
+
 ## November 5 message reactions (source implementation; deployment pending)
 
 - `GET /config.capabilities.message_reactions` advertises the additive contract.

@@ -170,7 +170,10 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var publishedRecordCalendar: Calendar?
   init(cache: WorkspaceDisk = WorkspaceDisk(), chatFiles: ChatMediaStore? = nil) {
     self.cache = cache; self.chatFiles = chatFiles ?? ChatMediaStore(root: cache.chatDraftRoot)
+    recordTagScope.onReplyPage = { [weak self] page in self?.receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id)) }
   }
+  @ObservationIgnored private var recordReplyRefreshIDs: Set<String> = []
+  @ObservationIgnored private var recordReplyRefreshSession: UUID?
   @ObservationIgnored private var diskRevision = 0
   @ObservationIgnored private var generation = UUID()
   @ObservationIgnored private var activation: UUID?
@@ -196,6 +199,88 @@ private struct SavedVoiceTextKey: Hashable {
     return state.messages.filter { $0.conversationID == primary || $0.conversationID == nil }
   }
   var pending: [QueuedCapture] { state?.pending.items ?? [] }
+  var recordReplyIndex: [String: RecordReplySummary] {
+    let cached = (state?.recordReplyMessages ?? [:]).values.flatMap { $0 }
+    return RecordReplySummary.index(messages: messages + cached, conversationID: state?.primaryConversationID, summaries: state?.recordReplySummaries ?? [:])
+  }
+  func isCurrentRecordReplyContext(_ context: RecordReplyContext) -> Bool {
+    guard activation == nil, generation == context.sessionID, state?.identity == context.owner,
+      let session, let url = URL(string: serverAddress) else { return false }
+    return (try? WorkspaceIdentity(baseURL: url, userID: session.user.id)) == context.owner
+  }
+  func receiveRecordReplySummaries(_ values: [RecordReplySummary]?, recordIDs: [String]) {
+    guard let values, state != nil else { return }
+    let ids = Set(recordIDs)
+    if state?.recordReplySummaries == nil { state?.recordReplySummaries = [:] }
+    let incoming = Dictionary(values.filter { ids.contains($0.recordID) && $0.count > 0 }.map { ($0.recordID, $0) }, uniquingKeysWith: { _, last in last })
+    for id in ids {
+      let summary = incoming[id] ?? RecordReplySummary(recordID: id, count: 0, latestMessageID: "")
+      // Saved messages in a live conversation are append-only. Reject a page
+      // captured before a newer completed-reply snapshot, including tag pages.
+      if let current = state?.recordReplySummaries?[id] {
+        if current.count > summary.count { continue }
+        if current.count == summary.count, let date = current.latestCreatedAt,
+          summary.latestCreatedAt == nil || date > summary.latestCreatedAt! { continue }
+      }
+      state?.recordReplySummaries?[id] = summary
+    }
+  }
+  func cachedRecordReplies(_ context: RecordReplyContext) -> [ServiceMessage] {
+    guard isCurrentRecordReplyContext(context), let conversation = state?.primaryConversationID else { return [] }
+    var unique: [String: ServiceMessage] = [:]
+    for message in (state?.recordReplyMessages?[context.record.id] ?? []) + messages
+    where message.role == "assistant" && (message.status == nil || message.status == "complete")
+      && message.conversationID == conversation && (message.sources ?? []).contains(where: { $0.recordID == context.record.id }) {
+      unique[message.id] = message
+    }
+    return unique.values.sorted { $0.createdAt > $1.createdAt || ($0.createdAt == $1.createdAt && $0.id > $1.id) }
+  }
+  func loadRecordReplies(_ context: RecordReplyContext, cursor: String? = nil) async throws -> MessagePage {
+    guard isCurrentRecordReplyContext(context), let client, let conversation = state?.primaryConversationID else { throw CancellationError() }
+    if state?.recordReplySummaries == nil {
+      return MessagePage(messages: cachedRecordReplies(context), nextCursor: nil, conversationID: conversation)
+    }
+    let page = try await client.recordReplies(context.record.id, cursor: cursor)
+    guard isCurrentRecordReplyContext(context), !Task.isCancelled else { throw CancellationError() }
+    guard page.conversationID == conversation, page.messages.allSatisfy({ message in
+      message.conversationID == conversation && message.role == "assistant" && message.status == "complete"
+        && (message.sources ?? []).contains { $0.recordID == context.record.id }
+    }) else { throw WorkspaceError.invalidResponse }
+    if state?.recordReplyMessages == nil { state?.recordReplyMessages = [:] }
+    state?.recordReplyMessages?[context.record.id] = Array(RecordReplyTimeline.merging(cachedRecordReplies(context), with: page.messages).prefix(200))
+    try? await persist()
+    guard isCurrentRecordReplyContext(context), !Task.isCancelled else { throw CancellationError() }
+    return page
+  }
+  func markRecordReplyRead(messageID: String, context: RecordReplyContext) async {
+    guard isCurrentRecordReplyContext(context), recordReplyIndex[context.record.id]?.latestMessageID == messageID,
+      state?.recordReplyReadIDs?[context.record.id] != messageID else { return }
+    if state?.recordReplyReadIDs == nil { state?.recordReplyReadIDs = [:] }
+    state?.recordReplyReadIDs?[context.record.id] = messageID
+    do { try await persist() } catch { /* The saved reply remains readable; a later checkpoint can retain the dot state. */ }
+  }
+  @discardableResult func continueRecordReply(_ message: ServiceMessage, context: RecordReplyContext) -> Bool {
+    guard isCurrentRecordReplyContext(context), message.canPrepareReply, message.role == "assistant",
+      let primary = state?.primaryConversationID, message.conversationID == primary,
+      (message.sources ?? []).contains(where: { $0.recordID == context.record.id }) else { return false }
+    applyMessages([message])
+    conversationTargetMessageID = message.id
+    onboarding.choosePage(1)
+    conversationEntryRevision += 1
+    return true
+  }
+  private func refreshRecordReplySummaries() async {
+    guard state?.recordReplySummaries != nil, let client, !recordReplyRefreshIDs.isEmpty,
+      recordReplyRefreshSession == generation else { return }
+    let stamp = generation
+    let ids = Array(recordReplyRefreshIDs.prefix(100))
+    do {
+      let summaries = try await client.recordReplySummaries(ids)
+      guard stamp == generation, !Task.isCancelled else { return }
+      receiveRecordReplySummaries(summaries, recordIDs: ids)
+      recordReplyRefreshIDs.subtract(ids)
+    } catch { /* Keep the IDs for the next foreground sync; retain cached replies. */ }
+  }
   var pendingMessages: [QueuedMessage] { state?.pendingMessages ?? [] }
   var savedPendingCount: Int {
     pending.filter { !committingCaptures.contains($0.id) }.count
@@ -497,6 +582,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard stamp == generation else { return }
       try await applyRecords(page.records)
       guard stamp == generation else { return }
+      receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id))
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
       try await prepareMessagePresentation(conversation.messages, client: client, generation: stamp)
@@ -590,6 +676,7 @@ private struct SavedVoiceTextKey: Hashable {
       })
       guard stamp == generation, state?.identity == identity, recordLoadID == requestID,
         query == attempt.query, nextRecordCursor == cursor, !Task.isCancelled else { return }
+      receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id))
       let previousTotal = totalRecords
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
@@ -1609,6 +1696,8 @@ private struct SavedVoiceTextKey: Hashable {
         guard generation == stamp, !syncPaused, !Task.isCancelled else { return }
         cursor = progress.cursor
         if progress.caughtUp {
+          await refreshRecordReplySummaries()
+          guard generation == stamp, !syncPaused, !Task.isCancelled else { return }
           if error == nil && pending.isEmpty && pendingMessages.isEmpty { notice = "Up to date" }
           await flush()
           if config?.capabilities.chatTools == true {
@@ -1729,7 +1818,13 @@ private struct SavedVoiceTextKey: Hashable {
       if records != prepared.records { state?.records = prepared.records }
       if recordFeed != prepared.snapshot { recordFeed = prepared.snapshot }
       publishedRecordCalendar = calendar
-      if !deleting.isEmpty { onRecordDeletion?(deleting) }
+      if !deleting.isEmpty {
+        recordReplyRefreshIDs.subtract(deleting)
+        for id in deleting {
+          state?.recordReplySummaries?[id] = nil; state?.recordReplyReadIDs?[id] = nil; state?.recordReplyMessages?[id] = nil
+        }
+        onRecordDeletion?(deleting)
+      }
       await recordTagScope.updateCache(prepared.records, calendar: calendar, deleting: deleting)
       return
     }
@@ -1786,6 +1881,12 @@ private struct SavedVoiceTextKey: Hashable {
     let primary = state?.primaryConversationID
     let values = values.filter { primary == nil || $0.conversationID == primary || $0.conversationID == nil }
     guard !values.isEmpty else { return }
+    if recordReplyRefreshSession != generation { recordReplyRefreshSession = generation; recordReplyRefreshIDs = [] }
+    if let known = state?.recordReplySummaries {
+      for value in values where value.role == "assistant" && value.status == "complete" {
+        recordReplyRefreshIDs.formUnion((value.sources ?? []).map(\.recordID).filter { known[$0] != nil })
+      }
+    }
     var map = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
     for var value in values {
       if let current = map[value.id], (current.reactionVersion ?? 0) > (value.reactionVersion ?? 0) {

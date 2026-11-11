@@ -67,6 +67,9 @@ build/media-preview-tests
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift Tests/RecordFeedTests.swift -o build/record-feed-tests
 build/record-feed-tests
 
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/RecordReplyTests.swift -o build/record-reply-tests
+build/record-reply-tests
+
 # Native Markdown structure and safe links, without remote media or models.
 xcrun swiftc ChatMarkdown.swift Tests/ChatMarkdownTests.swift -o build/chat-markdown-tests
 build/chat-markdown-tests

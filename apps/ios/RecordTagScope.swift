@@ -20,6 +20,7 @@ import Observation
   @ObservationIgnored private var requestID = UUID()
   @ObservationIgnored private var presentationID = UUID()
   @ObservationIgnored private let builder = RecordFeedBuilder()
+  @ObservationIgnored var onReplyPage: ((RecordPage) -> Void)?
 
   func bind(owner: WorkspaceIdentity?, client: ServiceClient?) {
     requestID = UUID(); presentationID = UUID()
@@ -75,6 +76,7 @@ import Observation
         await render()
         return
       }
+      onReplyPage?(page)
       results = page.records; total = page.total; nextCursor = page.nextCursor
       cache = RecordMerge.apply(existing: cache, incoming: page.records)
       cachedOnly = false; error = nil
@@ -102,6 +104,7 @@ import Observation
         error = "This service couldn’t confirm the tag filter. Your loaded results are still here."
         return
       }
+      onReplyPage?(page)
       results = RecordMerge.apply(existing: results, incoming: page.records)
       cache = RecordMerge.apply(existing: cache, incoming: page.records)
       total = page.total; nextCursor = page.nextCursor

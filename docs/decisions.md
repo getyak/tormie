@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-11 — Quiet reply indicators inside iOS card metadata
+
+The owner approved the reviewed top-right conversation symbol and explicitly declined reply previews and explanatory card copy. Reuse the existing metadata row and retain count only for multiple completed replies, with a subtle unread dot. Saved-reply inspection and exact-version sources live in a native sheet; Continue locates the existing primary conversation without sending or replacing drafts. Historical owner-scoped reads, account-bound reply caching and stale-summary protection support the entrance. This preserves the current single-primary-conversation iOS boundary; it does not introduce Agent chat switching. See [design](superpowers/specs/2026-11-11-record-replies-design.md). Local verification, service deployment and distribution remain distinct.
+
 ## 2026-11-08 — Separate Reference from conversation paging
 
 The owner identified the conflicting leftward card gestures and requested rightward Reference. Native Notes rows now use the leading action: in LTR, leftward motion on a closed card belongs to interactive conversation paging, while rightward motion reveals Reference or invokes it with a full native swipe. A revealed row still closes before a separate page gesture. Preserve semantic layout-direction handling, exact-version unsent references, typed drafts and menu/accessibility alternatives. This supersedes only the November 6 trailing-action direction; current evidence and remaining acceptance gates are in [the correction record](reference-paging-direction-2026-11-08.md) and [design](superpowers/specs/2026-11-08-reference-paging-direction-design.md).
