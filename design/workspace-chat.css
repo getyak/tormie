@@ -1,0 +1,127 @@
+/* Local assistant-ui components, using Tormie's paper/ink/sage vocabulary. */
+.connected-app #conversationPane { --aui-ink: #252a28; --aui-muted: #66736b; --aui-line: #e3e8e3; --aui-sage: #375a4b; background: #fff; }
+.connected-app #conversationPane .companion-heading { min-height: 76px; padding: 18px 28px; border-bottom: 1px solid #edf0ed; }
+.connected-app #conversationPane .companion-heading h2 { font-size: 16px; font-weight: 600; letter-spacing: -.025em; }
+.connected-app #conversationPane #messageScroller { padding: 24px 28px 28px; scroll-behavior: auto; overflow-anchor: none; }
+.connected-app #messageList { width: 100%; min-width: 0; }
+.aui-thread { max-width: 720px; margin: 0 auto; min-width: 0; color: var(--aui-ink); font-family: var(--tormie-font-sans); }
+.connected-app #messageList .aui-message { display: block; width: 100%; max-width: 100%; border: 0; border-radius: 0; box-shadow: none; background: transparent; padding: 0; margin: 0 0 30px; min-width: 0; }
+.connected-app #messageList .aui-message.user { width: fit-content; max-width: 85%; margin-left: auto; padding: 14px 18px 8px; background: #f3f5f2; border-radius: 18px 18px 5px 18px; }
+.aui-message-author { display: flex; align-items: center; gap: 9px; color: var(--aui-ink); font-size: 13px; font-weight: 600; line-height: 28px; margin-bottom: 10px; }
+.aui-message.user .aui-message-author { color: var(--aui-muted); font-size: 11px; line-height: 18px; margin-bottom: 6px; }
+.aui-message-author time { color: var(--aui-muted); font-size: 11px; font-weight: 400; margin-left: 2px; }
+.aui-avatar { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; }
+.aui-avatar img { width: 26px; height: 26px; border-radius: 7px; }
+.aui-message-content { min-width: 0; font-size: 15px; line-height: 1.78; overflow-wrap: anywhere; white-space: pre-wrap; }
+.connected-app #messageList .aui-markdown { margin: 0; font: inherit; line-height: inherit; white-space: normal; }
+.aui-markdown > :first-child { margin-top: 0; }
+.aui-markdown > :last-child { margin-bottom: 0; }
+.aui-markdown p { margin: 0 0 14px; }
+.aui-markdown h1, .aui-markdown h2, .aui-markdown h3, .aui-markdown h4 { font-size: 16px; line-height: 1.5; font-weight: 600; margin: 22px 0 8px; letter-spacing: -.02em; }
+.aui-markdown h1 { font-size: 21px; } .aui-markdown h2 { font-size: 18px; }
+.aui-markdown ul, .aui-markdown ol { margin: 10px 0 16px; padding-left: 22px; }
+.aui-markdown li { padding-left: 4px; margin: 5px 0; }
+.aui-markdown li::marker { color: #86948b; }
+.aui-markdown blockquote { border-left: 2px solid #bdcec0; color: #536358; margin: 16px 0; padding: 2px 0 2px 16px; }
+.aui-markdown a { color: var(--aui-sage); text-decoration: underline; text-underline-offset: 3px; }
+.aui-markdown code { font: 12px/1.65 var(--tormie-font-mono); background: #f3f5f2; border-radius: 4px; padding: 2px 5px; }
+.aui-markdown pre { padding: 16px; border: 1px solid var(--aui-line); border-radius: 10px; background: #f7f8f6; overflow-x: auto; white-space: pre; max-width: 100%; }
+.aui-markdown pre code { padding: 0; background: none; }
+.aui-markdown table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 13px; max-width: 100%; }
+.aui-markdown td, .aui-markdown th { border: 1px solid var(--aui-line); padding: 8px 12px; text-align: left; }
+.aui-message-actions { display: flex; align-items: center; gap: 2px; margin: 9px 0 0 -7px; color: #687661; }
+.aui-icon-button, .aui-more-actions > summary { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 7px; border: 0; border-radius: 7px; background: transparent; color: inherit; cursor: pointer; list-style: none; }
+.aui-icon-button:hover, .aui-more-actions > summary:hover { color: var(--aui-sage); background: #eff3ee; }
+.aui-more-actions { position: relative; }
+.aui-more-actions > summary::-webkit-details-marker { display: none; }
+.aui-more-actions[open] > button { position: absolute; z-index: 3; top: 34px; left: 0; white-space: nowrap; background: white; box-shadow: 0 6px 24px #25372c14; }
+.aui-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 9px 13px; min-height: 38px; border: 1px solid var(--aui-line, #e3e8e3); border-radius: 8px; font: 500 12px/1.4 var(--tormie-font-sans); color: var(--aui-ink, #252a28); background: white; cursor: pointer; }
+.aui-button:hover { background: #f4f6f2; }
+.aui-button:disabled { opacity: .5; cursor: default; }
+.aui-primary { background: var(--aui-sage); color: white; border-color: var(--aui-sage); }
+.aui-primary:hover { background: #2d4a3e; }
+.aui-button:focus-visible, .aui-icon-button:focus-visible, .aui-thread summary:focus-visible { outline: 2px solid #4e6d5b; outline-offset: 3px; }
+.aui-message .aui-sources { margin: 14px 0 0; padding: 0; background: transparent; border: 0; }
+.aui-sources > summary { display: flex; align-items: center; gap: 6px; width: fit-content; font-size: 12px; color: var(--aui-muted); cursor: pointer; list-style: none; }
+.aui-sources > summary span { font-size: 10px; border-radius: 4px; background: #f0f3ee; padding: 0 5px; }
+.aui-source-grid { display: grid; gap: 6px; margin-top: 9px; }
+.aui-source-grid .sent-source { width: 100%; border: 1px solid #e4e9e1; border-radius: 8px; background: #fafbf8; padding: 10px 12px; text-align: left; color: #4d6152; }
+.aui-source-grid .sent-source-meta { display: block; font-size: 11px; color: #66736b; }
+.aui-source-grid .sent-source-excerpt { display: block; font-size: 13px; line-height: 1.6; margin-top: 3px; }
+.aui-source-grid .chat-original-image { display: block; max-height: 220px; max-width: 100%; border-radius: 10px; object-fit: contain; }
+.aui-source-grid audio { max-width: 100%; }
+.aui-reasoning { border-left: 2px solid #e1e8dd; padding-left: 13px; margin-bottom: 16px; color: var(--aui-muted); font-size: 13px; white-space: pre-wrap; }
+.aui-reasoning summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; }
+.aui-reasoning > div { padding-top: 10px; max-height: 260px; overflow: auto; }
+.connected-app #messageList .aui-tool { padding: 17px 18px; border: 1px solid #e0e6db; border-radius: 12px; background: #fcfdf9; margin: 14px 0; white-space: normal; }
+.connected-app #messageList .aui-tool[data-state="pending"], .connected-app #messageList .aui-tool[data-state="awaiting_approval"] { border-color: #cbd9c4; background: #f9fbf5; }
+.connected-app #messageList .aui-tool[data-state="failed"], .connected-app #messageList .aui-tool[data-state="uncertain"] { border-color: #eadbce; background: #fdfbf7; }
+.aui-tool-heading { display: flex; align-items: center; gap: 10px; }
+.aui-tool-icon { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; background: #edf2e7; border-radius: 9px; color: #526b4e; }
+.aui-tool-heading > div { flex: 1; min-width: 0; }
+.aui-tool-heading > svg { color: #5b7453; flex-shrink: 0; }
+.aui-tool-service { display: block; font-size: 11px; line-height: 1.5; color: #64745e; }
+.connected-app #messageList .aui-tool h3 { font-size: 13px; font-weight: 600; line-height: 1.5; margin: 1px 0 0; overflow-wrap: anywhere; }
+.connected-app #messageList .aui-tool .chat-tool-state { font-size: 12px; line-height: 1.5; color: #50664b; margin: 12px 0 0; }
+.aui-tool-explanation { font-size: 12px; line-height: 1.7; color: #697663; margin: 8px 0 0; }
+.connected-app #messageList .aui-tool details { margin: 12px 0 0; }
+.aui-arguments > summary, .aui-json > summary { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; color: #6b7766; cursor: pointer; list-style: none; }
+.aui-thread summary::-webkit-details-marker { display: none; }
+.aui-thread details[open] > summary > svg:first-child { transform: rotate(0); }
+.aui-thread details:not([open]) > summary > svg:first-child { transform: rotate(-90deg); }
+.aui-arguments dl { margin: 9px 0; border-top: 1px solid #e5eadf; }
+.aui-arguments dl > div { display: grid; grid-template-columns: minmax(72px, 28%) minmax(0, 1fr); gap: 12px; padding: 7px 0; border-bottom: 1px solid #e5eadf; font-size: 12px; line-height: 1.65; }
+.aui-arguments dt { color: #697561; text-transform: none; }
+.aui-arguments dd { margin: 0; color: #35422f; white-space: pre-wrap; overflow-wrap: anywhere; }
+.connected-app #messageList .aui-tool pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 6px; background: #f0f3eb; font: 11px/1.7 var(--tormie-font-mono); max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.connected-app #messageList .aui-tool .chat-tool-actions { display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid #e5eadf; margin-top: 15px; padding-top: 13px; }
+.connected-app #messageList .aui-tool .chat-tool-actions button { min-height: 40px; }
+.aui-tool .chat-tool-result { margin-top: 14px; border-top: 1px solid #e5eadf; padding-top: 12px; }
+.aui-tool h4 { font-size: 11px; color: #6b7766; font-weight: 500; margin: 0 0 6px; }
+.aui-result-text { font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aui-error { font-size: 12px; line-height: 1.7; color: #8c413b; margin: 12px 0 0; }
+.aui-writing { font-size: 13px; color: var(--aui-muted); }
+.aui-writing span { animation: aui-pulse 1.4s ease-in-out infinite; }
+.aui-spin { animation: aui-spin 1.5s linear infinite; }
+.aui-latest { position: sticky; bottom: 8px; left: 50%; display: flex; margin: 0 auto; width: fit-content; box-shadow: 0 3px 14px #24372b12; z-index: 2; }
+.connected-app #messageList .aui-empty { padding: min(12vh, 100px) 10px 40px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.aui-empty img { width: 48px; height: 48px; border-radius: 14px; }
+.connected-app #messageList .aui-empty h3 { margin: 0; font-size: 21px; font-weight: 500; letter-spacing: -.04em; color: #354b3c; }
+.aui-empty p { margin: 0 0 4px; font-size: 13px; line-height: 1.8; color: #65715e; }
+.connected-app #conversationPane #messageForm { width: 100%; max-width: 776px; margin: 0 auto; padding: 12px 28px 22px; border: 0; background: white; }
+.connected-app #conversationPane .chat-input { border: 1px solid #dfe5da; border-radius: 16px; background: #fff; padding: 13px 14px 10px; box-shadow: 0 3px 16px #25372c05; }
+.connected-app #conversationPane #chatInput { background: transparent; border: 0; padding: 0 3px; min-height: 38px; font-size: 14px; line-height: 1.75; max-height: 180px; box-shadow: none; }
+.connected-app #conversationPane #chatInput::placeholder { color: #8b9586; }
+.connected-app #conversationPane .chat-input-bottom { gap: 8px; margin-top: 6px; }
+.connected-app #conversationPane #sendButton { min-width: 36px; min-height: 36px; width: 36px; height: 36px; border-radius: 11px; background: #375a4b; border: 0; color: white; padding: 8px; font-size: 0; }
+.connected-app #conversationPane #sendButton::after { content: '↑'; font: 21px/1 system-ui; }
+.connected-app #conversationPane #sendButton:disabled { background: #e5eadf; color: #8b9783; }
+.connected-app #conversationPane #liveConversationCompanion { display: none; }
+.connected-app #conversationPane #chatStatus { color: #67725f; font-size: 11px; line-height: 1.5; }
+.aui-attach-button { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 0; border-radius: 8px; color: #73806a; background: transparent; font-size: 22px; cursor: pointer; }
+.aui-attach-button:hover { background: #f2f5ed; }
+.aui-attachment-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.aui-draft-file { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; border: 1px solid #e0e6db; padding: 8px; border-radius: 9px; background: #f9fbf5; }
+.aui-draft-file img { width: 40px; height: 40px; object-fit: cover; border-radius: 5px; }
+.aui-draft-file > div { min-width: 0; }
+.aui-draft-file strong { display: block; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 500; }
+.aui-draft-file span { display: block; font-size: 10px; color: #67725f; margin-top: 3px; }
+.aui-draft-file button { flex-shrink: 0; width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: #65715c; font-size: 17px; cursor: pointer; }
+@keyframes aui-spin { to { transform: rotate(360deg); } }
+@keyframes aui-pulse { 50% { opacity: .35; } }
+@media (max-width: 640px) {
+  .connected-app #conversationPane .companion-heading { min-height: 62px; padding: 13px 18px; }
+  .connected-app #conversationPane #messageScroller { padding: 22px 18px 18px; }
+  .connected-app #conversationPane #messageForm { padding: 8px 14px max(12px, env(safe-area-inset-bottom)); }
+  .aui-message-content { font-size: 14px; }
+  .connected-app #messageList .aui-message.user { max-width: 91%; padding: 12px 14px 6px; }
+  .connected-app #messageList .aui-tool { padding: 14px; }
+  .aui-icon-button, .aui-more-actions > summary { width: 40px; height: 40px; }
+  .aui-arguments dl > div { grid-template-columns: minmax(65px, 27%) minmax(0, 1fr); gap: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .aui-spin, .aui-writing span { animation: none; } }
+/* Focus belongs to the composed input; its text stays free of a second frame. */
+.connected-app #conversationPane .chat-input:focus-within { border: 1px solid #a8bca2; box-shadow: 0 0 0 2px #e9f0e3; }
+.connected-app #conversationPane #chatInput:focus-visible { outline: none !important; }
+.connected-app #conversationPane .quiet-message[data-expanded="true"] #chatInput { min-height: 56px; height: 56px; resize: vertical; }
+.connected-app #conversationPane .aui-attach-button { flex-shrink: 0; }

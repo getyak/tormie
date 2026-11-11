@@ -122,7 +122,7 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     const captureBusy = !!state.saving || !!state.transcribing || recording;
     const captureFocused = document.activeElement === capture || (captureArea?.dataset.expanded === 'true' && captureArea.contains(document.activeElement));
     const captureExpanded = hasText || hasOriginal || captureBusy || captureFocused;
-    const hasMessage = !!message?.value.trim();
+    const hasMessage = !!message?.value.trim() || !!state.chatAttachmentCount;
     const messageFocused = document.activeElement === message || (messageArea?.dataset.expanded === 'true' && messageArea.contains(document.activeElement));
     // A selected reference is already an active conversation draft. Keep its
     // controls stationary while WebKit moves focus off the textarea on press.
@@ -137,7 +137,7 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     }
     if (send) {
       send.disabled = !hasMessage || !!state.sending;
-      send.hidden = !hasMessage && !state.sending;
+      send.hidden = false;
     }
     if (preference) {
       const available = !!state.config?.capabilities?.ai;

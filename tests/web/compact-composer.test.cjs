@@ -79,12 +79,14 @@ test('media-only capture expands with Save while model preference stays inert', 
   assert.equal(calls.filter(call => call.method === 'POST').length, 0);
 });
 
-test('idle conversation stays compact and only exposes Send for meaningful words', async t => {
+test('idle conversation keeps attachment access and a disabled Send until there is content', async t => {
   const { page, calls } = await workspace(t, { count: 0, viewport: { width: 390, height: 844 } });
   await openConversation(page);
   const composer = page.locator('.chat-input-wrap');
-  assert.ok((await composer.boundingBox()).height <= 92, 'idle conversation has no large hint or extra heading');
-  assert.equal(await page.locator('#sendButton').isVisible(), false);
+  assert.ok((await composer.boundingBox()).height <= 148, 'focused conversation reserves a short editable line and one attachment/send row');
+  assert.equal(await page.locator('#sendButton').isVisible(), true);
+  assert.equal(await page.locator('#sendButton').isEnabled(), false);
+  assert.equal(await page.getByRole('button', { name: 'Add chat attachments', exact: true }).isVisible(), true);
   assert.equal(await composer.locator('tormie-companion:visible').count(), 0);
   assert.equal(await composer.getByText('Message', { exact: true }).isVisible(), false);
   assert.equal(await composer.locator('.composer-shortcut:visible').count(), 0);

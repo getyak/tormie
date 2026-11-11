@@ -14,11 +14,23 @@ The account workspace requires the Tormie API service at the same origin. See th
 
 ## Account workspace
 
-`boot.js` chooses the deliberate demo entry or loads `workspace.mjs`. The framework-free workspace and `api.mjs` share the API with native and agent clients. Browser authentication uses HTTP-only server cookies; browser code never stores service keys, permanent tokens or account content in localStorage. Explicitly saved, unsynced obligations use the separate IndexedDB outbox below.
+`boot.js` chooses the deliberate demo entry or loads `workspace.mjs`. The existing workspace, scoped React conversation and `api.mjs` share the API with native and agent clients. Browser authentication uses HTTP-only server cookies; browser code never stores service keys, permanent tokens or account content in localStorage. Explicitly saved, unsynced obligations use the separate IndexedDB outbox below.
 
 Records and messages are read in bounded pages of 50. Search runs on the account service. Imports retain their original dates, source metadata and original HTML; active HTML is never inserted into the page. Remote images are not fetched automatically. ZIP import currently uses the local import tool rather than a browser upload. Importing historical records does not request AI feedback.
 
 A new interactive capture saves its original first. When AI is configured, the default-on “Brief response to text” option then requests a separate AI run; it can be disabled. With AI unavailable, that preference is disabled and unchecked. The user message and original save do not wait for a model response. Reply failures are reported separately from successful storage. Capture feedback stays by the capture input; “View response” opens a completed response only after an explicit click. Repeated saves after an uncertain network response reuse an idempotency key and original ID. Explicit human edits create new versions; references reopen their cited version.
+
+## Editable assistant-ui conversation
+
+The live conversation uses `@assistant-ui/react` with ExternalStoreRuntime. Editable TypeScript/React components live in `assistant-ui/`: `bridge.tsx` owns mounting and scroll, `runtime.ts` adapts saved messages and runs, `thread.tsx` renders replies/sources/actions, and `tool-card.tsx` renders exact tool review and results. The composer and account-bound outbox retain their existing send ownership. No Assistant Cloud connection is configured.
+
+`npm run build:chat` bundles these components into the ignored `assistant-ui.generated.mjs`. `npm run dev`, `npm run check` and `npm test` build it automatically; check also type-checks the components. Build before starting `scripts/serve.mjs` directly or packaging the Web assets. The generated module and `/design/workspace-chat.css` are fixed-allowlist offline shell resources.
+
+For a separate synthetic design review, run `npm run build:chat` then `node scripts/preview-chat.mjs` and open `http://127.0.0.1:4188/?view=chat`. Its in-memory messages and approvals never contact a provider, private service or calendar. File sending is verified in tests rather than simulated by that preview.
+
+Partial reply text is updated from the existing run polling API, not a new client-side streaming transport. Its stable run identity reconciles with the saved reply. Reasoning is rendered only if explicitly supplied by the service; the current API does not expose provider reasoning. Unsupported regenerate/cancel actions are not advertised. Remote Markdown images are links rather than automatic requests, and raw HTML is inert.
+
+Attachment selection stays unsent. Send journals original-file records with no feedback, then a message referencing their exact version. The message waits for those originals to sync. Approval/decline sends only `{approved}`; an ambiguous network response retains the first choice and idempotency key. Uncertain execution results require inspection of the connected service and do not offer automatic rerun.
 
 ## Card workspace
 

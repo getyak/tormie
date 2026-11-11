@@ -70,7 +70,7 @@ test('cards preview, export, recover and select conversations without exporting 
   assert.equal(await studio.count(), 0);
   assert.equal(await page.locator('#captureInput').inputValue(), 'Synthetic unsaved draft');
   await chooseView(page, 'chat');
-  await page.locator('.share-message-actions').first().getByRole('button', { name: 'Select messages', exact: true }).click();
+  await page.getByLabel('More message actions', { exact: true }).first().click(); await page.getByRole('button', { name: 'Select messages', exact: true }).click();
   await page.locator('#shareMessageChoices input').nth(0).check();
   await page.locator('#shareMessageChoices input').nth(1).check();
   await page.locator('#shareMessageChoices input').nth(2).uncheck();
