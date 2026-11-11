@@ -68,8 +68,13 @@ struct LiveMessageComposer: View {
           .accessibilityIdentifier("chat-voice-notice")
       }
       inputBar
-        .padding(6).background(.white, in: RoundedRectangle(cornerRadius: 28))
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .padding(6)
+        .background(.white, in: RoundedRectangle(cornerRadius: 26))
+        .overlay {
+          RoundedRectangle(cornerRadius: 26).strokeBorder(liveInk.opacity(0.08), lineWidth: 1)
+            .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.025), radius: 8, y: 2)
         .overlay(alignment: .bottom) {
           if chatVoice.active, !voice {
             VoiceRecordingModule(capture: chatVoice.capture, store: store, cancelArmed: chatVoice.cancelArmed,
@@ -192,7 +197,7 @@ if let reference = store.reference {
         }
       }
     } else {
-      HStack(alignment: .bottom, spacing: 6) { leadingActions; messageField; primaryButton }
+      HStack(alignment: .bottom, spacing: 2) { leadingActions; messageField; primaryButton }
     }
   }
   private var messageField: some View {
@@ -201,9 +206,12 @@ if let reference = store.reference {
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
       }), selection: $textSelection, prompt: Text(store.canRecordChatVoice ? "Type or hold to talk" : "Message \(store.selectedConversationAgentName)")
         .foregroundColor(Color(red: 0.40, green: 0.45, blue: 0.42)), axis: .vertical)
+      .textFieldStyle(.plain)
+      .scrollContentBackground(.hidden)
       .font(.callout).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
       .foregroundStyle(liveInk)
-      .padding(.vertical, 11).focused($focused)
+      .padding(.vertical, 10).padding(.horizontal, 4)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).focused($focused)
       .submitLabel(.return).textInputAutocapitalization(.sentences)
       .accessibilityLabel("Message \(store.selectedConversationAgentName)").accessibilityIdentifier("message-draft")
       .background(ChatEmojiInputProbe(state: emojiInput, bodyText: draftBody).allowsHitTesting(false))
@@ -218,7 +226,7 @@ if let reference = store.reference {
       && !busy && (chatVoice.active || store.canSendChat)
   }
   private var draftBody: String { ChatReplyText.split(store.messageDraft)?.body ?? store.messageDraft }
-  private var leadingActions: some View { HStack(spacing: 2) { attachmentMenu; emojiButton } }
+  private var leadingActions: some View { HStack(spacing: 0) { attachmentMenu; emojiButton } }
   private var emojiButton: some View {
     Button(action: openEmoji) { icon("face.smiling", size: 44) }
       .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || store.chatEmojiContext == nil)
@@ -273,7 +281,7 @@ if let reference = store.reference {
         pickerOwner = store.state?.identity
         pickerConversationKey = store.conversationPresentationKey
         attachments.toggle()
-      } label: { icon(attachments ? "xmark" : "plus", size: 44).background(liveSurface, in: Circle()) }
+      } label: { icon(attachments ? "xmark" : "plus", size: 44) }
         .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active)
         .accessibilityLabel(attachments ? "Close attachments" : "Attach an original")
         .accessibilityIdentifier("chat-attach")

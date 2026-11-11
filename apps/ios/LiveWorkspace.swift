@@ -603,17 +603,22 @@ struct AccountWorkspace: View {
           Button(tab == 0 ? "Open conversation" : "Back to records",
             systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") { changePage(tab == 0 ? 1 : 0) }
           Divider()
-          attachmentActions
-          Button("Write a record", systemImage: "keyboard") { sheet = .capture }
-          Button("Voice recording", systemImage: "mic") { openShortcut(.voice) }
-          Button("Record With Screen Locked", systemImage: "mic.circle") { systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true }
+          Menu {
+            Button("Write a record", systemImage: "keyboard") { sheet = .capture }
+            Button("Voice recording", systemImage: "mic") { openShortcut(.voice) }
+            attachmentActions
+            Divider()
+            Button("Record with screen locked", systemImage: "mic.circle") { systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true }
+          } label: { Label("New record", systemImage: "square.and.pencil") }
           if !store.recoverableCaptures.isEmpty {
             Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
           }
           Divider()
-          Button("Switch Agent", systemImage: "person.2") { sheet = .conversationAgents }
-            .disabled(!store.canSwitchConversationAgent || chatVoice.active)
-          Button("Agent settings", systemImage: "slider.horizontal.3") { sheet = tab == 1 ? store.selectedAgentSettings : .agentSpace("tormie") }
+          Menu {
+            Button("Switch Agent", systemImage: "person.2") { sheet = .conversationAgents }
+              .disabled(!store.canSwitchConversationAgent || chatVoice.active)
+            Button("Agent settings", systemImage: "slider.horizontal.3") { sheet = tab == 1 ? store.selectedAgentSettings : .agentSpace("tormie") }
+          } label: { Label("Agent", systemImage: "person.crop.circle") }
           Button("App settings", systemImage: "gearshape") { sheet = .settings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
         } label: { headerSymbol("line.3.horizontal") }
