@@ -1,3 +1,6 @@
+import { recordTextLayer } from '../../server/record-text.mjs';
+import { sha } from '../../server/store.mjs';
+
 // Consumer context limits are independent of the backend model context budget.
 // These projections never mutate originals or return imported active markup.
 export const MAX_TOOL_BYTES = 32 * 1024;
@@ -55,15 +58,17 @@ export function notesPage(page, limit) {
   if (!Array.isArray(page.records) || page.records.length > limit) throw new OutputBudgetError();
   return { records: page.records.map(record => noteSummary(record)), next_cursor: page.next_cursor ?? null, total: page.total, server_time: page.server_time, effective_limit: limit };
 }
-export function noteChunk(detail, { version, offset = 0, max_chars = 6000 }) {
+export function noteChunk(detail, { version, coordinate, offset = 0, max_chars = 6000 }) {
   const versions = Array.isArray(detail.versions) ? detail.versions : [];
   const original = version === undefined || version === detail.record?.version ? detail.record : versions.find(record => record.version === version);
   if (!original) throw new Error('Requested source version is unavailable.');
-  const text = points(original.text);
+  const layer = recordTextLayer(original, coordinate), text = points(layer.text);
   if (offset > text.length) throw new Error('Offset exceeds the original text length.');
   const base = noteSummary(original, 0);
-  const record = { ...base, text: '', offset, next_offset: null, text_truncated: false, total_chars: text.length };
-  const data = { record, versions: versions.slice(-20).map(record => ({ version: record.version, captured_at: field(record.captured_at, 64), updated_at: field(record.updated_at, 64), source_hash: field(record.meta?.source_hash, 80) })), version_count: versions.length, versions_truncated: versions.length > 20 };
+  const record = { ...base, coordinate: layer.coordinate, text: '', offset, next_offset: null, text_truncated: false, total_chars: text.length };
+  const { voice_processing, ...snapshot } = original;
+  const ref = { record_id: original.id, version: original.version, source_hash: sha(JSON.stringify(snapshot)), coordinate: layer.coordinate };
+  const data = { record, ref, versions: versions.slice(-20).map(record => ({ version: record.version, captured_at: field(record.captured_at, 64), updated_at: field(record.updated_at, 64), source_hash: field(record.meta?.source_hash, 80) })), version_count: versions.length, versions_truncated: versions.length > 20 };
   const apply = count => { record.text = text.slice(offset, offset + count).join(''); record.next_offset = offset + count < text.length ? offset + count : null; record.text_truncated = offset > 0 || record.next_offset !== null; };
   // UTF-8 and JSON escaping can exceed a byte budget even below max_chars.
   // Shorten only this explicit text chunk, preserving a reachable next_offset.

@@ -15,6 +15,7 @@ const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedJSON(value[key])])) : value;
 const parsed = value => JSON.parse(value);
 const now = () => new Date().toISOString();
+const contentSnapshot = record => { const { voice_processing, ...content } = record; return content; };
 const SESSION_DAYS = 400;
 const DAY_MS = 86400000;
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -169,7 +170,13 @@ export class Store {
     return true;
   }
   revoke(token) { this.db.prepare('DELETE FROM sessions WHERE hash=?').run(sha(token)); }
-  record(row) { if (!row) return null; return { ...row, tags: parsed(row.tags), assets: parsed(row.assets), meta: parsed(row.meta) }; }
+  record(row) {
+    if (!row) return null;
+    const record = { ...row, tags: parsed(row.tags), assets: parsed(row.assets), meta: parsed(row.meta) };
+    const processing = this.voiceJobs?.latest(row.user_id, row.id);
+    if (processing) record.voice_processing = processing;
+    return record;
+  }
   indexTags(record) {
     this.db.prepare('DELETE FROM record_tags WHERE record_id=? AND user_id=?').run(record.id, record.user_id);
     const values = record.meta.source === 'flomo' ? record.tags : mergeTags(record.tags, extractTags(record.text, record.tags));
@@ -223,7 +230,8 @@ export class Store {
     if (value.meta.source_id) this.db.prepare('INSERT INTO record_sources VALUES(?,?,?,?)').run(user, value.meta.source, String(value.meta.source_id), id);
     const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
     this.indexTags(record);
-    this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, 1, json(record), sha(json(record)));
+    const snapshot = contentSnapshot(record);
+    this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, 1, json(snapshot), sha(json(snapshot)));
     this.event(user, 'record', id, record); return record;
   }
   createRecord(user, input, key) { return this.receipt(user, 'records:create', key, input, () => this.insertRecord(user, input)); }
@@ -257,7 +265,7 @@ export class Store {
       where.push("EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=records.id AND t.user_id=records.user_id AND (t.tag=? COLLATE BINARY OR substr(t.tag,1,length(?)+1)=?||'/' COLLATE BINARY))");
       args.push(path, path, path);
     }
-    if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match); }
+    if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match, match); }
     const total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
     if (cursor) { let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); } if (!Array.isArray(position) || position.length !== 2) fail(400, 'invalid_cursor', 'Invalid record cursor.'); where.push('(captured_at < ? OR (captured_at = ? AND id < ?))'); args.push(position[0], position[0], position[1]); }
     const rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at DESC,id DESC LIMIT ?`).all(...args, limit + 1);
@@ -280,10 +288,24 @@ export class Store {
         if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
       }
       const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
+      const bodyDerived = record.meta.text_layer === 'derived_transcript'
+        || (!record.meta.text_layer && record.meta.source === 'ios' && record.meta.transcript?.derived === true);
+      if (Object.hasOwn(input, 'transcript_text')) {
+        if (Object.hasOwn(input, 'text')) fail(400, 'invalid_edit', 'Edit either the original words or the transcript at a time.');
+        if (typeof input.transcript_text !== 'string' || Buffer.byteLength(input.transcript_text) > 1024 * 1024) fail(413, 'transcript_too_large', 'Transcript text must be at most 1 MiB.');
+        if (!record.meta.transcript?.derived || (!bodyDerived && typeof record.meta.transcript.text !== 'string')) fail(409, 'transcript_missing', 'Create a transcript before correcting it.');
+        meta.transcript = { ...record.meta.transcript, text: input.transcript_text, edited: true };
+        if (bodyDerived) value.text = input.transcript_text;
+        meta.text_sha256 = sha(value.text);
+      } else if (Object.hasOwn(input, 'text') && bodyDerived && record.meta.transcript?.derived) {
+        meta.transcript = { ...record.meta.transcript, text: value.text, edited: true };
+      }
+      if (Buffer.byteLength(json(meta)) > 1024 * 1024) fail(400, 'invalid_meta', 'Record metadata is invalid or too large.');
       this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), version, updated_at, id, user);
       const result = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
       this.indexTags(result);
-      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(result), sha(json(result)));
+      const snapshot = contentSnapshot(result);
+      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(snapshot), sha(json(snapshot)));
       this.event(user, 'record', id, result); return result;
     });
   }
@@ -333,7 +355,8 @@ export class Store {
       const result = { ...record, text: transcript.text, meta, version: record.version + 1, updated_at: now() };
       this.db.prepare('UPDATE records SET text=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(result.text, json(meta), result.version, result.updated_at, id, user);
       this.indexTags(result);
-      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, result.version, json(result), sha(json(result)));
+      const snapshot = contentSnapshot(result);
+      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, result.version, json(snapshot), sha(json(snapshot)));
       this.event(user, 'record', id, result);
       return result;
     });
@@ -352,9 +375,12 @@ export class Store {
       const version = source.version || record.version;
       const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);
       if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
-      const original = parsed(row.snapshot); const quote = source.quote ?? original.text;
-      if (typeof quote !== 'string' || !original.text.includes(quote)) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
-      const derived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
+      const original = parsed(row.snapshot);
+      const bodyDerived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
+      const derived = bodyDerived || source.coordinate === 'derived_transcript';
+      const sourceText = derived && !bodyDerived ? original.meta?.transcript?.text : original.text;
+      const quote = source.quote ?? sourceText;
+      if (typeof sourceText !== 'string' || typeof quote !== 'string' || !sourceText.includes(quote)) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
       const purpose = source.purpose || 'reference';
       if (!['reference', 'attachment'].includes(purpose)) fail(400, 'invalid_source_purpose', 'Unknown source purpose.');
       if (purpose === 'attachment' && !original.assets?.length) fail(400, 'invalid_attachment', 'An attachment needs an original media file.');

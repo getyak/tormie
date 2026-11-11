@@ -1,5 +1,7 @@
 # Repository map
 
+Shared voice processing is owned by `server/voice-jobs.mjs` (durable explicit ASR admissions and current-record progress), `server/audio-waveform.mjs` (bounded deterministic cached amplitude envelopes) and `server/asset-stream.mjs` (owned original byte-range delivery). `apps/web/voice-player.mjs`/`.css` provide one text-first waveform player for Web and the macOS host; native integration lives in `apps/ios/VoiceWaveform.swift` and the existing service/store/player files. See the [shared contract](superpowers/specs/2026-11-11-shared-voice-waveform-design.md).
+
 Conversational onboarding is owned by `server/onboarding.mjs`. Remote MCP connections use `server/connections.mjs` and its DNS-pinned `connections-network.mjs` transport, distinct from `packages/mcp/` exposing Tormie to other clients. Web surfaces are `workspace-onboarding.mjs`/`workspace-connections.mjs`; native policy and views are in `ConversationOnboarding.swift`, `OnboardingGuidance.swift` and `AgentConnections*.swift`. See the [delivery record](onboarding-and-connections-2026-10-31.md).
 
 External agent workspace inspection is shared by CLI/MCP in `packages/cli/workspace.mjs`; `packages/mcp/errors.mjs` projects redacted operation/retry outcomes. MCP pins the verified account and requires caller-owned keys for writes. See the [agent interface record](agent-interface-2026-11-10.md).

@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-11 — Text-first voice, real waveforms and shared processing
+
+The owner selected the text-first direction, requested visible real amplitude/quiet regions and drag-to-play positioning, then explicitly authorized implementation across Web, iOS and macOS. Extend the existing shared browser UI and native SwiftUI client rather than creating another desktop product. Original audio remains immutable; typed captions, derived words and human corrections remain distinguishable. A static cached waveform supports navigation without decoding every original in the list. Shared durable transcription jobs expose progress/retry/review across devices, join duplicate work and cannot replace a newer human version. Recording-time captions remain temporary feedback; reads and synchronization do not authorize historical ASR or AI. Implementation details and acceptance boundaries are in [the design](superpowers/specs/2026-11-11-shared-voice-waveform-design.md) and [plan](superpowers/plans/2026-11-11-shared-voice-waveform.md).
+
 ## 2026-11-10 — Structured agent access and verifiable retry
 
 The owner requested better agent operability with API/structured tools ahead of accessibility/DOM and vision fallback. The local implementation extends the existing MCP and CLI with fresh workspace identity/capability inspection, optional expected-account checks and account-pinned requests. MCP writes now require a stable caller-supplied retry key; uncertain errors remain distinct from saved receipts, and original ID/version reads verify results. Existing source, scope and explicit-AI boundaries remain in force. See [implementation and actual verification](agent-interface-2026-11-10.md); local acceptance does not imply service deployment or generic background GUI support.

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { fail, sha, validateID } from './store.mjs';
 import { normalizeTag } from './tags.mjs';
+import { recordTextLayer } from './record-text.mjs';
 
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const points = value => [...value];
 const fold = value => String(value).normalize('NFKC').toLowerCase();
-const identity = value => `${value.record_id}:${value.version}`;
+const recordIdentity = value => `${value.record_id}:${value.version}`;
+const identity = value => `${recordIdentity(value)}:${value.coordinate ?? 'default'}`;
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const fingerprint = value => sha(JSON.stringify(canonical(value)));
 const plain = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -13,7 +15,7 @@ const fields = new Set(['captured_at', 'created_at', 'updated_at']);
 const kinds = new Set(['text', 'audio', 'image', 'video', 'file']);
 const MAX_REFS = 20;
 const MAX_TEXT_POINTS = 20000;
-const schemaRef = { type: 'object', properties: { record_id: { type: 'string' }, version: { type: 'integer', minimum: 1 }, source_hash: { type: 'string' } }, required: ['record_id', 'version'], additionalProperties: false };
+const schemaRef = { type: 'object', properties: { record_id: { type: 'string' }, version: { type: 'integer', minimum: 1 }, source_hash: { type: 'string' }, coordinate: { enum: ['original_text', 'derived_transcript'] } }, required: ['record_id', 'version'], additionalProperties: false };
 const schemaRefs = { type: 'array', items: schemaRef, maxItems: MAX_REFS };
 const queryProperties = { query: { type: 'string', maxLength: 500 }, mode: { enum: ['literal', 'semantic', 'hybrid'] }, filters: { type: 'object' }, limit: { type: 'integer', minimum: 1, maximum: 20 }, cursor: { type: ['string', 'null'] } };
 const definition = (name, description, properties, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
@@ -21,7 +23,7 @@ const definition = (name, description, properties, required = []) => ({ name, de
 export const CARD_TOOL_NAMES = Object.freeze(['tormie_notes_search', 'tormie_notes_read', 'tormie_notes_on_date', 'tormie_notes_terms', 'tormie_notes_related', 'tormie_groups_preview', 'tormie_context_build', 'tormie_collection_save']);
 export const cardToolDefinitions = [
   definition(CARD_TOOL_NAMES[0], 'Search authorized cards with literal terms, tags and date filters. Semantic modes report literal fallback.', queryProperties),
-  definition(CARD_TOOL_NAMES[1], 'Read an exact saved card version using Unicode codepoint offsets. Attachments are separate.', { ...schemaRef.properties, offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: MAX_TEXT_POINTS } }, ['record_id', 'version']),
+  definition(CARD_TOOL_NAMES[1], 'Read one exact saved text layer using Unicode codepoint offsets. Omit coordinate for the existing body; use derived_transcript for attached spoken words. Attachments are separate.', { ...schemaRef.properties, offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: MAX_TEXT_POINTS } }, ['record_id', 'version']),
   definition(CARD_TOOL_NAMES[2], 'Find captured, created or modified cards on inclusive calendar dates in an IANA timezone.', { ...queryProperties, date: { type: 'string' }, start_date: { type: 'string' }, end_date: { type: 'string' }, timezone: { type: 'string' }, field: { enum: [...fields] } }),
   definition(CARD_TOOL_NAMES[3], 'Extract deterministic literal terms and exact source spans, without a model or stored index.', { refs: schemaRefs, max_terms: { type: 'integer', minimum: 1, maximum: 20 }, language: { type: 'string', maxLength: 40 } }, ['refs']),
   definition(CARD_TOOL_NAMES[4], 'Find lexical candidates from exact seeds and explicit query expansions. Similarity does not imply agreement.', { ...queryProperties, seeds: schemaRefs, expansions: { type: 'array', items: { type: 'string', maxLength: 100 }, maxItems: 10 } }, ['seeds']),
@@ -44,7 +46,8 @@ function reference(value) {
   validateID(value.record_id);
   if (!Number.isInteger(value.version) || value.version < 1) fail(400, 'invalid_card_reference', 'An exact saved version is required.');
   if (value.source_hash !== undefined && (typeof value.source_hash !== 'string' || value.source_hash.length > 128)) fail(400, 'invalid_card_reference', 'The source hash is invalid.');
-  return { record_id: value.record_id, version: value.version, ...(value.source_hash !== undefined ? { source_hash: value.source_hash } : {}) };
+  if (value.coordinate !== undefined && !['original_text', 'derived_transcript'].includes(value.coordinate)) fail(400, 'invalid_source_coordinate', 'Choose original text or a derived transcript.');
+  return { record_id: value.record_id, version: value.version, ...(value.source_hash !== undefined ? { source_hash: value.source_hash } : {}), ...(value.coordinate !== undefined ? { coordinate: value.coordinate } : {}) };
 }
 function referenceList(value, { empty = false, max = MAX_REFS } = {}) {
   if (!Array.isArray(value) || value.length > max || (!empty && !value.length)) fail(400, 'invalid_card_reference', `Use ${empty ? 'at most' : 'one to'} ${max} exact card references.`);
@@ -128,18 +131,22 @@ export class CardTools {
   }
   resolve(user, value, scope) {
     const requested = reference(value);
-    if (scope.kind === 'selected' && !scope.refs.some(item => identity(item) === identity(requested))) fail(403, 'card_out_of_scope', 'This exact card version is outside the granted scope.');
+    if (scope.kind === 'selected' && !scope.refs.some(item => recordIdentity(item) === recordIdentity(requested))) fail(403, 'card_out_of_scope', 'This exact card version is outside the granted scope.');
     // validateSources checks current ownership/deletion and then the immutable
     // revision. An edit preserves that revision; deletion never resurrects it.
-    const checked = this.store.validateSources(user, [{ ...requested, quote: '' }])[0];
+    const checked = this.store.validateSources(user, [{ record_id: requested.record_id, version: requested.version, quote: '' }])[0];
     if (requested.source_hash !== undefined && requested.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The source hash does not match this saved revision.');
-    const grant = scope.kind === 'selected' && scope.refs.find(item => identity(item) === identity(requested));
+    const grant = scope.kind === 'selected' && scope.refs.find(item => recordIdentity(item) === recordIdentity(requested));
     if (grant?.source_hash !== undefined && grant.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The granted source hash no longer matches.');
     const row = this.store.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, requested.record_id, requested.version);
     if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
-    return { record: JSON.parse(row.snapshot), ref: { record_id: requested.record_id, version: requested.version, source_hash: row.hash }, coordinate: checked.coordinate };
+    const record = JSON.parse(row.snapshot), layer = recordTextLayer(record, requested.coordinate);
+    return { record, text: layer.text, ref: { record_id: requested.record_id, version: requested.version, source_hash: row.hash, coordinate: layer.coordinate }, coordinate: layer.coordinate };
   }
-  resolveMany(user, values, scope, options) { return uniqueRefs(referenceList(values, options)).map(value => this.resolve(user, value, scope)); }
+  resolveMany(user, values, scope, options) {
+    const resolved = referenceList(values, options).map(value => this.resolve(user, value, scope));
+    return [...new Map(resolved.map(source => [identity(source.ref), source])).values()];
+  }
   execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false } = {}) {
     const scope = this.scope(rawScope);
     if (allowCollectionSave === true) scope.allowCollectionSave = true;
@@ -167,7 +174,11 @@ export class CardTools {
     }
     // Every selectable field comes from the frozen revision, never the current
     // text/tags of a selected historical card.
-    return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,json_extract(v.snapshot,'$.text') AS text,json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,json_extract(v.snapshot,'$.captured_at') AS captured_at,json_extract(v.snapshot,'$.created_at') AS created_at,json_extract(v.snapshot,'$.updated_at') AS updated_at FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE r.user_id=? AND v.user_id=? AND r.deleted_at IS NULL AND ${selected}`, parameters };
+    const bodyDerived = `(json_extract(v.snapshot,'$.meta.text_layer')='derived_transcript' OR ((json_extract(v.snapshot,'$.meta.text_layer') IS NULL OR json_extract(v.snapshot,'$.meta.text_layer') IN ('',0)) AND json_extract(v.snapshot,'$.meta.source')='ios' AND json_extract(v.snapshot,'$.kind')='audio' AND json_type(v.snapshot,'$.meta.transcript.derived')='true'))`;
+    return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,json_extract(v.snapshot,'$.text') AS text,
+      CASE WHEN ${bodyDerived} THEN 'derived_transcript' ELSE 'original_text' END AS coordinate,
+      CASE WHEN ${bodyDerived} THEN NULL WHEN json_type(v.snapshot,'$.meta.transcript.derived')='true' AND json_type(v.snapshot,'$.meta.transcript.text')='text' THEN json_extract(v.snapshot,'$.meta.transcript.text') END AS transcript_text,
+      json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,json_extract(v.snapshot,'$.captured_at') AS captured_at,json_extract(v.snapshot,'$.created_at') AS created_at,json_extract(v.snapshot,'$.updated_at') AS updated_at FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE r.user_id=? AND v.user_id=? AND r.deleted_at IS NULL AND ${selected}`, parameters };
   }
   query(user, args, scope, budget, extra = {}) {
     const mode = args.mode ?? 'literal';
@@ -176,13 +187,14 @@ export class CardTools {
     const filters = normalizeFilters(args.filters);
     const limit = integer(args.limit, 12, 1, 20);
     const eligible = this.eligible(user, scope), where = [], parameters = [...eligible.parameters];
-    if (words.length) {
-      where.push('(' + words.map(word => { parameters.push(word, word); return '(instr(tormie_card_fold(text),?)>0 OR EXISTS(SELECT 1 FROM json_each(tags) literal_tag WHERE instr(tormie_card_fold(literal_tag.value),?)>0))'; }).join(extra.any ? ' OR ' : ' AND ') + ')');
-    }
+    const matches = field => words.map(word => { parameters.push(word, word); return `(instr(tormie_card_fold(${field}),?)>0 OR EXISTS(SELECT 1 FROM json_each(tags) literal_tag WHERE instr(tormie_card_fold(literal_tag.value),?)>0))`; }).join(extra.any ? ' OR ' : ' AND ');
+    const bodyMatch = words.length ? matches('text') : '1';
+    const transcriptMatch = words.length ? `transcript_text IS NOT NULL AND (${matches('transcript_text')})` : '0';
+    where.push('(body_match OR transcript_match)');
     for (const field of fields) if (filters[field]) for (const bound of ['gte', 'lt']) if (filters[field][bound]) { where.push(`${field}${bound === 'gte' ? '>=' : '<'}?`); parameters.push(filters[field][bound]); }
     for (const tag of filters.tags || []) { where.push("EXISTS(SELECT 1 FROM json_each(tags) t WHERE tormie_card_tag(t.value)=? COLLATE BINARY OR substr(tormie_card_tag(t.value),1,length(?)+1)=?||'/' COLLATE BINARY)"); parameters.push(tag, tag, tag); }
     if (filters.kinds?.length) { where.push(`kind IN (${filters.kinds.map(() => '?').join(',')})`); parameters.push(...filters.kinds); }
-    const filtered = `WITH eligible AS (${eligible.sql}), filtered AS (SELECT * FROM eligible${where.length ? ' WHERE ' + where.join(' AND ') : ''})`;
+    const filtered = `WITH eligible AS (${eligible.sql}), matched AS (SELECT *,(${bodyMatch}) AS body_match,(${transcriptMatch}) AS transcript_match FROM eligible), filtered AS (SELECT id,version,hash,snapshot,CASE WHEN body_match THEN text ELSE transcript_text END AS text,CASE WHEN body_match THEN coordinate ELSE 'derived_transcript' END AS coordinate,tags,kind,captured_at,created_at,updated_at FROM matched WHERE ${where.join(' AND ')})`;
     const dataRevision = this.store.db.prepare('SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=?').get(user).revision;
     const signature = fingerprint({ user, scope, words, filters, dataRevision, related: extra.seedRefs ?? null });
     let from = 'filtered', querySQL = filtered;
@@ -209,7 +221,7 @@ export class CardTools {
     const returnedRows = [];
     const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version })).toString('base64url');
     for (const row of rows.slice(0, limit)) {
-      const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash }, scope);
+      const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash, coordinate: row.coordinate }, scope);
       const item = this.preview(resolved, words, 180);
       result.items.push(item); returnedRows.push(row);
       result.next_cursor = rows.length > returnedRows.length ? cursorFor(row) : null;
@@ -235,12 +247,12 @@ export class CardTools {
     return this.query(user, { ...args, filters: { ...filters, [field]: { gte: resolved_bounds.gte, lt: resolved_bounds.lt }, timezone } }, scope, budget, { resolved_bounds });
   }
   preview(resolved, words = [], length = 180) {
-    const chars = points(resolved.record.text);
-    return { ref: resolved.ref, preview: chars.slice(0, length).join(''), coordinate: resolved.coordinate, range_codepoints: [0, Math.min(chars.length, length)], text_truncated: chars.length > length, captured_at: resolved.record.captured_at, matched_terms: words.filter(word => fold(resolved.record.text).includes(word) || resolved.record.tags.some(tag => fold(tag).includes(word))), match_kind: 'literal' };
+    const chars = points(resolved.text);
+    return { ref: resolved.ref, preview: chars.slice(0, length).join(''), coordinate: resolved.coordinate, range_codepoints: [0, Math.min(chars.length, length)], text_truncated: chars.length > length, captured_at: resolved.record.captured_at, matched_terms: words.filter(word => fold(resolved.text).includes(word) || resolved.record.tags.some(tag => fold(tag).includes(word))), match_kind: 'literal' };
   }
   shortenPreview(item, length) { item.preview = points(item.preview).slice(0, length).join(''); item.range_codepoints[1] = item.range_codepoints[0] + points(item.preview).length; item.text_truncated = true; }
   read(user, args, scope, budget) {
-    const resolved = this.resolve(user, args.ref ?? args, scope), chars = points(resolved.record.text);
+    const resolved = this.resolve(user, args.ref ?? args, scope), chars = points(resolved.text);
     const offset = integer(args.offset ?? args.offset_codepoints, 0, 0, chars.length), length = integer(args.length ?? args.limit_codepoints, 4000, 1, MAX_TEXT_POINTS);
     const result = { ref: resolved.ref, text: chars.slice(offset, offset + length).join(''), coordinate: resolved.coordinate, range_codepoints: [offset, Math.min(chars.length, offset + length)], total_codepoints: chars.length, text_truncated: offset + length < chars.length, next_offset: offset + length < chars.length ? offset + length : null };
     while (bytes(result) > budget && result.text.length) {
@@ -256,7 +268,7 @@ export class CardTools {
     const sources = this.resolveMany(user, args.refs ?? args.sources, scope), maximum = integer(args.max_terms, 12, 1, 20), terms = new Map();
     let limited = false;
     for (const source of sources) {
-      const chars = points(source.record.text), text = chars.slice(0, MAX_TEXT_POINTS).join(''); limited ||= chars.length > MAX_TEXT_POINTS;
+      const chars = points(source.text), text = chars.slice(0, MAX_TEXT_POINTS).join(''); limited ||= chars.length > MAX_TEXT_POINTS;
       let previous = 0, offset = 0;
       for (const match of text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*/gu)) {
         offset += points(text.slice(previous, match.index)).length;
@@ -282,10 +294,10 @@ export class CardTools {
     for (const expansion of expansions) boundedText(expansion, 'Query expansion', 100, false);
     const query = args.query ?? args.task ?? '';
     let words = queryWords(query);
-    if (!words.length) words = [...new Set(sources.flatMap(source => (fold(points(source.record.text).slice(0, MAX_TEXT_POINTS).join('')).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]+/gu) || []).slice(0, 8)))].slice(0, 10);
+    if (!words.length) words = [...new Set(sources.flatMap(source => (fold(points(source.text).slice(0, MAX_TEXT_POINTS).join('')).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]+/gu) || []).slice(0, 8)))].slice(0, 10);
     words = [...new Set([...words, ...expansions.map(fold)])].slice(0, 20);
     if (!words.length) fail(400, 'invalid_card_arguments', 'Add a literal query for seeds without extractable words.');
-    return this.query(user, args, scope, budget, { words, any: true, seedRefs: sources.map(source => source.ref), seedTexts: sources.map(source => source.record.text) });
+    return this.query(user, args, scope, budget, { words, any: true, seedRefs: sources.map(source => source.ref), seedTexts: sources.map(source => source.text) });
   }
   validateGroups(user, candidates, groups, scope) {
     if (!Array.isArray(groups) || groups.length > 10) fail(400, 'invalid_card_group', 'Use at most 10 proposed groups.');
@@ -293,13 +305,13 @@ export class CardTools {
     return groups.map(group => {
       if (!plain(group)) fail(400, 'invalid_card_group', 'Use a proposed title and exact member references.');
       const title = boundedText(group.title, 'Group title', 160, false), rationale = boundedText(group.rationale ?? '', 'Group rationale', 1000);
-      const members = uniqueRefs(referenceList(group.members));
+      const members = this.resolveMany(user, group.members, scope).map(source => source.ref);
       for (const member of members) if (!available.has(identity(member))) fail(400, 'invalid_card_group', 'Group members must be proposed candidates.');
       return { title, members: members.map(member => this.resolve(user, member, scope).ref), rationale, inferred: true };
     });
   }
   groups(user, args, scope, budget) {
-    const requested = referenceList(args.candidates ?? args.refs), sources = this.resolveMany(user, requested, scope);
+    const requested = referenceList(args.candidates ?? args.refs).map(value => this.resolve(user, value, scope).ref), sources = this.resolveMany(user, requested, scope);
     const groups = this.validateGroups(user, sources, args.groups ?? [], scope), assigned = new Set(groups.flatMap(group => group.members.map(identity)));
     const seen = new Set(), duplicates = requested.filter(value => { const prior = seen.has(identity(value)); seen.add(identity(value)); return prior; });
     const exactRefs = new Map(sources.map(source => [identity(source.ref), source.ref]));
@@ -365,7 +377,7 @@ export class CardTools {
       const source = this.resolve(user, item.ref, scope);
       if (!sources.some(value => identity(value.ref) === identity(source.ref))) fail(400, 'invalid_card_reference', 'Evidence must belong to the reviewed collection.');
       const range = item.range_codepoints;
-      if (!Array.isArray(range) || range.length !== 2 || range.some(value => !Number.isInteger(value) || value < 0) || range[1] < range[0] || range[1] > points(source.record.text).length || item.preview !== points(source.record.text).slice(...range).join('')) fail(400, 'invalid_source_quote', 'Evidence must quote the exact saved source range.');
+      if (!Array.isArray(range) || range.length !== 2 || range.some(value => !Number.isInteger(value) || value < 0) || range[1] < range[0] || range[1] > points(source.text).length || item.preview !== points(source.text).slice(...range).join('')) fail(400, 'invalid_source_quote', 'Evidence must quote the exact saved source range.');
       return { ref: source.ref, preview: item.preview, range_codepoints: range, coordinate: source.coordinate };
     });
     const normalized = { derived: true, task: boundedText(draft.task ?? '', 'Task', 1000), refs: sources.map(source => source.ref), groups, evidence };
