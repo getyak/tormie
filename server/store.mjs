@@ -457,9 +457,9 @@ export class Store {
   sync(user, cursor = '0', limit = 100) {
     if (!/^\d+$/.test(String(cursor)) || !Number.isSafeInteger(Number(cursor))) fail(400, 'invalid_cursor', 'Invalid sync cursor.');
     limit = Math.min(100, Math.max(1, Number(limit) || 100));
-    const rows = this.db.prepare('SELECT * FROM changes WHERE user_id=? AND seq>? ORDER BY seq LIMIT ?').all(user, Number(cursor), limit + 1); const page = rows.slice(0, limit);
+    const rows = this.db.prepare("SELECT c.*,r.deleted_at current_record_deleted_at FROM changes c LEFT JOIN records r ON c.entity='record' AND r.id=c.id AND r.user_id=c.user_id WHERE c.user_id=? AND c.seq>? ORDER BY c.seq LIMIT ?").all(user, Number(cursor), limit + 1); const page = rows.slice(0, limit);
     return { changes: page.map(row => {
-      const deleted=row.entity==='record'?this.db.prepare('SELECT deleted_at FROM records WHERE user_id=? AND id=?').get(user,row.id)?.deleted_at:null;
+      const deleted=row.current_record_deleted_at;
       return {seq:row.seq,entity:row.entity,id:row.id,operation:deleted?'delete':row.operation,data:deleted?{id:row.id,deleted_at:deleted}:parsed(row.data)};
     }), cursor: String(page.at(-1)?.seq || cursor), has_more: rows.length > limit, server_time: now() };
   }
