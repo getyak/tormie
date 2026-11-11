@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {LocalStore} from '../local-store.mjs';
@@ -15,3 +15,5 @@ test('same-version authoritative restore clears deleted marker; stale and ordina
 
 test('an expired local delete receipt cannot acknowledge a new seven-day Undo',t=>{const {store}=fixture(t),input={expectedVersion:2,receipt:'expired-replay'};finishDeletion(store,id,input,{local:true,now});assert.throws(()=>deletionReceipt(store,id,input,now+7*86400000),error=>error.status===410&&error.code==='trash_expired');});
 test('capture receipt metadata migrates existing records and survives sync deletion, expiry and restart without original text',t=>{const {dir,store}=fixture(t);Object.assign(store.data.records[0],{receipt:'durable-capture',captureRequestHash:'synthetic-request-hash'});store.save();const metadata=store.data.captureReceipts['durable-capture'];assert.equal(metadata.id,id);assert.equal(metadata.requestHash,'synthetic-request-hash');assert.equal(JSON.stringify(metadata).includes('Synthetic original'),false);finishDeletion(store,id,{expectedVersion:2,receipt:'delete-captured'},{local:true,now});cleanupLocalTrash(store,now+7*86400000);store.save();assert.deepEqual(new LocalStore(dir,{seed:false}).data.captureReceipts['durable-capture'],metadata);});
+
+test('first open indexes an expired pre-index Trash capture before removing its original',t=>{const {dir,store}=fixture(t),original={...store.data.records[0],receipt:'pre-index-expired-capture',captureRequestHash:'historical-request-hash',text:'Synthetic original available only in expired Trash'};const legacy=structuredClone(store.data);delete legacy.captureReceipts;legacy.records=[];legacy.cardState={pins:{},deleted:{[id]:{deleted_at:'2000-01-01T00:00:00.000Z'}},deleteReceipts:{},trash:{[id]:{record:original,deleted_at:'2000-01-01T00:00:00.000Z',expires_at:'2000-01-08T00:00:00.000Z'}}};writeFileSync(join(dir,'workspace.json'),JSON.stringify(legacy));const reopened=new LocalStore(dir,{seed:false});assert.equal(reopened.data.captureReceipts['pre-index-expired-capture'].id,id);assert.equal(reopened.data.captureReceipts['pre-index-expired-capture'].requestHash,'historical-request-hash');assert.equal(reopened.data.cardState.trash[id],undefined);assert.equal(readFileSync(join(dir,'workspace.json'),'utf8').includes(original.text),false);});

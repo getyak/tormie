@@ -98,7 +98,11 @@ const recordTrash=createRecordTrash({getOwner:cardOwner,request:(path,options={}
   app.olderRecords=(app.olderRecords||[]).filter(item=>item.id!==id);app.searchResult=app.searchResult?.filter(item=>item.id!==id);
   if(app.tagReturn){app.tagReturn.olderRecords=app.tagReturn.olderRecords?.filter(item=>item.id!==id);app.tagReturn.searchResult=app.tagReturn.searchResult?.filter(item=>item.id!==id);}
   updateState(result.state);await refreshView();render();
-},onRestored:async(record,result)=>{updateState(result.state);await refreshView();render();},onDeleteConflict:async()=>{updateState(await api('account/sync',{}));await refreshView();render();},onError:error=>toast(error.message)});
+},onRestored:async(record,result)=>{updateState(result.state);await refreshView();render();},onDeleteConflict:async()=>{
+  const owner=cardOwner(),result=await api('account/sync',{});
+  if(owner!==cardOwner()||JSON.stringify([result.workspaceKey,result.account?.generation])!==owner)return;
+  updateState(result);await refreshView();if(owner===cardOwner())render();
+},onError:error=>toast(error.message)});
 
 const tagNavigation=createTagNavigation({request:api,getOwner:cardOwner,getQuery:()=>app.search,onChange:()=>render(),icon,escape:esc});
 const sidebarLayout=createSidebarLayout({getIdentity:cardOwner});
