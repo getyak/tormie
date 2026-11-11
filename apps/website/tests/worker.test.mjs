@@ -427,3 +427,10 @@ test('only the exact playground documents allow same-origin framing', async () =
     assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
   }
 });
+
+test('HTML declines edge script injection while retaining its existing cache policy', async () => {
+  const response = await worker.fetch(new Request(origin + '/playground/'), { ASSETS: { fetch: async () => new Response('example', { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'public, max-age=0, must-revalidate' } }) } });
+  assert.match(response.headers.get('Cache-Control'), /no-transform/);
+  assert.match(response.headers.get('Cache-Control'), /max-age=0/);
+  assert.match(response.headers.get('Content-Security-Policy'), /connect-src 'none'/);
+});
