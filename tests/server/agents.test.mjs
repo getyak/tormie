@@ -7,6 +7,12 @@ import {Store} from '../../server/store.mjs';
 import {AgentModule} from '../../server/agents.mjs';
 import {RunService} from '../../server/runs.mjs';
 
+test('a first delegated conversation never becomes an Agent default chat',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'tormie-isolated-agent-')),store=new Store(dir);t.after(()=>{store.close();rmSync(dir,{recursive:true,force:true});});
+ const user=store.createUser('isolated@example.invalid','synthetic-password').id,agents=new AgentModule(store),agent=agents.create(user,{name:'Synthetic delegate'},'new-agent');
+ const child=agents.isolatedConversation(user,agent.id),normal=agents.conversation(user,agent.id);assert.notEqual(child.id,normal.id);assert.equal(agents.conversation(user,agent.id).id,normal.id);
+});
+
 test('all agent invocations use an owned agent, isolated space and conversation',t=>{
  const dir=mkdtempSync(join(tmpdir(),'tormie-agent-module-'));const store=new Store(dir);
  t.after(()=>{store.close();rmSync(dir,{recursive:true,force:true});});

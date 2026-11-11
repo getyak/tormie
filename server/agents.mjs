@@ -63,5 +63,14 @@ export class AgentModule {
   return conversation;
  }
  snapshot(user,id='tormie') {this.resolve(user,id);return {agent_id:id,space_version:this.spaces.get(user,id).version};}
+ isolatedConversation(user,id='tormie',title='Delegated task') {
+  this.resolve(user,id);
+  this.conversation(user,id);
+  const conversation={id:randomUUID(),user_id:user,title,updated_at:new Date().toISOString(),is_primary:0};
+  this.store.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,0)').run(conversation.id,user,title,conversation.updated_at);
+  this.store.db.prepare('INSERT INTO agent_conversations VALUES(?,?,?)').run(user,id,conversation.id);
+  this.store.event(user,'conversation',conversation.id,conversation);
+  return conversation;
+ }
  context(user,input) {this.resolve(user,input.agent_id||'tormie');if(!Number.isInteger(input.space_version))return null;const space=this.spaces.forRun(user,input.space_version,input.agent_id||'tormie');return input.space_sources_authorized===true?space:{...space,memory:space.memory.filter(x=>!x.sources?.length)};}
 }

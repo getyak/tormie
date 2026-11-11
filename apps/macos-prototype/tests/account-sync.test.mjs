@@ -75,6 +75,36 @@ function fixture(t, options = {}) {
     gateProof: () => { const gate = deferred(); gateProof = gate; return gate; }, activated: () => activateCalls };
 }
 
+test('an idle account poll does not rewrite the record cache or republish the workspace', async t => {
+  const f = fixture(t);
+  await f.account.login({ email: 'a@example.test', password: 'synthetic' });
+  await settled(f.account);
+  const store = f.account.store;
+  let saves = 0, notifications = 0, checks = 0;
+  const save = store.save.bind(store);
+  store.save = () => { saves++; return save(); };
+  f.account.changed = () => { notifications++; };
+  f.account.checked = async (current, epoch) => {
+    assert.equal(current, store);
+    assert.equal(epoch, f.account.epoch);
+    checks++;
+  };
+  const savedAt = store.data.cloudSync.lastSyncedAt;
+  await f.account.synchronize();
+  await f.account.synchronize();
+  assert.equal(saves, 0, 'empty polls must not serialize and hash the full original collection');
+  assert.equal(notifications, 0, 'empty polls must not reconstruct the native WebView');
+  assert.equal(checks, 2, 'capability freshness must continue independently of record publication');
+  assert.equal(store.data.cloudSync.lastSyncedAt, savedAt);
+  const next = f.record(f.users['a@example.test'], 'Synthetic remote change');
+  f.add(f.users['a@example.test'], next);
+  await f.account.synchronize();
+  assert.ok(saves > 0 && notifications > 0);
+  const disk = JSON.parse(readFileSync(store.path, 'utf8'));
+  assert.ok(disk.records.some(record => record.id === next.id));
+  assert.equal(disk.cloudSync.cursor, '1');
+});
+
 test('late login and one-use callback cannot resurrect a signed-out/replaced account', async t => {
   const f = fixture(t); await f.account.start();
   const gate = f.gateLogin('a@example.test'); const old = f.account.login({ email: 'a@example.test', password: 'synthetic' }); await tick();

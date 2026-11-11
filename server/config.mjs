@@ -34,6 +34,7 @@ export function configuration(values = environment()) {
     : provider === 'openrouter' ? { base_url: values.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1', key: values.OPENROUTER_API_KEY, model: values.TORMIE_AI_MODEL || 'deepseek/deepseek-chat' } : {};
   return {
     managed_mcp: managedMCP,
+    web_search: { enabled: values.TORMIE_WEB_SEARCH_ENABLED === 'true' || values.TORMIE_WEB_SEARCH_ENABLED === '1', key: values.DEEPSEEK_API_KEY || '', timeout_ms: number('TORMIE_WEB_SEARCH_TIMEOUT_MS', 15000, 100, 60000) },
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
     public_url: values.TORMIE_PUBLIC_URL || null,
     shared_service_url: sharedServiceURL,

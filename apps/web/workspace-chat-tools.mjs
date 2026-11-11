@@ -18,7 +18,7 @@ function resultSources(value) {
 export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, onOriginal, onChange }) {
   const runs = new Map(), keys = new Map(), busy = new Set(), errors = new Map(), decisions = new Map();
   let disposed = false;
-  const labels = { pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
+  const labels = { waiting_for_agent:'Waiting for delegated Agent…', pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
   async function decide(id, approved) {
     if (disposed || busy.has(id) || !isCurrent() || (decisions.has(id) && decisions.get(id) !== approved)) return;
     const run = [...runs.values()].find(run => run.tool_requests?.some(item => run.id + ':' + item.id === id));

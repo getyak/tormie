@@ -1,6 +1,6 @@
 export const localConnection=(agent,state={})=>agent?.kind==='pi'||!agent?.kind?state.host||{}:state.harnesses?.find(item=>item.kind===agent.kind)||{};
 
-const working = new Set(['queued', 'starting', 'running', 'cancel_requested', 'awaiting_approval']);
+const working = new Set(['queued', 'starting', 'running', 'cancel_requested', 'awaiting_approval', 'waiting_for_agent']);
 
 // A local connection check is not a successful model request. Keep the current
 // connection, the latest attempt, and previous successful replies distinguishable.

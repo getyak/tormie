@@ -50,8 +50,8 @@ export function mergeRemoteRecord(store, remote, seq = null, {authoritative=fals
 }
 
 export class AccountSync {
-  constructor({ directory, activate, changed, removed = async () => {}, vault, origin, request, startDemo = false }) {
-    this.directory = directory; this.activate = activate; this.changed = changed; this.removed = removed; this.origin = serviceOrigin(origin || process.env.TORMIE_SERVICE_URL || defaultServiceOrigin);
+  constructor({ directory, activate, changed, checked = async () => {}, removed = async () => {}, vault, origin, request, startDemo = false }) {
+    this.directory = directory; this.activate = activate; this.changed = changed; this.checked = checked; this.removed = removed; this.origin = serviceOrigin(origin || process.env.TORMIE_SERVICE_URL || defaultServiceOrigin);
     this.request = request || serviceRequest; this.vault = vault || new SessionVault(process.env.TORMIE_KEYCHAIN_HELPER, this.origin);
     this.settingsPath = join(directory, 'account-state.json'); this.settings = existsSync(this.settingsPath) ? JSON.parse(readFileSync(this.settingsPath, 'utf8')) : { mode: startDemo ? 'demo' : 'signed_out', requiresSignIn: false };
     this.epoch = 0; this.session = null; this.store = null; this.controller = new AbortController(); this.vaultQueue = Promise.resolve(); this.syncing = false;
@@ -210,7 +210,8 @@ export class AccountSync {
     this.syncing = true; const epoch = this.epoch; const store = this.store;
     const valid = () => this.current(epoch, store) && this.session;
     try {
-      this.syncStatus = store.data.cloudSync.ready ? (store.data.outbox.some(item => item.status !== 'conflict') ? 'syncing' : 'synced') : 'loading'; this.notify();
+      const status = store.data.cloudSync.ready ? (store.data.outbox.some(item => item.status !== 'conflict') ? 'syncing' : 'synced') : 'loading';
+      if (this.syncStatus !== status) { this.syncStatus = status; this.notify(); }
       if (!store.data.cloudSync.ready) {
         const page = await this.signedInRequest('records?limit=60', {}, epoch); if (!valid()) return;
         for (const record of page.records || []) mergeRemoteRecord(store, record);
@@ -222,6 +223,10 @@ export class AccountSync {
         const mutationGeneration={...store.data.cardState?.mutationGeneration};
         const page = await this.signedInRequest('sync?cursor=' + encodeURIComponent(store.data.cloudSync.cursor) + '&limit=100', {}, epoch); if (!valid()) return;
         if (!/^\d+$/.test(String(page.cursor)) || !Number.isSafeInteger(Number(page.cursor)) || Number(page.cursor) < Number(store.data.cloudSync.cursor) || (page.has_more && Number(page.cursor) === Number(store.data.cloudSync.cursor))) throw failure('The synchronization cursor could not be verified.', 502);
+        // A warm empty poll has no durable or visual changes. In particular,
+        // do not sort, serialize, hash and republish thousands of originals.
+        if (store.data.cloudSync.ready && !page.has_more && !(page.changes || []).length
+          && String(page.cursor) === store.data.cloudSync.cursor) break;
         for (let change of page.changes || []) {
           if (change.entity !== 'record') continue;
           const generation=store.data.cardState?.mutationGeneration?.[change.id]||0;
@@ -265,7 +270,14 @@ export class AccountSync {
         if (!more) { store.data.cloudSync.ready = true; store.data.cloudSync.total = store.data.records.length; store.data.cloudSync.lastSyncedAt = new Date().toISOString(); }
         this.persist(store); if (pages % 3 === 0 || !more) this.notify();
       }
-      if (valid()) { this.syncStatus = 'synced'; this.error = null; this.notify(); }
+      if (valid()) {
+        const changed = this.syncStatus !== 'synced' || this.error !== null;
+        this.syncStatus = 'synced'; this.error = null;
+        if (changed) this.notify();
+        // Account capability freshness has its own bounded read path. It must
+        // not depend on broadcasting an unchanged record workspace.
+        await this.checked(store, epoch);
+      }
     } catch (error) { if (valid()) { this.syncStatus = 'offline'; this.error = error.status === 409 ? error.message : 'Showing saved records. Sync will resume when the connection returns.'; this.notify(); } }
     finally { this.syncing = false; }
   }

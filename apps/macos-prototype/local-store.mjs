@@ -21,7 +21,7 @@ export class LocalStore {
     };
     if (owner && this.data.owner && (this.data.owner.id !== owner.id || this.data.owner.origin !== owner.origin || this.data.owner.email?.trim().toLowerCase() !== owner.email?.trim().toLowerCase())) throw new Error('The saved workspace belongs to another account.');
     for (const run of this.data.runs) {
-      if (['running', 'starting', 'cancel_requested', 'queued', 'awaiting_approval'].includes(run.status)) {
+      if (['running', 'starting', 'cancel_requested', 'queued', 'awaiting_approval', 'waiting_for_agent'].includes(run.status)) {
         run.status = 'interrupted'; run.error = 'The app closed before this run was confirmed. Review the result before asking again.';
       }
     }

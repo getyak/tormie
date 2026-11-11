@@ -2392,7 +2392,7 @@ private struct SavedVoiceTextKey: Hashable {
     if let conversationID { runConversationIDs[runID] = conversationID }
     guard agentID == "tormie" || conversationID != nil else { return }
     if config?.capabilities.chatTools == true, !(run.toolRequests ?? []).isEmpty { toolRuns[runID] = run }
-    guard ["pending", "running", "awaiting_approval"].contains(run.status), let client else {
+    guard ["pending", "running", "awaiting_approval", "waiting_for_agent"].contains(run.status), let client else {
       return
     }
     guard pollTasks[runID] == nil else { return }
