@@ -25,8 +25,24 @@ private struct SavedVoiceTextKey: Hashable {
   var state: CachedWorkspace?
   private(set) var recordFeed = RecordFeedSnapshot.empty
   let recordTagScope = RecordTagScope()
-  var error: String?
-  var notice: String?
+  private var workspaceError: String?
+  private var workspaceNotice: String?
+  @ObservationIgnored private var accountDeliveryError: String?
+  @ObservationIgnored private var accountDeliveryNotice: String?
+  var error: String? {
+    get { workspaceError ?? selectedMessageDeliveryFailure }
+    set { workspaceError = newValue; accountDeliveryError = nil }
+  }
+  var notice: String? {
+    get {
+      if workspaceError != nil { return workspaceNotice }
+      return selectedMessageDeliveryFailure == nil ? workspaceNotice : "Pending items remain on this device. Sync retries while Tormie is open."
+    }
+    set { workspaceNotice = newValue; accountDeliveryNotice = nil }
+  }
+  private var selectedMessageDeliveryFailure: String? {
+    conversationPendingMessages.lazy.compactMap { self.deliveryFailures[$0.id] }.first
+  }
   var busy = false
   var loadingRecords = false
   var recordPageError: String?
@@ -480,7 +496,6 @@ private struct SavedVoiceTextKey: Hashable {
     pollTasks.values.forEach { $0.cancel() }
     pollTasks = [:]
     await writingCheckpoint?.value
-    await chatCheckpoint?.value
     let local = try await cache.load(identity: identity) ?? CachedWorkspace(identity: identity)
     guard generation == stamp, activation == stamp,
       let currentURL = URL(string: serverAddress),
@@ -524,6 +539,10 @@ private struct SavedVoiceTextKey: Hashable {
     conversationTargetMessageID = nil
     onboarding.bind(owner: identity, service: client)
     try await applyRecords([])
+    guard generation == stamp, state?.identity == identity else { throw CancellationError() }
+    // Retire the old account and its visible consent before waiting on draft
+    // storage. A blocked old-owner file actor must not hold session activation.
+    await chatCheckpoint?.value
     guard generation == stamp, state?.identity == identity else { throw CancellationError() }
     await restoreChatDraft()
     guard generation == stamp, state?.identity == identity else { throw CancellationError() }
@@ -1250,6 +1269,7 @@ private struct SavedVoiceTextKey: Hashable {
       committingMessages.insert(message.id); armMessageWindow(message.id, generation: stamp)
     }
     defer { if generation == stamp { syncing = false; deliveryActivity = nil; scheduleCaptureDelivery() } }
+    var messageAttempt: QueuedMessage?
     do {
       var failedCaptures: Set<UUID> = []
       var independentFailure: Error?
@@ -1348,6 +1368,7 @@ private struct SavedVoiceTextKey: Hashable {
         guard stamp == generation else { return }
         if committingMessages.contains(item.id) { break }
         if let deadline = item.notBefore, Date() < deadline { break }
+        messageAttempt = item
         guard let owner = state?.identity else { throw WorkspaceError.notAuthenticated }
         for index in (item.attachments ?? []).indices {
           guard stamp == generation, state?.identity == owner else { return }
@@ -1430,6 +1451,8 @@ private struct SavedVoiceTextKey: Hashable {
           throw error
         }
         guard stamp == generation else { return }
+        deliveryFailures[item.id] = nil
+        messageAttempt = nil
         for media in item.attachments ?? [] {
           if !retainsLocalMedia(media.id) {
             try? await chatFiles.remove(media, owner: owner)
@@ -1441,18 +1464,44 @@ private struct SavedVoiceTextKey: Hashable {
       if let independentFailure {
         error = friendly(independentFailure)
         notice = "Some originals need attention. Your other saves can still sync."
+        accountDeliveryError = workspaceError
+        accountDeliveryNotice = workspaceNotice
       } else {
-        error = nil
+        // A background delivery can finish while another conversation publishes
+        // an unrelated error. Retire only this delivery pass's account failure.
+        if let previous = accountDeliveryError, workspaceError == previous {
+          let clearNotice = accountDeliveryNotice != nil && workspaceNotice == accountDeliveryNotice
+          error = nil
+          if clearNotice { notice = nil }
+        }
         if pending.contains(where: { $0.syncBlocked == true }) {
           notice = "Some originals need attention. Your other saves can still sync."
         }
       }
     } catch {
       if stamp == generation {
-        self.error = friendly(error)
-        notice = "Pending items remain on this device. Sync retries while Tormie is open."
+        if let messageAttempt, !Self.isAccountWideDeliveryFailure(error) {
+          // Keep the failure with its frozen queued target. The same projection
+          // that hides inactive pending rows also hides their error and retry notice.
+          deliveryFailures[messageAttempt.id] = friendly(error)
+        } else {
+          self.error = friendly(error)
+          notice = "Pending items remain on this device. Sync retries while Tormie is open."
+          accountDeliveryError = workspaceError
+          accountDeliveryNotice = workspaceNotice
+        }
       }
     }
+  }
+  private static func isAccountWideDeliveryFailure(_ error: Error) -> Bool {
+    if error is URLError { return true }
+    if let request = error as? ServiceRequestError {
+      return request.status == 401 || request.status == 429 || request.status >= 500
+    }
+    if case WorkspaceError.notAuthenticated = error { return true }
+    if case WorkspaceError.storage = error { return true }
+    let cocoa = error as NSError
+    return cocoa.domain == NSCocoaErrorDomain && cocoa.code != NSFileReadNoSuchFileError
   }
   private static func isIndependentCaptureFailure(_ error: Error) -> Bool {
     if error is ChatMediaError { return true }

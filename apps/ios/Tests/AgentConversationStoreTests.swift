@@ -12,7 +12,7 @@ A='11111111-1111-4111-8111-111111111111';B='22222222-2222-4222-8222-222222222222
 IDS={'tormie':'44444444-4444-4444-8444-444444444444',A:'55555555-5555-4555-8555-555555555555',B:'66666666-6666-4666-8666-666666666666',C:'77777777-7777-4777-8777-777777777777'}
 NAMES={'tormie':'Tormie',A:'Synthetic Alpha',B:'Synthetic Beta',C:'Unavailable'}
 HISTORY={a:[dict(id=str(uuid.uuid4()),conversation_id=c,agent_id=a,role='assistant',text='Synthetic history '+NAMES[a],sources=[],created_at='2026-11-11T00:00:00Z',status='complete')] for a,c in IDS.items()}
-selection=threading.Event();selection_release=threading.Event();send=threading.Event();send_release=threading.Event();primary_fetch=threading.Event();primary_release=threading.Event();hold_selection=False;hold_send=False;hold_primary=False;mode='partial';sent=[];runs={};changes=[];decisions=0
+selection=threading.Event();selection_release=threading.Event();send=threading.Event();send_release=threading.Event();primary_fetch=threading.Event();primary_release=threading.Event();hold_selection=False;hold_send=False;hold_primary=False;mode='partial';sent=[];runs={};changes=[];decisions=0;message_status=200
 def run_value(run):
  r=dict(run);r['status']='running' if mode=='partial' else ('awaiting_approval' if mode=='approval' else mode);r['partial_text']='Synthetic partial '+r['agent_id']
  if mode=='approval':r['tool_requests']=[dict(id='99999999-9999-4999-8999-999999999999',connection_id='synthetic-connection',service='Synthetic service',tool='synthetic.lookup',arguments={},status='awaiting_approval')]
@@ -29,7 +29,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   try:self.wfile.write(raw)
   except BrokenPipeError:pass
  def do_GET(self):
-  global hold_selection,hold_send,hold_primary,mode
+  global hold_selection,hold_send,hold_primary,mode,message_status
   u=urllib.parse.urlsplit(self.path);q=urllib.parse.parse_qs(u.query);p=u.path
   if p=='/qa/hold-selection':hold_selection=True;selection.clear();selection_release.clear();return self.reply({})
   if p=='/qa/release-selection':hold_selection=False;selection_release.set();return self.reply({})
@@ -37,6 +37,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if p=='/qa/release-primary':hold_primary=False;primary_release.set();return self.reply({})
   if p=='/qa/hold-send':hold_send=True;send.clear();send_release.clear();return self.reply({})
   if p=='/qa/release-send':hold_send=False;send_release.set();return self.reply({})
+  if p=='/qa/message-status':message_status=int(q.get('value',['200'])[0]);return self.reply({})
   if p=='/qa/mode':mode=q.get('value',['partial'])[0];return self.reply({})
   if p=='/qa/state':return self.reply(dict(selection_started=selection.is_set(),send_started=send.is_set(),primary_started=primary_fetch.is_set(),sent=sent,decisions=decisions))
   if p=='/qa/publish':
@@ -66,6 +67,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if p=='/api/v1/messages':
    sent.append(value)
    if hold_send:send.set();send_release.wait(10)
+   if message_status!=200:return self.reply({'error':{'code':'synthetic_delivery_rejected','message':'Synthetic queued delivery rejected'}},message_status)
    a=value.get('agent_id','tormie');c=value.get('conversation_id',IDS[a]);m=dict(id=value['id'],conversation_id=c,agent_id=a,role='user',text=value['text'],sources=[],created_at='2026-11-11T00:02:00Z',status='complete');HISTORY[a].append(m)
    run=None
    if value.get('request_ai'):
@@ -258,7 +260,58 @@ print(server.server_port,flush=True);server.serve_forever()
     reopened.messageDraft = "Synthetic next account draft"
     try await control("/qa/release-selection")
     check(!(await stale.value) && reopened.selectedConversationAgentID == "tormie" && reopened.messageDraft == "Synthetic next account draft" && reopened.messages.isEmpty, "Late old-account selection cannot adopt history, identity or draft into another owner")
-    store.pause(); reopened.pause()
+    // A request-specific delivery rejection belongs to the admitted queue target.
+    let delivery = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("delivery-failure-cache"))))
+    delivery.serverAddress = fixture.baseURL.absoluteString; delivery.session = session
+    delivery.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
+    delivery.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: false, voice: false, sync: true))
+    await delivery.refreshConversationAgents()
+    check(await delivery.selectConversationAgent(beta), "Delivery-failure test resolves Beta’s owned target")
+    delivery.syncing = true; delivery.messageDraft = "Synthetic Beta retained failed delivery"
+    await delivery.sendMessage()
+    let failedID = delivery.pendingMessages.first!.id
+    delivery.syncing = false
+    try await control("/qa/hold-send")
+    let failedSend = Task { await delivery.flush() }
+    try await waitUntil { try await probe().sendStarted }
+    check(await delivery.selectConversationAgent(alpha), "Held Beta delivery permits selecting Alpha after local commit")
+    try await control("/qa/message-status?value=403"); try await control("/qa/release-send")
+    await failedSend.value
+    check(delivery.error == nil && delivery.notice == nil && delivery.conversationPendingMessages.isEmpty,
+      "Inactive Beta HTTP rejection cannot publish its error or retry notice into Alpha")
+    check(delivery.pendingMessages.first?.id == failedID && delivery.deliveryFailures[failedID] == "Synthetic queued delivery rejected" && delivery.deliveryStatus(failedID) == "Saved here · needs attention",
+      "Failed delivery retains its original queue item and actionable failure receipt")
+    let frozenRetryBody = delivery.pendingMessages.first!.wireBody
+    check(await delivery.selectConversationAgent(beta) && delivery.conversationPendingMessages.first?.id == failedID && delivery.error == "Synthetic queued delivery rejected" && delivery.notice?.contains("Sync retries") == true,
+      "Returning to Beta projects its retained failure and retry guidance")
+    try await control("/qa/message-status?value=200"); try await control("/qa/hold-send")
+    let retry = Task { await delivery.flush() }
+    try await waitUntil { try await probe().sendStarted }
+    check(await delivery.selectConversationAgent(alpha), "Retry remains pinned while another conversation is selected")
+    delivery.error = "Synthetic current Alpha error"; delivery.notice = "Synthetic current Alpha notice"
+    try await control("/qa/release-send"); await retry.value
+    check(delivery.pendingMessages.isEmpty && delivery.deliveryFailures[failedID] == nil && frozenRetryBody != nil,
+      "Successful retry acknowledges the original frozen queue item and clears only its failure")
+    check(delivery.error == "Synthetic current Alpha error" && delivery.notice == "Synthetic current Alpha notice",
+      "Inactive Beta delivery completion cannot erase Alpha’s current error or notice")
+    let retryWire = try await probe().sent.last!
+    check(retryWire["agent_id"]?.text == beta && retryWire["conversation_id"]?.text == betaChat && retryWire["id"]?.text == failedID.uuidString.lowercased(),
+      "Actual retry retains Beta route and original idempotency identity")
+    delivery.error = nil; delivery.notice = nil
+    check(await delivery.selectConversationAgent(beta), "Service-failure distinction reuses the owned Beta target")
+    delivery.syncing = true; delivery.messageDraft = "Synthetic service-wide unavailable"
+    await delivery.sendMessage(); delivery.syncing = false
+    try await control("/qa/hold-send")
+    let unavailableSend = Task { await delivery.flush() }
+    try await waitUntil { try await probe().sendStarted }
+    check(await delivery.selectConversationAgent(alpha), "Service-wide failure is checked after switching away from its request")
+    try await control("/qa/message-status?value=503"); try await control("/qa/release-send"); await unavailableSend.value
+    check(delivery.error == "Synthetic queued delivery rejected" && delivery.notice?.contains("Sync retries") == true && delivery.deliveryFailures.isEmpty,
+      "Actual service unavailability stays account-wide rather than becoming an Agent rejection")
+    try await control("/qa/message-status?value=200"); await delivery.flush()
+    check(delivery.pendingMessages.isEmpty && delivery.error == nil && delivery.notice == nil,
+      "A recovered account-wide delivery clears its own error and retry notice")
+    delivery.pause(); store.pause(); reopened.pause()
     print("\(checks) Agent conversation controller checks, 0 failures")
   }
 }
