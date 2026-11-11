@@ -27,7 +27,7 @@ const dataRoot = resolve(process.env.TORMIE_PROTO_DATA || join(homedir(), 'Libra
 const demoStore = new LocalStore(dataRoot);
 let store = demoStore;
 const revokers = new Map();
-const account = new AccountSync({ directory: dataRoot, activate: switchWorkspace, changed: () => publish(), removed: invalidateRecord, startDemo: process.env.TORMIE_START_DEMO === '1' });
+const account = new AccountSync({ directory: dataRoot, activate: switchWorkspace, changed: () => publish(store, { persist: false }), checked: (ownerStore, epoch) => sharedTormie.refresh(ownerStore, epoch), removed: invalidateRecord, startDemo: process.env.TORMIE_START_DEMO === '1' });
 const peers = new Set(); const sessions = new Map(); const cookie = randomBytes(32).toString('hex');
 const demoSkill = join(here, 'skills/quiet-planning/SKILL.md');
 let host = { installed: false, connected: false, checking: true }; let origin;
@@ -56,8 +56,9 @@ function snapshot() {
   const base = visible ? store.snapshot(host) : { localPrototype: false, host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
   return { ...base, harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt }) => ({ id, kind, displayName, installed, version, status, checkedAt })), account: account.public(), workspaceKey: account.workspaceKey };
 }
-function publish(targetStore = store) {
-  targetStore.save(); if (targetStore !== store) return;
+function publish(targetStore = store, { persist = true } = {}) {
+  if (persist) targetStore.save();
+  if (targetStore !== store) return;
   const data = snapshot();
   if (account.status === 'signed_in' && account.store === store) void sharedTormie.refresh(store, account.epoch);
   for (const peer of peers) {
@@ -475,14 +476,17 @@ async function route(method, path, input, query, context) {
     const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:existing.text!==input.text)throw error('This send identity was used for another draft.',409); return { recordId: existing.id, state: snapshot() }; }
     const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false };
-    store.data.records.unshift(record); if (account.status === 'signed_in') account.queueCapture(record); publish();
     if(authored)record.authoredEnvelope=structuredClone(authored.envelope);
+    store.data.records.unshift(record);
+    // queueCapture commits the original and outbox before notifying. A local
+    // capture needs that same durable boundary, once, before any Agent runs.
+    if (account.status === 'signed_in') account.queueCapture(record); else publish();
     const recipients = new Set(authored ? authored.envelope.recipient_agent_ids : input.reception === 'none' ? [] : Array.isArray(input.agentIds) ? input.agentIds : []);
     for (const agent of store.data.agents.filter(agent => !authored && agent.enabled && input.reception !== 'none' && input.reception !== 'manual')) {
       if (agent.routing === 'all' || (agent.routing === 'tags' && agent.tags.some(tag => recordTags(record.text).has(tag)))) recipients.add(agent.id);
     }
     for (const id of recipients) { try { admit(record, store.require('agents', id), { receipt: receipt + ':' + id, ...(authored ? {authoredEnvelope:authored.envelope,text:record.text} : {}) }); } catch (failure) { record.receptionIssues ||= []; record.receptionIssues.push({ agentId: id, message: failure.message }); } }
-    publish();
+    if (recipients.size) publish();
     return { recordId: record.id, state: snapshot() };
   }
   const recordMatch = path.match(/^\/api\/records\/([^/]+)$/);

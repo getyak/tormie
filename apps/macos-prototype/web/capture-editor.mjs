@@ -113,8 +113,11 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
         current.value = current.ready && !current.source ? current.live.getValue() : value; current.updating = false;
       }
       const selection = current.selection;
-      if (selection?.anchor?.isConnected && selection.focus?.isConnected) {
-        if (current.hadFocus) editable(current)?.focus({ preventScroll: true });
+      // Restoring a DOM selection can itself focus a contenteditable in
+      // Chromium. An old editor range must not steal keyboard focus from a
+      // reading region or modal after a background workspace update.
+      if (current.hadFocus && selection?.anchor?.isConnected && selection.focus?.isConnected) {
+        editable(current)?.focus({ preventScroll: true });
         const offset = (node, value) => Math.min(value, node.nodeType === 3 ? node.length : node.childNodes.length);
         // WebKit may retarget a range while the editor clears or reparses a block.
         try { window.getSelection()?.setBaseAndExtent(selection.anchor, offset(selection.anchor, selection.anchorOffset), selection.focus, offset(selection.focus, selection.focusOffset)); } catch { /* Keep focus if a pending library render retired this range. */ }
