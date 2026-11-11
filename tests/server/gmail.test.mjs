@@ -63,6 +63,17 @@ test('refresh preserves refresh token and persists before tool dispatch', async 
   assert.deepEqual(events,['refresh','persist','profile']);
 });
 
+test('refresh can omit unchanged scope but cannot return an empty or reduced scope', async () => {
+  const input=base();input.credentials.tokens.expires_at=new Date(0).toISOString();let saved;
+  input.persist=async value=>{saved=value;};
+  const account=await provider.gmailProfile({...input,fetchImpl:async(url)=>String(url)==='https://oauth2.googleapis.com/token'?json({access_token:'synthetic-new',expires_in:3600}):json({emailAddress:'synthetic@example.com'})});
+  assert.equal(account.email,'synthetic@example.com');assert.equal(saved.tokens.scope,scope);
+  for(const changedScope of ['', 'https://www.googleapis.com/auth/gmail.readonly']) {
+    const current=base();current.credentials.tokens.expires_at=new Date(0).toISOString();
+    await assert.rejects(provider.gmailProfile({...current,fetchImpl:async()=>json({access_token:'synthetic-new',expires_in:3600,scope:changedScope})}));
+  }
+});
+
 test('profile rejects mismatching account identity and invalid provider email', async () => {
   for(const emailAddress of ['other@example.com','bad\r\nBcc: hidden@example.com'])await assert.rejects(provider.gmailProfile({...base(),fetchImpl:async()=>json({emailAddress})}));
 });
@@ -86,6 +97,20 @@ test('thread reads decode Unicode plain text, preserve reply headers and omit HT
   assert.equal(result.data.messages[0].headers['message-id'],'<synthetic@example.com>');
   assert.doesNotMatch(JSON.stringify(result),/untrusted<|secret.txt|attachmentId/);
   await assert.rejects(provider.gmailCall({...base(),name:'gmail_read_thread',arguments:{thread_id:'../profile'},fetchImpl:async()=>assert.fail('unsafe id dispatched')}));
+});
+
+test('HTML-only inbound mail returns bounded inert external HTML and alternatives prefer plain text', async () => {
+  const html='<p>Synthetic HTML mail</p><script>untrusted()</script>';
+  const htmlPart={mimeType:'text/html',body:{data:Buffer.from(html).toString('base64url')}};
+  for(const [payload,format,body] of [
+    [htmlPart,'html',html],
+    [{mimeType:'multipart/alternative',parts:[htmlPart,{mimeType:'text/plain',body:{data:Buffer.from('Synthetic plain alternative').toString('base64url')}}]},'plain','Synthetic plain alternative'],
+    [{mimeType:'multipart/mixed',parts:[{...htmlPart,filename:'synthetic-attachment.html'}]},'none','']
+  ]) {
+    const result=await provider.gmailCall({...base(),name:'gmail_read_thread',arguments:{thread_id:'thread1'},fetchImpl:async()=>json({id:'thread1',messages:[{id:'message1',payload}]})});
+    assert.equal(result.untrusted_external_data,true);assert.equal(result.data.messages[0].body_format,format);assert.equal(result.data.messages[0].body,body);
+    if(format==='none')assert.equal(result.data.messages[0].content_unavailable,true);
+  }
 });
 
 test('canonical review retains full recipients, Unicode, and reply context', () => {
