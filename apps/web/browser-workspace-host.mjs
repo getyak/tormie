@@ -1,3 +1,4 @@
+import { WorkspaceDelivery } from './workspace-delivery.mjs';
 import { createCaptionTransport } from './live-caption-host.mjs';
 import { acknowledgeFirstRecord } from './account-onboarding.mjs';
 import { createLiveCaptionBridge } from './capture-media.mjs';
@@ -24,7 +25,9 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
   function writingDraftLease(text){return writingLease?.owner===stamp(getIdentity())&&(text===undefined||writingLease.text===text)?{...writingLease}:null;}
   function ownsWritingDraft(lease){return !!lease&&lease.owner===stamp(getIdentity())&&lease.owner===writingLease?.owner&&lease.key===writingLease?.key;}
   async function clearWritingDraft(lease){if(!ownsWritingDraft(lease))return;await writingQueue;if(!ownsWritingDraft(lease))return;const result=await drafts.remove('desktop-inline-record',{expectedKey:lease.key});if(ownsWritingDraft(lease)&&result?.removed)writingLease=null;return result;}
-  const saved=(receipt,item)=>{onSaved?.(receipt,item);void acknowledgeFirstRecord({request,drafts,getIdentity},receipt,item).catch(onError);};
+  const saved=(receipt,item)=>{onSaved?.(receipt,item);void acknowledgeFirstRecord({request,drafts,getIdentity},receipt,item).catch(onError);void backgroundDelivery.flush().catch(onError);};
+  const backgroundDelivery=WorkspaceDelivery({drafts,request,getIdentity,onChange:event=>{if(event.type==='saved')saved(event.receipt,event.item);}});
+  queueMicrotask(()=>{if(getIdentity())void backgroundDelivery.flush().catch(onError);});
   let studio=null,shareMonitor=null,shareRevision=0;
   const clearStudio=()=>{shareRevision++;clearInterval(shareMonitor);shareMonitor=null;const previous=studio;studio=null;previous?.dispose();};
   const share=document=>{clearStudio();const owner=stamp(getIdentity()),revision=shareRevision,isCurrent=()=>revision===shareRevision&&!!owner&&stamp(getIdentity())===owner;if(!isCurrent())return;studio=openShareStudio({document,isCurrent,onClose:()=>{if(revision!==shareRevision)return;clearInterval(shareMonitor);shareMonitor=null;studio=null;}});shareMonitor=setInterval(()=>{if(!isCurrent())clearStudio();},100);return studio;};
@@ -53,7 +56,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
     async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;const conversation=await desktop.open('conversation');if(stamp(identity)===stamp(getIdentity()))await conversation?.reference(source,{identity});},
     shareNote:sharing.shareNote,shareMessages:sharing.shareMessages,
     async prepareBoundary(){await desktop.close();},
-    async flush(){const {WorkspaceDelivery}=await import('./workspace-delivery.mjs');const delivery=new WorkspaceDelivery({drafts,request,getIdentity,onChange:event=>{if(event.type==='saved')saved(event.receipt,event.item);}});try{await delivery.flush();}finally{delivery.dispose();}},
-    async dispose(){writingRevision++;clearStudio();await desktop.dispose();await writingQueue;await drafts.close();},
+    async flush(){await backgroundDelivery.flush();},
+    async dispose(){backgroundDelivery.dispose();writingRevision++;clearStudio();await desktop.dispose();await writingQueue;await drafts.close();},
   };
 }

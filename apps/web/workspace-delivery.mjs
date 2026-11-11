@@ -12,6 +12,26 @@ const hex = value => [...new Uint8Array(value)].map(n => n.toString(16).padStart
 const assetKeys = ['id','filename','mime_type','size_bytes','sha256','url','created_at'];
 const assetValue = asset => asset && UUID.test(asset.id || '') ? Object.fromEntries(assetKeys.filter(key => asset[key] !== undefined).map(key => [key, asset[key]])) : null;
 
+const selectedIDs = value => [...new Set(value || [])].sort();
+const sameSources = (left, right) => Array.isArray(left) && Array.isArray(right) && JSON.stringify(selectedIDs(left)) === JSON.stringify(selectedIDs(right));
+/** Pin an explicit follow-up to the admitted job, never the latest job on a card. */
+export function transcriptionFollowup(recordID, body, receipt) {
+  const job = receipt?.job;
+  const ids = body?.asset_ids || (body?.asset_id ? [body.asset_id] : []);
+  const sources = job?.asset_ids || (job?.asset_id ? [job.asset_id] : []);
+  if (!job?.id || receipt?.record?.id !== recordID || job.record_id !== recordID || job.expected_version !== body?.expected_version || !ids.length || !sameSources(ids, sources)) return null;
+  return { record_id: recordID, job_id: job.id, expected_version: body.expected_version, asset_ids: selectedIDs(ids) };
+}
+export function transcriptionFeedbackCheckpoint(intent, receipt) {
+  const job = receipt?.job, record = receipt?.record;
+  const sources = job?.asset_ids || (job?.asset_id ? [job.asset_id] : []);
+  if (!intent || job?.id !== intent.job_id || job.record_id !== intent.record_id || record?.id !== intent.record_id || job.expected_version !== intent.expected_version || !sameSources(intent.asset_ids, sources)) return { stage: 'transcription_review' };
+  if (job.status === 'complete' && record.version === intent.expected_version + 1) return { stage: 'feedback', feedbackBody: { expected_version: record.version, include_transcript: true } };
+  if (['queued', 'processing'].includes(job.status) && record.version === intent.expected_version) return { stage: 'transcription_wait' };
+  return { stage: 'transcription_review' };
+}
+const reviewError = { code: 'transcription_followup_review', permanent: true, message: 'Original saved to your account. Review the saved record before requesting a brief response. This pending response will not run automatically.' };
+
 /** Durable original delivery, shared by Notes and Conversation.
  * enqueueRecord({body,media=[],askFeedback=false,key?}) and
  * enqueueMessage({body,media=[],key?}) commit before returning a queued receipt.
@@ -23,7 +43,7 @@ const assetValue = asset => asset && UUID.test(asset.id || '') ? Object.fromEntr
 export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () => {} } = {}) {
   if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Delivery requires an account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
-  let disposed = false;const flights = new Set();
+  let disposed = false, pollTimer = null;const flights = new Set();
   const identity = () => workspaceIdentity(getIdentity());
   const current = bound => !disposed && identityKey(bound) === identityKey(identity());
   const ensure = bound => { if (!bound || !current(bound)) throw fail('delivery_identity', 'The account changed. Pending originals remain with their original account.'); };
@@ -168,12 +188,12 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
       item = await update(bound, item.id, value => ({ ...value, deliveryBody: body }));
     }
     let result = item.receipt;
-    if (!['feedback','transcription'].includes(item.stage)) {
+    if (!['feedback','transcription','transcription_wait','transcription_review'].includes(item.stage)) {
       result = await call(bound, controller, item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: item.deliveryBody, idempotencyKey: item.key });
       if (item.kind === 'record') checkRecord(result.record, item.id, bound);
       else if (result.message?.id !== item.id || (result.message.user_id && result.message.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this message. Its device copy is retained.');
       if (item.kind === 'record' && (item.askFeedback||item.media.some(m=>m.transcriptionRequested))) {
-        item = await update(bound, item.id, value => ({ ...value, stage: value.media.some(m=>m.transcriptionRequested)?'transcription':'feedback', status: 'queued', media:value.media.map(m=>({...m,blob:null})),transcriptionBody:value.media.some(m=>m.transcriptionRequested)?{expected_version:result.record.version,asset_ids:[...new Set(value.media.filter(m=>m.transcriptionRequested).map(m=>m.asset.id))]}:null, receipt: result, error: null }));
+        item = await update(bound, item.id, value => ({ ...value, stage: value.media.some(m=>m.transcriptionRequested)?'transcription':'feedback', status: 'queued', media:[],transcriptionBody:value.media.some(m=>m.transcriptionRequested)?{expected_version:result.record.version,asset_ids:[...new Set(value.media.filter(m=>m.transcriptionRequested).map(m=>m.asset.id))]}:null, receipt: result, error: null }));
         notify(bound, { type: 'saved', item, receipt: result });
       } else {
         await update(bound, item.id, () => null);
@@ -186,9 +206,22 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
       if(admitted.record?.id!==item.id||!admitted.job?.id)throw fail('delivery_transcription_ack','Original saved. Transcription admission was not confirmed.');
       notify(bound,{type:'transcription',item,receipt:admitted});
       if(!item.askFeedback){await update(bound,item.id,()=>null);return;}
-      item=await update(bound,item.id,value=>({...value,stage:'feedback',media:[],status:'queued',error:null}));
+      const intent=transcriptionFollowup(item.id,item.transcriptionBody,admitted);
+      item=await update(bound,item.id,value=>({...value,followupIntent:intent,stage:intent?'transcription_wait':'transcription_review',media:[],status:intent?'queued':'failed',reviewVersion:admitted.record?.version,error:intent?null:reviewError}));
+      // Admission is not completion. A later drain reads the same durable job.
+      return;
     }
-    const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: {}, idempotencyKey: item.feedbackKey });
+    if(item.stage==='transcription_wait'){
+      const receipt=await call(bound,controller,'/records/'+item.id+'/transcription',{});
+      checkRecord(receipt.record,item.id,bound);
+      const checkpoint=transcriptionFeedbackCheckpoint(item.followupIntent,receipt);
+      item=await update(bound,item.id,value=>({...value,...checkpoint,status:checkpoint.stage==='transcription_review'?'failed':'queued',reviewVersion:receipt.record.version,error:checkpoint.stage==='transcription_review'?reviewError:null}));
+      notify(bound,{type:'transcription',item,receipt});
+      if(item.stage!=='feedback')return;
+    }
+    if(item.stage==='transcription_review')return;
+    const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: item.feedbackBody || {}, idempotencyKey: item.feedbackKey });
+    if(!feedback.run?.id)throw fail('delivery_feedback_ack','Original saved. The brief response acknowledgement was not confirmed.');
     await update(bound, item.id, () => null); notify(bound, { type: 'feedback', item, receipt: feedback });
   }
   const permanent = error => [400,404,413,422].includes(Number(error?.status)) || ['invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
@@ -210,6 +243,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
   }
   async function flush() {
     const bound = identity(); ensure(bound);
+    clearTimeout(pollTimer);pollTimer=null;
     for(const prior of flights)if(identityKey(prior.owner)!==identityKey(bound))prior.controller.abort();
     const controller = new AbortController(),active={owner:bound,controller};flights.add(active);
     try {
@@ -223,7 +257,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
         for (const snapshot of items) {
           if (!current(bound) || controller.signal.aborted) break;
           const item=(await read(bound)).items.find(value=>value.id===snapshot.id);
-          if(!item||item.status==='withdrawn')continue;
+          if(!item||item.status==='withdrawn'||item.stage==='transcription_review')continue;
           const conversation=item.body.conversation_id;
           if(item.kind==='message'&&blocked.has(conversation))continue;
           if(item.status==='failed'&&item.error?.permanent){if(item.kind==='message')blocked.add(conversation);continue;}
@@ -233,15 +267,17 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
           } catch(error) {
             if (!current(bound) || controller.signal.aborted) break;
             if (item.kind === 'message') blocked.add(conversation);
-            const failed = await update(bound, item.id, value => ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), message: value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : value.stage === 'feedback' ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
+            const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), message: value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
             notify(bound, { type: 'failed', item: failed });
           }
         }
         if (current(bound)) notify(bound, { type: 'change', items: await list() });
       },'drain');
-    }finally{flights.delete(active);}
+    }finally{flights.delete(active);if(current(bound)&&!globalThis.document?.hidden&&(await read(bound)).items.some(item=>item.stage==='transcription_wait'&&item.status!=='withdrawn')){clearTimeout(pollTimer);pollTimer=setTimeout(()=>{pollTimer=null;if(current(bound)&&!globalThis.document?.hidden)void flush().catch(()=>{});},1500);}}
   }
-  function dispose() { disposed = true;for(const flight of flights)flight.controller.abort(); }
+  const resume=()=>{if(globalThis.document?.hidden){clearTimeout(pollTimer);pollTimer=null;}else if(!disposed&&identity())void flush().catch(()=>{});};
+  globalThis.document?.addEventListener('visibilitychange',resume);
+  function dispose() { disposed = true;clearTimeout(pollTimer);globalThis.document?.removeEventListener('visibilitychange',resume);for(const flight of flights)flight.controller.abort(); }
   return { enqueueRecord: input => enqueue('record', input), enqueueMessage: input => enqueue('message', input), list, flush, withdraw, retry, dispose };
 
 }

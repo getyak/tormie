@@ -213,7 +213,9 @@ test('native transcript bodies keep derived labels and original audio while type
   await page.getByRole('heading', { name: 'Derived transcript · version 1', exact: true }).waitFor();
   assert.equal(await page.locator('#dialogBody .original-content').first().textContent(), 'Synthetic native derived body.');
   assert.equal(await page.getByRole('link', { name: 'Download original audio', exact: true }).count(), 1);
-  assert.equal(await page.locator('audio[aria-label="Original audio"]').count(), 1);
+  assert.equal(await page.locator('#dialogBody audio[aria-label="Original audio"]').count(), 1);
+  assert.equal(await page.locator('[data-record] .voice-player audio').count(), definitions.length);
+  assert.deepEqual(await page.locator('[data-record] .voice-player audio').evaluateAll(nodes => nodes.map(node => node.getAttribute('src'))), definitions.map(() => null));
   const waiting = page.waitForEvent('download'); await page.getByRole('link', { name: 'Download original audio', exact: true }).click();
   const download = await waiting, stream = await download.createReadStream(), chunks = [];
   for await (const chunk of stream) chunks.push(chunk);

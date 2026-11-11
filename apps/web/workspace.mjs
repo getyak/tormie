@@ -1163,9 +1163,9 @@ async function flushOutbox() {
   let recordsChanged = false, messagesChanged = false;
   try {
     const items = await outbox.list(owner);
-    for (const item of items.filter(entry => entry.status === 'pending').slice(0, 10)) {
+    for (const item of items.filter(entry => entry.status === 'pending').sort((a,b)=>Number(a.stage==='transcription_wait')-Number(b.stage==='transcription_wait')).slice(0, 10)) {
       if (!state.user || state.epoch !== epoch || !navigator.onLine) break;
-      let accountAcknowledged = ['feedback','transcription'].includes(item.stage);
+      let accountAcknowledged = ['feedback','transcription','transcription_wait','transcription_review'].includes(item.stage);
       try {
         let waiting = item;
         if (item.stage === 'pending') {
@@ -1193,11 +1193,17 @@ async function flushOutbox() {
           if(!waiting.transcriptionBody?.asset_ids?.length)throw new APIError('Original saved. Review the selected recordings before transcription.',409,'sync_transcription_selection');
           const admitted=await request('/records/'+encodeURIComponent(waiting.id)+'/transcription',{method:'POST',body:waiting.transcriptionBody,idempotencyKey:waiting.transcriptionKey,signal:flight.controller.signal,expectedUserID:owner});
           if(admitted.record?.id!==waiting.id||!admitted.job?.id)throw new APIError('Original saved. Transcription request was not confirmed.',502,'sync_transcription_ack_invalid');
-          waiting=await outbox.transcriptionAdmitted(owner,waiting.id);recordsChanged=true;
+          waiting=await outbox.transcriptionAdmitted(owner,waiting.id,admitted);recordsChanged=true;
+          continue;
+        }
+        if(waiting?.stage==='transcription_wait'){
+          const progress=await request('/records/'+encodeURIComponent(waiting.id)+'/transcription',{signal:flight.controller.signal,expectedUserID:owner});
+          if(progress.record?.id!==waiting.id||(progress.record.user_id&&progress.record.user_id!==owner))throw new APIError('The service did not confirm this original.',502,'sync_transcription_ack_invalid');
+          waiting=await outbox.transcriptionProgress(owner,waiting.id,progress);recordsChanged=true;
         }
         if (waiting?.stage === 'feedback') {
           if (!state.user || state.epoch !== epoch) break;
-          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: {}, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
+          const feedback = await request('/records/' + encodeURIComponent(waiting.id) + '/feedback', { method: 'POST', body: waiting.feedbackBody || {}, idempotencyKey: waiting.key + ':feedback', signal: flight.controller.signal, expectedUserID: owner });
           if (!feedback.run?.id) throw new APIError('The original is saved. The brief response request was not confirmed.', 502, 'sync_feedback_ack_invalid');
           await outbox.remove(owner, waiting.id);
           if (!state.user || state.epoch !== epoch) break;
@@ -1205,6 +1211,7 @@ async function flushOutbox() {
         }
       } catch (error) {
         if (!state.user || state.epoch !== epoch || error.status === 401) break;
+        if(item.followupIntent&&error.status===409){await outbox.reviewFollowup(owner,item.id);continue;}
         if (accountAcknowledged && error.code?.startsWith('outbox_')) notice('Saved to your account. The device queue could not be updated; retrying will reuse the same save.');
         const retryable = error.status === 0 || error.status === 429 || error.retryable === true || (error.status >= 500 && error.retryable !== false);
         if (!retryable && !error.code?.startsWith('outbox_')) await outbox.block(owner, item.id, error);
@@ -1229,7 +1236,7 @@ async function showOutbox() {
   try {
     const items = await outbox.list(owner);
     if (!state.user || state.epoch !== epoch) return;
-    dialog('On this device', `<p class="dialog-note">Only this account’s queued notes and messages appear here. “Queued for sync” means the device confirmed storage; it does not mean the service has saved it. Signing out keeps these obligations on this device. Download binary originals separately; the JSON export contains text and metadata.</p>${items.map(item => `<article class="queued-item" data-queued-id="${token(item.id)}"><strong>${item.kind === 'record' ? 'Record' : 'Message'} · ${item.stage==='transcription'?'Original saved to account · transcription admission waiting':item.stage === 'feedback' ? 'Original saved to account · brief response waiting' : item.status === 'blocked' ? 'Sync blocked' : 'Queued for sync'}</strong><pre class="original-content">${esc(item.body.text || 'Original media reference')}</pre>${item.kind === 'record' ? `<label class="ask-option"><input type="checkbox" data-queued-feedback="${token(item.id)}" ${item.askFeedback ? 'checked' : ''} ${item.stage !== 'pending' ? 'disabled' : ''}> Brief response after saving</label>` : (item.body.sources || []).map(source => `<p class="muted">${sourceTextLabel(source)} · version ${token(source.version)}<br>${esc(source.quote || '')}</p>`).join('')}${item.error ? `<p class="inline-error">${esc(item.error.message)}</p><button data-retry-queued="${token(item.id)}" class="quiet-button">Retry this item</button>` : ''}</article>`).join('') || '<p>No queued items for this account.</p>'}<div class="dialog-actions"><button id="exportOutbox" class="quiet-button" ${items.length ? '' : 'disabled'}>Export text and metadata</button><button id="syncOutbox" class="solid-button" ${navigator.onLine ? '' : 'disabled'}>Sync now</button></div>`);
+    dialog('On this device', `<p class="dialog-note">Only this account’s queued notes and messages appear here. “Queued for sync” means the device confirmed storage; it does not mean the service has saved it. Signing out keeps these obligations on this device. Download binary originals separately; the JSON export contains text and metadata.</p>${items.map(item => `<article class="queued-item" data-queued-id="${token(item.id)}"><strong>${item.kind === 'record' ? 'Record' : 'Message'} · ${item.stage==='transcription_review'?'Original saved to account · brief response needs review':item.stage==='transcription_wait'?'Original saved to account · waiting for transcription':item.stage==='transcription'?'Original saved to account · transcription admission waiting':item.stage === 'feedback' ? 'Original saved to account · brief response waiting' : item.status === 'blocked' ? 'Sync blocked' : 'Queued for sync'}</strong><pre class="original-content">${esc(item.body.text || 'Original media reference')}</pre>${item.kind === 'record' ? `<label class="ask-option"><input type="checkbox" data-queued-feedback="${token(item.id)}" ${item.askFeedback ? 'checked' : ''} ${item.stage !== 'pending' ? 'disabled' : ''}> Brief response after saving</label>` : (item.body.sources || []).map(source => `<p class="muted">${sourceTextLabel(source)} · version ${token(source.version)}<br>${esc(source.quote || '')}</p>`).join('')}${item.error ? `<p class="inline-error">${esc(item.error.message)}</p>${item.stage==='transcription_review'?`<button data-review-followup="${token(item.id)}" class="quiet-button">Review saved record</button><button data-cancel-followup="${token(item.id)}" class="quiet-button">Cancel brief response</button>`:`<button data-retry-queued="${token(item.id)}" class="quiet-button">Retry this item</button>`}` : ''}</article>`).join('') || '<p>No queued items for this account.</p>'}<div class="dialog-actions"><button id="exportOutbox" class="quiet-button" ${items.length ? '' : 'disabled'}>Export text and metadata</button><button id="syncOutbox" class="solid-button" ${navigator.onLine ? '' : 'disabled'}>Sync now</button></div>`);
     for (const item of items) for (const media of item.media || []) {
       if (!(media.blob instanceof Blob)) continue;
       const row = document.querySelector(`[data-queued-id="${CSS.escape(item.id)}"]`);
@@ -1240,6 +1247,8 @@ async function showOutbox() {
     }
     document.querySelectorAll('[data-queued-feedback]').forEach(input => input.onchange = async () => { try { await outbox.feedbackIntent(owner, input.dataset.queuedFeedback, input.checked); await refreshOutbox(); } catch (error) { notice(error.message); } });
     document.querySelectorAll('[data-retry-queued]').forEach(button => button.onclick = async () => { try { await outbox.retry(owner, button.dataset.retryQueued); await flushOutbox(); if (state.user?.id === owner) await showOutbox(); } catch (error) { notice(error.message); } });
+    document.querySelectorAll('[data-review-followup]').forEach(button => button.onclick = () => { const item=items.find(value=>value.id===button.dataset.reviewFollowup); if(item)void openOriginal(item.id,item.reviewVersion).catch(error=>notice(error.message)); });
+    document.querySelectorAll('[data-cancel-followup]').forEach(button => button.onclick = async () => { try { await outbox.remove(owner,button.dataset.cancelFollowup); if(state.user?.id===owner){await refreshOutbox();await showOutbox();} } catch(error){notice(error.message);} });
     $('#syncOutbox').onclick = async () => { $('#syncOutbox').disabled = true; await flushOutbox(); if (state.user?.id === owner) await showOutbox(); };
     $('#exportOutbox').onclick = async () => {
       try {

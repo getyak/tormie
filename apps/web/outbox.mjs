@@ -1,3 +1,4 @@
+import { transcriptionFollowup, transcriptionFeedbackCheckpoint } from './workspace-delivery.mjs';
 // Durable obligations only; this is not an account-record or credential cache.
 const DATABASE = 'tormie-outbox-v1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -119,7 +120,17 @@ export class Outbox {
       return item.kind==='record'&&item.askFeedback?{...item,media:[],size:new TextEncoder().encode(JSON.stringify(item.body)).byteLength,stage:'feedback',status:'pending',error:null}:null;
     });
   }
-  transcriptionAdmitted(userId,id){return this.update(userId,id,item=>item.askFeedback?{...item,stage:'feedback',status:'pending',error:null}:null);}
+  transcriptionAdmitted(userId,id,receipt){return this.update(userId,id,item=>{
+    if(!item.askFeedback)return null;
+    const followupIntent=transcriptionFollowup(item.id,item.transcriptionBody,receipt);
+    return {...item,followupIntent,stage:followupIntent?'transcription_wait':'transcription_review',status:followupIntent?'pending':'blocked',reviewVersion:receipt?.record?.version,error:followupIntent?null:this.followupError()};
+  });}
+  followupError(){return {code:'transcription_followup_review',message:'Original saved to your account. Review the saved record before requesting a brief response. This pending response will not run automatically.'};}
+  transcriptionProgress(userId,id,receipt){return this.update(userId,id,item=>{
+    const checkpoint=transcriptionFeedbackCheckpoint(item.followupIntent,receipt);
+    return {...item,...checkpoint,reviewVersion:receipt?.record?.version,status:checkpoint.stage==='transcription_review'?'blocked':'pending',error:checkpoint.stage==='transcription_review'?this.followupError():null};
+  });}
+  reviewFollowup(userId,id){return this.update(userId,id,item=>({...item,stage:'transcription_review',status:'blocked',error:this.followupError()}));}
   mediaUploaded(userId, id, mediaId, asset) {
     if (!UUID.test(asset?.id || '')) throw new OutboxError('outbox_asset', 'The uploaded original could not be verified. Its device copy is retained.');
     return this.update(userId, id, item => {

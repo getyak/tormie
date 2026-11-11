@@ -1,3 +1,4 @@
+import { WorkspaceDelivery } from './workspace-delivery.mjs';
 import {createMacDeviceSettings} from './device-settings.mjs';
 import { createCaptionTransport } from './live-caption-host.mjs';
 import { acknowledgeFirstRecord } from './account-onboarding.mjs';
@@ -13,7 +14,9 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
   const request=createMacRequest({getIdentity});
   const draftAdapter=createMacDraftAdapter({getIdentity});
   const drafts=new WorkspaceDrafts({getIdentity,adapter:draftAdapter});
-  const saved=(receipt,item)=>{onSaved(receipt,item);void acknowledgeFirstRecord({request,drafts,getIdentity},receipt,item).catch(onError);};
+  const saved=(receipt,item)=>{onSaved(receipt,item);void acknowledgeFirstRecord({request,drafts,getIdentity},receipt,item).catch(onError);void backgroundDelivery.flush().catch(onError);};
+  const backgroundDelivery=WorkspaceDelivery({drafts,request,getIdentity,onChange:event=>{if(event.type==='saved')saved(event.receipt,event.item);}});
+  queueMicrotask(()=>{if(getIdentity())void backgroundDelivery.flush().catch(onError);});
   const sharing=createMacSharing({getIdentity:()=>getIdentity()||{origin:location.origin,accountId:getState()?.workspaceKey||'demo',generation:getState()?.account?.generation},nativeRequest});
   const external=async url=>{if(nativeRequest){const result=await nativeRequest('openExternal',{url});if(result?.error)throw new Error(result.error);}else window.open(url,'_blank','noopener,noreferrer');};
   const linkProvider=async(provider,{identity=getIdentity(),isCurrent=()=>true}={})=>{
@@ -63,8 +66,8 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
     shareNote:record=>sharing.shareNote(record),shareMessages:(messages,selected)=>sharing.shareMessages(messages,selected),
     keepWritingDraft,
     async restoreWritingDraft(){const identity=stamp(getIdentity());if(!identity)return null;const value=await drafts.read('mac-inline-record');return identity===stamp(getIdentity())?value:null;},
-    async flush(){const {WorkspaceDelivery}=await import('./workspace-delivery.mjs');const delivery=new WorkspaceDelivery({drafts,request,getIdentity,onChange:event=>{if(event.type==='saved')saved(event.receipt,event.item);}});try{await delivery.flush();}finally{delivery.dispose();}},
+    async flush(){await backgroundDelivery.flush();},
     async prepareBoundary(){await desktop.close();await writingQueue;await Promise.allSettled([...editQueues.values()]);},
-    async dispose(){revision++;sharing.dispose();await desktop.dispose();await writingQueue;await Promise.allSettled([...editQueues.values()]);await drafts.close();},
+    async dispose(){backgroundDelivery.dispose();revision++;sharing.dispose();await desktop.dispose();await writingQueue;await Promise.allSettled([...editQueues.values()]);await drafts.close();},
   };
 }

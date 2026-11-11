@@ -25,7 +25,7 @@ function loadEditor() {
  * open({text}) adopts the current quick draft; open() otherwise recovers its own.
  * A queued receipt means durable local originals. onSaved means API acknowledgement.
  */
-export function createCaptureWorkspace({ root, request, getIdentity, drafts, sharing, onSaved = () => {}, onQueued = () => {}, onClose, source = 'web', draftKey = 'note-capture', annotationSource = null, heading = 'New note', getLocation, liveCaptions, capabilities = {} } = {}) {
+export function createCaptureWorkspace({ root, request, getIdentity, drafts, sharing, onSaved = () => {}, onQueued = () => {}, onOriginal, onClose, source = 'web', draftKey = 'note-capture', annotationSource = null, heading = 'New note', getLocation, liveCaptions, capabilities = {} } = {}) {
   if (!root?.replaceChildren || typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Note capture requires a root and account transport.');
   if (typeof draftKey !== 'string' || !draftKey) throw new TypeError('Note capture requires a draft key.');
   if (annotationSource !== null) {
@@ -98,9 +98,14 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     editor.mount(placeholder,owner(),text);
   }
   function renderQueue() {
-    queueRoot.replaceChildren(); const notes=pending.filter(item=>item.kind==='record'); if(!notes.length)return;
+    queueRoot.replaceChildren(); const notes=pending.filter(item=>item.kind==='record'&&item.status!=='withdrawn'); if(!notes.length)return;
     queueRoot.append(node('p','Pending on this device: '+notes.length+' '+(notes.length===1?'note.':'notes.')));
     const retry=button('Retry pending notes',()=>{delivery.flush().catch(error=>announce(error.message));}); queueRoot.append(retry);
+    for(const item of notes.filter(value=>value.stage==='transcription_review'&&value.status!=='withdrawn')){
+      const row=node('div');row.append(node('p',item.error?.message||'Original saved. Review the record before requesting a brief response.'));
+      if(onOriginal)row.append(button('Review saved record',()=>onOriginal({record_id:item.id,version:item.reviewVersion||item.transcriptionBody?.expected_version})));
+      row.append(button('Cancel brief response',async()=>{await delivery.withdraw(item.id);await updateQueue();}));queueRoot.append(row);
+    }
   }
   async function updateQueue(bound=identity,generation=epoch) { try {const items=await delivery.list();if(owns(bound,generation)){pending=items;renderQueue();}}catch(error){if(owns(bound,generation))announce(error.message);} }
   function initialize(bound) {
