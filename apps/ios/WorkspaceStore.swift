@@ -2,6 +2,8 @@ import CryptoKit
 import Foundation
 import Observation
 
+private struct RecordTrashSyncRestart: Error {}
+
 enum SavedVoiceTextState: Equatable { case idle, inProgress, failed, needsReview }
 private struct SavedVoiceTextKey: Hashable {
   let origin: String
@@ -25,6 +27,19 @@ private struct SavedVoiceTextKey: Hashable {
   var state: CachedWorkspace?
   private(set) var recordFeed = RecordFeedSnapshot.empty
   let recordTagScope = RecordTagScope()
+  private(set) var trashRecords: [TrashedRecord] = []
+  private(set) var nextTrashCursor: String?
+  private(set) var loadingRecordTrash = false
+  private(set) var hasLoadedRecordTrash = false
+  private(set) var recordTrashError: String?
+  private(set) var recordTrashNotice: RecordTrashNotice?
+  private(set) var recordTrashBusy: Set<String> = []
+  @ObservationIgnored private var trashLoadID: UUID?
+  @ObservationIgnored private var recordTrashMutation = UUID()
+  @ObservationIgnored private var recordTrashTombstones: Set<String> = []
+  @ObservationIgnored private var recordDeleteKeys: [String: UUID] = [:]
+  @ObservationIgnored private var recordRestoreKeys: [String: UUID] = [:]
+  var supportsRecordTrash: Bool { config?.capabilities.recordTrash == true }
   var error: String?
   var notice: String?
   var busy = false
@@ -337,6 +352,7 @@ private struct SavedVoiceTextKey: Hashable {
     let identity = try WorkspaceIdentity(baseURL: url, userID: next.user.id)
     onIdentityChange?(identity)
     generation = UUID()
+    resetRecordTrash()
     resetRecordPaging()
     committingCaptures = []; committingMessages = []
     savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []; deliveryFailures = [:]
@@ -435,6 +451,7 @@ private struct SavedVoiceTextKey: Hashable {
     scheduleChatDraftSave(immediate: true)
     let service = client
     generation = UUID()
+    resetRecordTrash()
     resetRecordPaging()
     savedVoiceTextStates = [:]; savedVoiceRequestIDs = [:]; reactingMessages = []; deliveryFailures = [:]
     activation = nil
@@ -483,7 +500,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func refresh() async {
     guard let client, session != nil, !refreshing else { return }
-    let stamp = generation
+    let stamp = generation, trashMutation = recordTrashMutation
     resetRecordPaging()
     refreshing = true
     error = nil
@@ -522,9 +539,9 @@ private struct SavedVoiceTextKey: Hashable {
       async let notes = client.records(query: query)
       async let chat = client.messages()
       let (page, conversation) = try await (notes, chat)
-      guard stamp == generation else { return }
-      try await applyRecords(page.records)
-      guard stamp == generation else { return }
+      guard stamp == generation, recordTrashMutation == trashMutation else { return }
+      try await applyRecords(page.records, accepting: { self.recordTrashMutation == trashMutation })
+      guard stamp == generation, recordTrashMutation == trashMutation else { return }
       nextRecordCursor = page.nextCursor
       totalRecords = page.total
       try await prepareMessagePresentation(conversation.messages, client: client, generation: stamp)
@@ -1584,6 +1601,226 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
   }
+  private func ownsRecordTrash(_ owner: WorkspaceIdentity) -> Bool {
+    guard activation == nil, state?.identity == owner, let session,
+      let url = URL(string: serverAddress) else { return false }
+    return (try? WorkspaceIdentity(baseURL: url, userID: session.user.id)) == owner
+  }
+  private func resetRecordTrash() {
+    invalidateTrashLoad()
+    trashRecords = []; nextTrashCursor = nil; hasLoadedRecordTrash = false
+    recordTrashError = nil; recordTrashNotice = nil; recordTrashBusy = []
+    recordDeleteKeys = [:]; recordRestoreKeys = [:]; recordTrashTombstones = []; recordTrashMutation = UUID()
+  }
+  private func invalidateTrashLoad(reload: Bool = false) {
+    let wasLoading = loadingRecordTrash
+    trashLoadID = nil; loadingRecordTrash = false
+    if reload && wasLoading {
+      Task { @MainActor [weak self] in await self?.loadRecordTrash() }
+    }
+  }
+  private func beginRecordTrashMutation(_ id: String) {
+    recordTrashMutation = UUID()
+    resetRecordPaging()
+  }
+  private func recordTrashBoundary(_ id: String, sequence: Int?) -> [String: Int] {
+    guard let sequence, sequence > 0 else { return [:] }
+    return [id: sequence]
+  }
+  private func recordTrashAcknowledgmentIsObsolete(_ id: String, sequence: Int?) -> Bool {
+    guard let sequence else { return false }
+    return (state?.recordTrashSyncBarriers?[id] ?? 0) > sequence
+  }
+  private func checkRecordTrashSync(_ stamp: UUID, mutation: UUID) throws {
+    guard generation == stamp, !syncPaused else { throw CancellationError() }
+    guard recordTrashMutation == mutation else { throw RecordTrashSyncRestart() }
+  }
+  func dismissRecordTrashError() { recordTrashError = nil }
+  func expireRecordTrashNotice(_ id: UUID, now: Date = Date()) {
+    guard let notice = recordTrashNotice, notice.id == id,
+      now.timeIntervalSince(notice.shownAt) >= 6 else { return }
+    recordTrashNotice = nil
+  }
+  func loadRecordTrash(more: Bool = false) async {
+    guard supportsRecordTrash, let owner = state?.identity, ownsRecordTrash(owner),
+      let client, !loadingRecordTrash else { return }
+    let cursor = more ? nextTrashCursor : nil
+    guard !more || cursor != nil else { return }
+    let stamp = generation, request = UUID()
+    trashLoadID = request; loadingRecordTrash = true
+    defer { if trashLoadID == request { trashLoadID = nil; loadingRecordTrash = false } }
+    do {
+      let page = try await client.recordTrash(cursor: cursor)
+      guard generation == stamp, ownsRecordTrash(owner), trashLoadID == request else { return }
+      var values = more ? trashRecords : []
+      for value in page.records {
+        values.removeAll { $0.id == value.id }; values.append(value)
+      }
+      trashRecords = values; nextTrashCursor = page.nextCursor
+      hasLoadedRecordTrash = true; recordTrashError = nil
+    } catch {
+      if generation == stamp, ownsRecordTrash(owner), trashLoadID == request {
+        recordTrashError = friendly(error)
+      }
+    }
+  }
+  private func reconcileRecordTrashConflict(_ id: String, client: ServiceClient,
+    owner: WorkspaceIdentity, stamp: UUID) async {
+    await loadRecordTrash()
+    guard generation == stamp, ownsRecordTrash(owner) else { return }
+    let knownSequence = state?.recordTrashSyncBarriers?[id] ?? 0
+    let knownMutation = recordTrashMutation
+    do {
+      let current = try await client.record(id).record
+      guard generation == stamp, ownsRecordTrash(owner), current.id == id,
+        (state?.recordTrashSyncBarriers?[id] ?? 0) == knownSequence,
+        recordTrashMutation == knownMutation else { return }
+      beginRecordTrashMutation(id)
+      let readbackMutation = recordTrashMutation
+      recordTrashTombstones.remove(id)
+      try await applyRecords([current], restoring: [id],
+        accepting: { (self.state?.recordTrashSyncBarriers?[id] ?? 0) == knownSequence
+          && self.recordTrashMutation == readbackMutation })
+      guard generation == stamp, ownsRecordTrash(owner),
+        (state?.recordTrashSyncBarriers?[id] ?? 0) == knownSequence,
+        recordTrashMutation == readbackMutation else { return }
+      if recordTrashNotice?.receipt.recordID == id { recordTrashNotice = nil }
+      try await persist()
+    } catch let failure as ServiceRequestError where failure.status == 404 {
+      guard generation == stamp, ownsRecordTrash(owner),
+        (state?.recordTrashSyncBarriers?[id] ?? 0) == knownSequence,
+        recordTrashMutation == knownMutation else { return }
+      beginRecordTrashMutation(id)
+      let readbackMutation = recordTrashMutation
+      try? await applyRecords([], deleting: [id],
+        accepting: { (self.state?.recordTrashSyncBarriers?[id] ?? 0) == knownSequence
+          && self.recordTrashMutation == readbackMutation })
+      if generation == stamp, ownsRecordTrash(owner) { try? await persist() }
+    } catch { /* Keep the original operation error and loaded recovery state. */ }
+  }
+  @discardableResult func deleteRecord(_ record: ServiceRecord, owner: WorkspaceIdentity) async -> Bool {
+    guard supportsRecordTrash, ownsRecordTrash(owner), let client,
+      (records.contains(where: { $0.id == record.id })
+        || (recordTagScope.snapshot.identity == owner
+          && recordTagScope.snapshot.rows.contains(where: { $0.id == record.id }))),
+      !recordTrashBusy.contains(record.id) else { return false }
+    let stamp = generation, key = record.id + ":" + String(record.version)
+    let request = recordDeleteKeys[key] ?? UUID()
+    recordDeleteKeys[key] = request
+    beginRecordTrashMutation(record.id)
+    recordTrashBusy.insert(record.id); recordTrashError = nil
+    defer { if generation == stamp { recordTrashBusy.remove(record.id) } }
+    var acknowledgedSequence: Int?
+    do {
+      let receipt = try await client.deleteRecord(record, requestID: request)
+      guard generation == stamp, ownsRecordTrash(owner) else { return false }
+      guard receipt.deleted, receipt.recordID == record.id, receipt.version == record.version,
+        RecordTimestamp.date(receipt.deletedAt) != nil, RecordTimestamp.date(receipt.expiresAt) != nil
+      else { throw WorkspaceError.invalidResponse }
+      acknowledgedSequence = receipt.syncSeq
+      if recordTrashAcknowledgmentIsObsolete(record.id, sequence: receipt.syncSeq) {
+        if recordDeleteKeys[key] == request { recordDeleteKeys[key] = nil }
+        if recordTrashNotice?.receipt.recordID == record.id { recordTrashNotice = nil }
+        if generation == stamp, ownsRecordTrash(owner) {
+          recordTrashError = "This note changed on another device. Reopen it before deleting."
+        }
+        return false
+      }
+      beginRecordTrashMutation(record.id)
+      invalidateTrashLoad()
+      try await applyRecords([], deleting: [record.id],
+        accepting: { !self.recordTrashAcknowledgmentIsObsolete(record.id, sequence: receipt.syncSeq) },
+        syncSequences: recordTrashBoundary(record.id, sequence: receipt.syncSeq))
+      guard generation == stamp, ownsRecordTrash(owner) else { return false }
+      guard !recordTrashAcknowledgmentIsObsolete(record.id, sequence: receipt.syncSeq) else { throw RecordTrashSyncRestart() }
+      trashRecords.removeAll { $0.id == record.id }
+      trashRecords.insert(TrashedRecord(record: record, deletedAt: receipt.deletedAt, expiresAt: receipt.expiresAt), at: 0)
+      if selectedRecord?.id == record.id { resetRecordDetail() }
+      recordTrashNotice = RecordTrashNotice(owner: owner, receipt: receipt, shownAt: Date())
+      totalRecords = max(records.count, totalRecords - 1)
+      try await persist()
+      return generation == stamp && ownsRecordTrash(owner)
+    } catch {
+      guard generation == stamp, ownsRecordTrash(owner) else { return false }
+      if recordTrashAcknowledgmentIsObsolete(record.id, sequence: acknowledgedSequence) {
+        if recordDeleteKeys[key] == request { recordDeleteKeys[key] = nil }
+        if recordTrashNotice?.receipt.recordID == record.id { recordTrashNotice = nil }
+        if generation == stamp, ownsRecordTrash(owner) {
+          recordTrashError = "This note changed on another device. Reopen it before deleting."
+        }
+        return false
+      }
+      let message = friendly(error)
+      if let service = error as? ServiceRequestError, [409, 410].contains(service.status) {
+        // A proved obsolete operation is retired only for the next independent
+        // user action. This call never retries with a new deletion identity.
+        if service.code == "stale_deletion", recordDeleteKeys[key] == request {
+          recordDeleteKeys[key] = nil
+        }
+        await reconcileRecordTrashConflict(record.id, client: client, owner: owner, stamp: stamp)
+      }
+      if generation == stamp, ownsRecordTrash(owner) { recordTrashError = message }
+      return false
+    }
+  }
+  @discardableResult func restoreRecord(_ receipt: RecordDeletionReceipt, owner: WorkspaceIdentity) async -> Bool {
+    guard supportsRecordTrash, ownsRecordTrash(owner), let client,
+      !recordTrashBusy.contains(receipt.recordID) else { return false }
+    let stamp = generation, key = receipt.recordID + ":" + receipt.deletedAt
+    let request = recordRestoreKeys[key] ?? UUID()
+    recordRestoreKeys[key] = request
+    beginRecordTrashMutation(receipt.recordID)
+    recordTrashBusy.insert(receipt.recordID); recordTrashError = nil
+    defer { if generation == stamp { recordTrashBusy.remove(receipt.recordID) } }
+    var acknowledgedSequence: Int?
+    do {
+      let restored = try await client.restoreRecord(receipt, requestID: request)
+      guard generation == stamp, ownsRecordTrash(owner) else { return false }
+      guard restored.restored, restored.record.id == receipt.recordID,
+        restored.record.version >= receipt.version else { throw WorkspaceError.invalidResponse }
+      acknowledgedSequence = restored.syncSeq
+      if recordTrashAcknowledgmentIsObsolete(receipt.recordID, sequence: restored.syncSeq) {
+        if recordRestoreKeys[key] == request { recordRestoreKeys[key] = nil }
+        if recordTrashNotice?.receipt.recordID == receipt.recordID { recordTrashNotice = nil }
+        if generation == stamp, ownsRecordTrash(owner) {
+          recordTrashError = "This note changed on another device. Open Trash to review its current state."
+        }
+        return false
+      }
+      beginRecordTrashMutation(receipt.recordID)
+      invalidateTrashLoad()
+      let wasMissing = !records.contains(where: { $0.id == receipt.recordID })
+      recordTrashTombstones.remove(receipt.recordID)
+      try await applyRecords([restored.record], restoring: [receipt.recordID],
+        accepting: { !self.recordTrashAcknowledgmentIsObsolete(receipt.recordID, sequence: restored.syncSeq) },
+        syncSequences: recordTrashBoundary(receipt.recordID, sequence: restored.syncSeq))
+      guard generation == stamp, ownsRecordTrash(owner) else { return false }
+      guard !recordTrashAcknowledgmentIsObsolete(receipt.recordID, sequence: restored.syncSeq) else { throw RecordTrashSyncRestart() }
+      trashRecords.removeAll { $0.id == receipt.recordID && $0.deletedAt == receipt.deletedAt }
+      recordDeleteKeys[receipt.recordID + ":" + String(receipt.version)] = nil
+      if recordTrashNotice?.receipt.recordID == receipt.recordID,
+        recordTrashNotice?.receipt.deletedAt == receipt.deletedAt { recordTrashNotice = nil }
+      if wasMissing { totalRecords += 1 }
+      try await persist()
+      return generation == stamp && ownsRecordTrash(owner)
+    } catch {
+      guard generation == stamp, ownsRecordTrash(owner) else { return false }
+      if recordTrashAcknowledgmentIsObsolete(receipt.recordID, sequence: acknowledgedSequence) {
+        if recordRestoreKeys[key] == request { recordRestoreKeys[key] = nil }
+        if recordTrashNotice?.receipt.recordID == receipt.recordID { recordTrashNotice = nil }
+        if generation == stamp, ownsRecordTrash(owner) {
+          recordTrashError = "This note changed on another device. Open Trash to review its current state."
+        }
+        return false
+      }
+      let message = friendly(error)
+      if let service = error as? ServiceRequestError, [409, 410].contains(service.status) {
+        await reconcileRecordTrashConflict(receipt.recordID, client: client, owner: owner, stamp: stamp)
+      }
+      if generation == stamp, ownsRecordTrash(owner) { recordTrashError = message }
+      return false
+    }
+  }
   func referenceRecord(_ record: ServiceRecord) {
     referenceSelectionRevision &+= 1
     if let existing = reference, existing.contextKey == record.reference.contextKey {
@@ -1865,14 +2102,32 @@ private struct SavedVoiceTextKey: Hashable {
     do {
       var cursor = state!.syncCursor
       while true {
-        let progress = try await SyncDrain.pass(
-          cursor: cursor,
-          isCurrent: {
-            self.generation == stamp && !self.syncPaused && self.session != nil
-          }, fetch: { cursor in try await client.sync(cursor: cursor) },
-          apply: { page in
-            try await self.applySyncPage(page, client: client, generation: stamp)
-          })
+        var pageMutation = recordTrashMutation
+        let progress: SyncDrainProgress
+        do {
+          progress = try await SyncDrain.pass(
+            cursor: cursor,
+            isCurrent: {
+              self.generation == stamp && !self.syncPaused && self.session != nil
+            }, fetch: { cursor in
+              let mutation = self.recordTrashMutation
+              let page = try await client.sync(cursor: cursor)
+              try self.checkRecordTrashSync(stamp, mutation: mutation)
+              pageMutation = mutation
+              return page
+            }, apply: { page in
+              do {
+                try await self.applySyncPage(page, client: client, generation: stamp, mutation: pageMutation)
+              } catch {
+                if error is CancellationError { try self.checkRecordTrashSync(stamp, mutation: pageMutation) }
+                throw error
+              }
+            })
+        } catch is RecordTrashSyncRestart {
+          guard generation == stamp, !syncPaused, !Task.isCancelled, let current = state?.syncCursor else { return }
+          cursor = current
+          continue
+        }
         guard generation == stamp, !syncPaused, !Task.isCancelled else { return }
         cursor = progress.cursor
         if progress.caughtUp {
@@ -1894,10 +2149,10 @@ private struct SavedVoiceTextKey: Hashable {
       if !Task.isCancelled, generation == stamp { self.error = friendly(error) }
     }
   }
-  private func applySyncPage(_ page: SyncPage, client: ServiceClient, generation stamp: UUID)
-    async throws
+  private func applySyncPage(_ page: SyncPage, client: ServiceClient, generation stamp: UUID,
+    mutation: UUID) async throws
   {
-    guard generation == stamp, !syncPaused else { throw CancellationError() }
+    try checkRecordTrashSync(stamp, mutation: mutation)
     try Task.checkCancellation()
     if page.changes.isEmpty && page.cursor == state?.syncCursor { return }
     if page.hasMore { notice = "Syncing earlier changes…" }
@@ -1908,15 +2163,29 @@ private struct SavedVoiceTextKey: Hashable {
       var recordChanges: [String: SyncChange] = [:]
       var messageChanges: [String: SyncChange] = [:]
       for change in page.changes {
-        if change.entity == "record" { recordChanges[change.id] = change }
+        if change.entity == "record", change.seq > (state?.recordTrashSyncBarriers?[change.id] ?? 0) {
+          recordChanges[change.id] = change
+        }
         if change.entity == "message" { messageChanges[change.id] = change }
       }
       let deleted = Set(recordChanges.values.filter { $0.operation == "delete" }.map(\.id))
       let deletedMessages = Set(messageChanges.values.filter { $0.operation == "delete" }.map(\.id))
       if !deletedMessages.isEmpty { state?.messages.removeAll { deletedMessages.contains($0.id) } }
       if !recordChanges.isEmpty {
-        try await applyRecords(recordChanges.values.compactMap(\.record), deleting: deleted)
-        guard generation == stamp, !syncPaused else { throw CancellationError() }
+        invalidateTrashLoad(reload: true)
+        let restoredIDs = Set(recordChanges.values.compactMap(\.record).map(\.id)).intersection(recordTrashTombstones)
+        recordTrashTombstones.subtract(restoredIDs)
+        for change in recordChanges.values where change.record != nil {
+          trashRecords.removeAll { $0.id == change.id }
+          if let record = change.record, !records.contains(where: { $0.id == record.id }) {
+            recordDeleteKeys[record.id + ":" + String(record.version)] = nil
+          }
+          if recordTrashNotice?.receipt.recordID == change.id { recordTrashNotice = nil }
+        }
+        try await applyRecords(recordChanges.values.compactMap(\.record), deleting: deleted, restoring: restoredIDs,
+          accepting: { self.recordTrashMutation == mutation },
+          syncSequences: recordChanges.mapValues(\.seq))
+        try checkRecordTrashSync(stamp, mutation: mutation)
       }
       // Sync is account-wide; its other Agent conversations are not this chat.
       // Older services may omit the primary ID, so resolve it through the
@@ -1924,7 +2193,7 @@ private struct SavedVoiceTextKey: Hashable {
       let needsPrimary = state?.primaryConversationID == nil && !messageChanges.isEmpty
       let incomingMessages = messageChanges.values.compactMap(\.message)
       try await prepareMessagePresentation(incomingMessages, client: client, generation: stamp)
-      guard generation == stamp, !syncPaused else { throw CancellationError() }
+      try checkRecordTrashSync(stamp, mutation: mutation)
       for run in page.changes.compactMap(\.run) {
         if run.status == "complete", let id = run.id, let messageID = run.messageID, activeRuns.contains(id) {
           replyMessageIDs[messageID.lowercased()] = id
@@ -1934,7 +2203,7 @@ private struct SavedVoiceTextKey: Hashable {
       if needsPrimary || page.changes.contains(where: { $0.entity == "run" }) {
         let messages = try await client.messages()
         try await prepareMessagePresentation(messages.messages, client: client, generation: stamp)
-        guard generation == stamp, !syncPaused else { throw CancellationError() }
+        try checkRecordTrashSync(stamp, mutation: mutation)
         try Task.checkCancellation()
         // Keep the visible partial until the authoritative message fetch has
         // succeeded. Replace both states in one actor turn, before disk awaits.
@@ -1959,13 +2228,19 @@ private struct SavedVoiceTextKey: Hashable {
         receiveToolRuns(messages.runs)
       }
     }
-    guard generation == stamp, !syncPaused else { throw CancellationError() }
+    try checkRecordTrashSync(stamp, mutation: mutation)
     let oldCursor = state!.syncCursor
     state?.syncCursor = page.cursor
-    do { try await persist() } catch {
+    do {
+      try await persist()
+      try checkRecordTrashSync(stamp, mutation: mutation)
+    } catch {
       // Applied data is safe to replay, but a cursor whose disk commit failed
       // must never skip those events on the next attempt.
-      if generation == stamp, state?.syncCursor == page.cursor { state?.syncCursor = oldCursor }
+      if generation == stamp, state?.syncCursor == page.cursor {
+        state?.syncCursor = oldCursor
+        if error is RecordTrashSyncRestart { try await persist() }
+      }
       throw error
     }
   }
@@ -1979,25 +2254,34 @@ private struct SavedVoiceTextKey: Hashable {
     catch is CancellationError {} catch { self.error = friendly(error) }
   }
   private func applyRecords(_ values: [ServiceRecord], deleting: Set<String> = [],
-    accepting: () -> Bool = { true }) async throws {
-    guard let identity = state?.identity else { throw CancellationError() }
+    restoring: Set<String> = [], accepting: () -> Bool = { true },
+    syncSequences: [String: Int] = [:]) async throws {
+    guard let identity = state?.identity, accepting() else { throw CancellationError() }
     let stamp = generation
+    recordTrashTombstones.formUnion(deleting)
     while true {
       guard generation == stamp, state?.identity == identity, accepting() else { throw CancellationError() }
       let original = records
       let calendar = recordCalendar
-      let prepared = await recordFeedBuilder.merge(existing: original, incoming: values,
-        deleting: deleting, identity: identity, calendar: calendar)
+      let tombstones = recordTrashTombstones
+      let prepared = await recordFeedBuilder.merge(existing: original,
+        incoming: values.filter { !tombstones.contains($0.id) },
+        deleting: deleting.union(tombstones), identity: identity, calendar: calendar)
       guard generation == stamp, state?.identity == identity, accepting() else { throw CancellationError() }
       try Task.checkCancellation()
       // Refresh, paging and sync may finish while preparation is off the UI
       // actor. Retry against the newest collection instead of losing a write.
-      guard records == original, calendar == recordCalendar else { continue }
+      guard records == original, calendar == recordCalendar, tombstones == recordTrashTombstones else { continue }
+      if !syncSequences.isEmpty {
+        var barriers = state?.recordTrashSyncBarriers ?? [:]
+        for (id, sequence) in syncSequences { barriers[id] = max(barriers[id] ?? 0, sequence) }
+        state?.recordTrashSyncBarriers = barriers
+      }
       if records != prepared.records { state?.records = prepared.records }
       if recordFeed != prepared.snapshot { recordFeed = prepared.snapshot }
       publishedRecordCalendar = calendar
       if !deleting.isEmpty { onRecordDeletion?(deleting) }
-      await recordTagScope.updateCache(prepared.records, calendar: calendar, deleting: deleting)
+      await recordTagScope.updateCache(prepared.records, calendar: calendar, deleting: deleting, restoring: restoring)
       return
     }
   }

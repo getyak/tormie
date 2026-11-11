@@ -7,6 +7,7 @@ if [ "${1:-}" = "--cross-client-parity" ]; then
   exec node --test tests/integration/native-client-parity.test.mjs
 fi
 mkdir -p build
+bash test-record-trash.sh
 bash test-shared-voice.sh
 python3 Tests/fixture_server_tests.py
 bash test-offline.sh

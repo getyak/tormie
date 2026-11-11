@@ -37,19 +37,31 @@ import Observation
     selectedTag = value
     await reload()
   }
-  func updateCache(_ records: [ServiceRecord], calendar: Calendar, deleting: Set<String> = []) async {
+  func updateCache(_ records: [ServiceRecord], calendar: Calendar, deleting: Set<String> = [],
+    restoring: Set<String> = []) async {
     let ids = Set(records.map(\.id))
     let removed = canonicalIDs.subtracting(ids).union(deleting)
     canonicalIDs = ids
     cache = RecordMerge.apply(existing: cache.filter { !removed.contains($0.id) }, incoming: records)
     self.calendar = calendar
-    guard selectedTag != nil else { return }
+    guard let tag = selectedTag else { return }
+    if !deleting.isEmpty || !restoring.isEmpty {
+      // A page fetched before this acknowledged mutation cannot replay an old
+      // result over the current saved-note state.
+      requestID = UUID(); loading = false
+    }
     if !cachedOnly {
       let ids = Set(results.map(\.id))
       // Newer sync/edit versions may replace an already-loaded result, but an
       // unrelated cached original cannot turn into another server result page.
-      results = RecordMerge.apply(existing: results, incoming: records.filter { ids.contains($0.id) })
+      let restored = records.filter {
+        restoring.contains($0.id) && !ids.contains($0.id) && matches($0, tag: tag, query: query)
+      }
+      let removedCount = results.filter { removed.contains($0.id) }.count
+      results = RecordMerge.apply(existing: results,
+        incoming: records.filter { ids.contains($0.id) } + restored)
       results.removeAll { removed.contains($0.id) }
+      if let total { self.total = max(0, total - removedCount + restored.count) }
     }
     await render()
   }

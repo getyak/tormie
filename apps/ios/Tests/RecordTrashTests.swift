@@ -1,0 +1,291 @@
+import Foundation
+
+@main @MainActor struct RecordTrashTests {
+  static func main() async throws {
+    var checks = 0
+    func check(_ value: Bool, _ label: String) {
+      checks += 1
+      guard value else { print("FAIL \(label)"); exit(1) }
+    }
+    let url = URL(string: CommandLine.arguments[1])!
+    let markers = URL(fileURLWithPath: CommandLine.arguments[2])
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("tormie-trash-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let user = ServiceUser(id: UUID(), email: "synthetic-trash@example.test")
+    let owner = try WorkspaceIdentity(baseURL: url, userID: user.id)
+    let session = ServiceSession(user: user, accessToken: "synthetic-trash")
+    let store = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root)))
+    store.serverAddress = url.absoluteString
+    store.session = session
+    let first = ServiceRecord(id: "synthetic-a", text: "SYNTHETIC original A", kind: "text", capturedAt: "2026-11-11T00:00:00Z", version: 3)
+    let second = ServiceRecord(id: "synthetic-b", text: "SYNTHETIC original B", kind: "text", capturedAt: "2026-11-11T00:00:01Z", version: 1)
+    let delayed = ServiceRecord(id: "synthetic-delayed", text: "SYNTHETIC delayed", kind: "text", capturedAt: first.capturedAt, version: 1)
+    store.state = CachedWorkspace(identity: owner, records: [first, second])
+    store.recordDraft = "SYNTHETIC unsaved writing"
+    var pending = QueuedCapture(text: "SYNTHETIC pending original", createdAt: first.capturedAt)
+    pending.syncBlocked = true
+    store.state?.pending.enqueue(pending)
+    check(!store.supportsRecordTrash, "Absent capability disables Trash")
+    check(!(await store.deleteRecord(first, owner: owner)), "Older services never receive fake local deletes")
+    store.config = try await store.client!.config()
+    store.recordTagScope.bind(owner: owner, client: store.client)
+    await store.recordTagScope.select("synthetic/trash")
+    check(!store.recordTagScope.cachedOnly && store.recordTagScope.snapshot.count == 3, "Tag fixture uses authoritative results")
+    check(store.supportsRecordTrash, "Actual record_trash config enables controls")
+    check(!(await store.deleteRecord(first, owner: owner)), "Lost delete acknowledgment is an error")
+    check(store.records.contains(first) && store.recordTrashNotice == nil && store.recordTrashError != nil,
+      "Unacknowledged delete preserves saved feed and shows an error")
+    check(await store.deleteRecord(first, owner: owner), "Retry acknowledges exact deletion")
+    check(!store.recordTagScope.snapshot.rows.contains(where: { $0.id == first.id }), "Acknowledged delete also removes selected tag result")
+    let receiptA = store.recordTrashNotice!
+    check(receiptA.receipt.recordID == first.id && receiptA.receipt.version == first.version,
+      "Undo receipt identifies exact saved version")
+    check(!store.records.contains(where: { $0.id == first.id }) && store.recordDraft == "SYNTHETIC unsaved writing",
+      "Acknowledged deletion removes only saved record and preserves draft")
+    check(store.pending.first?.id == pending.id && store.pending.first?.text == pending.text, "Saved-note delete preserves pending original capture")
+    store.nextRecordCursor = "stale"
+    await store.loadMoreRecords()
+    check(!store.records.contains(where: { $0.id == first.id }), "Late ordinary record pages cannot resurrect an acknowledged delete")
+    let until = receiptA.shownAt.addingTimeInterval(6)
+    store.expireRecordTrashNotice(receiptA.id, now: until.addingTimeInterval(-0.001))
+    check(store.recordTrashNotice?.id == receiptA.id, "Undo remains available before six seconds")
+    check(await store.deleteRecord(second, owner: owner), "Second deletion has independent receipt")
+    let receiptB = store.recordTrashNotice!
+    store.expireRecordTrashNotice(receiptA.id, now: until)
+    check(store.recordTrashNotice?.id == receiptB.id, "Prior notification expiry cannot dismiss a newer deletion")
+    await store.loadRecordTrash()
+    check(store.trashRecords.count == 2 && store.nextTrashCursor != nil, "Trash reads first page and keeps cursor")
+    await store.loadRecordTrash(more: true)
+    check(store.trashRecords.count == 3 && store.nextTrashCursor == nil, "Trash pagination retains originals")
+    try Data().write(to: markers.appendingPathComponent("fail-trash"))
+    await store.loadRecordTrash()
+    check(store.trashRecords.count == 3 && store.recordTrashError != nil, "Failed Trash refresh retains loaded originals and recovery error")
+    try FileManager.default.removeItem(at: markers.appendingPathComponent("fail-trash"))
+    check(!(await store.restoreRecord(receiptA.receipt, owner: owner)), "Lost restore acknowledgment remains recoverable")
+    check(store.trashRecords.contains(where: { $0.id == first.id }) && store.recordTrashError != nil,
+      "Failed restore retains Trash item and exposes recovery")
+    check(await store.restoreRecord(receiptA.receipt, owner: owner), "Restore retries stable exact-cycle operation")
+    check(store.recordTagScope.snapshot.rows.contains(where: { $0.id == first.id }), "Same-version restore rejoins selected tag result")
+    check(store.records.contains(where: { $0.id == first.id && $0.version == first.version && $0.text == first.text }) && !store.trashRecords.contains(where: { $0.id == first.id }),
+      "Same identity and version return to normal feed without new AI work")
+    check(store.recordTrashNotice?.id == receiptB.id, "Restoring an earlier deletion never clears a later Undo")
+    check(await store.deleteRecord(first, owner: owner), "A new deletion uses a fresh operation identity after restore")
+    check(!(await store.restoreRecord(receiptA.receipt, owner: owner)), "Old cycle cannot restore later deletion")
+    check(store.recordTrashError != nil && !store.records.contains(where: { $0.id == first.id }),
+      "Stale-cycle restore keeps feed unchanged")
+    await store.loadRecordTrash(more: true)
+    let expired = store.trashRecords.first(where: { $0.id == "synthetic-expired" })!
+    check(!(await store.restoreRecord(expired.receipt, owner: owner)), "Expired item cannot restore")
+    check(store.recordTrashError != nil, "Expiry failure stays visible")
+    store.expireRecordTrashNotice(store.recordTrashNotice!.id, now: store.recordTrashNotice!.shownAt.addingTimeInterval(6))
+    check(store.recordTrashNotice == nil, "Notification expires at six seconds")
+    check(!store.records.contains(where: { $0.id == delayed.id })
+      && store.recordTagScope.snapshot.rows.contains(where: { $0.id == delayed.id }),
+      "A saved tag-only note can be managed without joining the main cache")
+    let work = Task { await store.deleteRecord(delayed, owner: owner) }
+    for _ in 0..<300 {
+      if FileManager.default.fileExists(atPath: markers.appendingPathComponent("delete-started").path) { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    check(FileManager.default.fileExists(atPath: markers.appendingPathComponent("delete-started").path), "Delayed delete reached fixture")
+    let other = ServiceUser(id: UUID(), email: "synthetic-other@example.test")
+    try await store.activate(ServiceSession(user: other, accessToken: "synthetic-other"))
+    try Data().write(to: markers.appendingPathComponent("delete-release"))
+    check(!(await work.value), "Old account completion has no authority")
+    check(store.recordTrashNotice == nil && store.trashRecords.isEmpty && store.recordTrashError == nil,
+      "Account change clears old receipts, Trash contents and errors")
+    check(!(await store.restoreRecord(receiptB.receipt, owner: owner)), "Retained old-owner Undo cannot act after account switch")
+    try await store.activate(session)
+    let restore = Task { await store.restoreRecord(receiptB.receipt, owner: owner) }
+    for _ in 0..<300 {
+      if FileManager.default.fileExists(atPath: markers.appendingPathComponent("restore-started").path) { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    check(FileManager.default.fileExists(atPath: markers.appendingPathComponent("restore-started").path), "Delayed Restore reached fixture")
+    try await store.activate(ServiceSession(user: other, accessToken: "synthetic-other"))
+    try Data().write(to: markers.appendingPathComponent("restore-release"))
+    check(!(await restore.value) && store.records.isEmpty && store.trashRecords.isEmpty,
+      "Old-owner Restore completion cannot enter a new account feed or Trash")
+    // Normal sync must admit a same-version restore after a tombstone.
+    store.session = session
+    store.state = CachedWorkspace(identity: owner, records: [first])
+    store.recordTagScope.bind(owner: owner, client: store.client)
+    await store.recordTagScope.select("synthetic/trash")
+    await store.synchronize()
+    check(store.records.contains(where: { $0.id == first.id && $0.version == first.version }) && store.recordFeed.rows.contains(where: { $0.id == first.id }),
+      "Separate sync pages delete then restore the same version in normal feed")
+    check(store.recordTagScope.snapshot.rows.contains(where: { $0.id == first.id }),
+      "Same-version remote restore rejoins an open selected tag through sync")
+    let audit: [String: String] = try await store.client!.request("trash-audit")
+    check(audit["delete_retry_stable"] == "true" && audit["restore_retry_stable"] == "true",
+      "HTTP retries retain operation keys after lost acknowledgments")
+    check(audit["delete_cycle_new"] == "true" && audit["expected_cycle_exact"] == "true",
+      "New deletion rotates key and restore sends unmodified expected_deleted_at")
+    let _: EmptyResponse = try await store.client!.request("trash-scenario")
+    let staleDelete = ServiceRecord(id: "synthetic-stale-delete", text: "SYNTHETIC restored on another device", kind: "text", capturedAt: first.capturedAt, version: 1)
+    store.state?.records.append(staleDelete)
+    check(!(await store.deleteRecord(staleDelete, owner: owner)), "Lost delete ack remains uncertain after another device restores")
+    check(!(await store.deleteRecord(staleDelete, owner: owner)), "Retrying invalidated old key reports stale_deletion")
+    let staleAudit: [String: String] = try await store.client!.request("trash-audit")
+    check(staleAudit["stale_delete_attempts"] == "2" && store.recordTrashError != nil,
+      "A proved stale deletion does not automatically issue a fresh Delete")
+    check(await store.deleteRecord(staleDelete, owner: owner), "A later independent Delete can start a new operation after proved stale_deletion")
+    let freshAudit: [String: String] = try await store.client!.request("trash-audit")
+    check(freshAudit["stale_delete_new"] == "true", "Only the new independent Delete rotates the invalidated key")
+    let older = ServiceRecord(id: "synthetic-new-version", text: "SYNTHETIC older version", kind: "text", capturedAt: first.capturedAt, version: 1)
+    store.state?.records.append(older)
+    check(!(await store.deleteRecord(older, owner: owner)), "A changed source version reports its conflict")
+    check(store.records.first(where: { $0.id == older.id })?.version == 2 && store.recordTrashError != nil,
+      "Conflict refresh reconciles the current saved version while preserving its error")
+    let latest = store.records.first(where: { $0.id == older.id })!
+    check(await store.deleteRecord(latest, owner: owner), "A later Delete of the latest source version has an independent attempt")
+    func raceStore(_ action: String) async throws -> WorkspaceStore {
+      let result = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(action))))
+      result.serverAddress = url.absoluteString
+      result.session = ServiceSession(user: user, accessToken: "synthetic-hold-" + action)
+      result.config = store.config
+      result.state = CachedWorkspace(identity: owner)
+      return result
+    }
+    func waitFor(_ marker: String) async throws {
+      for _ in 0..<500 {
+        if FileManager.default.fileExists(atPath: markers.appendingPathComponent(marker).path) { return }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      check(false, "Fixture reached " + marker)
+    }
+    let deleting = try await raceStore("delete")
+    let raceDelete = ServiceRecord(id: "synthetic-race-delete", text: "SYNTHETIC race-delete", kind: "text", capturedAt: first.capturedAt, version: 1)
+    deleting.state?.records = [raceDelete]
+    let oldUpsert = Task { await deleting.synchronize() }
+    try await waitFor("sync-delete-started")
+    check(await deleting.deleteRecord(raceDelete, owner: owner), "Delete acknowledges while a previous sync upsert is held")
+    let deleteNotice = deleting.recordTrashNotice!.id
+    try Data().write(to: markers.appendingPathComponent("sync-delete-release"))
+    await oldUpsert.value
+    check(deleting.records.isEmpty && deleting.recordTrashNotice?.id == deleteNotice,
+      "Pre-delete sync upsert cannot resurrect the note or clear its Undo")
+    check(deleting.state?.syncCursor == "1", "Invalidated sync refetches from original cursor and commits the current tombstone")
+    let restoring = try await raceStore("restore")
+    let raceRestore = ServiceRecord(id: "synthetic-race-restore", text: "SYNTHETIC race-restore", kind: "text", capturedAt: first.capturedAt, version: 1)
+    restoring.state?.records = [raceRestore]
+    check(await restoring.deleteRecord(raceRestore, owner: owner), "Restore race starts with an acknowledged deletion")
+    let restoreReceipt = restoring.recordTrashNotice!.receipt
+    let oldDelete = Task { await restoring.synchronize() }
+    try await waitFor("sync-restore-started")
+    check(await restoring.restoreRecord(restoreReceipt, owner: owner), "Restore acknowledges while an earlier sync delete is held")
+    try Data().write(to: markers.appendingPathComponent("sync-restore-release"))
+    await oldDelete.value
+    check(restoring.records.contains(where: { $0.id == raceRestore.id && $0.version == 1 }),
+      "Pre-restore sync delete cannot hide the restored original")
+    check(restoring.state?.syncCursor == "2", "Invalidated deletion page does not commit its cursor before current restore refetch")
+    let replay = ServiceRecord(id: "synthetic-replay-edit", text: "SYNTHETIC replay-edit", kind: "text", capturedAt: first.capturedAt, version: 1)
+    store.state?.records.append(replay)
+    check(await store.deleteRecord(replay, owner: owner), "Replay-edit scenario starts in Trash")
+    let replayReceipt = store.recordTrashNotice!.receipt
+    check(!(await store.restoreRecord(replayReceipt, owner: owner)), "Lost restore acknowledgment stays recoverable before remote edit")
+    check(await store.restoreRecord(replayReceipt, owner: owner), "Stable restore replay accepts the same record at a newer current version")
+    check(store.records.first(where: { $0.id == replay.id })?.version == 2
+      && store.records.first(where: { $0.id == replay.id })?.text == "SYNTHETIC edited after lost restore acknowledgment",
+      "Restore replay merges the latest edited source without rewriting its version")
+    let seqDelete = try await raceStore("seq-delete")
+    seqDelete.session = ServiceSession(user: user, accessToken: "synthetic-seq-delete")
+    let seqDeleted = ServiceRecord(id: "synthetic-seq-delete", text: "SYNTHETIC seq-delete", kind: "text", capturedAt: first.capturedAt, version: 1)
+    seqDelete.state?.records = [seqDeleted]
+    check(await seqDelete.deleteRecord(seqDeleted, owner: owner), "Sequenced delete acknowledges its authoritative boundary")
+    check(seqDelete.state?.recordTrashSyncBarriers?[seqDeleted.id] == 10, "Delete stores per-record sync sequence barrier")
+    let restarted = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("seq-delete"))))
+    restarted.serverAddress = url.absoluteString; restarted.config = store.config
+    try await restarted.activate(ServiceSession(user: user, accessToken: "synthetic-seq-delete"))
+    check(restarted.state?.recordTrashSyncBarriers?[seqDeleted.id] == 10, "Owner cache restores the mutation barrier across process-style reactivation")
+    let historyDelete = Task { await restarted.synchronize() }
+    try await waitFor("seq-delete-second-started")
+    check(!restarted.records.contains(where: { $0.id == seqDeleted.id })
+      && restarted.records.contains(where: { $0.id == "synthetic-seq-other" }),
+      "Freshly fetched backlog cannot resurrect acknowledged delete while unrelated page changes still apply")
+    try Data().write(to: markers.appendingPathComponent("seq-delete-second-release"))
+    await historyDelete.value
+    check(restarted.state?.syncCursor == "10" && !restarted.records.contains(where: { $0.id == seqDeleted.id }),
+      "Filtered old record events still advance the shared sync cursor")
+    let seqRestore = try await raceStore("seq-restore")
+    seqRestore.session = ServiceSession(user: user, accessToken: "synthetic-seq-restore")
+    let seqRestored = ServiceRecord(id: "synthetic-seq-restore", text: "SYNTHETIC seq-restore", kind: "text", capturedAt: first.capturedAt, version: 1)
+    seqRestore.state?.records = [seqRestored]
+    check(await seqRestore.deleteRecord(seqRestored, owner: owner), "Sequenced restore scenario begins in Trash")
+    let seqReceipt = seqRestore.recordTrashNotice!.receipt
+    check(await seqRestore.restoreRecord(seqReceipt, owner: owner), "Sequenced restore acknowledges current upsert boundary")
+    check(seqRestore.state?.recordTrashSyncBarriers?[seqRestored.id] == 20, "Restore advances the persisted per-record barrier")
+    let historyRestore = Task { await seqRestore.synchronize() }
+    try await waitFor("seq-restore-second-started")
+    check(seqRestore.records.contains(where: { $0.id == seqRestored.id }),
+      "Historical deletion on a separate page cannot hide a newer acknowledged Restore")
+    try Data().write(to: markers.appendingPathComponent("seq-restore-second-release"))
+    await historyRestore.value
+    check(seqRestore.state?.syncCursor == "20" && seqRestore.records.contains(where: { $0.id == seqRestored.id }),
+      "Restore barrier admits cursor progress without regressing current original")
+    let loadingTrash = try await raceStore("trash-load")
+    loadingTrash.session = ServiceSession(user: user, accessToken: "synthetic-trash-load")
+    try Data().write(to: markers.appendingPathComponent("hold-trash-once"))
+    let firstTrashLoad = Task { await loadingTrash.loadRecordTrash() }
+    try await waitFor("trash-first-held")
+    await loadingTrash.synchronize()
+    for _ in 0..<500 {
+      if loadingTrash.hasLoadedRecordTrash && !loadingTrash.loadingRecordTrash { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try Data().write(to: markers.appendingPathComponent("trash-first-release"))
+    await firstTrashLoad.value
+    check(loadingTrash.hasLoadedRecordTrash && !loadingTrash.loadingRecordTrash && !loadingTrash.trashRecords.isEmpty,
+      "Sync-invalidated first Trash read automatically reloads instead of remaining blank")
+    let ackDelete = try await raceStore("ack-delete")
+    ackDelete.session = ServiceSession(user: user, accessToken: "synthetic-ack-delete")
+    let oldDeleteRecord = ServiceRecord(id: "synthetic-ack-delete", text: "SYNTHETIC ack-delete", kind: "text", capturedAt: first.capturedAt, version: 1)
+    ackDelete.state?.records = [oldDeleteRecord]
+    let delayedDeleteAck = Task { await ackDelete.deleteRecord(oldDeleteRecord, owner: owner) }
+    try await waitFor("ack-delete-started")
+    await ackDelete.synchronize()
+    check(ackDelete.state?.recordTrashSyncBarriers?[oldDeleteRecord.id] == 11, "Published remote restore records its known sequence before local acknowledgment")
+    try Data().write(to: markers.appendingPathComponent("ack-delete-release"))
+    check(!(await delayedDeleteAck.value), "Older Delete acknowledgment is retired after newer remote Restore")
+    check(ackDelete.records.contains(where: { $0.id == oldDeleteRecord.id }) && ackDelete.recordTrashNotice == nil,
+      "Old Delete ack cannot hide a newer observed restore or advertise stale Undo")
+    let ackRestore = try await raceStore("ack-restore")
+    ackRestore.session = ServiceSession(user: user, accessToken: "synthetic-ack-restore")
+    let oldRestoreRecord = ServiceRecord(id: "synthetic-ack-restore", text: "SYNTHETIC ack-restore", kind: "text", capturedAt: first.capturedAt, version: 1)
+    ackRestore.state?.records = [oldRestoreRecord]
+    check(await ackRestore.deleteRecord(oldRestoreRecord, owner: owner), "Delayed Restore-ack scenario begins with a sequenced delete")
+    let oldRestoreReceipt = ackRestore.recordTrashNotice!.receipt
+    let delayedRestoreAck = Task { await ackRestore.restoreRecord(oldRestoreReceipt, owner: owner) }
+    try await waitFor("ack-restore-started")
+    await ackRestore.synchronize()
+    check(ackRestore.state?.recordTrashSyncBarriers?[oldRestoreRecord.id] == 21, "Published remote delete advances known sequence before old Restore acknowledgment")
+    try Data().write(to: markers.appendingPathComponent("ack-restore-release"))
+    check(!(await delayedRestoreAck.value), "Older Restore acknowledgment is retired after newer remote deletion")
+    check(!ackRestore.records.contains(where: { $0.id == oldRestoreRecord.id }) && ackRestore.recordTrashNotice == nil,
+      "Old Restore ack cannot resurrect a newly deleted record or retain obsolete Undo")
+    let readbackActive = try await raceStore("readback-active")
+    readbackActive.session = ServiceSession(user: user, accessToken: "synthetic-readback-active")
+    let readbackActiveRecord = ServiceRecord(id: "synthetic-readback-active", text: "SYNTHETIC readback-active", kind: "text", capturedAt: first.capturedAt, version: 1)
+    readbackActive.state?.records = [readbackActiveRecord]
+    let activeRead = Task { await readbackActive.deleteRecord(readbackActiveRecord, owner: owner) }
+    try await waitFor("readback-active-started")
+    await readbackActive.synchronize()
+    try Data().write(to: markers.appendingPathComponent("readback-active-release"))
+    check(!(await activeRead.value), "Held active readback retains the original operation conflict")
+    check(readbackActive.records.isEmpty && readbackActive.state?.recordTrashSyncBarriers?[readbackActiveRecord.id] == 12,
+      "A late active canonical GET cannot resurrect a newer observed deletion")
+    let readbackMissing = try await raceStore("readback-missing")
+    readbackMissing.session = ServiceSession(user: user, accessToken: "synthetic-readback-missing")
+    let readbackMissingRecord = ServiceRecord(id: "synthetic-readback-missing", text: "SYNTHETIC readback-missing", kind: "text", capturedAt: first.capturedAt, version: 1)
+    readbackMissing.state?.records = [readbackMissingRecord]
+    let missingRead = Task { await readbackMissing.deleteRecord(readbackMissingRecord, owner: owner) }
+    try await waitFor("readback-missing-started")
+    await readbackMissing.synchronize()
+    try Data().write(to: markers.appendingPathComponent("readback-missing-release"))
+    check(!(await missingRead.value), "Held missing readback retains the stale-operation error")
+    check(readbackMissing.records.contains(where: { $0.id == readbackMissingRecord.id })
+      && readbackMissing.state?.recordTrashSyncBarriers?[readbackMissingRecord.id] == 13,
+      "A late canonical 404 cannot hide a newer observed restoration")
+    print("\(checks) native Trash checks, 0 failures")
+  }
+}

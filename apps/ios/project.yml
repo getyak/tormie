@@ -91,6 +91,7 @@ targets:
       - path: ChatMessagePan.swift
       - path: VoiceWaveform.swift
       - path: ChatComposerMedia.swift
+      - path: RecordTrashViews.swift
       - path: LiveSheets.swift
       - path: build/release-resources/Assets.xcassets
         buildPhase: resources

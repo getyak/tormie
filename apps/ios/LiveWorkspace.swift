@@ -310,7 +310,7 @@ private struct SignInEntrance: ViewModifier {
   }
 }
 private enum WorkspaceSheet: String, Identifiable {
-  case capture, attachment, photos, voice, video, settings, search, agentSpace, captureDrafts, connections
+  case capture, attachment, photos, voice, video, settings, search, agentSpace, captureDrafts, connections, trash
   var id: String { rawValue }
 }
 // Gesture accumulation is deliberately unobserved. Only visible state changes
@@ -482,6 +482,9 @@ struct AccountWorkspace: View {
   }
   private var workspacePresentation: some View {
     workspaceNavigation.tint(liveInk)
+    .overlay(alignment: .bottom) {
+      RecordTrashFeedback(store: store, onOpenTrash: { sheet = .trash }).padding(.horizontal, 16).padding(.bottom, 82)
+    }
     .allowsHitTesting(focusedRecord == nil).accessibilityHidden(focusedRecord != nil)
     .overlay { recordFocusOverlay.allowsHitTesting(focusedRecord != nil).accessibilityHidden(focusedRecord == nil) }
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
@@ -502,6 +505,7 @@ struct AccountWorkspace: View {
       case .video: VideoDiarySheet(store: store)
       case .voice: LiveVoiceSheet(store: store)
       case .settings: LiveSettings(store: store)
+      case .trash: RecordTrashSheet(store: store)
       case .agentSpace: TormieAgentSpace(store: store)
       case .connections: AgentConnectionsSheet(store: store)
       case .captureDrafts: CaptureDraftLibrary(store: store)
@@ -585,7 +589,11 @@ struct AccountWorkspace: View {
             guard store.state?.identity == owner else { return false }
             return await store.transcribeSavedVoice(item.record, requestID: request)
           }, transcriptionState: store.voiceTextState(for: item.record),
-          onShare: { payload in if store.state?.identity == owner { recordShare = payload } })
+          onShare: { payload in if store.state?.identity == owner { recordShare = payload } },
+          onDelete: store.supportsRecordTrash ? {
+            closeFocusedRecord()
+            Task { await store.deleteRecord(item.record, owner: owner) }
+          } : nil, deletionBusy: store.recordTrashBusy.contains(item.id))
           .onChange(of: store.voiceTextState(for: item.record)) { old, next in
             if old == .inProgress, next == .idle, focusedRecord?.id == item.id,
               let updated = store.records.first(where: { $0.id == item.id }), updated.version > item.record.version {
@@ -613,6 +621,10 @@ struct AccountWorkspace: View {
             Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
           }
           Divider()
+          if store.supportsRecordTrash {
+            Button("Trash", systemImage: "trash") { sheet = .trash }
+              .accessibilityIdentifier("workspace-trash")
+          }
           Button("App settings", systemImage: "gearshape") { sheet = .settings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
         } label: { headerSymbol("line.3.horizontal") }

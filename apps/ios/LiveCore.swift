@@ -157,6 +157,7 @@ struct CachedWorkspace: Codable, Sendable {
   var mediaDrafts: [QueuedCapture]? = nil
   var messageDrafts: [QueuedMessage]? = nil
   var writingDraft: RecordWritingDraft? = nil
+  var recordTrashSyncBarriers: [String: Int]? = nil
   var syncCursor = "0"
 }
 struct WorkspaceCache: Sendable {

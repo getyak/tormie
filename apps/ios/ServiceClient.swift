@@ -59,6 +59,7 @@ struct ServiceConfig: Decodable, Sendable {
     var onboarding: Bool? = nil
     var mcpConnections: Bool? = nil
     var chatTools: Bool? = nil
+    var recordTrash: Bool? = nil
     var recordTags: Bool? = nil
     var voiceJobs: Bool? = nil
     var voiceWaveforms: Bool? = nil
@@ -241,6 +242,51 @@ struct RecordPage: Decodable, Sendable {
   var total: Int
   var tagScope: String? = nil
 }
+struct RecordDeletionReceipt: Decodable, Equatable, Sendable {
+  var deleted: Bool
+  var recordID: String
+  var version: Int
+  var deletedAt: String
+  var expiresAt: String
+  var syncSeq: Int? = nil
+  enum CodingKeys: String, CodingKey {
+    case deleted, version, deletedAt, expiresAt, syncSeq
+    case recordID = "recordId"
+  }
+}
+struct TrashedRecord: Decodable, Identifiable, Sendable {
+  let record: ServiceRecord
+  let deletedAt: String
+  let expiresAt: String
+  var id: String { record.id }
+  var receipt: RecordDeletionReceipt {
+    RecordDeletionReceipt(deleted: true, recordID: id, version: record.version,
+      deletedAt: deletedAt, expiresAt: expiresAt)
+  }
+  enum CodingKeys: String, CodingKey { case deletedAt, expiresAt }
+  init(record: ServiceRecord, deletedAt: String, expiresAt: String) {
+    self.record = record; self.deletedAt = deletedAt; self.expiresAt = expiresAt
+  }
+  init(from decoder: Decoder) throws {
+    record = try ServiceRecord(from: decoder)
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    deletedAt = try values.decode(String.self, forKey: .deletedAt)
+    expiresAt = try values.decode(String.self, forKey: .expiresAt)
+  }
+}
+struct RecordTrashPage: Decodable, Sendable {
+  var records: [TrashedRecord]
+  var nextCursor: String?
+  var total: Int
+  var retentionDays: Int
+}
+struct RecordRestoreResponse: Decodable, Sendable { var restored: Bool; var record: ServiceRecord; var syncSeq: Int? = nil }
+struct RecordTrashNotice: Identifiable, Sendable {
+  let id = UUID()
+  let owner: WorkspaceIdentity
+  let receipt: RecordDeletionReceipt
+  let shownAt: Date
+}
 struct RecordResponse: Decodable, Sendable {
   var record: ServiceRecord
   var versions: [RecordVersion]?
@@ -401,6 +447,10 @@ private struct FailureResponse: Decodable {
 struct ServiceRequestError: LocalizedError {
   let status: Int
   let message: String
+  let code: String?
+  init(status: Int, message: String, code: String? = nil) {
+    self.status = status; self.message = message; self.code = code
+  }
   var errorDescription: String? { message }
 }
 
@@ -476,10 +526,10 @@ struct ServiceClient: Sendable {
     guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
     try await checkAuthentication(status: http.statusCode, data: data)
     guard (200...299).contains(http.statusCode) else {
-      let message =
-        (try? decoder.decode(FailureResponse.self, from: data).error.message)
-        ?? "The service could not complete this request. Try again."
-      throw ServiceRequestError(status: http.statusCode, message: String(message.prefix(400)))
+      let failure = try? decoder.decode(FailureResponse.self, from: data)
+      let message = failure?.error.message ?? "The service could not complete this request. Try again."
+      throw ServiceRequestError(status: http.statusCode, message: String(message.prefix(400)),
+        code: failure?.error.code)
     }
     do { return try decoder.decode(T.self, from: data) } catch {
       throw WorkspaceError.invalidResponse
@@ -528,6 +578,19 @@ struct ServiceClient: Sendable {
     if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
     if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
     return try await request("records", query: items)
+  }
+  func recordTrash(cursor: String? = nil) async throws -> RecordTrashPage {
+    var query = [URLQueryItem(name: "limit", value: "60")]
+    if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+    return try await request("records/trash", query: query)
+  }
+  func deleteRecord(_ record: ServiceRecord, requestID: UUID) async throws -> RecordDeletionReceipt {
+    try await request("records/" + record.id, method: "DELETE",
+      body: json(["expected_version": record.version]), idempotency: requestID.uuidString.lowercased())
+  }
+  func restoreRecord(_ receipt: RecordDeletionReceipt, requestID: UUID) async throws -> RecordRestoreResponse {
+    try await request("records/" + receipt.recordID + "/restore", method: "POST",
+      body: json(["expected_deleted_at": receipt.deletedAt]), idempotency: requestID.uuidString.lowercased())
   }
   func record(_ id: String) async throws -> RecordResponse { try await request("records/" + id) }
   func captureBody(_ capture: QueuedCapture) throws -> Data {
