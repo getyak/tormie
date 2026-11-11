@@ -4,6 +4,8 @@ Date: November 11, 2026. Scope: Web, native iOS and the existing macOS host, wit
 
 Status: implemented and locally verified on Web, iOS and macOS. Final source checks, complete Web/service/tooling and Mac suites, native checks/builds and synthetic Simulator interaction acceptance passed as detailed below. No live private service, installed personal application, Apple distribution, DNS or paid CI change is included.
 
+Publication follow-up: Web, the installed Mac app and the shared service were subsequently updated, and iOS 0.1.22 (1023) became installable in Private Preview. See [the separate publication record](shared-voice-publication-2026-11-11.md) for live-provider, three-client, backup and Apple readback evidence. The local-only boundary above describes the earlier implementation phase.
+
 ## Resulting behavior
 
 Records lead with readable words. Typed captions remain original text; recognized words can coexist as an identified derived layer, and explicit corrections create immutable versions. A compact static waveform shows actual amplitude and true quiet-region duration. Hover previews a location without loading audio. Click or horizontal drag/release locates playback; vertical/cancelled gestures do not. Keyboard and accessibility positioning remain available. Long recordings can magnify a bounded local region.
