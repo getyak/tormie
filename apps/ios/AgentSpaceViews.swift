@@ -12,7 +12,7 @@ struct TormieAgentSpace:View {
  @Bindable var store:WorkspaceStore
  var agentID:String="tormie"
  var body:some View {
-  AgentSpaceWorkspace(store:store,initialAgentID:agentID).id((store.identity.storageKey ?? "signed-out")+":"+agentID)
+  AgentSpaceWorkspace(store:store,initialAgentID:agentID).id((store.identity?.storageKey ?? "signed-out")+":"+agentID)
  }
 }
 

@@ -1129,7 +1129,7 @@ document.addEventListener('keydown', event => {
     const modal=document.querySelector('.record-result-modal');
     const controls=[...(modal?.querySelectorAll('button:not(:disabled),a[href],input,textarea,select')||[])].filter(node=>node.getClientRects().length);
     const index=controls.indexOf(document.activeElement);
-    if(controls.length && (index<0 || (!event.shiftKey&&index===controls.length-1) || (event.shiftKey&&index===0))){event.preventDefault();controls[event.shiftKey?controls.length-1:0].focus();}
+    if(controls.length){event.preventDefault();const next=index<0?(event.shiftKey?controls.length-1:0):(index+(event.shiftKey?-1:1)+controls.length)%controls.length;controls[next].focus();}
     return;
   }
   if (!event.target.isConnected || event.defaultPrevented) return;

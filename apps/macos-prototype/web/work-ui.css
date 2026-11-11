@@ -321,3 +321,5 @@
 @media (prefers-reduced-motion:reduce) { .record { transition:none; } }
 
 .quick-note .note-filter { display:none; }
+
+@media(max-width:650px) and (max-height:600px) { .note-filter { display:none; } }
