@@ -85,11 +85,48 @@ export function deletionReceipt(store,id,input) {
   validateDeleteInput(input);
   const previous=store.data.cardState?.deleteReceipts?.[input.receipt];
   if (previous && (previous.id!==id || previous.version!==input.expectedVersion)) throw fail('This deletion identity belongs to another request.',409);
+  if (previous?.deleted_at && store.data.cardState?.deleted?.[id]?.deleted_at !== previous.deleted_at) throw fail('This deletion has already been restored. Reopen the note before deleting again.',409);
   return previous;
 }
-export function finishDeletion(store,id,input) {
-  const state=cardState(store);state.deleted ||= {};state.deleteReceipts ||= {};
-  state.deleted[id]={version:input.expectedVersion};state.deleteReceipts[input.receipt]={id,version:input.expectedVersion};
+export function finishDeletion(store,id,input,receipt={}) {
+  const previous=deletionReceipt(store,id,input);if(previous)return {...previous,record_id:id,deleted:true};
+  const state=cardState(store);state.deleted ||= {};state.deleteReceipts ||= {};state.trash ||= {};
+  const original=store.data.records.find(record=>record.id===id);
+  const now=receipt.now??Date.now(),deleted_at=receipt.deleted_at||new Date(Math.max(now,(state.lastDeletionAt||0)+1)).toISOString();
+  const expires_at=receipt.expires_at||new Date(Date.parse(deleted_at)+7*86400000).toISOString();
+  state.lastDeletionAt=Date.parse(deleted_at);state.deletionCycles ||= {};state.deletionCycles[id]=deleted_at;
+  const confirmed={id,version:input.expectedVersion,record_id:id,deleted:true,deleted_at,expires_at};
+  state.deleted[id]={version:input.expectedVersion,deleted_at,seq:state.deleted[id]?.seq??Number(store.data.cloudSync?.cursor||0)};state.deleteReceipts[input.receipt]=confirmed;
+  if(receipt.local&&original)state.trash[id]={record:structuredClone(original),deleted_at,expires_at};
   delete state.pins?.[id];
   store.data.records=store.data.records.filter(record=>record.id!==id);
+  return confirmed;
+}
+export function cleanupLocalTrash(store,now=Date.now()) {
+  let changed=false;
+  for(const [id,item] of Object.entries(store.data.cardState?.trash||{}))if(Date.parse(item.expires_at)<=now){delete store.data.cardState.trash[id];changed=true;}
+  return changed;
+}
+export function localTrash(store,{now=Date.now(),limit=60,cursor=null}={}) {
+  if(cleanupLocalTrash(store,now))store.save();
+  limit=Number(limit);if(!Number.isInteger(limit)||limit<1||limit>100)throw fail('Choose a valid Trash page size.');
+  const all=Object.entries(store.data.cardState?.trash||{}).map(([id,item])=>({...structuredClone(item.record),id,deleted_at:item.deleted_at,expires_at:item.expires_at})).sort((a,b)=>b.deleted_at.localeCompare(a.deleted_at)||b.id.localeCompare(a.id));
+  let start=0;if(cursor){const index=all.findIndex(item=>item.id===cursor);if(index<0)throw fail('Refresh Trash before continuing.',409);start=index+1;}
+  const records=all.slice(start,start+limit);
+  return {records,total:all.length,retention_days:7,next_cursor:start+records.length<all.length?records.at(-1).id:null};
+}
+export function restoreLocalTrash(store,id,input,now=Date.now()) {
+  if(typeof input.expected_deleted_at!=='string'||!Number.isFinite(Date.parse(input.expected_deleted_at))||typeof input.receipt!=='string'||!/^[\x21-\x7e]{1,150}$/.test(input.receipt))throw fail('Choose an exact deletion and stable restore identity.');
+  const state=cardState(store);state.restoreReceipts ||= {};
+  const previous=state.restoreReceipts[input.receipt],marker=state.deleted?.[id];
+  if(previous){if(previous.id!==id||previous.deleted_at!==input.expected_deleted_at||marker||state.deletionCycles?.[id]!==previous.deleted_at)throw fail('This restore identity no longer matches this deletion.',409);const saved=store.data.records.find(row=>row.id===id);if(!saved)throw fail('The restored note is unavailable.',409);return {restored:true,record:structuredClone(saved)};}
+  const item=state.trash?.[id];
+  if(marker?.deleted_at!==input.expected_deleted_at)throw fail('This deletion changed. Refresh Trash.',409);
+  if(!item||Date.parse(item.expires_at)<=now)throw fail('This note’s seven-day recovery period has ended.',410);
+  const record=structuredClone(item.record);
+  state.restoreReceipts[input.receipt]={id,deleted_at:input.expected_deleted_at};
+  // The receipt retains identity, not another expired copy of the original.
+  delete state.trash[id];delete state.deleted[id];
+  store.data.records=store.data.records.filter(row=>row.id!==id);store.data.records.push(record);
+  return {restored:true,record};
 }

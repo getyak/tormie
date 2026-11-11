@@ -1,0 +1,11 @@
+.record-trash-notices{position:fixed;z-index:10050;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;width:max-content;max-width:calc(100vw - 32px);pointer-events:none}
+.record-trash-notice{display:flex;align-items:center;gap:20px;padding:14px 18px;border-radius:12px;background:#252a28;color:white;box-shadow:0 4px 24px #0002;font:14px/1.5 system-ui;pointer-events:auto;overflow-wrap:anywhere}
+.record-trash-notice button{border:0;background:transparent;color:white;font:600 14px/1.5 system-ui;text-decoration:underline;cursor:pointer;min-height:36px;white-space:nowrap}
+.record-trash-dialog{width:min(680px,calc(100vw - 32px));max-height:calc(100dvh - 48px);box-sizing:border-box;border:1px solid #e3e8e3;border-radius:16px;padding:24px;color:#252a28;background:white;font:16px/1.5 system-ui;overflow:auto}
+.record-trash-dialog::backdrop{background:#252a2855}
+.record-trash-dialog header{display:flex;gap:16px;align-items:flex-start;justify-content:space-between}
+.record-trash-dialog h1{margin:0;font-size:20px}.record-trash-dialog header p,.record-trash-empty{color:#66736b;font-size:14px}.record-trash-dialog header p{margin:8px 0 16px}
+.record-trash-dialog button{font:inherit;font-size:14px;min-height:36px;padding:6px 12px;border:1px solid #e3e8e3;border-radius:8px;background:white;color:#375a4b;cursor:pointer}.record-trash-dialog button:disabled{cursor:wait;opacity:.6}
+.record-trash-dialog button:focus-visible,.record-trash-notice button:focus-visible{outline:2px solid #4e6d5b;outline-offset:3px}
+.record-trash-toolbar{display:flex;justify-content:flex-end}.record-trash-item{padding:20px 0;border-bottom:1px solid #e3e8e3}.record-trash-original{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 16px;max-height:240px;overflow:auto}.record-trash-meta{display:flex;gap:16px;align-items:center;justify-content:space-between;color:#66736b;font-size:12px;font-variant-numeric:tabular-nums}.record-trash-error{color:#8c413b;overflow-wrap:anywhere}
+@media(max-width:480px){.record-trash-dialog{padding:16px}.record-trash-notice{gap:8px;padding:12px}.record-trash-meta{align-items:flex-start;flex-wrap:wrap}}

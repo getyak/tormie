@@ -23,7 +23,10 @@ export function normalizeRecord(remote) {
 export function mergeRemoteRecord(store, remote, seq = null) {
   if (!remote || !validUUID(remote.id)) return;
   if (store.data.owner?.id && remote.user_id !== store.data.owner.id) throw failure('A record could not be verified for this workspace.', 502);
-  const incoming = normalizeRecord(remote); const index = store.data.records.findIndex(record => record.id === incoming.id);
+  const incoming = normalizeRecord(remote);
+  const marker=store.data.cardState?.deleted?.[remote.id];
+  if(marker){if(seq===null||seq<=Number(marker.seq||0))return;delete store.data.cardState.deleted[remote.id];delete store.data.cardState.trash?.[remote.id];}
+  const index = store.data.records.findIndex(record => record.id === incoming.id);
   const current = store.data.records[index];
   if (current?.cloudSeq && seq !== null && current.cloudSeq >= seq) return;
   if (current && current.version > incoming.version) { if (seq !== null) current.cloudSeq = seq; return; }
@@ -215,6 +218,10 @@ export class AccountSync {
           if (change.operation === 'delete' || change.data?.deleted_at) {
             await this.removed(change.id, store); if (!valid()) return;
             const pending = store.data.outbox.some(item => item.recordId === change.id);
+            if(!pending){
+              store.data.cardState ||= {pins:{},deleted:{},deleteReceipts:{}};store.data.cardState.deleted ||= {};
+              store.data.cardState.deleted[change.id]={...store.data.cardState.deleted[change.id],seq:change.seq,deleted_at:change.data?.deleted_at||store.data.cardState.deleted[change.id]?.deleted_at};
+            }
             if (pending) { for (const item of store.data.outbox.filter(item => item.recordId === change.id)) { item.status = 'conflict'; item.error = 'This record was removed on another device. Your local original is kept.'; } const record = store.data.records.find(record => record.id === change.id); if (record) { record.remoteDeleted = true; record.syncState = 'conflict'; if (record.pendingEdit) record.pendingEdit.status = 'conflict'; } }
             else store.data.records = store.data.records.filter(record => record.id !== change.id);
           } else {

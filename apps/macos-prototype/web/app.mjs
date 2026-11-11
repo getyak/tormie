@@ -1,3 +1,4 @@
+import {createRecordTrash} from '/record-trash.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import {desktopNavItem,desktopSidebar,desktopCard,desktopCaptureFooter,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
 import { createTagNavigation } from './tag-navigation.mjs';
@@ -87,6 +88,16 @@ function iconButton(action, name, title, extra = '') { return '<button class="ic
 
 let cardMenuRequest=0;
 const cardOwner=()=>JSON.stringify([app.state?.workspaceKey,app.state?.account?.generation]);
+const recordTrash=createRecordTrash({getOwner:cardOwner,request:(path,options={})=>{
+  if(options.method==='DELETE')return api(path.slice(1),{expectedVersion:options.body.expected_version,receipt:options.idempotencyKey},'DELETE');
+  if(path.endsWith('/restore'))return api(path.slice(1),{...options.body,receipt:options.idempotencyKey},'POST');
+  return api(path.slice(1));
+},onDeleted:async(id,result)=>{
+  if(app.selectedRecord===id){app.selectedRecord=null;app.selectedItem=null;app.selectedThread=null;}
+  app.olderRecords=(app.olderRecords||[]).filter(item=>item.id!==id);app.searchResult=app.searchResult?.filter(item=>item.id!==id);
+  updateState(result.state);await refreshView();render();
+},onRestored:async(record,result)=>{updateState(result.state);await refreshView();render();},onError:error=>toast(error.message)});
+
 const tagNavigation=createTagNavigation({request:api,getOwner:cardOwner,getQuery:()=>app.search,onChange:()=>render(),icon,escape:esc});
 const sidebarLayout=createSidebarLayout({getIdentity:cardOwner});
 const captureLayout=createCaptureLayout({getIdentity:cardOwner});
@@ -125,7 +136,8 @@ async function performCardAction(action,item,context){
   }
   if(action==='delete'){
     if(item.canDeleteFromAccount===false)throw new Error('Account deletion requires an updated account service.');
-    app.modal={type:'card-delete',source:item,owner:cardOwner(),receipt:item.pendingDeletion?.receipt||crypto.randomUUID()};renderModal();return;
+    if(inlineEditor.isEditing(item.id))throw new Error('Save or discard this note’s edit before deleting it.');
+    await recordTrash.remove(item);return;
   }
   if(action==='ask'){
     app.selectedRecord=item.id;app.selectedItem=item;app.selectedThread=null;app.hideInspector=false;
@@ -241,9 +253,9 @@ function topbar(authorized = true) {
 }
 function sidebar() {
   const selected=app.page==='records'&&(tagNavigation.state.open||tagNavigation.state.scope)?'tags':app.page==='setup'||app.page==='profile'?'agents':app.page;
-  const pages=['records',...(app.state.account.status==='signed_in'?['conversation','account-agent','tags']:[]),'agents','library','activity'];
-  const names={records:'Notes',conversation:'Conversation','account-agent':'Account Agent',tags:'Tags',agents:'Agents',library:'Library',activity:'Activity'};
-  const symbols={conversation:'conversation','account-agent':'agentSpace',tags:'hash'};
+  const pages=['records',...(app.state.account.status==='signed_in'?['conversation','account-agent','tags']:[]),'trash','agents','library','activity'];
+  const names={records:'Notes',conversation:'Conversation','account-agent':'Account Agent',tags:'Tags',agents:'Agents',library:'Library',activity:'Activity',trash:'Trash'};
+  const symbols={trash:'trash',conversation:'conversation','account-agent':'agentSpace',tags:'hash'};
   const navigation=pages.map(page=>desktopNavItem({id:'sidebar-nav-'+page,label:names[page],symbol:icon(symbols[page]||page,18),selected:selected===page,count:page==='records'?app.state.recordsTotal:null,attributes:'data-action="nav" data-page="'+page+'"',expanded:page==='tags'?tagNavigation.state.open:undefined,after:page==='tags'?tagNavigation.markup():''})).join('');
   const contacts=app.state.agents.map(item=>{
     const work=app.state.runs.findLast(run=>run.agentId===item.id&&active(run));
@@ -569,8 +581,6 @@ function renderModal() {
     title='Original and versions';body='<p class="small muted">Original note · Version '+esc(value.source.version)+'</p><nav aria-label="Saved versions">'+value.versions.map(version=>button('card-original-version','Version '+version,'subtle','data-version="'+version+'" aria-pressed="'+(version===value.source.version)+'"')).join('')+'</nav><div class="source-original">'+esc(value.source.text)+'</div>';footer=button('card-original-copy','Copy original');
   } else if (value.type === 'card-related') {
     title='Related notes';body='<p class="muted">Matching tags and words in notes cached on this Mac. Based on version '+esc(value.source.version)+'.</p><div class="card-related-list">'+(value.records.length?value.records.map(item=>'<button class="card-related-note" data-action="card-related-open" data-id="'+esc(item.id)+'" data-version="'+item.version+'"><p>'+esc(item.text.slice(0,260))+'</p><span>Version '+item.version+' · '+esc(date(item.createdAt||item.captured_at))+'</span></button>').join(''):'<p class="helper">No matching notes in this Mac’s cache.</p>')+'</div>';
-  } else if (value.type === 'card-delete') {
-    title='Delete this note?';body='<p class="muted">Remove this note from your account and synced notes. This cannot be undone from the notes list.</p><div class="source-original">'+esc(value.source.text.slice(0,500))+'</div><p class="helper">Original · version '+esc(value.source.version)+'</p>'+(value.error?'<p class="notice error">'+esc(value.error)+'</p>':'');footer=button('close-modal','Keep note','subtle')+button('card-confirm-delete',value.saving?'Deleting…':value.source.pendingDeletion?'Retry deletion':'Delete note','danger',value.saving?'disabled':'');
   } else if (value.type === 'discover') {
     title = 'Add an Agent'; body = '<p class="muted">Use what is already on this Mac. Give Pi a name and its own workspace.</p>' + harnessCards() + '<p class="helper" style="margin-top:17px">' + (app.state.host.error ? esc(app.state.host.error) : 'A connection check does not send a record or test a model.') + '</p>';
     footer = button('discover-again', icon('refresh', 14) + ' Check again', 'subtle', app.state.host.checking ? 'disabled' : '') + button('continue-pi', 'Continue with Pi', 'primary', app.state.host.connected ? '' : 'disabled');
@@ -900,12 +910,6 @@ document.addEventListener('click', async event => {
     if(action==='card-original-copy'){const modal=app.modal;if(modal?.owner===cardOwner())await performCardAction('copy-text',modal.source,{isCurrent:()=>modal.owner===cardOwner()});return;}
     if(action==='card-original-version'){const modal=app.modal,version=Number(control.dataset.version);if(modal?.owner!==cardOwner()||!modal.versions.includes(version))return;const result=await api('records/'+modal.source.id+'/card?version='+version);if(app.modal===modal&&modal.owner===cardOwner()){modal.source=result.record;renderModal();}return;}
     if(action==='card-related-open'){const modal=app.modal;if(modal?.owner!==cardOwner())return;const item=modal.records.find(item=>item.id===control.dataset.id&&item.version===Number(control.dataset.version));if(item){closeModal();await performCardAction('original',item,{isCurrent:()=>modal.owner===cardOwner()});}return;}
-    if(action==='card-confirm-delete'){
-      const modal=app.modal;if(modal?.type!=='card-delete'||modal.owner!==cardOwner()||modal.saving)return;modal.saving=true;modal.error=null;renderModal();
-      try{const result=await api('records/'+modal.source.id,{expectedVersion:modal.source.pendingDeletion?.expectedVersion||modal.source.version,receipt:modal.receipt},'DELETE');if(modal.owner===cardOwner()){app.modal=null;if(app.selectedRecord===modal.source.id){app.selectedRecord=null;app.selectedItem=null;app.selectedThread=null;}updateState(result.state);toast('Note deleted.');}}
-      catch(error){if(app.modal===modal)modal.error=error.message;}
-      finally{modal.saving=false;if(app.modal===modal)renderModal();}return;
-    }
     if(action==='review-topic') {const receipt=app.state.runs.find(item=>item.id===control.dataset.runId)?.toolRequests?.find(item=>item.id===control.dataset.receiptId),result=cardResultData(receipt);if(!result)return;const candidates=[...(result.evidence||[]).map(item=>item.ref),...(result.groups||[]).flatMap(group=>group.members||[])],seen=new Set(),refs=candidates.filter(ref=>{const key=ref.record_id+':'+ref.version;if(seen.has(key))return false;seen.add(key);return true;});app.modal={type:'research-topic',title:result.groups?.[0]?.title||'Related notes',draft:{refs,evidence:result.evidence||[],groups:result.groups||[],task:result.task||''},receipt:crypto.randomUUID()};renderModal();return;}
     if(action==='research-back-topic'){app.modal=app.modal.returnTo;renderModal();return;}
     if(action==='confirm-topic'){const modal=app.modal;if(modal?.type!=='research-topic'||modal.saving)return;if(!modal.title.trim())throw new Error('Give this topic a title.');modal.saving=true;modal.error=null;renderModal();try{const result=await api('research/save',{title:modal.title.trim(),draft:modal.draft,expected_revision:0,receipt:modal.receipt});if(app.modal===modal){app.modal=null;toast('Topic saved · '+result.result.collection.source_count+' exact sources.');}}catch(error){if(app.modal===modal)modal.error=error.message;}finally{modal.saving=false;renderModal();}return;}
@@ -950,6 +954,7 @@ document.addEventListener('click', async event => {
     if (action === 'share-note') {const value=findRecord(control.dataset.id);if(value)accountWorkspace().shareNote(value);return;}
     if(action==='nav'&&control.dataset.page==='tags'){app.page='records';tagNavigation.toggle();return;}
     if (action === 'nav' && ['conversation','account-agent'].includes(control.dataset.page)) {await openAccountWorkspace(control.dataset.page==='conversation'?'conversation':control.dataset.page==='account-agent'?'agent':'records');return;}
+    if(action==='nav'&&control.dataset.page==='trash'){await recordTrash.open();return;}
     if (action === 'nav') { if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
     if (action === 'profile') { app.selectedAgent = control.dataset.id; app.page = 'profile'; app.profileTab = 'overview'; app.newlyCreated = false; render(); }
     if (action === 'profile-tab') { app.profileTab = control.dataset.tab; render(); }
@@ -1096,7 +1101,7 @@ function emptyState(account, host = app.state?.host || {}) { return { account, h
 function resetWorkspace(account) {
   recordPageAttempt=null;recordPageFailure=null;cancelAnimationFrame(recordContinuationFrame);recordContinuationFrame=0;
   tagNavigation.reset();app.tagReturn=null;sidebarLayout.reset();discussionLayout.reset();captureLayout.reset();inlineEditor.reset();
-  cardMenuRequest++;cardMenu.close();
+  cardMenuRequest++;cardMenu.close();recordTrash.reset();
   voiceRecords?.dispose();voiceRecords=null;
   const priorShared=sharedWorkspaceHost;sharedWorkspaceHost=null;void priorShared?.dispose().catch(()=>{});
   updateComposerText('capture',captureEditor.read() ?? app.capture);

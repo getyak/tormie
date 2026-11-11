@@ -4,6 +4,8 @@ const id = `(?:${uuid}|tormie)`;
 const routes = [
   ['GET', /^(config|auth\/session|tags|sync|assets|conversations|messages|agents|onboarding)$/],
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
+  ['GET', /^records\/trash$/],
+  ['POST', new RegExp(`^records/${uuid}/restore$`, 'i')],
   ['GET', /^records$/], ['PUT', /^onboarding$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],

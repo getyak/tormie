@@ -55,3 +55,5 @@ test('shared voice job admission and waveform views stay JSON and owner pinned',
  assert.equal(f.calls[0].options.receipt,'stable-job');assert.equal(f.calls[2].options.binary,undefined);
  for(const query of ['start=-1&end=20','start=20&end=10','start=0&end=Infinity'])await assert.rejects(handleAccountAPI({...f,path:'/assets/'+id+'/waveform?'+query,method:'GET'}));
 });
+
+test('Trash listing and exact-cycle restoration cross only the pinned account boundary',async()=>{const f=fixture();await handleAccountAPI({...f,path:'/records/trash?limit=60&cursor=opaque',method:'GET'});await handleAccountAPI({...f,path:'/records/'+id+'/restore',method:'POST',body:{expected_deleted_at:'2026-11-11T00:00:00.000Z'},headers:{'Idempotency-Key':'restore-cycle'}});assert.equal(f.calls[0].path,'records/trash?limit=60&cursor=opaque');assert.equal(f.calls[1].options.receipt,'restore-cycle');assert.equal(f.calls[1].options.body.expected_deleted_at,'2026-11-11T00:00:00.000Z');await assert.rejects(handleAccountAPI({...f,epoch:6,path:'/records/trash',method:'GET'}));});

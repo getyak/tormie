@@ -1,5 +1,5 @@
 import {proxyAccountAsset} from './asset-proxy.mjs';
-import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, cardState, commonEditDraftRecordID } from './card-state.mjs';
+import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, localTrash, restoreLocalTrash, cleanupLocalTrash, cardState, commonEditDraftRecordID } from './card-state.mjs';
 import { normalizeRecord, mergeRemoteRecord } from './account-sync.mjs';
 import { installCaptionProxy } from './caption-proxy.mjs';
 import { CardConnection, installCardConnection, loadCardCatalog } from './card-connection.mjs';
@@ -33,6 +33,7 @@ const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
 const dataRoot = resolve(process.env.TORMIE_PROTO_DATA || join(homedir(), 'Library/Application Support/Tormie Pi Prototype'));
 const demoStore = new LocalStore(dataRoot);
+const trashCleanup=setInterval(()=>{if(cleanupLocalTrash(demoStore))demoStore.save();},60000);trashCleanup.unref();
 let store = demoStore;
 const revokers = new Map();
 const account = new AccountSync({ directory: dataRoot, activate: switchWorkspace, changed: () => publish(), removed: invalidateRecord, startDemo: process.env.TORMIE_START_DEMO === '1' });
@@ -501,7 +502,7 @@ async function route(method, path, input, query, context) {
   if (cardMatch) {
     const id=cardMatch[1];
     const current=()=>context.epoch===account.epoch&&((account.status==='demo'&&store===demoStore)||(account.status==='signed_in'&&account.store===store));
-    const canDeleteFromAccount=account.status==='demo'||account.configuration?.capabilities?.record_deletion===true;
+    const canDeleteFromAccount=account.status==='demo'||account.configuration?.capabilities?.record_deletion===true&&account.configuration?.capabilities?.record_trash===true;
     if (method==='PUT' && cardMatch[2]==='pin') { const pinned=setPinned(store,id,input);publish();return {state:snapshot(),pinned}; }
     if (method==='GET' && ['card','related'].includes(cardMatch[2])) {
       const version=savedVersion(query.get('version')); let source;
@@ -526,10 +527,42 @@ async function route(method, path, input, query, context) {
       return cardMatch[2]==='related' ? relatedRecords(store,source.record) : {...source,record:{...source.record,canDeleteFromAccount},canDeleteFromAccount};
     }
   }
+  if(method==='GET'&&path==='/api/records/trash'){
+    if(account.status==='demo')return localTrash(store,{limit:query.get('limit')||60,cursor:query.get('cursor')});
+    const result=await account.signedInRequest('records/trash?'+query.toString(),{},context.epoch);
+    if(!account.current(context.epoch,store))throw error('The workspace changed before Trash opened.',409);
+    return result;
+  }
+  const restoreMatch=path.match(/^\/api\/records\/([^/]+)\/restore$/);
+  if(method==='POST'&&restoreMatch){
+    const id=restoreMatch[1];let result;
+    if(account.status==='demo')result=restoreLocalTrash(store,id,input);
+    else{
+      if(typeof input.receipt!=='string'||!/^[\x21-\x7e]{1,150}$/.test(input.receipt))throw error('Use a stable restore identity.');
+      result=await account.signedInRequest('records/'+id+'/restore',{method:'POST',receipt:input.receipt,body:{expected_deleted_at:input.expected_deleted_at}},context.epoch);
+      if(!account.current(context.epoch,store))throw error('The workspace changed before restoration finished.',409);
+      if(result.restored!==true||result.record?.id!==id||result.record?.user_id!==store.data.owner?.id)throw error('Restoration could not be verified. Retry the same restore request.',502);
+      const marker=store.data.cardState?.deleted?.[id];
+      if(marker?.deleted_at&&marker.deleted_at!==input.expected_deleted_at)throw error('This deletion changed. Refresh Trash.',409);
+      normalizeRecord(result.record);
+      delete store.data.cardState?.deleted?.[id];delete store.data.cardState?.trash?.[id];
+      mergeRemoteRecord(store,result.record);
+    }
+    publish();return {...result,state:snapshot()};
+  }
   const recordMatch = path.match(/^\/api\/records\/([^/]+)$/);
   if (method==='DELETE' && recordMatch) {
     const id=recordMatch[1];
-    if (deletionReceipt(store,id,input)) return {state:snapshot(),deleted:true};
+    const replay=deletionReceipt(store,id,input);
+    if(replay){
+      if(account.status==='demo')return {...replay,state:snapshot(),deleted:true,record_id:id};
+      // A remote restore can precede local sync. Revalidate replayed service
+      // acknowledgements instead of claiming a stale cached deletion succeeded.
+      const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:{expected_version:input.expectedVersion},receipt:input.receipt},context.epoch);
+      if(!account.current(context.epoch,store))throw error('The workspace changed before deletion was confirmed.',409);
+      if(result.deleted!==true||result.record_id!==id||result.deleted_at!==replay.deleted_at||result.version!==input.expectedVersion)throw error('Deletion is not confirmed. Retry the same deletion request.',502);
+      return {...result,state:snapshot()};
+    }
     const current=()=>context.epoch===account.epoch&&((account.status==='demo'&&store===demoStore)||(account.status==='signed_in'&&account.store===store));
     const state=cardState(store); state.deleteIntents ||= {};
     const previous=state.deleteIntents[input.receipt];
@@ -538,21 +571,24 @@ async function route(method, path, input, query, context) {
     if (store.cardDeleting?.has(id)) throw error('This deletion is already being confirmed.',409);
     const record=store.data.records.find(record=>record.id===id);
     if (record || !previous) assertDeletable(store,id,input,account.workspaceKey);
-    if (account.status==='signed_in' && account.configuration?.capabilities?.record_deletion!==true) throw error('Account deletion is unavailable on this service. The original is still saved.',404);
+    if (account.status==='signed_in' && (account.configuration?.capabilities?.record_deletion!==true||account.configuration?.capabilities?.record_trash!==true)) throw error('Account deletion is unavailable on this service. The original is still saved.',404);
     store.cardDeleting ||= new Set();store.cardDeleting.add(id);
+    let confirmed;
     try {
       if (account.status==='signed_in') {
         state.deleteIntents[input.receipt]={id,version:input.expectedVersion};store.save();
         const result=await account.signedInRequest('records/'+id,{method:'DELETE',body:{expected_version:input.expectedVersion},receipt:input.receipt},context.epoch);
         if (!current()) throw error('The workspace changed before deletion was confirmed.',409);
         if (result.deleted!==true || result.record_id!==id || result.version!==input.expectedVersion) throw error('The service did not confirm this deletion. Retry with the same deletion identity.',502);
+        if(!Number.isFinite(Date.parse(result.deleted_at))||!Number.isFinite(Date.parse(result.expires_at)))throw error('The service did not confirm a recovery deadline. Retry the same deletion request.',502);
+        confirmed=result;
         // A synchronization event may already have removed the saved record.
         // Never discard a queued original or active operation that appeared meanwhile.
         if (store.data.records.some(record=>record.id===id)) assertDeletable(store,id,input,account.workspaceKey);
       }
       if (!current()) throw error('The workspace changed before deletion was confirmed.',409);
-      finishDeletion(store,id,input);delete state.deleteIntents[input.receipt];publish();
-      return {state:snapshot(),deleted:true};
+      const result=finishDeletion(store,id,input,confirmed||{local:true});delete state.deleteIntents[input.receipt];publish();
+      return {...result,state:snapshot()};
     } catch (failure) {
       if (current() && failure.status>=400 && failure.status<500 && recordVisible(store,id)) {delete state.deleteIntents[input.receipt];store.save();}
       if (current() && (!failure.status || failure.status>=500)) throw Object.assign(error('Deletion is not confirmed. Retry deletion to check the same request.',failure.status || 500),{code:'deletion_unconfirmed'});
@@ -673,6 +709,12 @@ const server = http.createServer(async (req, res) => {
         if(expected!==account.workspaceKey||requestEpoch!==account.epoch||requestStore!==store)throw error('The workspace changed before this request finished.',409);
         res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
       }
+      const sharedRestore=path.match(/^\/api\/shared\/records\/([a-f\d-]{36})\/restore$/i);
+      if(sharedRestore&&req.method==='POST'){
+        const result=await route('POST','/api/records/'+sharedRestore[1]+'/restore',{expected_deleted_at:input?.expected_deleted_at,receipt:headers['idempotency-key']},requestURL.searchParams,{store:requestStore,epoch:requestEpoch});
+        if(expected!==account.workspaceKey||requestEpoch!==account.epoch||requestStore!==store)throw error('The workspace changed before this request finished.',409);
+        res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
+      }
       if (sharedRecord && ['PATCH','PUT','POST'].includes(req.method)) assertNotDeleting(requestStore,sharedRecord[1]);
       if (['POST','PUT','PATCH'].includes(req.method) && input && !Buffer.isBuffer(input)) {
         for (const source of Array.isArray(input.sources) ? input.sources : []) if (source?.record_id) assertNotDeleting(requestStore,source.record_id);
@@ -695,7 +737,7 @@ const server = http.createServer(async (req, res) => {
       if (!bootstrap && !transition && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request finished.', 409);
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } else {
-      const commonFiles = new Set(['voice-player.mjs','voice-player.css','record-tags.mjs','desktop-card-menu.mjs','desktop-card-menu.css','desktop-view.mjs','desktop-surface.css','desktop-sidebar.mjs','desktop-discussion.mjs','desktop-capture.mjs','desktop-inline-editor.mjs','desktop-tags.mjs','desktop-icons.mjs','desktop-sidebar.css','desktop-discussion.css','desktop-inline.css','desktop-writing.css','desktop-tags.css','workspace-chat-tools.mjs','workspace-reminders.mjs','api.mjs','live-caption-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','share-core.mjs','share-studio.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','account-records.mjs','account-records.css','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-onboarding.mjs']);
+      const commonFiles = new Set(['record-trash.mjs','record-trash.css','voice-player.mjs','voice-player.css','record-tags.mjs','desktop-card-menu.mjs','desktop-card-menu.css','desktop-view.mjs','desktop-surface.css','desktop-sidebar.mjs','desktop-discussion.mjs','desktop-capture.mjs','desktop-inline-editor.mjs','desktop-tags.mjs','desktop-icons.mjs','desktop-sidebar.css','desktop-discussion.css','desktop-inline.css','desktop-writing.css','desktop-tags.css','workspace-chat-tools.mjs','workspace-reminders.mjs','api.mjs','live-caption-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','share-core.mjs','share-studio.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','account-records.mjs','account-records.css','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-onboarding.mjs']);
       const commonName=path.slice(1);
       if(commonFiles.has(commonName)){
         const packaged=join(here,'web',commonName),source=existsSync(packaged)?packaged:join(here,'../web',commonName);

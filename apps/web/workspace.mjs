@@ -1,3 +1,4 @@
+import {createRecordTrash} from './record-trash.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { recordingMimeType } from './capture-media.mjs';
 import {desktopCard,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
@@ -35,6 +36,8 @@ let onboardingGuide, connections, chatTools, capabilitySession;
 const $ = selector => document.querySelector(selector);
 const state = { user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
 let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
+const recordTrash=createRecordTrash({request,getOwner:()=>JSON.stringify([location.origin,state.user?.id,state.epoch]),onDeleted:async id=>{state.records=state.records.filter(item=>recordID(item)!==id);renderRecords();cardWorkspace?.update();},onRestored:async()=>{await loadRecords(state.cursor);},onError:error=>notice(error.message)});
+
 
 const companionTimers = new Map();
 let sharedBrowserWorkspace=null;
@@ -45,7 +48,7 @@ function commonWorkspace() {
     onMoreSettings:()=>account({legacy:true,section:'data'}),
     onSaved:()=>loadRecords(),
     onQueued:(receipt,item)=>{if(item?.body?.meta?.annotation_source)return;const input=$('#captureInput');if(input&&input.value===item?.body?.text&&sharedBrowserWorkspace?.ownsWritingDraft(fullCaptureLease)){input.value='';void sharedBrowserWorkspace.clearWritingDraft(fullCaptureLease);fullCaptureLease=null;composerControls?.update();}},
-    onSignOut:async()=>{await request('/auth/logout',{method:'POST',body:{}});state.outboxFlushing?.controller?.abort();state.epoch++;clearInterval(refreshTimer);state.runTimers.forEach(clearTimeout);state.runTimers.clear();clearSelectedFiles();discardVoice();state.user=null;state.records=[];state.messages=[];state.chatToolRuns=[];state.contexts=[];state.queued=[];api.bindUser(null);const prior=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void prior?.dispose();authGate();}});
+    onSignOut:async()=>{await request('/auth/logout',{method:'POST',body:{}});state.outboxFlushing?.controller?.abort();state.epoch++;recordTrash.reset();clearInterval(refreshTimer);state.runTimers.forEach(clearTimeout);state.runTimers.clear();clearSelectedFiles();discardVoice();state.user=null;state.records=[];state.messages=[];state.chatToolRuns=[];state.contexts=[];state.queued=[];api.bindUser(null);const prior=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void prior?.dispose();authGate();}});
   return sharedBrowserWorkspace;
 }
 function inlineEditor(){
@@ -243,7 +246,7 @@ function authGate(message = '', unavailable = false) {
   voiceRecords.reset();
   bootNeedsRetry = false;
   webInlineEditor?.reset();webInlineEditor=null;inlineEditReceipts.clear();composingRecord=null;pendingRecordRender=false;fullCaptureLease=null;retainedCardDrafts.clear();
-  state.epoch++;
+  state.epoch++;recordTrash.reset();
   state.saving = false; state.sending = false;
   api.bindUser(null);
   state.outboxFlushing?.controller?.abort();
@@ -466,7 +469,7 @@ async function openSession(result) {
   const previousShared=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void previousShared?.dispose();
   state.outboxFlushing?.controller?.abort();
   clearInterval(refreshTimer);
-  state.epoch++;
+  state.epoch++;recordTrash.reset();
   state.saving = false; state.sending = false;
   const epoch = state.epoch;
   capabilitySession = { epoch, pending: null, onboardingRead: null, ready: null, touched: false, initialViewSettled: false, guideOpened: false, acknowledgedRecordID: null, configurationFailed: false, configurationPending: false, configurationController: null };
@@ -603,8 +606,8 @@ function enhanceWorkspace() {
     onAccount: account,
     onOriginal: (id,snapshot) => openOriginal(id,snapshot?version(snapshot):undefined),
     onReference: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
-    onEdit:editCard,
-    onCardAction:async(action,record,context)=>{if(!context.isCurrent())return;const source={record_id:recordID(record),version:version(record),quote:text(record)};if(action==='annotate')return openCommonWorkspace('annotation',{source});if(action==='reminder')return openCommonWorkspace('records',{source,reminder:true});throw new Error('This action is unavailable in this workspace.');},
+    onEdit:editCard,onTrash:()=>recordTrash.open(),
+    onCardAction:async(action,record,context)=>{if(!context.isCurrent())return;const source={record_id:recordID(record),version:version(record),quote:text(record)};if(action==='delete'){if(inlineEditor().isEditing(recordID(record)))throw new Error('Save or discard this note’s edit before deleting it.');return recordTrash.remove(record);}if(action==='annotate')return openCommonWorkspace('annotation',{source});if(action==='reminder')return openCommonWorkspace('records',{source,reminder:true});throw new Error('This action is unavailable in this workspace.');},
     onShare: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },
     onClearTag: clearTagFilter,
   });
@@ -703,7 +706,7 @@ async function request(path, options) {
   catch (error) {
     if ((error.status === 401 || (error.status === 409 && ['user_context_required', 'user_context_mismatch'].includes(error.code))) && state.user && epoch === state.epoch) {
       clearInterval(refreshTimer);
-      state.epoch++;
+      state.epoch++;recordTrash.reset();
       state.user = null; state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = [];
       // Keep unsaved words reachable in this tab while reauthentication happens.
       const capture = $('#captureInput')?.value || '', chat = $('#chatInput')?.value || '';
@@ -1310,7 +1313,7 @@ function account(options={}) {
   };
   $('#signOut').onclick = async () => {
     await sharedBrowserWorkspace?.prepareBoundary(); $('#signOut').disabled = true;
-    try { await request('/auth/logout', { method: 'POST', body: {} }); state.outboxFlushing?.controller?.abort(); clearSelectedFiles(); state.epoch++; clearInterval(refreshTimer); state.runTimers.forEach(clearTimeout); state.runTimers.clear(); discardVoice(); state.user = null; state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = []; state.captureMutation = null; state.messageMutation = null; api.csrf = ''; $('#accountDialog').close(); authGate(); }
+    try { await request('/auth/logout', { method: 'POST', body: {} }); state.outboxFlushing?.controller?.abort(); clearSelectedFiles(); state.epoch++;recordTrash.reset(); clearInterval(refreshTimer); state.runTimers.forEach(clearTimeout); state.runTimers.clear(); discardVoice(); state.user = null; state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = []; state.captureMutation = null; state.messageMutation = null; api.csrf = ''; $('#accountDialog').close(); authGate(); }
     catch (error) { if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = error.message; $('#signOut').disabled = false; } }
   };
 }

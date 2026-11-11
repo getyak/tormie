@@ -1,4 +1,4 @@
-import { orderedRecords } from './card-state.mjs';
+import { orderedRecords, cleanupLocalTrash } from './card-state.mjs';
 import { initializeCapabilities, publicLibrary, agentAbilities } from './capability-library.mjs';
 import { readPreferences } from './web/preferences.mjs';
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
@@ -25,6 +25,7 @@ export class LocalStore {
         run.status = 'interrupted'; run.error = 'The app closed before this run was confirmed. Review the result before asking again.';
       }
     }
+    cleanupLocalTrash(this);
     initializeCapabilities(this);
     for (const run of this.data.runs) for (const request of run.toolRequests || []) { if (request.status === 'dispatching') request.status = 'uncertain'; else if (['awaiting_approval', 'approved'].includes(request.status)) request.status = 'interrupted'; }
     this.save();
