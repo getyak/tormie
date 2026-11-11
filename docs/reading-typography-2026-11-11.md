@@ -1,6 +1,6 @@
 # Reading typography and original paragraphs
 
-Status: local implementation and built previews. No service deployment or TestFlight publication is included.
+Status: Web styles are live and the current local Mac application has been rebuilt, updated and launched. Internal TestFlight 0.1.24 (1025) is prepared and exclusively reserved; it has not been uploaded.
 
 Desktop records and conversations use the existing system sans family at 15px with 1.65 leading. Web capture and conversation fields use the same size on desktop; touch layouts retain 16px input text. The macOS workspace applies its shared writing size to saved notes, live editing, replies and follow-up fields. Metadata and control sizes stay separate.
 
@@ -19,3 +19,13 @@ The paragraph bug was in the reading projection: Foundation full Markdown parsin
 - The registered account-backed iOS launcher failed because its accessibility helper was unavailable or timed out. No private-account data was used as a fallback.
 
 Screenshots, generated applications and temporary fixtures are outside Git and contain synthetic content only. Physical-device typography, account-backed acceptance, deployed Web behavior and Apple distribution remain separate checks.
+
+## Publication follow-up
+
+The current preview line retains the already published 0.1.23 voice/Trash source and the Mac client currently in use. Shared Web/macOS styles were updated at their actual owning paths. Thirty-three current desktop/workspace tests passed, and a rendered probe confirmed 15px record and input text.
+
+Nine public stylesheet assets were applied as a guarded frontend hotfix to the existing resident source. All nine HTTPS responses matched their new hashes. Server code, source pointer, process, configuration and data were preserved; no API restart was needed. The previous CSS files are retained for rollback.
+
+The Mac application was backed up and rebuilt from the current client. Final shared styles and the previous runtime/data references were retained in the signed replacement. The app was updated at its existing path, reopened and verified as one native process with one owned helper.
+
+Apple GET-only preflight confirms the current installable build is 0.1.23 (1024), in the existing automatic internal group. Existing profiles validate for all four bundles, and 0.1.24 (1025) has a host-global exclusive reservation without starting GitHub Actions. Final native acceptance/signing is waiting for a machine-wide native lock held by a separate Leafhour QA session. No unrelated test was terminated without owner approval; no Apple upload or installability claim is made for 0.1.24.
