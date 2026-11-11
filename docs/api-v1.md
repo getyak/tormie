@@ -164,6 +164,8 @@ These outbound HTTPS MCP connections are distinct from Tormie's existing stdio s
 
 Gmail tools are `gmail_search`, `gmail_read_thread`, `gmail_create_draft` and `gmail_send_message`. Compose arguments are complete plain-text messages rather than mutable draft ids. A trusted send review includes verified From, To/Cc/Bcc, full subject/body and reply context; unsupported attachments fail before dispatch. Cloud chat binds approval to its persisted tool request, while the Mac/Pi helper uses the shared prepared-call contract. [Setup and exact verification boundaries](shared-mcp-gmail-2026-11-11.md).
 
+Gmail run and prepared-call requests include `review_digest`. An approved send decision additionally requires `confirmation:{type:"email_send",review_digest}` from a client displaying that exact trusted preview. Generic boolean approvals remain compatible for ordinary tools and fail closed for Gmail sending; older clients can complete mail review on the current Mac/Web surface. A terminal uncertain/dispatching receipt remains inspectable and cannot be forgotten as a successful empty result.
+
 ## Clickable record tags (local November 1 implementation)
 
 This additive implementation is locally verified separately from private-service or native distribution. `/config.capabilities.record_tags` advertises the feature when deployed.
