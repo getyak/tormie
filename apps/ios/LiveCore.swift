@@ -120,11 +120,18 @@ struct CaptureOutbox: Codable, Sendable {
   }
   mutating func acknowledge(_ id: UUID) { items.removeAll { $0.id == id } }
 }
+struct CachedAgentConversation: Codable, Sendable {
+  var conversationID: String
+  var messages: [ServiceMessage] = []
+  var nextCursor: String? = nil
+}
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
   var records: [ServiceRecord] = []
   var messages: [ServiceMessage] = []
   var primaryConversationID: String? = nil
+  var agentChats: [String: CachedAgentConversation]? = nil
+  var selectedConversationAgentID: String? = nil
   var pending = CaptureOutbox()
   var pendingMessages: [QueuedMessage] = []
   var mediaDrafts: [QueuedCapture]? = nil
@@ -172,6 +179,10 @@ struct QueuedMessage: Codable, Identifiable, Sendable {
   var wireBody: Data? = nil
   var analyzeImages: Bool? = nil
   var notBefore: Date? = nil
+  // Frozen at admission, before uploads or other network work. Nil preserves
+  // the pre-Agent primary conversation contract for existing queued messages.
+  var agentID: String? = nil
+  var conversationID: String? = nil
   func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
 }
 

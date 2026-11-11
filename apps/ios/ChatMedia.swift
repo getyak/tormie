@@ -40,6 +40,7 @@ struct ChatDraftSnapshot: Codable, Sendable {
   var referenceRecord: ServiceRecord? = nil
   var media: [ChatMediaDraft] = []
   var analyzeImages: Bool? = nil
+  var agentID: String? = nil
   var isEmpty: Bool { text.isEmpty && reference == nil && media.isEmpty }
 }
 
@@ -180,22 +181,32 @@ actor ChatMediaStore {
     guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == media.viewingSHA else { throw ChatMediaError.missing }
     return data
   }
+  private func draftFilename(agentID: String?) -> String {
+    guard let agentID, agentID != "tormie" else { return "draft.json" }
+    let hash = SHA256.hash(data: Data(agentID.utf8)).map { String(format: "%02x", $0) }.joined()
+    return "draft-agent-" + hash + ".json"
+  }
   func save(_ draft: ChatDraftSnapshot, revision: Int) throws {
-    let key = draft.owner.storageKey
+    guard draft.media.allSatisfy({ $0.owner == draft.owner }) else { throw ChatMediaError.wrongOwner }
+    let filename = draftFilename(agentID: draft.agentID)
+    let key = draft.owner.storageKey + ":" + filename
     guard revision >= (revisions[key] ?? -1) else { return }
     let directory = folder(draft.owner)
-    let file = directory.appendingPathComponent("draft.json")
+    let file = directory.appendingPathComponent(filename)
     if draft.isEmpty && !FileManager.default.fileExists(atPath: directory.path) { revisions[key] = revision; return }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try JSONEncoder().encode(draft).write(to: file, options: .atomic)
     try protect(file)
     revisions[key] = revision
   }
-  func load(owner: WorkspaceIdentity) throws -> ChatDraftSnapshot? {
-    let file = folder(owner).appendingPathComponent("draft.json")
+  func load(owner: WorkspaceIdentity, agentID: String? = nil) throws -> ChatDraftSnapshot? {
+    let filename = draftFilename(agentID: agentID)
+    let file = folder(owner).appendingPathComponent(filename)
     guard FileManager.default.fileExists(atPath: file.path) else { return nil }
     let draft = try JSONDecoder().decode(ChatDraftSnapshot.self, from: Data(contentsOf: file))
-    guard draft.owner == owner, draft.media.allSatisfy({ $0.owner == owner }) else { throw ChatMediaError.wrongOwner }
+    guard draft.owner == owner, draft.media.allSatisfy({ $0.owner == owner }),
+      draftFilename(agentID: draft.agentID) == filename
+    else { throw ChatMediaError.wrongOwner }
     return draft
   }
   func remove(_ draft: ChatMediaDraft, owner: WorkspaceIdentity) throws {

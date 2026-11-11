@@ -213,6 +213,20 @@ struct ServiceMessage: Codable, Identifiable, Sendable {
     case role, text, sources, memorySources, spaceVersion, reactions, reactionVersion, createdAt, status
   }
 }
+// Shared conversation identities must remain available to lightweight client
+// and WorkspaceStore builds that do not include Agent space administration.
+struct AgentIdentity: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var name: String
+}
+struct AgentListResponse: Decodable, Sendable { var agents: [AgentIdentity] }
+struct AgentIdentityResponse: Decodable, Sendable { var agent: AgentIdentity }
+struct AgentConversation: Decodable, Identifiable, Sendable {
+  var id: String
+  var title: String? = nil
+}
+struct AgentConversationResponse: Decodable, Sendable { var conversation: AgentConversation }
+
 struct MessagePage: Decodable, Sendable {
   var messages: [ServiceMessage]
   var nextCursor: String?
@@ -493,9 +507,21 @@ struct ServiceClient: Sendable {
       body: json(["text": text, "expected_version": record.version, "tags": record.tags ?? []]),
       idempotency: UUID().uuidString)
   }
-  func messages(cursor: String? = nil) async throws -> MessagePage {
+  func agentsForConversation() async throws -> [AgentIdentity] {
+    let response: AgentListResponse = try await request("agents")
+    return response.agents
+  }
+  func agentConversation(agentID: String) async throws -> AgentConversation {
+    // Matches the shared Agent module: the primary alias or an owned UUID.
+    // Reject path/query characters before constructing a scoped route.
+    guard agentID == "tormie" || UUID(uuidString: agentID) != nil else { throw WorkspaceError.invalidResponse }
+    let response: AgentConversationResponse = try await request("agents/" + agentID + "/conversation")
+    return response.conversation
+  }
+  func messages(cursor: String? = nil, conversationID: String? = nil) async throws -> MessagePage {
     var items = [URLQueryItem(name: "limit", value: "60")]
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
+    if let conversationID { items.append(URLQueryItem(name: "conversation_id", value: conversationID)) }
     return try await request("messages", query: items)
   }
   func react(messageID: String, emoji: String?, id: UUID) async throws -> ServiceMessage {
@@ -504,19 +530,22 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
       return value
     }
     var value: [String: Any] = ["id": id.uuidString.lowercased(), "text": text, "sources": refs, "request_ai": requestAI]
+    if let agentID { value["agent_id"] = agentID }
+    if let conversationID { value["conversation_id"] = conversationID }
     if analyzeImages { value["analyze_images"] = true }
     if allowReaction { value["allow_reaction"] = true }
     return try json(value)
   }
-  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil) async throws -> SendResponse {
-    let body = try frozenBody ?? messageBody(text: text, sources: sources, requestAI: requestAI, id: id)
+  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil, agentID: String? = nil, conversationID: String? = nil) async throws -> SendResponse {
+    // A retry never derives a request from the current selection or draft.
+    let body = try frozenBody ?? messageBody(text: text, sources: sources, requestAI: requestAI, id: id, agentID: agentID, conversationID: conversationID)
     return try await request("messages", method: "POST", body: body, idempotency: id.uuidString)
   }
   func run(_ id: String) async throws -> ServiceRun {
