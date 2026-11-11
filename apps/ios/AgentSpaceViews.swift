@@ -10,8 +10,9 @@ enum AgentSpaceEditor:Identifiable {
 
 struct TormieAgentSpace:View {
  @Bindable var store:WorkspaceStore
+ var agentID:String="tormie"
  var body:some View {
-  AgentSpaceWorkspace(store:store).id(store.state?.identity.storageKey ?? "signed-out")
+  AgentSpaceWorkspace(store:store,initialAgentID:agentID).id((store.state?.identity.storageKey ?? "signed-out")+":"+agentID)
  }
 }
 
@@ -23,6 +24,7 @@ private struct AgentSpaceWorkspace:View {
  @State private var editor:AgentSpaceEditor?
  @Environment(\.dismiss) private var dismiss
  @Environment(\.dynamicTypeSize) private var typeSize
+ init(store:WorkspaceStore,initialAgentID:String){self.store=store;_agentID=State(initialValue:initialAgentID)}
  var body:some View {
   NavigationStack {
    ScrollView {
@@ -59,7 +61,10 @@ private struct AgentSpaceWorkspace:View {
  }
  private var hero:some View {
   VStack(spacing:10) {
-   TormieCompanion(state:TormieCompanionState(rawValue:model.document.profile.pose) ?? .idle,size:104)
+   Group {
+    if agentID=="tormie" {TormieCompanion(state:TormieCompanionState(rawValue:model.document.profile.pose) ?? .idle,size:104)}
+    else {ConversationAgentMark(agentID:agentID,name:model.document.profile.name,size:76)}
+   }
     .padding(16).background(Color(.secondarySystemBackground),in:Circle())
     .overlay(alignment:.bottomTrailing){Button{editor = .profile}label:{Image(systemName:"pencil").font(.body).frame(width:44,height:44).background(.background,in:Circle())}.accessibilityLabel("Edit agent profile")}
    Text(model.document.profile.name).font(.title2.weight(.semibold)).textSelection(.enabled)
@@ -123,6 +128,96 @@ private struct AgentSpaceWorkspace:View {
     }.background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:16))
    }
   }.frame(maxWidth:.infinity,alignment:.leading)
+ }
+}
+
+/// The existing conversation remains mounted behind this native selection sheet.
+/// Only owned, service-registered Agents appear; local Mac installations are not
+/// presented as callable contacts until a real host binding exists.
+struct ConversationAgentPicker:View {
+ @Bindable var store:WorkspaceStore
+ var onSelected:()->Void
+ var onOpenSpace:()->Void
+ @State private var selectionTask:Task<Void,Never>?
+ @State private var pendingAgentID:String?
+ @Environment(\.dismiss) private var dismiss
+ var body:some View {
+  NavigationStack {
+   List {
+    if !store.conversationAgents.isEmpty {
+     Section {
+      ForEach(store.conversationAgents){agent in
+       Button {
+        selectionTask?.cancel();pendingAgentID=agent.id
+        selectionTask=Task {
+         let selected=await store.selectConversationAgent(agent.id)
+         guard !Task.isCancelled else{return}
+         pendingAgentID=nil
+         if selected {onSelected();dismiss()}
+        }
+       }label:{
+        HStack(spacing:14){
+         ConversationAgentMark(agentID:agent.id,name:agent.name,size:42)
+         Text(agent.name).font(.body.weight(.medium)).foregroundStyle(liveInk)
+          .fixedSize(horizontal:false,vertical:true)
+         Spacer(minLength:8)
+         if pendingAgentID==agent.id {ProgressView().tint(liveGreen)}
+         else if store.selectedConversationAgentID==agent.id {
+          Image(systemName:"checkmark").font(.body.weight(.semibold)).foregroundStyle(liveGreen)
+         }
+        }.frame(maxWidth:.infinity,minHeight:48,alignment:.leading).contentShape(Rectangle())
+       }.buttonStyle(.plain)
+        .disabled(store.changingConversationAgent || !store.canSwitchConversationAgent)
+        .accessibilityLabel(agent.name)
+        .accessibilityValue(store.selectedConversationAgentID==agent.id ? "Selected":"")
+        .accessibilityIdentifier("conversation-agent-option-"+agent.id)
+        .listRowInsets(EdgeInsets(top:10,leading:20,bottom:10,trailing:20))
+        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+      }
+     }footer:{Text("Agents from this account. Runs use the shared service.").font(.footnote)}
+    } else if store.loadingConversationAgents {
+     ProgressView("Opening Agents…").frame(maxWidth:.infinity,minHeight:90)
+      .listRowSeparator(.hidden).listRowBackground(Color.clear)
+    } else if store.conversationAgentError==nil {
+     Text("No Agents are available in this account.").font(.subheadline).foregroundStyle(.secondary)
+      .listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+    if let error=store.conversationAgentError {
+     Section {
+      Text(error).font(.subheadline).foregroundStyle(.secondary)
+      Button("Try again"){Task{await store.refreshConversationAgents()}}
+       .accessibilityIdentifier("conversation-agents-retry")
+     }.listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+    Section {
+     Button {onOpenSpace()}label:{Label("Agent settings",systemImage:"slider.horizontal.3").frame(minHeight:44)}
+      .disabled(store.changingConversationAgent)
+      .accessibilityIdentifier("conversation-agent-settings")
+    }.listRowSeparator(.hidden).listRowBackground(Color.clear)
+   }.listStyle(.plain).scrollContentBackground(.hidden).background(Color(.systemBackground))
+    .navigationTitle("Choose Agent").navigationBarTitleDisplayMode(.inline)
+    .toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){dismiss()}}}
+    .refreshable{await store.refreshConversationAgents()}
+  }.tint(liveGreen).task{await store.refreshConversationAgents()}
+   .onDisappear{selectionTask?.cancel()}
+   .accessibilityIdentifier("conversation-agent-sheet")
+ }
+}
+
+struct ConversationAgentMark:View {
+ let agentID:String
+ let name:String
+ var size:CGFloat=42
+ var body:some View {
+  Group {
+   if agentID=="tormie" {TormieMark(size:size)}
+   else {
+    Text(String(name.trimmingCharacters(in:.whitespacesAndNewlines).prefix(1)).uppercased())
+     .font(size>50 ? .largeTitle.weight(.medium):.headline.weight(.medium))
+     .foregroundStyle(liveGreen).frame(width:size,height:size)
+     .background(liveSurface,in:RoundedRectangle(cornerRadius:size*0.32))
+   }
+  }.accessibilityHidden(true)
  }
 }
 

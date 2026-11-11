@@ -20,7 +20,7 @@ final class WorkspaceInteractionUITests: XCTestCase {
   }
   private func identity(_ app: XCUIApplication) -> XCUIElement {
     app.buttons.matching(NSPredicate(format: "identifier IN %@",
-      ["tormie-account-settings", "tormie-agent-space"])).firstMatch
+      ["tormie-account-settings", "tormie-agent-space", "conversation-agent-picker"])).firstMatch
   }
   private func drag(_ app: XCUIApplication, _ start: CGVector, _ end: CGVector) {
     app.coordinate(withNormalizedOffset: start).press(forDuration: 0.05,

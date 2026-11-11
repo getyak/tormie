@@ -308,7 +308,7 @@ private struct SignInEntrance: ViewModifier {
   }
 }
 private enum WorkspaceSheet: String, Identifiable {
-  case capture, attachment, photos, voice, video, settings, search, agentSpace, captureDrafts, connections
+  case capture, attachment, photos, voice, video, settings, search, agentSpace, conversationAgents, captureDrafts, connections
   var id: String { rawValue }
 }
 // Gesture accumulation is deliberately unobserved. Only visible state changes
@@ -456,7 +456,8 @@ struct AccountWorkspace: View {
                   }.allowsHitTesting(false)
               }
             }
-          }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
+          }.id(store.conversationPresentationKey)
+          .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
       }
         // A sheet's keyboard must not resize the background List and pager.
@@ -500,7 +501,10 @@ struct AccountWorkspace: View {
       case .video: VideoDiarySheet(store: store)
       case .voice: LiveVoiceSheet(store: store)
       case .settings: LiveSettings(store: store)
-      case .agentSpace: TormieAgentSpace(store: store)
+      case .agentSpace: TormieAgentSpace(store: store, agentID: tab == 1 ? store.selectedConversationAgentID : "tormie")
+      case .conversationAgents:
+        ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = .agentSpace })
+          .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
       case .connections: AgentConnectionsSheet(store: store)
       case .captureDrafts: CaptureDraftLibrary(store: store)
       case .search:
@@ -611,21 +615,29 @@ struct AccountWorkspace: View {
             Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
           }
           Divider()
+          Button("Switch Agent", systemImage: "person.2") { sheet = .conversationAgents }
+            .disabled(!store.canSwitchConversationAgent || chatVoice.active)
+          Button("Agent settings", systemImage: "slider.horizontal.3") { sheet = .agentSpace }
           Button("App settings", systemImage: "gearshape") { sheet = .settings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
         } label: { headerSymbol("line.3.horizontal") }
           .buttonStyle(.plain).frame(width: 44, height: 44)
           .accessibilityLabel("Open menu").accessibilityIdentifier("workspace-menu")
         Spacer(minLength: 0)
-        Button { sheet = .agentSpace } label: {
+        Button { sheet = tab == 1 ? .conversationAgents : .agentSpace } label: {
           HStack(spacing: 6) {
-            TormieMark(size: 22)
-            Text("Tormie").font(.subheadline.weight(.semibold)).lineLimit(1)
+            ConversationAgentMark(agentID: tab == 1 ? store.selectedConversationAgentID : "tormie",
+              name: tab == 1 ? store.selectedConversationAgentName : "Tormie", size: 22)
+            Text(tab == 1 ? store.selectedConversationAgentName : "Tormie")
+              .font(.subheadline.weight(.semibold)).lineLimit(1)
               .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            if tab == 1 { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)) }
           }.foregroundStyle(liveInk).padding(.horizontal, 12).frame(height: 34)
             .glassEffect(.regular.interactive(), in: .capsule)
         }.frame(minHeight: 44).buttonStyle(TormiePressStyle())
-          .accessibilityLabel("Tormie, open agent space").accessibilityIdentifier("tormie-agent-space")
+          .disabled(tab == 1 && (!store.canSwitchConversationAgent || chatVoice.active))
+          .accessibilityLabel(tab == 1 ? store.selectedConversationAgentName + ", choose Agent" : "Tormie, open agent space")
+          .accessibilityIdentifier(tab == 1 ? "conversation-agent-picker" : "tormie-agent-space")
           .accessibilityValue(tab == 0 ? "Records" : "Conversation")
         Spacer(minLength: 0)
         Button { sheet = .search } label: { headerSymbol("magnifyingglass") }
@@ -1097,8 +1109,8 @@ struct LiveConversation: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   private var rows: [ChatTimelineRow] {
-    ChatTimeline.rows(messages: store.messages, pending: store.pendingMessages, active: store.activeRuns,
-      drafts: store.runDrafts, replyIDs: store.replyMessageIDs, order: store.replyOrder, anchors: store.replyAnchors)
+    ChatTimeline.rows(messages: store.messages, pending: store.conversationPendingMessages, active: store.conversationActiveRuns,
+      drafts: store.runDrafts, replyIDs: store.replyMessageIDs, order: store.conversationReplyOrder, anchors: store.replyAnchors)
   }
   var body: some View {
     // Read presentation state in this view's body, before the deferred reader
@@ -1135,7 +1147,7 @@ struct LiveConversation: View {
     let timeGroups = groupCache.groups(displayRows, calendar: localCalendar)
     return List {
       Group {
-        WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.pendingMessages.isEmpty)
+        WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.conversationPendingMessages.isEmpty)
         if store.nextMessageCursor != nil {
           Button("Load older messages") {
             let anchor = store.messages.first?.id
@@ -1168,7 +1180,7 @@ struct LiveConversation: View {
               .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity)
               .padding(.vertical, 6).accessibilityIdentifier("chat-time-group-" + row.id)
           }
-          ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: (row.fromUser ? "You. " : "Tormie. ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)), toggle: {
+          ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: (row.fromUser ? "You. " : store.selectedConversationAgentName + ". ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)), toggle: {
             guard let message = row.message else { return }
             if !selectedMessages.insert(message.id).inserted { selectedMessages.remove(message.id) }
           }) {
@@ -1217,7 +1229,7 @@ struct LiveConversation: View {
                   id: "pending:" + message.id.uuidString + ":" + ref.contextKey, in: sourceZoom)
                 .accessibilityLabel("Open pending message source, version \(ref.version). " + ref.quote)
             }
-            Text(store.savingMessage && store.pendingMessages.last?.id == message.id
+            Text(store.savingMessage && store.conversationPendingMessages.last?.id == message.id
               ? "Saving on this device…" : store.deliveryStatus(message.id))
               .font(.caption).foregroundStyle(.secondary)
             if store.error != nil {
@@ -1232,15 +1244,17 @@ struct LiveConversation: View {
           }
           }.id(row.id)
         }
-        ForEach(store.toolRuns.keys.sorted(), id: \.self) { runID in
-          ForEach(store.toolRuns[runID]?.toolRequests ?? []) { request in
+        ForEach(store.conversationToolRuns.keys.sorted(), id: \.self) { runID in
+          ForEach(store.conversationToolRuns[runID]?.toolRequests ?? []) { request in
             ChatToolCard(runID: runID, request: request, store: store)
           }
         }
+        if store.selectedConversationAgentID == "tormie" {
         OnboardingGuidance(model: store.onboarding, connectionsAvailable: store.config?.capabilities.mcpConnections == true,
           onCapture: onCapture, onConnections: onConnections)
+        }
         if store.config?.capabilities.ai != true, !store.messages.isEmpty {
-          Text("Tormie can’t reply right now. Your messages are still saved.")
+          Text("\(store.selectedConversationAgentName) can’t reply right now. Your messages are still saved.")
             .font(.footnote).foregroundStyle(.secondary)
         }
       }.listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 14, trailing: 16))
@@ -1271,7 +1285,7 @@ struct LiveConversation: View {
     .scrollDismissesKeyboard(.immediately)
     .background(Color(white: 0.975))
     .overlay {
-      if !store.onboarding.isActive && store.messages.isEmpty && store.pendingMessages.isEmpty && store.activeRuns.isEmpty && store.toolRuns.isEmpty {
+      if (!store.onboarding.isActive || store.selectedConversationAgentID != "tormie") && store.messages.isEmpty && store.conversationPendingMessages.isEmpty && store.conversationActiveRuns.isEmpty && store.conversationToolRuns.isEmpty {
         if store.refreshing || (!store.hasLoadedWorkspace && store.error == nil) {
           WorkspaceStateView(kind: .loading, title: "Opening your conversation…")
         } else if let error = store.error {
@@ -1279,10 +1293,10 @@ struct LiveConversation: View {
             actionTitle: "Try again", action: { Task { await store.refresh() } })
         } else if store.messageDraft.isEmpty {
           VStack(spacing: 12) {
-            TormieMark(size: 48)
-            Text("Message Tormie").font(.title3.weight(.semibold)).foregroundStyle(liveInk)
+            ConversationAgentMark(agentID: store.selectedConversationAgentID, name: store.selectedConversationAgentName, size: 48)
+            Text("Message \(store.selectedConversationAgentName)").font(.title3.weight(.semibold)).foregroundStyle(liveInk)
             Text(store.config?.capabilities.ai == true ? "Write a thought or ask a question."
-              : "Your messages are saved here. Tormie can’t reply right now.")
+              : "Your messages are saved here. \(store.selectedConversationAgentName) can’t reply right now.")
               .font(.subheadline).foregroundStyle(liveGreen).multilineTextAlignment(.center)
           }.padding(24).allowsHitTesting(false)
         }
@@ -1315,7 +1329,7 @@ struct LiveConversation: View {
     .onChange(of: store.onboarding.progress?.step) { _, _ in settleViewport(proxy) }
     .onChange(of: store.replyRevision) { _, _ in settleViewport(proxy) }
     .onChange(of: store.messages.last?.id) { _, _ in settleViewport(proxy) }
-    .onChange(of: store.pendingMessages.count) { old, new in
+    .onChange(of: store.conversationPendingMessages.count) { old, new in
       if new > old, tracker.active {
         tracker.interactionRevision &+= 1
         tracker.policy.resume()
@@ -1377,7 +1391,7 @@ struct LiveConversation: View {
   }
   private var selectedText: String {
     rows.compactMap(\.message).filter { selectedMessages.contains($0.id) }.map {
-      ($0.role == "user" ? "You" : "Tormie") + "\n" + ChatMessageShare.text($0)
+      ($0.role == "user" ? "You" : store.selectedConversationAgentName) + "\n" + ChatMessageShare.text($0)
     }.joined(separator: "\n\n")
   }
   private var selectionShelf: some View {
@@ -1573,9 +1587,9 @@ struct LiveMessageBubble: View {
             }
           }
         }
-        ChatReactionStrip(message: message, onReact: onReact)
+        ChatReactionStrip(message: message, onReact: onReact, assistantName: store.selectedConversationAgentName)
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
-      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource))
+      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.selectedConversationAgentName))
   }
 }
 
@@ -1592,7 +1606,7 @@ private struct LiveAssistantBubble: View {
       // Keep this exact renderer path from the empty run through completion.
       AssistantMarkdown(text: message?.text ?? store.runDrafts[runID] ?? "")
       if let message {
-        ChatReactionStrip(message: message, onReact: onReact)
+        ChatReactionStrip(message: message, onReact: onReact, assistantName: store.selectedConversationAgentName)
       } else {
         if let error = store.replyErrors[runID] {
           Text(error).font(.footnote).foregroundStyle(Color(red: 0.55, green: 0.25, blue: 0.23))
@@ -1602,9 +1616,9 @@ private struct LiveAssistantBubble: View {
           }
         } else {
         HStack(spacing: 8) {
-          if store.toolRuns[runID]?.status == "awaiting_approval" {
+          if store.conversationToolRuns[runID]?.status == "awaiting_approval" {
             Text("Waiting for permission").font(.caption).foregroundStyle(.secondary)
-          } else if store.activeRuns.contains(runID) {
+          } else if store.conversationActiveRuns.contains(runID) {
             ProgressView().controlSize(.mini).tint(liveGreen)
             Text("Replying…").font(.caption).foregroundStyle(.secondary)
           } else {
@@ -1615,6 +1629,6 @@ private struct LiveAssistantBubble: View {
         }
       }
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
-      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource))
+      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.selectedConversationAgentName))
   }
 }

@@ -124,6 +124,7 @@ struct CachedAgentConversation: Codable, Sendable {
   var conversationID: String
   var messages: [ServiceMessage] = []
   var nextCursor: String? = nil
+  var agentName: String? = nil
 }
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
