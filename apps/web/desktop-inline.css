@@ -2,7 +2,7 @@
 .record.is-editing { box-shadow:inset 0 0 0 1px #279757,0 4px 18px #234e2b0a; }
 .record.is-editing .record-actions { visibility:hidden; }
 .inline-editor { min-width:0; }
-.inline-editor textarea { display:block; box-sizing:border-box; width:100%; min-height:54px; resize:none; overflow:hidden; border:0; outline:0; padding:0; margin:0; background:transparent; color:var(--ink); font:inherit; font-size:16px; line-height:1.75; letter-spacing:normal; white-space:pre-wrap; }
+.inline-editor textarea { display:block; box-sizing:border-box; width:100%; min-height:54px; resize:none; overflow:hidden; border:0; outline:0; padding:0; margin:0; background:transparent; color:var(--ink); font:inherit; font-size:var(--writing-size,15px); line-height:var(--writing-leading,1.65); letter-spacing:normal; white-space:pre-wrap; }
 .inline-editor textarea::selection { background:#caecd6; }
 .inline-edit-footer { display:flex; align-items:center; gap:12px; margin-top:16px; position:sticky; bottom:0; padding-top:9px; padding-bottom:3px; background:var(--paper,#fff); z-index:2; }
 .inline-edit-tools { display:flex; align-items:center; gap:3px; margin-right:auto; }

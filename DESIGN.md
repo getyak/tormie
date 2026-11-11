@@ -67,17 +67,19 @@ Use the platform system sans stack for both reading and controls. This is an int
 
 | Role | Initial Web baseline |
 | --- | --- |
-| English record body | 16px / 1.65, regular |
-| Conversation body | 16px / 1.65, regular |
+| English record body | 15px / 1.65, regular |
+| Conversation body | 15px / 1.65, regular |
 | Secondary controls | 14px / 1.5 |
 | Time, source and version metadata | 12px / 1.5 |
 | Section title | 18px / 1.4, semibold |
 | Card date and time | 12px / 1.5, regular |
 | Wordmark placeholder | 20px / 1.2, semibold, normal capitalization |
 
+Desktop record, conversation and writing text share the 15px reading baseline. Native iOS records use a 16pt base with Dynamic Type scaling; authored line breaks and visible paragraph boundaries are retained.
+
 Use tabular numerals for timestamps and dates. In the current Web design, timestamps belong inside each card's quiet top row, alongside one more-actions entrance. Keep the full timestamp inspectable without turning it into a separate time rail. Use readable card widths and test real lengths; do not stretch the cards across an entire large monitor. Preserve original line breaks where meaningful. Long file names, source identifiers and quotes must wrap. Input leading scales with its actual text size.
 
-The inherited Chinese prototype uses 15px text with more leading. The English baseline above is a new working default, not a claim that the old layout has already been checked with every language. Future native implementation should use semantic platform styles and scale with the user's text settings. The migrated iOS prototype still uses inherited fixed-size system fonts; Dynamic Type support has not been implemented or verified. Do not copy CSS pixel sizes into native typography.
+The November 11 reading refinement uses the same system sans family for Chinese and English. iOS record text scales its 16pt base with Dynamic Type, and overflow measurement uses the matching scaled font and line spacing. This does not establish accessibility acceptance for every native screen or every language.
 
 ## Color
 
@@ -171,7 +173,7 @@ The owner rejected the first refinement as still too noisy. Default tools now fo
 
 Idle capture is one line. Typing, recording or adding media expands the mounted form. Do not display constant capture headings, shortcut legends, mascots or redundant scope paragraphs in the reading flow. Keep accessible names and shortcuts, and show actual pending/failure/storage states when relevant. A typed note's AI-response choice and scope must remain visible with the save action, including short-height windows; hiding a default model request is not an acceptable reduction.
 
-Keep the original 16px reading type and meaningful source/derived labels. The reduction comes from fewer default layers and fewer repeated actions, not from unreadably faint controls. Preserve the previous three workspace views and all original/source version boundaries. See [the second iteration](docs/research/2026-10-30-quiet-workspace-iteration.md) for the compared alternatives and evidence.
+Keep the shared reading type and meaningful source/derived labels. The reduction comes from fewer default layers and fewer repeated actions, not from unreadably faint controls. Preserve the previous three workspace views and all original/source version boundaries. See [the second iteration](docs/research/2026-10-30-quiet-workspace-iteration.md) for the compared alternatives and evidence.
 
 ## Perceived quality and finite motion
 

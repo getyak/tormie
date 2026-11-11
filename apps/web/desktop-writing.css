@@ -62,8 +62,8 @@
 [data-capture-layout="fluid"] .capture-live .vditor-ir .vditor-reset,
 [data-capture-layout="fluid"] .capture-editor > textarea {
   min-height: var(--capture-min-height,88px) !important;
-  font-size: 16px;
-  line-height: 1.7;
+  font-size: var(--writing-size,15px);
+  line-height: var(--writing-leading,1.65);
   scroll-margin-block: 12px 84px;
   transition: none;
   animation: none;

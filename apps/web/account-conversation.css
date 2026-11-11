@@ -15,7 +15,7 @@
 .account-conversation .message{padding:20px 0;border-bottom:1px solid var(--conversation-line);max-width:720px;margin-inline:auto}
 .conversation-byline{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;color:#66736b}
 .conversation-byline input{width:18px;height:18px;accent-color:#375a4b}
-.account-conversation .message-body{font-size:16px;line-height:1.65;overflow-wrap:anywhere;white-space:normal}
+.account-conversation .message-body{font-size:var(--writing-size,15px);line-height:var(--writing-leading,1.65);overflow-wrap:anywhere;white-space:normal}
 .account-conversation .message-body>:first-child{margin-top:8px}.account-conversation .message-body>:last-child{margin-bottom:8px}
 .account-conversation pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7f5;padding:12px;border-radius:8px}
 .account-conversation blockquote{border-inline-start:3px solid #e3e8e3;margin:8px 0;padding-inline-start:12px;white-space:pre-wrap;overflow-wrap:anywhere;color:#66736b}
