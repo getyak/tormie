@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Tormie — Card discussions design</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="review-bar">
+    <span><strong>Tormie</strong> Design preview <span class="review-label">Synthetic content · Simulated replies</span></span>
+    <div><label for="review-case">Review state</label><select id="review-case"><option value="everyday">Everyday</option><option value="failure">Failed feedback</option><option value="edited">Updated original</option><option value="local">Local discussion</option></select><button id="reset-preview" type="button">Reset</button></div>
+  </div>
+  <div id="app" class="app-window"></div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>
