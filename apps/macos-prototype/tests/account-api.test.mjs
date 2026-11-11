@@ -48,3 +48,10 @@ test('link completion forces same-session identity metadata refresh',async()=>{
  const f=fixture();let verified=0;f.account.verifySession=async(epoch,force)=>{assert.equal(epoch,7);assert.equal(force,true);verified++;};f.account.signedInRequest=async()=>({user:{id,email:'synthetic@example.test',providers:['email','google']},session:{expires_at:new Date(Date.now()+86400000).toISOString()}});
  await handleAccountAPI({...f,path:'/auth/link/native/complete',method:'POST',body:{code:'a'.repeat(43)}});assert.equal(verified,1);
 });
+test('shared voice job admission and waveform views stay JSON and owner pinned',async()=>{
+ const f=fixture();await handleAccountAPI({...f,path:'/records/'+id+'/transcription',method:'POST',body:{expected_version:3},headers:{'idempotency-key':'stable-job'}});
+ await handleAccountAPI({...f,path:'/records/'+id+'/transcription',method:'GET'});
+ await handleAccountAPI({...f,path:'/assets/'+id+'/waveform?start=10&end=30',method:'GET'});
+ assert.equal(f.calls[0].options.receipt,'stable-job');assert.equal(f.calls[2].options.binary,undefined);
+ for(const query of ['start=-1&end=20','start=20&end=10','start=0&end=Infinity'])await assert.rejects(handleAccountAPI({...f,path:'/assets/'+id+'/waveform?'+query,method:'GET'}));
+});

@@ -65,7 +65,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
       const asset = uploaded?.sha256 === sha256 && uploaded?.size_bytes === bytes.byteLength ? uploaded : null;
       originals.push({ id: UUID.test(item.id || '') ? item.id : uuid(), key: item.key || uuid(), filename: item.filename.slice(0,512), mime, sha256, blob: new Blob([bytes], { type: mime }), asset,
         transcript: item.transcript?.derived === true && typeof item.transcript.text === 'string' ? { text: item.transcript.text, provider: String(item.transcript.provider || ''), derived: true } : null,
-        recordID: uuid(), recordKey: uuid(), recordBody: null, record: null });
+        transcriptionRequested:item.transcriptionRequested===true,transcriptionKey:item.transcriptionKey||uuid(),transcriptionAdmitted:false,recordID: uuid(), recordKey: uuid(), recordBody: null, record: null });
     }
     return originals;
   }
@@ -92,14 +92,15 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
       if (!body.text.trim()) { body.request_ai = false; body.analyze_images = false; body.allow_reaction = false; }
       body.request_ai ??= false;
     }
-    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]), askFeedback: !!input.askFeedback }))));
+    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback }))));
+    const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
-    const item = { id: body.id, key, kind, owner: bound, body, media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true, feedbackKey: uuid(), stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    const item = { id: body.id, key, kind, owner: bound, body, media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true, feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
       if (prior) {
-        if (prior.key !== key || prior.fingerprint !== fingerprint) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
+        if (prior.key !== key || prior.fingerprint !== fingerprint&&!(prior.media.every(m=>m.transcriptionRequested===undefined)&&originals.every(m=>!m.transcriptionRequested)&&prior.fingerprint===legacyFingerprint)) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
         return { id: prior.id, key: prior.key, kind: prior.kind, status: prior.status, owner: prior.owner };
       }
       if (state.items.length >= 100 || originals.reduce((n,m)=>n+m.blob.size,0) + state.items.reduce((n,value)=>n+value.media.reduce((s,m)=>s+(m.blob?.size||0),0),0) > 128*1024*1024) throw fail('delivery_quota', 'Device delivery storage is full. Keep this draft and sync pending originals first.');
@@ -152,6 +153,14 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
         notify(bound, { type: 'originalSaved', item, receipt: result });
       }
     }
+    if(item.kind==='message'){
+      for(const original of item.media.filter(m=>m.transcriptionRequested&&!m.transcriptionAdmitted)){
+        const admitted=await call(bound,controller,'/records/'+original.record.id+'/transcription',{method:'POST',body:{expected_version:original.record.version,asset_id:original.asset.id},idempotencyKey:original.transcriptionKey});
+        if(admitted.record?.id!==original.record.id||!admitted.job?.id)throw fail('delivery_transcription_ack','Original saved. Transcription admission was not confirmed.');
+        item=await update(bound,item.id,value=>({...value,media:value.media.map(m=>m.id===original.id?{...m,transcriptionAdmitted:true}:m)}));
+        notify(bound,{type:'transcription',item,receipt:admitted});
+      }
+    }
     if (!item.deliveryBody) {
       const transcripts = item.media.filter(m => m.transcript).map(m => ({ ...m.transcript, original_asset_id: m.asset.id }));
       const derived = transcripts.length === 1 ? { transcript: transcripts[0] } : transcripts.length > 1 ? { transcripts: { ...(item.body.meta?.transcripts || {}), ...Object.fromEntries(transcripts.map(value => [value.original_asset_id,value])) } } : {};
@@ -159,17 +168,25 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
       item = await update(bound, item.id, value => ({ ...value, deliveryBody: body }));
     }
     let result = item.receipt;
-    if (item.stage !== 'feedback') {
+    if (!['feedback','transcription'].includes(item.stage)) {
       result = await call(bound, controller, item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: item.deliveryBody, idempotencyKey: item.key });
       if (item.kind === 'record') checkRecord(result.record, item.id, bound);
       else if (result.message?.id !== item.id || (result.message.user_id && result.message.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this message. Its device copy is retained.');
-      if (item.kind === 'record' && item.askFeedback) {
-        item = await update(bound, item.id, value => ({ ...value, stage: 'feedback', status: 'queued', media: [], receipt: result, error: null }));
+      if (item.kind === 'record' && (item.askFeedback||item.media.some(m=>m.transcriptionRequested))) {
+        item = await update(bound, item.id, value => ({ ...value, stage: value.media.some(m=>m.transcriptionRequested)?'transcription':'feedback', status: 'queued', media:value.media.map(m=>({...m,blob:null})),transcriptionBody:value.media.some(m=>m.transcriptionRequested)?{expected_version:result.record.version,asset_ids:[...new Set(value.media.filter(m=>m.transcriptionRequested).map(m=>m.asset.id))]}:null, receipt: result, error: null }));
         notify(bound, { type: 'saved', item, receipt: result });
       } else {
         await update(bound, item.id, () => null);
         notify(bound, { type: 'saved', item, receipt: result }); return;
       }
+    }
+    if(item.stage==='transcription'){
+      if(!item.transcriptionBody||!item.transcriptionKey)throw fail('delivery_transcription_selection','Originals saved. Review the selected originals before requesting transcription.');
+      const admitted=await call(bound,controller,'/records/'+item.id+'/transcription',{method:'POST',body:item.transcriptionBody,idempotencyKey:item.transcriptionKey});
+      if(admitted.record?.id!==item.id||!admitted.job?.id)throw fail('delivery_transcription_ack','Original saved. Transcription admission was not confirmed.');
+      notify(bound,{type:'transcription',item,receipt:admitted});
+      if(!item.askFeedback){await update(bound,item.id,()=>null);return;}
+      item=await update(bound,item.id,value=>({...value,stage:'feedback',media:[],status:'queued',error:null}));
     }
     const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: {}, idempotencyKey: item.feedbackKey });
     await update(bound, item.id, () => null); notify(bound, { type: 'feedback', item, receipt: feedback });
@@ -216,7 +233,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
           } catch(error) {
             if (!current(bound) || controller.signal.aborted) break;
             if (item.kind === 'message') blocked.add(conversation);
-            const failed = await update(bound, item.id, value => ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), message: value.stage === 'feedback' ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
+            const failed = await update(bound, item.id, value => ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), message: value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : value.stage === 'feedback' ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
             notify(bound, { type: 'failed', item: failed });
           }
         }

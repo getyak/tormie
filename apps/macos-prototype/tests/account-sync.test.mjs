@@ -248,3 +248,11 @@ test('forced same-session verification refreshes linked-provider metadata withou
  f.account.request=async(origin,path,options)=>path==='auth/session'?{user:{...f.account.session.user,providers:['email','google']},session:{expires_at:f.account.session.expiresAt}}:request(origin,path,options);
  await f.account.verifySession(f.account.epoch,true);assert.deepEqual(f.account.public().user.providers,['email','google']);assert.deepEqual(f.vault.value.user.providers,['email','google']);assert.equal(f.account.session.token,token);
 });
+
+test('same-version voice progress updates without a stale page rolling it back',async()=>{
+ const {mergeRemoteRecord}=await import('../account-sync.mjs');
+ const id='10000000-0000-4000-8000-000000000001',user='20000000-0000-4000-8000-000000000001';
+ const base={id,user_id:user,text:'Synthetic caption',version:2,kind:'audio',created_at:'2026-11-11T00:00:00Z',voice_processing:{id:'synthetic-job',status:'queued',updated_at:'2026-11-11T00:00:01Z'}};
+ const store={data:{owner:{id:user},records:[],outbox:[]}};mergeRemoteRecord(store,base,1);mergeRemoteRecord(store,{...base,voice_processing:{...base.voice_processing,status:'processing',updated_at:'2026-11-11T00:00:02Z'}},2);
+ assert.equal(store.data.records[0].voice_processing.status,'processing');mergeRemoteRecord(store,base);assert.equal(store.data.records[0].voice_processing.status,'processing');assert.equal(store.data.records[0].version,2);assert.equal(store.data.records[0].versions.length,0);mergeRemoteRecord(store,{...base,voice_processing:{...base.voice_processing,status:'failed',updated_at:'2026-11-11T00:00:03Z'}},3);mergeRemoteRecord(store,{...base,voice_processing:{...base.voice_processing,status:'processing',updated_at:'2026-11-11T00:00:03Z'}});assert.equal(store.data.records[0].voice_processing.status,'failed');
+});

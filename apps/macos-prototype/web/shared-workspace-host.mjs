@@ -56,7 +56,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
   const editAction=(key,operation)=>{const identity=stamp(getIdentity());const pending=(editQueues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>{if(!identity||identity!==stamp(getIdentity()))throw new Error('The account changed. Reopen this edit.');return operation();});editQueues.set(key,pending);return pending;};
   const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
   return {
-    cardEdits,
+    cardEdits,voiceDrafts:drafts,voiceRequest:request,
     open:(kind,detail)=>desktop.open(kind,detail),
     async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;const conversation=await desktop.open('conversation');if(stamp(identity)===stamp(getIdentity()))await conversation?.reference(source,{identity});},
     exportFile:options=>sharing.exportFile(options),

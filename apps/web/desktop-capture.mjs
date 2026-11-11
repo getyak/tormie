@@ -84,7 +84,7 @@ export function createCaptureLayout({ getIdentity }) {
 
   function attach(shell) {
     if (disposed) return;
-    if (current?.shell === shell && current.identity === getIdentity()) { measure(current); return; }
+    if (current?.shell === shell && current.identity === getIdentity()) { shell.dataset.captureLayout='fluid';measure(current); return; }
     reset();
     const editor = shell?.querySelector('.capture-editor'), pane = shell?.querySelector(shell?.dataset.capturePosition==='pinned'?'.capture-dock':'.records-pane');
     if (!editor || !pane) return;

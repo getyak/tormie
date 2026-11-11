@@ -91,7 +91,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if (ui.input) { if(ui.vision)ui.vision.checked=false;ui.emoji.hidden=true;ui.fields.disabled=false;ui.input.value = ''; ui.input.disabled = false; renderMessages(); renderContexts(); renderDelivery([]); announce(next ? 'Open this account’s conversation.' : 'Sign in to open your conversation.'); }
     return true;
   }
-  const makeCapture = () => createCaptureMedia({ request, getIdentity, drafts, draftKey: 'account-conversation-media:' + agentID, exportFile:sharing?.exportFile, liveCaptions: capability('liveCaptions') || null, onChange: (_, details = {}) => { captureBusy = !!(details.recording || details.pendingPermission); if (ui.send) ui.send.disabled = sending || !conversationID || captureBusy; }, onError: error => announce(error.message,true) });
+  const makeCapture = () => createCaptureMedia({ request, getIdentity, drafts, draftKey: 'account-conversation-media:' + agentID,deferTranscription:capability('voice_jobs')===true, exportFile:sharing?.exportFile, liveCaptions: capability('liveCaptions') || null, onChange: (_, details = {}) => { captureBusy = !!(details.recording || details.pendingPermission); if (ui.send) ui.send.disabled = sending || !conversationID || captureBusy; }, onError: error => announce(error.message,true) });
   let capture = suppliedMedia || makeCapture();
   const delivery = WorkspaceDelivery({ drafts, request, getIdentity, onChange: event => {
     if (!current()) return;

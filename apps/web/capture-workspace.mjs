@@ -110,7 +110,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     if(!bound){announce('Sign in before writing a note.');controls();return;}
     const generation=epoch;
     const bridge=liveCaptions?.connect ? createLiveCaptionBridge(liveCaptions) : liveCaptions;
-    media=createCaptureMedia({request,getIdentity,drafts,draftKey:MEDIA_DRAFT,liveCaptions:bridge,exportFile:sharing?.exportFile,onChange:(_items,state)=>{if(owns(bound,generation)){mediaState=state;controls();}},onError:error=>{if(owns(bound,generation))announce(error.message);}});media.mount(mediaRoot);
+    media=createCaptureMedia({request,getIdentity,drafts,draftKey:MEDIA_DRAFT,deferTranscription:capabilities.voice_jobs===true,liveCaptions:bridge,exportFile:sharing?.exportFile,onChange:(_items,state)=>{if(owns(bound,generation)){mediaState=state;controls();}},onError:error=>{if(owns(bound,generation))announce(error.message);}});media.mount(mediaRoot);
     delivery=WorkspaceDelivery({request,getIdentity,drafts,onChange:event=>{
       if(!owns(bound,generation))return;
       if(event.type==='saved' && event.item?.kind==='record'){announce('Saved to your account.');onSaved(event.receipt,event.item);}

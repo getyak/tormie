@@ -3,7 +3,8 @@ set -euo pipefail
 source_root="$(cd "$(dirname "$0")" && pwd)"
 bundle_path="${1:-$source_root/../../outputs/Tormie Pi Prototype.app}"
 node_path="$(command -v node)"
-pi_path="$(command -v pi)"
+# An explicit command permits an account-only verification bundle when the optional local Harness is unavailable.
+pi_path="${TORMIE_PI_BIN:-$(command -v pi)}"
 mkdir -p "$bundle_path/Contents/MacOS" "$bundle_path/Contents/Resources/prototype"
 "$node_path" "$source_root/package-connections.mjs" "$bundle_path/Contents/Resources/prototype/node_modules"
 "$node_path" "$source_root/package-editor.mjs" "$bundle_path/Contents/Resources/prototype/vendor/vditor"
@@ -13,7 +14,7 @@ swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift"
 cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"
 cp -R "$source_root/web" "$source_root/skills" "$bundle_path/Contents/Resources/prototype/"
 # Package the common studio from its owning source; there is no Mac fork.
-for common_file in record-tags.mjs desktop-card-menu.mjs desktop-card-menu.css desktop-view.mjs desktop-surface.css desktop-sidebar.mjs desktop-discussion.mjs desktop-capture.mjs desktop-inline-editor.mjs desktop-tags.mjs desktop-icons.mjs desktop-sidebar.css desktop-discussion.css desktop-inline.css desktop-writing.css desktop-tags.css workspace-chat-tools.mjs workspace-reminders.mjs account-onboarding.mjs api.mjs share-core.mjs share-studio.mjs workspace-markdown.mjs writing-editor.mjs writing-editor.css desktop-workspace.mjs desktop-workspace.css browser-workspace-host.mjs capture-media.mjs capture-media.css workspace-drafts.mjs workspace-delivery.mjs account-conversation.mjs account-conversation.css capture-workspace.mjs capture-workspace.css agent-workspace.mjs agent-workspace.css account-records.mjs account-records.css account-settings.mjs account-settings-view.mjs account-settings.css live-caption-host.mjs; do
+for common_file in voice-player.mjs voice-player.css record-tags.mjs desktop-card-menu.mjs desktop-card-menu.css desktop-view.mjs desktop-surface.css desktop-sidebar.mjs desktop-discussion.mjs desktop-capture.mjs desktop-inline-editor.mjs desktop-tags.mjs desktop-icons.mjs desktop-sidebar.css desktop-discussion.css desktop-inline.css desktop-writing.css desktop-tags.css workspace-chat-tools.mjs workspace-reminders.mjs account-onboarding.mjs api.mjs share-core.mjs share-studio.mjs workspace-markdown.mjs writing-editor.mjs writing-editor.css desktop-workspace.mjs desktop-workspace.css browser-workspace-host.mjs capture-media.mjs capture-media.css workspace-drafts.mjs workspace-delivery.mjs account-conversation.mjs account-conversation.css capture-workspace.mjs capture-workspace.css agent-workspace.mjs agent-workspace.css account-records.mjs account-records.css account-settings.mjs account-settings-view.mjs account-settings.css live-caption-host.mjs; do
   cp "$source_root/../web/$common_file" "$bundle_path/Contents/Resources/prototype/web/$common_file"
 done
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/design"

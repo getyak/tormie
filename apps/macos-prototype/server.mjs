@@ -1,3 +1,4 @@
+import {proxyAccountAsset} from './asset-proxy.mjs';
 import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, cardState, commonEditDraftRecordID } from './card-state.mjs';
 import { normalizeRecord, mergeRemoteRecord } from './account-sync.mjs';
 import { installCaptionProxy } from './caption-proxy.mjs';
@@ -664,7 +665,7 @@ const server = http.createServer(async (req, res) => {
       for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This account request is too large.',413);chunks.push(chunk);}
       let input;if(size){if(binary)input=Buffer.concat(chunks);else{try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This account request could not be read.');}}}
       const headers=Object.fromEntries(['content-type','x-filename','x-content-sha256','idempotency-key','x-tormie-chat-tools'].filter(name=>req.headers[name]!==undefined).map(name=>[name,req.headers[name]]));
-      const sharedRecord=path.match(/^\/api\/shared\/records\/([a-f\d-]{36})(?:\/(feedback|transcript))?$/i);
+      const sharedRecord=path.match(/^\/api\/shared\/records\/([a-f\d-]{36})(?:\/(feedback|transcript|transcription))?$/i);
       // The shared inspector uses the same local pending-original boundary as
       // card menus; direct proxy writes cannot bypass an in-flight deletion.
       if (sharedRecord && req.method==='DELETE' && !sharedRecord[2]) {
@@ -683,14 +684,7 @@ const server = http.createServer(async (req, res) => {
       else{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));}return;
     }
     const media = path.match(/^\/api\/account\/assets\/([a-f\d-]{36})$/i);
-    if (media && req.method === 'GET') {
-      if (account.status !== 'signed_in' || !store.data.records.some(record => record.assets?.some(asset => asset.id === media[1]))) throw error('This original was not found in this workspace.', 404);
-      const result = await account.signedInRequest('assets/' + media[1], { binary: true });
-      if (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store) throw error('The workspace changed before this original opened.', 409);
-      const safeMedia = /^(?:image\/(?:png|jpeg|webp|gif)|audio\/|video\/)/i.test(result.type);
-      res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
-      res.writeHead(200, { 'Content-Type': safeMedia ? result.type : 'application/octet-stream', 'Content-Length': result.bytes.length, 'Content-Disposition': safeMedia ? 'inline' : 'attachment' }); res.end(result.bytes); return;
-    }
+    if(media&&['GET','HEAD'].includes(req.method)){await proxyAccountAsset({req,res,account,store:requestStore,epoch:requestEpoch,workspaceKey:expected,assetID:media[1]});return;}
     if (path.startsWith('/api/')) {
       const chunks = []; let size = 0;
       for await (const chunk of req) { size += chunk.length; if (size > 256 * 1024) throw error('This input is too large.', 413); chunks.push(chunk); }
@@ -701,7 +695,7 @@ const server = http.createServer(async (req, res) => {
       if (!bootstrap && !transition && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request finished.', 409);
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } else {
-      const commonFiles = new Set(['record-tags.mjs','desktop-card-menu.mjs','desktop-card-menu.css','desktop-view.mjs','desktop-surface.css','desktop-sidebar.mjs','desktop-discussion.mjs','desktop-capture.mjs','desktop-inline-editor.mjs','desktop-tags.mjs','desktop-icons.mjs','desktop-sidebar.css','desktop-discussion.css','desktop-inline.css','desktop-writing.css','desktop-tags.css','workspace-chat-tools.mjs','workspace-reminders.mjs','api.mjs','live-caption-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','share-core.mjs','share-studio.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','account-records.mjs','account-records.css','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-onboarding.mjs']);
+      const commonFiles = new Set(['voice-player.mjs','voice-player.css','record-tags.mjs','desktop-card-menu.mjs','desktop-card-menu.css','desktop-view.mjs','desktop-surface.css','desktop-sidebar.mjs','desktop-discussion.mjs','desktop-capture.mjs','desktop-inline-editor.mjs','desktop-tags.mjs','desktop-icons.mjs','desktop-sidebar.css','desktop-discussion.css','desktop-inline.css','desktop-writing.css','desktop-tags.css','workspace-chat-tools.mjs','workspace-reminders.mjs','api.mjs','live-caption-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','share-core.mjs','share-studio.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','account-records.mjs','account-records.css','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-onboarding.mjs']);
       const commonName=path.slice(1);
       if(commonFiles.has(commonName)){
         const packaged=join(here,'web',commonName),source=existsSync(packaged)?packaged:join(here,'../web',commonName);

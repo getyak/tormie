@@ -19,10 +19,10 @@ before(async () => {
 });
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)); });
 
-async function workspace(t, { signedIn = true, count = 12, ai = true, voice = true, timezoneId = 'Asia/Singapore', viewport = { width: 1440, height: 960 } } = {}) {
+async function workspace(t, { signedIn = true, count = 12, ai = true, voice = true, timezoneId = 'Asia/Singapore', viewport = { width: 1440, height: 960 },hasTouch=false } = {}) {
   // Route-backed fixtures must stay synthetic after reload; real worker/offline
   // behavior is covered separately against the actual local application.
-  const context = await browser.newContext({ viewport, timezoneId, serviceWorkers: 'block' });
+  const context = await browser.newContext({ viewport, timezoneId,hasTouch, serviceWorkers: 'block' });
   t.after(() => context.close());
   const page = await context.newPage();
   page.setDefaultTimeout(8000);

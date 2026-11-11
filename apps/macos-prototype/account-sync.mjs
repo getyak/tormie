@@ -27,6 +27,7 @@ export function mergeRemoteRecord(store, remote, seq = null) {
   const current = store.data.records[index];
   if (current?.cloudSeq && seq !== null && current.cloudSeq >= seq) return;
   if (current && current.version > incoming.version) { if (seq !== null) current.cloudSeq = seq; return; }
+  if(current?.version===incoming.version&&current.voice_processing&&(!incoming.voice_processing||String(incoming.voice_processing.updated_at)<String(current.voice_processing.updated_at)||incoming.voice_processing.id===current.voice_processing.id&&['failed','complete','needs_review'].includes(current.voice_processing.status)&&['queued','processing'].includes(incoming.voice_processing.status)))incoming.voice_processing=structuredClone(current.voice_processing);
   if (current?.pendingEdit) incoming.pendingEdit = current.pendingEdit;
   const rejected = store.data.outbox?.find(item => item.recordId === remote.id && item.kind === 'create' && item.status === 'conflict');
   if (rejected) { incoming.pendingOriginal = rejected.payload.text; incoming.syncState = 'conflict'; }
@@ -176,7 +177,7 @@ export class AccountSync {
   async signedInRequest(path, options = {}, epoch = this.epoch) {
     const session = this.session; if (!session) throw failure('Sign in to continue.', 401);
     if (this.epoch !== epoch) throw failure('The account changed.', 409);
-    const signal = this.controller.signal;
+    const signal = options.signal?AbortSignal.any([this.controller.signal,options.signal]):this.controller.signal;
     await this.verifySession(epoch);
     if (this.epoch !== epoch || this.session !== session || signal.aborted) throw failure('The account changed.', 409);
     try {

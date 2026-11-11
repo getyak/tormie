@@ -1,3 +1,4 @@
+import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { recordingMimeType } from './capture-media.mjs';
 import {desktopCard,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
@@ -28,6 +29,7 @@ let shareStudio;
 const inlineEditReceipts=new Map();
 const retainedCardDrafts=new Map();
 let webInlineEditor;
+const voiceRecords=createVoiceRecords({request,getIdentity:()=>state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null,capabilities:()=>state.config?.capabilities||{},loadAudio:async asset=>safeMediaURL('/api/v1/assets/'+encodeURIComponent(asset.id),state.user?.id),onRecord:record=>{const index=state.records.findIndex(item=>recordID(item)===record.id);if(index>=0&&version(state.records[index])<=record.version){state.records[index]=record;renderRecords();}},drafts:{forIdentity:bound=>commonWorkspace().voiceDrafts.forIdentity(bound),read:async key=>(await commonWorkspace()).voiceDrafts.read(key),save:async(key,value)=>(await commonWorkspace()).voiceDrafts.save(key,value),remove:async key=>(await commonWorkspace()).voiceDrafts.remove(key)}});
 let composingRecord=null,pendingRecordRender=false,fullCaptureLease=null;
 let onboardingGuide, connections, chatTools, capabilitySession;
 const $ = selector => document.querySelector(selector);
@@ -237,6 +239,7 @@ function beginAuthAttempt() {
   return attempt;
 }
 function authGate(message = '', unavailable = false) {
+  voiceRecords.reset();
   bootNeedsRetry = false;
   webInlineEditor?.reset();webInlineEditor=null;inlineEditReceipts.clear();composingRecord=null;pendingRecordRender=false;fullCaptureLease=null;retainedCardDrafts.clear();
   state.epoch++;
@@ -440,6 +443,7 @@ function bootRecovery(message) {
   $('#retryBoot').onclick = boot;
 }
 async function openSession(result) {
+  voiceRecords.reset();
   webInlineEditor?.reset();webInlineEditor=null;inlineEditReceipts.clear();composingRecord=null;pendingRecordRender=false;fullCaptureLease=null;retainedCardDrafts.clear();
   const previousShared=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void previousShared?.dispose();
   state.outboxFlushing?.controller?.abort();
@@ -526,6 +530,7 @@ async function attachWorkspaceCapabilities(epoch) {
   if (!currentCapabilities(session) || session.epoch !== epoch || !$('#workspace')) return;
   const isCurrent = () => currentCapabilities(session);
   attachSharedEntrances();
+  voiceRecords.sync($('#recordList'),state.records);
   if (state.config.capabilities?.chat_tools && !chatTools) {
     chatTools = createChatTools({ root: $('#chatToolEvents'), request, isCurrent, onRun: run => watchRun(run) });
     chatTools.replace(state.chatToolRuns || []);
@@ -591,6 +596,7 @@ async function attachWorkspaceCapabilities(epoch) {
 }
 function enhanceWorkspace() {
   attachSharedEntrances();
+  voiceRecords.sync($('#recordList'),state.records);
   composerControls?.dispose();
   cardWorkspace = mountCardWorkspace({
     root: $('#application'), getState: () => state,
@@ -622,7 +628,7 @@ function enhanceWorkspace() {
   $('#recordList').addEventListener('click',event=>{const control=event.target.closest('[data-resume-inline]');if(!control)return;const id=control.dataset.resumeInline,record=retainedCardDrafts.get(id)||webInlineEditor?.recoveries().find(record=>record.id===id);if(webInlineEditor?.isEditing(id))return;if(record)void inlineEditor().start(record);});
   $('#recordList').addEventListener('click', selectTag);
   $('#recordList').addEventListener('dblclick',selectTag);
-  $('#recordList').addEventListener('dblclick',event=>{if(event.defaultPrevented||event.target.closest('a,button,input,textarea,select,code,pre,[data-inline-editor]'))return;const body=event.target.closest('.record-body');if(body)editCard(body.closest('[data-record]').dataset.record);});
+  $('#recordList').addEventListener('dblclick',event=>{if(event.defaultPrevented||event.target.closest('a,button,input,textarea,select,code,pre,[data-inline-editor],.voice-player'))return;const body=event.target.closest('.record-body');if(body)editCard(body.closest('[data-record]').dataset.record);});
   quietWorkspace = mountQuietWorkspace({ root: $('#application'), clearSearch });
 }
 function clearSearch() {
@@ -724,11 +730,11 @@ async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
     if (generation !== state.request || !state.user) return;
     if (state.tag && result.tag_scope !== state.tag) throw new APIError('Tag filtering is not available on this service. Your records were not changed.', 0, 'tag_scope_unavailable');
     const incoming = list(result).slice(0, 50);
-    const signature = records => records.map(record => [recordID(record), version(record), record.updated_at || record.updatedAt || '']);
+    const signature = records => records.map(record => [recordID(record), version(record), record.updated_at || record.updatedAt || '',record.voice_processing]);
     const total = result.total ?? result.totalCount ?? incoming.length;
     const nextCursor = result.nextCursor || result.next_cursor || null;
     const changed = tagChanged || state.renderedQuery !== state.query || state.renderedTag !== state.tag || state.cursor !== cursor || state.total !== total || state.nextCursor !== nextCursor || JSON.stringify(signature(state.records)) !== JSON.stringify(signature(incoming));
-    state.records = incoming;
+    state.records=incoming.map(record=>{const current=state.records.find(value=>recordID(value)===recordID(record));if(current&&version(current)>version(record))return current;if(current&&version(current)===version(record)&&current.voice_processing&&(!record.voice_processing||String(record.voice_processing.updated_at)<String(current.voice_processing.updated_at)||record.voice_processing.id===current.voice_processing.id&&['failed','complete','needs_review'].includes(current.voice_processing.status)&&['queued','processing'].includes(record.voice_processing.status)))return {...record,voice_processing:current.voice_processing};return record;});
     state.total = total;
     state.cursor = cursor;
     state.nextCursor = nextCursor;
@@ -792,16 +798,17 @@ function renderRecords() {
   state.renderedTag = state.tag;
   $('#recordCount').textContent = state.total.toLocaleString() + (state.total === 1 ? ' record' : ' records');
   const visibleRecords=[...state.records];if(!state.query&&!state.tag)for(const recovery of [...(webInlineEditor?.recoveries()||[]),...retainedCardDrafts.values()])if(!visibleRecords.some(record=>recordID(record)===recovery.id))visibleRecords.push(recovery);
-  $('#recordList').innerHTML = visibleRecords.length ? visibleRecords.map(record => {
+  reconcileVoiceDOM($('#recordList'),visibleRecords.length ? visibleRecords.map(record => {
     const stamp = record.inlineUnavailable?'':timestamp(record);
     const derived = bodyIsDerivedTranscript(record);
     const content = text(record), long = content.length > 600 || content.split('\n').length > 6;
     const preview = long ? content.slice(0, 600).split('\n').slice(0, 6).join('\n') + '…' : content;
     const assets = recordAssets(record);
-    const attachments = assets.length ? `<ul class="record-attachments" aria-label="Original attachments">${assets.map(asset => `<li><button type="button" class="record-file-open" data-original="${token(recordID(record))}" aria-label="Inspect attachment: ${esc(recordAssetName(asset, record))}"><span class="record-file-name">${esc(recordAssetName(asset, record))}</span><span class="record-file-type">${esc(recordAssetType(asset, record))}</span></button></li>`).join('')}</ul>` : record.kind === 'audio' ? '<span class="record-origin">Original audio</span>' : '';
+    const attachments = assets.length ? `<ul class="record-attachments" aria-label="Original attachments">${assets.filter(asset=>!String(asset.mime_type||asset.mime||'').startsWith('audio/')).map(asset => `<li><button type="button" class="record-file-open" data-original="${token(recordID(record))}" aria-label="Inspect attachment: ${esc(recordAssetName(asset, record))}"><span class="record-file-name">${esc(recordAssetName(asset, record))}</span><span class="record-file-type">${esc(recordAssetType(asset, record))}</span></button></li>`).join('')}</ul>` : record.kind === 'audio' ? '<span class="record-origin">Original audio</span>' : '';
     const editing=webInlineEditor?.isEditing(recordID(record));
-    return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div>`});
-  }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`;
+    return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div>`});
+  }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`);
+  voiceRecords.sync($('#recordList'),visibleRecords);
   const paged = state.records.length && (state.previous.length || state.nextCursor);
   $('#pageControls').innerHTML = paged ? `<button id="newerPage" class="quiet-button" ${state.previous.length ? '' : 'disabled'}>← Newer</button><span>${state.previous.length * 50 + 1}–${state.previous.length * 50 + state.records.length} shown</span><button id="olderPage" class="quiet-button" ${state.nextCursor ? '' : 'disabled'}>Older →</button>` : '';
   $('#pageControls').hidden = !paged;
@@ -1020,14 +1027,14 @@ async function saveCapture() {
   const start = performance.now();
   try {
     const filesIdentity = selectedMedia.map(item => item.id).join(',');
-    if (!state.captureMutation || state.captureMutation.text !== original || state.captureMutation.blob !== voiceBlob || state.captureMutation.filesIdentity !== filesIdentity) state.captureMutation = { text: original, blob: voiceBlob, filesIdentity, id: crypto.randomUUID(), key: crypto.randomUUID(), capturedAt: new Date().toISOString(), assetKey: crypto.randomUUID(), voiceId: crypto.randomUUID(), asset: voiceDerived?.asset || null, transcript: voiceDerived?.transcript || null };
+    if (!state.captureMutation || state.captureMutation.text !== original || state.captureMutation.blob !== voiceBlob || state.captureMutation.filesIdentity !== filesIdentity||state.captureMutation.transcriptionRequested!==(voiceDerived?.transcriptionRequested===true)) state.captureMutation = { text: original, blob: voiceBlob, filesIdentity, id: crypto.randomUUID(), key: crypto.randomUUID(), capturedAt: new Date().toISOString(), assetKey: crypto.randomUUID(), voiceId: crypto.randomUUID(), asset: voiceDerived?.asset || null, transcript: voiceDerived?.transcript || null,transcriptionRequested:voiceDerived?.transcriptionRequested===true };
     const mutation = state.captureMutation;
     const media = selectedMedia.map(({ id, key, filename, mime, blob }) => ({ id, key, filename, mime, blob }));
-    if (voiceBlob && !mutation.asset) media.push({ id: mutation.voiceId, key: mutation.assetKey, filename: 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm'), mime: voiceBlob.type, blob: voiceBlob });
+    if (voiceBlob && !mutation.asset) media.push({ id: mutation.voiceId, key: mutation.assetKey, filename: 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm'), mime: voiceBlob.type, blob: voiceBlob,transcriptionRequested:mutation.transcriptionRequested });
     const kinds = new Set([...media.map(item => mediaKind(item.mime)), ...(mutation.asset ? ['audio'] : [])]);
     const kind = kinds.size === 1 ? [...kinds][0] : kinds.size > 1 ? 'file' : 'text';
     const body = { id: mutation.id, text: original, captured_at: mutation.capturedAt, kind, assets: mutation.asset ? [mutation.asset] : [], meta: { source: 'web', ...(mutation.transcript ? { transcript: mutation.transcript } : {}) } };
-    await outbox.enqueue(owner, { id: mutation.id, key: mutation.key, kind: 'record', body, media, askFeedback: !!original.trim() && $('#askAfterSave').checked });
+    await outbox.enqueue(owner, { id: mutation.id, key: mutation.key, kind: 'record', body, media,transcriptionRequested:mutation.transcriptionRequested,transcriptionAssetIDs:mutation.transcriptionRequested&&mutation.asset?[mutation.asset.id]:[], askFeedback: !!original.trim() && $('#askAfterSave').checked });
     if (!state.user || state.epoch !== epoch) return;
     state.lastCapturedId = mutation.id;
     if ($('#captureInput').value === original&&(!draftLease||captureHost.ownsWritingDraft(draftLease))){$('#captureInput').value='';if(draftLease)void captureHost.clearWritingDraft(draftLease);}
@@ -1158,7 +1165,7 @@ async function flushOutbox() {
     const items = await outbox.list(owner);
     for (const item of items.filter(entry => entry.status === 'pending').slice(0, 10)) {
       if (!state.user || state.epoch !== epoch || !navigator.onLine) break;
-      let accountAcknowledged = item.stage === 'feedback';
+      let accountAcknowledged = ['feedback','transcription'].includes(item.stage);
       try {
         let waiting = item;
         if (item.stage === 'pending') {
@@ -1176,11 +1183,17 @@ async function flushOutbox() {
           if ((item.kind === 'record' ? result.record?.id : result.message?.id) !== item.id) throw new APIError('The service did not confirm this queued item. Its device original is retained.', 502, 'sync_ack_invalid');
           accountAcknowledged = true;
           if (item.kind === 'record') { recordsChanged = true; onboardingGuide?.recordSaved(item.id); } else messagesChanged = true;
-          waiting = await outbox.acknowledge(owner, item.id);
+          waiting = await outbox.acknowledge(owner, item.id,result.record);
           if (!state.user || state.epoch !== epoch) break;
           if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = 'Saved to your account.' + ($('#captureInput').value ? ' Your newer words are still a draft.' : '');
           if (item.id === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = 'Message saved to your account.';
           if (item.kind === 'message') watchRun(result.run, 0, { kind: 'message', messageId: item.id });
+        }
+        if(waiting?.stage==='transcription'){
+          if(!waiting.transcriptionBody?.asset_ids?.length)throw new APIError('Original saved. Review the selected recordings before transcription.',409,'sync_transcription_selection');
+          const admitted=await request('/records/'+encodeURIComponent(waiting.id)+'/transcription',{method:'POST',body:waiting.transcriptionBody,idempotencyKey:waiting.transcriptionKey,signal:flight.controller.signal,expectedUserID:owner});
+          if(admitted.record?.id!==waiting.id||!admitted.job?.id)throw new APIError('Original saved. Transcription request was not confirmed.',502,'sync_transcription_ack_invalid');
+          waiting=await outbox.transcriptionAdmitted(owner,waiting.id);recordsChanged=true;
         }
         if (waiting?.stage === 'feedback') {
           if (!state.user || state.epoch !== epoch) break;
@@ -1216,7 +1229,7 @@ async function showOutbox() {
   try {
     const items = await outbox.list(owner);
     if (!state.user || state.epoch !== epoch) return;
-    dialog('On this device', `<p class="dialog-note">Only this account’s queued notes and messages appear here. “Queued for sync” means the device confirmed storage; it does not mean the service has saved it. Signing out keeps these obligations on this device. Download binary originals separately; the JSON export contains text and metadata.</p>${items.map(item => `<article class="queued-item" data-queued-id="${token(item.id)}"><strong>${item.kind === 'record' ? 'Record' : 'Message'} · ${item.stage === 'feedback' ? 'Original saved to account · brief response waiting' : item.status === 'blocked' ? 'Sync blocked' : 'Queued for sync'}</strong><pre class="original-content">${esc(item.body.text || 'Original media reference')}</pre>${item.kind === 'record' ? `<label class="ask-option"><input type="checkbox" data-queued-feedback="${token(item.id)}" ${item.askFeedback ? 'checked' : ''} ${item.stage !== 'pending' ? 'disabled' : ''}> Brief response after saving</label>` : (item.body.sources || []).map(source => `<p class="muted">${sourceTextLabel(source)} · version ${token(source.version)}<br>${esc(source.quote || '')}</p>`).join('')}${item.error ? `<p class="inline-error">${esc(item.error.message)}</p><button data-retry-queued="${token(item.id)}" class="quiet-button">Retry this item</button>` : ''}</article>`).join('') || '<p>No queued items for this account.</p>'}<div class="dialog-actions"><button id="exportOutbox" class="quiet-button" ${items.length ? '' : 'disabled'}>Export text and metadata</button><button id="syncOutbox" class="solid-button" ${navigator.onLine ? '' : 'disabled'}>Sync now</button></div>`);
+    dialog('On this device', `<p class="dialog-note">Only this account’s queued notes and messages appear here. “Queued for sync” means the device confirmed storage; it does not mean the service has saved it. Signing out keeps these obligations on this device. Download binary originals separately; the JSON export contains text and metadata.</p>${items.map(item => `<article class="queued-item" data-queued-id="${token(item.id)}"><strong>${item.kind === 'record' ? 'Record' : 'Message'} · ${item.stage==='transcription'?'Original saved to account · transcription admission waiting':item.stage === 'feedback' ? 'Original saved to account · brief response waiting' : item.status === 'blocked' ? 'Sync blocked' : 'Queued for sync'}</strong><pre class="original-content">${esc(item.body.text || 'Original media reference')}</pre>${item.kind === 'record' ? `<label class="ask-option"><input type="checkbox" data-queued-feedback="${token(item.id)}" ${item.askFeedback ? 'checked' : ''} ${item.stage !== 'pending' ? 'disabled' : ''}> Brief response after saving</label>` : (item.body.sources || []).map(source => `<p class="muted">${sourceTextLabel(source)} · version ${token(source.version)}<br>${esc(source.quote || '')}</p>`).join('')}${item.error ? `<p class="inline-error">${esc(item.error.message)}</p><button data-retry-queued="${token(item.id)}" class="quiet-button">Retry this item</button>` : ''}</article>`).join('') || '<p>No queued items for this account.</p>'}<div class="dialog-actions"><button id="exportOutbox" class="quiet-button" ${items.length ? '' : 'disabled'}>Export text and metadata</button><button id="syncOutbox" class="solid-button" ${navigator.onLine ? '' : 'disabled'}>Sync now</button></div>`);
     for (const item of items) for (const media of item.media || []) {
       if (!(media.blob instanceof Blob)) continue;
       const row = document.querySelector(`[data-queued-id="${CSS.escape(item.id)}"]`);
@@ -1342,6 +1355,7 @@ async function recordVoice() {
       $('#voicePreview').hidden = false; $('#voicePreview').innerHTML = '<audio controls aria-label="Recorded original audio"></audio><a id="downloadVoice" download="voice-note.webm">Download original audio</a><button type="button" id="discardVoice" class="quiet-button">Discard recording</button><button type="button" id="transcribeVoice" class="quiet-button" aria-describedby="transcriptionScope">Create transcript</button><p id="transcriptionScope" class="muted">Create transcript uploads this audio for transcription. The original is retained.</p><p id="transcriptStatus" class="muted" role="status"></p>';
       $('#voicePreview audio').src = voiceURL; $('#discardVoice').onclick = discardVoice;
       $('#downloadVoice').href = voiceURL; $('#downloadVoice').download = 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm');
+      if(state.config?.capabilities?.voice_jobs===true)$('#transcriptionScope').textContent='Transcription starts after this recording is saved as a note. The original audio is retained.';
       $('#transcribeVoice').onclick = transcribeVoice;
       $('#voiceButton').textContent = 'Record voice'; $('#saveCapture').disabled = false;
       $('#captureStatus').textContent = 'Original audio · not saved. Save keeps its original bytes on this device before upload.';
@@ -1363,6 +1377,7 @@ function discardVoice() {
   composerControls?.update();
 }
 async function transcribeVoice() {
+  if(state.config?.capabilities?.voice_jobs===true&&voiceBlob){voiceDerived={transcriptionRequested:true};$('#transcriptStatus').textContent='Transcription will start after this note is saved.';$('#transcribeVoice').textContent='Transcribe after saving';return;}
   if (!voiceBlob || !$('#transcribeVoice') || state.saving || state.transcribing) return;
   state.transcribing = true;
   composerControls?.update();

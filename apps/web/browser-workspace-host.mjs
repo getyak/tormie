@@ -44,6 +44,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
   const desktop=createDesktopWorkspace({request,getIdentity,drafts,sharing,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'web',
     liveCaptions:()=>availableCaptions(),capabilities:()=>({...getState().config?.capabilities,liveCaptions:availableCaptions()}),openExternal:url=>window.open(url,'_blank','noopener,noreferrer')});
   return {
+    voiceDrafts:drafts,
     keepWritingDraft,writingDraftLease,ownsWritingDraft,clearWritingDraft,
     async restoreWritingDraft(){const owner=stamp(getIdentity());if(!owner)return null;const value=await drafts.read('desktop-inline-record');if(owner!==stamp(getIdentity()))return null;if(value?.key)writingLease={...value,owner};return value;},
     async recoverCardDrafts(){const owner=stamp(getIdentity()),records=[];for(const key of await drafts.keys('account-record-edit:')){const id=key.slice('account-record-edit:'.length);if(!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id))continue;const value=await drafts.read(key);if(stamp(getIdentity())!==owner)throw new Error('The account changed.');if(typeof value?.text==='string'&&Number.isSafeInteger(value.expectedVersion)&&value.expectedVersion>0)records.push({id,text:value.text,version:value.expectedVersion,inlineUnavailable:true});}return records;},

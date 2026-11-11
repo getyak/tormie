@@ -1,3 +1,4 @@
+import {voiceStateLabel} from './voice-player.mjs';
 import { escapeHTML as esc } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 
@@ -20,10 +21,12 @@ const dateInput = value => { const date = new Date(value); return new Date(date 
 
 /** Unchanged shared Web/WKWebView surface. Requests and callbacks carry the
  * captured account; importing or inspecting a source never authorizes a run. */
-export function createAccountRecords({ root, request, getIdentity, drafts, sharing, onReference = () => {}, onChanged = () => {}, scheduleReminder, cancelReminder, openExternal, reminders: reminderManager, onClose, onTag }) {
+export function createAccountRecords({ root, request, getIdentity, drafts, sharing, onReference = () => {}, onChanged = () => {}, scheduleReminder, cancelReminder, openExternal, reminders: reminderManager, onClose, onTag,capabilities={} }) {
   let disposed = false, revision = 0, identity = null, storage = drafts, args = {}, mode = '', result = null, selected = null, selectedVersion = null;
   let edit = null, latest = null, busy = false, message = '', records = [], catalog = [], cursor = null, total = 0, reminders = [], reminderDate = '', editingReminder = null;
   let writeQueue = Promise.resolve(), reminderTimer = null, transcription = null, reviewedTranscriptVersion = null, loadRevision = 0;
+  const transcribable=record=>canTranscribe(record)||(capabilities.voice_jobs===true&&record?.assets?.some(asset=>/^(audio|video)\//.test(asset.mime_type||'')));
+  let voiceTimer;
   const urls = new Set(), viewers = new Set(), native = new Map();
   const ownerOptions = () => ({ identity: clone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
   function releaseMedia() { for (const viewer of viewers) { viewer.close?.(); viewer.remove(); } viewers.clear(); for (const url of urls) URL.revokeObjectURL(url); urls.clear(); }
@@ -79,13 +82,14 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
   function transcriptRecoveryUI() {
     if (!transcription?.conflict) return '';
     const current = result.record;
-    return `<section class="ar-conflict" role="region" aria-label="Transcription conflict"><h3>The transcription request was rejected</h3><p>The request for version ${transcription.expected_version} cannot be retried. Inspect the latest saved version before authorizing another transcription.</p><p>Latest saved version: ${current.version}. Original audio and earlier versions remain available.</p><button type="button" data-inspect-latest-transcript>Inspect latest version ${current.version}</button><button type="button" data-transcribe-latest ${busy || reviewedTranscriptVersion !== current.version || !canTranscribe(current) ? 'disabled' : ''}>Transcribe latest audio</button><p>Starting again sends the saved original audio to the configured speech provider with a new request.</p></section>`;
+    return `<section class="ar-conflict" role="region" aria-label="Transcription conflict"><h3>The transcription request was rejected</h3><p>The request for version ${transcription.expected_version} cannot be retried. Inspect the latest saved version before authorizing another transcription.</p><p>Latest saved version: ${current.version}. Original audio and earlier versions remain available.</p><button type="button" data-inspect-latest-transcript>Inspect latest version ${current.version}</button><button type="button" data-transcribe-latest ${busy || reviewedTranscriptVersion !== current.version || !transcribable(current) ? 'disabled' : ''}>Transcribe latest audio</button><p>Starting again sends the saved original audio to the configured speech provider with a new request.</p></section>`;
   }
   function inspectorUI() {
     const versions = snapshots(result), metadata = selected?.meta || {}, derived = metadata.text_layer === 'derived_transcript';
-    const audio = result.record.assets?.find(asset => asset.mime_type?.startsWith('audio/'));
-    const transcribable = canTranscribe(result.record) || !!transcription && !transcription.conflict;
-    return `<h2>Original and versions</h2><label>Saved version<select aria-label="Saved version">${selected ? '' : `<option value="${esc(selectedVersion)}" selected disabled>Version ${esc(selectedVersion)} · unavailable</option>`}${versions.map(record => `<option value="${record.version}" ${record.version === selectedVersion ? 'selected' : ''}>Version ${record.version}${record.version === result.record.version ? ' · latest' : ''}</option>`).join('')}</select></label>${selected ? `<p class="ar-meta">${esc(selected.captured_at)} · Version ${selected.version}${selected.version !== result.record.version ? ` · Latest is version ${result.record.version}` : ''}</p><h3>${derived ? 'Derived transcript' : 'Original text'}</h3><pre class="ar-original" data-record-text>${esc(selected.text || '')}</pre>${metadata.transcript?.text && !derived ? `<section aria-label="Derived transcript"><h3>Derived transcript</h3><pre data-derived-transcript>${esc(metadata.transcript.text)}</pre><p class="ar-meta">Derived from original audio. The saved original text and audio remain unchanged.</p></section>` : derived ? '<p class="ar-meta">Derived from original audio. Original audio and earlier saved versions remain available.</p>' : ''}<div class="ar-actions"><button type="button" data-copy>${derived ? 'Copy transcript text' : 'Copy original text'}</button><button type="button" data-share ${sharing?.shareNote ? '' : 'disabled'}>Share note</button><button type="button" data-reference>Reference in conversation</button><button type="button" data-edit>Edit as new version</button></div><p class="ar-meta">Reference attaches this exact version to an unsent draft.</p>${(selected.tags || []).length ? `<nav class="ar-tags" aria-label="Record tags">${selected.tags.map(tag => {const path=recordTagPath(tag);return path?`<button type="button" data-tag="${esc(path)}">${esc(tag)}</button>`:`<span class="ar-meta">${esc(tag)}</span>`;}).join('')}</nav>` : ''}${(selected.assets || []).length ? `<section aria-label="Original attachments"><h3>Original attachments</h3>${selected.assets.map((asset, index) => `<div class="ar-asset"><span>${esc(asset.filename || 'Original file')} · ${esc(asset.mime_type || 'file')}</span><button type="button" data-inspect-asset="${index}">Inspect ${esc(asset.filename || 'original file')}</button><button type="button" data-download-asset="${index}">Download original</button></div>`).join('')}</section>` : ''}${audio ? `<section><p>Transcription sends the saved original audio to the configured speech provider and creates a new text version.</p><button type="button" data-transcribe ${busy || !transcribable || transcription?.conflict ? 'disabled' : ''}>${result.record.meta?.transcript ? 'Transcribe audio again' : 'Transcribe audio'}</button>${transcribable ? '' : '<p>The written original is retained. Transcription cannot replace its caption.</p>'}</section>` : ''}${transcriptRecoveryUI()}<details><summary>Source metadata</summary><pre>${esc(JSON.stringify(metadata, null, 2))}</pre></details>${metadata.original_html ? `<details><summary>Imported original HTML</summary><pre data-original-html>${esc(metadata.original_html)}</pre></details>` : ''}` : `<p role="alert">Version ${esc(selectedVersion)} is unavailable. The current version has not been substituted.</p>`}${edit ? `<form data-edit-form><h3>Save a new version</h3><p>The previous saved versions and imported source remain available.</p><label>New version text<textarea aria-label="New version text" rows="8">${esc(edit.text)}</textarea></label><button type="submit" ${busy || latest ? 'disabled' : ''}>Save new version</button><button type="button" data-discard-edit>Discard edit draft</button></form>` : ''}${latest ? `<section class="ar-conflict" role="region" aria-label="Record conflict"><h3>This original changed on another device</h3><div class="ar-comparison"><div><h4>Your draft</h4><pre>${esc(edit.text)}</pre></div><div><h4>Latest saved version ${latest.version}</h4><pre>${esc(latest.text)}</pre></div></div><button type="button" data-use-latest>Use latest</button><button type="button" data-keep-draft>Keep my draft</button><p>Keeping your draft updates its comparison base. Save explicitly to create a new version.</p></section>` : ''}${reminderUI()}`;
+    const audioSources=[...new Map((result.record.assets||[]).filter(asset=>asset.mime_type?.startsWith('audio/')||capabilities.voice_jobs===true&&asset.mime_type?.startsWith('video/')).map(asset=>[asset.id,asset])).values()],audio=audioSources[0];
+    const canRequestTranscript = transcribable(result.record) || !!transcription && !transcription.conflict;
+    const transcriptionButtons=(capabilities.voice_jobs===true?audioSources:audio?[audio]:[]).map(asset=>`<button type="button" data-transcribe data-transcribe-asset="${esc(asset.id)}" ${busy||!canRequestTranscript||['queued','processing'].includes(result.record.voice_processing?.status)||transcription?.conflict||transcription?.asset_id&&transcription.asset_id!==asset.id?'disabled':''}>${capabilities.voice_jobs===true&&audioSources.length>1?'Transcribe '+esc(asset.filename||'original recording'):(result.record.meta?.transcript?'Transcribe audio again':'Transcribe audio')}</button>`).join('');
+    return `<h2>Original and versions</h2><label>Saved version<select aria-label="Saved version">${selected ? '' : `<option value="${esc(selectedVersion)}" selected disabled>Version ${esc(selectedVersion)} · unavailable</option>`}${versions.map(record => `<option value="${record.version}" ${record.version === selectedVersion ? 'selected' : ''}>Version ${record.version}${record.version === result.record.version ? ' · latest' : ''}</option>`).join('')}</select></label>${selected ? `<p class="ar-meta">${esc(selected.captured_at)} · Version ${selected.version}${selected.version !== result.record.version ? ` · Latest is version ${result.record.version}` : ''}</p><h3>${derived ? 'Derived transcript' : 'Original text'}</h3><pre class="ar-original" data-record-text>${esc(selected.text || '')}</pre>${metadata.transcript?.text && !derived ? `<section aria-label="Derived transcript"><h3>Derived transcript</h3><pre data-derived-transcript>${esc(metadata.transcript.text)}</pre><p class="ar-meta">Derived from original audio. The saved original text and audio remain unchanged.</p></section>` : derived ? '<p class="ar-meta">Derived from original audio. Original audio and earlier saved versions remain available.</p>' : ''}<div class="ar-actions"><button type="button" data-copy>${derived ? 'Copy transcript text' : 'Copy original text'}</button><button type="button" data-share ${sharing?.shareNote ? '' : 'disabled'}>Share note</button><button type="button" data-reference>Reference in conversation</button><button type="button" data-edit>Edit as new version</button></div><p class="ar-meta">Reference attaches this exact version to an unsent draft.</p>${(selected.tags || []).length ? `<nav class="ar-tags" aria-label="Record tags">${selected.tags.map(tag => {const path=recordTagPath(tag);return path?`<button type="button" data-tag="${esc(path)}">${esc(tag)}</button>`:`<span class="ar-meta">${esc(tag)}</span>`;}).join('')}</nav>` : ''}${(selected.assets || []).length ? `<section aria-label="Original attachments"><h3>Original attachments</h3>${selected.assets.map((asset, index) => `<div class="ar-asset"><span>${esc(asset.filename || 'Original file')} · ${esc(asset.mime_type || 'file')}</span><button type="button" data-inspect-asset="${index}">Inspect ${esc(asset.filename || 'original file')}</button><button type="button" data-download-asset="${index}">Download original</button></div>`).join('')}</section>` : ''}${audio ? `<section><p>Transcription sends the saved original audio to the configured speech provider and creates a new text version.</p>${transcriptionButtons}${canRequestTranscript ? '' : '<p>The written original is retained. Transcription cannot replace its caption.</p>'}</section>` : ''}<p role="status">${esc(voiceStateLabel(result.record.voice_processing))}</p>${transcriptRecoveryUI()}<details><summary>Source metadata</summary><pre>${esc(JSON.stringify(metadata, null, 2))}</pre></details>${metadata.original_html ? `<details><summary>Imported original HTML</summary><pre data-original-html>${esc(metadata.original_html)}</pre></details>` : ''}` : `<p role="alert">Version ${esc(selectedVersion)} is unavailable. The current version has not been substituted.</p>`}${edit ? `<form data-edit-form><h3>Save a new version</h3><p>The previous saved versions and imported source remain available.</p><label>New version text<textarea aria-label="New version text" rows="8">${esc(edit.text)}</textarea></label><button type="submit" ${busy || latest ? 'disabled' : ''}>Save new version</button><button type="button" data-discard-edit>Discard edit draft</button></form>` : ''}${latest ? `<section class="ar-conflict" role="region" aria-label="Record conflict"><h3>This original changed on another device</h3><div class="ar-comparison"><div><h4>Your draft</h4><pre>${esc(edit.text)}</pre></div><div><h4>Latest saved version ${latest.version}</h4><pre>${esc(latest.text)}</pre></div></div><button type="button" data-use-latest>Use latest</button><button type="button" data-keep-draft>Keep my draft</button><p>Keeping your draft updates its comparison base. Save explicitly to create a new version.</p></section>` : ''}${reminderUI()}`;
   }
   function tagUI() {
     return `<h2>${esc(args.tag || 'Tags')}</h2><nav class="ar-tags" aria-label="Tag catalog">${catalog.map(tag => `<button type="button" data-tag="${esc(tag.path)}" ${tag.path === args.tag ? 'aria-current="page"' : ''}>${esc(tag.path)} (${tag.count})</button>`).join('')}</nav>${args.tag ? `<p>Includes this tag and its descendants.</p><form data-tag-search><label>Search this tag<input type="search" aria-label="Search this tag" value="${esc(args.query || '')}" maxlength="500"></label><button type="submit">Search</button></form><p>${total} records in this search</p><div class="ar-tag-records">${records.map((record, index) => `<article><p class="ar-meta">${esc(record.captured_at)}</p><pre>${esc(record.text)}</pre><button type="button" data-open-record="${index}">Inspect version ${record.version}</button></article>`).join('')}</div>${cursor ? '<button type="button" data-more>More records</button>' : ''}` : '<p>Choose a tag to read its records.</p>'}`;
@@ -110,15 +114,15 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
     bind('[data-keep-draft]', 'click', async () => { edit = { ...edit, expectedVersion: latest.version, key: crypto.randomUUID() }; latest = null; await persist(editKey(), edit); render(); });
     bind('[data-inspect-asset]', 'click', (_, node) => inspectAsset(selected.assets[Number(node.dataset.inspectAsset)]));
     bind('[data-download-asset]', 'click', (_, node) => inspectAsset(selected.assets[Number(node.dataset.downloadAsset)], true));
-    bind('[data-transcribe]', 'click', () => act(transcribe));
+    bind('[data-transcribe]', 'click', (_,node) => act(token=>transcribe(token,node.dataset.transcribeAsset)));
     bind('[data-inspect-latest-transcript]', 'click', () => act(async token => {
       const fresh = await call('/records/' + encodeURIComponent(result.record.id), {}, token);
       result = fresh; selectedVersion = fresh.record.version; selected = snapshots(fresh).find(record => record.version === selectedVersion) || null;
       reviewedTranscriptVersion = fresh.record.version; status('Latest saved version opened. Transcription requires your next explicit action.');
     }));
     bind('[data-transcribe-latest]', 'click', () => act(async token => {
-      if (!transcription?.conflict || reviewedTranscriptVersion !== result.record.version || !canTranscribe(result.record)) return;
-      transcription = { expected_version: result.record.version, key: crypto.randomUUID() }; reviewedTranscriptVersion = null;
+      if (!transcription?.conflict || reviewedTranscriptVersion !== result.record.version || !transcribable(result.record)) return;
+      transcription = { expected_version: result.record.version, key: crypto.randomUUID(),...(transcription.asset_id?{asset_id:transcription.asset_id}:{}) }; reviewedTranscriptVersion = null;
       if (valid(token)) await transcribe(token);
     }));
     bind('[data-tag-search]', 'submit', event => { event.preventDefault(); args.query = event.target.querySelector('input').value; return loadTags(false); });
@@ -143,16 +147,17 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
       else throw error;
     }
   }
-  async function transcribe(token) {
-    if (transcription?.conflict || !transcription && !canTranscribe(result.record)) return;
+  async function transcribe(token,assetID) {
+    if (transcription?.conflict || !transcription && !transcribable(result.record)) return;
     const id = result.record.id;
-    if (!transcription) transcription = { expected_version: result.record.version, key: crypto.randomUUID() };
+    if (!transcription) transcription = { expected_version: result.record.version, key: crypto.randomUUID(),...(capabilities.voice_jobs===true?{asset_id:assetID}:{}) };
+    if(capabilities.voice_jobs===true&&!transcription.asset_id)throw new Error('Choose the exact original recording for transcription.');
     await persist(transcriptKey(), transcription); if (!valid(token)) return;
-    // Same contract as ServiceClient.transcribe(record): the service selects the
-    // record's original audio. Never invent an asset selector the route ignores.
+    // Shared jobs pin the original chosen at this explicit entrance. Legacy
+    // services retain their existing single-source synchronous contract.
     let saved;
     try {
-      saved = await call('/records/' + encodeURIComponent(id) + '/transcript', { method: 'POST', body: { expected_version: transcription.expected_version }, idempotencyKey: transcription.key }, token);
+      saved = await call('/records/' + encodeURIComponent(id) + (capabilities.voice_jobs===true?'/transcription':'/transcript'), { method: 'POST', body: { expected_version: transcription.expected_version,...(capabilities.voice_jobs===true?{asset_id:transcription.asset_id}:{}) }, idempotencyKey: transcription.key }, token);
     } catch (error) {
       if (error.status !== 409 || !valid(token)) throw error;
       // A definitive rejection differs from a lost acknowledgement. Persist it
@@ -164,10 +169,18 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
       status('Transcription was rejected. Review the latest version before explicitly starting again.');
       return;
     }
+    if(capabilities.voice_jobs===true){
+      if(saved.record?.id!==id||!saved.job?.id)throw new Error('Transcription admission was not confirmed. Retry keeps the same request.');
+      await storage.remove(transcriptKey());if(!valid(token))return;transcription=null;result={...result,record:saved.record};selectedVersion=saved.record.version;selected=saved.record;status(voiceStateLabel(saved.record.voice_processing));onChanged(saved.record);watchVoice(token);return;
+    }
     if (saved.record?.id !== id || saved.record.version !== transcription.expected_version + 1) throw new Error('Transcription was not confirmed. Retry keeps the same request.');
     const fresh = await call('/records/' + encodeURIComponent(id), {}, token);
     await storage.remove(transcriptKey()); if (!valid(token)) return;
     transcription = null; reviewedTranscriptVersion = null; result = fresh; selectedVersion = saved.record.version; selected = snapshots(fresh).find(record => record.version === selectedVersion) || null; status('Transcript saved as a new version. Original audio retained.'); onChanged(saved.record);
+  }
+  function watchVoice(token=revision){
+    clearTimeout(voiceTimer);if(!valid(token)||capabilities.voice_jobs!==true||!['queued','processing'].includes(result?.record?.voice_processing?.status))return;
+    voiceTimer=setTimeout(async()=>{try{const fresh=await call('/records/'+result.record.id+'/transcription',{},token);if(!valid(token))return;if(fresh.record?.id===result.record.id&&fresh.record.version>=result.record.version){const followLatest=selectedVersion===result.record.version;result={...result,record:fresh.record};if(followLatest){selectedVersion=fresh.record.version;selected=fresh.record;}onChanged(fresh.record);render();}watchVoice(token);}catch{if(valid(token))status('Saved words retained. Reopen to check transcription.');}},2000);
   }
   async function inspectAsset(asset, download = false) {
     const token = revision, blob = await call('/assets/' + encodeURIComponent(asset.id), { responseType: 'blob' }, token);
@@ -264,7 +277,7 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
         edit = args.edit && selectedVersion !== result.record.version ? null : draft; transcription = retry; if (edit && edit.expectedVersion !== result.record.version) latest = result.record;
       }
       if (!valid(token)) return;
-      render(); armReminders();
+      render(); armReminders();watchVoice(token);
       if(args.edit && mode==='record')await beginEdit(token);
       if(!valid(token))return;
       if(args.reminder && mode==='record'){const input=root.querySelector('[aria-label="Reminder time"]');input?.scrollIntoView?.({block:'center'});input?.focus();}
@@ -272,5 +285,5 @@ export function createAccountRecords({ root, request, getIdentity, drafts, shari
     } catch (error) { if (valid(token)) { message = error.message || 'This original could not be opened.'; render(); } }
   }
   const unsubscribeReminders=reminderManager?.subscribe(value=>{reminders=value;if(!disposed&&identity&&valid())render();});
-  return { open, refresh: () => open(args), dispose() { if (disposed) return; disposed = true; revision++; clearInterval(monitor); unsubscribeReminders?.(); revokeReminders(); releaseMedia(); root.replaceChildren(); } };
+  return { open, refresh: () => open(args), dispose() { if (disposed) return; disposed = true;clearTimeout(voiceTimer); revision++; clearInterval(monitor); unsubscribeReminders?.(); revokeReminders(); releaseMedia(); root.replaceChildren(); } };
 }

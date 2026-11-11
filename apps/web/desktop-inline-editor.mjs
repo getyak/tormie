@@ -246,8 +246,8 @@ export function createInlineCardEditor({
     const draft=drafts.get(active);
     if(!draft||!current(draft))return;
     const slot=[...document.querySelectorAll('[data-inline-slot]')].find(node=>node.dataset.inlineSlot===active);
-    if(!slot)return;
-    slot.replaceWith(draft.host);
+    if(slot)slot.replaceWith(draft.host);
+    else if(!draft.host.isConnected)return;
     grow(draft);
     refresh(draft);
     const input=field(draft);

@@ -12,7 +12,7 @@ export function serviceOrigin(value) {
   return url.origin;
 }
 
-export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, range, chatTools = false, filename, contentType, sha256 } = {}) {
+export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, streaming = false, range, chatTools = false, filename, contentType, sha256 } = {}) {
   if (!/^[a-z][a-z0-9_/-]*(?:\?[^#]*)?$/i.test(path)) return Promise.reject(new Error('Invalid service path.'));
   const url = new URL('/api/v1/' + path, serviceOrigin(origin));
   const raw = Buffer.isBuffer(body) || body instanceof Uint8Array;
@@ -30,6 +30,11 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
     if (chatTools === true) headers['X-Tormie-Chat-Tools'] = '1';
     const transport = url.protocol === 'https:' ? https : http;
     const request = transport.request(url, { method, headers, signal }, response => {
+      if(binary&&streaming&&[200,206].includes(response.statusCode)){
+        response.pause();response.on('error',()=>{});
+        const safe=Object.fromEntries(['content-type','content-length','content-range','accept-ranges','etag'].filter(name=>response.headers[name]!==undefined).map(name=>[name,response.headers[name]]));
+        resolve({stream:response,status:response.statusCode,type:response.headers['content-type']||'application/octet-stream',headers:safe});return;
+      }
       const chunks = []; let length = 0; const limit = binary ? 32 * 1024 * 1024 : 16 * 1024 * 1024;
       response.on('data', chunk => { length += chunk.length; if (length > limit) { request.destroy(new ServiceError(413, 'too_large', 'This response is too large to open here.')); return; } chunks.push(chunk); });
       response.on('end', () => {
@@ -38,7 +43,7 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
         if (response.statusCode < 200 || response.statusCode >= 300) {
           let code, asset; try { const parsed = JSON.parse(data.toString()); code = parsed.error?.code; if (path.split('?')[0] === 'voice/transcribe') asset = recoveryAsset(parsed.asset, owner); } catch { /* Never expose a provider response body. */ }
           const message = response.statusCode === 401 ? 'Your session expired. Sign in again.' : code === 'version_conflict' ? 'This record changed on another device. Your edit is kept for review.' : response.statusCode === 409 ? 'The account or record changed. Your local original is kept.' : response.statusCode === 403 ? 'This action is not available for this account.' : 'The service could not finish this request. Try again.';
-          const error = new ServiceError(response.statusCode, code, message); if (asset) error.asset = asset;
+          const error = new ServiceError(response.statusCode, code, message);if(response.statusCode===416&&/^bytes \*\/\d+$/.test(response.headers['content-range']||''))error.contentRange=response.headers['content-range']; if (asset) error.asset = asset;
           reject(error); return;
         }
         if (binary) { resolve({ bytes: data, type: response.headers['content-type'] || 'application/octet-stream' }); return; }

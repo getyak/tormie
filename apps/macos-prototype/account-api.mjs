@@ -9,6 +9,8 @@ const routes = [
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],
   ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript)$`, 'i')],
   ['GET', new RegExp(`^assets/${uuid}$`, 'i')],
+  ['GET|POST', new RegExp(`^records/${uuid}/transcription$`, 'i')],
+  ['GET', new RegExp(`^assets/${uuid}/waveform$`, 'i')],
   ['PUT', new RegExp(`^messages/${uuid}/reaction$`, 'i')],
   ['GET', new RegExp(`^agents/${id}(?:/conversation)?$`, 'i')],
   ['GET', new RegExp(`^agents/${id}/connection-presets$`, 'i')],
@@ -39,8 +41,12 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   if (!routes.some(([methods, expression]) => methods.split('|').includes(method) && expression.test(pathname))) throw fail('This shared account route is unavailable.', 404);
   const params = new URLSearchParams(query), seen = new Set();
   for (const [name] of params) {
-    if (!['limit','cursor','q','tag','conversation_id','agent_id','before','after','unattached'].includes(name) || seen.has(name)) throw fail('This account query is unavailable.');
+    if (!['limit','cursor','q','tag','conversation_id','agent_id','before','after','unattached','start','end'].includes(name) || seen.has(name)) throw fail('This account query is unavailable.');
     seen.add(name);
+  }
+  if(params.has('start')||params.has('end')){
+    const start=Number(params.get('start')),end=Number(params.get('end'));
+    if(!pathname.endsWith('/waveform')||!params.has('start')||!params.has('end')||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start)throw fail('Choose a valid audio region.');
   }
   path = pathname + (params.size ? '?' + params.toString() : '');
   const safeHeaders = Object.fromEntries(Object.entries(headers).map(([key,value])=>[key.toLowerCase(),value]));
@@ -60,7 +66,7 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
     for (const name of ['user_id','owner','account_id','access_token','token','origin']) if (Object.hasOwn(body,name)) throw fail('Account authority cannot be overridden.');
     if (Buffer.byteLength(JSON.stringify(body)) > 2 * 1024 * 1024) throw fail('This account request is too large.', 413);
   }
-  if (pathname.startsWith('assets/') && method === 'GET') options.binary = true;
+  if (new RegExp(`^assets/${uuid}$`, 'i').test(pathname) && method === 'GET') options.binary = true;
   const result = await account.signedInRequest(path, options, epoch);
   if (!pinned()) throw fail('The account changed before this request finished.', 409);
   if (pathname === 'auth/link/native/complete') {

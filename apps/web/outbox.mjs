@@ -55,7 +55,7 @@ export class Outbox {
       return items.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     });
   }
-  async enqueue(userId, { id, key, kind, body, askFeedback = false, media = [] }) {
+  async enqueue(userId, { id, key, kind, body, askFeedback = false, media = [],transcriptionRequested=false,transcriptionAssetIDs=[] }) {
     const primaryKey = this.key(userId, id);
     if (!['record', 'message'].includes(kind) || typeof key !== 'string' || !key || key.length > 180 || !body || typeof body !== 'object' || body.id !== id || typeof body.text !== 'string') throw new OutboxError('outbox_invalid', 'This item could not be prepared for device storage.');
     const allowed = kind === 'record' ? ['id', 'text', 'kind', 'assets', 'meta', 'captured_at', 'tags'] : ['id', 'text', 'sources', 'request_ai', 'conversation_id'];
@@ -63,10 +63,15 @@ export class Outbox {
     if (kind === 'message' && (frozenBody.sources || []).some(source => !UUID.test(source.record_id || '') || !Number.isInteger(source.version) || source.version < 1)) throw new OutboxError('outbox_source', 'Each queued reference needs an exact original version.');
     const bodySize = new TextEncoder().encode(JSON.stringify(frozenBody)).byteLength;
     if (!Array.isArray(media) || media.length > 20 || (kind !== 'record' && media.length)) throw new OutboxError('outbox_media', 'Choose at most 20 original files for a record.');
+    if(!Array.isArray(transcriptionAssetIDs)||transcriptionAssetIDs.length>20||transcriptionAssetIDs.some(id=>!UUID.test(id)))throw new OutboxError('outbox_selection','Choose the exact original recordings for transcription.');
+    transcriptionAssetIDs=[...new Set(transcriptionAssetIDs)];
     const originals = media.map(item => {
       if (!UUID.test(item.id || '') || typeof item.key !== 'string' || item.key.length > 180 || !(item.blob instanceof Blob) || !item.blob.size || typeof item.filename !== 'string' || item.filename.length > 512) throw new OutboxError('outbox_media', 'An original file could not be prepared. Keep the current selection and download its original.');
-      return { id: item.id, key: item.key, filename: item.filename, mime: String(item.mime || item.blob.type || 'application/octet-stream').slice(0, 120), blob: item.blob, uploaded: null };
+      return { id: item.id, key: item.key, filename: item.filename, mime: String(item.mime || item.blob.type || 'application/octet-stream').slice(0, 120), blob: item.blob, uploaded: null,transcriptionRequested:item.transcriptionRequested===true };
     });
+    const selectedMedia=originals.filter(item=>item.transcriptionRequested);
+    if(transcriptionRequested&&!selectedMedia.length&&!transcriptionAssetIDs.length)throw new OutboxError('outbox_selection','Choose the exact original recording before requesting transcription.');
+    transcriptionRequested=transcriptionRequested||!!selectedMedia.length||!!transcriptionAssetIDs.length;
     // The reserve covers canonical upload metadata without dropping the Blob
     // while a record acknowledgement is still outstanding.
     const size = bodySize + originals.reduce((sum, item) => sum + item.blob.size + 2048, 0);
@@ -79,16 +84,17 @@ export class Outbox {
       // platform-backed File handle (not reliably cloneable in WebKit).
       original.blob = new Blob([bytes], { type: original.mime });
     }
-    const inputFingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body: frozenBody, media: originals.map(item => [item.id, item.key, item.filename, item.mime, item.blob.size, item.sha256]) }))));
+    const inputFingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body: frozenBody,transcriptionRequested:transcriptionRequested===true,...(transcriptionRequested?{transcriptionSources:{assets:transcriptionAssetIDs,media:selectedMedia.map(item=>item.id)}}:{}), media: originals.map(item => [item.id, item.key, item.filename, item.mime, item.blob.size, item.sha256]) }))));
+    const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body:frozenBody,media:originals.map(item=>[item.id,item.key,item.filename,item.mime,item.blob.size,item.sha256])}))));
     return this.transaction('readwrite', async store => {
       const prior = await requestValue(store.get(primaryKey));
       if (prior) {
-        if (prior.key !== key || (prior.inputFingerprint ? prior.inputFingerprint !== inputFingerprint : JSON.stringify(prior.body) !== JSON.stringify(frozenBody))) throw new OutboxError('outbox_conflict', 'A different save already uses this item ID. Export the queued original before retrying.');
+        if (prior.key !== key || (prior.inputFingerprint ? prior.inputFingerprint !== inputFingerprint && !(prior.transcriptionRequested===undefined&&!transcriptionRequested&&prior.inputFingerprint===legacyFingerprint) : JSON.stringify(prior.body) !== JSON.stringify(frozenBody))) throw new OutboxError('outbox_conflict', 'A different save already uses this item ID. Export the queued original before retrying.');
         return prior;
       }
       const existing = await requestValue(store.index('owner').getAll(IDBKeyRange.only(this.owner(userId)), 101));
       if (existing.length >= this.maxItems || existing.reduce((sum, item) => sum + item.size, 0) + size > this.maxBytes) throw new OutboxError('outbox_quota', 'This account’s device outbox is full. Sync or export queued items first. Your new words remain in this tab.');
-      const item = { origin: this.origin, userId, id, key, kind, body: frozenBody, baseAssetCount: (frozenBody.assets || []).length, media: originals, inputFingerprint, askFeedback: kind === 'record' && !!askFeedback, stage: 'pending', status: 'pending', size, createdAt: new Date().toISOString() };
+      const item = { origin: this.origin, userId, id, key, kind, body: frozenBody, baseAssetCount: (frozenBody.assets || []).length, media: originals, inputFingerprint,transcriptionRequested:kind==='record'&&transcriptionRequested===true,transcriptionKey:crypto.randomUUID(),transcriptionAssetIDs, askFeedback: kind === 'record' && !!askFeedback, stage: 'pending', status: 'pending', size, createdAt: new Date().toISOString() };
       await requestValue(store.put(item));
       return item;
     });
@@ -103,9 +109,17 @@ export class Outbox {
       return updated;
     });
   }
-  acknowledge(userId, id) {
-    return this.update(userId, id, item => item.kind === 'record' && item.askFeedback ? { ...item, media: [], size: new TextEncoder().encode(JSON.stringify(item.body)).byteLength, stage: 'feedback', status: 'pending', error: null } : null);
+  acknowledge(userId, id,record) {
+    return this.update(userId,id,item=>{
+      if(item.kind==='record'&&item.transcriptionRequested){
+        const ids=[...new Set([...(item.transcriptionAssetIDs||[]),...(item.media||[]).filter(media=>media.transcriptionRequested).map(media=>media.uploaded?.id)])];
+        if(!ids.length||ids.some(id=>!UUID.test(id)))throw new OutboxError('outbox_selection','Original saved. Review the selected recordings before transcription.');
+        return {...item,stage:'transcription',transcriptionVersion:record.version,transcriptionBody:{expected_version:record.version,asset_ids:ids},media:[],size:new TextEncoder().encode(JSON.stringify(item.body)).byteLength,status:'pending',error:null};
+      }
+      return item.kind==='record'&&item.askFeedback?{...item,media:[],size:new TextEncoder().encode(JSON.stringify(item.body)).byteLength,stage:'feedback',status:'pending',error:null}:null;
+    });
   }
+  transcriptionAdmitted(userId,id){return this.update(userId,id,item=>item.askFeedback?{...item,stage:'feedback',status:'pending',error:null}:null);}
   mediaUploaded(userId, id, mediaId, asset) {
     if (!UUID.test(asset?.id || '')) throw new OutboxError('outbox_asset', 'The uploaded original could not be verified. Its device copy is retained.');
     return this.update(userId, id, item => {
@@ -116,7 +130,7 @@ export class Outbox {
   }
   remove(userId, id) { return this.update(userId, id, () => null); }
   block(userId, id, error) {
-    return this.update(userId, id, item => ({ ...item, status: 'blocked', error: { code: String(error?.code || 'sync_rejected').slice(0, 100), message: 'The service did not accept this queued item. Export its original or retry after resolving the issue.' } }));
+    return this.update(userId, id, item => ({ ...item, status: 'blocked', error: { code: String(error?.code || 'sync_rejected').slice(0, 100), message:item.stage==='transcription'?'Original saved to your account. Transcription was not confirmed. Retry uses the same request.':'The service did not accept this queued item. Export its original or retry after resolving the issue.' } }));
   }
   retry(userId, id) { return this.update(userId, id, item => ({ ...item, status: 'pending', error: null })); }
   feedbackIntent(userId, id, askFeedback) { return this.update(userId, id, item => item.stage === 'pending' ? { ...item, askFeedback: !!askFeedback } : item); }

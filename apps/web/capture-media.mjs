@@ -17,7 +17,7 @@ export function recordingMimeType({video=false}={}) {
   return candidates.find(type=>globalThis.MediaRecorder?.isTypeSupported?.(type));
 }
 
-export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile } = {}) {
+export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile, deferTranscription = false } = {}) {
   if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Capture requires an account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false;
@@ -109,6 +109,9 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     try {
       // Never contact even an explicit processing endpoint before local commit.
       await persist(); if (!current(bound, generation) || !items.includes(item)) return null;
+      if(action==='transcribe'&&deferTranscription){
+        item.transcriptionRequested=true;await persist();if(!current(bound,generation))return null;status='Transcription will start after this note is saved.';emit();return {transcriptionRequested:true};
+      }
       if (action === 'transcribe') {
         if (again && item.transcript && !item.transcriptionPending) item.transcriptionKey = id();
         // An earlier confirmed transcript remains readable while the separate
@@ -270,9 +273,9 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       if(exportFile){const bound=identity,generation=epoch;row.append(button('Download original',async()=>{if(!current(bound,generation))return;try{await exportFile({blob:item.blob,filename:item.filename,isCurrent:()=>current(bound,generation)});}catch{if(current(bound,generation))fail(problem('capture_export','The original could not be exported. Its draft is kept.'));}}));}
       else row.append(element('a', 'Download original', { href: url, download: item.filename }));
       if (type === 'audio' || type === 'video') {
-        const transcribe = button(item.transcript ? 'Transcribe again' : 'Create transcript', () => processOriginal(item.id, 'transcribe', { again: !!item.transcript }), jobs.has(item.id));
+        const transcribe = button(item.transcriptionRequested ? 'Transcribe after saving' : item.transcript ? 'Transcribe again' : 'Create transcript', () => processOriginal(item.id, 'transcribe', { again: !!item.transcript }), jobs.has(item.id));
         transcribe.dataset.focusKey = item.id + '-transcribe'; row.append(transcribe);
-        if (!item.transcript) row.append(element('small', 'Transcription sends this original for processing.'));
+        if (!item.transcript) row.append(element('small',deferTranscription?'Save the original before transcription starts.':'Transcription sends this original for processing.'));
       }
       const discard = button('Remove ' + item.filename, () => remove(item.id)); discard.dataset.focusKey = item.id + '-remove'; row.append(discard);
       if (item.transcript) row.append(element('p', item.transcript.text, { className: 'capture-media-transcript' }));
