@@ -133,7 +133,7 @@
 .card-workspace [data-card-menu]:hover, .card-workspace [data-card-menu][aria-expanded="true"] { color: #375a4b; background: #eef3ef; }
 .card-workspace [data-card-menu] svg { width: 18px; height: 18px; fill: currentColor; }
 .connected-app .card-workspace .card-record .record-body { max-width: none; padding: 0; background: transparent; }
-.connected-app .card-workspace .card-record .record-body p { font-size: 16px; line-height: 1.75; }
+.connected-app .card-workspace .card-record .record-body p { font-size: var(--tormie-text-body); line-height: var(--tormie-leading-body); }
 .connected-app .record-tag { color: #375a4b; text-decoration: underline; text-decoration-color: #375a4b55; text-underline-offset: .15em; overflow-wrap: anywhere; }
 .connected-app .record-tag:hover { text-decoration-color: currentColor; }
 .connected-app .record-tag:focus-visible { outline: 2px solid #4e6d5b; outline-offset: 3px; border-radius: 2px; }

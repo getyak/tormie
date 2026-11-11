@@ -68,9 +68,9 @@ for (const viewport of [
       const font = Number.parseFloat(before.fontSize), line = Number.parseFloat(before.lineHeight);
       node.style.fontSize = `${font * 2}px`;
       const after = getComputedStyle(node);
-      return { font: Number.parseFloat(after.fontSize), line: Number.parseFloat(after.lineHeight), expectedMinimum: line * 2 };
+      return { originalFont: font, font: Number.parseFloat(after.fontSize), line: Number.parseFloat(after.lineHeight), expectedMinimum: line * 2 };
     });
-    assert.equal(leading.font, 32, 'the stress enlarges actual browser text');
+    assert.equal(leading.font, leading.originalFont * 2, 'the stress doubles actual browser text at its current reading size');
     assert.ok(leading.line >= leading.font * 1.5 && leading.line >= leading.expectedMinimum, `enlarged ${leading.font}px text needs scalable leading; got ${leading.line}px`);
     assert.equal(await input.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop > 0; }), true, 'long enlarged originals remain scrollable inside the field');
     assert.equal(await input.inputValue(), original, 'enlarging and scrolling cannot change original words');

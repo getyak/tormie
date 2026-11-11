@@ -15,6 +15,7 @@ struct LiveRecordRow: View {
   var onRetryTranscription: ((UUID) async -> Bool)? = nil
   var transcriptionState: SavedVoiceTextState = .idle
   var showsFullText = false
+  @ScaledMetric(relativeTo: .body) private var readingSize: CGFloat = 16
   @State private var expanded = false
   @State private var overflows = false
   @State private var tagActivatedAt = -Double.infinity
@@ -129,7 +130,7 @@ struct LiveRecordRow: View {
   }
   @ViewBuilder private var originalText: some View {
     if showsFullText {
-      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? []).font(.body).lineSpacing(4)
+      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? []).font(.system(size: readingSize)).lineSpacing(4)
         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("record-full-text")
@@ -320,11 +321,12 @@ private struct ExpandableRecordText: View {
   @Binding var overflows: Bool
   var catalog: [String]
   var onTag: (String) -> Void
+  @ScaledMetric(relativeTo: .body) private var readingSize: CGFloat = 16
   @State private var width: CGFloat = 0
   @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
     RecordTaggedText(text: expanded ? original : preview.text, sourceText: original, catalog: catalog, onTag: onTag)
-      .font(.body).lineSpacing(3)
+      .font(.system(size: readingSize)).lineSpacing(4)
       .lineLimit(expanded ? nil : 6)
       .fixedSize(horizontal: false, vertical: true)
       .foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
@@ -339,9 +341,9 @@ private struct ExpandableRecordText: View {
     guard width > 0, !expanded else { return }
     if preview.hasOmittedText { if !overflows { overflows = true }; return }
     let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
-    let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+    let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16), compatibleWith: traits)
     let paragraph = NSMutableParagraphStyle()
-    paragraph.lineSpacing = 3
+    paragraph.lineSpacing = 4
     // Measure only a seventh line to detect six-line overflow. Long text
     // already has an omission flag; neither path lays out a full original here.
     let reading = RecordMarkdown.cardText(preview.text)
@@ -363,9 +365,9 @@ private struct ExpandableRecordText: View {
       offset += length
     }
     let height = measured.boundingRect(
-      with: CGSize(width: width, height: font.lineHeight * 7 + 3 * 6),
+      with: CGSize(width: width, height: font.lineHeight * 7 + 4 * 6),
       options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
-    let next = preview.hasOmittedText || height > font.lineHeight * 6 + 3 * 5 + 0.5
+    let next = preview.hasOmittedText || height > font.lineHeight * 6 + 4 * 5 + 0.5
     if overflows != next { overflows = next }
   }
   private var contentSizeCategory: UIContentSizeCategory {

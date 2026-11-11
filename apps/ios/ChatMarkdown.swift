@@ -42,7 +42,7 @@ enum ChatMarkdown {
   }
   /// Foundation owns Markdown syntax. This adapter retains its block structure;
   /// SwiftUI Text alone renders inline styling but drops headings/lists/tables.
-  static func parse(_ source: String) -> [ChatMarkdownBlock] {
+  static func parse(_ source: String, preservingLineBreaks: Bool = false) -> [ChatMarkdownBlock] {
     guard let parsed = try? AttributedString(markdown: source,
       options: .init(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible))
     else { return [ChatMarkdownBlock(id: 0, text: AttributedString(source))] }
@@ -71,6 +71,11 @@ enum ChatMarkdown {
       }
       if let ordinal { block.marker = ordered ? "\(ordinal)." : "•" }
       var part = AttributedString(parsed[run.range])
+      if preservingLineBreaks,
+        let intent = run.inlinePresentationIntent,
+        !intent.intersection([.softBreak, .lineBreak]).isEmpty {
+        part = AttributedString("\n")
+      }
       if let url = run.link, !["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") {
         part.link = nil
       }
@@ -187,8 +192,15 @@ enum RecordMarkdown {
     // scrolling hot path. Only syntax-bearing originals need a projection.
     guard source.contains(where: { "*_`#>[|~\n".contains($0) }) else { return AttributedString(source) }
     var result = AttributedString()
-    for block in ChatMarkdown.document(source) where !block.isRule {
-      if !result.characters.isEmpty { result.append(AttributedString("\n")) }
+    var previous: ChatMarkdownBlock?
+    for block in ChatMarkdown.parse(source, preservingLineBreaks: true) where !block.isRule {
+      if let previous {
+        // Prose gets a visible paragraph boundary; list items and table rows
+        // remain compact. This projection never changes the stored original.
+        let compact = (previous.marker != nil && block.marker != nil)
+          || (previous.tableID != nil && previous.tableID == block.tableID)
+        result.append(AttributedString(compact ? "\n" : "\n\n"))
+      }
       if let checked = block.taskChecked { result.append(AttributedString(checked ? "☑ " : "☐ ")) }
       else if let marker = block.marker { result.append(AttributedString(marker + " ")) }
       var text = block.cells.isEmpty ? block.text : block.cells.enumerated().reduce(into: AttributedString()) { value, cell in
@@ -197,6 +209,7 @@ enum RecordMarkdown {
       if block.heading != nil { text.inlinePresentationIntent = .stronglyEmphasized }
       if block.isCode { text.inlinePresentationIntent = .code }
       result.append(text)
+      previous = block
     }
     cards.setObject(Projection(result), forKey: key, cost: max(1, source.utf8.count * 4))
     return result

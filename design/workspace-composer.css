@@ -167,3 +167,8 @@
 @media (prefers-reduced-motion: reduce) {
   .connected-app .quiet-composer *, .connected-app .quiet-message * { transition: none; scroll-behavior: auto; }
 }
+
+@media (min-width: 900px) and (pointer: fine) {
+  .connected-app #captureInput,
+  .connected-app .chat-input textarea { font-size: var(--tormie-text-body); }
+}
