@@ -70,3 +70,30 @@ test('shared post-ASR wait lets later originals upload and the host survives pan
  });
  assert.deepEqual(result,{waiting:['transcription_wait'],savedBeforeCompletion:2,uploadsBeforeCompletion:2,completed:1,retired:true,panelClosed:true});
 });
+
+test('a failed ready post-ASR response must not hold later original uploads',async t=>{
+ const f=await workspace(t,{count:0}),{page,user}=f,recordID='20000000-0000-4000-8000-000000000041',assetID='20000000-0000-4000-8000-000000000042',jobID='20000000-0000-4000-8000-000000000043';
+ f.records.push({id:recordID,user_id:user.id,text:'Synthetic caption already saved.',kind:'audio',version:2,assets:[{id:assetID,mime_type:'audio/wav'}],meta:{text_layer:'original_text',transcript:{text:'Synthetic spoken words.',derived:true}}});
+ await page.evaluate(async()=>{window.ProbeOutbox=(await import('/outbox.mjs')).Outbox;});
+ await f.context.setOffline(true);
+ let feedbackCalls=0;const feedback=[];
+ await page.route('**/api/v1/records/'+recordID+'/feedback',route=>{feedbackCalls++;feedback.push({body:route.request().postDataJSON(),key:route.request().headers()['idempotency-key']});return route.fulfill({status:502,json:{error:{code:'synthetic_response_outage',message:'Synthetic feedback-only outage.',retryable:true}}});});
+ await page.evaluate(async({user,recordID,assetID,jobID})=>{
+  const box=new ProbeOutbox();
+  await box.enqueue(user.id,{id:recordID,key:crypto.randomUUID(),kind:'record',body:{id:recordID,text:'Synthetic caption already saved.',kind:'audio',assets:[{id:assetID,mime_type:'audio/wav'}]},transcriptionRequested:true,transcriptionAssetIDs:[assetID],askFeedback:true});
+  await box.acknowledge(user.id,recordID,{id:recordID,version:1});
+  const job={id:jobID,record_id:recordID,asset_ids:[assetID],expected_version:1,status:'processing'};
+  await box.transcriptionAdmitted(user.id,recordID,{record:{id:recordID,version:1},job});
+  await box.transcriptionProgress(user.id,recordID,{record:{id:recordID,version:2},job:{...job,status:'complete'}});
+  await new Promise(resolve=>setTimeout(resolve,5));
+  const id=crypto.randomUUID();
+  await box.enqueue(user.id,{id,key:crypto.randomUUID(),kind:'record',body:{id,text:'Synthetic later original.',kind:'image'},media:[{id:crypto.randomUUID(),key:crypto.randomUUID(),filename:'Synthetic.png',mime:'image/png',blob:new Blob(['Synthetic image original.'])}]});
+ },{user,recordID,assetID,jobID});
+ await f.context.setOffline(false);
+ for(let i=0;i<100&&feedbackCalls<2;i++)await new Promise(resolve=>setTimeout(resolve,50));
+ const state=await page.evaluate(async user=>{const {Outbox}=await import('/outbox.mjs');return(await new Outbox().list(user.id)).map(item=>({stage:item.stage,status:item.status,text:item.body.text}));},user);
+ assert.ok(feedbackCalls>=2,'probe must observe the frozen response retry');
+ assert.equal(f.uploads.length,1,'An already-saved optional response must not prevent an independent original from uploading.');
+ assert.equal(f.records.length,2);assert.equal(state.length,1);assert.equal(state[0].stage,'feedback');
+ assert.deepEqual(feedback[0].body,{expected_version:2,include_transcript:true});assert.deepEqual(feedback[0],feedback[1]);
+});

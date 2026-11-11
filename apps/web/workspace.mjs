@@ -1163,7 +1163,9 @@ async function flushOutbox() {
   let recordsChanged = false, messagesChanged = false;
   try {
     const items = await outbox.list(owner);
-    for (const item of items.filter(entry => entry.status === 'pending').sort((a,b)=>Number(a.stage==='transcription_wait')-Number(b.stage==='transcription_wait')).slice(0, 10)) {
+    // Save originals before optional work on records already acknowledged. The
+    // stable sort preserves the causal order of unsaved conversation messages.
+    for (const item of items.filter(entry => entry.status === 'pending').sort((a,b)=>Number(a.stage!=='pending')-Number(b.stage!=='pending')).slice(0, 10)) {
       if (!state.user || state.epoch !== epoch || !navigator.onLine) break;
       let accountAcknowledged = ['feedback','transcription','transcription_wait','transcription_review'].includes(item.stage);
       try {
@@ -1217,7 +1219,10 @@ async function flushOutbox() {
         if (!retryable && !error.code?.startsWith('outbox_')) await outbox.block(owner, item.id, error);
         if (item.id === state.lastCapturedId && $('#captureStatus') && !accountAcknowledged) $('#captureStatus').textContent = retryable ? 'Saved on this device · queued for sync. Account save not confirmed; retries reuse the same save ID.' : 'Saved on this device · sync blocked. Open the outbox to retry or export the original.';
         if (item.id === state.lastMessageId && $('#chatStatus') && !accountAcknowledged) $('#chatStatus').textContent = retryable ? 'Saved on this device · queued for sync.' : 'Saved on this device · sync blocked. Open the outbox to retry or export.';
-        if (retryable || error.code?.startsWith('outbox_')) break;
+        if (retryable || error.code?.startsWith('outbox_')) {
+          if(item.kind==='record'&&accountAcknowledged)continue;
+          break;
+        }
       }
     }
   } catch { /* A failed read never removes or publishes a queued original. */ }
