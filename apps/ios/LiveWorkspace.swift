@@ -504,7 +504,7 @@ struct AccountWorkspace: View {
       case .agentSpace: TormieAgentSpace(store: store, agentID: tab == 1 ? store.selectedConversationAgentID : "tormie")
       case .conversationAgents:
         ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = .agentSpace })
-          .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+          .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
       case .connections: AgentConnectionsSheet(store: store)
       case .captureDrafts: CaptureDraftLibrary(store: store)
       case .search:
@@ -669,9 +669,9 @@ struct AccountWorkspace: View {
     stopVoiceForNavigation(); remindedRecord = next
   }
   private func headerSymbol(_ symbol: String) -> some View {
-    Circle().fill(.clear).frame(width: 34, height: 34)
-      .glassEffect(.regular, in: .circle)
-      .overlay { Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(liveInk) }
+    Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(liveInk)
+      .frame(width: 34, height: 34)
+      .glassEffect(.regular.interactive(), in: .circle)
       .frame(width: 44, height: 44).contentShape(Rectangle())
   }
   @ViewBuilder private var attachmentActions: some View {
