@@ -35,3 +35,39 @@ test('stale restore retains exact cycle and key on retry; owner switch closes Tr
 
 test('a definite stale deletion retires that attempt; only a later explicit Delete receives a new key',async t=>{const page=await fixture(t);await page.evaluate(()=>fail='Offline');await page.locator('#delete').click();await page.waitForFunction(()=>calls.length===1&&errors.length===1);await page.evaluate(()=>{fail='Stale deletion';failureCode='stale_deletion';});await page.locator('#delete').click();await page.waitForFunction(()=>errors.length===2);assert.equal(await page.evaluate(()=>calls[0].options.idempotencyKey===calls[1].options.idempotencyKey),true);assert.equal(await page.evaluate(()=>calls.length),2,'no automatic replacement deletion');assert.equal(await page.evaluate(()=>conflicts),1);await page.evaluate(()=>{fail='';failureCode='';});await page.locator('#delete').click();await page.locator('.record-trash-notice').waitFor();assert.equal(await page.evaluate(()=>calls[1].options.idempotencyKey!==calls[2].options.idempotencyKey),true);});
 test('keyboard Restore stays on the same deletion when a refresh removes the row above it',async t=>{const page=await fixture(t);await page.evaluate(()=>{rows=['A','B','C'].map((label,index)=>({...note,id:'10000000-0000-4000-8000-00000000000'+(index+1),text:'Synthetic '+label,deleted_at:'2026-11-11T00:00:00.000Z',expires_at:'2026-11-18T00:00:00.000Z'}));});await page.locator('#trash').click();const buttons=page.getByRole('button',{name:'Restore',exact:true});await buttons.nth(1).focus();await page.evaluate(()=>{pending=true;void trash.refresh();});await page.waitForFunction(()=>typeof release==='function');await page.evaluate(()=>{rows.shift();pending=null;release();});await page.waitForFunction(()=>document.querySelectorAll('[data-restore]').length===2);assert.match(await page.evaluate(()=>document.activeElement.closest('article')?.innerText),/Synthetic B/);await page.keyboard.press('Enter');await page.waitForFunction(()=>restored.length===1);assert.equal(await page.evaluate(()=>restored[0].id),'10000000-0000-4000-8000-000000000002');});
+
+test('embedded Trash filters all pages by text, original media and expiry and clears filters without losing notes',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(async()=>{
+  trash.dispose();const root=document.createElement('main');root.id='page';document.body.append(root);
+  const {createRecordTrash}=await import('/record-trash.mjs');
+  const expiry=days=>new Date(Date.now()+days*86400000).toISOString();
+  const base={...note,deleted_at:new Date().toISOString()};
+  const first=[{...base,id:'text',text:'Synthetic cafe words',expires_at:expiry(6),assets:[]}];
+  const second=[{...base,id:'voice',text:'Synthetic café voice',expires_at:expiry(.5),assets:[{mime_type:'audio/m4a'},{mime_type:'image/png'}]},{...base,id:'photo',text:'Synthetic photo',expires_at:expiry(2),assets:[{mime_type:'image/png',filename:'synthetic-afternoon.png'}]}];
+  window.pageCalls=[];
+  trash=createRecordTrash({getOwner:()=>owner,request:async path=>{pageCalls.push(path);return path.includes('cursor=')?{records:second,total:3,next_cursor:null}:{records:first,total:3,next_cursor:'second'};}});
+  await trash.open({root});
+ });
+ assert.equal(await page.getByRole('dialog').count(),0);
+ const surface=page.locator('.record-trash-page');
+ await surface.getByRole('searchbox',{name:'Search deleted notes'}).fill('CAFÉ');
+ await surface.getByRole('button',{name:'Voice',exact:true}).click();
+ await surface.getByLabel('Recovery deadline').selectOption('day');
+ await surface.getByText('Synthetic café voice',{exact:true}).waitFor();
+ assert.equal(await surface.locator('[data-restore]').count(),1);
+ assert.equal(await page.evaluate(()=>pageCalls.some(path=>path.includes('cursor=second'))),true);
+ await surface.getByRole('button',{name:'Photos',exact:true}).click();
+ assert.equal(await surface.locator('[data-restore]').count(),1,'mixed original media matches either type');
+ await surface.getByRole('searchbox').fill('No synthetic match');
+ await surface.getByText('No notes match these filters.',{exact:true}).waitFor();
+ await surface.getByRole('button',{name:'Clear filters',exact:true}).click();
+ assert.equal(await surface.locator('[data-restore]').count(),3);
+ await surface.getByLabel('Sort deleted notes').selectOption('expiry');
+ assert.equal(await surface.locator('[data-restore]').first().getAttribute('data-restore-id'),'voice');
+ await surface.getByRole('searchbox').fill('afternoon.png');
+ assert.equal(await surface.locator('[data-restore]').first().getAttribute('data-restore-id'),'photo');
+ await page.setViewportSize({width:390,height:720});
+ assert.equal(await surface.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+ await page.evaluate(()=>{owner='B:2';});await surface.waitFor({state:'detached'});
+});

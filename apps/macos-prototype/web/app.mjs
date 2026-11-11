@@ -566,9 +566,12 @@ function render() {
   if (!app.selectedRecord) app.selectedRecord = app.state.records[0]?.id;
   // Equal markup can still contain a dirty textarea value after a thread switch.
   const replyInput=$('#reply');if(replyInput&&replyInput.value!==app.reply)replyInput.value=app.reply;
-  const content = app.page==='chat'?directChatPage():app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'library' ? libraryPage({...app.state,capabilityBusy:app.capabilityBusy}, app.libraryView) : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
+  const trashSurface=document.querySelector('.record-trash-page');
+  if(app.page==='trash')trashSurface?.remove();else recordTrash.close();
+  const content = app.page==='trash'?'<div id="trash-page" class="trash-page-host"></div>':app.page==='chat'?directChatPage():app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'library' ? libraryPage({...app.state,capabilityBusy:app.capabilityBusy}, app.libraryView) : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
   reconcileVoiceDOM($('#app'),topbar() + '<main data-capture-position="pinned" class="shell desktop-surface '+(app.quickNote?'quick-note':'')+'">'+sidebar()+'<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin="60" aria-valuemax="360" aria-valuenow="252" tabindex="0" style="position:absolute"></div><button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sidebar"></button><div class="workspace '+(app.hideInspector?'':'discussion-open')+'">'+content+'<div id="discussion-resize" class="discussion-resize" data-discussion-resize role="separator" aria-label="Resize notes and AI" aria-orientation="vertical" tabindex="0" hidden></div><button class="discussion-scrim" data-discussion-scrim aria-label="Back to notes" hidden></button></div></main>');
   syncVoiceRecords();
+  if(app.page==='trash')void recordTrash.open({root:$('#trash-page')});
   captureEditor.mount($('#capture-slot')||document.querySelector('.capture-dock .capture-editor'), { key: app.state.workspaceKey, generation: app.state.account.generation }, app.capture);
   sidebarLayout.attach(document.querySelector('.shell'));
   captureLayout.attach(document.querySelector('.shell'));
@@ -589,7 +592,7 @@ function render() {
   refreshRouting(); refreshMentionPicker();
   renderModal();
   if (focusId && (app.modal?.type!=='source'||focused?.closest?.('#overlay')) && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
-  if (focused?.isConnected && focused.closest?.('#overlay')) focused.focus({preventScroll:true});
+  if (focused?.isConnected && (focused.closest?.('#overlay')||focused.closest?.('.record-trash-page'))) focused.focus({preventScroll:true});
   for (const [id,top] of textareaScrolls) { const el=document.getElementById(id); if(el) el.scrollTop=top; }
   scheduleRecordContinuation();
 }
@@ -987,7 +990,6 @@ document.addEventListener('click', async event => {
     if (action === 'share-note') {const value=findRecord(control.dataset.id);if(value)accountWorkspace().shareNote(value);return;}
     if(action==='nav'&&control.dataset.page==='tags'){app.page='records';tagNavigation.toggle();return;}
     if (action === 'nav' && ['conversation','account-agent'].includes(control.dataset.page)) {await openAccountWorkspace(control.dataset.page==='conversation'?'conversation':control.dataset.page==='account-agent'?'agent':'records');return;}
-    if(action==='nav'&&control.dataset.page==='trash'){await recordTrash.open();return;}
     if (action === 'nav') { if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
     if(action==='agent-chat')await openAgentChat(control.dataset.id||app.selectedAgent);
     if(action==='connect-harness')startSetup(null,control.dataset.kind);
