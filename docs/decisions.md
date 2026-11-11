@@ -201,3 +201,7 @@ Implementation choices: original paper-world 3D storytelling over accessible HTM
 ## 2026-11-08 — Native record writing and deliberate context
 
 The owner requested reachable search, quieter Markdown cards and in-place live Markdown writing with image and current-location input. The native implementation retains exact Markdown as the editable original, uses a restrained reading projection, preserves original files and keeps unsent writing in the account-owned local cache. Location is a deliberate one-shot input with visible coordinates, time and uncertainty; no passive collection or new automatic model authority is granted. Implementation choices, limitations and verification are in [the writing record](native-writing-2026-11-08.md).
+
+## 2026-11-11 — Mac Agent work hierarchy
+
+The owner approved implementation of the proposed design mechanisms drawn from the locally inspected CrommaCode application: restrained raised selections, adjacent identity and real state, and compact expandable work evidence. Implementation extends the existing Mac Notes/Conversation interface, preserves its typography and folded-paper identity, and groups evidence as Sources, Activity and Results. It reuses exact-argument tool approval and the existing source/result readers; no provider availability or task completion is invented. See [the local implementation and acceptance record](macos-agent-work-refinement-2026-11-11.md). This does not authorize a production release or copying the reference's artwork, branding or code.

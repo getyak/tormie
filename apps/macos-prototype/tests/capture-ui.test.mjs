@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createCaptureEditor } from '../web/capture-editor.mjs';
 import { markdown } from '../web/markdown.mjs';
 import * as mentions from '../web/mentions.mjs';
+import { workCard, workIdentity, sourceSnapshot, workSources } from '../web/work-card.mjs';
 import { agentReadiness } from '../web/agent-readiness.mjs';
 
 // Execute the real client event handlers in a DOM-free harness. No browser, account
@@ -17,7 +18,7 @@ function surface(search = '') {
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
     querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:elements.find(element=>'#'+element.id===selector)||save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
-  const context = vm.createContext({document,window,createCaptureEditor,...mentions,agentReadiness,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
+  const context = vm.createContext({document,window,createCaptureEditor,...mentions,agentReadiness,workCard,workIdentity,sourceSnapshot,workSources,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,requestAnimationFrame:fn=>frames.push(fn)});
   let source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8').replace(/^import .+;\n/gm,'');
   source=source.slice(0,source.lastIndexOf('\nrender();\ntry { const bootstrap'));
   vm.runInContext(source,context);

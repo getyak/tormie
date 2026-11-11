@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { chromium, webkit } from 'playwright';
 
@@ -27,6 +27,7 @@ async function fixture(t, engine = chromium) {
     if(path==='/api/records/page'){const query=new URL(req.url()).searchParams.get('q')||'';return route.fulfill({json:{revision:state.recordsRevision,records:state.records.filter(note=>note.text.toLowerCase().includes(query.toLowerCase())),nextOffset:null}});}
     if(path==='/api/events')return route.fulfill({contentType:'text/event-stream',body:': synthetic\n\n'});
     if(path==='/api/records/view')return route.fulfill({json:{revision:'initial',records:state.records,earlier:[],nextOffset:null}});
+    if(path==='/wave.png')return route.fulfill({body:await readFile(new URL('../../../design/assets/tormie/wave.png',import.meta.url)),contentType:'image/png'});
     let file;
     if(path.startsWith('/vendor/vditor/'))file=new URL('../../../node_modules/vditor/'+path.slice(15),import.meta.url);
     else if(path.startsWith('/vendor/markdown-it/'))file=new URL('../../../node_modules/markdown-it/'+path.slice(20),import.meta.url);
@@ -37,6 +38,130 @@ async function fixture(t, engine = chromium) {
   return {page,errors,mutations,old,state};
 }
 
+for(const engine of [chromium,webkit])test(`${engine.name()}: work evidence stays collapsed, versioned and stable while a run changes`,async t=>{
+  const {page,state,errors,mutations,old}=await fixture(t,engine);
+  const card=page.locator('[data-record-run="completed"]');
+  const sources=card.locator('details.work-sources');
+  assert.equal(await sources.count(),1);
+  assert.equal(await sources.getAttribute('open'),null);
+  assert.equal(await card.locator('details.work-activity').getAttribute('open'),null);
+  assert.equal(await page.locator('[data-record="ordinary"] .record-work').count(),0);
+  await sources.locator('summary').click();
+  await sources.getByText('Derived transcript · version 1',{exact:true}).waitFor();
+  await sources.getByText(old,{exact:true}).waitFor();
+  const inspect=sources.getByRole('button',{name:'Inspect source',exact:true});
+  await inspect.click();
+  await page.getByRole('dialog',{name:'Source for this result'}).waitFor();
+  await page.getByRole('button',{name:'Back to note',exact:true}).click();
+  assert.equal(await inspect.evaluate(node=>node===document.activeElement),true);
+  const next=structuredClone(state);next.recordsRevision='next';next.records[0].text='Newer synthetic text which must not replace the source.';next.records[0].version=3;
+  await page.evaluate(next=>window.emitSyntheticState(next),next);
+  assert.notEqual(await sources.getAttribute('open'),null);
+  assert.equal(await inspect.evaluate(node=>node===document.activeElement),true);
+  await sources.getByText(old,{exact:true}).waitFor();
+  await page.setViewportSize({width:720,height:720});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+});
+
+for(const engine of [chromium,webkit])test(`${engine.name()}: work card exposes exact approval and retains uncertain service evidence`,async t=>{
+  const {page,state,errors,mutations}=await fixture(t,engine);
+  const next=structuredClone(state),run=next.runs[1];
+  run.status='awaiting_approval';
+  run.toolRequests=[{id:'request',status:'awaiting_approval',connectionName:'Web search',name:'web_search',arguments:{queries:['synthetic paper interfaces']}}];
+  await page.evaluate(next=>window.emitSyntheticState(next),next);
+  const card=page.locator('[data-record-run="working"]');
+  await card.getByRole('button',{name:'Review tool call',exact:true}).click();
+  const approvalDialog=page.getByRole('dialog',{name:'Allow this tool?'});
+  assert.equal(await approvalDialog.evaluate(node=>node.contains(document.activeElement)),true);
+  await approvalDialog.getByLabel('Exact tool arguments').focus();
+  await page.evaluate(next=>window.emitSyntheticState(next),next);
+  assert.equal(await approvalDialog.getByLabel('Exact tool arguments').evaluate(node=>node===document.activeElement),true);
+  for(let index=0;index<5;index++){await page.keyboard.press('Tab');assert.equal(await approvalDialog.evaluate(node=>node.contains(document.activeElement)),true);}
+  await page.getByLabel('Exact tool arguments').getByText('synthetic paper interfaces',{exact:false}).waitFor();
+  assert.deepEqual(mutations,[],'opening the approval dialog must not dispatch or decide the request');
+  await page.keyboard.press('Escape');
+  run.status='interrupted';run.error='The result could not be confirmed.';run.toolRequests[0].status='uncertain';
+  await page.evaluate(next=>window.emitSyntheticState(next),next);
+  await card.getByText('Needs checking',{exact:true}).waitFor();
+  await card.locator('details.work-activity > summary').click();
+  await card.getByText('Outcome needs checking',{exact:true}).waitFor();
+  const calls=card.locator('.cap-receipts');
+  await calls.locator(':scope > summary').click();
+  await page.evaluate(next=>window.emitSyntheticState(next),next);
+  assert.equal(await calls.getAttribute('open'),null,'a manually closed receipt stays closed on updates');
+  await calls.locator(':scope > summary').click();
+  const args=calls.locator('details[data-keep^="receipt-arguments-"]');
+  await args.locator('summary').click();await args.locator('summary').focus();
+  await page.evaluate(next=>window.emitSyntheticState(next),next);
+  assert.notEqual(await args.getAttribute('open'),null,'expanded exact arguments stay open on updates');
+  assert.equal(await args.locator('summary').evaluate(node=>node===document.activeElement),true);
+  assert.equal(await card.getByText('Completed',{exact:true}).count(),0);
+  assert.equal(await card.getByRole('button',{name:'Review tool call',exact:true}).count(),0);
+  assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+});
+
+test('Mac work layout keeps long identities, decisions and evidence readable in a narrow window',async t=>{
+  const {page,state,errors,mutations}=await fixture(t);
+  state.agents[0]={...state.agents[0],kind:'tormie',name:'Tormie',accountSetup:{status:'ready'}};
+  state.agents[1].name='A very long research companion name';
+  state.records[0].text='A thought after the morning walk\n\n把灵感先记下来，晚一点再回头整理。\n\nI want to turn these scattered notes into a short reading plan.';
+  state.runs[1].status='awaiting_approval';
+  state.runs[1].toolRequests=[{id:'web',status:'awaiting_approval',connectionName:'DeepSeek web search',name:'web_search',arguments:{queries:['synthetic reading plan']}}];
+  await page.evaluate(next=>window.emitSyntheticState(next),state);
+  await page.locator('.agent-nav-state').getByText('Needs your approval',{exact:true}).waitFor();
+  const shots=process.env.TORMIE_UI_EVIDENCE;
+  if(shots){await mkdir(shots,{recursive:true});await page.screenshot({path:shots+'/work-desktop.png'});}
+  await page.setViewportSize({width:720,height:760});
+  const card=page.locator('[data-record-run="working"]');
+  await card.locator('.work-sources > summary').click();
+  const review=card.getByRole('button',{name:'Review tool call',exact:true});await review.scrollIntoViewIfNeeded();
+  const box=await review.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=720);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  if(shots)await page.screenshot({path:shots+'/work-narrow.png'});
+  await review.click();await page.getByRole('dialog',{name:'Allow this tool?'}).waitFor();
+  const approvalColors=await page.getByRole('button',{name:'Allow once',exact:true}).evaluate(node=>({ink:getComputedStyle(node).color,paper:getComputedStyle(node).backgroundColor}));
+  assert.notEqual(approvalColors.ink,approvalColors.paper,'the approval label must remain visible on its primary surface');
+  if(shots)await page.screenshot({path:shots+'/work-approval.png'});
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1200,height:820});
+  const complete=page.locator('[data-record-run="completed"]');
+  await complete.getByRole('button',{name:'Read result',exact:true}).click();
+  await page.getByRole('dialog',{name:'A result from Tormie'}).waitFor();
+  if(shots)await page.screenshot({path:shots+'/work-result.png'});
+  assert.equal(await page.title(),'Tormie');
+  assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+});
+
+test('delegated work lists every selected excerpt without presenting it as a full original',async t=>{
+  const {page,state,mutations,errors}=await fixture(t);
+  state.runs[1].delegation={id:'task',sources:[{record_id:'note',version:1,quote:'First synthetic selected excerpt.'},{record_id:'ordinary',version:1,quote:'Second synthetic selected excerpt.'}]};
+  await page.evaluate(next=>window.emitSyntheticState(next),state);
+  const sources=page.locator('[data-record-run="working"] details.work-sources');
+  await sources.getByText('2 selected excerpts',{exact:true}).waitFor();
+  await sources.locator('summary').click();
+  await sources.getByText('Second synthetic selected excerpt.',{exact:true}).waitFor();
+  await sources.getByRole('button',{name:'Inspect source',exact:true}).nth(1).click();
+  await page.getByRole('dialog',{name:'Source for this result'}).getByText('Selected excerpt · version 1 · Synthetic example',{exact:true}).waitFor();
+  await page.locator('.source-original').getByText('Second synthetic selected excerpt.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.source-original').getByText('Synthetic current version.',{exact:true}).count(),0);
+  assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+});
+
+for(const engine of [chromium,webkit])test(`${engine.name()}: result source links remain in the modal keyboard order`,async t=>{
+  const {page,state,errors,mutations}=await fixture(t,engine);
+  state.runs[0].text='A synthetic result with [a source](https://example.com/synthetic).';
+  await page.evaluate(next=>window.emitSyntheticState(next),state);
+  await page.locator('[data-record-run="completed"]').getByRole('button',{name:'Read result',exact:true}).click();
+  const modal=page.getByRole('dialog',{name:'A result from Pi'});
+  await modal.getByRole('button',{name:'Close dialog',exact:true}).focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await modal.getByRole('link',{name:'a source',exact:true}).evaluate(node=>node===document.activeElement),true,await page.evaluate(()=>document.activeElement.outerHTML));
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await modal.getByRole('button',{name:'Close dialog',exact:true}).evaluate(node=>node===document.activeElement),true);
+  assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+});
+
 for(const engine of [chromium,webkit])test(`${engine.name()}: Mac result reading preserves both Agent relationships, source versions and the writing draft`,async t=>{
   const {page,errors,mutations,old,state}=await fixture(t,engine);
   assert.equal(await page.locator('[data-action="save-record"]').innerText(),'Save');
@@ -45,7 +170,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: Mac result reading
   assert.equal(await card.locator('.record-work-item').count(),2);
   assert.equal(await page.locator('[data-record="ordinary"] .record-work').count(),0);
   await card.getByText('Based on version 1',{exact:true}).waitFor();
-  await card.getByText('Reading selected sources',{exact:true}).waitFor();
+  await card.locator('.feedback-preview').getByText('Reading selected sources',{exact:true}).waitFor();
   const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic unsent writing draft.');
   await editor.evaluate(node=>{window.retainedCapture=node;});
   const entrance=card.getByRole('button',{name:'Read result',exact:true});await entrance.click();
