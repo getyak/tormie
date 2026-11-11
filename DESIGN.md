@@ -214,3 +214,7 @@ The owner's latest request makes bottom-toolbar holds enter a distinct recording
 ## October 31 conversational first use
 
 First-use onboarding lives in the actual Chat surface as brief, labeled Tormie guidance and deliberate action cards. Keep ordinary conversation available and first-record saving explicit. Optional remote-service connections use dedicated credential/authorization surfaces, then return to the same context. Only real capability discovery earns Connected. Preserve the current page when finishing; normal fresh sessions subsequently open Records. The guide can be skipped and deliberately reopened. See the [delivery boundaries](docs/onboarding-and-connections-2026-10-31.md).
+
+## November 11 recoverable note deletion
+
+Delete in a saved note's existing actions moves it directly into Trash without a confirmation dialog. After acknowledgment, show a restrained bottom notification with Undo for six seconds: “Deleted. Recover from Trash within 7 days.” Only the latest deletion owns that transient notification. Trash remains reachable through normal navigation and offers Restore for each retained note; earlier deletions do not require stacked notifications. Preserve the reading context and current draft through both operations. Show real pending, failure, expiry and conflict states; a failed request must not claim deletion or restoration. Use native semantic actions and the existing shared browser styling. See [the delivery record](docs/record-trash-2026-11-11.md).

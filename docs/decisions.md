@@ -209,3 +209,7 @@ Implementation choices: original paper-world 3D storytelling over accessible HTM
 ## 2026-11-08 — Native record writing and deliberate context
 
 The owner requested reachable search, quieter Markdown cards and in-place live Markdown writing with image and current-location input. The native implementation retains exact Markdown as the editable original, uses a restrained reading projection, preserves original files and keeps unsent writing in the account-owned local cache. Location is a deliberate one-shot input with visible coordinates, time and uncertainty; no passive collection or new automatic model authority is granted. Implementation choices, limitations and verification are in [the writing record](native-writing-2026-11-08.md).
+
+## 2026-11-11 — Immediate deletion and seven-day Trash
+
+The owner requested deletion without a confirmation prompt, a bottom Undo notification and a recoverable Trash entry across Web, Mac and iOS/iPadOS. The retention window is seven days per deletion. Restore preserves original identity, files and versions. Old Undo requests are bound to their exact deletion cycle; restoring does not silently enable AI or transcription. The owner separately approved this change for the existing Private Preview TestFlight audience. Implementation, deployed-service acceptance, test limits and client distribution evidence are in [the delivery record](record-trash-2026-11-11.md).

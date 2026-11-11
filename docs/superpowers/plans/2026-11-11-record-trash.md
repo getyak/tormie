@@ -31,9 +31,9 @@
 
 **Interfaces:** Produce the API contract in the spec, deletion ledger, `listTrashedRecords`, `restoreRecord`, periodic expiry worker and safe original cleanup. Retain old Delete compatibility.
 
-- [ ] Add failing synthetic lifecycle, deadline/cycle, owner, receipt, sync and cleanup tests.
-- [ ] Implement and verify ledger-backed deletion/restore, pagination and expiry.
-- [ ] Expose capabilities and routes with existing auth/scope guards; document the active API.
+- [x] Add failing synthetic lifecycle, deadline/cycle, owner, receipt, sync and cleanup tests.
+- [x] Implement and verify ledger-backed deletion/restore, pagination and expiry.
+- [x] Expose capabilities and routes with existing auth/scope guards; document the active API.
 
 ## Task 2: Shared browser and Mac delivery
 
@@ -41,11 +41,11 @@
 
 **Interfaces:** Consume Task 1's frozen API contract. Extend Mac account allowlist/proxy routes as needed. Mac ordinary Delete currently uses its own local route and `expectedVersion`/`receipt`; translate to the service contract while preserving stable retry ownership. The current automatic continuation fix must remain intact.
 
-- [ ] Read the spec and existing product/design/account boundaries; create a short report outside Git.
-- [ ] Add failing behavior tests for direct deletion, six-second bottom Undo, Trash Restore, failed/stale operations, owner switches and local examples.
-- [ ] Implement normal navigation to Trash on shared Web/Mac surfaces, no-confirm Delete and exact-cycle Undo/Restore. Preserve current drafts, selections, media and source boundaries. A shared browser Trash module is preferred over forks.
-- [ ] Reconcile restored same-version records in the Mac cache, clear local hidden/deleted markers only for authoritative restored data, and preserve local-only example Trash across restart. Cleanup local examples after seven days.
-- [ ] Package any new common assets through the existing Mac build and static-server allowlists. Run targeted browser/Mac tests. Do not run the full repository suite concurrently with other tasks or deploy/restart the user's apps.
+- [x] Read the spec and existing product/design/account boundaries; create a short report outside Git.
+- [x] Add failing behavior tests for direct deletion, six-second bottom Undo, Trash Restore, failed/stale operations, owner switches and local examples.
+- [x] Implement normal navigation to Trash on shared Web/Mac surfaces, no-confirm Delete and exact-cycle Undo/Restore. Preserve current drafts, selections, media and source boundaries. A shared browser Trash module is preferred over forks.
+- [x] Reconcile restored same-version records in the Mac cache, clear local hidden/deleted markers only for authoritative restored data, and preserve local-only example Trash across restart. Cleanup local examples after seven days.
+- [x] Package any new common assets through the existing Mac build and static-server allowlists. Run targeted browser/Mac tests. Do not run the full repository suite concurrently with other tasks or deploy/restart the user's apps.
 
 ## Task 3: Native SwiftUI delivery
 
@@ -53,15 +53,17 @@
 
 **Interfaces:** Consume Task 1's API contract. Native currently lacks record Delete UI. Add it to the existing note action menu and Trash to normal navigation. Native service errors, generation/account ownership and local feed snapshots retain their existing contracts.
 
-- [ ] Read the spec and existing product/design/account boundaries; create a short report outside Git.
-- [ ] Add failing native tests for deletion receipt/Undo ownership, restore same-version sync, expiry, stale account and error retention.
-- [ ] Implement direct saved-note Delete, six-second bottom notification with Undo and accessible native Trash list/Restore. Preserve pending original captures and drafts; do not advertise success before acknowledgment.
-- [ ] Gate controls on actual `record_trash` capability; no fake local deletion against old services. Add stable request identities and exact `expected_deleted_at` restore validation.
-- [ ] Run relevant Swift assertions and simulator build, using existing shared build locks and `product-qa` only if actual account UI work is needed. Do not publish or replace the designated test installation without coordination. Do not run the full repository suite.
+- [x] Read the spec and existing product/design/account boundaries; create a short report outside Git.
+- [x] Add failing native tests for deletion receipt/Undo ownership, restore same-version sync, expiry, stale account and error retention.
+- [x] Implement direct saved-note Delete, six-second bottom notification with Undo and accessible native Trash list/Restore. Preserve pending original captures and drafts; do not advertise success before acknowledgment.
+- [x] Gate controls on actual `record_trash` capability; no fake local deletion against old services. Add stable request identities and exact `expected_deleted_at` restore validation.
+- [x] Run relevant Swift assertions and simulator build, using existing shared build locks and `product-qa` only if actual account UI work is needed. Do not publish or replace the designated test installation without coordination. Do not run the full repository suite.
 
 ## Task 4: Integrated review and delivery (primary agent)
 
-- [ ] Review all task diffs and run independent whole-branch review against the spec; resolve material findings.
-- [ ] Run required repository checks and full tests once, plus combined native/simulator evidence.
-- [ ] Exercise the actual service with a few isolated synthetic test-account notes only after identity proof. Verify cleanup/restore and other-client synchronization without printing originals or credentials.
-- [ ] Prepare/install appropriate local Mac changes while preserving unrelated work, document actual release boundaries and report any remaining deployment/distribution gate honestly.
+- [x] Review all task diffs and run independent whole-branch review against the spec; resolve material findings.
+- [x] Run required repository checks and full tests once, plus combined native/simulator evidence.
+- [x] Exercise the actual service with a few isolated synthetic test-account notes only after identity proof. Verify cleanup/restore and other-client synchronization without printing originals or credentials.
+- [x] Prepare/install appropriate local Mac changes while preserving unrelated work, document actual release boundaries and report any remaining deployment/distribution gate honestly.
+
+Actual implementation, environment-specific failures/rechecks and release boundaries are recorded in [the delivery record](../../record-trash-2026-11-11.md).
