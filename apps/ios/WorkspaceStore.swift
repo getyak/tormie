@@ -22,7 +22,19 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var discoveringConfiguration = false
   var session: ServiceSession?
   private(set) var restoringSession = true
-  var state: CachedWorkspace?
+  // The durable account snapshot is not a UI dependency. Publish only the
+  // collection that actually changed; cursor and draft commits stay invisible
+  // to both reading surfaces.
+  @ObservationIgnored var state: CachedWorkspace? {
+    didSet { publishWorkspace(state, replacing: oldValue) }
+  }
+  private(set) var identity: WorkspaceIdentity?
+  private(set) var records: [ServiceRecord] = []
+  private(set) var messages: [ServiceMessage] = []
+  private(set) var pending: [QueuedCapture] = []
+  private(set) var pendingMessages: [QueuedMessage] = []
+  private(set) var captureDrafts: [QueuedCapture] = []
+  private(set) var unsentMessageDrafts: [QueuedMessage] = []
   private(set) var recordFeed = RecordFeedSnapshot.empty
   let recordTagScope = RecordTagScope()
   var error: String?
@@ -85,7 +97,7 @@ private struct SavedVoiceTextKey: Hashable {
   var aiAfterCapture =
     UserDefaults.standard.object(forKey: "tormie.live.capture-ai") as? Bool ?? true
   var transcribeNewVoice = UserDefaults.standard.object(forKey: "tormie.voice.transcribe") as? Bool ?? true
-  var voiceCaptionContextKey: String { (state?.identity.storageKey ?? "") + "|" + String(config?.voice?.liveCaptions == true) }
+  var voiceCaptionContextKey: String { (identity?.storageKey ?? "") + "|" + String(config?.voice?.liveCaptions == true) }
   var canTranscribeVoice: Bool { config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
   var activeRuns: Set<String> = []
   private(set) var toolRuns: [String: ServiceRun] = [:]
@@ -186,23 +198,28 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var captureDeliveryTask: Task<Void, Never>?
   @ObservationIgnored private var syncPaused = false
   @ObservationIgnored private var pollTasks: [String: Task<Void, Never>] = [:]
-  var records: [ServiceRecord] { state?.records ?? [] }
   var hasEarlierRecords: Bool {
     nextRecordCursor != nil && (loadingRecords || recordPageError != nil || totalRecords == 0 || recordFeed.count < totalRecords)
   }
-  var messages: [ServiceMessage] {
-    guard let state else { return [] }
-    guard let primary = state.primaryConversationID else { return state.messages }
-    return state.messages.filter { $0.conversationID == primary || $0.conversationID == nil }
+  private func publishWorkspace(_ next: CachedWorkspace?, replacing previous: CachedWorkspace?) {
+    if identity != next?.identity { identity = next?.identity }
+    if previous?.records != next?.records { records = next?.records ?? [] }
+    if previous?.messages != next?.messages || previous?.primaryConversationID != next?.primaryConversationID {
+      let primary = next?.primaryConversationID
+      let visible = (next?.messages ?? []).filter {
+        primary == nil || $0.conversationID == primary || $0.conversationID == nil
+      }
+      if messages != visible { messages = visible }
+    }
+    if previous?.pending.items != next?.pending.items { pending = next?.pending.items ?? [] }
+    if previous?.pendingMessages != next?.pendingMessages { pendingMessages = next?.pendingMessages ?? [] }
+    if previous?.mediaDrafts != next?.mediaDrafts { captureDrafts = next?.mediaDrafts ?? [] }
+    if previous?.messageDrafts != next?.messageDrafts { unsentMessageDrafts = next?.messageDrafts ?? [] }
   }
-  var pending: [QueuedCapture] { state?.pending.items ?? [] }
-  var pendingMessages: [QueuedMessage] { state?.pendingMessages ?? [] }
   var savedPendingCount: Int {
     pending.filter { !committingCaptures.contains($0.id) }.count
       + pendingMessages.filter { !committingMessages.contains($0.id) }.count
   }
-  var captureDrafts: [QueuedCapture] { state?.mediaDrafts ?? [] }
-  var unsentMessageDrafts: [QueuedMessage] { state?.messageDrafts ?? [] }
   var client: ServiceClient? {
     guard activation == nil else { return nil }
     let snapshot = session, stamp = generation
@@ -1844,7 +1861,7 @@ private struct SavedVoiceTextKey: Hashable {
     messageDraft.utf8.count <= 256_000 && (!messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chatMedia.isEmpty || reference != nil)
   }
   var chatVoiceContext: ChatVoiceContext? {
-    guard chatVoiceActive, !selectingMessages, activation == nil, let owner = state?.identity, let session, let url = URL(string: serverAddress),
+    guard chatVoiceActive, !selectingMessages, activation == nil, let owner = identity, let session, let url = URL(string: serverAddress),
       (try? WorkspaceIdentity(baseURL: url, userID: session.user.id)) == owner else { return nil }
     return ChatVoiceContext(owner: owner, activation: chatVoiceActivation, workspaceGeneration: generation,
       text: messageDraft, reference: reference,

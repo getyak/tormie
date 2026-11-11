@@ -9,7 +9,11 @@ final class WorkspaceInteractionUITests: XCTestCase {
     app.launch()
     if app.buttons["Continue with email"].waitForExistence(timeout: 2) {
       app.buttons["Continue with email"].tap()
-      let email = app.textFields["auth-email"]
+    }
+    // Email-only fixtures show the form directly; provider-enabled services
+    // offer the email entrance first. Both paths use the real sign-in form.
+    let email = app.textFields["auth-email"]
+    if email.waitForExistence(timeout: 3) {
       email.tap(); email.typeText("fluid-simulator@example.invalid")
       let password = app.secureTextFields["auth-password"]
       password.tap(); password.typeText("synthetic-fluid-preview")
@@ -143,6 +147,34 @@ final class WorkspaceInteractionUITests: XCTestCase {
         drag(app, CGVector(dx: 0.5, dy: 0.8), CGVector(dx: 0.5, dy: 0.3))
         drag(app, CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.7))
       }
+    }
+  }
+  func testPagingAndComposerDuringSync() {
+    let app = workspace()
+    expectPage(app, "Records")
+    for _ in 0..<3 {
+      drag(app, CGVector(dx: 0.85, dy: 0.55), CGVector(dx: 0.15, dy: 0.55))
+      expectPage(app, "Conversation")
+      let field = app.descendants(matching: .any).matching(identifier: "message-draft").firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 3))
+      field.tap()
+      let draft = "Synthetic typing while 5000 notes synchronize."
+      field.typeText(draft)
+      XCTAssertEqual(field.value as? String, draft)
+      let attach = app.buttons["chat-attach"]
+      attach.tap()
+      XCTAssertTrue(app.buttons["Close attachments"].waitForExistence(timeout: 2))
+      attach.tap()
+      // Keep the draft through a page round trip, including keyboard dismissal.
+      drag(app, CGVector(dx: 0.15, dy: 0.40), CGVector(dx: 0.85, dy: 0.40))
+      expectPage(app, "Records")
+      drag(app, CGVector(dx: 0.85, dy: 0.55), CGVector(dx: 0.15, dy: 0.55))
+      expectPage(app, "Conversation")
+      XCTAssertEqual(field.value as? String, draft)
+      field.tap()
+      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
+      drag(app, CGVector(dx: 0.15, dy: 0.40), CGVector(dx: 0.85, dy: 0.40))
+      expectPage(app, "Records")
     }
   }
 }

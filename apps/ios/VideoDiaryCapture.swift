@@ -34,7 +34,7 @@ struct VideoDiarySheet: View {
   @State private var permissionDenied = false
   @State private var work: Task<Void, Never>?
   private let storage = VideoDiaryStore.shared
-  private var owner: WorkspaceIdentity? { store.state?.identity }
+  private var owner: WorkspaceIdentity? { store.identity }
   var body: some View {
     NavigationStack {
       ScrollView {

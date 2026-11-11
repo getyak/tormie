@@ -108,7 +108,7 @@ struct ReminderOriginalView<AssetContent: View>: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           if loading { ProgressView("Opening original…") }
-          if let text, store.state?.identity.storageKey == reminder.account.key {
+          if let text, store.identity?.storageKey == reminder.account.key {
             Text("Version \(visibleVersion ?? reminder.version)").font(.caption).foregroundStyle(.secondary)
             Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
             ForEach(assets) { assetContent($0) }
@@ -123,25 +123,25 @@ struct ReminderOriginalView<AssetContent: View>: View {
         }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
       }.navigationTitle("Reminded Record").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        .task(id: store.state?.identity.storageKey) { await load() }
+        .task(id: store.identity?.storageKey) { await load() }
     }
   }
   private func load() async {
     text = nil; assets = []; original = nil; error = nil; loading = true
     defer { loading = false }
-    guard let owner = store.state?.identity, owner.storageKey == reminder.account.key, let client = store.client else {
+    guard let owner = store.identity, owner.storageKey == reminder.account.key, let client = store.client else {
       error = "This reminder belongs to another signed-in account."; return
     }
     do {
       let response = try await client.record(reminder.recordID)
-      guard !Task.isCancelled, store.state?.identity == owner, response.record.id == reminder.recordID else { return }
+      guard !Task.isCancelled, store.identity == owner, response.record.id == reminder.recordID else { return }
       original = response.record
       if response.record.version == reminder.version { text = response.record.text; assets = response.record.assets ?? [] }
       else if let exact = response.versions?.first(where: { $0.version == reminder.version }) { text = exact.text; assets = exact.assets ?? [] }
       else { error = "This saved version is unavailable. Your other originals remain in Records."; return }
       visibleVersion = reminder.version
     } catch {
-      if !Task.isCancelled, store.state?.identity == owner { self.error = "This original is unavailable right now. Check your connection or return to Records." }
+      if !Task.isCancelled, store.identity == owner { self.error = "This original is unavailable right now. Check your connection or return to Records." }
     }
   }
 }

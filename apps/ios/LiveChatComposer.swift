@@ -90,7 +90,7 @@ struct LiveMessageComposer: View {
     }.padding(.horizontal, 12)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.reference?.contextKey)
       .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: attachments)
-      .task(id: store.state?.identity.storageKey) { await store.prepareChatDraft() }
+      .task(id: store.identity?.storageKey) { await store.prepareChatDraft() }
       .task(id: store.voiceCaptionContextKey) { chatVoice.bind(store) }
       .onChange(of: Data(store.messageDraft.utf8)) { _, _ in
         store.scheduleChatDraftSave()
@@ -114,7 +114,7 @@ struct LiveMessageComposer: View {
       }
       .sheet(isPresented: $attachments, onDismiss: {
         let destination = attachmentDestination; attachmentDestination = nil
-        guard pickerOwner == store.state?.identity else { return }
+        guard pickerOwner == store.identity else { return }
         switch destination { case .photos: photos = true; case .files: files = true; case .text: focused = true; case .voice: voice = true; case nil: break }
       }) {
         NativeAttachmentPanel(title: "Add to message", textTitle: "Message", disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
@@ -123,12 +123,12 @@ struct LiveMessageComposer: View {
           text: { attachmentDestination = .text; attachments = false },
           selectRecent: { url, mime in
             let owner = pickerOwner
-            guard owner == store.state?.identity else { return }
-            if await store.stageChatMedia(url, mime: mime), owner == store.state?.identity { attachments = false }
+            guard owner == store.identity else { return }
+            if await store.stageChatMedia(url, mime: mime), owner == store.identity { attachments = false }
           }, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: true,
           voice: { attachmentDestination = .voice; attachments = false })
       }
-      .onChange(of: store.state?.identity) { _, _ in
+      .onChange(of: store.identity) { _, _ in
         chatVoice.interrupt()
         importTask?.cancel(); importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
         attachmentDestination = nil; pickerOwner = nil; picked = []
@@ -142,11 +142,11 @@ struct LiveMessageComposer: View {
         importTask = Task {
           defer { importing = false; picked = [] }
           for item in items {
-            guard !Task.isCancelled, owner == store.state?.identity else { return }
+            guard !Task.isCancelled, owner == store.identity else { return }
             do {
               if let imported = try await item.loadTransferable(type: ImportedChatImage.self) {
                 defer { try? FileManager.default.removeItem(at: imported.url.deletingLastPathComponent()) }
-                guard !Task.isCancelled, owner == store.state?.identity else { return }
+                guard !Task.isCancelled, owner == store.identity else { return }
                 let mime = UTType(filenameExtension: imported.url.pathExtension)?.preferredMIMEType
                   ?? item.supportedContentTypes.first?.preferredMIMEType ?? "image/jpeg"
                 _ = await store.stageChatMedia(imported.url, mime: mime)
@@ -161,7 +161,7 @@ struct LiveMessageComposer: View {
         importTask = Task {
           defer { importing = false }
           for url in urls {
-            guard !Task.isCancelled, owner == store.state?.identity else { return }
+            guard !Task.isCancelled, owner == store.identity else { return }
             let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
             let mime = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType?.preferredMIMEType) ?? "application/octet-stream"
             _ = await store.stageChatMedia(url, mime: mime)
@@ -291,7 +291,7 @@ if let reference = store.reference {
       Button {
         if !attachments { stopForPresentation() }
         focused = false
-        pickerOwner = store.state?.identity
+        pickerOwner = store.identity
         attachments.toggle()
       } label: { icon(attachments ? "xmark" : "plus", size: 44).background(liveSurface, in: Circle()) }
         .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active)

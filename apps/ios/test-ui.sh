@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   printf 'Usage: %s <booted-simulator-UDID> [--performance]\n' "$0"
-  printf 'Default: two functional UI tests. --performance: only the five-iteration scrolling test.\n'
+  printf 'Default: three functional UI tests. --performance: only the five-iteration scrolling test.\n'
   printf 'Uses a disposable 5000-note synthetic service on loopback port 4197; AI is disabled.\n'
 }
 if [[ $# -lt 1 || $# -gt 2 ]]; then usage >&2; exit 2; fi
@@ -77,8 +77,19 @@ if [[ ! -f "$ready_file" ]]; then
 fi
 
 xcodegen --spec "$ios_dir/Tests/InteractionUI/project.yml" --project "$run_dir" --quiet
-TORMIE_BUNDLE_IDENTIFIER=com.tormie.prototype bash "$ios_dir/build.sh"
-xcrun simctl install "$simulator_udid" "$ios_dir/build/Tormie.app"
+test_app="${TORMIE_UI_APP:-$ios_dir/build/Tormie.app}"
+if [[ -z "${TORMIE_UI_APP:-}" ]]; then
+  TORMIE_BUNDLE_IDENTIFIER=com.tormie.prototype bash "$ios_dir/build.sh"
+fi
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$test_app/Info.plist")" != com.tormie.prototype ]]; then
+  printf 'The UI runner requires the separate com.tormie.prototype app.\n' >&2
+  exit 1
+fi
+xcrun simctl install "$simulator_udid" "$test_app"
+# This runner is for a disposable synthetic simulator. Preflight its photo
+# permission so a leftover system prompt cannot intercept paging/typing tests.
+# First-permission behavior is a separate acceptance flow.
+xcrun simctl privacy "$simulator_udid" grant photos com.tormie.prototype
 
 test_args=()
 if [[ "$mode" == --performance ]]; then
@@ -86,6 +97,7 @@ if [[ "$mode" == --performance ]]; then
 else
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testReadingAndInteractivePaging)
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testAgentSpaceAndAccountSettingsRemainDistinct)
+  test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testPagingAndComposerDuringSync)
 fi
 xcodebuild test \
   -project "$run_dir/TormieInteractionUI.xcodeproj" -scheme TormieInteractionUI \

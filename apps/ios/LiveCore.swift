@@ -92,7 +92,7 @@ struct RecordWritingDraft: Codable, Sendable {
   var context: RecordCaptureContext
   var attachmentID: UUID? = nil
 }
-struct QueuedCapture: Codable, Identifiable, Sendable {
+struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
   var createdAt: String
@@ -162,7 +162,7 @@ struct WorkspaceCache: Sendable {
 }
 // Wire models are defined alongside the service client.
 
-struct QueuedMessage: Codable, Identifiable, Sendable {
+struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
   var sources: [SourceReference]

@@ -110,7 +110,7 @@ struct LiveWorkspace: View {
   var body: some View {
     ZStack {
       if store.session != nil {
-        AccountWorkspace(store: store).id(store.state?.identity.storageKey).transition(handoff)
+        AccountWorkspace(store: store).id(store.identity?.storageKey).transition(handoff)
       } else if store.restoringSession {
         WorkspaceStateView(kind: .loading, title: "Opening Tormie…")
       } else {
@@ -131,7 +131,7 @@ struct LiveWorkspace: View {
       await store.configure(); await SystemCaptureBridge.shared.resume(store); await RecordReminders.shared.bind(SystemCaptureBridge.shared.context?.account)
       await WatchPhoneBridge.shared.resume()
     }
-    .onChange(of: store.state?.identity.storageKey) { _, _ in SystemCaptureBridge.shared.bind(store) }
+    .onChange(of: store.identity?.storageKey) { _, _ in SystemCaptureBridge.shared.bind(store) }
     .onOpenURL { url in
       if let mode = SystemCaptureMode(url: url) { SystemCaptureBridge.shared.open(mode) }
       else if let id = SystemRecordingLink.sessionID(url: url) { SystemCaptureBridge.shared.openRecording(id) }
@@ -420,7 +420,7 @@ struct AccountWorkspace: View {
           },
           onFocus: { item in
             stopVoiceForNavigation()
-            focusedIdentity = store.state?.identity
+            focusedIdentity = store.identity
             withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .smooth(duration: 0.24)) { focusedRecord = item }
           },
           onScrollGeometry: scrollGeometry,
@@ -516,7 +516,7 @@ struct AccountWorkspace: View {
     .sheet(item: $editingCapture, onDismiss: { consumePendingEntry() }) { CaptureDraftEditor(store: store, selection: $0) }
     .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute(); consumePendingEntry() }) { request in SystemCaptureEditor(request: request) }
     .sheet(item: $remindedRecord, onDismiss: { reminders.finishOpen(); consumePendingEntry() }) { reminder in
-      ReminderOriginalView(store: store, reminder: reminder) { LiveAssetView(client: store.client, asset: $0, identity: store.state?.identity) }
+      ReminderOriginalView(store: store, reminder: reminder) { LiveAssetView(client: store.client, asset: $0, identity: store.identity) }
     }
     .sheet(isPresented: $showSystemRecording, onDismiss: {
       if systemVoiceFallback { systemVoiceFallback = false; openShortcut(.voice) } else { consumePendingEntry() }
@@ -525,7 +525,7 @@ struct AccountWorkspace: View {
     .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
     .sheet(item: $recordShare) { ShareCardStudio(document: $0) }
     .sheet(isPresented: $showCaptureAttachments, onDismiss: {
-      guard capturePickerOwner == store.state?.identity else {
+      guard capturePickerOwner == store.identity else {
         captureAttachmentDestination = nil; recentCaptureDraft = nil; return
       }
       if let draft = recentCaptureDraft { recentCaptureDraft = nil; editingCapture = .record(draft) }
@@ -537,8 +537,8 @@ struct AccountWorkspace: View {
         files: { captureAttachmentDestination = .attachment; showCaptureAttachments = false },
         text: { captureAttachmentDestination = .capture; showCaptureAttachments = false },
         selectRecent: { url, mime in
-          guard let owner = capturePickerOwner, owner == store.state?.identity else { return }
-          if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), store.state?.identity == owner {
+          guard let owner = capturePickerOwner, owner == store.identity else { return }
+          if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), store.identity == owner {
             recentCaptureDraft = draft; showCaptureAttachments = false
           }
         }, onPreparing: { preparingCapturePhoto = $0 })
@@ -546,7 +546,7 @@ struct AccountWorkspace: View {
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
   }
   var body: some View {
-    workspacePresentation.task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.state?.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
+    workspacePresentation.task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
     .onChange(of: tab) { _, next in stopVoiceForNavigation(); store.setChatVoiceActive(next == 1 && scenePhase == .active); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }
@@ -564,7 +564,7 @@ struct AccountWorkspace: View {
     }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: voiceOver) { _, _ in restoreControls() }
-    .onChange(of: store.state?.identity) { _, _ in
+    .onChange(of: store.identity) { _, _ in
       chatVoice.interrupt(); store.invalidateChatVoice()
       focusedRecord = nil; focusedIdentity = nil; recordShare = nil; showCaptureAttachments = false
       captureAttachmentDestination = nil; recentCaptureDraft = nil; capturePickerOwner = nil; preparingCapturePhoto = false
@@ -573,17 +573,17 @@ struct AccountWorkspace: View {
     .onDisappear { controls.restoreDock?.cancel(); voiceStartTask?.cancel(); voiceCapture.stop(); chatVoice.interrupt(); store.setChatVoiceActive(false) }
   }
   @ViewBuilder private var recordFocusOverlay: some View {
-      if let item = focusedRecord, let owner = focusedIdentity, owner == store.state?.identity {
+      if let item = focusedRecord, let owner = focusedIdentity, owner == store.identity {
         FocusedRecordView(item: item, client: store.client, identity: owner,
           onClose: closeFocusedRecord,
           onReference: { closeFocusedRecord(); reference(item.record) },
           onOpen: { closeFocusedRecord(); Task { await store.open(item.record) } },
           onEdit: { closeFocusedRecord(); editingRecord = item.record },
           onRetryTranscription: { request in
-            guard store.state?.identity == owner else { return false }
+            guard store.identity == owner else { return false }
             return await store.transcribeSavedVoice(item.record, requestID: request)
           }, transcriptionState: store.voiceTextState(for: item.record),
-          onShare: { payload in if store.state?.identity == owner { recordShare = payload } })
+          onShare: { payload in if store.identity == owner { recordShare = payload } })
           .onChange(of: store.voiceTextState(for: item.record)) { old, next in
             if old == .inProgress, next == .idle, focusedRecord?.id == item.id,
               let updated = store.records.first(where: { $0.id == item.id }), updated.version > item.record.version {
@@ -651,7 +651,7 @@ struct AccountWorkspace: View {
   }
   private func consumePendingEntry() { consumeReminder(); consumeSystemRoute() }
   private func consumeReminder() {
-    guard let next = reminders.pendingOpen, store.state?.identity.storageKey == next.account.key,
+    guard let next = reminders.pendingOpen, store.identity?.storageKey == next.account.key,
       sheet == nil, editingRecord == nil, editingCapture == nil, store.selectedRecord == nil,
       systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
     stopVoiceForNavigation(); remindedRecord = next
@@ -709,7 +709,7 @@ struct AccountWorkspace: View {
     switch action {
     case .write: sheet = .capture
     case .voice: handleVoice(.start); handleVoice(.lock)
-    case .add: capturePickerOwner = store.state?.identity; showCaptureAttachments = true
+    case .add: capturePickerOwner = store.identity; showCaptureAttachments = true
     case .video: sheet = .video
     case .conversation: changePage(1)
     case .search: sheet = .search
@@ -1014,7 +1014,7 @@ private struct PendingVideoPlayer: View {
   @State private var unavailable = false
   var body: some View {
     Group {
-      if store.state?.identity == media.owner {
+      if store.identity == media.owner {
         Button {
           guard let file else { return }
           player = AVPlayer(url: file); presenting = true
@@ -1027,18 +1027,18 @@ private struct PendingVideoPlayer: View {
     }.task(id: media.id) {
       do {
         let resolved = try await store.chatMediaURL(media)
-        guard !Task.isCancelled, store.state?.identity == media.owner else { return }
+        guard !Task.isCancelled, store.identity == media.owner else { return }
         guard FileManager.default.fileExists(atPath: resolved.path) else { unavailable = true; return }
         file = resolved
-      } catch { if store.state?.identity == media.owner { unavailable = true } }
+      } catch { if store.identity == media.owner { unavailable = true } }
     }.sheet(isPresented: $presenting, onDismiss: { player?.pause(); player = nil }) {
       NavigationStack {
-        if store.state?.identity == media.owner, let player {
+        if store.identity == media.owner, let player {
           VideoPlayer(player: player).navigationTitle("Saved video").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { presenting = false } } }
         }
       }
-    }.onChange(of: store.state?.identity) { _, owner in
+    }.onChange(of: store.identity) { _, owner in
       if owner != media.owner { player?.pause(); player = nil; file = nil; presenting = false }
     }.onChange(of: phase) { _, next in if next != .active { player?.pause() } }
       .onDisappear { player?.pause(); player = nil }
@@ -1106,17 +1106,17 @@ struct LiveConversation: View {
     let followsLatest = following
     let showsLatest = latest.visible && !followsLatest
     return Group {
-      if preparedOwner == store.state?.identity.storageKey, preparedOwner != nil {
+      if preparedOwner == store.identity?.storageKey, preparedOwner != nil {
         ScrollViewReader { proxy in conversationContent(proxy, showsLatest: showsLatest) }
       } else {
         WorkspaceStateView(kind: .loading, title: "Opening your conversation…")
       }
-    }.task(id: store.state?.identity.storageKey) {
-      let owner = store.state?.identity.storageKey
+    }.task(id: store.identity?.storageKey) {
+      let owner = store.identity?.storageKey
       bindConversationPresentation(to: owner)
       await Task.yield()
-      if await store.prepareOpeningConversation(), !Task.isCancelled, store.state?.identity.storageKey == owner { preparedOwner = owner }
-    }.onChange(of: store.state?.identity) { _, _ in bindConversationPresentation(to: store.state?.identity.storageKey) }
+      if await store.prepareOpeningConversation(), !Task.isCancelled, store.identity?.storageKey == owner { preparedOwner = owner }
+    }.onChange(of: store.identity) { _, _ in bindConversationPresentation(to: store.identity?.storageKey) }
   }
   private func bindConversationPresentation(to owner: String?) {
     guard presentationOwner != owner else { return }
@@ -1129,7 +1129,7 @@ struct LiveConversation: View {
   }
   private func conversationContent(_ proxy: ScrollViewProxy, showsLatest: Bool) -> some View {
     let displayRows = rows
-    let replyOwner = store.state?.identity
+    let replyOwner = store.identity
     var localCalendar = calendar
     localCalendar.timeZone = timeZone
     let timeGroups = groupCache.groups(displayRows, calendar: localCalendar)
@@ -1139,14 +1139,14 @@ struct LiveConversation: View {
         if store.nextMessageCursor != nil {
           Button("Load older messages") {
             let anchor = store.messages.first?.id
-            let owner = store.state?.identity
+            let owner = store.identity
             let interaction = tracker.interactionRevision
             tracker.policy.pause()
             following = false
             Task {
               await store.loadOlderMessages()
               guard tracker.active, tracker.interactionRevision == interaction,
-                store.state?.identity == owner, let anchor,
+                store.identity == owner, let anchor,
                 store.messages.first?.id != anchor,
                 store.messages.contains(where: { $0.id == anchor }) else { return }
               proxy.scrollTo(store.chatRowID(anchor), anchor: .top)
@@ -1466,7 +1466,7 @@ struct ReferencePreviewContent: View {
       if compact {
         HStack(alignment: .center, spacing: 12) {
           if let image {
-            LiveImagePreview(client: store.client, identity: store.state?.identity, asset: image,
+            LiveImagePreview(client: store.client, identity: store.identity, asset: image,
               height: 64, compact: true).frame(width: 72)
           } else if let first = assets.first {
             Image(systemName: first.mimeType?.hasPrefix("audio/") == true ? "waveform" : "doc")
@@ -1476,7 +1476,7 @@ struct ReferencePreviewContent: View {
         }
       } else {
         if let image {
-          LiveImagePreview(client: store.client, identity: store.state?.identity, asset: image, height: 152)
+          LiveImagePreview(client: store.client, identity: store.identity, asset: image, height: 152)
         }
         referenceWords
         if image == nil, let name = assets.first?.filename {

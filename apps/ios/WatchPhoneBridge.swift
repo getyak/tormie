@@ -67,8 +67,8 @@ import WatchConnectivity
   }
   private func accepts(_ expected: SystemCaptureContext) -> Bool {
     guard context == expected, let store, store.session != nil,
-      store.state?.identity.origin == expected.account.origin,
-      store.state?.identity.userID == expected.account.userID else { return false }
+      store.identity?.origin == expected.account.origin,
+      store.identity?.userID == expected.account.userID else { return false }
     return (try? SystemCaptureJournal.live().currentContext()) == expected
   }
   private func publish(_ binding: WatchBinding?) {
@@ -188,7 +188,7 @@ import WatchConnectivity
   private func startCaption(_ request: WatchRequest, expected: SystemCaptureContext) throws -> WatchCaptionUpdate {
     guard let binding = try inbox.binding(context: expected), let capture = request.capture, let attempt = request.attempt,
       let store, store.config?.voice?.liveCaptions == true, let client = store.client,
-      let owner = store.state?.identity, try inbox.backgroundBinding()?.account == capture.binding.account,
+      let owner = store.identity, try inbox.backgroundBinding()?.account == capture.binding.account,
       capture.binding.generation == expected.generation else { throw WatchCaptureError.unavailable }
     if let caption, caption.gate.capture.id == capture.id, caption.gate.attempt == attempt { return caption.update }
     if let caption, caption.gate.capture.createdAt > capture.createdAt { throw WatchCaptureError.busy }

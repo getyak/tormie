@@ -11,7 +11,7 @@ enum AgentSpaceEditor:Identifiable {
 struct TormieAgentSpace:View {
  @Bindable var store:WorkspaceStore
  var body:some View {
-  AgentSpaceWorkspace(store:store).id(store.state?.identity.storageKey ?? "signed-out")
+  AgentSpaceWorkspace(store:store).id(store.identity?.storageKey ?? "signed-out")
  }
 }
 
@@ -54,7 +54,7 @@ private struct AgentSpaceWorkspace:View {
     .refreshable{await model.reload()}
     .interactiveDismissDisabled(model.busy)
   }.tint(liveInk)
-   .task(id:(store.state?.identity.storageKey ?? "")+":"+agentID){await model.activate(owner:store.state?.identity,client:store.client,agentID:agentID)}
+   .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID)}
    .onDisappear{model.deactivate()}
  }
  private var hero:some View {
