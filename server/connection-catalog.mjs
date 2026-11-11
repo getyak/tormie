@@ -52,7 +52,7 @@ export function selectTools(rows,query,limit=5) {
  for(const row of rows)for(const tool of JSON.parse(row.tools).filter(usableTool)){
   const name=tool.name.toLowerCase(),description=String(tool.description||'').toLowerCase(),service=row.name.toLowerCase();
   const score=words.reduce((sum,word)=>sum+(name===word?12:name.includes(word)?7:0)+(description.includes(word)?2:0)+(service.includes(word)?1:0),0);
-  if(score)results.push({score,tool:{connection_id:row.id,service:row.name,name:tool.name,...toolIdentity(row,tool),description:String(tool.description||'').slice(0,1024),inputSchema:tool.inputSchema,auto_approved:JSON.parse(row.auto_approved_tools).includes(tool.name)}});
+  if(score)results.push({score,tool:{connection_id:row.id,service:row.name,name:tool.name,...toolIdentity(row,tool),description:String(tool.description||'').slice(0,1024),inputSchema:tool.inputSchema,requires_confirmation:row.preset_id==='gmail'&&tool.name==='gmail_send_message',auto_approved:!(row.preset_id==='gmail'&&tool.name==='gmail_send_message')&&JSON.parse(row.auto_approved_tools).includes(tool.name)}});
  }
  results.sort((a,b)=>b.score-a.score||a.tool.function_name.localeCompare(b.tool.function_name));
  const selected=[];let bytes=0;

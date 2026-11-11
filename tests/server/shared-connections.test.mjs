@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtempSync, rmSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { z } from 'zod';
+import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { Store } from '../../server/store.mjs';
+import { AgentModule } from '../../server/agents.mjs';
+import { createConnectionRoutes } from '../../server/connections.mjs';
+
+const secret = 'synthetic-only-connection-secret-7391';
+async function listen(server) { await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); return `http://127.0.0.1:${server.address().port}`; }
+async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect = false, issSupported = false, testNetwork = true, managed = false, badSchema = false, fetchImpl, gmail = null } = {}) {
+ const directory = mkdtempSync(join(tmpdir(), 'tormie-connections-')); const store = new Store(directory); const agents = new AgentModule(store);
+ const owner = store.createUser('owner@example.test','password').id, peer = store.createUser('peer@example.test','password').id;
+ const token = store.issueSession(owner).token, peerToken = store.issueSession(peer).token, apiToken = store.issueSession(owner,{kind:'api',scopes:['space:read']}).token;
+ const state = { calls:0, requests:0, tokens:0, revoke:false, verifier:null, client:null, redirect:null, metadata:{} };
+ let remoteOrigin;
+ const remote = createServer(async (req,res) => {
+  state.requests++;state.onRequest?.();if(state.requestGate)await state.requestGate;
+  if(oauth && req.url.startsWith('/.well-known/oauth-protected-resource')) {res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({resource:remoteOrigin+'/mcp',authorization_servers:[remoteOrigin],scopes_supported:['tools:use']}));return;}
+  if(oauth && req.url.startsWith('/.well-known/oauth-authorization-server')) {res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({...state.metadata,issuer:remoteOrigin,authorization_response_iss_parameter_supported:issSupported,authorization_endpoint:remoteOrigin+'/authorize',token_endpoint:remoteOrigin+'/token',registration_endpoint:remoteOrigin+'/register',response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['none'],...state.metadata}));return;}
+  if(oauth && req.url==='/register') {let raw='';for await(const c of req)raw+=c;state.client=JSON.parse(raw);res.writeHead(201,{'content-type':'application/json'}).end(JSON.stringify({...state.client,client_id:'synthetic-client'}));return;}
+  if(oauth && req.url==='/token') {state.tokens++;let raw='';for await(const c of req)raw+=c;const body=new URLSearchParams(raw);state.verifier=body.get('code_verifier'); if(body.get('code')!=='synthetic-code'||!state.verifier){res.writeHead(400).end();return;}res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({access_token:secret,token_type:'Bearer',refresh_token:'synthetic-refresh-secret',expires_in:3600}));return;}
+  if(req.url!=='/mcp') {res.writeHead(404).end();return;}
+  if((auth==='bearer'||oauth)&&(req.headers.authorization!==`Bearer ${secret}`||state.revoke)) {res.writeHead(401,{'WWW-Authenticate':`Bearer resource_metadata="${remoteOrigin}/.well-known/oauth-protected-resource"`}).end('synthetic denied');return;}
+  if(req.method!=='POST'){res.writeHead(405).end();return;}
+  const mcp = new McpServer({name:'synthetic-remote',version:'1.0.0'});
+  if(!empty)mcp.registerTool('echo',{description:reflect==='encoded'?Buffer.from(secret).toString('base64'):reflect?`Synthetic echo ${secret}`:'Synthetic echo',inputSchema:{value:z.string()}},async ({value})=>{state.calls++;state.onCall?.();if(state.gate)await state.gate;return {content:[{type:'text',text:reflect?secret:value}],...(reflect==='keys'?{_meta:{[secret]:'private'}}:{})};});
+  if(badSchema)mcp.server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:[{name:'unusable',inputSchema:{type:'object',description:'x'.repeat(9000),properties:{}}}]}));
+  const transport = new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
+  res.on('close',()=>{transport.close();mcp.close();});
+  try {await mcp.connect(transport);await transport.handleRequest(req,res);} catch {if(!res.headersSent)res.writeHead(500).end();}
+ });
+ remoteOrigin = await listen(remote);
+ const routes = createConnectionRoutes({store,agents,config:{directory,...(gmail?{gmail}:{}),...(managed?{managed_mcp:{url:remoteOrigin+'/mcp',token:secret}}:{}),connections:{timeout_ms:2000,...(testNetwork?{test_network:{allow_loopback:true}}:{})}},fetchImpl});
+ const local = createServer(async (req,res)=>{
+  try {
+   const url=new URL(req.url,'http://localhost');const supplied=req.headers.authorization?.slice(7);const session=supplied?store.authenticate(supplied):null;
+   const handled=await routes.handle(req,res,{path:url.pathname.replace(/^\/api\/v1/,''),method:req.method,session,origin:base,url,json:(r,s,b)=>{r.writeHead(s,{'content-type':'application/json'}).end(JSON.stringify(b));},data:async r=>{let raw='';for await(const c of r)raw+=c;return JSON.parse(raw||'{}');},key:r=>r.headers['idempotency-key']});
+   if(!handled)res.writeHead(404).end();
+  }catch(error){res.writeHead(error.status||500,{'content-type':'application/json'}).end(JSON.stringify({error:{code:error.code||'internal',message:error.status?error.message:'Internal error'}}));}
+ });
+ const base=await listen(local);
+ t.after(async()=>{await routes.close?.();local.closeAllConnections();remote.closeAllConnections();await Promise.all([new Promise(r=>local.close(r)),new Promise(r=>remote.close(r))]);store.close();rmSync(directory,{recursive:true,force:true});});
+ let sequence=0;
+ const request=async(method,path,body,credential=token,headers={})=>{const response=await fetch(base+'/api/v1'+path,{method,headers:{...(credential?{authorization:'Bearer '+credential}:{}),...(body?{'content-type':'application/json','idempotency-key':'request-'+(++sequence)}:{}),...headers},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual'});return {status:response.status,body:JSON.parse((await response.text())||'{}'),headers:response.headers};};
+ return {directory,store,agents,owner,peer,token,peerToken,apiToken,routes,request,base,remoteOrigin,state};
+}
+
+import { configuration } from '../../server/config.mjs';
+
+test('Gmail configuration uses dedicated operator credentials', () => {
+ const config = configuration({TORMIE_GOOGLE_CLIENT_ID:'signin',TORMIE_GOOGLE_CLIENT_SECRET:'signin-secret',TORMIE_GMAIL_CLIENT_ID:'gmail',TORMIE_GMAIL_CLIENT_SECRET:'gmail-secret'});
+ assert.deepEqual(config.gmail,{client_id:'gmail',client_secret:'gmail-secret'});
+});
+
+test('account library uses separate explicit per-agent grants',async t=>{
+ const f=await fixture(t);const other=f.agents.create(f.owner,{name:'Synthetic second agent'},'shared-agent');
+ const added=await f.request('POST','/connections',{name:'Shared synthetic',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});assert.equal(added.status,201);
+ const id=added.body.connection.id;assert.deepEqual(added.body.connection.grants,[]);
+ assert.equal((await f.request('GET','/connections',undefined,f.peerToken)).body.connections.length,0);
+ assert.equal((await f.routes.searchTools(f.owner,'tormie','echo')).length,0);
+ const generation=added.body.connection.generation;
+ for(const agent of ['tormie',other.id]){const res=await f.request('PUT',`/agents/${agent}/connections/${id}/policy`,{enabled:true,tools:['echo'],auto_approved_tools:[],expected_generation:generation});assert.equal(res.status,200);}
+ assert.equal((await f.routes.searchTools(f.owner,'tormie','echo')).length,1);assert.equal((await f.routes.searchTools(f.owner,other.id,'echo')).length,1);
+ assert.equal((await f.request('PUT',`/agents/${other.id}/connections/${id}/policy`,{enabled:true,tools:['echo'],auto_approved_tools:[],expected_generation:generation+1})).status,409);
+});
+
+test('prepared call freezes content, survives inspection and dispatches once',async t=>{
+ const f=await fixture(t);const added=await f.request('POST','/connections',{name:'Shared',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});const id=added.body.connection.id;
+ await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,tools:['echo'],auto_approved_tools:[]});
+ const prepared=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'echo',arguments:{value:'synthetic'}});assert.equal(prepared.status,201);assert.equal(f.state.calls,0);
+ const call=prepared.body.call;assert.equal(call.status,'prepared');assert.deepEqual(call.arguments,{value:'synthetic'});
+ assert.equal((await f.request('GET',`/agents/tormie/connections/${id}/calls/${call.id}`)).body.call.status,'prepared');
+ const decided=await f.request('POST',`/agents/tormie/connections/${id}/calls/${call.id}/decision`,{approved:true});assert.equal(decided.status,200);assert.equal(decided.body.call.status,'complete');assert.equal(f.state.calls,1);
+ await f.request('POST',`/agents/tormie/connections/${id}/calls/${call.id}/decision`,{approved:true});assert.equal(f.state.calls,1);
+});
+
+test('synthetic Gmail requires exact durable confirmation and claims a send once',async t=>{
+ let sends=0,lose=false;const scopes=['gmail.readonly','gmail.compose','gmail.send'].map(x=>'https://www.googleapis.com/auth/'+x).join(' ');
+ const provider=async (url,options)=>{const target=String(url);if(target==='https://oauth2.googleapis.com/token')return Response.json({access_token:'synthetic-access',refresh_token:'synthetic-refresh',expires_in:3600,scope:scopes,token_type:'Bearer'});if(target==='https://gmail.googleapis.com/gmail/v1/users/me/profile')return Response.json({emailAddress:'sender@example.test'});if(target==='https://gmail.googleapis.com/gmail/v1/users/me/messages/send'){sends++;if(lose)throw Error('Synthetic lost acknowledgement');return Response.json({id:'syntheticmessage'});}return fetch(url,options);};
+ const f=await fixture(t,{gmail:{client_id:'synthetic-client',client_secret:'synthetic-secret'},fetchImpl:provider});
+ assert.equal((await f.request('GET','/connections')).body.gmail.available,true);
+ const added=await f.request('POST','/connections',{preset_id:'gmail'});assert.equal(added.status,201);const id=added.body.connection.id;
+ const start=await fetch(added.body.authorization_url,{redirect:'manual'});const url=new URL(start.headers.get('location'));const state=url.searchParams.get('state');const cookie=start.headers.get('set-cookie').split(';')[0];
+ const cb=await fetch(f.base+'/api/v1/connections/oauth/callback?state='+state+'&code=synthetic-code',{headers:{cookie},redirect:'manual'});assert.equal(cb.status,200);
+ const list=await f.request('GET','/connections');const connection=list.body.connections.find(x=>x.id===id);assert.equal(connection.account.email,'sender@example.test');assert.equal(connection.tools.find(x=>x.name==='gmail_send_message').requires_confirmation,true);
+ const policy={enabled:true,tools:['gmail_send_message'],auto_approved_tools:[]};assert.equal((await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{...policy,auto_approved_tools:['gmail_send_message']})).status,400);
+ assert.equal((await f.request('PUT',`/agents/tormie/connections/${id}/policy`,policy)).status,200);
+ const args={to:['recipient@example.test'],subject:'Synthetic subject',body:'Synthetic body'};
+ const invoke={user:f.owner,agent:'tormie',connection_id:id,name:'gmail_send_message',arguments:args,key:'forged',session_hash:createHash('sha256').update(f.token).digest('hex'),origin:f.base};
+ await assert.rejects(f.routes.invokeTool({...invoke,reviewed_call:{run_id:randomUUID(),request_id:randomUUID()}}));
+ await assert.rejects(f.routes.invokeTool({...invoke,reviewed_call:{call_id:randomUUID()}}));
+ const source=f.store.createRecord(f.owner,{text:'Synthetic selected source'},randomUUID());const stale=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'gmail_send_message',arguments:args,sources:[{record_id:source.id,version:source.version}]});f.store.db.prepare('UPDATE records SET version=version+1 WHERE id=?').run(source.id);assert.equal((await f.request('POST',`/agents/tormie/connections/${id}/calls/${stale.body.call.id}/decision`,{approved:true})).status,409);assert.equal(sends,0);
+ const direct=await f.request('POST',`/agents/tormie/connections/${id}/call`,{approved:true,name:'gmail_send_message',arguments:args});assert.notEqual(direct.status,200);assert.equal(sends,0);
+ const prepared=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'gmail_send_message',arguments:args});assert.equal(prepared.status,201);assert.equal(prepared.body.call.review.from,'sender@example.test');assert.deepEqual(prepared.body.call.review.attachments,[]);
+ const call=prepared.body.call.id;assert.notEqual((await f.request('POST',`/agents/tormie/connections/${id}/calls/${call}/decision`,{approved:true,automatic:true})).status,200);assert.equal(sends,0);
+ const result=await f.request('POST',`/agents/tormie/connections/${id}/calls/${call}/decision`,{approved:true});assert.equal(result.status,200);assert.equal(sends,1);
+ await f.request('POST',`/agents/tormie/connections/${id}/calls/${call}/decision`,{approved:true});assert.equal(sends,1);
+ const again=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'gmail_send_message',arguments:args});lose=true;const missing=await f.request('POST',`/agents/tormie/connections/${id}/calls/${again.body.call.id}/decision`,{approved:true});assert.equal(missing.status,502);assert.equal(sends,2);const uncertain=await f.request('GET',`/agents/tormie/connections/${id}/calls/${again.body.call.id}`);assert.equal(uncertain.body.call.status,'uncertain');await f.request('POST',`/agents/tormie/connections/${id}/calls/${again.body.call.id}/decision`,{approved:true});assert.equal(sends,2);
+});
+
+test('prepared calls cannot dispatch after denial, expiry, source edits or grant changes',async t=>{
+ const f=await fixture(t);const added=await f.request('POST','/connections',{name:'Shared',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});const id=added.body.connection.id;const policy={enabled:true,tools:['echo'],auto_approved_tools:[]};const grant=()=>f.request('PUT',`/agents/tormie/connections/${id}/policy`,policy);await grant();
+ const prepare=extra=>f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'echo',arguments:{value:'synthetic'},...extra});const decide=(call,approved=true,automatic=false)=>f.request('POST',`/agents/tormie/connections/${id}/calls/${call}/decision`,{approved,automatic});
+ let p=await prepare();let id1=p.body.call.id;assert.equal((await decide(id1,false)).body.call.status,'denied');assert.equal((await decide(id1,true)).status,409);
+ p=await prepare();let id2=p.body.call.id;f.store.db.prepare('UPDATE connection_calls SET expires_at=? WHERE id=?').run('2000-01-01T00:00:00.000Z',id2);assert.equal((await decide(id2)).status,409);assert.equal((await f.request('GET',`/agents/tormie/connections/${id}/calls/${id2}`)).body.call.status,'expired');
+ p=await prepare();let id3=p.body.call.id;await grant();assert.equal((await decide(id3)).status,409);
+ const source=f.store.createRecord(f.owner,{text:'Synthetic record.'},randomUUID());p=await prepare({sources:[{record_id:source.id,version:source.version}]});let id4=p.body.call.id;f.store.db.prepare('UPDATE records SET version=version+1 WHERE id=?').run(source.id);assert.equal((await decide(id4)).status,409);
+ p=await prepare();assert.equal((await decide(p.body.call.id,true,true)).status,403);assert.equal(f.state.calls,0);
+});
+
+test('credential replacement rejects stale generations and invalidates the old credential',async t=>{
+ const f=await fixture(t,{auth:'bearer'});const added=await f.request('POST','/connections',{name:'Synthetic bearer',url:f.remoteOrigin+'/mcp',auth:{type:'bearer',token:secret}});const id=added.body.connection.id,generation=added.body.connection.generation;
+ assert.equal((await f.request('PATCH',`/connections/${id}`,{expected_generation:generation+1,token:'new-synthetic-secret-12345'})).status,409);
+ const updated=await f.request('PATCH',`/connections/${id}`,{expected_generation:generation,token:'new-synthetic-secret-12345'});assert.equal(updated.status,200);assert.equal(updated.body.connection.generation,generation+1);assert.equal(updated.body.connection.status,'authorization_required');assert.ok(!JSON.stringify(updated.body).includes('new-synthetic-secret'));
+});
+
+test('restarting with an in-flight prepared call preserves uncertainty',async t=>{
+ const f=await fixture(t);const added=await f.request('POST','/connections',{name:'Shared',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});const id=added.body.connection.id;
+ await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,tools:['echo'],auto_approved_tools:[]});
+ const prepared=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'echo',arguments:{value:'synthetic'}});const call=prepared.body.call.id;
+ f.store.db.prepare("UPDATE connection_calls SET status='dispatching' WHERE id=?").run(call);
+ const restarted=createConnectionRoutes({store:f.store,agents:f.agents,config:{directory:f.directory,connections:{test_network:{allow_loopback:true}}}});await restarted.close();
+ const result=await f.request('GET',`/agents/tormie/connections/${id}/calls/${call}`);assert.equal(result.body.call.status,'uncertain');await f.request('POST',`/agents/tormie/connections/${id}/calls/${call}/decision`,{approved:true});assert.equal(f.state.calls,0);
+});
+
+test('Gmail run receipt rejects automatic, altered and replayed requests',async t=>{
+ let sends=0;const scopes=['gmail.readonly','gmail.compose','gmail.send'].map(x=>'https://www.googleapis.com/auth/'+x).join(' ');
+ const provider=async(url,options)=>{const target=String(url);if(target==='https://oauth2.googleapis.com/token')return Response.json({access_token:'synthetic-access',refresh_token:'synthetic-refresh',expires_in:3600,scope:scopes,token_type:'Bearer'});if(target==='https://gmail.googleapis.com/gmail/v1/users/me/profile')return Response.json({emailAddress:'sender@example.test'});if(target==='https://gmail.googleapis.com/gmail/v1/users/me/messages/send'){sends++;return Response.json({id:'syntheticmessage'});}return fetch(url,options);};
+ const f=await fixture(t,{gmail:{client_id:'synthetic-client',client_secret:'synthetic-secret'},fetchImpl:provider});const added=await f.request('POST','/connections',{preset_id:'gmail'});const id=added.body.connection.id;const start=await fetch(added.body.authorization_url,{redirect:'manual'});const state=new URL(start.headers.get('location')).searchParams.get('state');await fetch(f.base+'/api/v1/connections/oauth/callback?state='+state+'&code=synthetic-code',{headers:{cookie:start.headers.get('set-cookie').split(';')[0]}});
+ await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,tools:['gmail_send_message'],auto_approved_tools:[]});
+ const args={to:['recipient@example.test'],subject:'Exact',body:'Synthetic body'},policy=f.routes.toolPolicy(f.owner,'tormie',id,'gmail_send_message'),review=f.routes.reviewTool(f.owner,'tormie',id,'gmail_send_message',args);const runID=randomUUID(),requestID=randomUUID(),sessionHash=createHash('sha256').update(f.token).digest('hex');
+ const request={id:requestID,connection_id:id,tool:'gmail_send_message',arguments:args,status:'dispatching',automatic:true,generation:policy.generation,schema_hash:policy.schema_hash,grant_revision:policy.grant_revision,review};const input={tools_authorized:true,tool_session_hash:sessionHash,tool_origin:f.base,sources:[],tool_state:{requests:[request]}};
+ f.store.db.prepare("INSERT INTO runs(id,user_id,kind,input,status,metrics,created_at,updated_at) VALUES(?,?,'conversation',?,'running','{}',?,?)").run(runID,f.owner,JSON.stringify(input),new Date().toISOString(),new Date().toISOString());
+ const invoke={user:f.owner,agent:'tormie',connection_id:id,name:'gmail_send_message',arguments:args,key:'caller-one',session_hash:sessionHash,origin:f.base,reviewed_call:{run_id:runID,request_id:requestID}};
+ await assert.rejects(f.routes.invokeTool(invoke));request.automatic=false;f.store.db.prepare('UPDATE runs SET input=? WHERE id=?').run(JSON.stringify(input),runID);
+ await assert.rejects(f.routes.invokeTool({...invoke,arguments:{...args,body:'Altered'}}));assert.equal(sends,0);
+ await f.routes.invokeTool(invoke);assert.equal(sends,1);await assert.rejects(f.routes.invokeTool({...invoke,key:'different-caller-key'}));assert.equal(sends,1);
+});
+
+test('account OAuth uses supplied client credentials without dynamic registration',async t=>{
+ const f=await fixture(t,{oauth:true});const added=await f.request('POST','/connections',{name:'Synthetic preregistered',url:f.remoteOrigin+'/mcp',auth:{type:'oauth',client_id:'synthetic-client-id',client_secret:'synthetic-client-secret'}});assert.equal(added.status,201);assert.equal(added.body.connection.status,'authorization_required');assert.equal(f.state.client,null);assert.ok(added.body.authorization_url);assert.ok(!JSON.stringify(added.body).includes('synthetic-client-secret'));
+});

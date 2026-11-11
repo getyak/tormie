@@ -10,7 +10,7 @@ const MAX_CALLS = 8;
 const MAX_TOOLS = 8;
 export const searchTool = { type: 'function', function: { name: 'search_tools', description: 'Find relevant tools in services connected to this agent. This only discovers tools; it never executes them or grants permission.', parameters: { type: 'object', properties: { query: { type: 'string', maxLength: 500 }, limit: { type: 'integer', minimum: 1, maximum: 5 } }, required: ['query'], additionalProperties: false } } };
 export function publicToolRequests(input) {
-  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error }) => ({ id, connection_id, service, tool, arguments: args, status, ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
+  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review }) => ({ id, connection_id, service, tool, arguments: args, status, ...(review ? { review } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
 }
 function assistantToolTurn(calls, text) {
   const reasoning = calls.reasoning_content;
@@ -64,7 +64,7 @@ export class RunTools {
       return policy;
     }
     const policy = this.service.connections.toolPolicy(this.row.user_id, this.input.agent_id || 'tormie', request.connection_id, request.tool);
-    if (!policy?.enabled || (request.generation !== undefined && policy.generation !== request.generation) || (request.schema_hash !== undefined && policy.schema_hash !== request.schema_hash)) fail(409, 'tool_permission_changed', 'This connection or tool changed. Review a new request before continuing.');
+    if (!policy?.enabled || (request.generation !== undefined && policy.generation !== request.generation) || (request.schema_hash !== undefined && policy.schema_hash !== request.schema_hash) || (request.grant_revision !== undefined && policy.grant_revision !== request.grant_revision)) fail(409, 'tool_permission_changed', 'This connection or tool changed. Review a new request before continuing.');
     return policy;
   }
   persist(status = null) {
@@ -145,10 +145,16 @@ export class RunTools {
     if (this.state.requests.length >= MAX_CALLS) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
     const request = { id: randomUUID(), call_id: call.id, connection_id: tool.connection_id, service: tool.service, tool: tool.name, arguments: args, generation: tool.generation, schema_hash: tool.schema_hash, status: 'awaiting_approval' };
     const policy = this.policy(request);
+    if (policy.grant_revision !== undefined) request.grant_revision = policy.grant_revision;
+    if (tool.connection_id !== CARD_CONNECTION_ID && this.service.connections.reviewTool) {
+      const review = await this.service.connections.reviewTool(this.row.user_id, this.input.agent_id || 'tormie', tool.connection_id, tool.name, structuredClone(args));
+      if (review) request.review = review;
+      this.authorize(); this.policy(request);
+    }
     this.state.turns.push(assistantToolTurn(calls, text));
     this.state.requests.push(request);
     this.checkBudget();
-    if (!policy.auto_approved) { this.persist('awaiting_approval'); return false; }
+    if (!policy.auto_approved || policy.requires_confirmation) { this.persist('awaiting_approval'); return false; }
     request.status = 'approved'; request.automatic = true; this.persist();
     await this.dispatch(request, signal); return true;
   }
@@ -164,12 +170,12 @@ export class RunTools {
     try { this.authorize(); policy = this.policy(request); }
     catch (error) { request.status = 'failed'; request.error = 'The tool permission or originating session is no longer valid.'; if(this.service.current(this.row))this.persist(); throw error; }
     // A revoked automatic grant must become a visible request again.
-    if (request.automatic && !policy.auto_approved) { request.status = 'awaiting_approval'; delete request.automatic; this.persist('awaiting_approval'); return; }
+    if (request.automatic && (!policy.auto_approved || policy.requires_confirmation)) { request.status = 'awaiting_approval'; delete request.automatic; this.persist('awaiting_approval'); return; }
     if (signal.aborted || !this.service.current(this.row)) return;
     request.status = 'dispatching'; this.persist();
     try {
       const firstParty = request.connection_id === CARD_CONNECTION_ID;
-      const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true };
+      const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true, reviewed_call: { run_id: this.row.id, request_id: request.id }, check_context: () => { this.authorize(); this.policy(request); } };
       const result = await interruptible(firstParty
         ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, approved: request.status === 'dispatching' && request.automatic !== true })
         : this.service.connections.invokeTool(invocation),signal);

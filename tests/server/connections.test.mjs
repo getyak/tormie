@@ -56,7 +56,7 @@ async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect
 test('discovers real remote tools, keeps secrets encrypted and calls only after deliberate approval',async t=>{
  const f=await fixture(t,{auth:'bearer',reflect:true});
  const added=await f.request('POST','/agents/tormie/connections',{name:'Synthetic service',url:f.remoteOrigin+'/mcp',auth:{type:'bearer',token:secret}});
- assert.equal(added.status,201);assert.equal(added.body.connection.status,'connected');assert.equal(added.body.connection.tools[0].name,'echo');assert.equal(f.state.calls,0);
+ assert.equal(added.status,201);assert.equal(added.body.connection.status,'connected');assert.equal(added.body.connection.tools[0].name,'echo');assert.match(added.body.connection.tools[0].schema_hash,/^[a-f0-9]{64}$/);assert.equal(f.state.calls,0);
  const id=added.body.connection.id;
  assert.equal((await f.request('POST',`/agents/tormie/connections/${id}/call`,{name:'echo',arguments:{value:'hello'}})).status,400);assert.equal(f.state.calls,0);
  const called=await f.request('POST',`/agents/tormie/connections/${id}/call`,{name:'echo',arguments:{value:'hello'},approved:true});assert.equal(called.status,200);assert.equal(f.state.calls,1);
@@ -223,3 +223,4 @@ test('automatic grants revoked during handshake cannot dispatch a formerly permi
 test('discovery with only over-budget schemas cannot claim a usable connected service',async t=>{
  const f=await fixture(t,{badSchema:true});const added=await f.request('POST','/agents/tormie/connections',{name:'Invalid schema service',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});assert.equal(added.body.connection.status,'unavailable');assert.deepEqual(added.body.connection.tools,[]);assert.equal(f.state.calls,0);
 });
+
