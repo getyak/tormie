@@ -3,7 +3,7 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<'
 const stamp=value=>typeof value==='string'?value:JSON.stringify(value);
 export const DELETE_NOTICE='Deleted. Recover from Trash within 7 days.';
 export const UNDO_DURATION_MS=6000;
-export function createRecordTrash({request,getOwner,onDeleted=()=>{},onRestored=()=>{},onError=()=>{},document:doc=globalThis.document,setTimer=setTimeout,clearTimer=clearTimeout}={}) {
+export function createRecordTrash({request,getOwner,onDeleted=()=>{},onRestored=()=>{},onDeleteConflict=()=>{},onError=()=>{},document:doc=globalThis.document,setTimer=setTimeout,clearTimer=clearTimeout}={}) {
   let disposed=false,dialog=null,owner=null,revision=0,loading=false,items=[],cursor=null,error='',monitor=null,opener=null;
   const deletions=new Map(),restores=new Map(),notices=new Set();
   const identity=()=>stamp(getOwner()),current=expected=>!disposed&&expected===identity();
@@ -49,19 +49,19 @@ export function createRecordTrash({request,getOwner,onDeleted=()=>{},onRestored=
         await onDeleted(id,result);ensure(expected);deletions.delete(key);
         const item={id,deleted_at:result.deleted_at,expires_at:result.expires_at};deletedNotice(item,expected);
         if(dialog)void load();return result;
-    })().finally(()=>{intent.pending=null;});
+    })().catch(async failure=>{if(current(expected)&&failure.code==='stale_deletion'){deletions.delete(key);await onDeleteConflict(id,failure);ensure(expected);}throw failure;}).finally(()=>{intent.pending=null;});
     return intent.pending;
   }
   function render(){
     if(!dialog||!current(owner))return;
     const body=dialog.querySelector('[data-trash-body]'),focused=doc.activeElement;
-    const focusedCycle=focused?.matches('[data-restore]')?items[Number(focused.dataset.restore)]:null;
+    const focusedCycle=focused?.matches('[data-restore]')?{id:focused.dataset.restoreId,deleted_at:focused.dataset.restoreCycle}:null;
     const scroll=dialog.scrollTop;
-    body.innerHTML=(error?'<p role="alert" class="record-trash-error">'+escape(error)+'</p>':'')+(loading&&!items.length?'<p role="status">Loading Trash…</p>':!items.length&&!error?'<p class="record-trash-empty">Trash is empty.</p>':'')+items.map((item,index)=>'<article class="record-trash-item"><p class="record-trash-original">'+escape(item.text||'Original media note')+'</p><div class="record-trash-meta"><span>Expires '+escape(new Date(item.expires_at).toLocaleString())+'</span><button type="button" data-restore="'+index+'">Restore</button></div></article>').join('')+(cursor?'<button type="button" data-trash-more '+(loading?'disabled':'')+'>'+(loading?'Loading…':'More deleted notes')+'</button>':'');
+    body.innerHTML=(error?'<p role="alert" class="record-trash-error">'+escape(error)+'</p>':'')+(loading&&!items.length?'<p role="status">Loading Trash…</p>':!items.length&&!error?'<p class="record-trash-empty">Trash is empty.</p>':'')+items.map((item,index)=>'<article class="record-trash-item"><p class="record-trash-original">'+escape(item.text||'Original media note')+'</p><div class="record-trash-meta"><span>Expires '+escape(new Date(item.expires_at).toLocaleString())+'</span><button type="button" data-restore="'+index+'" data-restore-id="'+escape(item.id)+'" data-restore-cycle="'+escape(item.deleted_at)+'">Restore</button></div></article>').join('')+(cursor?'<button type="button" data-trash-more '+(loading?'disabled':'')+'>'+(loading?'Loading…':'More deleted notes')+'</button>':'');
     dialog.querySelector('[data-trash-refresh]').disabled=loading;
-    for(const button of body.querySelectorAll('[data-restore]'))button.addEventListener('click',async()=>{const item=items[Number(button.dataset.restore)],expected=owner;if(!item)return;button.disabled=true;button.textContent='Restoring…';try{await restore(item,{expected});}catch(failure){if(current(expected)&&dialog){error=failure.message;render();void load(false,true);}}});
+    for(const button of body.querySelectorAll('[data-restore]'))button.addEventListener('click',async()=>{const item=items.find(item=>item.id===button.dataset.restoreId&&item.deleted_at===button.dataset.restoreCycle),expected=owner;if(!item)return;button.disabled=true;button.textContent='Restoring…';try{await restore(item,{expected});}catch(failure){if(current(expected)&&dialog){error=failure.message;render();void load(false,true);}}});
     body.querySelector('[data-trash-more]')?.addEventListener('click',()=>void load(true));
-    if(focusedCycle){const index=items.findIndex(item=>item.id===focusedCycle.id&&item.deleted_at===focusedCycle.deleted_at);body.querySelector('[data-restore="'+index+'"]')?.focus({preventScroll:true});}
+    if(focusedCycle){const index=items.findIndex(item=>item.id===focusedCycle.id&&item.deleted_at===focusedCycle.deleted_at);(body.querySelector('[data-restore="'+index+'"]')||dialog.querySelector('[data-trash-refresh]')).focus({preventScroll:true});}
     dialog.scrollTop=scroll;
   }
   async function load(more=false,keepError=false){

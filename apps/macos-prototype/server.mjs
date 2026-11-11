@@ -486,6 +486,12 @@ async function route(method, path, input, query, context) {
     const receipt = String(input.receipt || randomUUID());
     if(!receipt||receipt.length>150)throw error('Use a stable capture identity.');
     const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    const prior=Object.hasOwn(store.data.captureReceipts||{},receipt)?store.data.captureReceipts[receipt]:null;
+    if(prior){
+      if(prior.requestHash?prior.requestHash!==requestHash:prior.textHash!==createHash('sha256').update(String(input.text||'')).digest('hex'))throw error('This send identity was used for another draft.',409);
+      if(!recordVisible(store,prior.id)||!store.data.records.some(record=>record.id===prior.id&&!record.remoteDeleted))throw Object.assign(error('This saved capture was deleted. Restore it from Trash instead of resending this capture.',409),{code:'capture_deleted'});
+      return {recordId:prior.id,state:snapshot()};
+    }
     const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:existing.text!==input.text)throw error('This send identity was used for another draft.',409); return { recordId: existing.id, state: snapshot() }; }
     const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false };
     store.data.records.unshift(record); if (account.status === 'signed_in') account.queueCapture(record); publish();
@@ -590,7 +596,7 @@ async function route(method, path, input, query, context) {
       const result=finishDeletion(store,id,input,confirmed||{local:true});delete state.deleteIntents[input.receipt];publish();
       return {...result,state:snapshot()};
     } catch (failure) {
-      if (current() && failure.status>=400 && failure.status<500 && recordVisible(store,id)) {delete state.deleteIntents[input.receipt];store.save();}
+      if (current() && failure.status>=400 && failure.status<500 && (recordVisible(store,id)||failure.code==='stale_deletion')) {delete state.deleteIntents[input.receipt];store.save();}
       if (current() && (!failure.status || failure.status>=500)) throw Object.assign(error('Deletion is not confirmed. Retry deletion to check the same request.',failure.status || 500),{code:'deletion_unconfirmed'});
       throw failure;
     } finally {store.cardDeleting.delete(id);}

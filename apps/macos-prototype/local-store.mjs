@@ -31,6 +31,11 @@ export class LocalStore {
     this.save();
   }
   save() {
+    // Capture identities outlive visible rows and Trash expiry. Keep only
+    // identity and request hashes; never retain another copy of original text.
+    this.data.captureReceipts ||= {};
+    const originals=[...this.data.records,...Object.values(this.data.cardState?.trash||{}).map(item=>item.record)];
+    for(const record of originals)if(record?.receipt&&!Object.hasOwn(this.data.captureReceipts,record.receipt))Object.defineProperty(this.data.captureReceipts,record.receipt,{enumerable:true,writable:true,configurable:true,value:{id:record.id,requestHash:record.captureRequestHash||null,textHash:createHash('sha256').update(record.text||'').digest('hex')}});
     writeFileSync(this.path + '.new', JSON.stringify(this.data, null, 2), { mode: 0o600 });
     renameSync(this.path + '.new', this.path);
     this.recordsRevision = createHash('sha256').update(JSON.stringify({records:this.data.records,cardState:this.data.cardState})).digest('hex');

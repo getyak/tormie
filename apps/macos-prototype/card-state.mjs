@@ -81,15 +81,16 @@ export function assertDeletable(store,id,input,workspaceKey) {
   if ((store.data.runs || []).some(run=>(run.recordId===id || (run.sources || []).some(source=>source.record_id===id)) && active.has(run.status))) throw fail('Finish the active work on this record before deleting it.',409);
   return record;
 }
-export function deletionReceipt(store,id,input) {
+export function deletionReceipt(store,id,input,now=Date.now()) {
   validateDeleteInput(input);
   const previous=store.data.cardState?.deleteReceipts?.[input.receipt];
   if (previous && (previous.id!==id || previous.version!==input.expectedVersion)) throw fail('This deletion identity belongs to another request.',409);
-  if (previous?.deleted_at && store.data.cardState?.deleted?.[id]?.deleted_at !== previous.deleted_at) throw fail('This deletion has already been restored. Reopen the note before deleting again.',409);
+  if (previous?.deleted_at && store.data.cardState?.deleted?.[id]?.deleted_at !== previous.deleted_at) throw Object.assign(fail('This deletion has already been restored. Reopen the note before deleting again.',409),{code:'stale_deletion'});
+  if(previous?.expires_at&&Date.parse(previous.expires_at)<=now)throw Object.assign(fail('This note’s seven-day recovery period has ended.',410),{code:'trash_expired'});
   return previous;
 }
 export function finishDeletion(store,id,input,receipt={}) {
-  const previous=deletionReceipt(store,id,input);if(previous)return {...previous,record_id:id,deleted:true};
+  const previous=deletionReceipt(store,id,input,receipt.now??Date.now());if(previous)return {...previous,record_id:id,deleted:true};
   const state=cardState(store);state.deleted ||= {};state.deleteReceipts ||= {};state.trash ||= {};
   const original=store.data.records.find(record=>record.id===id);
   const now=receipt.now??Date.now(),deleted_at=receipt.deleted_at||new Date(Math.max(now,(state.lastDeletionAt||0)+1)).toISOString();

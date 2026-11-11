@@ -36,7 +36,13 @@ let onboardingGuide, connections, chatTools, capabilitySession;
 const $ = selector => document.querySelector(selector);
 const state = { user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
 let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
-const recordTrash=createRecordTrash({request,getOwner:()=>JSON.stringify([location.origin,state.user?.id,state.epoch]),onDeleted:async id=>{state.records=state.records.filter(item=>recordID(item)!==id);renderRecords();cardWorkspace?.update();},onRestored:async()=>{await loadRecords(state.cursor);},onError:error=>notice(error.message)});
+const recordTrash=createRecordTrash({request,getOwner:()=>JSON.stringify([location.origin,state.user?.id,state.epoch]),onDeleted:async id=>{
+  // Retire list responses captured before the acknowledged deletion, including
+  // ordinary, searched and tagged pages. A later restore starts a fresh read.
+  state.request++;state.busy=false;$('#recordList')?.removeAttribute('aria-busy');
+  const visible=state.records.some(item=>recordID(item)===id);state.records=state.records.filter(item=>recordID(item)!==id);
+  if(visible)state.total=Math.max(0,state.total-1);cardWorkspace?.recordDeleted(id);renderRecords();cardWorkspace?.update();
+},onRestored:async()=>{await loadRecords(state.cursor);},onDeleteConflict:async()=>{await loadRecords(state.cursor);},onError:error=>notice(error.message)});
 
 
 const companionTimers = new Map();

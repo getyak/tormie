@@ -72,7 +72,7 @@ const captureEditor = createCaptureEditor({
 async function api(path, data, method = data ? 'POST' : 'GET') {
   const expectedWorkspace = app.state?.workspaceKey; const expectedEpoch = app.state?.account?.generation;
   const response = await fetch('/api/' + path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': app.state?.workspaceKey || 'signed-out', 'X-Tormie-Epoch': String(app.state?.account?.generation ?? '') }, body: data ? JSON.stringify(data) : undefined });
-  const result = await response.json(); if (!path.startsWith('account/') && expectedWorkspace && (expectedWorkspace !== app.state?.workspaceKey || expectedEpoch !== app.state?.account?.generation)) throw new Error('The workspace changed before this request finished.'); if (!response.ok) throw Object.assign(new Error(result.error || 'This action could not finish.'),{status:response.status}); return result;
+  const result = await response.json(); if (!path.startsWith('account/') && expectedWorkspace && (expectedWorkspace !== app.state?.workspaceKey || expectedEpoch !== app.state?.account?.generation)) throw new Error('The workspace changed before this request finished.'); if (!response.ok) throw Object.assign(new Error(result.error || 'This action could not finish.'),{status:response.status,...(/^[a-z][a-z0-9_]{0,63}$/.test(result.code||'')?{code:result.code}:{})}); return result;
 }
 function toast(text) { $('#toast').textContent = text; $('#toast').classList.add('toast-visible'); clearTimeout(toast.timer); toast.timer = setTimeout(() => $('#toast').classList.remove('toast-visible'), 4500); }
 function agent(id) { return app.state.agents.find(item => item.id === id); }
@@ -93,10 +93,12 @@ const recordTrash=createRecordTrash({getOwner:cardOwner,request:(path,options={}
   if(path.endsWith('/restore'))return api(path.slice(1),{...options.body,receipt:options.idempotencyKey},'POST');
   return api(path.slice(1));
 },onDeleted:async(id,result)=>{
+  viewRequest++;searchGeneration++;app.viewRefreshing=false;recordPageAttempt=null;recordPageFailure=null;tagNavigation.recordDeleted(id);
   if(app.selectedRecord===id){app.selectedRecord=null;app.selectedItem=null;app.selectedThread=null;}
   app.olderRecords=(app.olderRecords||[]).filter(item=>item.id!==id);app.searchResult=app.searchResult?.filter(item=>item.id!==id);
+  if(app.tagReturn){app.tagReturn.olderRecords=app.tagReturn.olderRecords?.filter(item=>item.id!==id);app.tagReturn.searchResult=app.tagReturn.searchResult?.filter(item=>item.id!==id);}
   updateState(result.state);await refreshView();render();
-},onRestored:async(record,result)=>{updateState(result.state);await refreshView();render();},onError:error=>toast(error.message)});
+},onRestored:async(record,result)=>{updateState(result.state);await refreshView();render();},onDeleteConflict:async()=>{updateState(await api('account/sync',{}));await refreshView();render();},onError:error=>toast(error.message)});
 
 const tagNavigation=createTagNavigation({request:api,getOwner:cardOwner,getQuery:()=>app.search,onChange:()=>render(),icon,escape:esc});
 const sidebarLayout=createSidebarLayout({getIdentity:cardOwner});
