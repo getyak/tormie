@@ -113,7 +113,7 @@ test('prepared calls cannot dispatch after denial, expiry, source edits or grant
  p=await prepare();let id2=p.body.call.id;f.store.db.prepare('UPDATE connection_calls SET expires_at=? WHERE id=?').run('2000-01-01T00:00:00.000Z',id2);assert.equal((await decide(id2)).status,409);assert.equal((await f.request('GET',`/agents/tormie/connections/${id}/calls/${id2}`)).body.call.status,'expired');
  p=await prepare();let id3=p.body.call.id;await grant();assert.equal((await decide(id3)).status,409);
  const source=f.store.createRecord(f.owner,{text:'Synthetic record.'},randomUUID());p=await prepare({sources:[{record_id:source.id,version:source.version}]});let id4=p.body.call.id;f.store.db.prepare('UPDATE records SET version=version+1 WHERE id=?').run(source.id);assert.equal((await decide(id4)).status,409);
- p=await prepare();assert.equal((await decide(p.body.call.id,true,true)).status,403);assert.equal(f.state.calls,0);
+ p=await prepare();assert.equal((await decide(p.body.call.id,true,true)).status,403);const otherSession=f.store.issueSession(f.owner);assert.equal((await f.request('POST',`/agents/tormie/connections/${id}/calls/${p.body.call.id}/decision`,{approved:true},otherSession.token)).status,403);assert.equal(f.state.calls,0);
 });
 
 test('credential replacement rejects stale generations and invalidates the old credential',async t=>{
@@ -147,4 +147,11 @@ test('Gmail run receipt rejects automatic, altered and replayed requests',async 
 
 test('account OAuth uses supplied client credentials without dynamic registration',async t=>{
  const f=await fixture(t,{oauth:true});const added=await f.request('POST','/connections',{name:'Synthetic preregistered',url:f.remoteOrigin+'/mcp',auth:{type:'oauth',client_id:'synthetic-client-id',client_secret:'synthetic-client-secret'}});assert.equal(added.status,201);assert.equal(added.body.connection.status,'authorization_required');assert.equal(f.state.client,null);assert.ok(added.body.authorization_url);assert.ok(!JSON.stringify(added.body).includes('synthetic-client-secret'));
+});
+
+test('legacy owner can restrict an explicit selected-tool policy',async t=>{
+ const f=await fixture(t);const added=await f.request('POST','/agents/tormie/connections',{name:'Legacy',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});const id=added.body.connection.id;
+ const tools=[{name:'echo',description:'Synthetic echo',inputSchema:{type:'object',properties:{}}},{name:'second',description:'Synthetic second',inputSchema:{type:'object',properties:{}}}];f.store.db.prepare('UPDATE agent_connections SET tools=? WHERE id=?').run(JSON.stringify(tools),id);
+ assert.equal((await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,tools:['echo'],auto_approved_tools:[]})).status,200);
+ assert.equal(f.routes.toolPolicy(f.owner,'tormie',id,'echo').enabled,true);assert.equal(f.routes.toolPolicy(f.owner,'tormie',id,'second').enabled,false);
 });
