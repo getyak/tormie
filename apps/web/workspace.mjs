@@ -558,7 +558,7 @@ async function attachWorkspaceCapabilities(epoch) {
     chatTools.replace(state.chatToolRuns || []);
     if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents').children.length;
   }
-  if (state.config.capabilities?.mcp_connections && !connections) connections = createConnections({ request, dialog, getDialogRevision: () => dialogRevision, isCurrent });
+  if (state.config.capabilities?.mcp_connections && !connections) connections = createConnections({ request, dialog, sharedAdvertised: () => state.config.capabilities?.shared_connections === true, getDialogRevision: () => dialogRevision, isCurrent });
   if (!state.config.capabilities?.onboarding) return;
   if (session.pending) return session.pending;
   session.pending = (async () => {

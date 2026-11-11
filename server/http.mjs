@@ -409,7 +409,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(toolDecision&&method==='POST') {
       sessionOnly(session);
       const input=await data(request);if(typeof input.approved!=='boolean')fail(400,'tool_decision_required','Allow or decline this exact tool request.');
-      const run=runs.decideTool(user,validateID(toolDecision[1]),validateID(toolDecision[2]),input.approved,key(request),session.hash);
+      const run=runs.decideTool(user,validateID(toolDecision[1]),validateID(toolDecision[2]),input.approved,key(request),session.hash,input.confirmation);
       runs.wake();return json(response,200,{run});
     }
     if (path.startsWith('/runs/')) {

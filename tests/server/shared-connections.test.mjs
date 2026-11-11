@@ -13,9 +13,11 @@ import { Store } from '../../server/store.mjs';
 import { AgentModule } from '../../server/agents.mjs';
 import { createConnectionRoutes } from '../../server/connections.mjs';
 
+import {canonicalJSON} from '../../server/connection-catalog.mjs';
+const emailDecision=call=>({approved:true,confirmation:{type:'email_send',review_digest:call.review_digest}});
 const secret = 'synthetic-only-connection-secret-7391';
 async function listen(server) { await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); return `http://127.0.0.1:${server.address().port}`; }
-async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect = false, issSupported = false, testNetwork = true, managed = false, badSchema = false, fetchImpl, gmail = null } = {}) {
+async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect = false, issSupported = false, testNetwork = true, managed = false, badSchema = false, fetchImpl, lookup, gmail = null } = {}) {
  const directory = mkdtempSync(join(tmpdir(), 'tormie-connections-')); const store = new Store(directory); const agents = new AgentModule(store);
  const owner = store.createUser('owner@example.test','password').id, peer = store.createUser('peer@example.test','password').id;
  const token = store.issueSession(owner).token, peerToken = store.issueSession(peer).token, apiToken = store.issueSession(owner,{kind:'api',scopes:['space:read']}).token;
@@ -38,7 +40,7 @@ async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect
   try {await mcp.connect(transport);await transport.handleRequest(req,res);} catch {if(!res.headersSent)res.writeHead(500).end();}
  });
  remoteOrigin = await listen(remote);
- const routes = createConnectionRoutes({store,agents,config:{directory,...(gmail?{gmail}:{}),...(managed?{managed_mcp:{url:remoteOrigin+'/mcp',token:secret}}:{}),connections:{timeout_ms:2000,...(testNetwork?{test_network:{allow_loopback:true}}:{})}},fetchImpl});
+ const routes = createConnectionRoutes({store,agents,config:{directory,...(gmail?{gmail}:{}),...(managed?{managed_mcp:{url:remoteOrigin+'/mcp',token:secret}}:{}),connections:{timeout_ms:2000,...(testNetwork?{test_network:{allow_loopback:true,lookup}}:{})}},fetchImpl});
  const local = createServer(async (req,res)=>{
   try {
    const url=new URL(req.url,'http://localhost');const supplied=req.headers.authorization?.slice(7);const session=supplied?store.authenticate(supplied):null;
@@ -97,13 +99,19 @@ test('synthetic Gmail requires exact durable confirmation and claims a send once
  const invoke={user:f.owner,agent:'tormie',connection_id:id,name:'gmail_send_message',arguments:args,key:'forged',session_hash:createHash('sha256').update(f.token).digest('hex'),origin:f.base};
  await assert.rejects(f.routes.invokeTool({...invoke,reviewed_call:{run_id:randomUUID(),request_id:randomUUID()}}));
  await assert.rejects(f.routes.invokeTool({...invoke,reviewed_call:{call_id:randomUUID()}}));
- const source=f.store.createRecord(f.owner,{text:'Synthetic selected source'},randomUUID());const stale=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'gmail_send_message',arguments:args,sources:[{record_id:source.id,version:source.version}]});f.store.db.prepare('UPDATE records SET version=version+1 WHERE id=?').run(source.id);assert.equal((await f.request('POST',`/agents/tormie/connections/${id}/calls/${stale.body.call.id}/decision`,{approved:true})).status,409);assert.equal(sends,0);
+ const source=f.store.createRecord(f.owner,{text:'Synthetic selected source'},randomUUID());const stale=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'gmail_send_message',arguments:args,sources:[{record_id:source.id,version:source.version}]});f.store.db.prepare('UPDATE records SET version=version+1 WHERE id=?').run(source.id);assert.equal((await f.request('POST',`/agents/tormie/connections/${id}/calls/${stale.body.call.id}/decision`,emailDecision(stale.body.call))).status,409);assert.equal(sends,0);
  const direct=await f.request('POST',`/agents/tormie/connections/${id}/call`,{approved:true,name:'gmail_send_message',arguments:args});assert.notEqual(direct.status,200);assert.equal(sends,0);
  const prepared=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'gmail_send_message',arguments:args});assert.equal(prepared.status,201);assert.equal(prepared.body.call.review.from,'sender@example.test');assert.deepEqual(prepared.body.call.review.attachments,[]);
  const call=prepared.body.call.id;assert.notEqual((await f.request('POST',`/agents/tormie/connections/${id}/calls/${call}/decision`,{approved:true,automatic:true})).status,200);assert.equal(sends,0);
- const result=await f.request('POST',`/agents/tormie/connections/${id}/calls/${call}/decision`,{approved:true});assert.equal(result.status,200);assert.equal(sends,1);
- await f.request('POST',`/agents/tormie/connections/${id}/calls/${call}/decision`,{approved:true});assert.equal(sends,1);
- const again=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'gmail_send_message',arguments:args});lose=true;const missing=await f.request('POST',`/agents/tormie/connections/${id}/calls/${again.body.call.id}/decision`,{approved:true});assert.equal(missing.status,502);assert.equal(sends,2);const uncertain=await f.request('GET',`/agents/tormie/connections/${id}/calls/${again.body.call.id}`);assert.equal(uncertain.body.call.status,'uncertain');await f.request('POST',`/agents/tormie/connections/${id}/calls/${again.body.call.id}/decision`,{approved:true});assert.equal(sends,2);
+ const decisionPath=`/agents/tormie/connections/${id}/calls/${call}/decision`;
+ for(const confirmation of [undefined,{type:'email_send',review_digest:'0'.repeat(64)}]){
+  const rejected=await f.request('POST',decisionPath,{approved:true,confirmation});
+  assert.equal(rejected.status,403);assert.match(rejected.body.error.message,/full email preview/i);assert.equal(sends,0);
+ }
+ assert.equal(prepared.body.call.review_digest,createHash('sha256').update(canonicalJSON(prepared.body.call.review)).digest('hex'));
+ const result=await f.request('POST',decisionPath,emailDecision(prepared.body.call));assert.equal(result.status,200);assert.equal(sends,1);
+ await f.request('POST',decisionPath,emailDecision(prepared.body.call));assert.equal(sends,1);
+ const again=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'gmail_send_message',arguments:args});lose=true;const missing=await f.request('POST',`/agents/tormie/connections/${id}/calls/${again.body.call.id}/decision`,emailDecision(again.body.call));assert.equal(missing.status,502);assert.equal(sends,2);const uncertain=await f.request('GET',`/agents/tormie/connections/${id}/calls/${again.body.call.id}`);assert.equal(uncertain.body.call.status,'uncertain');await f.request('POST',`/agents/tormie/connections/${id}/calls/${again.body.call.id}/decision`,emailDecision(again.body.call));assert.equal(sends,2);
 });
 
 test('prepared calls cannot dispatch after denial, expiry, source edits or grant changes',async t=>{
@@ -127,7 +135,7 @@ test('restarting with an in-flight prepared call preserves uncertainty',async t=
  await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,tools:['echo'],auto_approved_tools:[]});
  const prepared=await f.request('POST',`/agents/tormie/connections/${id}/calls`,{name:'echo',arguments:{value:'synthetic'}});const call=prepared.body.call.id;
  f.store.db.prepare("UPDATE connection_calls SET status='dispatching' WHERE id=?").run(call);
- const restarted=createConnectionRoutes({store:f.store,agents:f.agents,config:{directory:f.directory,connections:{test_network:{allow_loopback:true}}}});await restarted.close();
+ const restarted=createConnectionRoutes({store:f.store,agents:f.agents,config:{directory:f.directory,connections:{test_network:{allow_loopback:true,lookup}}}});await restarted.close();
  const result=await f.request('GET',`/agents/tormie/connections/${id}/calls/${call}`);assert.equal(result.body.call.status,'uncertain');await f.request('POST',`/agents/tormie/connections/${id}/calls/${call}/decision`,{approved:true});assert.equal(f.state.calls,0);
 });
 
@@ -142,6 +150,8 @@ test('Gmail run receipt rejects automatic, altered and replayed requests',async 
  const invoke={user:f.owner,agent:'tormie',connection_id:id,name:'gmail_send_message',arguments:args,key:'caller-one',session_hash:sessionHash,origin:f.base,reviewed_call:{run_id:runID,request_id:requestID}};
  await assert.rejects(f.routes.invokeTool(invoke));request.automatic=false;f.store.db.prepare('UPDATE runs SET input=? WHERE id=?').run(JSON.stringify(input),runID);
  await assert.rejects(f.routes.invokeTool({...invoke,arguments:{...args,body:'Altered'}}));assert.equal(sends,0);
+ await assert.rejects(f.routes.invokeTool(invoke));
+ request.confirmed_review_digest=createHash('sha256').update(canonicalJSON(review)).digest('hex');f.store.db.prepare('UPDATE runs SET input=? WHERE id=?').run(JSON.stringify(input),runID);
  await f.routes.invokeTool(invoke);assert.equal(sends,1);await assert.rejects(f.routes.invokeTool({...invoke,key:'different-caller-key'}));assert.equal(sends,1);
 });
 
@@ -188,4 +198,30 @@ test('direct Gmail draft retries never duplicate provider writes',async t=>{
  const f=await gmailSynthetic(t);await f.request('PUT',`/agents/tormie/connections/${f.id}/policy`,{enabled:true,tools:['gmail_create_draft'],auto_approved_tools:[]});const path=`/agents/tormie/connections/${f.id}/call`,body={approved:true,name:'gmail_create_draft',arguments:{to:['recipient@example.test'],subject:'Synthetic',body:'Draft'}},key={'idempotency-key':'draft-one'};
  assert.equal((await f.request('POST',path,body,f.token,key)).status,200);assert.notEqual((await f.request('POST',path,body,f.token,key)).status,200);assert.equal((await f.request('POST',path,{...body,arguments:{...body.arguments,body:'Changed'}},f.token,key)).status,409);assert.equal(f.mail.drafts,1);
  f.mail.lose=true;const lost={'idempotency-key':'draft-lost'};assert.equal((await f.request('POST',path,body,f.token,lost)).status,502);await f.request('POST',path,body,f.token,lost);assert.equal(f.mail.drafts,2);
+});
+
+test('account library expands trusted public and managed presets without granting an Agent',async t=>{
+ const requests=[];
+ const f=await fixture(t,{lookup:async()=>[{address:'93.184.216.34',family:4}],fetchImpl:async(url,init)=>{
+  requests.push({url:String(url),bearer:new Headers(init.headers).get('authorization')});
+  return fetch(f.remoteOrigin+'/mcp',init);
+ }});
+ const {presets}=(await f.request('GET','/agents/tormie/connection-presets')).body;
+ for(const id of ['deepwiki','notion','context7','linear','github']){
+  const preset=presets.find(item=>item.id===id),bearer=preset.auth_type==='bearer';
+  requests.length=0;
+  const added=await f.request('POST','/connections',{preset_id:id,...(bearer?{auth:{type:'bearer',token:secret}}:{})});
+  assert.equal(added.status,201);assert.equal(added.body.connection.status,'connected');
+  assert.equal(added.body.connection.url,preset.url);assert.equal(added.body.connection.preset_id,id);assert.deepEqual(added.body.connection.grants,[]);
+  assert.ok(requests.length>0);assert.ok(requests.every(r=>r.url===preset.url&&r.bearer===(bearer?'Bearer '+secret:null)));
+ }
+ const g=await fixture(t,{managed:true,auth:'bearer',testNetwork:false});
+ for(const input of [{preset_id:'deepwiki',url:'https://synthetic.example/mcp'},{preset_id:'deepwiki',auth:{type:'bearer',token:secret}},{preset_id:'managed',auth:{type:'bearer',token:secret}},{preset_id:'managed',url:g.remoteOrigin+'/mcp'},{preset_id:'github',auth:{type:'none'}}]){
+  assert.equal((await g.request('POST','/connections',input)).status,400);
+ }
+ const managed=await g.request('POST','/connections',{preset_id:'managed'});
+ assert.equal(managed.status,201);assert.equal(managed.body.connection.status,'connected');assert.deepEqual(managed.body.connection.grants,[]);
+ assert.ok(!JSON.stringify(managed.body).includes(secret));assert.ok(!JSON.stringify(managed.body).includes(g.remoteOrigin));
+ assert.deepEqual((await g.request('GET','/agents/tormie/connections')).body.connections,[]);
+ assert.equal((await g.request('PATCH','/connections/'+managed.body.connection.id,{expected_generation:managed.body.connection.generation,token:'synthetic-replacement-token'})).status,400);
 });

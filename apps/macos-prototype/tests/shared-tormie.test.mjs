@@ -89,6 +89,10 @@ test('account card grants remain separate and a tool approval is forwarded with 
  f.bridge.applyReply({partial_text:'',tool_requests:[toolRequest]},run,f.store);assert.equal(run.toolRequests[0].name,'tormie_collection_save');
  run.status='awaiting_approval';await f.bridge.decide(run,f.store,1,toolRequest.id,true);
  assert.equal(f.calls.at(-1).path,'runs/'+f.remoteID+'/tools/'+toolRequest.id+'/decision');assert.deepEqual(f.calls.at(-1).body,{approved:true});
+ const confirmation={type:'email_send',review_digest:'d'.repeat(64)},send={...toolRequest,id:randomUUID(),tool:'gmail_send_message',review_digest:confirmation.review_digest,review:{type:'email',from:'sender@example.test'}};
+ f.bridge.applyReply({partial_text:'',tool_requests:[send]},run,f.store);run.status='awaiting_approval';
+ assert.equal(run.toolRequests[0].reviewDigest,confirmation.review_digest);
+ await f.bridge.decide(run,f.store,1,send.id,true,confirmation);assert.deepEqual(f.calls.at(-1).body,{approved:true,confirmation});
 });
 
 

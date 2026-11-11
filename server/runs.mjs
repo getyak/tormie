@@ -108,7 +108,7 @@ export class RunService {
     return result;
   }
 
-  decideTool(user, runID, requestID, approved, key, sessionHash) { return decideRunTool(this, user, runID, requestID, approved, key, sessionHash); }
+  decideTool(user, runID, requestID, approved, key, sessionHash, confirmation) { return decideRunTool(this, user, runID, requestID, approved, key, sessionHash, confirmation); }
 
   start() {
     if (this.closed || this.started) return;

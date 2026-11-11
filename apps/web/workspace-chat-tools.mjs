@@ -2,7 +2,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function emailReview(value) {
  if(value?.type!=='email'||typeof value.from!=='string'||!value.from||typeof value.subject!=='string'||typeof value.body!=='string'||!Array.isArray(value.to)||!value.to.length||!Array.isArray(value.attachments)||value.attachments.length)return null;
- if(['to','cc','bcc'].some(key=>value[key]!==undefined&&(!Array.isArray(value[key])||value[key].some(item=>typeof item!=='string'))))return null;
+ if(['to','cc','bcc'].some(key=>(!Array.isArray(value[key])||value[key].some(item=>typeof item!=='string'))))return null;
  const row=(label,text)=>`<dt>${esc(label)}</dt><dd>${esc(text)}</dd>`;
  return `<section class="email-send-review" aria-label="Exact email to send"><dl>${row('From',value.from)}${row('To',value.to.join(', '))}${value.cc?.length?row('Cc',value.cc.join(', ')):''}${value.bcc?.length?row('Bcc',value.bcc.join(', ')):''}${row('Subject',value.subject)}${value.thread_id?row('Reply thread',value.thread_id):''}${value.in_reply_to?row('In reply to',value.in_reply_to):''}${value.references?row('References',value.references):''}</dl><pre class="email-send-body" data-email-body>${esc(value.body)}</pre><p class="dialog-note">No attachments</p></section>`;
 }
@@ -24,12 +24,13 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
     const ids = new Set();
     for (const run of runs.values()) for (const item of run.tool_requests || []) {
       const id = run.id + ':' + item.id; ids.add(id);const sources=resultSources(item.result);
-      const mail=item.tool==='gmail_send_message',preview=mail?emailReview(item.review):null,pending=['pending','awaiting_approval'].includes(item.status);
+      const mail=item.tool==='gmail_send_message',preview=mail&&/^[a-f0-9]{64}$/.test(item.review_digest)?emailReview(item.review):null,pending=['pending','awaiting_approval'].includes(item.status);
       let card = [...root.children].find(node => node.dataset.chatTool === id);
       if (!card) { card = document.createElement('article'); card.className = 'chat-tool-event'; card.dataset.chatTool = id; root.append(card); }
       const argumentsMarkup=mail?(preview||'<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>'):`<details class="chat-tool-arguments" ${pending ? 'open' : ''}><summary>Arguments</summary><pre>${esc(JSON.stringify(item.arguments, null, 2))}</pre></details>`;
       const markup = `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${pending ? `<p>${mail?'Send this exact email once. Changing its content requires a new review.':`Send these exact arguments to ${esc(item.service)} and run this tool once.`}</p><div class="chat-tool-actions">${!mail||preview?`<button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>${mail?'Send email':'Allow once'}</button>`:''}<button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>${mail?'Cancel send':'Decline'}</button></div>` : ''}${item.result !== undefined ? `<details open class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>` : ''}${onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>`<button type="button" class="quiet-button" data-tool-source="${index}">Inspect source · version ${source.version}</button>`).join('')}</div>`:''}${item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : ''}${errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : ''}`;
-      if (card._markup === markup) continue;
+      if (card._markup === markup && card._reviewDigest === item.review_digest) continue;
+      card._reviewDigest = item.review_digest;
       const opened = card.querySelector('.chat-tool-arguments')?.open;
       card.innerHTML = markup; card._markup = markup;
       if (opened !== undefined && card.querySelector('.chat-tool-arguments')) card.querySelector('.chat-tool-arguments').open = opened;
@@ -40,7 +41,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
         try {
           if(getDecisionKey)keys.set(identity,await getDecisionKey(run,item,approved));else if(!keys.has(identity))keys.set(identity,crypto.randomUUID());
           if(disposed||!isCurrent())return;
-          const result = await request('/runs/' + encodeURIComponent(run.id) + '/tools/' + encodeURIComponent(item.id) + '/decision', { method: 'POST', body: { approved }, idempotencyKey: keys.get(identity) });
+          const result = await request('/runs/' + encodeURIComponent(run.id) + '/tools/' + encodeURIComponent(item.id) + '/decision', { method: 'POST', body: { approved, ...(approved&&mail&&preview?{confirmation:{type:'email_send',review_digest:item.review_digest}}:{}) }, idempotencyKey: keys.get(identity) });
           if (!disposed && isCurrent()) { if(result.run?.id!==run.id)throw new Error('The service returned a different tool run. Refresh before deciding again.');accept(result.run);await onRun(result.run); }
         } catch (error) {
           if (!disposed && isCurrent()) errors.set(id, error.message + ' Refresh to check the current decision. Retrying reuses this decision.');

@@ -803,6 +803,7 @@ async function handleCapabilityAction(control) {
       else {app.page='library';app.libraryView.tab='connections';app.libraryView.search='';render();}
     }
     if(action==='review-tool'){const run=app.state.runs.find(item=>item.id===control.dataset.runId),request=run?.toolRequests.find(item=>item.id===control.dataset.requestId);if(request)openCapabilityModal({type:'cap-approval',runId:run.id,request});}
+    if(action==='send-email')await capabilityMutation(()=>api('runs/'+control.dataset.runId+'/tools/'+control.dataset.requestId+'/decision',{approved:true,confirmation:{type:'email_send',review_digest:control.dataset.reviewDigest}}),()=>toast('Email send confirmed.'));
     if(action==='allow-tool'||action==='deny-tool')await capabilityMutation(()=>api('runs/'+control.dataset.runId+'/tools/'+control.dataset.requestId+'/decision',{approved:action==='allow-tool'}),()=>toast(action==='allow-tool'?'This exact tool call was approved.':'Tool call declined.'));
   } catch(error){toast(error.message);}
 }

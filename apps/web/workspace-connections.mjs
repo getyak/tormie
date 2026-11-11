@@ -3,12 +3,22 @@ import { emailReview } from './workspace-chat-tools.mjs';
 
 const labels = { connecting: 'Connecting', connected: 'Connected', authorization_required: 'Authorization required', unavailable: 'Unavailable', disconnected: 'Disconnected' };
 const path = '/agents/tormie/connections';
+const orderedKeys=(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)
+  ?Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])):value;
 
 // Connection credentials have their own short-lived form, never a chat draft,
 // browser storage item, telemetry field or model input.
-export function createConnections({ request, dialog, getDialogRevision, isCurrent }) {
+export function createConnections({ request, dialog, getDialogRevision, isCurrent, sharedAdvertised = () => false }) {
   let revision = 0, items = [], presets = [], awaitingAuthorization = false, disposed = false;
   let shared=false,accountItems=[],agents=[],selectedAgent='tormie';
+  let ready=false,knownShared=false,refreshGeneration=0;
+  const canWrite=()=>valid()&&ready&&(shared||!sharedAdvertised());
+  function setReady(value){
+    ready=value;
+    const target=body();
+    for(const id of ['connectionPresets','connectionsList','toolReview','connectionAgentScope'])target.querySelector('#'+id).inert=!value;
+    target.querySelector('#connectionForm button').disabled=!value;
+  }
   const libraryPath=()=>shared?'/connections':path;
   const agentPath=()=>'/agents/'+encodeURIComponent(selectedAgent)+'/connections';
   const invocations = new Map();
@@ -25,14 +35,23 @@ export function createConnections({ request, dialog, getDialogRevision, isCurren
     const select=target.querySelector('select');if(select)select.onchange=()=>{selectedAgent=select.value;items=projectItems();body().querySelector('#toolReview').replaceChildren();renderList();};
   }
   async function refresh() {
+    const generation=++refreshGeneration;
+    setReady(false);feedback('Loading connections…');
     try {
-      const results=await Promise.allSettled([request('/connections'),request(path),request('/agents/tormie/connection-presets'),request('/agents')]);if(!valid())return;
-      shared=results[0].status==='fulfilled'&&Array.isArray(results[0].value.connections)&&results[0].value.gmail!==undefined;
+      const results=await Promise.allSettled([request('/connections'),request(path),request('/agents/tormie/connection-presets'),request('/agents')]);if(!valid()||generation!==refreshGeneration)return;
+      const library=results[0];
+      if(library.status==='fulfilled'){
+        if(!Array.isArray(library.value?.connections)||typeof library.value?.gmail?.available!=='boolean')throw new Error('The connection library could not be verified. Refresh to try again.');
+        shared=true;knownShared=true;
+      }else{
+        if(library.reason?.status!==404||sharedAdvertised()||knownShared)throw library.reason;
+        shared=false;
+      }
       if(shared){accountItems=results[0].value.connections;agents=results[3].status==='fulfilled'?results[3].value.agents||[]:[];if(!agents.some(x=>x.id==='tormie'))agents.unshift({id:'tormie',name:'Tormie'});if(!agents.some(x=>x.id===selectedAgent))selectedAgent='tormie';items=projectItems();}
       else{if(results[1].status!=='fulfilled')throw results[1].reason;items=results[1].value.connections||[];}
-      if(results[2].status==='fulfilled')presets=results[2].value.presets||[];
+      presets=results[2].status==='fulfilled'?results[2].value.presets||[]:[];
       if(shared&&!presets.some(x=>x.id==='gmail'))presets=[{id:'gmail',name:'Gmail',description:'Read selected mail, save drafts and send after confirmation.',auth_type:'oauth',available:results[0].value.gmail.available===true,reason:'Gmail authorization needs operator setup.'},...presets];
-      renderAgentScope();renderPresets();renderList();feedback('');
+      renderAgentScope();renderPresets();renderList();setReady(true);feedback('');
       if(awaitingAuthorization&&!items.some(item=>item.status==='authorization_required')){awaitingAuthorization=false;body().querySelector('#connectionAuthorization').replaceChildren();}
     }
     catch (error) { feedback(error.message || 'Connections did not load. Try refreshing.'); }
@@ -43,7 +62,7 @@ export function createConnections({ request, dialog, getDialogRevision, isCurren
     list.innerHTML = items.length ? items.map(item => `<article class="service-connection" data-connection="${esc(item.id)}"><div class="service-connection-heading"><h3>${esc(item.name)}</h3><span class="connection-status">${esc(labels[item.status]||'Unavailable')}</span></div><p class="connection-url">${esc(item.account?.email||item.url)}</p>${item.enabled===false&&item.status==='connected'?'<p class="dialog-note">Not enabled for this Agent.</p>':''}${item.error?`<p class="inline-error">${esc(typeof item.error==='string'?item.error:item.error.message||'The connection is unavailable.')}</p>`:''}${item.status==='connected'?`<p class="dialog-note">${item.tools.length} ${item.tools.length===1?'tool':'tools'} available. Choose exact tools and when they may run.</p><details><summary>Advanced tools and permissions</summary>${typeof item.enabled==='boolean'?`<form class="connection-policy" data-policy="${esc(item.id)}"><label><input type="checkbox" name="enabled" ${item.enabled?'checked':''}> Enable ${esc(item.name)} in Chat</label><p class="dialog-note">These permissions apply only to the selected Agent. Sending email always requires an exact review.</p>${item.tools.map((tool,index)=>`${shared?`<label><input type="checkbox" data-grant-tool="${index}" ${(item.granted_tools||[]).includes(tool.name)?'checked':''}> Grant ${esc(tool.name)}</label>`:''}${tool.requires_confirmation?'<p class="dialog-note">Always ask before sending.</p>':`<label><input type="checkbox" data-auto-tool="${index}" ${(item.auto_approved_tools||[]).includes(tool.name)?'checked':''}> Allow ${esc(tool.name)} without asking</label>`}`).join('')}<button type="submit" class="quiet-button">Save permissions</button></form>`:''}<div class="connection-tools">${item.tools.map((tool,index)=>`<button type="button" class="quiet-button" data-tool="${index}" data-service="${esc(item.id)}" ${item.enabled===false||shared&&!(item.granted_tools||[]).includes(tool.name)?'disabled':''}>Review ${esc(tool.name)}</button>`).join('')}</div></details>`:''}<div class="dialog-actions">${item.status!=='disconnected'?`<button type="button" class="quiet-button" data-reconnect="${esc(item.id)}">${item.status==='authorization_required'?'Authorize':'Reconnect'}</button><button type="button" class="quiet-button" data-disconnect="${esc(item.id)}">Disconnect</button>`:''}</div></article>`).join(''):'<p class="dialog-note">No services connected. Add a service when you have a task for it.</p>';
     list.querySelectorAll('[data-policy]').forEach(form => form.onsubmit = async event => {
       event.preventDefault(); const item = items.find(item => item.id === form.dataset.policy), button = form.querySelector('button');
-      if (!item || button.disabled) return;
+      if (!canWrite() || !item || button.disabled) return;
       const enabled = form.querySelector('[name="enabled"]').checked;
       const tools=shared?[...form.querySelectorAll('[data-grant-tool]:checked')].map(input=>item.tools[Number(input.dataset.grantTool)].name):item.tools.map(tool=>tool.name);
       const auto_approved_tools = [...form.querySelectorAll('[data-auto-tool]:checked')].map(input => item.tools[Number(input.dataset.autoTool)].name).filter(name=>tools.includes(name));
@@ -52,11 +71,13 @@ export function createConnections({ request, dialog, getDialogRevision, isCurren
       catch (error) { feedback(error.message); } finally { if (valid()) button.disabled = false; }
     });
     list.querySelectorAll('[data-reconnect]').forEach(button => button.onclick = async () => {
+      if(!canWrite())return;
       button.disabled = true; feedback('Checking the service…');
       try { const result = await request(libraryPath() + '/' + encodeURIComponent(button.dataset.reconnect) + '/connect', { method: 'POST', body: {} }); if (valid()) { await refresh(); showAuthorization(result.authorization_url); } }
       catch (error) { feedback(error.message); } finally { if (valid()) button.disabled = false; }
     });
     list.querySelectorAll('[data-disconnect]').forEach(button => button.onclick = async () => {
+      if(!canWrite())return;
       button.disabled = true;
       try { await request(libraryPath() + '/' + encodeURIComponent(button.dataset.disconnect), { method: 'DELETE' }); if (valid()) { body().querySelector('#toolReview').replaceChildren(); body().querySelector('#connectionAuthorization').replaceChildren(); awaitingAuthorization = false; await refresh(); } }
       catch (error) { feedback(error.message); } finally { if (valid()) button.disabled = false; }
@@ -69,7 +90,7 @@ export function createConnections({ request, dialog, getDialogRevision, isCurren
     target.innerHTML = presets.length ? '<h3>Common services</h3><div class="connection-presets">' + presets.map((preset, index) => `<article class="connection-preset"><h3>${esc(preset.name)}</h3><p class="dialog-note">${esc(preset.description || '')}</p>${preset.available ? `<form data-preset="${index}">${preset.auth_type === 'bearer' ? `<label>${esc(preset.name)} access token<input type="password" name="token" required autocomplete="off" spellcheck="false"></label>` : ''}<button type="submit" class="quiet-button">Connect ${esc(preset.name)}</button></form>` : `<p class="dialog-note">${esc(preset.reason || 'This service is not available yet.')}</p>`}</article>`).join('') + '</div>' : '';
     target.querySelectorAll('[data-preset]').forEach(form => form.onsubmit = async event => {
       event.preventDefault(); const preset = presets[Number(form.dataset.preset)], button = form.querySelector('button'), token = form.querySelector('[name="token"]');
-      if (button.disabled || !preset?.available) return;
+      if (!canWrite() || button.disabled || !preset?.available) return;
       let payload = { preset_id: preset.id, ...(token ? { auth: { type: 'bearer', token: token.value } } : {}) };
       if (token) token.value = ''; button.disabled = true; feedback('Checking the selected service…');
       try { const response = await request(libraryPath(), { method: 'POST', body: payload }); if (valid()) { await refresh(); showAuthorization(response.authorization_url); } }
@@ -95,25 +116,64 @@ export function createConnections({ request, dialog, getDialogRevision, isCurren
     form.onsubmit=async event=>{
       event.preventDefault();const status=target.querySelector('#toolStatus'),button=form.querySelector('button'),output=target.querySelector('#toolResult');
       let args;try{args=JSON.parse(editor.value);if(!args||Array.isArray(args)||typeof args!=='object')throw new Error();}catch{status.textContent='Enter arguments as a JSON object.';return;}
-      if(!form.querySelector('input').checked||button.disabled)return;
-      const version=editRevision,live=()=>valid()&&form.isConnected&&selectedAgent===agent&&editRevision===version;
-      const identity=JSON.stringify([agent,item.id,tool.name,args]);
+      if(!canWrite()||!form.querySelector('input').checked||button.disabled)return;
+      const version=editRevision,live=()=>canWrite()&&form.isConnected&&selectedAgent===agent&&editRevision===version;
+      const identity=JSON.stringify([agent,item.id,tool.name,args],orderedKeys);
       if(!invocations.has(identity))invocations.set(identity,{key:crypto.randomUUID()});const invocation=invocations.get(identity);
       button.disabled=true;status.textContent=shared?'Preparing the exact tool review…':'Running the reviewed tool…';output.hidden=true;prepared.replaceChildren();
-      const showResult=response=>{output.textContent=JSON.stringify(response.result??response.call?.result??null,null,2);output.hidden=false;status.textContent=response.call?.status==='declined'?'Cancelled · no tool was run':'Tool result · returned by '+item.name;};
+      const showResult=result=>{
+        if(result==null)throw new Error('The service did not return its tool result.');
+        output.textContent=JSON.stringify(result,null,2);output.hidden=false;status.textContent='Tool result · returned by '+item.name;
+      };
       try{
-        if(!shared){const response=await request(path+'/'+encodeURIComponent(item.id)+'/call',{method:'POST',idempotencyKey:invocation.key,body:{name:tool.name,arguments:args,approved:true}});if(live())showResult(response);invocations.delete(identity);return;}
+        if(!shared){const response=await request(path+'/'+encodeURIComponent(item.id)+'/call',{method:'POST',idempotencyKey:invocation.key,body:{name:tool.name,arguments:args,approved:true}});if(live())showResult(response.result);invocations.delete(identity);return;}
         const callPath='/agents/'+encodeURIComponent(agent)+'/connections/'+encodeURIComponent(item.id)+'/calls';
         if(!invocation.call){const response=await request(callPath,{method:'POST',idempotencyKey:invocation.key,body:{name:tool.name,arguments:args}});invocation.call=response.call;}
         if(!live())return;const call=invocation.call;if(!call?.id)throw new Error('The service did not return an inspectable review.');
-        const decide=async approved=>{
-          if(!live())return;prepared.querySelectorAll('button').forEach(item=>item.disabled=true);status.textContent=approved?'Running the exact reviewed request…':'Canceling the request…';
-          try{const response=await request(callPath+'/'+encodeURIComponent(call.id)+'/decision',{method:'POST',idempotencyKey:call.id+':'+approved,body:{approved,automatic:false}});if(live()){showResult(response);prepared.replaceChildren();}invocations.delete(identity);}
-          catch(error){if(live())status.textContent='The tool outcome is not confirmed. Inspect this request before another attempt. '+error.message;}
-          finally{if(live())prepared.querySelectorAll('button').forEach(item=>item.disabled=false);}
+        const receiptPath=callPath+'/'+encodeURIComponent(call.id);
+        const observe=response=>{
+          if(response.call?.id!==call.id)throw new Error('The service returned a different tool receipt.');
+          const state=response.call.status;
+          if(state==='prepared')return false;
+          if(state==='complete'){
+            if(live())showResult(response.result);
+          }else if(['denied','expired','cancelled'].includes(state)){
+            if(live())status.textContent=state==='denied'?'Declined · no tool was run':state==='expired'?'Review expired · no tool was run':'Cancelled · no tool was run';
+          }else{
+            invocation.inspect=true;
+            if(live())status.textContent=mail?'Delivery is unconfirmed. Inspect Gmail before sending again.':'The tool outcome is unconfirmed. Inspect the connected service.';
+            if(live())prepared.replaceChildren();
+            return true;
+          }
+          invocations.delete(identity);if(live())prepared.replaceChildren();return true;
         };
-        if(mail){const preview=emailReview(call.review);if(!preview)throw new Error('The email preview is unavailable. No email was sent.');prepared.innerHTML=preview+'<div class="dialog-actions"><button type="button" class="solid-button" data-send-email>Send email</button><button type="button" class="quiet-button" data-cancel-email>Cancel send</button></div>';prepared.querySelector('[data-send-email]').onclick=()=>decide(true);prepared.querySelector('[data-cancel-email]').onclick=()=>decide(false);status.textContent='Review the full email before sending.';}
-        else await decide(true);
+        if(invocation.inspect||call.status!=='prepared'){
+          if(observe(await request(receiptPath))||!live())return;
+          invocation.inspect=false;
+        }
+        const decide=async approved=>{
+          if(!live()||invocation.deciding)return;invocation.deciding=true;button.disabled=true;prepared.querySelectorAll('button').forEach(item=>item.disabled=true);
+          status.textContent=approved?'Running the exact reviewed request…':'Canceling the request…';
+          try{
+            const confirmation=approved&&mail?{type:'email_send',review_digest:call.review_digest}:undefined;
+            const response=await request(receiptPath+'/decision',{method:'POST',idempotencyKey:call.id+':'+approved,body:{approved,automatic:false,...(confirmation?{confirmation}:{})}});
+            observe(response);
+          }catch(error){
+            if(error.status===409){
+              invocation.inspect=true;
+              try{if(observe(await request(receiptPath)))return;}catch{}
+            }
+            if(live()){
+              prepared.replaceChildren();status.textContent=(mail?'Delivery is unconfirmed. Inspect Gmail before retrying this receipt. ':'The tool outcome is not confirmed. Retrying reuses this receipt. ')+error.message;
+            }
+          }finally{invocation.deciding=false;if(live())button.disabled=false;}
+        };
+        if(mail){
+          const preview=emailReview(call.review);
+          if(!preview||!/^[a-f0-9]{64}$/.test(call.review_digest))throw new Error('The full email preview is unavailable. Open it in a supported client before sending.');
+          prepared.innerHTML=preview+'<div class="dialog-actions"><button type="button" class="solid-button" data-send-email>Send email</button><button type="button" class="quiet-button" data-cancel-email>Cancel send</button></div>';
+          prepared.querySelector('[data-send-email]').onclick=()=>decide(true);prepared.querySelector('[data-cancel-email]').onclick=()=>decide(false);status.textContent='Review the full email before sending.';
+        }else await decide(true);
       }catch(error){if(live())status.textContent='The tool outcome is not confirmed. Retrying reuses this request. '+error.message;}
       finally{if(valid()&&form.isConnected){button.disabled=false;form.querySelector('input').checked=false;}}
     };
@@ -129,7 +189,7 @@ export function createConnections({ request, dialog, getDialogRevision, isCurren
     const form = body().querySelector('#connectionForm');
     form.onsubmit = async event => {
       event.preventDefault(); const button = form.querySelector('button'), token = form.querySelector('#connectionToken');
-      if (button.disabled) return;
+      if (!canWrite() || button.disabled) return;
       const endpoint = form.querySelector('#connectionURL').value;
       try { const url = new URL(endpoint); if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw new Error(); }
       catch { feedback('Enter a remote HTTPS endpoint without embedded credentials.'); return; }
@@ -138,7 +198,7 @@ export function createConnections({ request, dialog, getDialogRevision, isCurren
       token.value = '';clientSecret.value='';button.disabled = true; feedback('Checking the service and its available tools…');
       try { const response = await request(libraryPath(), { method: 'POST', body: payload }); if (valid()) { form.reset(); body().querySelector('#connectionTokenField').hidden = true;body().querySelector('#connectionOAuthFields').hidden=true;token.required = false; await refresh(); showAuthorization(response.authorization_url); } }
       catch (error) { if (valid()) { await refresh(); feedback(error.message || 'The connection was not confirmed.'); } }
-      finally { payload = null; token.value = '';clientSecret.value='';if (valid()) button.disabled = false; }
+      finally { payload = null; token.value = '';clientSecret.value='';if (valid()) button.disabled = !ready; }
     };
     refresh();
   }

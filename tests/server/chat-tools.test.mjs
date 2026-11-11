@@ -137,6 +137,6 @@ test('trusted review is visible and forces confirmation even with an automatic p
  f.connections.reviewTool=()=>({type:'email',from:'synthetic@example.test',to:['recipient@example.test'],cc:[],bcc:[],subject:'Synthetic',body:'Full body',attachments:[]});
  const run=f.enqueue();f.service.start();const pending=await f.wait(run,'awaiting_approval');
  assert.equal(f.effects(),0);assert.equal(pending.tool_requests[0].review.body,'Full body');
- f.service.decideTool(f.user.id,run.id,pending.tool_requests[0].id,true,'reviewed',f.sessionHash);
+ f.service.decideTool(f.user.id,run.id,pending.tool_requests[0].id,true,'reviewed',f.sessionHash,{type:'email_send',review_digest:pending.tool_requests[0].review_digest});
  await f.wait(run,'complete');assert.equal(f.effects(),2);assert.deepEqual(invocation.reviewed_call,{run_id:run.id,request_id:pending.tool_requests[0].id});
 });

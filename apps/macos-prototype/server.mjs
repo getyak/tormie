@@ -466,7 +466,7 @@ async function route(method, path, input, query, context) {
     if(!current())throw error('The workspace changed.',409);capabilityRuntime.reconcile(store);publish();return snapshot();
   }
   const decisionMatch = path.match(/^\/api\/runs\/([^/]+)\/tools\/([^/]+)\/decision$/);
-  if (decisionMatch && method === 'POST') { const run=store.require('runs',decisionMatch[1]); if(store.require('agents',run.agentId).kind==='tormie')await sharedTormie.decide(run,store,context.epoch,decisionMatch[2],input.approved);else capabilityRuntime.decide(store, decisionMatch[1], decisionMatch[2], input.approved); return snapshot(); }
+  if (decisionMatch && method === 'POST') { const run=store.require('runs',decisionMatch[1]); if(store.require('agents',run.agentId).kind==='tormie')await sharedTormie.decide(run,store,context.epoch,decisionMatch[2],input.approved,input.confirmation);else capabilityRuntime.decide(store, decisionMatch[1], decisionMatch[2], input.approved, input.confirmation); return snapshot(); }
   if (method === 'GET' && path === '/api/records/tags') return readTagCatalog({account,store,epoch:context.epoch});
   if (method === 'GET' && path === '/api/records/tag-page') {const revision=store.recordsRevision;const page=await readTagPage({account,store,epoch:context.epoch,tag:query.get('tag'),query:query.get('q')||'',cursor:query.get('cursor')});if(revision!==store.recordsRevision)publish();return page;}
   if (method === 'GET' && path === '/api/records/page') {

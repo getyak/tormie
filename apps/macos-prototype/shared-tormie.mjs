@@ -46,9 +46,9 @@ export class SharedTormie {
   const {grant}=await this.account.signedInRequest('agents/tormie/card-tools',{method:'PATCH',receipt:'mac-card-grant-'+randomUUID(),body:{expected_generation:agent.accountCardGrant?.generation??0,enabled:!!binding?.tools.length,tools:binding?.tools||[],scope:{kind:binding?.scope==='library'?'library':'selected',...(binding?.scope==='library'?{}:{refs:[]})},allow_collection_save:binding?.allowCollectionSave===true}},epoch);
   this.assert(store,epoch);agent.accountCardGrant=grant;await this.refreshCardGrant(store,epoch,agent);agent.revision++;this.publish(store);
  }
- async decide(run,store,epoch,requestID,approved){
+ async decide(run,store,epoch,requestID,approved,confirmation){
   this.assert(store,epoch);if(typeof approved!=='boolean'||run.status!=='awaiting_approval'||!run.toolRequests?.some(x=>x.id===requestID&&x.status==='awaiting_approval'))throw fail('This exact tool request is no longer waiting.');
-  const {run:remote}=await this.account.signedInRequest('runs/'+run.remoteRunId+'/tools/'+requestID+'/decision',{method:'POST',body:{approved},receipt:'mac-tool-decision-'+run.id+'-'+requestID+'-'+approved},epoch);
+  const {run:remote}=await this.account.signedInRequest('runs/'+run.remoteRunId+'/tools/'+requestID+'/decision',{method:'POST',body:{approved,...(approved&&confirmation?{confirmation}:{})},receipt:'mac-tool-decision-'+run.id+'-'+requestID+'-'+approved},epoch);
   this.assert(store,epoch);this.verify(remote,run);this.applyReply(remote,run,store);run.status=remote.status==='pending'?'starting':remote.status==='awaiting_approval'?'awaiting_approval':'running';this.publish(store);
  }
  activity(run,label,detail){run.activity.push({id:randomUUID(),label,detail,status:'completed',at:new Date().toISOString()});}
@@ -91,7 +91,7 @@ export class SharedTormie {
   }
  }
  applyReply(remote,run,store){
-  run.toolRequests=(Array.isArray(remote.tool_requests)?remote.tool_requests:[]).map(item=>({id:item.id,connectionId:item.connection_id,connectionName:item.service,name:item.tool,arguments:item.arguments,review:structuredClone(item.review),status:item.status==='complete'?'completed':item.status,result:item.result,error:item.error,remote:true}));
+  run.toolRequests=(Array.isArray(remote.tool_requests)?remote.tool_requests:[]).map(item=>({id:item.id,connectionId:item.connection_id,connectionName:item.service,name:item.tool,arguments:item.arguments,review:structuredClone(item.review),reviewDigest:item.review_digest,status:item.status==='complete'?'completed':item.status,result:item.result,error:item.error,remote:true}));
   run.accountSpaceVersion=Number.isSafeInteger(remote.space_version)?remote.space_version:null;
   run.memorySources=(Array.isArray(remote.memory_sources)?remote.memory_sources:[]).slice(0,128).filter(ref=>uuid(ref.record_id)&&Number.isSafeInteger(ref.version)&&ref.version>0&&typeof ref.quote==='string').map(({record_id,version,quote,source_hash,coordinate,kind})=>({record_id,version,quote:quote.slice(0,16000),...(source_hash?{source_hash}:{}),...(coordinate?{coordinate}:{}),...(kind?{kind}:{})}));
   run.memorySourcesRedacted=remote.memory_sources_redacted===true;

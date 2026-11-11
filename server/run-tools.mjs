@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { emailReviewDigest, confirmEmailReview } from './gmail.mjs';
 import { Fault, fail } from './store.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 
@@ -10,7 +11,7 @@ const MAX_CALLS = 8;
 const MAX_TOOLS = 8;
 export const searchTool = { type: 'function', function: { name: 'search_tools', description: 'Find relevant tools in services connected to this agent. This only discovers tools; it never executes them or grants permission.', parameters: { type: 'object', properties: { query: { type: 'string', maxLength: 500 }, limit: { type: 'integer', minimum: 1, maximum: 5 } }, required: ['query'], additionalProperties: false } } };
 export function publicToolRequests(input) {
-  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review }) => ({ id, connection_id, service, tool, arguments: args, status, ...(review ? { review } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
+  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review }) => ({ id, connection_id, service, tool, arguments: args, status, ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
 }
 function assistantToolTurn(calls, text) {
   const reasoning = calls.reasoning_content;
@@ -201,7 +202,7 @@ export class RunTools {
     }
   }
 }
-export function decideRunTool(service, user, runID, requestID, approved, key, sessionHash) {
+export function decideRunTool(service, user, runID, requestID, approved, key, sessionHash, confirmation) {
   if (typeof approved !== 'boolean') fail(400, 'invalid_tool_decision', 'Choose approve or decline for this tool request.');
   const before = service.owned(user, runID), input = JSON.parse(before.input);
   const runtime = new RunTools(service, before, input);
@@ -210,15 +211,19 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   runtime.authorizeActor(sessionHash);
   const request = runtime.state.requests.find(item => item.id === requestID);
   if (!request) fail(404, 'not_found', 'Tool request not found.');
-  let canResume = true;
-  if (approved) { runtime.authorize(sessionHash); runtime.policy(request); }
+  let canResume = true, confirmedDigest;
+  if (approved) {
+    runtime.authorize(sessionHash);
+    if (runtime.policy(request).requires_confirmation) confirmedDigest = confirmEmailReview(request.review, confirmation);
+  }
   else { try { runtime.authorize(sessionHash); } catch { canResume = false; } }
-  const result = service.store.receipt(user, `run-tool:${runID}:${requestID}`, key, { approved }, () => {
+  const result = service.store.receipt(user, `run-tool:${runID}:${requestID}`, key, { approved, ...(confirmedDigest ? { confirmation } : {}) }, () => {
     if (request.status !== 'awaiting_approval') {
       if ((approved && ['approved', 'dispatching', 'complete'].includes(request.status)) || (!approved && ['denied','cancelled'].includes(request.status))) return service.get(user, runID);
       fail(409, 'tool_already_decided', 'This tool request has already been decided.');
     }
     if (before.status !== 'awaiting_approval') fail(409, 'tool_run_interrupted', 'This run is no longer waiting for a tool decision.');
+    if (confirmedDigest) request.confirmed_review_digest = confirmedDigest;
     request.status = approved ? 'approved' : 'denied';
     if (!approved) runtime.state.turns.push(quotedResult(request));
     runtime.state.resume = canResume;

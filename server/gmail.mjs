@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { canonicalJSON } from './connection-catalog.mjs';
 import { fail } from './store.mjs';
 
 const OAUTH = 'https://oauth2.googleapis.com/token';
@@ -122,6 +123,17 @@ export async function gmailProfile(options) {
   const data = await request(GMAIL + '/profile', { headers: { Authorization: 'Bearer ' + authorization } }, options);
   if (!email(data.emailAddress) || (options.credentials.account?.email && options.credentials.account.email.toLowerCase() !== data.emailAddress.toLowerCase())) fail(401, 'gmail_account_mismatch', 'The Gmail account could not be verified. Disconnect and reconnect the intended account.');
   return { email: data.emailAddress };
+}
+
+export function emailReviewDigest(review) {
+ if (review?.type !== 'email' || !review.from) return null;
+ return createHash('sha256').update(canonicalJSON(review)).digest('hex');
+}
+export function confirmEmailReview(review, confirmation) {
+ const digest=emailReviewDigest(review);
+ if (!digest || confirmation?.type!=='email_send' || confirmation.review_digest!==digest)
+  fail(403,'connection_approval_required','Open the full email preview in a supported client and choose Send to confirm this message.');
+ return digest;
 }
 
 export function gmailReview(args) {

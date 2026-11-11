@@ -73,12 +73,18 @@ test('synthetic Gmail OAuth, exact note context, read/draft and separately confi
  const pending=await until(()=>{const value=runs.get(owner,run.id);if(value.status==='failed')throw new Error(JSON.stringify(value.error));return value.status==='awaiting_approval'&&value;});
  assert.equal(effects.reads,2);assert.equal(effects.drafts.length,1);assert.equal(effects.sends.length,0);
  const send=pending.tool_requests.at(-1);assert.equal(send.tool,'gmail_send_message');assert.equal(send.review.from,mailbox);assert.equal(send.review.body,body);assert.deepEqual(send.review.bcc,compose.bcc);
- runs.decideTool(owner,run.id,send.id,true,'synthetic-send-confirmed',sha(token));
+ const confirmation={type:'email_send',review_digest:send.review_digest};
+ for(const proof of [undefined,{...confirmation,review_digest:'0'.repeat(64)}]){
+  assert.throws(()=>runs.decideTool(owner,run.id,send.id,true,'synthetic-send-confirmed',sha(token),proof),/full email preview/i);
+  assert.equal(effects.sends.length,0);
+ }
+ assert.match(send.review_digest,/^[a-f0-9]{64}$/);
+ runs.decideTool(owner,run.id,send.id,true,'synthetic-send-confirmed',sha(token),confirmation);
  const completed=await until(()=>{const value=runs.get(owner,run.id);if(value.status==='failed')throw new Error(JSON.stringify(value.error));return value.status==='complete'&&value;});
  assert.equal(effects.sends.length,1);assert.equal(completed.tool_requests.at(-1).status,'complete');
  const sentMIME=Buffer.from(effects.sends[0].raw,'base64url').toString('utf8');assert.match(sentMIME,/From: synthetic-mailbox@example.test/);assert.match(sentMIME,/Bcc: synthetic-audit@example.test/);
  assert.equal(Buffer.from(sentMIME.split('\r\n\r\n')[1].replace(/\s/g,''),'base64').toString('utf8'),body);
- try{runs.decideTool(owner,run.id,send.id,true,'synthetic-repeated-decision',sha(token));}catch{}assert.equal(effects.sends.length,1);
+ try{runs.decideTool(owner,run.id,send.id,true,'synthetic-repeated-decision',sha(token),confirmation);}catch{}assert.equal(effects.sends.length,1);
  assert.deepEqual({...store.db.prepare('SELECT text,version FROM records WHERE id=?').get(note.id)},{text:noteText,version:1});
  assert.ok(modelInputs.length>=6);assert.ok(!JSON.stringify(modelInputs).includes('synthetic-access'));assert.ok(!JSON.stringify(completed).includes('synthetic-refresh'));
 });

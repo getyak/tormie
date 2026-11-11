@@ -80,7 +80,7 @@ export class CapabilityRuntime {
     const latest=recheck();if(typeof prepared?.callId!=='string')throw failure('The account call could not be prepared.');
     const grant=latest.agent.capabilities.connections.find(x=>x.id===input.connectionId);
     if(prepared.generation!==undefined&&prepared.generation!==latest.connection.generation||prepared.schemaHash!==undefined&&prepared.schemaHash!==request.schemaHash||prepared.grantRevision!==undefined&&prepared.grantRevision!==grant.grantRevision)throw failure('The account service schema or grant changed. Refresh abilities before another run.');
-    request.preparedCallId=prepared.callId;request.review=structuredClone(prepared.review);request.generation=prepared.generation;request.grantRevision=prepared.grantRevision;request.status='awaiting_approval';
+    request.preparedCallId=prepared.callId;request.review=structuredClone(prepared.review);request.reviewDigest=prepared.reviewDigest;request.generation=prepared.generation;request.grantRevision=prepared.grantRevision;request.status='awaiting_approval';
     if(request.name==='gmail_send_message'&&request.review?.type!=='email')throw failure('This send request has no verified email review.');
    }
    if(!initial.autoApproved) {
@@ -97,7 +97,7 @@ export class CapabilityRuntime {
    if(!initial.autoApproved&&request.status!=='approved')throw failure('This exact tool request has not been approved.');
    if(initial.autoApproved&&!current.autoApproved)throw failure('The automatic tool grant changed. Review this call again.');
    request.status='dispatching';request.dispatchedAt=new Date().toISOString();run.status='running';this.publish(store);
-   const result=await this.call(current.connection,{name:input.name,arguments:request.arguments,expectedSchemaHash:request.schemaHash,preparedCallId:request.preparedCallId,signal:current.controller.signal,isCurrent:()=>{try{const latest=recheck();return !initial.autoApproved||latest.autoApproved;}catch{return false;}}},store,{run,epoch:current.epoch,reviewed:!initial.autoApproved&&request.status==='dispatching',requestId:request.id});
+   const result=await this.call(current.connection,{name:input.name,arguments:request.arguments,expectedSchemaHash:request.schemaHash,preparedCallId:request.preparedCallId,signal:current.controller.signal,isCurrent:()=>{try{const latest=recheck();return !initial.autoApproved||latest.autoApproved;}catch{return false;}}},store,{run,epoch:current.epoch,reviewed:!initial.autoApproved&&request.status==='dispatching',requestId:request.id,confirmation:request.confirmation});
    this.context(token,input.runId);request.status='completed';request.result=result;request.finishedAt=new Date().toISOString();return result;
   } catch(error) {
    request.status=error.code==='connection_call_uncertain'||request.status==='dispatching'&&!error.code?'uncertain':request.status==='expired'?'expired':'blocked';
@@ -107,12 +107,16 @@ export class CapabilityRuntime {
    if(run.status==='awaiting_approval')run.status='running';this.publish(store);
   }
  }
- decide(store,runId,requestId,approved) {
+ decide(store,runId,requestId,approved,confirmation) {
   if(typeof approved!=='boolean')throw failure('Choose Allow once or Decline.',400);
   const pending=this.pending.get(requestId);
   if(!pending||pending.store!==store||pending.run.id!==runId)throw failure('This request is no longer waiting, or was already decided.');
   const request=pending.run.toolRequests.find(x=>x.id===requestId);
   if(request.status!=='awaiting_approval')throw failure('This request was already decided.');
+  if(approved&&request.name==='gmail_send_message'){
+   if(!request.reviewDigest||confirmation?.type!=='email_send'||confirmation.review_digest!==request.reviewDigest)throw failure('Open the full email preview and choose Send to confirm this message.');
+   request.confirmation={type:'email_send',review_digest:confirmation.review_digest};
+  }
   request.status=approved?'approved':'declined';request.decidedAt=new Date().toISOString();pending.resolve(approved);this.publish(store);
  }
  reconcile(store) {
