@@ -38,6 +38,52 @@ async function fixture(t, engine = chromium) {
   return {page,errors,mutations,old,state};
 }
 
+for(const engine of [chromium,webkit])test(`${engine.name()}: workspace identity follows sidebar visibility without displacing capture`,async t=>{
+  const {page,errors,mutations}=await fixture(t,engine);
+  const shots=process.env.TORMIE_BRAND_EVIDENCE;
+  if(shots){await mkdir(shots,{recursive:true});const before=shots+'/'+engine.name()+'-before.png';try{await readFile(before);}catch{await page.screenshot({path:before});}}
+  assert.equal(await page.locator('[data-brand]:visible').count(),1);
+  assert.equal(await page.locator('.topbar .brand svg').count(),0);
+  const editor=page.getByRole('textbox',{name:'New record',exact:true});
+  await editor.fill('An unsent synthetic thought.');
+  await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+  assert.equal(await page.locator('[data-brand]:visible').count(),1);
+  await page.locator('.topbar [data-brand]').waitFor();
+  await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+  assert.equal(await page.locator('[data-brand]:visible').count(),1);
+  assert.equal(await editor.innerText(),'An unsent synthetic thought.');
+  if(shots)await page.screenshot({path:shots+'/'+engine.name()+'-desktop.png'});
+  await page.setViewportSize({width:1200,height:700});
+  const account=await page.locator('.sidebar-bottom').boundingBox();
+  assert.ok(account.y+account.height<=700,'account and settings must stay inside a short desktop window');
+  await page.setViewportSize({width:1200,height:400});
+  const group=page.locator('.agent-group');assert.ok((await group.boundingBox()).height>=44,'Agents keep at least one interactive row');
+  const addAgent=group.getByRole('button',{name:'Add an Agent',exact:true});await addAgent.scrollIntoViewIfNeeded();
+  const addBounds=await addAgent.boundingBox();assert.ok(addBounds.y>=44&&addBounds.y+addBounds.height<=400);
+  await page.setViewportSize({width:720,height:760});
+  await page.locator('.topbar [data-brand]').waitFor();
+  assert.equal(await page.locator('[data-brand]:visible').count(),1);
+  await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+  const notes=page.locator('.nav [data-page="records"]');await notes.waitFor();
+  assert.equal(await page.locator('[data-brand]:visible').count(),1);
+  await page.setViewportSize({width:600,height:480});
+  assert.equal(await page.locator('[data-brand]:visible').count(),1,'short capture windows retain their compact identity');
+  await page.setViewportSize({width:1200,height:820});
+  await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+  assert.equal(await page.locator('[data-brand]:visible').count(),1,'resizing an open drawer must not hide both wordmarks');
+  await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+  await page.setViewportSize({width:720,height:760});
+  const bounds=await notes.boundingBox();assert.ok(bounds.height>=40);
+  await notes.click();assert.equal(await editor.innerText(),'An unsent synthetic thought.');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  if(shots)await page.screenshot({path:shots+'/'+engine.name()+'-narrow.png'});
+  await page.getByRole('button',{name:'Quick note',exact:true}).click();await page.setViewportSize({width:380,height:280});
+  await page.locator('.quick-title').getByText('Quick note',{exact:true}).waitFor();
+  const save=await page.locator('[data-action="save-record"]').boundingBox();assert.ok(save.x+save.width<=380&&save.y+save.height<=280);
+  if(shots)await page.screenshot({path:shots+'/'+engine.name()+'-quick.png'});
+  assert.deepEqual(mutations,[]);assert.deepEqual(errors,[]);
+});
+
 for(const engine of [chromium,webkit])test(`${engine.name()}: work evidence stays collapsed, versioned and stable while a run changes`,async t=>{
   const {page,state,errors,mutations,old}=await fixture(t,engine);
   const card=page.locator('[data-record-run="completed"]');
