@@ -112,7 +112,7 @@ test('narrow heading and review action stay separate with doubled interface text
   const overlap = await page.evaluate(() => {
     const sizes = [...document.querySelectorAll('*')].filter(node => node.getClientRects().length).map(node => [node, Number.parseFloat(getComputedStyle(node).fontSize)]);
     for (const [node, size] of sizes) node.style.fontSize = `${size * 2}px`;
-    const range = document.createRange(); range.selectNodeContents(document.querySelector('.card-feed-heading h1'));
+    const range = document.createRange(); range.selectNodeContents(document.querySelector('.desktop-brand'));
     const text = range.getBoundingClientRect(), action = document.getElementById('reviewRecords').getBoundingClientRect();
     return text.right > action.left && text.left < action.right && text.bottom > action.top && text.top < action.bottom;
   });
