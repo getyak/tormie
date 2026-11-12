@@ -132,3 +132,19 @@ operation runs. No operation automatically retries a write or dispatches AI.
 
 The [adaptation and verification record](../../docs/agent-interface-2026-11-10.md)
 describes the actual service/MCP/Web loop and native navigation evidence.
+
+### Rich shared card retrieval (November 12)
+
+On services advertising card tools, prefer `tormie_notes_search(query=...)` for
+match-centered original snippets, exact read arguments, frozen dates/source
+metadata, Chinese segmentation and conservative Latin spelling tolerance.
+Filters are structured and strict; use `mode="literal"` for exact substring
+matching. Semantic/hybrid requests continue to report literal fallback.
+
+`tormie_notes_read` accepts either one exact `record_id`/`version` or a `requests`
+array of up to twenty exact chunk requests. Follow `next_requests` until empty;
+metadata-only continuations preserve that flag. Reads retain layer/hash/scope
+validation for every member, including omitted requests. These two shared tools
+use 10,000-byte structural results within the existing 32 KiB MCP envelope.
+Legacy `q`-only search and pure `id` reads retain their old result shapes.
+See [the retrieval contract](../../docs/card-retrieval-quality-2026-11-12.md).

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { emailReviewDigest, confirmEmailReview } from './gmail.mjs';
 import { Fault, fail } from './store.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
+import { cardToolBudget } from './card-tools.mjs';
 
 const stamp = () => new Date().toISOString();
 const activeToolSession = (service, user, hash) => typeof hash === 'string' && !!service.store.db.prepare("SELECT 1 FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(hash, user, stamp());
@@ -207,7 +208,7 @@ export class RunTools {
         this.persist('waiting_for_agent');
         return;
       }
-      if (firstParty && bytes(result) > 4000) fail(502, 'card_output_budget', 'The card tool exceeded its structural output budget.');
+      if (firstParty && bytes(result) > cardToolBudget(request.tool)) fail(502, 'card_output_budget', 'The card tool exceeded its structural output budget.');
       request.result = firstParty ? result : boundedResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
       if(result?.isError === true)request.error = 'The service reported that this tool operation failed.';
       this.state.turns.push(quotedResult(request)); this.persist();

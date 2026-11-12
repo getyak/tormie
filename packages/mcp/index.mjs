@@ -5,7 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { reportShape, subjectSchema } from '../../server/feedback/contract.mjs';
 import { z } from 'zod';
-import { cardToolDefinitions } from '../../server/card-tools.mjs';
+import { cardToolDefinitions, cardToolBudget } from '../../server/card-tools.mjs';
 import { TormieClient, ApiError } from '../cli/client.mjs';
 import { MCP_READ_SCOPES as READ_ONLY, MCP_SCOPES as ALL, verifyWorkspace, workspaceStatus } from '../cli/workspace.mjs';
 import { operationError } from './errors.mjs';
@@ -65,19 +65,31 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
       if(definition.name==='tormie_notes_list')continue;
       const saving = definition.name === 'tormie_collection_save';
       const schema = z.fromJSONSchema(definition.inputSchema);
-      tool(definition.name, saving ? ['records:read', 'collections:write'] : 'records:read', definition.description + ' Uses the shared owned-card executor and a structural 4,000-byte evidence budget; the complete MCP envelope is separately bounded to 32 KiB.', {
+      tool(definition.name, saving ? ['records:read', 'collections:write'] : 'records:read', definition.description + ` Uses the shared owned-card executor and a structural ${cardToolBudget(definition.name)}-byte evidence budget; the complete MCP envelope is separately bounded to 32 KiB.`, {
         ...schema.shape,
         ...(definition.name === 'tormie_notes_read' ? { record_id: schema.shape.record_id.optional(), version: schema.shape.version.optional(), id: id.optional(), max_chars: z.number().int().min(1).max(6000).optional() } : {}),
-        ...(definition.name === 'tormie_notes_search' ? { q: z.string().min(1).max(1000).optional() } : {}),
+        ...(definition.name === 'tormie_notes_search' ? { q: z.string().min(1).max(1000).optional().describe('Legacy keyword search returning records and the legacy cursor. Use query for rich multilingual/fuzzy results.') } : {}),
         ...(saving ? { approved: z.literal(true).describe('Only set after the person intentionally approves this exact collection save.'), idempotency_key: z.string().min(1).max(200) } : {}),
       }, async input => {
         const { approved, idempotency_key, ...args } = input;
         // Existing saved receipts must retain an executable read-back instruction.
         if (definition.name === 'tormie_notes_read' && args.id) {
+          if (args.requests) throw new ApiError(400, 'invalid_card_arguments');
           if (args.record_id && args.record_id !== args.id) throw new ApiError(400, 'source_identity_mismatch');
+          if (args.metadata_only !== undefined || args.source_hash !== undefined || args.length !== undefined) {
+            const recordId = args.id;
+            args.record_id = recordId;
+            args.version ??= (await client.note(recordId)).record.version;
+            args.length ??= args.max_chars;
+            delete args.id; delete args.max_chars;
+            return (await client.callCardTool(definition.name, args)).result;
+          }
           return noteChunk(await client.note(args.id), args);
         }
-        if (definition.name === 'tormie_notes_search' && args.q) return adaptivePage(query => client.notes(query), notesPage, args, 20);
+        if (definition.name === 'tormie_notes_search' && args.q !== undefined) {
+          if (args.query !== undefined || args.mode !== undefined || args.filters !== undefined || args.sort !== undefined) throw new ApiError(400, 'invalid_card_arguments');
+          return adaptivePage(query => client.notes(query), notesPage, args, 20);
+        }
         return (await client.callCardTool(definition.name, args, { key: idempotency_key, approved: saving && approved === true })).result;
       }, !saving);
     }
