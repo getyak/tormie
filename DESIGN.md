@@ -2,9 +2,13 @@
 
 The November 12 phone Agent selector pages one contact at a time, with an adjacent preview. A settled swipe changes the recipient; tapping and the full picker remain available. Offline Mac contacts use gray marks plus a text status, preserve readable history and explain disabled sending. Message reply gestures and Notes paging retain their existing boundaries. See [the approved direction](docs/superpowers/specs/2026-11-12-mobile-local-agents-design.md) and [delivery evidence](docs/mobile-local-agents-2026-11-12.md).
 
+The November 12 Mac navigation refinement keeps Notes, Tags and up to three Agent shortcuts in the collapsed rail. Conversation, Account Agent, Agents management, Library, Activity and Trash move to More. The collapsed footer is a single contained account avatar; local host details remain reachable through More and the expanded footer. More and the account entrance operate without expanding the rail. The window chrome uses quieter neutral/sage colors and aligns its native controls separately from browser chrome. See [the refinement record](docs/macos-quiet-navigation-2026-11-12.md).
+
 Latest shared voice direction: text leads on Web, iOS and macOS, with a compact static amplitude waveform and directly reachable original playback below it. Hover previews time; click or horizontal drag/release locates playback; vertical scrolling and cancelled gestures do not seek. Quiet regions preserve their duration and are not speech labels. Processing/retry/review states are shared service facts, while local play/pause remains local. This owner-approved direction supersedes oversized browser audio controls and per-client saved-transcription status. See [the shared voice design](docs/superpowers/specs/2026-11-11-shared-voice-waveform-design.md) and [implementation and verification](docs/shared-voice-waveform-2026-11-11.md).
 
 Mac Tags belongs to the writing workspace: an expandable sidebar directory with quiet counts, path search and a removable scope in the pinned capture area. Selection filters the existing note stream using service pagination; clearing restores the prior reading context. Original/version inspection remains a deliberate separate action. See [the Tags design](docs/superpowers/specs/2026-11-11-quiet-tags-design.md). This is a local implementation direction, not a distribution claim.
+
+The November 12 tag refinement hides directory counts until row hover or keyboard focus. Parent hashes reveal disclosure arrows on interaction; nested names use 18px steps and subtle vertical guides. Search retains full paths. See [the refinement record](docs/quiet-tag-hierarchy-2026-11-12.md).
 
 ## November 10 Web records and visible work
 

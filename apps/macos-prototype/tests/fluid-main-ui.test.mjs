@@ -33,15 +33,16 @@ for(const engine of [chromium,webkit]) {
 
   test(`${engine.name()}: resting rail distinguishes formerly colliding Agent drawings and retains them after rename and reorder`,async t=>{
     const {page,state,errors,mutations}=await fixture(t,engine);
-    const people=[1,2,3,5].map(index=>({id:`synthetic-agent-${index}`,name:`Synthetic ${index}`,kind:'pi',enabled:true,tags:[]}));
+    const people=[1,5,2,3].map(index=>({id:`synthetic-agent-${index}`,name:`Synthetic ${index}`,kind:'pi',enabled:true,tags:[]}));
     state.agents=people;state.runs=[];state.threads=[];
     await page.evaluate(next=>window.emitSyntheticState(next),state);
     await page.getByRole('separator',{name:'Resize sidebar',exact:true}).focus();await page.keyboard.press('Home');
     await page.mouse.move(700,300);await page.emulateMedia({reducedMotion:'reduce'});
-    const avatars=people.map(person=>page.locator(`.sidebar [data-id="${person.id}"] .agent-nav-avatar`));
+    const avatars=people.slice(0,3).map(person=>page.locator(`.sidebar [data-id="${person.id}"] .agent-nav-avatar`));
     const signatures=await Promise.all(avatars.map(avatar=>avatar.evaluate(n=>[n.innerHTML,getComputedStyle(n).backgroundColor,getComputedStyle(n).color])));
     const pictures=await Promise.all(avatars.map(avatar=>avatar.screenshot()));
-    assert.notDeepEqual(pictures[0],pictures[3],'the known colliding pair must differ in visible rail pixels');
+    assert.notDeepEqual(pictures[0],pictures[1],'the known colliding pair must differ in visible rail pixels');
+    assert.equal(await page.locator(`.sidebar [data-id="${people[3].id}"]`).isVisible(),false);
     for(let index=0;index<3;index++)for(let other=index+1;other<3;other++)assert.notDeepEqual(pictures[index],pictures[other]);
     state.agents=[...people].reverse().map(person=>({...person,name:'Renamed '+person.name}));
     await page.evaluate(next=>window.emitSyntheticState(next),state);
@@ -92,7 +93,7 @@ for(const engine of [chromium,webkit]) {
     await page.waitForTimeout(300);assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'peek');
     const remainingFocus=[];
     for(const action of ['add-agent','account','host']) {
-      const control=page.locator(`.sidebar [data-action="${action}"]`);
+      const control=page.locator(action==='account'?'#sidebar-account':action==='host'?'#sidebar-host':`.sidebar [data-action="${action}"]`);
       await control.focus();await sync(`Synthetic ${action} refresh.`);await page.waitForTimeout(300);
       remainingFocus.push([action,await control.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),await page.locator('.shell').getAttribute('data-sidebar-state')]);
     }
@@ -118,7 +119,7 @@ for(const engine of [chromium,webkit]) {
     const {page,state,errors,mutations}=await fixture(t,engine);
     const editor=page.getByRole('textbox',{name:'New record',exact:true});
     await editor.focus();
-    assert.equal(await page.locator('.capture').evaluate(node=>getComputedStyle(node).borderTopColor),'rgb(39, 151, 87)');
+    assert.equal(await page.locator('.capture').evaluate(node=>getComputedStyle(node).borderTopColor),'rgb(139, 164, 125)');
     const empty=await page.locator('.capture').boundingBox();
     const text=Array.from({length:44},(_,i)=>`Synthetic paragraph ${i}. 你好 🦦 — an original thought with room to grow.`).join('\n\n');
     await editor.fill(text);
