@@ -6,12 +6,14 @@
     "botanical",
     "midnight",
     "terracotta",
-    "postcard"
+    "postcard",
+    "journal",
+    "typewriter"
   ],
   "formats": [
     {
       "id": "auto",
-      "height": 1440
+      "height": 12000
     },
     {
       "id": "portrait",

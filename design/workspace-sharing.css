@@ -51,11 +51,11 @@
   .share-actions { padding: 10px 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
   .share-actions [data-share] { min-width: 0; }
   .share-actions [data-copy] { margin-left: 0; }
-  .share-styles { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  .share-styles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .share-style { font-size: 10px; }
   .share-style-sample { height: 48px; }
 }
-@media (max-width: 390px) { .share-styles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 390px) { .share-styles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
 /* The studio carries its own controls in both Web and the Mac host. */
 .share-studio { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
@@ -65,3 +65,10 @@
 .share-studio .solid-button { color: #fff; background: #375a4b; }
 .share-studio button:disabled { opacity: .5; cursor: default; }
 .share-studio .share-settings select { font: inherit; font-size: 14px; min-height: 44px; color: #252a28; background: #fff; border: 1px solid #e3e8e3; border-radius: 8px; padding: 8px; }
+
+/* Long cards retain reading width; scroll the proof instead of shrinking it. */
+.share-canvas-scroll { max-height: min(58dvh, 620px); overflow: auto; overscroll-behavior: contain; }
+.share-proof.is-long canvas { width: 100%; max-height: none; height: auto; }
+@media (max-width:700px) { .share-canvas-scroll { max-height: 48dvh; } }
+
+.share-style-sample { font-family: var(--share-font, inherit); }

@@ -14,7 +14,7 @@ import Foundation
     precondition(ShareCardDocument.messages([omitted], selected: []).blocks.isEmpty)
     let record = ServiceRecord(id: "record", text: first.text, kind: "text", capturedAt: first.createdAt, version: 1)
     precondition(ShareCardDocument.record(record).copyText == first.text)
-    precondition(ShareCardStyle.allCases.count == 6 && ShareCardFormat.allCases.count == 4)
+    precondition(ShareCardStyle.allCases.count == 8 && ShareCardFormat.allCases.count == 4)
     precondition(ShareCardFormat.story.height == 1920)
     precondition(ShareCardOptions().format == .auto && ShareCardOptions().textSize == 0)
     precondition(ShareCardOptions().showsDownload && ShareCardOptions().includesImages)

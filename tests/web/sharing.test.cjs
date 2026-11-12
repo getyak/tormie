@@ -23,13 +23,14 @@ test('cards preview, export, recover and select conversations without exporting 
   const studio = page.locator('.share-studio');
   await studio.getByRole('button', { name: 'Share image', exact: true }).waitFor();
   assert.equal(await studio.locator('.share-readable pre').textContent(), original);
-  assert.equal(await studio.locator('[data-style]').count(), 6);
+  assert.equal(await studio.locator('[data-style]').count(), 8);
+  await studio.getByLabel('Format', { exact: true }).selectOption('portrait');
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.ok(Number((await studio.locator('output').textContent()).split('/')[1]) > 1);
   const firstImage = await studio.locator('canvas').evaluate(node => node.toDataURL());
   await studio.getByRole('button', { name: 'Next card page', exact: true }).click();
   assert.notEqual(await studio.locator('canvas').evaluate(node => node.toDataURL()), firstImage);
-  await studio.getByRole('button', { name: 'Midnight style', exact: true }).click();
+  await studio.getByRole('button', { name: 'Night style', exact: true }).click();
   await studio.getByLabel('Format', { exact: true }).selectOption('square');
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   const downloading = page.waitForEvent('download');
@@ -85,25 +86,25 @@ test('cards preview, export, recover and select conversations without exporting 
   assert.equal(await studio.count(), 0);
 });
 
-test('all six styles produce distinct cards and rapidly changed options keep the latest image', async t => {
+test('all eight templates produce distinct cards and rapidly changed options keep the latest image', async t => {
   const { page, records } = await workspace(t, { count: 1 });
   records[0].text = 'Synthetic design sample\n\nI kept a little room in the day.\nThe afternoon found its way in.';
   await page.reload(); await page.locator('[data-card-menu]').click();
   await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   const studio = page.locator('.share-studio');
   const rendered = new Set();
-  for (const style of ['Paper', 'Editorial', 'Marker', 'Midnight', 'Clay', 'Postcard']) {
+  for (const style of ['Paper', 'Book', 'Marker', 'Night', 'Letter', 'Field notes', 'Margin', 'Typewriter']) {
     await studio.getByRole('button', { name: style + ' style', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
     const image = await studio.locator('canvas').evaluate(node => node.toDataURL());
     rendered.add(image);
     if (process.env.TORMIE_SHARE_EVIDENCE) await writeFile(join(process.env.TORMIE_SHARE_EVIDENCE, style.toLowerCase() + '.png'), Buffer.from(image.split(',')[1], 'base64'));
   }
-  assert.equal(rendered.size, 6);
+  assert.equal(rendered.size, 8);
   await studio.locator('[data-size]').evaluate(node => {
     for (const value of [32, 60, 40, 58, 48]) { node.value = value; node.dispatchEvent(new Event('input', { bubbles: true })); }
   });
-  await studio.getByRole('button', { name: 'Editorial style', exact: true }).click();
+  await studio.getByRole('button', { name: 'Book style', exact: true }).click();
   await studio.getByLabel('Format', { exact: true }).selectOption('square');
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.equal(await studio.locator('canvas').evaluate(node => node.height), 1080);
@@ -199,4 +200,50 @@ test('failed photos block export until retry succeeds or photos are explicitly e
   await studio.getByLabel('Download QR code',{exact:true}).uncheck();
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.notEqual(await studio.locator('canvas').evaluate(c=>c.toDataURL()),initial);
+});
+
+
+test('long automatic cards keep reading width with a scrollable proof and a loaded scan seal', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  const text = '合成示例：沿着河边多走一站，把今天看见的小事慢慢记下来。'.repeat(75);
+  records[0].text = text;
+  await page.reload();await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const studio=page.locator('.share-studio');await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('[data-format]').inputValue(), 'auto');
+  assert.equal(await studio.locator('output').textContent(),'1 / 1');
+  assert.equal(await studio.locator('pre').textContent(),text);
+  assert.ok(await studio.locator('canvas').evaluate(c=>c.height>1920));
+  assert.ok(await studio.locator('.share-canvas-scroll').evaluate(c=>c.scrollHeight>c.clientHeight));
+  const width=await studio.locator('canvas').evaluate(c=>c.getBoundingClientRect().width);
+  assert.ok(width>300);
+  await page.setViewportSize({width:375,height:812});
+  assert.equal(await studio.evaluate(c=>c.scrollWidth<=c.clientWidth),true);
+  assert.ok(await studio.locator('canvas').evaluate(c=>c.getBoundingClientRect().width>250));
+});
+
+
+test('a template font failure blocks stale exports and another template recovers', async t => {
+  const { page } = await workspace(t, { count: 1 });
+  await page.route('**/design/fonts/TormieBook-Regular.woff2', route => route.fulfill({status:503,body:''}));
+  await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const studio=page.locator('.share-studio');await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  await studio.getByRole('button',{name:'Book style',exact:true}).click();
+  await studio.getByText('Template font didn’t load. Choose another template or select this one to retry.',{exact:true}).waitFor();
+  assert.equal(await studio.locator('[data-save]').isDisabled(),true);
+  await studio.getByRole('button',{name:'Paper style',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+});
+
+
+test('turning off automatic size retains the current template typography', async t => {
+  const { page } = await workspace(t, { count: 1 });
+  await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const studio=page.locator('.share-studio');await studio.getByRole('button',{name:'Letter style',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  const before=await studio.locator('canvas').evaluate(c=>c.toDataURL());
+  const size=await studio.locator('[data-size]').inputValue();
+  assert.equal(size,'68');
+  await studio.getByLabel('Automatic text size',{exact:true}).uncheck();await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('[data-size]').inputValue(),size);
+  assert.equal(await studio.locator('canvas').evaluate(c=>c.toDataURL()),before);
 });

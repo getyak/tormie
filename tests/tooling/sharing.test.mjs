@@ -25,7 +25,7 @@ test('measured pagination preserves every grapheme, blank line and long token', 
     assert.equal(pages.flatMap(p => p.lines).filter(l => l.block === i).map(l => l.raw).join(''), block.text);
   }
   assert.ok(pages.every(p => p.lines.length > 0 && p.lines.every(l => l.y + l.height <= 1080 - 140)));
-  assert.equal(module.SHARE_STYLES.length, 6);
+  assert.equal(module.SHARE_STYLES.length, 8);
   assert.equal(module.SHARE_FORMATS.length, 4);
 });
 test('a short note uses the card space as a composition', () => {
@@ -72,6 +72,22 @@ test('selected record photos retain order and aspect ratios without source URLs 
   assert.deepEqual(images.map(image => image.id), ['one', 'two']);
   assert.equal(images[0].width / images[0].height, 2);
   assert.equal(images[1].width / images[1].height, .5);
-  assert.ok(pages.every(page => [...page.images, ...page.lines].every(item => item.y + item.height <= page.geometry.height - 256)));
+  assert.ok(pages.every(page => [...page.images, ...page.lines].every(item => item.y + item.height <= page.geometry.height - page.geometry.footerHeight)));
   assert.equal(module.layoutCards(doc, { includesImages: false }, value => value.length * 56).flatMap(page => page.images).length, 0);
+});
+
+
+test('automatic cards grow with long content and only continue at the bitmap budget', () => {
+  const text = '今天沿着河边散步，慢慢记下看见的事情。'.repeat(90);
+  const document = module.noteDocument(text);
+  const measure = value => Array.from(value).length * 48;
+  const pages = module.layoutCards(document, { format: 'auto' }, measure);
+  assert.equal(pages.length, 1);
+  assert.ok(pages[0].geometry.height > 1920);
+  assert.equal(pages[0].lines.map(line => line.raw).join(''), text);
+  const huge = text.repeat(10);
+  const continued = module.layoutCards(module.noteDocument(huge), { format: 'auto' }, measure);
+  assert.ok(continued.length > 1);
+  assert.ok(continued.every(page => page.geometry.height <= 12000));
+  assert.equal(continued.flatMap(page => page.lines).map(line => line.raw).join(''), huge);
 });

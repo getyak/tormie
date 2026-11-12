@@ -1,5 +1,7 @@
 # Reading-led sharing — November 12, 2026
 
+This records the earlier pass. The owner’s subsequent long-card, integrated-code and template directions are implemented in [the follow-up record](sharing-templates-2026-11-12.md).
+
 The owner requested an autonomous redesign of Chinese sharing, elegant attached-photo composition, and a compact download QR with the Tormie companion. This updates the existing local Web/Mac studio and UIKit renderer; it does not publish content or change saved records.
 
 ## Result

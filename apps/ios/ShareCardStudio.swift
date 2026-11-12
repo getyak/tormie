@@ -27,15 +27,15 @@ struct ShareCardStudio: View {
         VStack(spacing: 22) {
           if document.hasContent {
             previewCard
-            pageControls
+            if (layout?.ranges.count ?? 1) > 1 { pageControls }
             stylePicker
             Picker("Format", selection: $options.format) {
               ForEach(ShareCardFormat.allCases) { Text($0.title).tag($0) }
             }.pickerStyle(.menu).frame(minHeight: 44).accessibilityIdentifier("share-card-format")
-            Toggle("Automatic text size", isOn: Binding(get: { options.textSize == 0 }, set: { options.textSize = $0 ? 0 : document.automaticTextSize })).frame(minHeight: 44)
+            Toggle("Automatic text size", isOn: Binding(get: { options.textSize == 0 }, set: { options.textSize = $0 ? 0 : options.resolvedTextSize(for: document) })).frame(minHeight: 44)
             HStack {
               Image(systemName: "textformat.size").accessibilityHidden(true)
-              Slider(value: Binding(get: { options.textSize == 0 ? document.automaticTextSize : options.textSize }, set: { options.textSize = $0 }), in: 32...72, step: 2).accessibilityLabel("Card text size")
+              Slider(value: Binding(get: { options.resolvedTextSize(for: document) }, set: { options.textSize = $0 }), in: 32...72, step: 2).accessibilityLabel("Card text size")
             }
             if !document.images.isEmpty { Toggle("Include photos", isOn: $options.includesImages).frame(minHeight: 44) }
             DisclosureGroup("Details") {
@@ -85,13 +85,18 @@ struct ShareCardStudio: View {
   private var previewCard: some View {
     ZStack {
       if let preview {
-        Image(uiImage: preview).resizable().aspectRatio(contentMode: .fit)
-          .accessibilityLabel(document.copyText)
-          .accessibilityHint("Image preview. Page \(page + 1) of \(layout?.ranges.count ?? 1)")
+        if preview.size.height > 2000 {
+          ScrollView(.vertical) { previewImage(preview) }.frame(height: 420)
+        } else { previewImage(preview) }
       } else { RoundedRectangle(cornerRadius: 4).fill(Color(.systemBackground)).aspectRatio(0.8, contentMode: .fit) }
       if rendering { ProgressView().padding(16).background(.regularMaterial, in: Capsule()) }
     }.frame(maxHeight: 540).shadow(color: .black.opacity(0.08), radius: 14, y: 6)
       .accessibilityIdentifier("share-card-preview")
+  }
+  private func previewImage(_ image: UIImage) -> some View {
+    Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+      .accessibilityLabel(document.copyText)
+      .accessibilityHint("Image preview. Page \(page + 1) of \(layout?.ranges.count ?? 1)")
   }
   private var pageControls: some View {
     HStack {
@@ -163,7 +168,9 @@ struct ShareCardStudio: View {
     } catch {
       guard !Task.isCancelled, isCurrent(), previewRevision == requestedRevision else { return }
       layout = nil; preview = nil
-      self.error = "The preview couldn’t be prepared. Try again, or turn off Include photos to share text only."; rendering = false
+      if let shareError = error as? ShareCardError, case .font = shareError { self.error = shareError.localizedDescription }
+      else { self.error = "The preview couldn’t be prepared. Try again, or turn off Include photos to share text only." }
+      rendering = false
     }
   }
   private func prepareExport(all: Bool) {
