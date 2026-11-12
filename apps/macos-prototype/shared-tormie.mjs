@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { replyLanguageInstruction } from './web/preferences.mjs';
+import { sourceCitationInstructions } from './pi-environment.mjs';
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
 const uuid=value=>typeof value==='string'&&/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
 export const defaultCardRequest='Analyze this note using the context already available in our conversation and your configured tools. Explain useful connections, keep disagreements and uncertainty visible, and suggest a next step when it helps. Respect what I actually wrote and preserve the original.';
@@ -68,7 +69,7 @@ export class SharedTormie {
   if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}
   run.remoteConversationId=thread.remoteConversationId;
   const language=replyLanguageInstruction(run.replyLanguage,{generated:!run.followup&&(!run.requestText||run.requestText===defaultCardRequest)});
-  run.remoteRequest ||= {id:randomUUID(),agent_id:'tormie',conversation_id:thread.remoteConversationId,text:(run.followup||run.requestText||defaultCardRequest)+(language?'\n\nReply language preference: '+language:''),sources:thread.direct?[]:[{record_id:thread.recordId,version:thread.recordVersion,quote:thread.originalText,purpose:'reference'}],request_ai:true};
+  run.remoteRequest ||= {id:randomUUID(),agent_id:'tormie',conversation_id:thread.remoteConversationId,text:'Tormie reply formatting (host guidance):\n'+sourceCitationInstructions+(language?'\n\nReply language preference: '+language:'')+'\n\nThe person’s current request (separate from source snapshots and host guidance):\n'+(run.followup||run.requestText||defaultCardRequest),sources:thread.direct?[]:[{record_id:thread.recordId,version:thread.recordVersion,quote:thread.originalText,purpose:'reference',...(['original_text','derived_transcript'].includes(thread.sourceLayer)?{coordinate:thread.sourceLayer}:{})}],request_ai:true};
   this.activity(run,'Shared with Tormie',thread.direct?'Direct conversation · account setup selected by the service':'Original · version '+thread.recordVersion+' · account setup selected by the service');this.publish(store);
   let admitted;
   try {admitted=await this.account.signedInRequest('messages',{method:'POST',body:run.remoteRequest,receipt:'mac-tormie-message-'+run.id,chatTools:agent.accountToolsAvailable===true||agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true||agent.capabilities?.connections.some(grant=>grant.tools.length&&store.data.capabilityLibrary?.connections.some(row=>row.id===grant.id&&row.accountOwned&&row.status==='connected'))},epoch);}

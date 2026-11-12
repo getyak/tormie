@@ -133,8 +133,11 @@ export function createApplication({ config = configuration(), store = null, fetc
     },
   });
   const provenanceView=(session,value)=>{
-    if(session.kind!=='api'||!value?.memory_sources?.length||(session.scopes.includes('space:read')&&session.scopes.includes('records:read')))return value;
-    return {...value,memory_sources:[],memory_sources_redacted:true};
+    if(session.kind!=='api')return value;
+    let result=value;
+    if(Array.isArray(value?.citation_sources)&&!session.scopes.includes('records:read'))result={...result,citation_sources:[],citation_sources_redacted:true};
+    if(value?.memory_sources?.length&&!(session.scopes.includes('space:read')&&session.scopes.includes('records:read')))result={...result,memory_sources:[],memory_sources_redacted:true};
+    return result;
   };
   const taskView=(session,task)=>{
     if(session.kind!=='api'||(session.scopes.includes('messages:read')&&session.scopes.includes('records:read')))return task;

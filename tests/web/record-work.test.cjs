@@ -45,6 +45,29 @@ test('responses stay beside their source, expand without navigation and inspect 
   await page.locator('#dialogBody').getByText(records[0].text, { exact: true }).waitFor();
 });
 
+test('result expansion and reader share trusted inline source previews without prefetch', async t => {
+  const { page, records, reply, entry } = await withActivity(t);
+  const ref = { record_id: records[0].id, version: 1, coordinate: 'original_text', source_hash: 'synthetic-result-hash' };
+  reply.sources = [ref]; entry.sources = [ref];
+  reply.text = `# Synthetic sourced review\n\nA **visible observation** from [Card 1](#tormie-source/${ref.record_id}/1/original_text). [Unverified](#tormie-source/${records[1].id}/1/original_text)`;
+  const reads = [];
+  await page.route('**/api/v1/card-tools/call', route => { reads.push(route.request().postDataJSON()); return route.fulfill({ json: { result: { ref, text: 'Synthetic exact result evidence.', text_truncated: false } } }); });
+  await page.reload(); const row = page.locator(`[data-record="${records[0].id}"]`); await row.locator('summary').click();
+  assert.equal(await row.locator('a.card-citation').count(), 1); assert.equal(reads.length, 0);
+  await row.locator('a.card-citation').focus();
+  await page.getByRole('dialog', { name: 'Cited card', exact: true }).getByText('Synthetic exact result evidence.', { exact: true }).waitFor();
+  await row.getByRole('button', { name: 'Read response', exact: true }).click();
+  const reader = page.getByRole('dialog', { name: 'A response to your note', exact: true }); await reader.waitFor();
+  assert.equal(await reader.locator('.record-result-body a.card-citation').count(), 1);
+  assert.equal(await reader.locator('.record-result-body strong').textContent(), 'visible observation');
+  await reader.locator('.record-result-body a.card-citation').focus();
+  const preview = reader.getByRole('dialog', { name: 'Cited card', exact: true }); await preview.getByText('Synthetic exact result evidence.', { exact: true }).waitFor();
+  assert.equal(reads.length, 2);
+  assert.deepEqual(reads[1], { name: 'tormie_notes_read', arguments: { ...ref, offset: 0, length: 3000 }, scope: { kind: 'selected', refs: [ref] } });
+  await preview.getByRole('button', { name: 'Open cited version', exact: true }).click();
+  assert.equal(await reader.isVisible(), false); await page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
+});
+
 test('pending and failed work survive reload and a retry freezes the visible source version', async t => {
   const { page, context, records, entry } = await withActivity(t);
   entry.run.status = 'running'; entry.message = null;

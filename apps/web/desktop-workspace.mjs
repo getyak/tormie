@@ -1,7 +1,10 @@
 import { createWorkspaceReminders } from './workspace-reminders.mjs';
+import { createCardCitations, citationFromHref } from './card-citations.mjs';
+import { collectInspectedSources } from './insight-sources.mjs';
+import { readCitationSource } from './card-citation-read.mjs';
 const fingerprint = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
 const labels = {capture:'New note',conversation:'Conversation',agent:'Agent space',records:'Records',settings:'Settings'};
-const cssFiles = ['desktop-workspace.css','capture-workspace.css','writing-editor.css','agent-workspace.css','account-conversation.css','account-records.css','account-settings.css','capture-media.css'];
+const cssFiles = ['desktop-workspace.css','capture-workspace.css','writing-editor.css','agent-workspace.css','account-conversation.css','account-records.css','account-settings.css','capture-media.css','card-citations.css'];
 export function loadWorkspaceStyles() {
   for (const file of cssFiles) {
     if (document.querySelector('link[data-workspace-style="'+file+'"]')) continue;
@@ -25,11 +28,19 @@ export function createDesktopWorkspace(options) {
     const back=document.createElement('button');back.type='button';back.textContent='Back to Agent space';back.onclick=()=>{abort.abort();history.remove();mount.hidden=false;mount.inert=false;mount.querySelector('[data-previous-conversation]')?.focus();};
     const title=document.createElement('h2');title.textContent=agent.name+' · Previous conversation';const note=document.createElement('p');note.textContent='Earlier messages · read only';history.append(back,title,note);mount.hidden=true;mount.inert=true;host.append(history);back.focus();
     const valid=()=>host===inspectorRoot&&expected===owner&&expected===fingerprint(getIdentity())&&!abort.signal.aborted;
-    const call=path=>request(path,{signal:abort.signal,identity,expectedUserID:identity.userId,expectedOrigin:identity.origin,expectedGeneration:identity.generation});
+    const call=(path,options={})=>request(path,{...options,signal:options.signal?AbortSignal.any([abort.signal,options.signal]):abort.signal,identity,expectedUserID:identity.userId,expectedOrigin:identity.origin,expectedGeneration:identity.generation});
+    let historicalMessages=[],historicalRuns=[];
+    const sourcesFor=message=>collectInspectedSources(message?.citation_sources??message?.sources??message?.references??[],historicalRuns.find(run=>run.message_id===message?.id)?.tool_requests||[]);
+    const citations=createCardCitations({root:history,getOwner:()=>valid()?expected:null,
+      resolveSource:anchor=>citationFromHref(anchor.getAttribute('href'),sourcesFor(historicalMessages.find(message=>message.id===anchor.closest('[data-message-id]')?.dataset.messageId))),
+      loadSource:(source,options)=>readCitationSource(call,source,options),
+      onOpenSource:source=>{if(valid())void open('records',{source:structuredClone(source)}).catch(showError);}
+    });
+    abort.signal.addEventListener('abort',()=>citations.dispose(),{once:true});
     try{const result=await call('/agents/'+encodeURIComponent(agent.id)+'/conversation');if(!valid())return;const id=result.conversation?.id;if(!/^[0-9a-f-]{36}$/i.test(id||''))throw new Error('Previous conversation is unavailable.');
       const {markdown}=await import('./workspace-markdown.mjs');
-      const load=async cursor=>{const data=await call('/messages?'+new URLSearchParams({conversation_id:id,limit:'50',...(cursor?{cursor}:{})}));if(!valid())return;if(data.conversation_id&&data.conversation_id!==id)throw new Error('A different conversation was returned.');history.querySelector('[data-history-messages]')?.remove();const rows=document.createElement('div');rows.dataset.historyMessages='';
-        for(const message of (data.messages||[]).filter(item=>['user','assistant'].includes(item.role))){const row=document.createElement('article'),author=document.createElement('strong'),body=document.createElement('div');author.textContent=message.role==='assistant'?message.agent_name||agent.name:'You';body.innerHTML=markdown(String(message.text??message.content??''));row.append(author,body);for(const source of message.sources||message.references||[]){if(!source.record_id||!Number.isSafeInteger(source.version))continue;const original=document.createElement('button');original.type='button';original.textContent='Original · version '+source.version;original.onclick=()=>{if(valid())void open('records',{source:structuredClone(source)}).catch(showError);};row.append(original);}rows.append(row);}if(!rows.children.length){const empty=document.createElement('p');empty.textContent='No earlier messages for this Agent.';rows.append(empty);}if(data.next_cursor){const earlier=document.createElement('button');earlier.type='button';earlier.textContent='Earlier messages';earlier.onclick=()=>void load(data.next_cursor).catch(error=>{note.textContent=error.message;});rows.append(earlier);}history.append(rows);};await load();
+      const load=async cursor=>{const data=await call('/messages?'+new URLSearchParams({conversation_id:id,limit:'50',...(cursor?{cursor}:{})}));if(!valid())return;if(data.conversation_id&&data.conversation_id!==id)throw new Error('A different conversation was returned.');citations.reset();historicalMessages=(data.messages||[]).filter(item=>['user','assistant'].includes(item.role));historicalRuns=data.runs||[];history.querySelector('[data-history-messages]')?.remove();const rows=document.createElement('div');rows.dataset.historyMessages='';
+        for(const message of historicalMessages){const row=document.createElement('article'),author=document.createElement('strong'),body=document.createElement('div');row.dataset.messageId=message.id;author.textContent=message.role==='assistant'?message.agent_name||agent.name:'You';body.innerHTML=markdown(String(message.text??message.content??''),{sources:sourcesFor(message)});row.append(author,body);for(const source of message.sources||message.references||[]){if(!source.record_id||!Number.isSafeInteger(source.version))continue;const original=document.createElement('button');original.type='button';original.textContent='Original · version '+source.version;original.onclick=()=>{if(valid())void open('records',{source:structuredClone(source)}).catch(showError);};row.append(original);}rows.append(row);}if(!rows.children.length){const empty=document.createElement('p');empty.textContent='No earlier messages for this Agent.';rows.append(empty);}if(data.next_cursor){const earlier=document.createElement('button');earlier.type='button';earlier.textContent='Earlier messages';earlier.onclick=()=>void load(data.next_cursor).catch(error=>{note.textContent=error.message;});rows.append(earlier);}history.append(rows);};await load();
     }catch(error){if(valid())note.textContent=error.message||'Previous conversation did not load.';}
   }
   async function openInspector(detail={}){

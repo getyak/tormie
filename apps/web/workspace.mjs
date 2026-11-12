@@ -22,6 +22,7 @@ import { createConnections } from './workspace-connections.mjs';
 import { createChatTools } from './workspace-chat-tools.mjs';
 import { mountAssistantChat } from './assistant-ui.generated.mjs';
 import { mountChatAttachments } from './workspace-chat-attachments.mjs';
+import { readCitationSource } from './card-citation-read.mjs';
 
 const api = new TormieAPI();
 const outbox = new Outbox();
@@ -526,6 +527,14 @@ function mountLegacyAssistant(epoch) {
     onChange: count => { state.chatAttachmentCount = count; composerControls?.update(); },
     onError: notice, sourceCount: () => state.contexts.length });
   assistantChat = mountAssistantChat({ root: $('#messageList'), scroller: $('#messageScroller'),
+    getCitationOwner: () => isCurrent() ? JSON.stringify([location.origin, state.user.id, state.epoch]) : null,
+    loadCitationSource: (source, options) => {
+      if (!isCurrent()) throw new Error('The account changed. Reopen this conversation.');
+      return readCitationSource(request, source, { ...options, expectedUserID: state.user.id });
+    },
+    onCitationSource: source => {
+      if (isCurrent()) void (sharedWorkspaceAvailable(state.config) ? openCommonWorkspace('records', { source }) : openOriginal(source.record_id, source.version)).catch(error => { if (isCurrent()) notice(error.message); });
+    },
     sourceHTML: conversationSource, onSource: openOriginal,
     onShare: id => shareDocument(conversationDocument(state.messages, new Set([id]))),
     onSelect: selectSharingMessages,
@@ -889,8 +898,8 @@ function searchRecords() {
   state.query = query; state.cursor = null; state.previous = [];
   loadRecords(null);
 }
-async function openOriginal(id, citedVersion) {
-  if(sharedWorkspaceAvailable(state.config)){await openCommonWorkspace('records',{source:{record_id:id,...(citedVersion?{version:Number(citedVersion)}:{})}});return;}
+async function openOriginal(id, citedVersion, source) {
+  if(sharedWorkspaceAvailable(state.config)){await openCommonWorkspace('records',{source:source||{record_id:id,...(citedVersion?{version:Number(citedVersion)}:{})}});return;}
   dialog(citedVersion ? 'Original · version ' + citedVersion : 'Original', '<p class="dialog-note" role="status">Opening original…</p>');
   const revision = dialogRevision;
   try {

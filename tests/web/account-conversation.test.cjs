@@ -25,20 +25,22 @@ async function fixture(t) {
     const {createAccountConversation} = await import('/account-conversation.mjs');
     window.ids = {owner:'10000000-0000-4000-8000-000000000001',other:'10000000-0000-4000-8000-000000000002',conversation:'20000000-0000-4000-8000-000000000001',message:'30000000-0000-4000-8000-000000000001',record:'40000000-0000-4000-8000-000000000001',asset:'50000000-0000-4000-8000-000000000001',run:'60000000-0000-4000-8000-000000000001'};
     window.identity={origin:location.origin,userId:ids.owner,generation:1};
-    window.calls=[];window.events=[];window.shared=[];window.originals=[];window.lost={};window.assetReceipts=new Map();window.conversationIDs=new Map([['tormie',ids.conversation]]);
+    window.calls=[];window.events=[];window.shared=[];window.originals=[];window.lost={};window.assetReceipts=new Map();window.conversationIDs=new Map([['tormie',ids.conversation]]);window.previewSignals=[];
     window.syntheticMessages=[{id:ids.message,role:'assistant',text:'**Synthetic** complete words\n\n<script>window.unsafe=true</script>\n\n![private](https://example.invalid/tracker.png)',status:'complete',sources:[{record_id:ids.record,version:2,quote:'Exact old original',purpose:'reference'}],reactions:[{actor:'assistant',emoji:'👍'},{actor:'user',emoji:'❤️'}],memory_sources:[{item_id:'memory-one',text:'Synthetic interpretation',sources:[{record_id:ids.record,version:1,quote:'Old source'}]}]}];
     window.request=async(path,options={})=>{
       const captured={path,key:options.idempotencyKey,body:options.body instanceof Blob ? null : structuredClone(options.body),owner:options.expectedUserID,origin:options.expectedOrigin,generation:options.expectedGeneration,bytes:options.body instanceof Blob?[...new Uint8Array(await options.body.arrayBuffer())]:null};calls.push(captured);
+      if(path==='/card-tools/call')previewSignals.push(options.signal);
       if(window.gatePath && path.startsWith(gatePath)) await window.gate;
       if(window.offline) throw new Error('Synthetic offline');
       let result;
       if(path.startsWith('/assets/')) result=new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'});
+      else if(path==='/card-tools/call') result={result:window.citationReadResult||{ref:{record_id:options.body.arguments.record_id,version:options.body.arguments.version,coordinate:options.body.arguments.coordinate,source_hash:options.body.arguments.source_hash},text:'Synthetic exact cited text',text_truncated:true}};
       else if(path==='/assets') {const cacheKey=options.headers['X-Content-SHA256']+options.headers['X-Filename'];if(!assetReceipts.has(cacheKey))assetReceipts.set(cacheKey,{id:assetReceipts.size?crypto.randomUUID():ids.asset,sha256:options.headers['X-Content-SHA256'],size_bytes:options.body.size,filename:decodeURIComponent(options.headers['X-Filename']),mime_type:options.body.type});result={asset:assetReceipts.get(cacheKey)};}
       else if(path==='/records') result={record:{...options.body,user_id:ids.owner,version:1}};
       else if(path.endsWith('/feedback')) result={run:{id:ids.run,status:'pending'}};
       else if(path==='/messages') result={message:{...options.body,user_id:ids.owner,role:'user',status:'complete'},run:{id:options.body.request_ai?ids.run:null,status:options.body.request_ai?'pending':'not_requested'}};
       else if(path.includes('/conversation')) {const agent=decodeURIComponent(path.split('/')[2]);if(!conversationIDs.has(agent))conversationIDs.set(agent,crypto.randomUUID());result={conversation:{id:conversationIDs.get(agent)}};}
-      else if(path.startsWith('/messages?')) result={conversation_id:new URLSearchParams(path.split('?')[1]).get('conversation_id')||ids.conversation,messages:window.syntheticMessages,next_cursor:window.nextCursor||null};
+      else if(path.startsWith('/messages?')) result={conversation_id:new URLSearchParams(path.split('?')[1]).get('conversation_id')||ids.conversation,messages:window.syntheticMessages,runs:window.syntheticRuns||[],next_cursor:window.nextCursor||null};
       else if(path.endsWith('/reaction')) {result={message:{...syntheticMessages[0],reactions:[{actor:'assistant',emoji:'👍'},...(options.body.emoji?[{actor:'user',emoji:options.body.emoji}]:[])]}};syntheticMessages[0]=result.message;}
       else if(path.startsWith('/runs/')) result={run:{id:ids.run,status:window.runStatus||'running',partial_text:window.partial||'Synthetic partial',message_id:ids.message}};
       else result={record:{id:ids.record,text:'Current source',version:3},versions:[{version:2,snapshot:{id:ids.record,text:'Exact old original',version:2}}]};
@@ -123,6 +125,75 @@ test('rendered safe Markdown retains full text without remote images; source/ver
  assert.equal(await page.locator('.message-body strong').textContent(),'Synthetic');assert.equal(await page.evaluate(()=>!!window.unsafe),false);assert.equal(await page.locator('.message-body img').count(),0);
  await page.getByText('Sources',{exact:true}).first().click();await page.getByRole('button',{name:/version 2/}).first().click();assert.equal(await page.evaluate(()=>originals[0][0].version),2);
  await page.getByRole('button',{name:'Earlier messages',exact:true}).click();assert.ok(await page.evaluate(()=>calls.some(c=>c.path.includes('cursor=synthetic-older'))));
+});
+
+test('inline card citations stay lazy across many links and open the exact source without sending',async t=>{
+ const{page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const source={record_id:ids.record,version:2,coordinate:'derived_transcript',source_hash:'synthetic-v2-hash',captured_at:'2026-11-10T10:00:00Z'};
+  syntheticMessages=[{id:ids.message,role:'assistant',text:Array.from({length:30},(_,i)=>`[Card ${i+1}](#tormie-source/${ids.record}/2/derived_transcript)`).join(' · ')+` [Unavailable](#tormie-source/${ids.record}/3/original_text)`,sources:[source]}];
+  await makeChat().open();
+ });
+ const links=page.locator('.message-body a.card-citation');assert.equal(await links.count(),30);
+ assert.equal(await page.locator('.message-body a[href*="/3/"]').count(),0);
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/card-tools/call').length),0);
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic unsent draft');
+ await links.first().focus();
+ const preview=page.getByRole('dialog',{name:'Cited card',exact:true});await preview.getByText('Synthetic exact cited text',{exact:true}).waitFor();
+ await preview.getByText('Derived transcript · v2',{exact:true}).waitFor();
+ const read=await page.evaluate(()=>calls.find(c=>c.path==='/card-tools/call'));
+ const ref={record_id:'40000000-0000-4000-8000-000000000001',version:2,coordinate:'derived_transcript',source_hash:'synthetic-v2-hash'};
+ assert.deepEqual(read.body,{name:'tormie_notes_read',arguments:{...ref,offset:0,length:3000},scope:{kind:'selected',refs:[ref]}});
+ assert.equal(read.owner,'10000000-0000-4000-8000-000000000001');assert.equal(read.generation,1);
+ await preview.getByRole('button',{name:'Open cited version',exact:true}).click();
+ const original=await page.evaluate(()=>originals[0][0]);assert.equal(original.version,2);assert.equal(original.coordinate,'derived_transcript');assert.equal(original.source_hash,'synthetic-v2-hash');
+ assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic unsent draft');
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
+});
+
+test('card preview cancellation and account changes discard late reads',async t=>{
+ const{page}=await fixture(t);
+ await page.evaluate(async()=>{
+  syntheticMessages=[{id:ids.message,role:'assistant',text:`[Saved card](#tormie-source/${ids.record}/2/original_text)`,sources:[{record_id:ids.record,version:2}]}];
+  await makeChat().open();gatePath='/card-tools/call';gate=new Promise(resolve=>window.releasePreview=resolve);
+ });
+ await page.locator('.card-citation').focus();await page.waitForFunction(()=>previewSignals.length===1);
+ await page.evaluate(async()=>{identity={...identity,userId:ids.other,generation:2};syntheticMessages=[];await chat.refresh();releasePreview();});
+ await page.waitForFunction(()=>previewSignals[0].aborted);
+ assert.equal(await page.locator('.card-citation-preview').count(),0);
+ assert.equal(await page.getByText('Synthetic exact cited text',{exact:true}).count(),0);
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/card-tools/call').length),1);
+});
+
+test('inline sources admit inspected tool receipts and reject candidates or a mismatched read',async t=>{
+ const{page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const ref={record_id:ids.record,version:2,coordinate:'original_text',source_hash:'synthetic-frozen'};
+  syntheticMessages=[{id:ids.message,role:'assistant',text:`[Inspected](#tormie-source/${ids.record}/2/original_text) [Candidate](#tormie-source/${ids.asset}/1/original_text)`,sources:[]}];
+  syntheticRuns=[{id:ids.run,status:'complete',message_id:ids.message,tool_requests:[
+   {id:'read',connection_id:'tormie-cards',tool:'tormie_notes_read',status:'complete',result:{ref,text:'Synthetic inspected original'}},
+   {id:'search',connection_id:'tormie-cards',tool:'tormie_notes_search',status:'complete',result:{items:[{ref:{record_id:ids.asset,version:1},preview:'Synthetic candidate'}]}}
+  ]}];
+  citationReadResult={ref:{...ref,version:3},text:'Synthetic wrong version'};await makeChat().open();
+ });
+ assert.equal(await page.locator('.message-body a.card-citation').count(),1);
+ await page.locator('.card-citation').focus();await page.locator('.card-citation-preview[data-unavailable=true]').waitFor();
+ assert.equal(await page.getByText('Synthetic wrong version',{exact:true}).count(),0);
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
+});
+
+test('shared replies honor an authoritative citation catalog while retaining their Sources disclosure',async t=>{
+ const{page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const ref={record_id:ids.record,version:2,coordinate:'original_text',source_hash:'synthetic-candidate'};
+  syntheticMessages=[{id:ids.message,role:'assistant',text:`[Candidate only](#tormie-source/${ids.record}/2/original_text)`,sources:[ref],citation_sources:[]}];
+  syntheticRuns=[{id:ids.run,status:'complete',message_id:ids.message,tool_requests:[{id:'search',connection_id:'tormie-cards',tool:'tormie_notes_search',status:'complete',result:{items:[{ref,preview:'Synthetic discovered candidate'}]}}]}];
+  await makeChat().open();
+ });
+ assert.equal(await page.locator('.message-body a.card-citation').count(),0);
+ await page.locator('.message-body .card-citation-unavailable').getByText('Candidate only',{exact:true}).waitFor();
+ await page.getByText('Sources',{exact:true}).first().click();await page.getByRole('button',{name:'Original · version 2',exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/card-tools/call'||c.path==='/messages').length),0);
 });
 
 test('reply keeps exact visible quote plus typed draft through restart and reference selection never sends',async t=>{

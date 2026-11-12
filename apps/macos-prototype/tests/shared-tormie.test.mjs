@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { SharedTormie } from '../shared-tormie.mjs';
+import { sourceCitationInstructions } from '../pi-environment.mjs';
+
+const currentRequest=text=>text.split('The person’s current request (separate from source snapshots and host guidance):\n').at(-1);
 
 function fixture() {
  const store={data:{agents:[{id:'pi',kind:'pi',capabilities:{skills:[],connections:[]}}],records:[],runs:[],threads:[]},save(){}};
@@ -35,7 +38,7 @@ test('account discovery adds one built-in contact without importing private sett
 });
 test('an explicit cloud request keeps exact source/version and stable payload while follow-ups reuse its account conversation',async()=>{
  const f=fixture();await f.bridge.refresh(f.store,1);const {run,thread,record}=runFixture(f);await f.bridge.execute(run,f.store,1);
- const message=f.calls.find(x=>x.path==='messages');assert.equal(message.body.text,'Help me think about this note.');assert.deepEqual(message.body.sources,[{record_id:record.id,version:2,quote:record.text,purpose:'reference'}]);assert.equal(message.body.agent_id,'tormie');assert.equal(message.receipt,'mac-tormie-message-'+run.id);
+ const message=f.calls.find(x=>x.path==='messages');assert.equal(currentRequest(message.body.text),'Help me think about this note.');assert.ok(message.body.text.includes(sourceCitationInstructions));assert.deepEqual(message.body.sources,[{record_id:record.id,version:2,quote:record.text,purpose:'reference'}]);assert.equal(message.body.agent_id,'tormie');assert.equal(message.receipt,'mac-tormie-message-'+run.id);
  assert.equal(run.status,'completed');assert.equal(run.text,'A synthetic reply.');assert.equal(run.accountSpaceVersion,4);assert.equal(thread.messages[0].text,run.text);assert.equal(record.text,'Synthetic original. Keep it exact.');
  const second={...run,id:randomUUID(),status:'queued',remoteRunId:null,remoteRequest:null,followup:'A smaller first step?',activity:[],text:''};thread.messages.push({role:'assistant',runId:second.id,text:''});await f.bridge.execute(second,f.store,1);
  assert.equal(f.calls.filter(x=>x.path==='agents/tormie/conversation').length,1);assert.equal(f.calls.filter(x=>x.path==='messages').at(-1).body.conversation_id,f.conversation);
@@ -99,7 +102,32 @@ test('account card grants remain separate and a tool approval is forwarded with 
 test('direct Tormie messages use their own account conversation with no fabricated source note',async()=>{
  const f=fixture();await f.bridge.refresh(f.store,1);const {run,thread}=runFixture(f);f.store.data.records=[];thread.direct=true;thread.recordId=null;thread.recordVersion=null;delete thread.originalText;run.direct=true;run.recordId=null;run.recordVersion=null;run.followup='A direct synthetic question.';
  await f.bridge.execute(run,f.store,1);
- assert.equal(run.status,'completed');assert.deepEqual(f.calls.find(x=>x.path==='messages').body.sources,[]);assert.equal(f.calls.find(x=>x.path==='messages').body.text,'A direct synthetic question.');assert.equal(f.calls.filter(x=>x.path==='conversations').length,1);assert.equal(f.calls.filter(x=>x.path==='agents/tormie/conversation').length,0);assert.equal(f.store.data.records.length,0);
+ assert.equal(run.status,'completed');assert.deepEqual(f.calls.find(x=>x.path==='messages').body.sources,[]);assert.equal(currentRequest(f.calls.find(x=>x.path==='messages').body.text),'A direct synthetic question.');assert.ok(f.calls.find(x=>x.path==='messages').body.text.includes(sourceCitationInstructions));assert.equal(f.calls.filter(x=>x.path==='conversations').length,1);assert.equal(f.calls.filter(x=>x.path==='agents/tormie/conversation').length,0);assert.equal(f.store.data.records.length,0);
+});
+
+test('new cloud insight requests carry the citation format and only a known exact source coordinate',async()=>{
+ for(const coordinate of ['original_text','derived_transcript',undefined]){
+  const f=fixture();await f.bridge.refresh(f.store,1);const {run,thread,record}=runFixture(f);
+  thread.sourceLayer=coordinate;run.followup='  Compare this note with the cards you inspected.\nKeep the disagreement visible.  ';run.replyLanguage='zh-Hans';
+  const grants=structuredClone(f.store.data.agents.map(agent=>agent.capabilities));
+  await f.bridge.execute(run,f.store,1);const request=f.calls.find(call=>call.path==='messages');
+  assert.equal(request.body.text.split(sourceCitationInstructions).length,2,'one shared formatting contract per new payload');
+  assert.equal(currentRequest(request.body.text),run.followup);assert.match(request.body.text,/Simplified Chinese/);
+  assert.match(request.body.text,/#tormie-source\/UUID\/VERSION\/COORDINATE/);
+  assert.equal(request.body.sources[0].record_id,record.id);assert.equal(request.body.sources[0].version,thread.recordVersion);assert.equal(request.body.sources[0].quote,thread.originalText);
+  assert.equal(request.body.sources[0].coordinate,coordinate);assert.equal(Object.hasOwn(request.body.sources[0],'coordinate'),coordinate!==undefined);
+  assert.deepEqual(f.store.data.agents.map(agent=>agent.capabilities),grants);assert.equal(f.calls.filter(call=>call.path==='messages').length,1);
+ }
+});
+
+test('a frozen cloud payload remains byte-for-byte unchanged and never gains a formatting migration resend',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run,thread,record}=runFixture(f);
+ thread.remoteConversationId=f.conversation;thread.sourceLayer='derived_transcript';
+ const frozen={id:randomUUID(),agent_id:'tormie',conversation_id:f.conversation,text:'A pre-existing frozen synthetic request.',sources:[{record_id:record.id,version:2,quote:record.text,purpose:'reference'}],request_ai:true};
+ const bytes=JSON.stringify(frozen);run.remoteRequest=Object.freeze(frozen);run.replyLanguage='zh-Hans';
+ await f.bridge.execute(run,f.store,1);
+ assert.equal(JSON.stringify(run.remoteRequest),bytes);assert.equal(JSON.stringify(f.calls.find(call=>call.path==='messages').body),bytes);
+ assert.equal(f.calls.filter(call=>call.path==='messages').length,1);assert.equal(run.status,'completed');
 });
 
 test('card grant refresh preserves independent account service grants and review snapshots',async()=>{
