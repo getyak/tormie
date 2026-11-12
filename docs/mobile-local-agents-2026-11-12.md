@@ -20,7 +20,7 @@ Before activation, an online backup and independent restore verified all 424 ori
 
 The installed local Mac Tormie app received the three reviewed helper modules and passed signature verification. Its signed-in test identity and local history were preserved. Actual synthetic shared-HTTPS requests returned exact markers from the installed Pi in 6.7 seconds and Codex in 32.9 seconds; duplicate request keys returned the same run. No private archive, file tool or external-service action was used.
 
-The final Simulator app was built on the registered Mac mini and prepared on the dedicated local QA iPhone simulator with its linked `com.tormie.app` Keychain identity. Server and native account-surface identity checks passed with warm session reuse. TestFlight distribution and physical iPhone acceptance have not been performed for this feature.
+The final Simulator app was built on the registered Mac mini and prepared on the dedicated local QA iPhone simulator with its linked `com.tormie.app` Keychain identity. Server and native account-surface identity checks passed with warm session reuse. Internal TestFlight **0.1.26 (1027)** is now installable in the existing Private Preview group; see [the publication record](mobile-agent-publication-2026-11-12.md). Physical iPhone acceptance remains separate.
 
 ## Validation
 
