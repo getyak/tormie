@@ -14,8 +14,6 @@ test('real chat discovers a local MCP tool and resumes only after visible consen
  const connected=await context.request.post(fixture.origin+'/api/v1/agents/tormie/connections',{data:{name:'Synthetic counter',url:fixture.remoteURL,auth:{type:'none'}},headers:{'Idempotency-Key':randomUUID(),'X-Tormie-User-ID':user.id}});assert.equal(connected.status(),201);
  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(fixture.origin+'/?view=chat');await page.locator('[data-card-nav="conversation"]').waitFor();
- const sharedEntry=page.locator('[data-workspace-page="conversation"]');
- if(await sharedEntry.count())await sharedEntry.click();else await page.locator('[data-card-nav="conversation"]').click();
  const conversation=page.locator('.account-conversation');
  await conversation.getByRole('textbox',{name:'Message',exact:true}).fill('Add seven to the synthetic counter.');
  const outgoing=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/v1/messages'&&request.method()==='POST');

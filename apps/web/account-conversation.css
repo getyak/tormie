@@ -111,3 +111,6 @@
 .conversation-directory section>button:hover,.conversation-directory section>button:focus-visible{background:#e7ede4}
 .discussion-toolbar button,.discussion-inspection button{font-size:13px}
 .discussion-inspection:has(h3){border-bottom:1px solid #e5e8e1}
+.discussion-workspace input[type=checkbox]{accent-color:#51684c}
+.discussion-detail .conversation-composer textarea{border:1px solid #dce3d8;outline:0;box-shadow:none}
+.discussion-detail .conversation-composer textarea:focus-visible{outline:2px solid #71856a;outline-offset:1px}

@@ -11,10 +11,10 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
  test(name+' opens exact card drafts without dispatch, keeps capture and sends to a separate conversation',async t=>{
   const [{createPreviewServer},{createApplication},{configuration}]=await Promise.all([import('../../scripts/serve.mjs'),import('../../server/http.mjs'),import('../../server/config.mjs')]);
   const directory=await mkdtemp(join(tmpdir(),'card-workspace-'));
-  let providerCalls=0,failNext=false;
+  let providerCalls=0,failNext=false,holdResponse=null,started=null;
   const config=configuration({TORMIE_DATA_DIR:directory});
   const app=createApplication({config:{...config,ai:{enabled:true,key:'synthetic',model:'synthetic',base_url:'https://provider.invalid',timeout_ms:1000,input_budget:24000}},fetchImpl:async()=>{
-   providerCalls++;
+   providerCalls++;if(holdResponse){started();await holdResponse;}
    if(failNext)return new Response('{}',{status:400});
    return new Response(JSON.stringify({choices:[{message:{content:'Synthetic result '+('with full wording. '.repeat(60))},finish_reason:'stop'}]}),{headers:{'content-type':'application/json'}});
   }});
@@ -52,7 +52,12 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await page.getByText('Saved as a separate note.').waitFor();assert.equal(providerCalls,1);
   await page.getByRole('button',{name:'Back to note',exact:true}).click();
   assert.equal((await listing()).conversations.length,0);
-  await capture.fill('Retained capture');await screenshot('notes');
+  await capture.fill('Retained capture');
+  assert.equal(await page.locator('#captureStatus').innerText(),'');
+  assert.equal(await page.locator('#workspaceOptions').isVisible(),false);
+  assert.equal(await page.locator('#captureForm #recordSearch').count(),0);
+  assert.equal(await page.locator('#saveCapture').innerText(),'Save');
+  await screenshot('notes');
   const discuss=async id=>{await page.locator('[data-card-menu="'+id+'"]').click();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await page.getByLabel('Message',{exact:true}).waitFor();};
   const back=async()=>{await page.getByRole('button',{name:'Back to note',exact:true}).click();await page.locator('.card-discussion-pane').waitFor({state:'detached',timeout:4500}).catch(async error=>{throw Error(error.message+' · '+await page.locator('.card-discussion-pane').innerText());});};
   const message=page.getByLabel('Message',{exact:true});
@@ -82,6 +87,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await back();await discuss(second.id);assert.equal(await message.inputValue(),'Second draft');await page.locator('.conversation-media').getByText('synthetic.txt',{exact:true}).waitFor();await back();
   const sidebar=page.locator('[data-card-nav=conversation]');
   const globalChat=async()=>{if(!await sidebar.isVisible())await page.locator('#sidebar-toggle').click();await sidebar.click();await message.waitFor();};
+  const notes=async()=>{const local=page.locator('.desktop-workspace-heading [data-workspace-page=records]');await (await local.isVisible()?local:page.locator('[data-card-nav=records]')).click();await page.locator('.web-conversations-page').waitFor({state:'detached'});};
   const showList=async()=>{const shelf=page.locator('.conversation-directory');if(!await shelf.evaluate(node=>node.open))await shelf.locator('summary').click();};
   await globalChat();await page.getByRole('heading',{name:'With Tormie'}).waitFor();await showList();
   await page.getByRole('button',{name:'New topic',exact:true}).click();await page.getByLabel('Topic title').fill('Pair of field notes');
@@ -92,22 +98,24 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await page.locator('[data-account-messages]').getByText('Compare both observations',{exact:true}).waitFor();
   const topic=(await listing()).conversations.find(item=>item.title==='Pair of field notes');
   assert.equal(topic.sources.length,2);
-  await page.getByRole('button',{name:'Close workspace'}).click();await globalChat();await page.getByRole('heading',{name:'Pair of field notes'}).waitFor();
+  await notes();await globalChat();await page.getByRole('heading',{name:'Pair of field notes'}).waitFor();
   await page.locator('.discussion-toolbar summary').filter({hasText:'More'}).click();await page.getByRole('button',{name:'Archive',exact:true}).click();
   await showList();await page.getByLabel('Conversation filter').selectOption('Archived');await page.locator('.conversation-directory').getByRole('button',{name:'Pair of field notes'}).waitFor();
-  await page.getByRole('button',{name:'Close workspace'}).click();
+  await notes();
   app.store.updateRecord(owner,record.id,{text:'Revised field observation',expected_version:1},randomUUID());
   await globalChat();await showList();await page.getByLabel('Conversation filter').selectOption('All');await page.locator('.conversation-directory').getByRole('button',{name:'First draft',exact:true}).click();
   await page.getByText('Based on an earlier version',{exact:true}).waitFor();await page.getByRole('button',{name:'View source',exact:true}).click();
   await page.locator('.discussion-inspection').getByText('Synthetic field observation',{exact:true}).waitFor();assert.equal(providerCalls,1);
   if(process.env.TORMIE_CARD_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,'discussion-'+name+'.png')});
   await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();assert.equal(await message.inputValue(),'');
-  await page.getByRole('button',{name:'Close workspace'}).click();
-  failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
-  await page.waitForFunction(()=>document.querySelector('#captureStatus')?.textContent.includes('unavailable'));
+  await notes();
+  let release;const requested=new Promise(resolve=>started=resolve);holdResponse=new Promise(resolve=>release=resolve);failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
+  await requested;await capture.fill('New words during feedback');release();holdResponse=null;
+  await page.locator('.record-work').filter({hasText:'failed'}).first().waitFor();
+  assert.equal(await page.locator('#captureStatus').innerText(),'');assert.equal(await capture.inputValue(),'New words during feedback');
   await globalChat();await showList();await page.getByLabel('Conversation filter').selectOption('Needs attention');await page.getByRole('heading',{name:'Note work'}).waitFor();
   await page.locator('.conversation-directory').getByRole('button',{name:/Needs attention ·/}).click();await page.getByRole('heading',{name:'Note feedback'}).waitFor();assert.equal(providerCalls,2);
-  await page.getByRole('button',{name:'Close workspace'}).click();failNext=false;
+  await notes();failNext=false;
   await discuss(second.id);
   const peer=await page.request.post(origin+'/api/v1/messages',{headers:{Authorization:'Bearer '+app.store.issueSession(owner).token,'Idempotency-Key':randomUUID()},data:{text:'Peer added a source',request_ai:false,card_context:{record_id:second.id,version:1},sources:[{record_id:record.id,version:1}]}});
   assert.equal(peer.status(),201);
@@ -132,6 +140,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   assert.equal((await login.json()).user.id,nextOwner);await page.reload();await capture.waitFor();
   await page.waitForFunction(()=>document.querySelector('#accountButton')?.textContent.includes('other-card'));
   assert.equal(await capture.inputValue(),'');await globalChat();await page.getByRole('heading',{name:'With Tormie'}).waitFor();assert.equal(await message.inputValue(),'');assert.equal(await page.getByText('First draft',{exact:true}).count(),0);
+  await message.focus();await message.press('Meta+k');await page.locator('.desktop-workspace-dialog').waitFor({state:'detached'});assert.equal(await page.locator('#queryInput').evaluate(node=>node===document.activeElement),true);
   assert.deepEqual(errors,[]);
  });
 }

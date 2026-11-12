@@ -154,7 +154,7 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
         preferenceNote.textContent = available
           ? 'Uses only typed text, after saving.'
           : 'AI unavailable. Your original still saves.';
-        preferenceNote.dataset.available = String(available);
+        preferenceNote.dataset.available = String(available);preferenceNote.dataset.hasOriginal=String(hasOriginal);
       }
     }
     // Keep media stable while its current original is being committed or transcribed.

@@ -78,10 +78,16 @@ export function createConversationWorkspace(options) {
   }
   root.addEventListener('keydown',event=>{
     if(!managed || event.isComposing || event.key.toLowerCase()!=='k' || !(event.metaKey||event.ctrlKey))return;
-    event.preventDefault();shelf.open=true;
-    list().then(()=>directory.querySelector('input[type=search]')?.focus()).catch(error=>{if(live(serial))status.textContent=error.message;});
+    const notesSearch=document.getElementById('searchRecordsButton');
+    if(options.source==='web' && notesSearch){event.preventDefault();notesSearch.click();return;}
+    if(shelf.hidden)return;
+    event.preventDefault();
+    if(shelf.open)directory.querySelector('input[type=search]')?.focus();
+    else {shelf.dataset.focusSearch='true';shelf.open=true;}
   });
-  shelf.ontoggle=()=>{if(shelf.open && managed)list().catch(error=>{if(live(serial))status.textContent=error.message;});};
+  shelf.ontoggle=()=>{if(shelf.open && managed)list().then(()=>{
+    if(shelf.dataset.focusSearch){delete shelf.dataset.focusSearch;directory.querySelector('input[type=search]')?.focus();}
+  }).catch(error=>{if(live(serial))status.textContent=error.message;});};
   function showPanel(...nodes){panel.replaceChildren(button('Close details',()=>panel.replaceChildren()),...nodes);}
   async function sourceView(ref,back) {
     const result=await call('/records/'+encodeURIComponent(ref.record_id)),old=snapshot(result,ref.version);
