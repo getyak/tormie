@@ -61,10 +61,10 @@ test('connection presets and exact named grants require deliberate settings chan
  await page.route('**/api/v1/agents/tormie/connection-presets',r=>r.fulfill({json:{presets:[{id:'managed',name:'Tormie managed gateway',description:'Synthetic operator-managed service',auth_type:'none',available:true},{id:'unavailable',name:'Workspace OAuth',description:'Synthetic OAuth setup',auth_type:'oauth',available:false,reason:'Operator setup required'}]}}));
  await page.route('**/api/v1/agents/tormie/connections**',r=>{const request=r.request();if(request.method()==='PUT'){const body=request.postDataJSON();writes.push(body);enabled=body.enabled;grants=body.auto_approved_tools;return r.fulfill({json:{connection:{...connection,enabled,auto_approved_tools:grants}}});}if(request.method()==='POST'){writes.push(request.postDataJSON());return r.fulfill({json:{connection:{...connection,enabled,auto_approved_tools:grants}}});}return r.fulfill({json:{connections:[{...connection,enabled,auto_approved_tools:grants}]}});});
  await page.getByRole('button',{name:'Open account',exact:true}).click();await page.getByRole('button',{name:'Tormie’s connections',exact:true}).click();
- await page.getByRole('button',{name:'Connect Tormie managed gateway',exact:true}).click();assert.deepEqual(writes[0],{preset_id:'managed'});
+ await Promise.all([page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/v1/agents/tormie/connections'),page.getByRole('button',{name:'Connect Tormie managed gateway',exact:true}).click()]);assert.deepEqual(writes[0],{preset_id:'managed'});
  await page.getByText('Advanced tools and permissions',{exact:true}).click();
  const auto=page.getByLabel('Allow read_docs without asking');assert.equal(await auto.isChecked(),false);await auto.check();
- await page.getByRole('button',{name:'Save permissions',exact:true}).click();assert.deepEqual(writes[1],{enabled:true,auto_approved_tools:['read_docs']});
+ await Promise.all([page.waitForResponse(response=>response.request().method()==='PUT'&&new URL(response.url()).pathname.endsWith('/policy')),page.getByRole('button',{name:'Save permissions',exact:true}).click()]);assert.deepEqual(writes[1],{enabled:true,auto_approved_tools:['read_docs']});
  await page.screenshot({path:resolve('.local/chat-tools/web-connection-settings.png')});
 });
 
