@@ -1,3 +1,4 @@
+import {workTarget} from './workspace-conversations.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { recordingMimeType } from './capture-media.mjs';
 import {desktopCard,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
@@ -825,7 +826,7 @@ function renderRecords() {
     const assets = recordAssets(record);
     const attachments = assets.length ? `<ul class="record-attachments" aria-label="Original attachments">${assets.filter(asset=>!String(asset.mime_type||asset.mime||'').startsWith('audio/')).map(asset => `<li><button type="button" class="record-file-open" data-original="${token(recordID(record))}" aria-label="Inspect attachment: ${esc(recordAssetName(asset, record))}"><span class="record-file-name">${esc(recordAssetName(asset, record))}</span><span class="record-file-type">${esc(recordAssetType(asset, record))}</span></button></li>`).join('')}</ul>` : record.kind === 'audio' ? '<span class="record-origin">Original audio</span>' : '';
     const work=(state.recordWork||[]).filter(row=>row.record_id===recordID(record));
-    const related=work.map(row=>`<section class="record-work" aria-label="Note work"><small>${row.agent_id==='tormie'?'Tormie':'Agent'} · ${row.kind==='feedback'?'Brief reply':'Discussion'} · ${esc(row.status)}${row.version!==version(record)?' · based on an earlier version':''}</small>${row.text?'<p>'+esc(row.text)+'</p>':''}<button type="button" data-note-work="${token(row.run_id)}">${row.status==='complete'?'Read result':'Inspect'}</button><button type="button" data-work-discuss="${token(row.run_id)}">Discuss</button></section>`).join('');
+    const related=work.map(row=>`<section class="record-work" aria-label="Note work"><small>${row.agent_id==='tormie'?'Tormie':esc(row.agent_name||'Agent')} · ${row.kind==='feedback'?'Brief reply':'Discussion'} · ${esc(row.status)}${row.version!==version(record)?' · based on an earlier version':''}</small>${row.text?'<p>'+esc(row.text)+'</p>':''}<button type="button" data-note-work="${token(row.run_id)}">${row.status==='complete'?'Read result':'Inspect'}</button><button type="button" data-work-discuss="${token(row.run_id)}">Discuss</button></section>`).join('');
     const editing=webInlineEditor?.isEditing(recordID(record));
     return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div>${related}`});
   }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`);
@@ -838,7 +839,7 @@ function renderRecords() {
   document.querySelectorAll('[data-original]').forEach(button => button.onclick = () => openOriginal(button.dataset.original));
   for(const button of document.querySelectorAll('[data-note-work],[data-work-discuss]'))button.onclick=()=>{
     const work=state.recordWork?.find(row=>row.run_id===(button.dataset.noteWork||button.dataset.workDiscuss));
-    if(work)void openCommonWorkspace('conversation',{card:{record_id:work.record_id,version:work.version},agentID:work.agent_id,...(button.dataset.noteWork?{work}:{})});
+    if(work)void openCommonWorkspace('conversation',workTarget(work,!!button.dataset.noteWork));
   };
   webInlineEditor?.attach();$('#recordScroller').scrollTop=readingTop;
   cardWorkspace?.update();
@@ -1143,7 +1144,7 @@ function watchRun(run, attempts = 0, origin = {}) {
         if(state.config.capabilities?.conversation_contexts){
           const result=await request('/record-work?record_ids='+origin.recordId);
           const work=result.work.find(row=>row.run_id===run.id);
-          if(work && state.epoch===epoch)await openCommonWorkspace('conversation',{card:{record_id:work.record_id,version:work.version},agentID:work.agent_id,work});
+          if(work && state.epoch===epoch)await openCommonWorkspace('conversation',workTarget(work));
           return;
         }
         toggleConversation(true);

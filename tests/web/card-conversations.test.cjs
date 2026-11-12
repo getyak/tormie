@@ -289,3 +289,74 @@ test('older shared service keeps explicit daily reference independent of unsuppo
  await f.msg.fill('Explicit legacy message');await f.page.getByRole('button',{name:'Send',exact:true}).click();await f.page.locator('[data-account-messages]').getByText('Explicit legacy message',{exact:true}).waitFor();
  assert.equal(f.writes[0].body.conversation_id,f.app.store.primaryConversation(f.owner).id);assert.equal(f.writes[0].body.sources[0].version,1);
 });
+
+test('provisional card requires explicit Send after IME confirmation and a deleted anchor keeps readable history',async t=>{
+ const f=await reviewWorkspace(t);
+ await f.discuss();const send=f.page.getByRole('button',{name:'Send',exact:true});
+ assert.equal(await send.isDisabled(),true);
+ await f.msg.fill('未完成');
+ await f.msg.evaluate(input=>{
+   input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+   input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',metaKey:true,bubbles:true}));
+   input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+   for(const extra of [{isComposing:true},{keyCode:229}])input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,...extra}));
+ });
+ await f.back();assert.equal(f.writes.length,0);assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM runs").get().n,0);
+ await f.discuss();assert.equal(await f.msg.inputValue(),'未完成');await f.page.getByLabel('Ask Tormie to reply').uncheck();
+ await send.click();await f.page.locator('[data-account-messages]').getByText('未完成',{exact:true}).waitFor();assert.equal(f.writes.length,1);assert.equal(await send.isDisabled(),true);
+ await f.back();await f.request('/records/'+f.a.id,'DELETE',{expected_version:1});
+ await f.page.locator('[data-card-nav=conversation]').click();
+ await f.page.locator('.conversation-directory').getByRole('button',{name:'未完成',exact:true}).click();
+ await f.page.locator('[data-account-messages]').getByText('未完成',{exact:true}).waitFor();
+ await f.page.getByText('The discussion source is unavailable.',{exact:true}).waitFor();
+ await f.msg.fill('Cannot continue');assert.equal(await send.isDisabled(),true);
+ await f.msg.press('Control+Enter');assert.equal(f.writes.length,1);
+});
+
+test('historical work opens its own settings-bound discussion and layer after the default changes',async t=>{
+ const f=await reviewWorkspace(t),store=f.app.store;
+ const note=store.createRecord(f.owner,{text:'Written caption',kind:'audio',meta:{text_layer:'original_text',transcript:{derived:true,text:'Attached spoken words'}}},'layers');
+ const card={record_id:note.id,version:1,coordinate:'derived_transcript'};
+ const first=await f.request('/messages','POST',{text:'Earlier transcript discussion',card_context:card,request_ai:true});
+ f.saveSettings('Updated configuration');
+ const second=await f.request('/messages','POST',{text:'Current transcript discussion',card_context:{...card,space_version:1},request_ai:true});
+ const written=await f.request('/messages','POST',{text:'Caption discussion',card_context:{...card,coordinate:'original_text'},request_ai:true});
+ assert.equal(new Set([first.conversation.id,second.conversation.id,written.conversation.id]).size,3);
+ const {work}=await f.request('/record-work?record_ids='+note.id);
+ assert.equal(work.find(r=>r.run_id===first.run.id).coordinate,'derived_transcript');
+ assert.equal(work.find(r=>r.run_id===written.run.id).coordinate,'original_text');
+ await f.page.reload();
+ const historical=f.page.locator('[data-work-discuss="'+first.run.id+'"]');await historical.click();
+ const messages=f.page.locator('[data-account-messages]');
+ await messages.getByText('Earlier transcript discussion',{exact:true}).waitFor();
+ assert.doesNotMatch(await messages.innerText(),/Current transcript discussion|Caption discussion/);
+ assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:/Discussion reply/}).count(),1);
+ await messages.locator('.message-sources summary').click();
+ await messages.getByRole('button',{name:/Derived transcript/}).click();
+ const panel=f.page.locator('.discussion-inspection');
+ await panel.getByText('Attached spoken words',{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/Written caption/);
+ await f.msg.fill('Continue original settings');await f.page.getByRole('button',{name:'Send',exact:true}).click();
+ await messages.getByText('Continue original settings',{exact:true}).waitFor();
+ assert.equal(f.writes.at(-1).body.conversation_id,first.conversation.id);
+});
+
+test('feedback Retry survives a lost HTTP response and reopening the same failed result',async t=>{
+ const f=await reviewWorkspace(t);
+ const {run}=await f.request('/records/'+f.a.id+'/feedback','POST',{expected_version:1});
+ f.app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(JSON.stringify({retryable:true,message:'Synthetic retryable failure'}),run.id);
+ await f.page.reload();
+ const clickOriginal=()=>f.page.locator('[data-note-work="'+run.id+'"]').click();
+ await clickOriginal();const retry=f.page.getByRole('button',{name:'Retry',exact:true}),keys=[];
+ await f.page.route('**/records/'+f.a.id+'/feedback',async route=>{
+  keys.push(route.request().headers()['idempotency-key']);
+  assert.equal(route.request().postDataJSON().retry_run_id,run.id);
+  const response=await route.fetch();assert.equal(response.status(),202);
+  if(keys.length===1)return route.abort('failed');
+  return route.fulfill({response});
+ });
+ await retry.click();await f.page.waitForFunction(()=>!!document.querySelector('.discussion-workspace > [role=status]')?.textContent);
+ await f.back();
+ // The open Notes list retains this original row until its next refresh.
+ await clickOriginal();await retry.click();await f.page.getByText('AI is not configured. Your original has been saved.',{exact:true}).waitFor();
+ assert.deepEqual(keys,['feedback-retry:'+run.id,'feedback-retry:'+run.id]);assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,2);
+});

@@ -134,7 +134,9 @@ test('reply keeps exact visible quote plus typed draft through restart and refer
  await page.reload();await setup();await page.evaluate(()=>makeChat().open());
  assert.equal(await page.getByRole('textbox',{name:'Message'}).inputValue(),'Typed draft remains');await page.getByText('Exact 🧠 quote\nSecond line',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'));
- const text=await page.evaluate(()=>calls.find(c=>c.path==='/messages').body.text);assert.equal(text,`> [Tormie](tormie://message/30000000-0000-4000-8000-000000000001)\n> Exact 🧠 quote\n> Second line\n\nTyped draft remains`);
+ const body=await page.evaluate(()=>calls.find(c=>c.path==='/messages').body);
+ assert.equal(body.text,'Typed draft remains');assert.equal(body.reply_to_message_id,'30000000-0000-4000-8000-000000000001');
+ assert.doesNotMatch(JSON.stringify(body),/Exact 🧠 quote/);
 });
 
 test('user reactions have explicit actor display and change only the selected message',async t=>{
@@ -328,7 +330,8 @@ test('native retained-original export keeps exact device bytes and invalidates a
 });
 
 test('empty conversation history reaches its terminal guidance after loading finishes',async t=>{
- const{page}=await fixture(t);await page.evaluate(async()=>{syntheticMessages=[];await makeChat().open();});assert.equal(await page.getByText('Loading conversation…',{exact:true}).count(),0);await page.getByText('Leave a message when you want to talk.',{exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).isEnabled(),true);assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isEnabled(),true);
+ const{page}=await fixture(t);await page.evaluate(async()=>{syntheticMessages=[];await makeChat().open();});assert.equal(await page.getByText('Loading conversation…',{exact:true}).count(),0);await page.getByText('Leave a message when you want to talk.',{exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).isEnabled(),true);assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Explicit words');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isEnabled(),true);
 });
 
 test('peer delivery appears without Refresh and keeps opened originals, selection and draft',async t=>{

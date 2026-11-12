@@ -29,10 +29,6 @@ function replyExcerpt(text) {
   const segments = globalThis.Intl?.Segmenter ? [...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(clean)].map(item=>item.segment) : [...clean];
   return segments.slice(0,600).join('') + (segments.length > 600 ? '…' : '');
 }
-function replyText(reply, body) {
-  return reply ? `> [${reply.author}](tormie://message/${reply.messageID})\n${reply.quote.split('\n').map(line=>'> '+line).join('\n')}\n\n${body}` : body;
-}
-
 /** Same account conversation surface for Web and Mac. The host supplies pinned
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
@@ -42,6 +38,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let disposed = false, epoch = 0, bound = null, agentID = 'tormie', conversationID = null;
   let messages = [], selected = new Set(), nextCursor = null, cursor = null, loading = 0, sending = false, captureBusy = false;
+  let composing = false;
   let composer = emptyComposer(), saveQueue = Promise.resolve(), requestSerial = 0;
   let status = '', opened = false, restoration = null, tools = null, lastPeerCheck = 0;
   const messageRows = new Map();
@@ -49,7 +46,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const ui = {};
   const draftSuffix = () => agentID + (target?.draftScope ? ':' + target.draftScope : '');
   const draftKey = () => 'account-conversation:' + draftSuffix();
-  const canSend = () => !!(conversationID || target?.cardContext || target?.prepareTopic);
+  const canSend = () => !target?.sourceUnavailable && !!(conversationID || target?.cardContext || target?.prepareTopic);
+  const hasContent = (attachments=capture.attachments()) => !!(composer.text.trim() || composer.references.length || attachments.length);
+  function updateSend(attachments) {
+    if(ui.send)ui.send.disabled = sending || composing || captureBusy || !canSend() || !hasContent(attachments);
+  }
   const ownsItem = item => {
     const body=item.body;
     if(body.conversation_id)return body.conversation_id===conversationID;
@@ -86,7 +87,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.input.style.height='auto';
     ui.input.style.height=Math.min(ui.input.scrollHeight,Math.max(44,Math.min(180,innerHeight*.24)))+'px';
   }
-  function edited() { resizeInput();composer.prepared = null; saveDraft().then(()=>{ if(current()) announce('Draft kept on this device · not sent.'); }).catch(error=>{if(current())announce(error.message,true);}); }
+  function edited() { updateSend();resizeInput();composer.prepared = null; saveDraft().then(()=>{ if(current()) announce('Draft kept on this device · not sent.'); }).catch(error=>{if(current())announce(error.message,true);}); }
   async function call(path, options = {}, owner = bound, token = epoch) {
     if (!current(owner,token)) throw problem('conversation_identity','The account changed. Reopen this conversation.');
     const controller = new AbortController(); requests.add(controller);
@@ -106,12 +107,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function resetForIdentity() {
     const next = workspaceIdentity(getIdentity());
     if (identityKey(next) === identityKey(bound)) return false;
-    epoch++; clearWork(); bound = next; messages = []; selected.clear(); composer = emptyComposer(); conversationID = null; nextCursor = cursor = null; sending = false; loading = 0; restoration = null;
+    epoch++; clearWork(); bound = next; messages = []; selected.clear(); composer = emptyComposer(); conversationID = null; nextCursor = cursor = null; sending = false; composing=false; loading = 0; restoration = null;
     capture.refreshIdentity?.();
     if (ui.input) { if(ui.vision)ui.vision.checked=false;ui.emoji.hidden=true;ui.fields.disabled=false;ui.input.value = '';ui.attachments.open=false;resizeInput(); ui.input.disabled = false; renderMessages(); renderContexts(); renderDelivery([]); announce(next ? 'Open this account’s conversation.' : 'Sign in to open your conversation.'); }
     return true;
   }
-  const makeCapture = () => createCaptureMedia({ request, getIdentity, drafts, draftKey: 'account-conversation-media:' + draftSuffix(),deferTranscription:capability('voice_jobs')===true, exportFile:sharing?.exportFile, liveCaptions: capability('liveCaptions') || null, onChange: (items, details = {}) => { captureBusy = !!(details.recording || details.pendingPermission); if (ui.send) ui.send.disabled = sending || !canSend() || captureBusy; if(ui.attachmentsLabel)ui.attachmentsLabel.textContent=captureBusy?'Recording…':items.length?'Attachments ('+items.length+')':'Attachments';if(ui.attachments&&(captureBusy||items.length))ui.attachments.open=true; }, onError: error => announce(error.message,true) });
+  const makeCapture = () => createCaptureMedia({ request, getIdentity, drafts, draftKey: 'account-conversation-media:' + draftSuffix(),deferTranscription:capability('voice_jobs')===true, exportFile:sharing?.exportFile, liveCaptions: capability('liveCaptions') || null, onChange: (items, details = {}) => { captureBusy = !!(details.recording || details.pendingPermission); updateSend(items); if(ui.attachmentsLabel)ui.attachmentsLabel.textContent=captureBusy?'Recording…':items.length?'Attachments ('+items.length+')':'Attachments';if(ui.attachments&&(captureBusy||items.length))ui.attachments.open=true; }, onError: error => announce(error.message,true) });
   let capture = suppliedMedia || makeCapture();
   const delivery = WorkspaceDelivery({ drafts, request, getIdentity, onChange: event => {
     if (!current()) return;
@@ -154,7 +155,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const label = node('label','Message','conversation-input-label'); const inputID = 'conversation-'+crypto.randomUUID(); label.htmlFor = inputID;
     ui.input = node('textarea'); ui.input.id = inputID; ui.input.rows = 1; ui.input.name = 'message'; ui.input.placeholder = 'Write to Tormie…';
     ui.input.addEventListener('input',()=>{if(!current()){resetForIdentity();return;}composer.text=ui.input.value;edited();});
-    ui.input.addEventListener('keydown',event=>{if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();runAction(send)();}});
+    ui.input.addEventListener('compositionstart',()=>{composing=true;updateSend();});
+    ui.input.addEventListener('compositionend',()=>{composing=false;updateSend();});
+    ui.input.addEventListener('keydown',event=>{if(composing||event.isComposing||event.keyCode===229)return;if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();runAction(send)();}});
     ui.attachments=node('details',undefined,'conversation-attachments');ui.attachmentsLabel=node('summary','Attachments');
     const attachmentPanel=node('div',undefined,'conversation-attachment-panel');
     ui.media = node('div',undefined,'conversation-media');attachmentPanel.append(ui.media);ui.attachments.append(ui.attachmentsLabel,attachmentPanel);capture.mount(ui.media);
@@ -174,7 +177,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     root.append(heading,ui.selectBar,ui.scroller,ui.delivery,ui.form);renderMessages();renderContexts();resizeInput();
   }
   function renderContexts() {
-    ui.contexts.replaceChildren();
+    updateSend();ui.contexts.replaceChildren();
     if(composer.reply){const reply=node('section',undefined,'conversation-reply-context');reply.append(node('strong','Reply to '+composer.reply.author),node('blockquote',composer.reply.quote),button('Remove reply',()=>{composer.reply=null;renderContexts();edited();}));ui.contexts.append(reply);}
     for(const source of composer.references){const context=node('section',undefined,'conversation-reference');context.append(node('small','Unsent reference'),sourceButton(source),button('Remove reference',()=>{composer.references=composer.references.filter(item=>item!==source);renderContexts();edited();}));ui.contexts.append(context);}
   }
@@ -235,7 +238,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();menu.open=false;more.focus();}});
       const check=node('input');check.type='checkbox';check.checked=selected.has(message.id);check.setAttribute('aria-label','Select message by '+authorOf(message));check.onchange=()=>{if(!current())return;if(check.checked)selected.add(message.id);else selected.delete(message.id);renderSelection();};
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(textOf(message),{preserveLineBreaks:message.role!=='assistant'});
-      row.append(byline,body);renderSources(row,message.sources||message.references);renderSources(row,message.memory_sources,true);
+      row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));row.append(body);renderSources(row,message.sources||message.references);renderSources(row,message.memory_sources,true);
       if(message.status==='failed')row.append(node('p','The reply did not finish. Your message was saved.','inline-error'));
       const reactions=node('div',undefined,'conversation-reactions');for(const reaction of message.reactions||[])reactions.append(node('span',(reaction.actor==='user'?'You':'Tormie')+' reacted '+reaction.emoji));row.append(reactions);
       const actions=node('div',undefined,'share-message-actions');
@@ -337,25 +340,25 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   async function send(){
     if(!current()){resetForIdentity();return;}
-    if(sending)return;if(captureBusy)throw problem('conversation_recording','Finish or cancel the recording before sending.');if(!canSend())throw problem('conversation_loading','Wait for this conversation to load, then send.');
+    if(sending||composing||target?.sourceUnavailable)return;if(captureBusy)throw problem('conversation_recording','Finish or cancel the recording before sending.');if(!canSend())throw problem('conversation_loading','Wait for this conversation to load, then send.');
     const owner=bound,token=epoch;const attachments=capture.attachments();
-    if(!composer.text.trim()&&!attachments.length&&!composer.references.length)return;
+    if(!hasContent(attachments))return;
     sending=true;ui.fields.disabled=true;ui.send.disabled=true;ui.input.disabled=true;
     try{
       composer.prepared ||= {id:crypto.randomUUID(),key:crypto.randomUUID()};
       await saveDraft();if(!current(owner,token))return;
       if(!conversationID && target?.prepareTopic){conversationID=await target.prepareTopic();if(!current(owner,token))return;bindTools();}
-      const body={id:composer.prepared.id,text:replyText(composer.reply,composer.text),sources:copy(composer.references),...(conversationID && !target?.activateSettings ? {conversation_id:conversationID,...(target?.revision?{context_revision:target.revision}:{})} : {card_context:copy(target.cardContext),...(target.revision?{context_revision:target.revision}:{})}),agent_id:agentID,request_ai:!!ui.ask.checked&&!!composer.text.trim(),allow_reaction:!!ui.ask.checked&&!!composer.text.trim(),analyze_images:!!ui.vision?.checked&&!!composer.text.trim()};
+      const body={id:composer.prepared.id,text:composer.text,...(composer.reply?{reply_to_message_id:composer.reply.messageID}:{}),sources:copy(composer.references),...(conversationID && !target?.activateSettings ? {conversation_id:conversationID,...(target?.revision?{context_revision:target.revision}:{})} : {card_context:copy(target.cardContext),...(target.revision?{context_revision:target.revision}:{})}),agent_id:agentID,request_ai:!!ui.ask.checked&&!!composer.text.trim(),allow_reaction:!!ui.ask.checked&&!!composer.text.trim(),analyze_images:!!ui.vision?.checked&&!!composer.text.trim()};
       await delivery.enqueueMessage({body,draftScope:target?.draftScope,media:attachments,key:composer.prepared.key});if(!current(owner,token))return;
       composer={...emptyComposer(),pendingRuns:composer.pendingRuns,reactionIntents:composer.reactionIntents,toolDecisions:composer.toolDecisions};await saveDraft();if(!current(owner,token))return;
       ui.input.value='';resizeInput();renderContexts();for(const original of attachments){if(capture.remove)await capture.remove(original.id);if(!current(owner,token))return;}if(ui.vision)ui.vision.checked=false;
       announce('Saved on this device · waiting for account delivery.');await delivery.flush();
-    }finally{if(current(owner,token)){sending=false;ui.fields.disabled=false;ui.send.disabled=!canSend()||captureBusy;ui.input.disabled=false;ui.input.focus();}}
+    }finally{if(current(owner,token)){sending=false;ui.fields.disabled=false;updateSend();ui.input.disabled=false;ui.input.focus();}}
   }
   async function open({agentID:nextAgent='tormie'}={}){
     if(disposed)return;resetForIdentity();
     if(agentID!==nextAgent){
-      epoch++;clearWork();agentID=nextAgent;conversationID=null;messages=[];selected.clear();composer=emptyComposer();restoration=null;sending=false;captureBusy=false;loading=0;cursor=nextCursor=null;
+      epoch++;clearWork();agentID=nextAgent;conversationID=null;messages=[];selected.clear();composer=emptyComposer();restoration=null;sending=false;composing=false;captureBusy=false;loading=0;cursor=nextCursor=null;
       ui.input.value='';ui.input.disabled=false;ui.fields.disabled=false;ui.send.disabled=true;ui.emoji.hidden=true;ui.attachments.open=false;resizeInput();if(ui.vision)ui.vision.checked=false;
       if(!suppliedMedia){capture.dispose();capture=makeCapture();capture.mount(ui.media);}
       renderMessages();renderContexts();renderDelivery([]);announce('Opening Agent conversation…');
@@ -365,9 +368,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const owner=bound,token=epoch;
     if(!restoration){restoration=(async()=>{await (composerWrites.get(JSON.stringify([owner.origin,owner.userId,owner.workspaceKey,draftKey()])) || Promise.resolve()).catch(()=>{});const saved=await pinnedDrafts(owner).read(draftKey());if(!current(owner,token))return;if(saved){composer={...emptyComposer(),...saved};ui.input.value=composer.text;resizeInput();renderContexts();}await capture.restore();})();}
     try{await restoration;if(!current(owner,token))return;
-      if((target?.cardContext || target?.prepareTopic) && !target.conversationID){ui.send.disabled=captureBusy;renderDelivery(await delivery.list());return;}
+      if((target?.cardContext || target?.prepareTopic) && !target.conversationID){updateSend();renderDelivery(await delivery.list());return;}
       const result=target?.conversationID?{conversation:{id:target.conversationID}}:await call('/agents/'+encodeURIComponent(agentID)+'/conversation',{},owner,token);if(!current(owner,token))return;
-      if(!UUID.test(result.conversation?.id||''))throw problem('conversation_missing','This Agent conversation is unavailable.');conversationID=result.conversation.id;ui.send.disabled=captureBusy;if(!tools)bindTools();
+      if(!UUID.test(result.conversation?.id||''))throw problem('conversation_missing','This Agent conversation is unavailable.');conversationID=result.conversation.id;updateSend();if(!tools)bindTools();
       const position=target?await pinnedDrafts(owner).read('conversation-reading:'+conversationID):null;
       if(!current(owner,token))return;
       await loadMessages(position?.cursor||null);if(!current(owner,token))return;
@@ -408,6 +411,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(!retained || !['failed','withdrawn'].includes(retained.status))throw problem('delivery_active','Check the original delivery before reviewing it.');
     if(retained.status === 'failed')await delivery.withdraw(item.id);
     if(!current())return;
+    const replyID=retained.deliveryBody.reply_to_message_id;
+    if(replyID){
+      const quoted=messages.find(message=>message.id===replyID) || (await call('/messages/'+replyID+'/inspection',{})).message;
+      if(!current()||quoted?.id!==replyID)throw problem('conversation_reply','Reopen the original reply before restoring this draft.');
+      composer.reply={messageID:replyID,quote:replyExcerpt(textOf(quoted)),author:authorOf(quoted)};
+    }
     composer.text=retained.deliveryBody.text;composer.references=copy(retained.deliveryBody.sources||[]);composer.prepared=null;
     await saveDraft();if(!current())return;ui.input.value=composer.text;renderContexts();resizeInput();ui.input.focus();announce('Restored for review. Send when you are ready.');
   }

@@ -1,3 +1,4 @@
+import {workTarget} from './workspace-conversations.mjs';
 import {localRows,rowKey} from './conversation-directory.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import {desktopNavItem,desktopSidebar,desktopCard,desktopCaptureFooter,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
@@ -406,7 +407,7 @@ function recordWorkMarkup(item) {
   const accountRows=accountWork.owner===cardOwner()?(accountWork.rows.get(item.id)||[]):[];
   const remote=accountRows.filter(row=>!app.state.runs.some(run=>run.remoteRunId===row.run_id)).map(row=>{
     const status=row.status==='complete'?'Completed':label(row.status);
-    return '<div class="record-work-item"><button class="record-feedback" data-action="read-account-work" data-id="'+esc(item.id)+'" data-run="'+esc(row.run_id)+'"><span class="feedback-meta"><strong>Tormie</strong> '+esc(status)+' · v'+esc(row.version)+'</span><span class="feedback-preview">'+esc(workExcerpt(row.text||''))+'</span></button></div>';
+    return '<div class="record-work-item"><button class="record-feedback" data-action="read-account-work" data-id="'+esc(item.id)+'" data-run="'+esc(row.run_id)+'"><span class="feedback-meta"><strong>'+esc(row.agent_id==='tormie'?'Tormie':row.agent_name||'Agent')+'</strong> '+esc(status)+' · v'+esc(row.version)+'</span><span class="feedback-preview">'+esc(workExcerpt(row.text||''))+'</span></button></div>';
   }).join('');
   if (!entries.length&&!remote) return '';
   return `<section class="record-work" aria-label="Agent work on this note">${entries.map(entry => {
@@ -693,7 +694,10 @@ function render() {
 
 function renderModal() {
   const sourceFocus=document.activeElement?.closest?.('#overlay')?document.activeElement.id:null;
-  const value = app.modal; if (!value) { $('#overlay').innerHTML = ''; return; }
+  const value = app.modal;
+  const pane=document.querySelector('.desktop-workspace-dialog[open]');
+  if(pane)pane.inert=!!value;
+  if (!value) { $('#overlay').innerHTML = ''; return; }
   let title; let body; let footer = ''; let cls = '';
   let resultKey;
   const retainedForm = document.querySelector('#overlay form[data-cap-key]');
@@ -1070,7 +1074,7 @@ document.addEventListener('click', async event => {
     if(action==='ask-separately'){app[control.dataset.composer+'Envelope'].dispatch_mode='separate';if(control.dataset.composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
     if(action==='remove-mention'){const composer=control.dataset.composer;app[composer+'Envelope']=removeMentionRecipient(app[composer+'Envelope'],control.dataset.id);if(composer==='capture'&&!app.captureEnvelope.recipient_agent_ids.length)app.recipient='none';if(composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
     if(action==='save-only'){app.captureEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.recipient='none';app.mentionQuery=null;refreshRouting();refreshMentionPicker();return;}
-    if(action==='assistant-settings'){app.modal={type:'assistant-settings'};renderModal();return;}
+    if(action==='assistant-settings'){app.modal={type:'assistant-settings',returnFocus:control.id};renderModal();document.querySelector('#overlay [data-action=close-modal]')?.focus({preventScroll:true});return;}
     if(action==='nav'&&control.dataset.page==='conversations'){
       const owner=cardOwner(),choice=++directoryChoice;app.page='conversations';app.hideInspector=true;await loadDirectory();
       if(app.state.account.capabilities?.conversation_context_management&&owner===cardOwner()&&app.page==='conversations'){
@@ -1087,13 +1091,13 @@ document.addEventListener('click', async event => {
     if(action==='daily-discussion'){await selectDirectoryRow('account',null);return;}
     if(action==='read-account-work'){
       const row=accountWork.owner===cardOwner()&&accountWork.rows.get(control.dataset.id)?.find(w=>w.run_id===control.dataset.run);
-      if(row)await openAccountWorkspace('conversation',{card:{record_id:row.record_id,version:row.version},agentID:row.agent_id,work:row});return;
+      if(row)await openAccountWorkspace('conversation',workTarget(row));return;
     }
     if(action==='discuss-card'){const item=findRecord(control.dataset.id);if(item)await accountWorkspace().reference(cardSource(item));return;}
     if(action==='open-directory-row'){
      const {id,location,key}=control.dataset;if(key!==rowKey(app.state,location,id))return;
      if(location==='account'||location==='local'){await selectDirectoryRow(location,id);return;}
-     if(location==='work'){const work=directory.work.find(w=>w.run_id===id);if(work)await openAccountWorkspace('conversation',{card:{record_id:work.record_id,version:work.version},agentID:work.agent_id,work});return;}
+     if(location==='work'){const work=directory.work.find(w=>w.run_id===id);if(work)await openAccountWorkspace('conversation',workTarget(work));return;}
      const threadID=location==='receipt'?app.state.runs.find(r=>r.id===id)?.threadId:id;
      const thread=app.state.threads.find(t=>t.id===threadID);if(!thread)return;
      app.selectedRecord=thread.recordId;app.selectedThread=thread.id;app.selectedItem=findRecord(thread.recordId)||null;

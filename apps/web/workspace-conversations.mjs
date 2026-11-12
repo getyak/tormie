@@ -7,6 +7,17 @@ function element(tag,text) {
   return node;
 }
 const coordinate=record=>record.meta?.text_layer==='derived_transcript' || (!record.meta?.text_layer && record.kind==='audio' && record.meta?.source==='ios' && record.meta?.transcript?.derived===true)?'derived_transcript':'original_text';
+function layerText(record,layer) {
+  if(!record)return;
+  const body=coordinate(record);
+  if(!layer||layer===body)return record.text;
+  if(layer==='derived_transcript'&&record.meta?.transcript?.derived===true)return record.meta.transcript.text;
+}
+export function workTarget(row,inspect=true) {
+  const target={card:exact(row)};
+  if(row.kind==='conversation'&&row.conversation_id)target.conversationID=row.conversation_id;
+  return {...target,agentID:row.agent_id,...(inspect?{work:row}:{})};
+}
 async function digest(value){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
   return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
@@ -71,7 +82,7 @@ export function createConversationWorkspace(options) {
     const workRows=result.note_work.filter(row=>filter==='Active'?row.status!=='failed':['failed','awaiting_approval'].includes(row.status));
     if(!more && ['Needs attention','Active'].includes(filter) && workRows.length){
       directory.append(element('h3','Note work'));
-      for(const work of workRows)directory.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open({card:{record_id:work.record_id,version:work.version},agentID:work.agent_id,work})));
+      for(const work of workRows)directory.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open(workTarget(work))));
     }
     cursor=result.next_cursor;
     if(cursor){const next=button('More conversations',()=>list(true));next.dataset.more='';directory.append(next);}
@@ -90,8 +101,11 @@ export function createConversationWorkspace(options) {
   }).catch(error=>{if(live(serial))status.textContent=error.message;});};
   function showPanel(...nodes){panel.replaceChildren(button('Close details',()=>panel.replaceChildren()),...nodes);}
   async function sourceView(ref,back) {
-    const result=await call('/records/'+encodeURIComponent(ref.record_id)),old=snapshot(result,ref.version);
-    showPanel(element('h3','Source · version '+ref.version),element('p',old?.text??'This version is unavailable.'),...(back?[button('Back',back)]:[]));
+    let old;
+    try{old=snapshot(await call('/records/'+encodeURIComponent(ref.record_id)),ref.version);}
+    catch(error){if(error.status!==404 && error.code!=='not_found')throw error;}
+    const layer=ref.coordinate||(old&&coordinate(old));
+    showPanel(element('h3','Source · version '+ref.version),element('small',layer==='derived_transcript'?'Derived transcript':'Original text'),element('p',layerText(old,layer)??'This source layer is unavailable.'),...(back?[button('Back',back)]:[]));
   }
   function sourceButton(ref,back) {
     return button((ref.quote?.slice(0,65)||'View source')+' · v'+ref.version,()=>sourceView(ref,back));
@@ -186,7 +200,15 @@ export function createConversationWorkspace(options) {
     if(run.message_id){const {message}=await call('/messages/'+run.message_id+'/inspection');if(message.conversation_id===row.conversation_id)return inspectResult(message);}
     nodes.push(element('p',run.error?.message||run.partial_text||row.text||''));
     if(['pending','running','awaiting_approval'].includes(run.status))nodes.push(button('Stop',async()=>{await write('/runs/'+run.id+'/cancel','POST',{});await open(selection);}));
-    if(row.kind==='feedback' && run.status==='failed' && run.error?.retryable){const retryKey=crypto.randomUUID();nodes.push(button('Retry',async()=>{await write('/records/'+row.record_id+'/feedback','POST',{expected_version:row.version},retryKey);await open(selection);}));}
+    if(row.kind==='feedback' && run.status==='failed' && run.error?.retryable){
+      nodes.push(button('Retry',async()=>{
+        const result=await write('/records/'+row.record_id+'/feedback','POST',
+          {expected_version:row.version,retry_run_id:run.id},'feedback-retry:'+run.id);
+        const next=result.run;
+        if(!next?.id || next.kind!=='feedback')throw new Error('The service did not confirm the feedback attempt.');
+        await open({...selection,work:{...row,run_id:next.id,conversation_id:next.conversation_id,status:next.status}});
+      }));
+    }
     showPanel(...nodes);
   }
   async function reviewChanged(item){
@@ -242,7 +264,7 @@ export function createConversationWorkspace(options) {
         await drafts.save(remembered,{conversationID:row.id,agentID});assertLive(token);
         context.revision=row.context_revision;target.revision=row.context_revision;target.conversationID=row.id;toolbar();return row.id;
       }};
-    }else if(card){
+    }else if(card && !value.conversationID){
       if(!managed){status.textContent='Card discussions require an updated service.';return;}
       const ref=exact(card),params=new URLSearchParams({...ref,agent_id:agentID});
       result=await call('/conversations/card-context?'+params,{},token);
@@ -282,12 +304,26 @@ export function createConversationWorkspace(options) {
     if(!card && !shelf.hidden && matchMedia('(min-width:1120px)').matches)shelf.open=true;
     const ref=context?.anchor||card;
     if(ref){
-      const original=await call('/records/'+ref.record_id,{},token),snap=snapshot(original,ref.version);
-      if(target.cardContext&&!target.cardContext.coordinate)target.cardContext.coordinate=coordinate(snap||{});
-      tools.append(button('View source',()=>sourceView(ref)));
-      if(original.record.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.record.version,coordinate:coordinate(original.record)},agentID})));
-      const {work}=await call('/record-work?record_ids='+ref.record_id,{},token);
-      for(const row of work.filter(row=>row.version===ref.version&&row.agent_id===(conversation?.agent_id||agentID)))tools.append(button((row.kind==='feedback'?'Note feedback':'Discussion reply')+' · '+row.status,()=>workView(row)));
+      let original;
+      try{original=await call('/records/'+ref.record_id,{},token);}
+      catch(error){
+        assertLive(token);
+        if(!conversation || !(error.status===404||error.code==='not_found'))throw error;
+      }
+      const snap=original&&snapshot(original,ref.version);
+      if(!snap || layerText(snap,ref.coordinate)===undefined){
+        target.sourceUnavailable=true;tools.append(element('p','The discussion source is unavailable.'));
+      }else{
+        if(target.cardContext&&!target.cardContext.coordinate)target.cardContext.coordinate=coordinate(snap);
+        tools.append(button('View source',()=>sourceView(ref)));
+        if(original.record.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.record.version,coordinate:coordinate(original.record)},agentID})));
+        try{
+          const {work}=await call('/record-work?record_ids='+ref.record_id,{},token);
+          for(const row of work.filter(row=>row.version===ref.version && row.agent_id===agentID &&
+            (row.kind==='feedback' ? !row.coordinate||row.coordinate===(ref.coordinate||coordinate(snap)) : row.conversation_id===conversation?.id)))
+            tools.append(button((row.kind==='feedback'?'Note feedback':'Discussion reply')+' · '+row.status,()=>workView(row)));
+        }catch(error){assertLive(token);status.textContent=error.message;}
+      }
     }
     assertLive(token);
     function resolved(row){
