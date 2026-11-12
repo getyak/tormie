@@ -72,3 +72,7 @@ The living companion, phrase streams, photographic assets and cross-platform cap
 ## Device sessions
 
 `server/session-devices.mjs` owns credential-free interactive-session activity/history. Shared settings use `apps/web/account-devices.mjs` and `.css`; Mac admits those assets and the bounded device API through its existing host. Native models/service methods live in `ServiceClient.swift`; `DeviceSettings.swift` is the App settings destination. See [delivery and verification](devices-2026-11-12.md).
+
+## Remote Agent conversations
+
+`server/remote-agent-chat.mjs` owns human-sent remote tasks, bounded historical excerpts, installation-wide execution slots and confirmed shared replies. `server/agent-collaboration.mjs` owns authenticated host presence and the existing separate delegation ledger; `collaboration-http.mjs` routes the outbound host transport. Mac `agent-host.mjs` persists receipts and `server.mjs` admits fresh tool-free remote runtimes. Native `AgentSpaceViews.swift` owns the paged Agent selector; `WorkspaceStore.swift` owns availability, per-Agent drafts and actual-payload send/recovery policy. See [delivery evidence](mobile-local-agents-2026-11-12.md).
