@@ -14,6 +14,34 @@ function transferredFiles(data) {
   return files.length ? files : Array.from(data?.items || []).filter(item => item.kind === 'file').map(item => item.getAsFile?.()).filter(Boolean);
 }
 
+function relayRichCaption(event) {
+  const target = event.target, editor = target?.closest?.('[contenteditable="true"]');
+  const document = editor?.ownerDocument, view = document?.defaultView;
+  if (!editor || !view?.DataTransfer || !view?.ClipboardEvent) return false;
+  const original = event.clipboardData, plain = original?.getData('text/plain') || '', html = original?.getData('text/html') || '';
+  if (!plain && !html) return false;
+  // Template contents stay inert: parsing a duplicate image must not fetch it.
+  // Its bytes already belong to the retained files; keep the caption's markup,
+  // image alt text and ordinary links for the editor's normal paste pipeline.
+  const template = document.createElement('template'); template.innerHTML = html;
+  for (const image of template.content.querySelectorAll('img, image')) image.replaceWith(document.createTextNode(image.getAttribute('alt') || ''));
+  for (const picture of template.content.querySelectorAll('picture')) {
+    picture.querySelectorAll('source').forEach(source => source.remove());
+    picture.replaceWith(...picture.childNodes);
+  }
+  const caption = template.innerHTML, text = plain || template.content.textContent || '';
+  event.preventDefault(); event.stopPropagation();
+  if (!caption && !text) return true;
+  const data = new view.DataTransfer();
+  data.setData('text/plain', text); if (caption) data.setData('text/html', caption);
+  const paste = new view.ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true});
+  target.dispatchEvent(paste);
+  // Plain contenteditable hosts have no script-driven paste handler. Preserve
+  // their text and undo history; textareas retain their native original event.
+  if (!paste.defaultPrevented && text) document.execCommand('insertText', false, text);
+  return true;
+}
+
 /** Original bytes live in drafts before any upload/explicit processing.
  * request is a current-account pinned transport accepting Blob bodies, an
  * AbortSignal, expectedUserID and stable idempotencyKey. No credential URLs.
@@ -125,7 +153,9 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (!element?.addEventListener || disposed) return () => {};
     let composing = false;
     const receive = handler => event => {
-      if (!composing && handler(event) && event.defaultPrevented) event.stopPropagation();
+      if (composing || !handler(event)) return;
+      if (event.type === 'paste' && !event.defaultPrevented && relayRichCaption(event)) return;
+      if (event.defaultPrevented) event.stopPropagation();
     };
     const listeners = { compositionstart: () => { composing = true; }, compositionend: () => { composing = false; },
       paste: receive(handlePaste), drop: receive(handleDrop), dragover: receive(handleDragOver) };

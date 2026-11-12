@@ -60,8 +60,8 @@ async function mediaRoutes(f) {
   return { local, shared, operations, delivered, markSave: () => { explicitSave = true; } };
 }
 
-async function imageTransfer(page, mode, filename) {
-  return page.getByRole('textbox', { name: 'New record', exact: true }).evaluate(async (writer, { mode, filename }) => {
+async function imageTransfer(page, mode, filename, clipboard = {}) {
+  return page.getByRole('textbox', { name: 'New record', exact: true }).evaluate(async (writer, { mode, filename, clipboard }) => {
     const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 160;
     const context = canvas.getContext('2d'); context.fillStyle = '#e8eee2'; context.fillRect(0, 0, 320, 160);
     context.fillStyle = '#42533d'; context.font = '20px sans-serif'; context.fillText('Synthetic image', 24, 56);
@@ -70,11 +70,50 @@ async function imageTransfer(page, mode, filename) {
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
     const bytes = [...new Uint8Array(await blob.arrayBuffer())];
     const data = new DataTransfer(); data.items.add(new File([blob], filename, { type: 'image/png' }));
+    if (clipboard.text) data.setData('text/plain', clipboard.text);
+    if (clipboard.html) data.setData('text/html', clipboard.html);
     const event = mode === 'paste' ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true });
     writer.dispatchEvent(event);
     const images = [...document.querySelectorAll('#inline-note-media img')];
     return { bytes, prevented: event.defaultPrevented, immediateCount: images.length, local: images.every(image => image.src.startsWith('blob:')) };
-  }, { mode, filename });
+  }, { mode, filename, clipboard });
+}
+
+for (const engine of [chromium, webkit]) {
+  test(`${engine.name()}: mixed rich clipboard keeps caption formatting and one original without fetching its duplicate image URL`, async t => {
+    const f = await fixture(t, engine, { signedIn: true, timeout: 15000 }), routes = await mediaRoutes(f), fetched = [];
+    await f.page.route('https://clipboard-image.example.invalid/**', async route => { fetched.push(route.request().url()); await route.abort(); });
+    await f.page.waitForLoadState('networkidle');
+    const writer = f.page.getByRole('textbox', { name:'New record', exact:true });
+    await writer.fill('Synthetic existing caption.'); await writer.press('End');
+    const original = await imageTransfer(f.page, 'paste', 'Synthetic mixed.png', {
+      text: 'Synthetic mixed caption with @Pi as literal text. Reference. Synthetic attachment.',
+      html: '<p>Synthetic <strong>mixed caption</strong> with @Pi as literal text. <a href="https://caption.example.invalid/reference">Reference</a>.</p><img src="https://clipboard-image.example.invalid/duplicate.png" alt="Synthetic attachment">',
+    });
+    await f.page.locator('#inline-note-media img').evaluate(image => image.decode());
+    await waitForDraft(f, 1); await f.page.waitForLoadState('networkidle');
+    assert.deepEqual(fetched, [], 'the captured original must not be fetched again through its clipboard HTML');
+    assert.equal(await f.page.locator('.capture-editor img').count(), 0, 'image previews belong to the retained originals');
+    assert.equal(await f.page.locator('#capture-routing [data-action="remove-mention"]').count(), 0, 'pasted mentions cannot select an Agent');
+    if (output) { await mkdir(output, {recursive:true}); await f.page.screenshot({path:join(output, `mixed-rich-clipboard-${engine.name()}.png`)}); }
+    await f.page.getByRole('button', {name:'Markdown source', exact:true}).click();
+    const text = await f.page.locator('#capture').inputValue();
+    assert.ok(text.includes('Synthetic existing caption.'));
+    assert.ok(text.includes('**mixed caption**'));
+    assert.ok(text.includes('@Pi as literal text.'));
+    assert.ok(text.includes('[Reference](https://caption.example.invalid/reference)'));
+    assert.ok(text.includes('Synthetic attachment'));
+    assert.ok(!text.includes('clipboard-image.example.invalid'));
+    assert.equal(retainedMedia(f.drafts).length, 1); assert.equal(routes.shared.size, 0);
+    routes.markSave();
+    const saved = f.page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/shared/records');
+    await f.page.locator('[data-action="save-record"]').click(); await saved;
+    const record = routes.delivered[0].body;
+    assert.equal(record.text, text); assert.equal(record.assets.length, 1);
+    assert.deepEqual([...routes.shared.values()][0].bytes, Buffer.from(original.bytes));
+    assert.equal(record.assets[0].sha256, digest(Buffer.from(original.bytes)));
+    assert.deepEqual(f.errors, []);
+  });
 }
 
 function retainedMedia(drafts) {
