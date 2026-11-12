@@ -144,8 +144,9 @@ export function abilitiesPage(state, agentId) {
   const agent = list(state?.agents).find(item => item.id === agentId);
   if (!agent) return '<section class="cap-abilities"><p class="cap-empty-message">This Agent is no longer available.</p></section>';
   const resources = library(state); const isBusy = busy(state); const skills = abilitySkills(agent, resources);
-  const connections = [...resources.connections];
-  for (const grant of list(agent.capabilities?.connections)) if (!connections.some(item => item.id === grant.id)) connections.push({ id: grant.id, name: list(agent.abilities?.connections).find(item => item.id === grant.id)?.name || grant.id, status: 'unavailable', kind: 'mcp', tools: [] });
+  const supports=connection=>agent.kind==='claude'?false:agent.kind==='codex'?connection.id==='tormie-cards'&&connection.kind==='cards':true;
+  const connections = resources.connections.filter(supports).map(connection=>agent.kind==='codex'?{...connection,tools:list(connection.tools).filter(tool=>Object.hasOwn(cardToolLabel,tool.name))}:connection);
+  for (const grant of list(agent.capabilities?.connections)) if (!['codex','claude'].includes(agent.kind) && !connections.some(item => item.id === grant.id)) connections.push({ id: grant.id, name: list(agent.abilities?.connections).find(item => item.id === grant.id)?.name || grant.id, status: 'unavailable', kind: 'mcp', tools: [] });
   const needsSetup = agent.abilities?.status === 'needs_setup' || skills.some(skill => skill.enabled && skill.status !== 'ready') || connections.some(connection => connection.status !== 'connected' && list(agent.capabilities?.connections).some(grant => grant.id === connection.id && list(grant.tools).length));
   const applied = !needsSetup && agent.abilities?.appliedRevision != null && agent.abilities.appliedRevision === agent.revision;
   const scope = agent.abilities?.conflict ? 'This setup changed · review your edits' : agent.abilities?.dirty ? 'Unsaved changes' : needsSetup ? 'Needs setup' : applied ? `Applied on this Mac · revision ${agent.abilities.appliedRevision}` : 'Choose abilities for this Mac';
