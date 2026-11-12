@@ -560,7 +560,7 @@ async function attachWorkspaceCapabilities(epoch) {
       if (!isCurrent() || !$('#workspace')) return;
       $('#lateOnboardingRecovery')?.remove();
       if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents').children.length;
-      const automaticEntry = state.onboarding?.status === 'active' && !session.touched && !session.hasLayoutPreference && !hasWorkspaceDrafts();
+      const automaticEntry = !state.config.capabilities?.conversation_contexts && state.onboarding?.status === 'active' && !session.touched && !session.hasLayoutPreference && !hasWorkspaceDrafts();
       if (!session.initialViewSettled) {
         session.initialViewSettled = true;
         // Only untouched first-use entry chooses Chat. Late discovery must not
@@ -598,11 +598,11 @@ function enhanceWorkspace() {
   cardWorkspace = mountCardWorkspace({
     root: $('#application'), getState: () => state,
     onRecords:()=>{workspaceLayout?.setView('records',{focus:false});clearTimeout(searchTimer);state.tag='';state.tagReturn=null;state.query='';state.cursor=null;state.previous=[];$('#queryInput').value='';$('#clearSearch').hidden=true;void loadRecords(null);cardWorkspace?.update();},
-    onConversation:()=>{workspaceLayout?.openConversation(true);quietWorkspace?.update();cardWorkspace?.update();},
+    onConversation:()=>{if(sharedWorkspaceAvailable(state.config))return openCommonWorkspace('conversation');workspaceLayout?.openConversation(true);quietWorkspace?.update();cardWorkspace?.update();},
     request, onSelectTag:selectTagPath,onAgent:()=>openCommonWorkspace('agent'),onError:error=>notice(error.message),
     onAccount: account,
     onOriginal: (id,snapshot) => openOriginal(id,snapshot?version(snapshot):undefined),
-    onReference: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
+    onReference: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if(record && sharedWorkspaceAvailable(state.config))return openCommonWorkspace('conversation',{card:{record_id:recordID(record),version:version(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',quote:text(record)}}); if(record)referenceRecord(record); },
     onEdit:editCard,
     onCardAction:async(action,record,context)=>{if(!context.isCurrent())return;const source={record_id:recordID(record),version:version(record),quote:text(record)};if(action==='annotate')return openCommonWorkspace('annotation',{source});if(action==='reminder')return openCommonWorkspace('records',{source,reminder:true});throw new Error('This action is unavailable in this workspace.');},
     onShare: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },

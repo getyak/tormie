@@ -15,6 +15,24 @@ const assetValue = asset => asset && UUID.test(asset.id || '') ? Object.fromEntr
 const selectedIDs = value => [...new Set(value || [])].sort();
 const sameSources = (left, right) => Array.isArray(left) && Array.isArray(right) && JSON.stringify(selectedIDs(left)) === JSON.stringify(selectedIDs(right));
 /** Pin an explicit follow-up to the admitted job, never the latest job on a card. */
+function validCard(card) {
+  return card && UUID.test(card.record_id || '') && Number.isSafeInteger(card.version) && card.version > 0 &&
+    ['original_text','derived_transcript'].includes(card.coordinate) &&
+    (card.space_version === undefined || (Number.isSafeInteger(card.space_version) && card.space_version >= 0));
+}
+function checkConversationReceipt(item, result, owner) {
+  const {body}=item, {message,conversation,run}=result, cid=message?.conversation_id;
+  if (!UUID.test(cid || '') || (body.conversation_id && cid !== body.conversation_id) ||
+      (run?.conversation_id && run.conversation_id !== cid) ||
+      (conversation && (conversation.id !== cid || conversation.user_id && conversation.user_id !== owner.userId ||
+        conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
+    throw fail('delivery_ack','The service did not confirm the selected conversation.');
+  const card=body.card_context;
+  if (!card) return;
+  const sources=conversation ? [conversation.anchor] : message.sources || [];
+  if ((conversation && conversation.kind !== 'card') || !sources.some(ref=>ref?.record_id===card.record_id && ref.version===card.version && ref.coordinate===card.coordinate))
+    throw fail('delivery_ack','The service did not confirm this note version.');
+}
 export function transcriptionFollowup(recordID, body, receipt) {
   const job = receipt?.job;
   const ids = body?.asset_ids || (body?.asset_id ? [body.asset_id] : []);
@@ -92,12 +110,12 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
   async function enqueue(kind, input = {}) {
     const bound = identity(); ensure(bound);
     const given = input.body || input;
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','conversation_id','agent_id','request_ai','allow_reaction','analyze_images'];
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','conversation_id','card_context','context_revision','agent_id','request_ai','allow_reaction','analyze_images'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
     if (new TextEncoder().encode(body.text).byteLength > (kind === 'message' ? 256000 : 1024*1024)) throw fail('delivery_text_limit', kind === 'message' ? 'This message exceeds the 256,000-byte text limit. Keep the draft and shorten it before sending.' : 'This original exceeds the 1 MiB text limit.');
-    if (kind === 'message' && (!UUID.test(body.conversation_id || '') || !Array.isArray(body.sources || []) || (body.sources || []).some(source => !UUID.test(source.record_id || '') || !Number.isInteger(source.version) || source.version < 1 || typeof source.quote !== 'string' || (source.purpose && !['reference','attachment'].includes(source.purpose))))) throw fail('delivery_source', 'Choose a conversation and exact original source versions before sending.');
+    if (kind === 'message' && ((body.card_context ? !validCard(body.card_context) || body.conversation_id !== undefined : !UUID.test(body.conversation_id || '')) || !Array.isArray(body.sources || []) || (body.sources || []).some(source => !UUID.test(source.record_id || '') || !Number.isInteger(source.version) || source.version < 1 || typeof source.quote !== 'string' || (source.purpose && !['reference','attachment'].includes(source.purpose))))) throw fail('delivery_source', 'Choose a conversation and exact original source versions before sending.');
     if(kind === 'message' && (body.sources || []).length + (input.media || []).length > 20) throw fail('delivery_source_limit','Use at most 20 references and original attachments in one message. Your draft is retained.');
     const originals = await mediaValues(input.media || []); ensure(bound);
     if (!body.text.trim() && !originals.length && !(body.assets || []).length && !(body.sources || []).length) throw fail('delivery_empty', 'Add words or an original file.');
@@ -192,6 +210,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
       result = await call(bound, controller, item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: item.deliveryBody, idempotencyKey: item.key });
       if (item.kind === 'record') checkRecord(result.record, item.id, bound);
       else if (result.message?.id !== item.id || (result.message.user_id && result.message.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this message. Its device copy is retained.');
+      if (item.kind === 'message') checkConversationReceipt(item,result,bound);
       if (item.kind === 'record' && (item.askFeedback||item.media.some(m=>m.transcriptionRequested))) {
         item = await update(bound, item.id, value => ({ ...value, stage: value.media.some(m=>m.transcriptionRequested)?'transcription':'feedback', status: 'queued', media:[],transcriptionBody:value.media.some(m=>m.transcriptionRequested)?{expected_version:result.record.version,asset_ids:[...new Set(value.media.filter(m=>m.transcriptionRequested).map(m=>m.asset.id))]}:null, receipt: result, error: null }));
         notify(bound, { type: 'saved', item, receipt: result });
@@ -258,7 +277,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
           if (!current(bound) || controller.signal.aborted) break;
           const item=(await read(bound)).items.find(value=>value.id===snapshot.id);
           if(!item||item.status==='withdrawn'||item.stage==='transcription_review')continue;
-          const conversation=item.body.conversation_id;
+          const conversation=item.body.conversation_id || JSON.stringify([item.body.agent_id,item.body.card_context]);
           if(item.kind==='message'&&blocked.has(conversation))continue;
           if(item.status==='failed'&&item.error?.permanent){if(item.kind==='message')blocked.add(conversation);continue;}
           try {

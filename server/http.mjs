@@ -8,6 +8,7 @@ import { configuration } from './config.mjs';
 import { OAuthBroker } from './oauth.mjs';
 import { RunService } from './runs.mjs';
 import { AgentTaskService } from './agent-tasks.mjs';
+import {configurationHash} from './agent-space.mjs';
 import { AgentModule } from './agents.mjs';
 import { personalityVersion } from './personality.mjs';
 import { transcribeAudio } from './voice.mjs';
@@ -383,7 +384,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       const ref={record_id:query.record_id,version:integer(query.version),coordinate:query.coordinate,
         ...(Object.hasOwn(query,'space_version')?{space_version:integer(query.space_version)}:{})};
       const {conversation,space}=contexts.lookupCard(user,agent,ref);
-      return json(response,200,{conversation,context:conversation?contexts.settings(user,conversation):null,latest_space_version:space.version});
+      return json(response,200,{conversation,context:conversation?contexts.settings(user,conversation):null,latest_space_version:space.version,latest_configuration_key:configurationHash(space)});
     }
     const contextRoute=path.match(/^\/conversations\/([^/]+)\/context$/);
     if(contextRoute && ['GET','PATCH'].includes(method)){

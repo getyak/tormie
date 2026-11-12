@@ -53,7 +53,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
     async recoverCardDrafts(){const owner=stamp(getIdentity()),records=[];for(const key of await drafts.keys('account-record-edit:')){const id=key.slice('account-record-edit:'.length);if(!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id))continue;const value=await drafts.read(key);if(stamp(getIdentity())!==owner)throw new Error('The account changed.');if(typeof value?.text==='string'&&Number.isSafeInteger(value.expectedVersion)&&value.expectedVersion>0)records.push({id,text:value.text,version:value.expectedVersion,inlineUnavailable:true});}return records;},
     cardEdits:{read:key=>drafts.read(key),save:(key,value)=>drafts.save(key,value),remove:(key,options)=>drafts.remove(key,options)},
     open:(kind,detail)=>desktop.open(kind,detail),
-    async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;const conversation=await desktop.open('conversation');if(stamp(identity)===stamp(getIdentity()))await conversation?.reference(source,{identity});},
+    async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;await desktop.open('conversation',{card:source});},
     shareNote:sharing.shareNote,shareMessages:sharing.shareMessages,
     async prepareBoundary(){await desktop.close();},
     async flush(){await backgroundDelivery.flush();},
