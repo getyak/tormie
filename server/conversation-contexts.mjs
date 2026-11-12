@@ -14,6 +14,16 @@ function metadata(row) {
  const {record_id,version,coordinate,sources,...value}=row;
  return {...value,...(record_id?{anchor:{record_id,version,coordinate}}:{}),...(sources?{sources:JSON.parse(sources).map(anchorOf)}:{})};
 }
+function workPreview(row,scopes) {
+ const {ranking,sequence,requires_space,tool_enabled,published,truncated,...work}=row;
+ // A published answer is readable as message history. A partial or error
+ // exists only on the run and retains that read boundary.
+ if(scopes && (!scopes.includes('messages:read') || !scopes.includes('records:read') || tool_enabled ||
+   (requires_space && !scopes.includes('space:read')) || (!published && !scopes.includes('agent:run')))){
+  return {...work,text:'',truncated:false,text_redacted:true};
+ }
+ return {...work,truncated:Boolean(truncated)};
+}
 
 export class ConversationContexts {
  constructor(store) {
@@ -101,7 +111,7 @@ export class ConversationContexts {
   this.db.prepare('UPDATE conversations SET title=?,updated_at=? WHERE id=? AND user_id=?').run(input.title?.trim()||value.title,now(),id,user);
   const result=this.get(user,id);this.store.event(user,'conversation',id,result);return result;
  }
- workspace(user,{limit=60,cursor,q='',archived=false}={}) {
+ workspace(user,{limit=60,cursor,q='',archived=false}={},previewScopes) {
   limit=Math.min(100,Math.max(1,Math.trunc(Number(limit)||60)));
   const predicates=["c.user_id=?","COALESCE(x.kind,'legacy')!='feedback'", 'x.archived_at IS '+([true,'true'].includes(archived)?'NOT NULL':'NULL'),
    `EXISTS(SELECT 1 FROM messages m WHERE m.user_id=c.user_id AND m.conversation_id=c.id AND
@@ -116,9 +126,9 @@ export class ConversationContexts {
   const rows=this.db.prepare(`SELECT ${fields} ${joins} WHERE ${predicates.join(' AND ')} ORDER BY c.updated_at DESC,c.id DESC LIMIT ?`).all(...args,limit+1);
   const conversations=rows.slice(0,limit).map(metadata),last=conversations.at(-1);
   return {conversations,next_cursor:rows.length>limit?Buffer.from(JSON.stringify([last.updated_at,last.id])).toString('base64url'):null,
-   primary_conversation_id:this.db.prepare('SELECT id FROM conversations WHERE user_id=? AND is_primary=1').get(user)?.id??null,note_work:this.work(user,{transient:true})};
+   primary_conversation_id:this.db.prepare('SELECT id FROM conversations WHERE user_id=? AND is_primary=1').get(user)?.id??null,note_work:this.work(user,{transient:true},previewScopes)};
  }
- work(user,{recordIDs,conversationID,transient=false}={}) {
+ work(user,{recordIDs,conversationID,transient=false}={},previewScopes) {
   const where=['r.user_id=?'],args=[user];
   if(recordIDs) {
    if(!Array.isArray(recordIDs)||!recordIDs.length||recordIDs.length>50) fail(400,'invalid_record_ids','Choose one to fifty record IDs.');
@@ -140,6 +150,10 @@ export class ConversationContexts {
   return this.db.prepare(`WITH projected AS (
     SELECT rec.id record_id,COALESCE(f.version,x.version) version,COALESCE(json_extract(r.input,'$.agent_id'),'tormie') agent_id,
       r.kind,r.status,r.id run_id,r.conversation_id,r.message_id,r.updated_at,r.rowid sequence,
+      (json_type(r.input,'$.space_version')='integer' OR json_array_length(r.input,'$.memory_sources')>0
+       OR json_array_length(r.input,'$.space_references')>0) requires_space,
+      json_extract(r.input,'$.tools_authorized') tool_enabled,
+      (r.status='complete' AND m.role='assistant' AND m.text IS NOT NULL) published,
       substr(COALESCE(m.text,NULLIF(r.partial_text,''),json_extract(r.error,'$.message'),''),1,240) text,
       length(COALESCE(m.text,NULLIF(r.partial_text,''),json_extract(r.error,'$.message'),''))>240 truncated,
       ROW_NUMBER() OVER(PARTITION BY rec.id,COALESCE(f.version,x.version),COALESCE(json_extract(r.input,'$.agent_id'),'tormie'),r.kind,(r.status IN ${active}) ORDER BY r.created_at DESC,r.rowid DESC) ranking
@@ -151,6 +165,6 @@ export class ConversationContexts {
    ) SELECT * FROM projected WHERE (ranking=1 OR status IN ${active})
      ${transient?`AND kind='feedback' AND (status='failed' OR status IN ${active})
       AND NOT EXISTS(SELECT 1 FROM conversation_contexts c WHERE c.user_id=? AND c.agent_id=projected.agent_id AND c.record_id=projected.record_id AND c.version=projected.version AND c.kind='card' AND c.archived_at IS NULL)`:''}
-   ORDER BY (status IN ${active}) DESC,updated_at DESC,sequence DESC LIMIT 200`).all(...args,...(transient?[user]:[])).map(({ranking,sequence,truncated,...row})=>({...row,truncated:Boolean(truncated)}));
+   ORDER BY (status IN ${active}) DESC,updated_at DESC,sequence DESC LIMIT 200`).all(...args,...(transient?[user]:[])).map(row=>workPreview(row,previewScopes));
  }
 }

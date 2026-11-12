@@ -359,15 +359,16 @@ export function createApplication({ config = configuration(), store = null, fetc
       return await sendAsset(request, response, store.asset(user, validateID(path.split('/')[2])));
     }
     const contexts=agents.contexts;
+    const previewScopes=session.kind==='api'?session.scopes:null;
     if(path==='/record-work' && method==='GET') {
       scope(session,'messages:read');scope(session,'records:read');
-      return json(response,200,{work:contexts.work(user,{recordIDs:(url.searchParams.get('record_ids')||'').split(',')})});
+      return json(response,200,{work:contexts.work(user,{recordIDs:(url.searchParams.get('record_ids')||'').split(',')},previewScopes)});
     }
     if (path === '/conversations' && method === 'GET') {
       scope(session,'messages:read');
       if(url.searchParams.get('view')==='workspace'){
         scope(session,'records:read');
-        return json(response,200,contexts.workspace(user,Object.fromEntries(url.searchParams)));
+        return json(response,200,contexts.workspace(user,Object.fromEntries(url.searchParams),previewScopes));
       }
       store.transaction(() => store.primaryConversation(user));
       return json(response,200,{conversations:store.db.prepare('SELECT * FROM conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC').all(user)});
@@ -411,7 +412,7 @@ export function createApplication({ config = configuration(), store = null, fetc
           if(evidence.memory_sources.length || evidence.space_references.length)scope(session,'space:read');
         }
       }
-      result.work=session.kind==='session'||session.scopes.includes('records:read')?contexts.work(user,{conversationID:result.conversation_id}):[];
+      result.work=session.kind==='session'||session.scopes.includes('records:read')?contexts.work(user,{conversationID:result.conversation_id},previewScopes):[];
       result.messages=result.messages.map(message=>provenanceView(session,message));
       if(session.kind==='session') {
         const conversation=result.conversation;

@@ -127,3 +127,64 @@ test('visible card recovers hidden active and failed feedback for its exact vers
   assert.ok(page.work.every(w=>w.conversation_id!==conversation.id));
  }
 });
+
+test('work rows preserve recovery state and redact preview text according to its originating evidence',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const {store,runs}=app;
+ const credential=(...extra)=>store.issueSession(owner,{kind:'api',scopes:['messages:read','records:read',...extra]}).token;
+ const history=credential(),space=credential('space:read'),runReader=credential('agent:run'),all=credential('space:read','agent:run');
+ const memory=store.createRecord(owner,{text:'Synthetic Memory source'},'memory');
+ const refs=store.validateSources(owner,[{record_id:memory.id,version:1}]);
+ function sample(status,evidence,{errorOnly=false}={}){
+  const record=store.createRecord(owner,{text:'Synthetic card'},randomUUID());
+  const run=runs.insert(owner,{kind:'feedback',record_id:record.id});
+  const row=runs.owned(owner,run.id);
+  const input={...JSON.parse(row.input),...evidence};
+  const preview='Synthetic preview '+run.id;
+  const message=status==='complete'?store.insertMessage(owner,{conversation_id:row.conversation_id,text:preview},'assistant'):null;
+  store.db.prepare('UPDATE runs SET status=?,input=?,partial_text=?,message_id=?,error=? WHERE id=?')
+   .run(status,JSON.stringify(input),message||errorOnly?'':preview,message?.id??null,errorOnly?JSON.stringify({message:preview}):null,run.id);
+  return {record,run,status,preview,message};
+ }
+ // Historical input can retain either evidence field, independently of a snapshot version.
+ const completed=sample('complete',{memory_sources:refs});
+ const running=sample('running',{space_references:refs});
+ const failed=sample('failed',{memory_sources:refs});
+ const error=sample('failed',{space_version:1},{errorOnly:true});
+ const snapshot=sample('running',{space_version:0});
+ const ordinary=sample('complete',{});
+ const partial=sample('running',{});
+ const tool=sample('running',{tools_authorized:true});
+ const cases=[completed,running,failed,error,snapshot,ordinary,partial,tool];
+ async function check(path,key,item,auth,allowed){
+  const page=await request(path,'GET',null,auth);
+  assert.equal(page.status,200);
+  const work=page[key].find(w=>w.run_id===item.run.id);
+  assert.ok(work);assert.equal(work.status,item.status);assert.equal(work.conversation_id,item.run.conversation_id);
+  assert.equal(work.message_id,item.message?.id??null);
+  assert.equal(work.text,allowed?item.preview:'');
+  assert.equal(work.text_redacted,allowed?undefined:true);
+  assert.equal(work.truncated,false);
+ }
+ const direct='/messages?conversation_id='+completed.run.conversation_id;
+ assert.equal((await request(direct,'GET',null,history)).status,403);
+ assert.equal((await request(direct,'GET',null,space)).messages[0].text,completed.preview);
+ const records='/record-work?record_ids='+cases.map(item=>item.record.id).join(',');
+ const workspace='/conversations?view=workspace';
+ for(const item of cases){
+  const transient=['running','failed'].includes(item.status);
+  const paths=[[records,'work']];
+  if(transient)paths.push([workspace,'note_work']);
+  for(const [path,key] of paths){
+   await check(path,key,item,runReader,item===ordinary||item===partial);
+   await check(path,key,item,space,!transient);
+   await check(path,key,item,all,item!==tool);
+   await check(path,key,item,undefined,true);
+  }
+  const card=(await request('/messages','POST',{text:'Discuss',card_context:{record_id:item.record.id,version:1},request_ai:false})).conversation;
+  const recover='/messages?conversation_id='+card.id;
+  await check(recover,'work',item,history,item===ordinary);
+  await check(recover,'work',item,space,!transient);
+  await check(recover,'work',item,all,item!==tool);
+ }
+});
