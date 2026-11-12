@@ -69,6 +69,7 @@ export class AgentCollaboration {
       CREATE INDEX IF NOT EXISTS collaboration_tasks_owner ON agent_delegations(user_id,status);
       CREATE INDEX IF NOT EXISTS collaboration_tasks_parent ON agent_delegations(parent_run_id);`);
     const columns = new Set(store.db.prepare('PRAGMA table_info(agent_delegations)').all().map(item => item.name));
+    if(!store.db.prepare('PRAGMA table_info(collaboration_hosts)').all().some(item=>item.name==='installation_id'))store.db.exec('ALTER TABLE collaboration_hosts ADD COLUMN installation_id TEXT');
     for (const column of ['stop_requested', 'stop_acknowledged']) if (!columns.has(column)) store.db.exec(`ALTER TABLE agent_delegations ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
     // An earlier build could already have resumed the parent while its Mac was
     // still executing. Restore only unacknowledged, unconfirmed claimed work.
@@ -95,12 +96,12 @@ export class AgentCollaboration {
     return row;
   }
   contacts(value) {
-    if (!Array.isArray(value) || value.length > 12) fail(400, 'invalid_host_agents', 'Register at most twelve local Pi Agents.');
+    if (!Array.isArray(value) || value.length > 12) fail(400, 'invalid_host_agents', 'Register at most twelve local Agents.');
     const seen = new Set();
     return value.map(item => {
-      if (!object(item) || Object.keys(item).some(key => !['id', 'name', 'revision', 'enabled', 'busy', 'ready'].includes(key)) || !Number.isSafeInteger(item.revision) || item.revision < 1 || typeof item.enabled !== 'boolean' || typeof item.busy !== 'boolean' || item.ready !== undefined && typeof item.ready !== 'boolean') fail(400, 'invalid_host_agents', 'Local Agents need an exact identity, revision and availability.');
+      if (!object(item) || Object.keys(item).some(key => !['id', 'name', 'kind', 'revision', 'enabled', 'busy', 'ready'].includes(key)) || item.kind!==undefined&&!['pi','codex','claude'].includes(item.kind) || !Number.isSafeInteger(item.revision) || item.revision < 1 || typeof item.enabled !== 'boolean' || typeof item.busy !== 'boolean' || item.ready !== undefined && typeof item.ready !== 'boolean') fail(400, 'invalid_host_agents', 'Local Agents need an exact identity, revision and availability.');
       validateID(item.id); if (seen.has(item.id)) fail(400, 'invalid_host_agents', 'Local Agent identities must be unique.'); seen.add(item.id);
-      return { id: item.id, name: safeText(text(item.name, 120, 'Agent name')), revision: item.revision, enabled: item.enabled, busy: item.busy, ready: item.ready !== false };
+      return { id: item.id, name: safeText(text(item.name, 120, 'Agent name')), ...(item.kind?{kind:item.kind}:{}), revision: item.revision, enabled: item.enabled, busy: item.busy, ready: item.ready !== false };
     });
   }
   hostView(row) {
@@ -109,13 +110,18 @@ export class AgentCollaboration {
   }
   registerHost(user, sessionHash, input) {
     this.session(user, sessionHash);
-    if (!object(input) || Object.keys(input).some(key => !['host_id', 'name', 'agents'].includes(key))) fail(400, 'invalid_host', 'Register an explicit Mac identity and its local Agents.');
+    if (!object(input) || Object.keys(input).some(key => !['host_id', 'installation_id', 'name', 'agents'].includes(key))) fail(400, 'invalid_host', 'Register an explicit Mac identity and its local Agents.');
+    const installation=validateID(input.installation_id||input.host_id);
     validateID(input.host_id); const name = safeText(text(input.name, 120, 'Mac name')), contacts = this.contacts(input.agents);
     const previous = this.store.db.prepare('SELECT * FROM collaboration_hosts WHERE id=?').get(input.host_id);
     if (previous && previous.user_id !== user) fail(404, 'not_found', 'This Mac identity is unavailable.');
     if (previous?.revoked) fail(403, 'host_revoked', 'This Mac binding was explicitly revoked. Re-enable hosting deliberately before registering another binding.');
     if (previous && previous.session_hash !== sessionHash) fail(403, 'host_session_mismatch', 'Register a new Mac identity for this sign-in.');
+    // A new sign-in replaces only this installation's transport lease. Contact
+    // identity and conversation history remain stable within the same account.
+    this.store.db.prepare('UPDATE collaboration_hosts SET revoked=1 WHERE user_id=? AND installation_id=? AND id<>?').run(user,installation,input.host_id);
     this.store.db.prepare('INSERT INTO collaboration_hosts(id,user_id,session_hash,name,agents,last_seen_at,revoked) VALUES(?,?,?,?,?,?,0) ON CONFLICT(id) DO UPDATE SET name=excluded.name,agents=excluded.agents,last_seen_at=excluded.last_seen_at,revoked=0').run(input.host_id, user, sessionHash, name, JSON.stringify(contacts), this.now());
+    this.store.db.prepare('UPDATE collaboration_hosts SET installation_id=? WHERE id=?').run(installation,input.host_id);
     return { host: this.hostView(this.host(user, sessionHash, input.host_id)) };
   }
   heartbeatHost(user, sessionHash, hostID, payload = {}) {
@@ -124,7 +130,7 @@ export class AgentCollaboration {
     const contacts = payload.agents === undefined ? JSON.parse(row.agents) : this.contacts(payload.agents);
     this.store.db.prepare('UPDATE collaboration_hosts SET agents=?,last_seen_at=? WHERE id=? AND user_id=?').run(JSON.stringify(contacts), this.now(), hostID, user);
     this.reconcile();
-    const cancel_task_ids = this.store.db.prepare("SELECT id FROM agent_delegations WHERE user_id=? AND json_extract(target,'$.host_id')=? AND (status='cancel_requested' OR stop_requested=1)").all(user, hostID).map(item => item.id);
+    const cancel_task_ids = this.store.db.prepare("SELECT t.id FROM agent_delegations t JOIN collaboration_hosts h ON h.id=json_extract(t.target,'$.host_id') WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status='cancel_requested' OR t.stop_requested=1)").all(user, this.installation(user,hostID)).map(item => item.id);
     return { host: this.hostView(this.host(user, sessionHash, hostID)), cancel_task_ids };
   }
   revokeHost(user, sessionHash, hostID) {
@@ -141,13 +147,15 @@ export class AgentCollaboration {
     const local = this.store.db.prepare('SELECT * FROM collaboration_hosts WHERE user_id=? AND revoked=0 ORDER BY name,id').all(user).flatMap(row => {
       const host = this.hostView(row);
       return host.agents.map(item => {
-        const id = `host:${row.id}:${item.id}`, busy = item.busy || !!this.store.db.prepare("SELECT 1 FROM agent_delegations WHERE user_id=? AND target_id=? AND (status IN ('running','cancel_requested') OR stop_requested=1)").get(user, id);
-        return { id, agent_id: item.id, name: item.name, location: 'mac', host_id: row.id, host_name: row.name, revision: item.revision, last_seen_at: host.last_seen_at, status: !item.enabled ? 'paused' : host.status !== 'online' ? 'offline' : item.ready === false ? 'unavailable' : busy ? 'busy' : 'online' };
+        const id = `host:${row.id}:${item.id}`, busy = item.busy || this.remoteChat?.hasHostWork(user,row.id) || this.hostWork(user,row.id);
+        return { id, agent_id: item.id, name: item.name, kind:item.kind||'pi', location: 'mac', host_id: row.id, installation_id:row.installation_id||row.id, host_name: row.name, revision: item.revision, last_seen_at: host.last_seen_at, status: !item.enabled ? 'paused' : host.status !== 'online' ? 'offline' : item.ready === false ? 'unavailable' : busy ? 'busy' : 'online' };
       });
     });
     return [...cloud, ...local];
   }
-  listAgents(user, originAgent = 'tormie') { return this.list(user, originAgent); }
+  listAgents(user, originAgent = 'tormie') { return this.list(user, originAgent).filter(item=>item.location!=='mac'||item.kind==='pi'); }
+  installation(user,id){const row=this.store.db.prepare('SELECT installation_id FROM collaboration_hosts WHERE user_id=? AND id=?').get(user,id);return row?.installation_id||id;}
+  hostWork(user,id){return !!this.store.db.prepare("SELECT 1 FROM agent_delegations t JOIN collaboration_hosts h ON h.id=json_extract(t.target,'$.host_id') WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('queued','running','cancel_requested') OR t.stop_requested=1)").get(user,this.installation(user,id));}
   searchTools(user, agent, query, limit = 5) {
     this.agents.resolve(user, agent);
     const words = String(query).toLowerCase().split(/[\s_-]+/u).filter(Boolean), broad = /agents?|delegate|collaborat|online|availability|status|task|委派|协作|智能体|在线|任务/u.test(String(query).toLowerCase());
@@ -211,6 +219,8 @@ export class AgentCollaboration {
     if (!host) fail(404, 'not_found', 'This Mac Agent is unavailable.');
     const contact = JSON.parse(host.agents).find(item => item.id === match[2]);
     if (!contact || !contact.enabled || contact.ready === false || this.hostView(host).status !== 'online') fail(409, 'agent_unavailable', 'This Mac Agent is offline, paused or unavailable.');
+    if(this.remoteChat?.hasHostWork(user,host.id))fail(409,'host_busy','This Mac is finishing a direct conversation.');
+    if(contact.kind&&contact.kind!=='pi')fail(409,'agent_unavailable','This local Agent supports direct shared conversations.');
     return { kind: 'host', host_id: host.id, agent_id: contact.id, revision: contact.revision };
   }
   async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, key, runId, session_hash, approved = false, signal }) {
@@ -218,7 +228,7 @@ export class AgentCollaboration {
     if (!object(args) || bytes(args) > 32768) fail(400, 'invalid_agent_arguments', 'Use bounded Agent tool arguments.');
     const allowed = name === 'tormie_agents_list' ? [] : name === 'tormie_agent_delegate' ? ['target_id', 'prompt', 'sources'] : ['task_id'];
     if (Object.keys(args).some(field => !allowed.includes(field))) fail(400, 'invalid_agent_arguments', 'Use only the supported Agent tool arguments.');
-    if (name === 'tormie_agents_list') return { agents: this.list(user, agent) };
+    if (name === 'tormie_agents_list') return { agents: this.listAgents(user, agent) };
     if (name === 'tormie_agent_task_status') {
       const task = this.ownedTask(user, args.task_id); if (task.agent_id !== agent) fail(404, 'not_found', 'Delegation not found for this Agent.');
       this.reconcile(); return { delegation: modelTask(this.getTask(user, task.id)) };
@@ -273,6 +283,7 @@ export class AgentCollaboration {
   }
   claimTask(user, sessionHash, hostID) {
     this.host(user, sessionHash, hostID); this.reconcile();
+    if(this.remoteChat?.hasHostWork(user,hostID)||this.store.db.prepare("SELECT 1 FROM agent_delegations t JOIN collaboration_hosts h ON h.id=json_extract(t.target,'$.host_id') WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('running','cancel_requested') OR t.stop_requested=1)").get(user,this.installation(user,hostID)))return {task:null};
     const host = this.host(user, sessionHash, hostID);
     if (this.hostView(host).status !== 'online') fail(409, 'host_offline', 'Refresh this Mac connection before receiving work.');
     return this.store.transaction(() => {
@@ -302,8 +313,9 @@ export class AgentCollaboration {
     return result;
   }
   completeTask(user, sessionHash, hostID, taskID, payload) {
-    this.host(user, sessionHash, hostID); const row = this.ownedTask(user, taskID), target = JSON.parse(row.target);
-    if (target.kind !== 'host' || target.host_id !== hostID) fail(404, 'not_found', 'This task is not assigned to this Mac.');
+    this.host(user, sessionHash, hostID); let row = this.ownedTask(user, taskID);const target = JSON.parse(row.target);
+    if (target.kind !== 'host' || this.installation(user,target.host_id)!==this.installation(user,hostID)) fail(404, 'not_found', 'This task is not assigned to this Mac.');
+    if(target.host_id!==hostID){this.reconcile();row=this.ownedTask(user,taskID);}
     if (!object(payload) || payload.lease_id !== row.lease_id || !row.lease_id) fail(409, 'task_lease_mismatch', 'This task belongs to another execution lease.');
     if (row.stop_requested || row.stop_acknowledged) {
       if (!terminal.has(payload.status)) fail(400, 'invalid_agent_outcome', 'A stop acknowledgement must confirm a terminal execution state.');

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {LocalStore} from '../local-store.mjs';
 import {finishDeletion,localTrash,restoreLocalTrash,cleanupLocalTrash,deletionReceipt} from '../card-state.mjs';
 import {mergeRemoteRecord} from '../account-sync.mjs';
@@ -11,6 +12,20 @@ const at='2026-11-11T00:00:00.000Z',now=Date.parse(at);
 function fixture(t){const dir=mkdtempSync(join(tmpdir(),'tormie-local-trash-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));const store=new LocalStore(dir,{seed:false});store.data.records=[{id,text:'Synthetic original',version:2,versions:[{version:1,text:'Earlier original'}],assets:[{id:'synthetic-file'}],tags:['books'],createdAt:at}];return {dir,store};}
 test('local examples retain exact originals and versions across restart, exact-cycle restore and old delete replay',t=>{const {dir,store}=fixture(t),original=structuredClone(store.data.records[0]),input={expectedVersion:2,receipt:'first'};const receipt=finishDeletion(store,id,input,{local:true,now});store.save();const reopened=new LocalStore(dir,{seed:false});assert.equal(reopened.data.records.length,0);assert.equal(localTrash(reopened,{now:now+1}).records[0].deleted_at,at);assert.throws(()=>restoreLocalTrash(reopened,id,{expected_deleted_at:'2026-11-10T00:00:00.000Z',receipt:'wrong'},now+1),{status:409});assert.deepEqual(restoreLocalTrash(reopened,id,{expected_deleted_at:at,receipt:'restore'},now+1).record,original);assert.deepEqual(restoreLocalTrash(reopened,id,{expected_deleted_at:at,receipt:'restore'},now+2).record,original);assert.throws(()=>finishDeletion(reopened,id,input,{local:true,now:now+3}),{status:409});assert.equal(reopened.data.records.length,1);const next=finishDeletion(reopened,id,{...input,receipt:'next'},{local:true,now:now+4});assert.notEqual(next.deleted_at,at);assert.throws(()=>restoreLocalTrash(reopened,id,{expected_deleted_at:at,receipt:'stale'},now+5),{status:409});restoreLocalTrash(reopened,id,{expected_deleted_at:next.deleted_at,receipt:'second-restore'},now+6);assert.throws(()=>restoreLocalTrash(reopened,id,{expected_deleted_at:at,receipt:'restore'},now+7),{status:409});});
 test('local retention is exactly seven days and cleanup leaves historical tombstones',t=>{const {store}=fixture(t);finishDeletion(store,id,{expectedVersion:2,receipt:'expire'},{local:true,now});assert.equal(localTrash(store,{now:now+7*86400000-1}).records.length,1);assert.throws(()=>restoreLocalTrash(store,id,{expected_deleted_at:at,receipt:'late'},now+7*86400000),{status:410});cleanupLocalTrash(store,now+7*86400000);assert.equal(Object.keys(store.data.cardState.trash).length,0);assert.ok(store.data.cardState.deleted[id]);assert.equal(localTrash(store,{now}).records.length,0);});
+
+test('restoring a local note returns it to capture order without changing the original or pins',t=>{
+ const {dir,store}=fixture(t),original=structuredClone(store.data.records[0]);
+ original.createdAt='2026-11-10T12:00:00.000Z';
+ const newer={...original,id:randomUUID(),createdAt:'2026-11-11T12:00:00.000Z'};
+ const older={...original,id:randomUUID(),createdAt:'2026-11-09T12:00:00.000Z'};
+ store.data.records=[newer,original,older];store.data.cardState={pins:{[older.id]:true}};
+ const receipt=finishDeletion(store,id,{expectedVersion:2,receipt:'order-delete'},{local:true,now});
+ restoreLocalTrash(store,id,{expected_deleted_at:receipt.deleted_at,receipt:'order-restore'},now+1);
+ assert.deepEqual(store.data.records.map(record=>record.id),[newer.id,id,older.id]);
+ assert.deepEqual(store.data.records.find(record=>record.id===id),original);
+ assert.deepEqual(store.snapshot({}).records.map(record=>record.id),[older.id,newer.id,id]);
+ store.save();assert.deepEqual(new LocalStore(dir,{seed:false}).snapshot({}).records.map(record=>record.id),[older.id,newer.id,id]);
+});
 test('same-version authoritative restore clears deleted marker; stale and ordinary cached reads cannot',t=>{const {store}=fixture(t);store.data.owner={id:'20000000-0000-4000-8000-000000000002'};const remote={id,user_id:store.data.owner.id,text:'Synthetic original',version:2,created_at:at};finishDeletion(store,id,{expectedVersion:2,receipt:'remote'},{...remote,sync_seq:10,deleted:true,record_id:id,deleted_at:at,expires_at:'2026-11-18T00:00:00.000Z'});store.data.cardState.deleted[id].seq=10;mergeRemoteRecord(store,remote);assert.ok(store.data.cardState.deleted[id]);assert.equal(store.data.records.length,0);mergeRemoteRecord(store,remote,9);assert.equal(store.data.records.length,0);mergeRemoteRecord(store,remote,11);assert.equal(store.data.cardState.deleted[id],undefined);assert.equal(store.snapshot({}).records[0].id,id);});
 
 test('an expired local delete receipt cannot acknowledge a new seven-day Undo',t=>{const {store}=fixture(t),input={expectedVersion:2,receipt:'expired-replay'};finishDeletion(store,id,input,{local:true,now});assert.throws(()=>deletionReceipt(store,id,input,now+7*86400000),error=>error.status===410&&error.code==='trash_expired');});

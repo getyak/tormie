@@ -7,10 +7,13 @@ import {fail,validateID} from './store.mjs';
 export class AgentModule {
  constructor(store,spaces=null) {
   this.store=store;this.spaces=spaces||new AgentSpaceStore(store);
+  store.db.exec(`CREATE TABLE IF NOT EXISTS remote_agent_contacts(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),installation_id TEXT NOT NULL,host_id TEXT NOT NULL,local_agent_id TEXT NOT NULL,name TEXT NOT NULL,UNIQUE(user_id,installation_id,local_agent_id));`);
   store.db.exec(`CREATE TABLE IF NOT EXISTS agents(user_id TEXT NOT NULL REFERENCES users(id),id TEXT NOT NULL,name TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(user_id,id));
    CREATE TABLE IF NOT EXISTS agent_conversations(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,conversation_id TEXT NOT NULL UNIQUE,PRIMARY KEY(user_id,agent_id,conversation_id));`);
  }
  resolve(user,id='tormie') {
+  const remote=this.store.db.prepare('SELECT id,name FROM remote_agent_contacts WHERE user_id=? AND id=?').get(user,id);
+  if(remote)return {...remote,location:'mac'};
   if(id==='tormie') this.store.db.prepare('INSERT OR IGNORE INTO agents VALUES(?,?,?,?)').run(user,'tormie','Tormie',new Date().toISOString());
   else validateID(id);
   const row=this.store.db.prepare('SELECT * FROM agents WHERE user_id=? AND id=?').get(user,id);
@@ -21,9 +24,10 @@ export class AgentModule {
   this.resolve(user);
   return this.store.db.prepare("SELECT id FROM agents WHERE user_id=? ORDER BY CASE WHEN id='tormie' THEN 0 ELSE 1 END,created_at,id").all(user).map(row=>this.resolve(user,row.id));
  }
- readSpace(user,id='tormie') {this.resolve(user,id);return this.spaces.summary(user,id);}
- writeSpace(user,input,key,id='tormie') {this.resolve(user,id);return this.spaces.save(user,input,key,id);}
- spaceVersion(user,version,id='tormie') {this.resolve(user,id);return this.spaces.version(user,version,id);}
+ serviceAgent(user,id='tormie') {const agent=this.resolve(user,id);if(agent.location==='mac')fail(409,'remote_agent_settings','Configure this Agent on its Mac.');return agent;}
+ readSpace(user,id='tormie') {this.serviceAgent(user,id);return this.spaces.summary(user,id);}
+ writeSpace(user,input,key,id='tormie') {this.serviceAgent(user,id);return this.spaces.save(user,input,key,id);}
+ spaceVersion(user,version,id='tormie') {this.serviceAgent(user,id);return this.spaces.version(user,version,id);}
  create(user,input,key) {
   return this.store.receipt(user,'agents:create',key,input,()=>{
    if(typeof input.name!=='string'||!input.name.trim()||Buffer.byteLength(input.name)>120) fail(400,'invalid_agent','Give the agent a short name.');
@@ -62,7 +66,7 @@ export class AgentModule {
   this.store.db.prepare('INSERT OR IGNORE INTO agent_conversations VALUES(?,?,?)').run(user,id,conversation.id);
   return conversation;
  }
- snapshot(user,id='tormie') {this.resolve(user,id);return {agent_id:id,space_version:this.spaces.get(user,id).version};}
+ snapshot(user,id='tormie') {this.serviceAgent(user,id);return {agent_id:id,space_version:this.spaces.get(user,id).version};}
  isolatedConversation(user,id='tormie',title='Delegated task') {
   this.resolve(user,id);
   this.conversation(user,id);

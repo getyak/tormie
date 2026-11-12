@@ -1,8 +1,34 @@
 import {normalizeRecord,mergeRemoteRecord} from './account-sync.mjs';
 import {orderedRecords} from './card-state.mjs';
+import {existsSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+// The native bundle packages the shared parser beside its browser resources.
+const {extractTags}=await import(existsSync(new URL('./web/record-tags.mjs',import.meta.url))?'./web/record-tags.mjs':'../web/record-tags.mjs');
 const fail=(message,status=502)=>Object.assign(new Error(message),{status});
 const cacheStamp=store=>JSON.stringify([store.data.cloudSync?.cursor,store.recordsRevision,store.data.records.map(record=>[record.id,record.version,record.cloudSeq,record.remoteDeleted,record.pendingEdit?.status])]);
 const pathOK=value=>typeof value==='string'&&value.startsWith('#')&&value.length<=200&&value.length>1&&!/[#\u0000-\u001f\u007f]/u.test(value.slice(1))&&value.slice(1).split('/').every(part=>part.trim());
+function exampleRows({account,store,epoch}) {
+  if(account.status!=='demo'||account.session||account.store||store.data.owner||!account.current(epoch))throw fail('The workspace changed before these tags opened.',409);
+  return orderedRecords(store).map(record=>({record,tags:extractTags(record.text)}));
+}
+function validatePage(tag,query,cursor) {
+  if(!pathOK(tag)||typeof query!=='string'||query.length>500||cursor!==null&&(typeof cursor!=='string'||cursor.length>2000))throw fail('Choose a valid tag and search.',400);
+}
+function examplePage(context) {
+  const {tag,query='',cursor=null,store}=context;validatePage(tag,query,cursor);
+  const rows=exampleRows(context),needle=query.trim().toLocaleLowerCase();
+  const records=rows.filter(({record,tags})=>tags.some(path=>path===tag||path.startsWith(tag+'/'))&&(!needle||record.text.toLocaleLowerCase().includes(needle))).map(({record})=>record);
+  const stamp=createHash('sha256').update(JSON.stringify([tag,query,cacheStamp(store),rows.map(({record})=>record.id)])).digest('hex');
+  let start=0;
+  if(cursor){
+    let value;try{value=JSON.parse(Buffer.from(cursor,'base64url').toString('utf8'));}catch{throw fail('Refresh tagged notes before continuing.',409);}
+    const index=records.findIndex(record=>record.id===value?.after);
+    if(value?.stamp!==stamp||index<0)throw fail('Notes changed. Refresh this tag before continuing.',409);
+    start=index+1;
+  }
+  const page=records.slice(start,start+60);
+  return {tag_scope:tag,records:page,total:records.length,next_cursor:start+page.length<records.length?Buffer.from(JSON.stringify({stamp,after:page.at(-1).id})).toString('base64url'):null};
+}
 function guard({account,store,epoch}) {
   const session=account.session;
   const current=()=>account.status==='signed_in'&&session&&account.session===session&&account.store===store&&account.current(epoch,store)&&store.data.owner?.id===session.user.id;
@@ -10,13 +36,22 @@ function guard({account,store,epoch}) {
   return ()=>{if(!current())throw fail('The workspace changed before these tags opened.',409);};
 }
 export async function readTagCatalog(context) {
+  if(context.account.status==='demo') {
+    const counts=new Map();
+    for(const {tags} of exampleRows(context)) {
+      const paths=new Set();for(const tag of tags){const parts=tag.split('/');for(let count=1;count<=parts.length;count++)paths.add(parts.slice(0,count).join('/'));}
+      for(const path of paths)counts.set(path,(counts.get(path)||0)+1);
+    }
+    return {tags:[...counts].sort(([a],[b])=>a.localeCompare(b)).map(([path,count])=>({path,name:path.slice(path.lastIndexOf('/')+1).replace(/^#/,''),parent:path.includes('/')?path.slice(0,path.lastIndexOf('/')):null,count}))};
+  }
   const ensure=guard(context),result=await context.account.signedInRequest('tags',{},context.epoch);ensure();
   if(!Array.isArray(result?.tags)||result.tags.some(tag=>!pathOK(tag.path)||!Number.isSafeInteger(tag.count)||tag.count<0))throw fail('The tag directory could not be read. Try again.');
   return {tags:result.tags.map(tag=>({path:tag.path,name:tag.path.slice(tag.path.lastIndexOf('/')+1).replace(/^#/,''),parent:tag.path.includes('/')?tag.path.slice(0,tag.path.lastIndexOf('/')):null,count:tag.count}))};
 }
 export async function readTagPage(context) {
+  if(context.account.status==='demo')return examplePage(context);
   const ensure=guard(context),{tag,query='',cursor=null,account,store,epoch}=context;
-  if(!pathOK(tag)||typeof query!=='string'||query.length>500||cursor!==null&&(typeof cursor!=='string'||cursor.length>2000))throw fail('Choose a valid tag and search.',400);
+  validatePage(tag,query,cursor);
   const params=new URLSearchParams({tag,q:query,limit:'60'});if(cursor)params.set('cursor',cursor);
   const before=cacheStamp(store),result=await account.signedInRequest('records?'+params,{},epoch);ensure();
   if(before!==cacheStamp(store))throw fail('Notes changed while this tag was opening. Try again to read the current notes.',409);

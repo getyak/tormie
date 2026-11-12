@@ -1,0 +1,42 @@
+{
+  "format": "tormie-resident-source-overlay-v1",
+  "baseline": "20261112-devices-af57a09",
+  "accepted": "20261112-mobile-agents-0ca51c4f6d",
+  "before": {
+    "server/remote-agent-chat.mjs": null,
+    "server/collaboration-http.mjs": null,
+    "server/runs.mjs": "8db0b82fc481804686d2536a16df85a374c2235d2fa8c47749a057a60af5d000",
+    "server/agent-collaboration.mjs": null,
+    "server/agents.mjs": "27ca84857d89aae7b569debe875eb25a7bb8aabdbd1a7e5fd2d80c961b4fb0fd",
+    "server/http.mjs": "8f5e50eac6c63231ce6f0e0e5466b8977ee42a9873a03cc79385b92958ebe5c2"
+  },
+  "after": {
+    "server/remote-agent-chat.mjs": "b0965caf7844f9c8528f3b3fcdbc74955d7fd58ce159c5eb34b11a0371ddfbfe",
+    "server/collaboration-http.mjs": "bca29d10b592ab360df4c5f7c9f9e54ead5f775d6b48faf913248956accd363e",
+    "server/runs.mjs": "b4b9b912efa8269ffff2beded2fab0e23199267491aacc063c17d37a8bfd7a41",
+    "server/agent-collaboration.mjs": "3f5f3d52a455cadc21d3f260950614f9144c2803cdc0ee14fe38929308c1ff70",
+    "server/agents.mjs": "11d19a02e5dcb219a44db948063936d50ec4da635f3b8f4aca7b3d2b6da37e99",
+    "server/http.mjs": "eaca6229cb5997b7c33facbc7d2cba8029d31ab415731235468b25eea2318284"
+  },
+  "preserved": [
+    "resident Web/provider/tool behavior",
+    "private configuration and dependency links",
+    "account isolation and originals",
+    "encrypted connection key",
+    "independent MCP process"
+  ],
+  "verification": {
+    "staged_remote_cases_passed": 11,
+    "online_backup_and_independent_restore": true,
+    "original_assets_verified": 424,
+    "prior_revisions_unchanged": 20273,
+    "sqlite_integrity": "ok",
+    "foreign_key_errors": 0,
+    "real_installed_pi_and_codex_roundtrips": true,
+    "native_pan_and_draft_ui": true,
+    "native_send_real_pi_reply": true,
+    "native_offline_and_online_recovery": true
+  },
+  "publication": "Owner-private shared service and installed Mac app. TestFlight and physical iPhone acceptance are separate.",
+  "canonical_source": "586ffcb5e242e5502d4eda09f073059976a16b47"
+}

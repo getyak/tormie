@@ -143,6 +143,7 @@ struct CachedAgentConversation: Codable, Sendable {
   var messages: [ServiceMessage] = []
   var nextCursor: String? = nil
   var agentName: String? = nil
+  var agentIdentity: AgentIdentity? = nil
 }
 struct RecordReplySummary: Codable, Equatable, Sendable {
   var recordID: String

@@ -138,5 +138,6 @@ export function restoreLocalTrash(store,id,input,now=Date.now()) {
   // The receipt retains identity, not another expired copy of the original.
   delete state.trash[id];delete state.deleted[id];
   store.data.records=store.data.records.filter(row=>row.id!==id);store.data.records.push(record);
+  store.data.records.sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))||b.id.localeCompare(a.id));
   return {restored:true,record};
 }

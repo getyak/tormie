@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { selectedPiTools, selectedSkillInstructions, cardRunPrompt, withPreferredPiModel, localModelFailure } from '../pi-environment.mjs';
+import * as environment from '../pi-environment.mjs';
+import {validateFrozenCapabilities} from '../capability-library.mjs';
 test('the explicit Pi allowlist includes the registered service tool only when granted',()=>{
  const service={id:'service',tools:[{name:'lookup'}]};
  assert.deepEqual(selectedPiTools({tools:['read'],capabilitySnapshot:{connections:[service]}}),['read','tormie_service']);
@@ -36,8 +38,36 @@ test('a direct chat keeps the frozen language and authored question without fabr
  assert.match(prompt,/Simplified Chinese/);assert.match(prompt,/My exact question/);assert.doesNotMatch(prompt,/Source reference|original record|undefined/);
 });
 
+test('a remote phone turn uses explicit bounded history and quoted references without local context',()=>{
+ const sources=[{record_id:'quoted-record',version:2,source_hash:'exact-hash',quote:'  Exact synthetic quote.  '}];
+ const history=[{role:'user',text:'Synthetic earlier question.'},{role:'assistant',text:'Synthetic earlier answer.'}];
+ const prompt=cardRunPrompt({id:'remote',replyLanguage:'en',remoteChat:{prompt:'Compare the quote.',sources,history}},{direct:true,messages:[{role:'user',text:'Unrelated local discussion.'}],originalText:'Unrelated local record.'},'/private/local/source.json');
+ assert.match(prompt,/Compare the quote\./);assert.ok(prompt.includes(JSON.stringify(sources)));assert.ok(prompt.includes(JSON.stringify(history)));
+ assert.doesNotMatch(prompt,/Unrelated local|\/private\/local|undefined/);assert.match(prompt,/conversation.only|conversation access only/i);
+ const automatic=cardRunPrompt({id:'remote',replyLanguage:'auto',remoteChat:{prompt:'The current phone message.',sources,history}},{direct:true,messages:[]});assert.match(automatic,/language of the person’s current request/);assert.doesNotMatch(automatic,/original note’s language/);
+});
+
+test('remote conversations retain identity and model while clearing all inherited abilities without freezing files',()=>{
+ assert.equal(typeof environment.remoteChatProfile,'function');
+ const agent={id:'agent',name:'Synthetic Pi',kind:'pi',revision:2,model:'synthetic-model',provider:'synthetic-provider',instructions:'Keep answers concise.',workspace:'/synthetic/work',tools:['read','write'],skillPaths:['/missing/SKILL.md'],skills:['Private method'],capabilities:{skills:[{id:'private'}],connections:[{id:'private',tools:['read']}]},capabilitySnapshot:{skills:[{id:'private',requires:['private']}],connections:[{id:'private',tools:['read']}]}},before=structuredClone(agent);
+ const profile=environment.remoteChatProfile(agent);
+ assert.deepEqual(selectedPiTools(profile),[]);assert.equal(selectedSkillInstructions(profile),'');assert.deepEqual(profile.skillPaths,[]);assert.deepEqual(profile.capabilities,{skills:[],connections:[]});
+ assert.equal(profile.instructions,'Keep answers concise.');assert.equal(profile.provider,'synthetic-provider');assert.equal(profile.model,'synthetic-model');assert.equal(profile.revision,2);
+ assert.doesNotThrow(()=>validateFrozenCapabilities({data:{}},profile,agent));assert.deepEqual(agent,before);
+});
+
 
 test('the app-local Pi model default resolves only an available model and preserves the original host',()=>{
  const host={provider:'old',model:'invalid-key-model',models:[{provider:'working',id:'flash',name:'Working Flash'}]};const preferred=withPreferredPiModel(host,'working/flash');assert.equal(preferred.model,'flash');assert.equal(preferred.provider,'working');assert.equal(host.model,'invalid-key-model');assert.equal(withPreferredPiModel(host,'missing'),host);
  assert.match(localModelFailure('Pi','401 invalid_key'),/Edit setup/);assert.match(localModelFailure('Pi','429 quota'),/usage limit/);assert.doesNotMatch(localModelFailure('Pi','private diagnostic secret'),/private diagnostic/);
+});
+
+test('new Pi defaults reuse this workspace’s last successful available model, preserving explicit choices and other workspaces',()=>{
+ const host={provider:'old',model:'old-model',models:[{provider:'old',id:'old-model',name:'Old model'},{provider:'working',id:'flash',name:'Working Flash'}]};
+ const success={status:'completed',profile:{kind:'pi',provider:'working',model:'flash'}};
+ const ignored=[{status:'failed',profile:{kind:'pi',provider:'old',model:'old-model'}},{status:'completed',profile:{kind:'codex',provider:'old',model:'old-model'}},{status:'completed',profile:{kind:'pi',provider:'removed',model:'gone'}}];
+ assert.equal(withPreferredPiModel(host,undefined,[success,...ignored]).model,'flash');
+ assert.equal(withPreferredPiModel(host,'old/old-model',[success]).model,'old-model');
+ assert.equal(withPreferredPiModel(host,undefined,[]),host);
+ assert.equal(host.model,'old-model');assert.equal(success.profile.model,'flash');
 });

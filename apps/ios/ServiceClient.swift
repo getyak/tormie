@@ -335,6 +335,71 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
 struct AgentIdentity: Codable, Equatable, Identifiable, Sendable {
   var id: String
   var name: String
+  var location: String? = nil
+  var hostName: String? = nil
+  var status: String? = nil
+  var lastSeenAt: String? = nil
+  var isMac: Bool { location == "mac" }
+  func availability(at now: Date, directoryRefreshedAt: Date?, directoryFailed: Bool) -> ConversationAgentAvailability {
+    guard isMac else { return .online }
+    guard !directoryFailed, let directoryRefreshedAt,
+      (0..<45).contains(now.timeIntervalSince(directoryRefreshedAt)), let lastSeenAt else { return .offline }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    guard let seen = fractional.date(from: lastSeenAt) ?? ISO8601DateFormatter().date(from: lastSeenAt),
+      (-5..<45).contains(now.timeIntervalSince(seen)) else { return .offline }
+    switch status {
+    case "online": return .online
+    case "busy": return .busy
+    case "paused": return .paused
+    case "offline": return .offline
+    default: return .unavailable
+    }
+  }
+}
+enum ConversationAgentAvailability: String, Sendable {
+  case online, offline, busy, paused, unavailable
+  var label: String { rawValue.capitalized }
+  var canSend: Bool { self == .online }
+  var reason: String? {
+    switch self {
+    case .online: nil
+    case .offline: "This Mac is offline. You can still read this conversation."
+    case .busy: "This Mac is busy. Wait for its current reply."
+    case .paused: "This Mac Agent is paused."
+    case .unavailable: "This Mac Agent is unavailable."
+    }
+  }
+}
+// A completed native strip drag can select only one neighboring identity. A
+// stale drag has no authority after the account/composer presentation changes.
+struct ConversationAgentSwipeSelection {
+  private var originID: String?
+  private var presentationKey: String?
+  mutating func begin(selectedID: String, presentationKey: String) {
+    originID = selectedID; self.presentationKey = presentationKey
+  }
+  mutating func finish(visibleID: String?, selectedID: String, presentationKey: String,
+    orderedIDs: [String], canSwitch: Bool) -> String? {
+    defer { originID = nil; self.presentationKey = nil }
+    guard canSwitch, originID == selectedID, self.presentationKey == presentationKey,
+      let visibleID, let from = orderedIDs.firstIndex(of: selectedID),
+      let to = orderedIDs.firstIndex(of: visibleID), from != to else { return nil }
+    return orderedIDs[from + (to > from ? 1 : -1)]
+  }
+  mutating func finish(horizontalTranslation: Double, verticalTranslation: Double,
+    completed: Bool, rightToLeft: Bool = false, selectedID: String, presentationKey: String,
+    orderedIDs: [String], canSwitch: Bool) -> String? {
+    var destination: String?
+    if completed, horizontalTranslation.isFinite, verticalTranslation.isFinite,
+      abs(horizontalTranslation) >= 60, abs(horizontalTranslation) > abs(verticalTranslation) * 1.2,
+      let current = orderedIDs.firstIndex(of: selectedID) {
+      let step = (horizontalTranslation < 0 ? 1 : -1) * (rightToLeft ? -1 : 1)
+      if orderedIDs.indices.contains(current + step) { destination = orderedIDs[current + step] }
+    }
+    return finish(visibleID: destination, selectedID: selectedID, presentationKey: presentationKey,
+      orderedIDs: orderedIDs, canSwitch: canSwitch)
+  }
 }
 struct AgentListResponse: Decodable, Sendable { var agents: [AgentIdentity] }
 struct AgentIdentityResponse: Decodable, Sendable { var agent: AgentIdentity }
@@ -659,8 +724,13 @@ struct ServiceClient: Sendable {
       body: json(["transcript_text": text, "expected_version": record.version]), idempotency: UUID().uuidString)
   }
   func agentsForConversation() async throws -> [AgentIdentity] {
-    let response: AgentListResponse = try await request("agents")
-    return response.agents
+    do {
+      let response: AgentListResponse = try await request("conversation-agents")
+      return response.agents
+    } catch let error as ServiceRequestError where error.status == 404 {
+      let response: AgentListResponse = try await request("agents")
+      return response.agents
+    }
   }
   func agentConversation(agentID: String) async throws -> AgentConversation {
     // Matches the shared Agent module: the primary alias or an owned UUID.

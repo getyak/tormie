@@ -738,7 +738,8 @@ struct LiveRecordDetail: View {
             Text("The record changed before your requested AI feedback. Review it and ask again when ready.")
               .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           }
-          if let versions = store.inspectedRecord?.versions, !versions.isEmpty {
+          let versions = (store.inspectedRecord?.versions ?? []).filter { $0.version < current.version }
+          if !versions.isEmpty {
             Divider()
             Text("Previous versions").font(.headline)
             ForEach(versions) { version in

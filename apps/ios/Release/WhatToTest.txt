@@ -1,6 +1,15 @@
-Tormie 0.1.25 — Private Preview
+Tormie 0.1.26 — Private Preview
 
-Devices and recent sign-ins:
+Mac Agents on iPhone:
+• Sign in to the same account on iPhone and Mac, and keep Tormie open on the Mac. Pi and Codex should appear beside your account Agents.
+• Swipe the Agent selector to change conversations, including quick swipes. Each Agent keeps its own unsent draft and quoted note.
+• Close Tormie on the Mac. Its Agents should turn gray after presence expires; history remains readable and sending is disabled. Reopen the Mac app and check that sending becomes available again.
+• Send a short text or an explicitly quoted note. The Mac executes the request and the reply appears in the shared phone conversation. Reopen the conversation to check continuity.
+• Phone turns use conversation access only. Local credentials, files and existing local chats stay on the Mac; phone messages do not inherit file tools, Skills or connected services.
+• Long Mac messages and quotes explain their limits before sending, including when recovering a saved draft.
+
+Reading and recent sign-ins:
+• Previous versions lists only versions older than the current note.
 • Open App settings → Devices on iPhone, or Settings → Devices on Web and Mac. Check the current-device marker, application/browser labels, recent activity and sign-in times.
 • Online means the session contacted Tormie within the last two minutes; background sync also counts. Each application or browser sign-in appears separately.
 • Confirm signing out one other device or all other devices. The current session stays signed in, and a revoked device must sign in again. Queued local originals remain recoverable.

@@ -146,7 +146,10 @@ struct AgentTaskHistory:Decodable,Sendable {var history:[AgentTaskOccurrence]}
 
 extension ServiceClient {
  private func agentRoute(_ agentID:String,_ suffix:String)->String {"agents/"+agentID+"/"+suffix}
- func agents()async throws->[AgentIdentity] {try await agentsForConversation()}
+ func agents()async throws->[AgentIdentity] {
+  let response:AgentListResponse=try await request("agents")
+  return response.agents
+ }
  func createAgent(name:String,id:String)async throws->AgentIdentity {
   let body=try JSONSerialization.data(withJSONObject:["name":name,"id":id],options:[.sortedKeys])
   let result:AgentIdentityResponse=try await request("agents",method:"POST",body:body,idempotency:AgentSpaceWire.key(body));return result.agent

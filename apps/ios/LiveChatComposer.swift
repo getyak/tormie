@@ -29,7 +29,7 @@ struct LiveMessageComposer: View {
   @State private var textSelection: TextSelection?
   @Namespace private var sourceZoom
   @FocusState private var focused: Bool
-  private var canAttach: Bool { store.config?.capabilities.chatMedia != false }
+  private var canAttach: Bool { store.canAttachChatMedia }
   private var conversationBusy: Bool { importing || chatVoice.active || chatVoice.finishing || attachments || photos || files || voice || editor || emoji != nil || source != nil }
   private var busy: Bool { importing || store.preparingChatMedia || store.savingMessage || chatVoice.finishing }
   private var primary: ChatComposerPrimary {
@@ -49,6 +49,11 @@ struct LiveMessageComposer: View {
       referenceTray
 
       mediaTray
+
+      if let reason = store.conversationSendDisabledReason {
+        Text(reason).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("conversation-agent-send-unavailable")
+      }
 
       if store.messageDraft.utf8.count > 256_000 {
         Text("This draft is too long for one message. Split it into smaller messages.").font(.footnote).foregroundStyle(.red)
