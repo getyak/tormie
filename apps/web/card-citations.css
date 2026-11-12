@@ -1,0 +1,17 @@
+.card-citation{display:inline;padding:.08em .3em;border-radius:4px;background:#eef3ef;color:#375a4b;text-decoration:underline;text-decoration-color:#9aafa1;text-underline-offset:.18em;box-decoration-break:clone;-webkit-box-decoration-break:clone;cursor:pointer;font-variant-numeric:tabular-nums}
+.card-citation:hover,.card-citation[aria-expanded=true]{background:#e1ebe3;text-decoration-color:currentColor}
+.card-citation:focus-visible{outline:2px solid #4e6d5b;outline-offset:2px}
+.card-citation-unavailable{color:inherit;text-decoration:underline dotted;text-underline-offset:.18em}
+.card-citation-preview{position:fixed;z-index:10050;box-sizing:border-box;width:360px;overflow:auto;margin:0;padding:0;border:1px solid #dce3dd;border-radius:12px;background:#fff;color:#252a28;box-shadow:0 8px 28px #1d302524,0 2px 5px #1d30250b;font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;text-align:left;overflow-wrap:anywhere;animation:card-citation-arrive 130ms ease-out}
+.card-citation-preview-heading{display:grid;gap:3px;padding:16px 18px 12px;border-bottom:1px solid #edf0ec}
+.card-citation-layer{font-size:12px;font-weight:600;color:#375a4b}
+.card-citation-date{font-size:12px;color:#66736b;font-variant-numeric:tabular-nums}
+.card-citation-preview-body{max-height:240px;overflow:auto;overscroll-behavior:contain;padding:14px 18px}
+.card-citation-preview-text{margin:0;white-space:pre-wrap}
+.card-citation-preview-status{margin:0;color:#66736b;font-size:13px}
+.card-citation-preview-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px 13px;border-top:1px solid #edf0ec}
+.card-citation-preview-limit{font-size:12px;color:#66736b}
+.card-citation-open{margin-left:auto;padding:4px 0;border:0;background:none;color:#375a4b;font:inherit;font-size:13px;font-weight:500;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.card-citation-open:focus-visible{outline:2px solid #4e6d5b;outline-offset:3px;border-radius:2px}
+@keyframes card-citation-arrive{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.card-citation-preview{animation:none}}

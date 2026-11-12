@@ -10,6 +10,12 @@ The reusable [Tormie card insight Skill](../skills/tormie-card-insight/SKILL.md)
 
 `package-cards.mjs` packages the real `skills/tormie-card-insight/SKILL.md` alongside the card catalog. The Mac build packages it after the existing local Skills, so the installed resources can initialize the Library without repository files. The complete instruction body is stored in the versioned Library; no unmaterialized reference files are needed. Ordinary SKILL.md import also loads the complete body. Enabling instructions never implies authorization to save a collection; exact-content review remains a separate broker decision.
 
+### Inline source citation update
+
+Insight prose now places a source link beside each material card-based claim using `[short label](#tormie-source/UUID/VERSION/COORDINATE)`, with `original_text` or `derived_transcript` as the coordinate. Short human labels replace visible IDs; the exact saved version and layer remain in the link. The source hash remains in trusted evidence receipts, outside the link. Supplied exact snapshots and successful exact-version reads/context evidence support citations; search or grouping candidates alone do not. A review may cite many inspected cards without a citation quota, extra retrieval budget or broader scope. Exact-content save review remains separate.
+
+The bundled Skill body is updated for new Library installations and imports. Existing seeded or customized versions and Agent pins are preserved without a seed migration. The generic Mac turn header supplies the citation contract to existing frozen Skills, Codex/Pi follow-ups, delegated excerpts and remote phone turns. The bounded remote protocol keeps citations inside its final JSON text and retains disabled native tools. The shared Tormie Agent personality also supplies the syntax, including a compact form for the minimum input budget. Prompt tests verify syntax and authority boundaries; they do not establish provider compliance or deployed UI behavior.
+
 ## Source adaptation
 
 Both upstream files were read fully as external material. The implementation is independently written for Tormie's actual tools and grants; it does not install or execute either upstream package.

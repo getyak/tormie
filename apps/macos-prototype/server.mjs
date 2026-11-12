@@ -167,7 +167,7 @@ function createAgent(input) {
 function findThread(record, agent) {
   let thread = store.data.threads.find(t => t.recordId === record.id && t.recordVersion === record.version && t.agentId === agent.id && t.agentRevision === agent.revision && (!t.profile?.skillPaths?.length || t.profile.capabilitySnapshot));
   if (!thread) {
-    thread = { id: randomUUID(), recordId: record.id, recordVersion: record.version, originalText: record.text, sourceLayer: record.sourceLayer || (record.derivedTranscript ? 'derived_transcript' : record.cloud ? undefined : 'original_text'), synthetic: record.synthetic === true, agentId: agent.id, agentRevision: agent.revision, profile: agent.kind === 'tormie' ? structuredClone(agent) : freezeCapabilities(store, agent), messages: [], sessionFile: null };
+    thread = { id: randomUUID(), recordId: record.id, recordVersion: record.version, originalText: record.text, sourceLayer: record.sourceLayer || (record.derivedTranscript ? 'derived_transcript' : record.cloud ? undefined : 'original_text'), capturedAt: record.captured_at || record.createdAt, ...(record.source_hash ? {sourceHash:record.source_hash} : {}), synthetic: record.synthetic === true, agentId: agent.id, agentRevision: agent.revision, profile: agent.kind === 'tormie' ? structuredClone(agent) : freezeCapabilities(store, agent), messages: [], sessionFile: null };
     store.data.threads.push(thread);
   }
   return thread;
@@ -437,8 +437,13 @@ async function route(method, path, input, query, context) {
   const current = () => capabilityRuntime.current(context.store, context.epoch);
   if (method === 'POST' && path === '/api/research/read') {
     if(account.status!=='signed_in')throw error('Connect your account to inspect this exact source.',409);
-    const args={record_id:input.record_id,version:input.version,offset:input.offset||0,max_chars:input.max_chars||2000,...(input.source_hash?{source_hash:input.source_hash}:{})};
-    const result=await account.signedInRequest('card-tools/call',{method:'POST',body:{name:'tormie_notes_read',arguments:args,scope:{kind:'selected',refs:[{record_id:input.record_id,version:input.version}]}},receipt:'source-read-'+randomUUID()},context.epoch);
+    const length=input.length??input.max_chars??2000,offset=input.offset??0;
+    if(typeof input.record_id!=='string'||!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(input.record_id)||!Number.isSafeInteger(input.version)||input.version<1||!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(length)||length<1||length>2000)throw error('Choose a bounded excerpt from an exact source version.');
+    if(input.coordinate!==undefined&&!['original_text','derived_transcript'].includes(input.coordinate))throw error('Choose an exact source text layer.');
+    if(input.source_hash!==undefined&&(typeof input.source_hash!=='string'||input.source_hash.length>128))throw error('The source hash is invalid.');
+    const ref={record_id:input.record_id,version:input.version,...(input.coordinate!==undefined?{coordinate:input.coordinate}:{}),...(input.source_hash!==undefined?{source_hash:input.source_hash}:{})};
+    const args={...ref,offset,length};
+    const result=await account.signedInRequest('card-tools/call',{method:'POST',body:{name:'tormie_notes_read',arguments:args,scope:{kind:'selected',refs:[ref]}},receipt:'source-read-'+randomUUID()},context.epoch);
     if(!current())throw error('The workspace changed.',409);return result;
   }
   if (method === 'POST' && path === '/api/research/save') {
@@ -877,7 +882,7 @@ const server = http.createServer(async (req, res) => {
       if (!bootstrap && !transition && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request finished.', 409);
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } else {
-      const commonFiles = new Set(['record-trash.mjs','record-trash.css','voice-player.mjs','voice-player.css','record-tags.mjs','desktop-card-menu.mjs','desktop-card-menu.css','desktop-view.mjs','desktop-surface.css','desktop-sidebar.mjs','desktop-discussion.mjs','desktop-capture.mjs','desktop-inline-editor.mjs','desktop-tags.mjs','desktop-icons.mjs','desktop-sidebar.css','desktop-discussion.css','desktop-inline.css','desktop-writing.css','desktop-tags.css','workspace-chat-tools.mjs','workspace-reminders.mjs','api.mjs','live-caption-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','share-core.mjs','share-studio.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','account-records.mjs','account-records.css','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-devices.mjs','account-devices.css','account-onboarding.mjs']);
+      const commonFiles = new Set(['record-trash.mjs','record-trash.css','voice-player.mjs','voice-player.css','record-tags.mjs','desktop-card-menu.mjs','desktop-card-menu.css','desktop-view.mjs','desktop-surface.css','desktop-sidebar.mjs','desktop-discussion.mjs','desktop-capture.mjs','desktop-inline-editor.mjs','desktop-tags.mjs','desktop-icons.mjs','desktop-sidebar.css','desktop-discussion.css','desktop-inline.css','desktop-writing.css','desktop-tags.css','workspace-chat-tools.mjs','workspace-reminders.mjs','api.mjs','live-caption-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','card-citations.mjs','card-citations.css','card-citation-read.mjs','insight-sources.mjs','share-core.mjs','share-studio.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','account-records.mjs','account-records.css','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-devices.mjs','account-devices.css','account-onboarding.mjs']);
       const commonName=path.slice(1);
       if(commonFiles.has(commonName)){
         const packaged=join(here,'web',commonName),source=existsSync(packaged)?packaged:join(here,'../web',commonName);

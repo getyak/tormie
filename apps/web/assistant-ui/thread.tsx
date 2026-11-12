@@ -4,10 +4,22 @@ import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown';
 import { ArrowDown, Check, ChevronDown, Copy, FileText, MessageSquareQuote, Share2 } from 'lucide-react';
 import { ConversationContext, ToolCard } from './tool-card';
 import type { Run, SavedMessage } from './types';
+import { citationAttributes } from '../card-citations.mjs';
+import { collectInspectedSources } from '../insight-sources.mjs';
 
 function Markdown() {
+  const message = useAuiState(s => s.message);
+  const original = message.metadata.custom?.original as SavedMessage | undefined;
+  const run = message.metadata.custom?.run as Run | undefined;
+  const sources = collectInspectedSources(original?.sources || original?.references || [], run?.tool_requests || []);
   return <MarkdownTextPrimitive className="message-body aui-markdown" smooth={false} defer skipHtml
-    components={{ a: ({ node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />, img: ({ node, ...props }) => <a href={props.src}>View image</a> }} />;
+    components={{ a: ({ node, ...props }) => {
+      if (props.href?.startsWith('#tormie-source/')) {
+        const attributes = citationAttributes(props.href, sources);
+        return attributes ? <a {...props} {...attributes} /> : <span className="card-citation-unavailable" title="This source is unavailable">{props.children}</span>;
+      }
+      return <a {...props} target="_blank" rel="noopener noreferrer" />;
+    }, img: ({ node, ...props }) => <a href={props.src}>View image</a> }} />;
 }
 function Reasoning({ text, status }: ReasoningMessagePartProps) {
   return <details className="aui-reasoning"><summary><ChevronDown size={14} />{status.type === 'running' ? 'Thinking…' : 'Reasoning'}</summary><div>{text}</div></details>;

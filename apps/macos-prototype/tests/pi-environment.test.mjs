@@ -77,3 +77,29 @@ test('new Pi defaults reuse this workspace’s last successful available model, 
  assert.equal(withPreferredPiModel(host,undefined,[]),host);
  assert.equal(host.model,'old-model');assert.equal(success.profile.model,'flash');
 });
+
+test('every card reply path supplies inline citation syntax without widening authority',()=>{
+ const thread={recordId:'176f044b-0604-471e-85da-231ab429ea8a',recordVersion:3,sourceLayer:'derived_transcript',originalText:'  Synthetic recognized words.  ',messages:[]};
+ const remote={prompt:'Compare these cards.',agent_id:'remote-agent',history:[],sources:[{record_id:thread.recordId,version:3,coordinate:'derived_transcript',source_hash:'synthetic-exact-hash',quote:thread.originalText}]};
+ const runs=[{id:'pi',profile:{kind:'pi'}},{id:'codex',profile:{kind:'codex'}},{id:'followup',followup:'Explain the source.'},{id:'remote',remoteChat:remote},{id:'delegated',delegation:{prompt:'Inspect only this excerpt.',sources:remote.sources}}];
+ const before=structuredClone({thread,runs});
+ for(const run of runs){
+  const context=run.followup?{...thread,messages:[{role:'assistant',runId:'prior',text:'Prior answer.'}]}:thread;
+  const prompt=cardRunPrompt(run,context,'/synthetic/source.json');
+  assert.ok(prompt.includes('[short label](#tormie-source/UUID/VERSION/COORDINATE)'));
+  assert.match(prompt,/original_text.*derived_transcript/);
+  assert.match(prompt,/each material.*claim.*nearby/i);
+  assert.match(prompt,/only.*supplied exact.*successful.*read/i);
+  assert.match(prompt,/search.*group.*not.*inspected evidence/i);
+  assert.match(prompt,/no.*citation.*quota|no.*fixed.*citation.*count/i);
+  assert.match(prompt,/hash.*receipt.*not.*URL/i);
+ }
+ const codex=cardRunPrompt(runs[1],thread,'/synthetic/source.json');
+ assert.match(codex,/Source reference:.*"version":3,"coordinate":"derived_transcript"/);
+ const unknown=cardRunPrompt(runs[1],{...thread,sourceLayer:undefined},'/synthetic/source.json');
+ assert.doesNotMatch(unknown,/Source reference:.*coordinate/);
+ const remotePrompt=cardRunPrompt(runs[3],thread,'/private/source.json');
+ assert.match(remotePrompt,/Native file, terminal, Skills, MCP and other service tools remain disabled/);
+ assert.doesNotMatch(remotePrompt,/\/private\/source\.json/);
+ assert.deepEqual({thread,runs},before);
+});

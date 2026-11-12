@@ -1,7 +1,7 @@
 import { createWorkspaceReminders } from './workspace-reminders.mjs';
 const fingerprint = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
 const labels = {capture:'New note',conversation:'Conversation',agent:'Agent space',records:'Records',settings:'Settings'};
-const cssFiles = ['desktop-workspace.css','capture-workspace.css','writing-editor.css','agent-workspace.css','account-conversation.css','account-records.css','account-settings.css','capture-media.css'];
+const cssFiles = ['desktop-workspace.css','capture-workspace.css','writing-editor.css','agent-workspace.css','account-conversation.css','account-records.css','account-settings.css','capture-media.css','card-citations.css'];
 export function loadWorkspaceStyles() {
   for (const file of cssFiles) {
     if (document.querySelector('link[data-workspace-style="'+file+'"]')) continue;
