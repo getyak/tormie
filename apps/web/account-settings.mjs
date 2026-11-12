@@ -1,12 +1,14 @@
 import {accountSettingsMarkup,settingsSections} from './account-settings-view.mjs';
 import { escapeHTML as esc } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
+import {deviceName,validateDevices} from './account-devices.mjs';
 
 /** Passwords exist only in the submitted form/request. Provider authorization
  * and native completion are host-owned; this module never handles OAuth tokens. */
 export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools }) {
   let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', mutation = null, storage = drafts;
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
+  let devices=null,devicesLoading=false,devicesError='',confirmation=null,devicesVersion=0,lastDeviceAttempt=0,confirmationFocus='';
   const options = () => ({ identity: structuredClone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
   function clearSecrets(){root.querySelectorAll('input[type=password]').forEach(input=>{input.value='';});}
   function valid(token = revision) {
@@ -15,6 +17,16 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     return true;
   }
   const monitor = setInterval(() => { if (identity && !disposed&&valid()) updateDevice(); }, 500);
+  const deviceMonitor=setInterval(()=>{if(identity&&!disposed&&!root.hidden&&section==='devices'&&!busy&&!confirmation&&!devicesLoading&&Date.now()-lastDeviceAttempt>=30000&&document.visibilityState!=='hidden'&&valid())void loadDevices(true);},1000);
+  async function loadDevices(quiet=false) {
+    if(!valid()||devicesLoading)return;
+    const token=revision,version=++devicesVersion;lastDeviceAttempt=Date.now();devicesLoading=true;
+    if(!quiet)render();
+    try {const value=await call('/auth/devices',{},token);if(valid(token)&&version===devicesVersion){devices=validateDevices(value,identity.userId);devicesError='';}}
+    catch(error){if(valid(token)&&version===devicesVersion)devicesError=error.status===404?'Device information is unavailable on this service version.':(error.message||'Devices could not be refreshed. Try again.');}
+    finally{if(valid(token)&&version===devicesVersion){devicesLoading=false;if(section==='devices')render();}}
+  }
+  function cancelDeviceConfirmation(){const focus=confirmationFocus;confirmation=null;render();root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});}
   function updateDevice(){if(!deviceSettings||!valid())return;const value=deviceSettings.read();const total=root.querySelector('[data-device-total]');if(total&&Number.isFinite(value.total))total.textContent=Number(value.total).toLocaleString()+(value.total===1?' note':' notes');const sync=root.querySelector('[data-device-sync]');if(sync)sync.textContent=value.syncLabel||'Status unavailable';const review=root.querySelector('[data-device-review]');if(review){review.hidden=!value.needsReview;review.textContent='Review '+Number(value.needsReview||0)+(value.needsReview===1?' note':' notes');}const error=root.querySelector('[data-device-error]');if(error){error.textContent=value.error||'';error.hidden=!value.error;}}
   function status(text) { message = text; const node = root.querySelector('[data-settings-status]'); if (node) node.textContent = text; }
   async function call(path, extra = {}, token = revision) {
@@ -24,8 +36,9 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     return response;
   }
   function bind(selector, event, operation) {
+    const token=revision;
     root.querySelectorAll(selector).forEach(node => node.addEventListener(event, e => {
-      const token = revision; if (!valid(token)) return;
+      if (!valid(token)) return;
       // Run immediately, before any paint, so form credentials are captured only
       // by the deliberate submit and never copied into retained UI state.
       try { Promise.resolve(operation(e, node, token)).catch(error => { if (valid(token)) status(error.message || 'The action was not confirmed. Try again.'); }); }
@@ -47,10 +60,22 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if (!valid()) return;
     root.hidden = false; root.classList.add('account-settings');
     const focus=root.contains(document.activeElement)?document.activeElement.id:null;
+    const sameSection=root.querySelector('#as-nav-'+section)?.getAttribute('aria-current')==='page';
+    const panelScroll=sameSection?(root.querySelector('.as-panel')?.scrollTop||0):0;
+    const historyOpen=sameSection&&root.querySelector('.ad-history details')?.open;
     const user=session?.user,device=deviceSettings?.read();
-    clearSecrets();root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady});
+    clearSecrets();root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy}});
     if(focus)root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});
-    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});});
+    if(historyOpen&&root.querySelector('.ad-history details'))root.querySelector('.ad-history details').open=true;
+    root.querySelector('.as-panel')?.scrollTo({top:panelScroll,behavior:'instant'});
+    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;confirmation=null;message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();});
+    bind('[data-devices-refresh]','click',()=>loadDevices());
+    bind('[data-device-signout]','click',(_,node)=>{const value=devices?.devices.find(item=>item.id===node.dataset.deviceSignout&&!item.current);if(!value)return;confirmationFocus=node.id;confirmation={id:value.id,name:deviceName(value)};render();});
+    bind('[data-device-signout-others]','click',()=>{confirmationFocus='ad-signout-others';confirmation={others:true};render();});
+    bind('[data-device-cancel]','click',cancelDeviceConfirmation);
+    bind('[data-device-confirm]','click',()=>{const target=confirmation;if(!target)return;return act(async token=>{try{await call(target.others?'/auth/devices/sign-out-others':'/auth/devices/'+target.id,{method:target.others?'POST':'DELETE',...(target.others?{body:{}}:{})},token);}catch(error){confirmation=null;throw new Error('Sign-out was not confirmed. Refresh devices before trying again. '+error.message);}if(!valid(token))return;confirmation=null;await loadDevices();if(valid(token)){status(target.others?'Other devices signed out. This device stays connected.':'Device signed out.');}});});
+    const confirmationDialog=root.querySelector('.ad-confirm');
+    if(confirmationDialog){confirmationDialog.addEventListener('cancel',event=>{event.preventDefault();if(!busy)cancelDeviceConfirmation();});confirmationDialog.showModal();if(!busy)root.querySelector('[data-device-cancel]')?.focus();}
     bind('[data-password-toggle]','click',()=>{passwordOpen=!passwordOpen;render();if(passwordOpen)root.querySelector('[name=password]')?.focus({preventScroll:true});});
     bind('[data-password-cancel]','click',()=>{passwordOpen=false;message='';render();root.querySelector('#as-password-toggle')?.focus({preventScroll:true});});
     bind('[data-guide-details]','toggle',(_,node)=>{guideOpen=node.open;});
@@ -111,6 +136,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if (disposed) return;
     identity = workspaceIdentity(getIdentity()); revision++; const token = revision;
     if (!identity) { root.replaceChildren(); root.textContent = 'Sign in to open Account.'; return; }
+    devicesVersion++;devices=null;devicesLoading=false;devicesError='';confirmation=null;
     section=settingsSections(deviceSettings).some(([id])=>id===(detail.section||section))?(detail.section||section):'account';passwordOpen=false;guideOpen=false;storage = drafts.forIdentity?.(identity) || drafts; busy = false; message = '';loadError='';loading=true;guideReady=false;session = null; config = null; onboarding = null; render();
     const [configuration,account,progress,retry]=await Promise.allSettled([call('/config',{},token),call('/auth/session',{},token),call('/onboarding',{},token),storage.read('account-settings-onboarding-request')]);
     if(!valid(token))return;
@@ -126,7 +152,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(progress.status==='fulfilled')onboarding=progress.value.onboarding;else unavailable.push('Getting started');
     guideReady=progress.status==='fulfilled'&&retry.status==='fulfilled';
     if(retry.status==='fulfilled')mutation=retry.value;else unavailable.push('Guide recovery');
-    loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;render();
+    loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;render();if(section==='devices'&&session?.user)await loadDevices();
   }
-  return { open, refresh: open, dispose() { if (disposed) return; disposed = true; revision++; clearInterval(monitor);clearSecrets(); root.replaceChildren(); } };
+  return { open, refresh: open, dispose() { if (disposed) return; disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);clearSecrets(); root.replaceChildren(); } };
 }

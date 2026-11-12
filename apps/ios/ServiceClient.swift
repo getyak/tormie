@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct ServiceUser: Codable, Equatable, Sendable {
   var id: UUID
@@ -513,6 +516,10 @@ struct ServiceClient: Sendable {
     req.httpBody = body
     req.timeoutInterval = timeout
     req.setValue("application/json", forHTTPHeaderField: "Accept")
+    #if os(iOS)
+    let deviceClient = await MainActor.run { UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios" }
+    req.setValue(deviceClient, forHTTPHeaderField: "X-Tormie-Client")
+    #endif
     req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools")
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
     if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
@@ -984,4 +991,74 @@ extension ServiceClient {
   let response:RunResponse=try await request(ChatToolWire.route(runID:runID,requestID:requestID),method:"POST",body:ChatToolWire.decision(approved:approved),idempotency:key)
   return response.run
  }
+}
+
+struct DeviceSession: Decodable, Identifiable, Sendable, Equatable {
+  var id: String
+  var client: String
+  var platform: String
+  var browser: String?
+  var signInMethod: String
+  var createdAt: String
+  var lastSeenAt: String?
+  var endedAt: String?
+  var expiresAt: String?
+  var status: String
+  var current: Bool
+  var name: String {
+    switch client {
+    case "macos": return "Tormie for Mac"
+    case "ios": return "Tormie for iPhone"
+    case "ipados": return "Tormie for iPad"
+    case "cli": return "Tormie CLI"
+    case "native": return "Tormie app"
+    default: return browser.map { $0 + (platform == "Unknown" ? "" : " on " + platform) } ?? "Unidentified device"
+    }
+  }
+  var symbol: String {
+    if client == "ios" || platform == "iOS" || platform == "Android" { return "iphone" }
+    if client == "ipados" || platform == "iPadOS" { return "ipad" }
+    return "desktopcomputer"
+  }
+  var statusLabel: String {
+    switch status {case "online": "Online";case "offline": "Offline";case "signed_out": "Signed out";case "expired": "Expired";default: "Activity unknown"}
+  }
+  var signInLabel: String {
+    switch signInMethod {case "email": "Email and password";case "google": "Google";case "apple": "Apple";default: "Sign-in method not recorded"}
+  }
+  func formattedDate(_ value: String?) -> String {
+    guard let value else { return "Not recorded" }
+    let formatter = ISO8601DateFormatter();formatter.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
+    guard let date = formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value) else { return "Not recorded" }
+    return date.formatted(date: .abbreviated, time: .shortened)
+  }
+}
+struct DeviceSessionsResponse: Decodable, Sendable {
+  var userId: UUID
+  var serverTime: String
+  var devices: [DeviceSession]
+  var recentSignIns: [DeviceSession]
+  func validate(owner: UUID) throws {
+    guard userId == owner, devices.allSatisfy({ UUID(uuidString:$0.id) != nil }), recentSignIns.allSatisfy({ UUID(uuidString:$0.id) != nil }) else { throw WorkspaceError.invalidResponse }
+  }
+}
+enum DeviceSessionWire {
+  static func route(id: String) throws -> String {
+    guard UUID(uuidString:id) != nil else { throw WorkspaceError.invalidResponse }
+    return "auth/devices/" + id
+  }
+}
+extension ServiceClient {
+  func deviceSessions() async throws -> DeviceSessionsResponse {
+    let response: DeviceSessionsResponse = try await request("auth/devices", timeout: 15)
+    guard let expectedUserID else { throw WorkspaceError.invalidResponse }
+    try response.validate(owner:expectedUserID)
+    return response
+  }
+  func signOutDevice(_ id: String) async throws {
+    let _: EmptyResponse = try await request(DeviceSessionWire.route(id:id), method:"DELETE", timeout:15)
+  }
+  func signOutOtherDevices() async throws {
+    let _: EmptyResponse = try await request("auth/devices/sign-out-others", method:"POST", body:Data("{}".utf8), timeout:15)
+  }
 }

@@ -19,7 +19,7 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
   const bytes = body === undefined ? null : raw ? Buffer.from(body) : Buffer.from(JSON.stringify(body));
   if (bytes?.length > 32 * 1024 * 1024) return Promise.reject(new ServiceError(413, 'too_large', 'Choose an original file up to 32 MB.'));
   return new Promise((resolve, reject) => {
-    const headers = { Accept: binary ? '*/*' : 'application/json' };
+    const headers = { Accept: binary ? '*/*' : 'application/json', 'X-Tormie-Client': 'macos' };
     if (bytes) { headers['Content-Type'] = raw ? (contentType || 'application/octet-stream') : 'application/json'; headers['Content-Length'] = bytes.length; }
     if (raw && filename !== undefined) headers['X-Filename'] = filename;
     if (raw && sha256 !== undefined) headers['X-Content-SHA256'] = sha256;
