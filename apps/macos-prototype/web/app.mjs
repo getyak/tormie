@@ -927,8 +927,9 @@ function renderModal() {
     title='Account Memory sources'; const sources=app.state.runs.find(item=>item.id===value.runId)?.memorySources||[]; body='<p class="muted">Saved Memory used for this reply, separate from the card you selected. Correct or disable saved Memory in your Tormie account settings.</p>'+sources.map(ref=>'<div class="detail-row"><label>Original · version '+esc(ref.version)+'</label><div class="source-original">'+esc(ref.quote)+'</div><p class="helper">Record '+esc(ref.record_id)+'</p></div>').join('');
   } else if (value.type === 'source') {
     const item=record(),source=discussionSource(item);
+    cls='source-modal';
     title=source.layer==='original_text'?'Original record':source.name;
-    body='<p class="small muted">'+esc(source.name)+' · version '+esc(source.version)+(item.synthetic?' · Synthetic example':'')+'</p><div class="source-original">'+esc(source.text??'This source version is unavailable in this view.')+'</div><p class="helper" style="margin-top:25px">Agent replies and files are kept separately from this source.</p>';
+    body='<p class="small muted">'+esc(source.name)+' · version '+esc(source.version)+(item.synthetic?' · Synthetic example':'')+'</p><div class="source-original">'+esc(source.text??'This source version is unavailable in this view.')+'</div><p class="helper source-boundary">Agent replies and files are kept separately from this source.</p>';
     footer=button('copy-source',icon('copy',14)+' '+(source.layer==='derived_transcript'?'Copy transcript':source.layer==='original_text'?'Copy original':'Copy source'),'','id="source-copy" '+(source.text===undefined?'disabled':''))+button('edit-record','Edit current note','','id="source-edit"');
   } else if (value.type === 'edit-record') {
     title = 'Edit record'; body = '<p class="muted">Save a new version. Earlier replies keep their original source.</p><textarea class="field" id="edit-record" style="margin-top:20px;min-height:170px">' + esc(value.editText ?? record().pendingEdit?.text ?? record().text) + '</textarea>'; footer = button('save-edit', 'Save new version', 'primary');

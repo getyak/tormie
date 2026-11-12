@@ -23,6 +23,28 @@ for(const engine of [chromium,webkit]){
  test(`${engine.name()}: minimum-height AI keeps Send and close reachable with a long Agent name`,async t=>{
   const {page,state}=await fixture(t,engine);state.agents[0].name='Synthetic long Agent name '.repeat(4).slice(0,80);await page.evaluate(s=>window.emitSyntheticState(s),state);await page.setViewportSize({width:380,height:280});await open(page);await page.locator('#reply').fill('Synthetic short reply.');for(const selector of ['[data-action="send-reply"]','[data-action="close-inspector"]','.discussion-source']){const b=await page.locator(selector).boundingBox();assert.ok(b&&b.y>=44&&b.y+b.height<=280,selector+' must remain reachable: '+JSON.stringify(b));}
  });
+ test(`${engine.name()}: short source dialogs show complete actions and retain long exact-version originals`,async t=>{
+  const {page,state,old,errors}=await fixture(t,engine);
+  await open(page);
+  for(const viewport of [{width:380,height:280},{width:650,height:300},{width:1200,height:280}]){
+   await page.setViewportSize(viewport);await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+   await page.locator('.discussion-source').click();
+   const dialog=page.getByRole('dialog',{name:'Derived transcript',exact:true});await dialog.waitFor();
+   assert.equal(await dialog.locator('.source-original').textContent(),old);
+   for(const selector of ['#source-copy','#source-edit','#source-close']){
+    const visible=await dialog.locator(selector).evaluate(n=>{const r=n.getBoundingClientRect(),p=n.closest('[role="dialog"]').getBoundingClientRect();return r.top>=p.top&&r.bottom<=p.bottom&&r.left>=p.left&&r.right<=p.right&&r.bottom<=innerHeight&&[r.top+2,r.bottom-2].every(y=>n.contains(document.elementFromPoint(r.x+r.width/2,y)));});
+    assert.equal(visible,true,selector+' must be fully visible at '+JSON.stringify(viewport));
+   }
+   await page.keyboard.press('Escape');assert.equal(await page.evaluate(()=>document.activeElement.id),'discussion-source');
+  }
+  const long='Synthetic frozen source before the edit.\n'.repeat(120);state.threads[0].originalText=long;
+  await page.evaluate(s=>window.emitSyntheticState(s),state);await page.setViewportSize({width:380,height:280});await page.locator('.discussion-source').click();
+  const dialog=page.getByRole('dialog',{name:'Derived transcript',exact:true});assert.equal(await dialog.locator('.source-original').textContent(),long);
+  assert.equal(await dialog.evaluate(n=>n.scrollHeight>n.clientHeight),true);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.syntheticCopiedSource=text;}}}));
+  await dialog.locator('#source-copy').click();assert.equal(await page.evaluate(()=>window.syntheticCopiedSource),long);
+  await page.keyboard.press('Escape');assert.equal(await page.locator('#discussion-source').getAttribute('title'),'Derived transcript · version 1');assert.deepEqual(errors,[]);
+ });
 }
 
 test('a second pointer cannot replace the active divider lease or strand body selection',async t=>{
