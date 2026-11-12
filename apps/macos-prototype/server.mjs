@@ -24,7 +24,7 @@ import { LocalStore, readingRecord } from './local-store.mjs';
 import { SharedTormie, defaultCardRequest } from './shared-tormie.mjs';
 import {AgentHost} from './agent-host.mjs';
 import { selectedPiTools, selectedSkillInstructions, cardRunPrompt, withPreferredPiModel, localModelFailure } from './pi-environment.mjs';
-import { PiRPC, isolatedArgs, discoverPi } from './pi-rpc.mjs';
+import { PiRPC, isolatedArgs, discoverPi, PI_INITIALIZATION_TIMEOUT_MS } from './pi-rpc.mjs';
 import { inWorkspace, validateWorkspace, recordTags } from './path-guard.mjs';
 import { readPreferences, validateReplyLanguage } from './web/preferences.mjs';
 import { ClientDraftStore } from './client-drafts.mjs';
@@ -226,7 +226,7 @@ async function sessionFor(thread, agent, ownerStore) {
   const rpc = new PiRPC(host.executable, args, { cwd: agent.workspace, env: { ...process.env, PI_OFFLINE: '1', PI_TELEMETRY: '0', TORMIE_PI_WORKSPACE: agent.workspace, TORMIE_PI_SKILLS: JSON.stringify(agent.skillPaths || []), TORMIE_TOOL_BROKER_URL: origin + '/internal/tools', TORMIE_TOOL_BROKER_TOKEN: brokerToken, TORMIE_PI_SERVICES: JSON.stringify(services.map(item => ({id:item.id,tools:item.tools.map(tool => ({name:tool.name,description:String(tool.description || '').slice(0,180)}))}))) } });
   sessions.set(thread.id, rpc);
   try {
-    const state = await rpc.command('get_state');
+    const state = await rpc.command('get_state', {}, PI_INITIALIZATION_TIMEOUT_MS);
     if (state.model?.id !== agent.model || state.model?.provider !== agent.provider) await rpc.command('set_model', { provider: agent.provider, modelId: agent.model });
     thread.sessionFile = state.sessionFile; thread.sessionId = state.sessionId;
     rpc.initialized = true; ownerStore.save(); return rpc;
@@ -246,6 +246,7 @@ async function execute(run, ownerStore) {
     await account.signedInRequest('card-tools/validate',{method:'POST',body:{scope:{kind:'selected',refs:run.delegation.sources.map(({record_id,version})=>({record_id,version}))},refs:run.delegation.sources.map(({record_id,version,source_hash})=>({record_id,version,source_hash}))}},epoch);
     if(store!==ownerStore||!account.current(epoch,ownerStore))throw error('The delegated account changed.',409);
   }else if(!thread.direct)await cards.waitForSource(ownerStore,{run,epoch:account.epoch});
+  if (run.status !== 'starting') return;
   capabilityRuntime.begin(run, ownerStore, account.epoch); publish(ownerStore);
   const rpc = await sessionFor(thread, agent, ownerStore);
   if (run.status !== 'starting') {
@@ -337,7 +338,7 @@ async function drain() {
     if (run.status !== 'queued') continue;
     const perform=async()=>{
       try { await execute(run, ownerStore); }
-      catch (failure) { if (run.status !== 'interrupted') run.status = 'failed'; run.error = failure.message; run.finishedAt = new Date().toISOString(); publish(ownerStore); }
+      catch (failure) { if (run.status !== 'cancelled') { if (run.status !== 'interrupted') run.status = 'failed'; run.error = failure.message; } run.finishedAt = new Date().toISOString(); publish(ownerStore); }
       finally { capabilityRuntime.end(run); }
     };
     // Cloud polling owns no local Pi execution slot: a Tormie parent can wait
@@ -351,8 +352,17 @@ async function cancel(run) {
   if (!activeStates.has(run.status)) return;
   if (run.status === 'queued') { run.status = 'cancelled'; run.finishedAt = new Date().toISOString(); publish(); return; }
   if (run.profile?.kind === 'tormie') return sharedTormie.cancel(run, store, account.epoch);
+  const ownerStore = store, starting = run.status === 'starting' && run.profile?.kind === 'pi';
   run.status = 'cancel_requested'; capabilityRuntime.end(run); publish();
   const rpc = sessions.get(run.threadId);
+  if (starting && (!rpc || !rpc.initialized)) {
+    // No prompt has been dispatched. Revoke admission before waiting on the
+    // owned process, so a late readiness response cannot start model work.
+    run.status = 'cancelled'; run.error = null; run.finishedAt = new Date().toISOString();
+    if (rpc && sessions.get(run.threadId) === rpc) sessions.delete(run.threadId);
+    if (rpc && !rpc.closed) await rpc.terminate();
+    publish(ownerStore); return;
+  }
   if (rpc && !rpc.closed) { await rpc.command('clear_queue'); await rpc.command('abort'); }
   else { run.status = 'interrupted'; run.error = 'Pi disconnected before cancellation was confirmed.'; publish(); }
 }

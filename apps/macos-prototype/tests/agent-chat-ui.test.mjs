@@ -15,3 +15,21 @@ test('every signed-in Harness has a usable setup entrance',async t=>{
  const {page,state,errors}=await fixture(t);state.harnesses=['pi','codex','claude'].map(kind=>({kind,displayName:{pi:'Pi',codex:'Codex',claude:'Claude Code'}[kind],installed:true,status:'detected',connected:true,version:'1.2.3'}));await page.route('**/api/state',route=>route.fulfill({json:state}));await page.evaluate(state=>window.emitSyntheticState(state),state);await page.waitForTimeout(100);
  await page.locator('#sidebar-add-agent').click();await page.getByRole('button',{name:'Continue with Codex',exact:true}).click();await page.getByRole('heading',{name:'Set up Codex',exact:true}).waitFor();assert.equal(await page.locator('#agent-name').inputValue(),'Codex');assert.equal(await page.locator('input[name="tool"]').count(),0);assert.deepEqual(errors,[]);
 });
+
+test('Codex and Claude setup names update validity without requiring the Pi preview',async t=>{
+ const {page,state,errors}=await fixture(t);
+ state.harnesses=['codex','claude'].map(kind=>({kind,displayName:kind==='codex'?'Codex':'Claude Code',installed:true,status:'detected',connected:true,version:'1.2.3'}));
+ await page.evaluate(state=>window.emitSyntheticState(state),state);
+ for(const [kind,label] of [['codex','Codex'],['claude','Claude Code']]) {
+  await page.locator('#sidebar-add-agent').click();
+  await page.getByRole('dialog',{name:'Add an Agent',exact:true}).getByRole('button',{name:'Continue with '+label,exact:true}).click();
+  await page.getByRole('heading',{name:'Set up '+label,exact:true}).waitFor();
+  await page.locator('#agent-name').fill('');
+  assert.equal(await page.locator('#agent-form [type=submit]').isDisabled(),true);
+  await page.locator('#agent-name').fill('Reading '+kind);
+  assert.equal(await page.locator('#agent-form [type=submit]').innerText(),'Create Reading '+kind);
+  assert.equal(await page.locator('#agent-form [type=submit]').isDisabled(),false);
+  assert.deepEqual(errors,[]);
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();
+ }
+});

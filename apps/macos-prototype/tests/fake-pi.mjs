@@ -10,7 +10,12 @@ process.stdin.on('data', chunk => {
   while ((index = input.indexOf('\n')) >= 0) {
     const command = JSON.parse(input.slice(0, index)); input = input.slice(index + 1);
     const response = data => emit({ type: 'response', id: command.id, command: command.type, success: true, data });
-    if (command.type === 'get_state') setTimeout(() => response({ sessionId: 'fixture-session', sessionFile: join(process.cwd(), '.fixture-session.jsonl'), model: { provider: 'fixture', id: 'fixture-model', name: 'Fixture model' } }), process.argv.includes('--session-dir') ? 180 : 0);
+    if (command.type === 'get_state') {
+      const initializing = process.argv.includes('--session-dir');
+      const delay = initializing ? Number(process.env.TORMIE_FAKE_PI_INIT_DELAY_MS || 180) : 0;
+      if(initializing && process.env.TORMIE_FAKE_PI_INIT_DELAY_MS)writeFileSync(join(process.cwd(),'.fixture-initializing.json'),JSON.stringify({pid:process.pid}));
+      setTimeout(() => response({ sessionId: 'fixture-session', sessionFile: join(process.cwd(), '.fixture-session.jsonl'), model: { provider: 'fixture', id: 'fixture-model', name: 'Fixture model' } }), delay);
+    }
     else if (command.type === 'get_available_models') response({ models: [{ provider: 'fixture', id: 'fixture-model', name: 'Fixture model' }, { provider: 'fixture', id: 'fixture-alt', name: 'Alternate fixture' }] });
     else if (command.type === 'set_model') {
       const marker = join(process.cwd(), '.fixture-model-failed-once');

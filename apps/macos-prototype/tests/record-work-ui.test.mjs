@@ -90,7 +90,8 @@ test('note filtering ignores a late review response, recovers read failures and 
   await page.route('**/api/records/view',async route=>fail?route.fulfill({status:503,json:{error:'Synthetic read failure'}}):route.fallback());
   await toggle.click();await page.getByRole('menuitemradio',{name:'Needs review',exact:false}).click();
   await page.getByText('Notes could not be loaded. Try again.',{exact:true}).waitFor();
-  assert.equal(await page.locator('.feed-local').innerText(),'Review list unavailable');
+  assert.equal(await page.locator('.note-filter-context').innerText(),'Needs review');
+  assert.equal(await page.getByRole('status').filter({hasText:'Notes could not be loaded. Try again.'}).count(),1);
   assert.equal(await page.getByText('Nothing needs review.',{exact:true}).count(),0);
   fail=false;await page.getByRole('button',{name:'Try again',exact:true}).click();
   await page.getByText('Nothing needs review.',{exact:true}).waitFor();
