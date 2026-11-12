@@ -57,6 +57,83 @@ async function fixture(t) {
   await setup();return{page,setup};
 }
 
+test('shared chat Enter sends while Shift Enter, IME and held Enter preserve the draft',async t=>{
+ const {page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();});
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();
+ await input.fill('Synthetic first line');await input.press('Shift+Enter');await input.press('x');
+ assert.equal(await input.inputValue(),'Synthetic first line\nx');
+ await input.evaluate(n=>{
+  n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',repeat:true,bubbles:true,cancelable:true}));
+  n.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+  n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  n.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+  n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ });
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
+ assert.equal(await input.inputValue(),'Synthetic first line\nx');
+ await page.waitForTimeout(60);await input.press('Enter');
+ await page.waitForFunction(()=>calls.filter(c=>c.path==='/messages').length===1,{},{timeout:2000});
+ assert.equal(await page.evaluate(()=>calls.find(c=>c.path==='/messages').body.text),'Synthetic first line\nx');
+ await input.fill('Synthetic compatible shortcut');await input.press('Control+Enter');
+ await page.waitForFunction(()=>calls.filter(c=>c.path==='/messages').length===2,{},{timeout:2000});
+ assert.equal(await input.inputValue(),'');
+});
+
+test('shared chat keyboard cannot bypass loading or disabled input gates',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(()=>{
+  window.gatePath='/messages?';window.gate=new Promise(resolve=>window.releaseLoad=resolve);
+  window.opening=makeChat().open();
+ });
+ await page.waitForFunction(()=>calls.some(c=>c.path.startsWith('/messages?')));
+ await page.getByRole('textbox',{name:'Message',exact:true}).evaluate(n=>{n.value='Synthetic retained draft';n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));});
+ await page.waitForTimeout(50);
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
+ await page.evaluate(async()=>{gatePath=null;releaseLoad();await opening;});
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await input.fill('Synthetic disabled draft');
+ await input.evaluate(n=>{n.disabled=true;n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));n.disabled=false;});
+ await page.waitForTimeout(50);
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
+ assert.equal(await input.inputValue(),'Synthetic disabled draft');
+});
+
+test('shared chat re-enables Enter retry after local draft storage rejects a send',async t=>{
+ const {page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();});
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();
+ await input.fill('Synthetic retryable draft');
+ await page.evaluate(async()=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const save=WorkspaceDrafts.prototype.save;
+  let reject=true;
+  WorkspaceDrafts.prototype.save=function(key,value){if(reject&&value?.prepared){reject=false;return Promise.reject(new Error('Synthetic local storage refusal'));}return save.call(this,key,value);};
+ });
+ await input.press('Enter');await page.getByText('Synthetic local storage refusal',{exact:true}).waitFor();
+ assert.equal(await input.inputValue(),'Synthetic retryable draft');
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
+ assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isEnabled(),true);
+ await input.press('Enter');await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'),{},{timeout:2000});
+});
+
+test('shared chat accepts a pasted image beside the typed draft without sending until Enter',async t=>{
+ const {page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();});
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();
+ await input.fill('Synthetic image caption');
+ await input.evaluate(n=>{
+  const transfer=new DataTransfer();transfer.items.add(new File([new Uint8Array([137,80,78,71,0,255])],'Synthetic pasted.png',{type:'image/png'}));
+  n.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
+ });
+ await page.getByText('Synthetic pasted.png',{exact:true}).waitFor({timeout:2000});
+ assert.equal(await input.inputValue(),'Synthetic image caption');
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/assets'||c.path==='/messages')),false);
+ await page.waitForFunction(()=>!document.querySelector('button[type="submit"]').disabled);
+ await input.press('Enter');await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'),{},{timeout:2000});
+ assert.deepEqual(await page.evaluate(()=>calls.find(c=>c.path==='/assets').bytes),[137,80,78,71,0,255]);
+ assert.equal(await page.evaluate(()=>calls.find(c=>c.path==='/messages').body.text),'Synthetic image caption');
+});
+
 test('Conversation stays contained in both desktop hosts with compact input and deliberate message actions',async t=>{
  const {page}=await fixture(t);
  for(const host of ['mac','web']){
@@ -285,7 +362,7 @@ test('pending recording blocks Send and keyboard submission without dropping the
  const{page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();const audio=new AudioContext();const destination=audio.createMediaStreamDestination();const oscillator=audio.createOscillator();oscillator.connect(destination);oscillator.start();window.syntheticAudio=audio;document.addEventListener('click',()=>{void audio.resume();},{capture:true,once:true});Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>destination.stream}});});
  await page.getByText('Attachments',{exact:true}).click();await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic words while recording');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
- await page.getByRole('textbox',{name:'Message',exact:true}).press('Control+Enter');await page.getByText('Finish or cancel the recording before sending.',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);
+ await page.getByRole('textbox',{name:'Message',exact:true}).press('Enter');await page.getByRole('textbox',{name:'Message',exact:true}).press('Control+Enter');assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);
  await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,450)));await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.getByRole('link',{name:'Download original',exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic words while recording');await page.evaluate(()=>syntheticAudio.close());
 });
 
@@ -338,11 +415,29 @@ test('review: unused Agent starts with an empty enabled editor and cannot inheri
  const result=await page.evaluate(async()=>{await chat.reference({record_id:ids.record,version:2,quote:'Exact old original'});return{a:await drafts.read('account-conversation:tormie'),b:await drafts.read('account-conversation:synthetic-agent-b')};});assert.equal(result.a.text,'Synthetic Agent A private draft');assert.equal(result.b.text,'B');
 });
 
-test('review: an attachment whose file read finishes during queue admission survives the composer handoff',async t=>{
- const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());await page.getByRole('textbox',{name:'Message'}).fill('Synthetic handoff');await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic first.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1,2,3])});await page.getByRole('link',{name:'Download original',exact:true}).waitFor();
- await page.evaluate(()=>{const bytes=Blob.prototype.arrayBuffer;window.lateGate=new Promise(resolve=>window.releaseLate=resolve);Blob.prototype.arrayBuffer=async function(){if(this.name==='Synthetic late.bin')await lateGate;return bytes.call(this);};const pin=drafts.forIdentity.bind(drafts);window.queueGate=new Promise(resolve=>window.releaseQueue=resolve);drafts.forIdentity=owner=>{const store=pin(owner);return{read:key=>store.read(key),remove:key=>store.remove(key),save:async(key,value)=>{if(key==='workspace-delivery-v1'){window.admitting=true;await queueGate;}return store.save(key,value);}};};});
- await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic late.bin',mimeType:'application/octet-stream',buffer:Buffer.from([8,9,255])});await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>window.admitting);await page.evaluate(()=>releaseLate());await page.getByText('Synthetic late.bin',{exact:true}).waitFor();await page.evaluate(()=>releaseQueue());await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'));await page.waitForFunction(()=>!document.querySelector('textarea').disabled);
- const result=await page.evaluate(async()=>{const stored=await drafts.read('account-conversation-media:tormie');return{names:stored?.attachments?.map(item=>item.filename)||[],bytes:stored?.attachments?.[0]?[...new Uint8Array(await stored.attachments[0].blob.arrayBuffer())]:null};});assert.deepEqual(result.names,['Synthetic late.bin']);assert.deepEqual(result.bytes,[8,9,255]);
+test('review: every attachment visible before Send is preserved in that message even while its local file copy is pending',async t=>{
+ const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();await page.getByRole('textbox',{name:'Message'}).fill('Synthetic handoff');await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic first.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1,2,3])});await page.getByRole('link',{name:'Download original',exact:true}).waitFor();
+ await page.evaluate(()=>{const bytes=Blob.prototype.arrayBuffer;window.lateGate=new Promise(resolve=>window.releaseLate=resolve);Blob.prototype.arrayBuffer=async function(){if(this.name==='Synthetic late.bin'){window.lateReadPending=true;await lateGate;}return bytes.call(this);};const pin=drafts.forIdentity.bind(drafts);window.queueGate=new Promise(resolve=>window.releaseQueue=resolve);drafts.forIdentity=owner=>{const store=pin(owner);return{read:key=>store.read(key),remove:(key,options)=>store.remove(key,options),save:async(key,value)=>{if(key==='workspace-delivery-v1'){window.admitting=true;await queueGate;}return store.save(key,value);}};};});
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic late.bin',mimeType:'application/octet-stream',buffer:Buffer.from([8,9,255])});await page.waitForFunction(()=>window.lateReadPending);await page.getByText('Synthetic late.bin',{exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'Download original',exact:true}).count(),2);
+ await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>window.admitting);await page.evaluate(()=>releaseLate());await page.evaluate(()=>releaseQueue());await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'));await page.waitForFunction(()=>!document.querySelector('textarea').disabled);
+ const result=await page.evaluate(async()=>({draft:(await drafts.read('account-conversation-media:tormie'))?.attachments||[],uploads:calls.filter(call=>call.path==='/assets').map(call=>call.bytes),records:calls.filter(call=>call.path==='/records').map(call=>call.body),messages:calls.filter(call=>call.path==='/messages').map(call=>call.body)}));
+ assert.deepEqual(result.uploads,[[1,2,3],[8,9,255]]);assert.equal(result.draft.length,0);assert.equal(result.records.length,2);assert.equal(result.messages.length,1);assert.equal(result.messages[0].text,'Synthetic handoff');
+ assert.deepEqual(result.records.map(record=>record.assets[0].filename),['Synthetic first.bin','Synthetic late.bin']);assert.deepEqual(result.records.map(record=>record.assets[0].size_bytes),[3,3]);
+ assert.deepEqual(result.messages[0].sources.map(source=>({id:source.record_id,version:source.version,purpose:source.purpose,coordinate:source.coordinate})),result.records.map(record=>({id:record.id,version:1,purpose:'attachment',coordinate:'original_text'})));
+});
+
+test('review: an attachment arriving after Send admission remains in the next draft and is delivered only by its next Send',async t=>{
+ const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();const input=page.getByRole('textbox',{name:'Message'});await input.fill('Synthetic first send');
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic submitted.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1,2,3])});await page.getByText('Synthetic submitted.bin',{exact:true}).waitFor();
+ await page.evaluate(()=>{const pin=drafts.forIdentity.bind(drafts);window.queueGate=new Promise(resolve=>window.releaseQueue=resolve);drafts.forIdentity=owner=>{const store=pin(owner);return{read:key=>store.read(key),remove:(key,options)=>store.remove(key,options),save:async(key,value)=>{if(key==='workspace-delivery-v1'){window.admitting=true;await queueGate;}return store.save(key,value);}};};});
+ await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>window.admitting);
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic next.bin',mimeType:'application/octet-stream',buffer:Buffer.from([8,9,255])});await page.getByText('Synthetic next.bin',{exact:true}).waitFor();await page.evaluate(()=>releaseQueue());await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'));await page.waitForFunction(()=>!document.querySelector('textarea').disabled);
+ const first=await page.evaluate(async()=>{const stored=await drafts.read('account-conversation-media:tormie');return{names:stored.attachments.map(item=>item.filename),bytes:[...new Uint8Array(await stored.attachments[0].blob.arrayBuffer())],uploads:calls.filter(call=>call.path==='/assets').map(call=>call.bytes),messages:calls.filter(call=>call.path==='/messages').map(call=>call.body)};});
+ assert.deepEqual(first.names,['Synthetic next.bin']);assert.deepEqual(first.bytes,[8,9,255]);assert.deepEqual(first.uploads,[[1,2,3]]);assert.equal(first.messages.length,1);assert.equal(first.messages[0].sources.length,1);
+ await input.fill('Synthetic second send');await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.filter(call=>call.path==='/messages').length===2);await page.waitForFunction(()=>!document.querySelector('textarea').disabled);
+ const second=await page.evaluate(async()=>({names:(await drafts.read('account-conversation-media:tormie'))?.attachments?.map(item=>item.filename)||[],uploads:calls.filter(call=>call.path==='/assets').map(call=>call.bytes),records:calls.filter(call=>call.path==='/records').map(call=>call.body),messages:calls.filter(call=>call.path==='/messages').map(call=>call.body)}));
+ assert.deepEqual(second.names,[]);assert.deepEqual(second.uploads,[[1,2,3],[8,9,255]]);assert.deepEqual(second.records.map(record=>record.assets[0].filename),['Synthetic submitted.bin','Synthetic next.bin']);assert.deepEqual(second.messages.map(message=>message.text),['Synthetic first send','Synthetic second send']);
+ assert.deepEqual(second.messages.map(message=>message.sources.map(source=>source.record_id)),second.records.map(record=>[record.id]));
 });
 
 test('review: deterministic source and UTF-8 limits fail before durable admission or upload',async t=>{

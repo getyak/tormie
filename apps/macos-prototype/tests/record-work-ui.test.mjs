@@ -232,7 +232,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: result source link
 
 for(const engine of [chromium,webkit])test(`${engine.name()}: Mac result reading preserves both Agent relationships, source versions and the writing draft`,async t=>{
   const {page,errors,mutations,old,state}=await fixture(t,engine);
-  assert.equal(await page.locator('[data-action="save-record"]').getAttribute('aria-label'),'Save with rules');
+  assert.equal(await page.locator('[data-action="save-record"]').getAttribute('aria-label'),'Save only');
   assert.equal(await page.locator('[data-action="save-record"]').isDisabled(),true);
   const card=page.locator('[data-record="note"]');
   assert.equal(await card.locator('.record-work-item').count(),2);

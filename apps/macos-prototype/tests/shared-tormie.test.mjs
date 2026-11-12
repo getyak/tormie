@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SharedTormie } from '../shared-tormie.mjs';
+import { LocalStore } from '../local-store.mjs';
 import { sourceCitationInstructions } from '../pi-environment.mjs';
 
 const currentRequest=text=>text.split('The person’s current request (separate from source snapshots and host guidance):\n').at(-1);
@@ -9,7 +13,7 @@ const currentRequest=text=>text.split('The person’s current request (separate 
 function fixture() {
  const store={data:{agents:[{id:'pi',kind:'pi',capabilities:{skills:[],connections:[]}}],records:[],runs:[],threads:[]},save(){}};
  const calls=[];let epoch=1;const conversation=randomUUID(),remoteID=randomUUID();
- const account={epoch:1,status:'signed_in',store,current:(value,owner)=>value===epoch&&owner===store,async signedInRequest(path,input={}){
+ const account={epoch:1,status:'signed_in',configurationLoading:false,configuration:{capabilities:{shared_agent_conversation:true,conversation_context_management:true}},store,current:(value,owner)=>value===epoch&&owner===store,async signedInRequest(path,input={}){
   calls.push({path,...structuredClone(input)});
   if(path==='agents/tormie/space')return {space:{version:4,profile:{name:'Tormie',tagline:'A familiar thinking companion.'},skills:[{id:'s',name:'Read gently',enabled:true,instructions:'not projected'}],memory:[],links:[],soul:'private setting'},runtime:{configured:true,provider:'fixture',model:'synthetic'}};
   if(path==='agents/tormie')return {agent:{id:'tormie',name:'Tormie'}};
@@ -188,4 +192,165 @@ test('frozen legacy receipt keeps its primary CID and body without passive re-re
  run.remoteRequest=structuredClone(body);await f.bridge.execute(run,f.store,1);
  assert.deepEqual(f.calls.find(c=>c.path==='messages').body,body);
  assert.equal(f.calls.filter(c=>c.path.startsWith('conversations/card-context')).length,0);
+});
+
+function legacyService(f, capabilities = { shared_agent_conversation: true }) {
+ f.account.configuration={capabilities};
+ const base=f.account.signedInRequest.bind(f.account),created=new Map();
+ f.account.signedInRequest=async(path,input={},epoch)=>{
+  if(path==='conversations'){
+   f.calls.push({path,...structuredClone(input)});
+   if(!created.has(input.receipt))created.set(input.receipt,randomUUID());
+   return {conversation:{id:created.get(input.receipt)}};
+  }
+  if(path.startsWith('conversations/card-context?')||/^conversations\/[^/]+\/context$/.test(path)){
+   f.calls.push({path,...structuredClone(input)});throw Object.assign(new Error('Synthetic unavailable context route'),{status:404});
+  }
+  if(path==='messages'){
+   f.calls.push({path,...structuredClone(input)});const cid=input.body.conversation_id;
+   return {message:{id:input.body.id,conversation_id:cid},run:{id:randomUUID(),agent_id:'tormie',conversation_id:cid,status:'complete',partial_text:'Synthetic isolated legacy reply.',space_version:4}};
+  }
+  return base(path,input,epoch);
+ };
+ return {created};
+}
+
+test('confirmed legacy service creates a dedicated card conversation only on human Send and retains it after upgrade',async()=>{
+ for(const caps of [{shared_agent_conversation:true},{shared_agent_conversation:true,conversation_context_management:false}]){
+  const f=fixture();const {created}=legacyService(f,caps);await f.bridge.refresh(f.store,1);const {run,thread,record}=runFixture(f);
+  thread.sourceLayer='derived_transcript';thread.remoteConversationId=f.conversation;
+  assert.equal(created.size,0);assert.equal(f.calls.filter(call=>call.path==='messages').length,0);
+  await f.bridge.execute(run,f.store,1);
+  const creation=f.calls.find(call=>call.path==='conversations'),sent=f.calls.find(call=>call.path==='messages');
+  assert.equal(created.size,1);assert.equal(creation.method,'POST');assert.ok(creation.receipt);
+  assert.equal(run.status,'completed');assert.notEqual(sent.body.conversation_id,f.conversation);
+  assert.equal(sent.body.conversation_id,thread.remoteConversationId);assert.equal(currentRequest(sent.body.text),run.requestText);
+  assert.deepEqual(sent.body.sources,[{record_id:record.id,version:2,coordinate:'derived_transcript',quote:record.text,purpose:'reference'}]);
+  assert.equal(sent.body.card_context,undefined);assert.equal(sent.body.context_revision,undefined);
+  assert.equal(thread.legacyCardConversation.mode,'legacy_card');
+  assert.equal(thread.legacyCardConversation.conversation_id,sent.body.conversation_id);
+  const marker=structuredClone(thread.legacyCardConversation),firstBody=JSON.stringify(run.remoteRequest);
+  // Disk serialization and a later capability upgrade cannot silently change
+  // the mode of the already-created legacy discussion.
+  Object.assign(thread,JSON.parse(JSON.stringify(thread)));
+  f.account.configuration.capabilities.conversation_context_management=true;
+  const next={...run,id:randomUUID(),status:'queued',activity:[],text:'',remoteRequest:null,remoteRunId:null,followup:'Synthetic next human thought.'};
+  await f.bridge.execute(next,f.store,1);
+  assert.equal(f.calls.filter(call=>call.path==='conversations').length,1);
+  assert.equal(f.calls.filter(call=>call.path==='messages').at(-1).body.conversation_id,sent.body.conversation_id);
+  assert.deepEqual(thread.legacyCardConversation,marker);assert.equal(JSON.stringify(run.remoteRequest),firstBody);
+  assert.equal(f.calls.some(call=>call.path.includes('/context')||call.path==='agents/tormie/conversation'||call.path==='conversation'),false);
+ }
+});
+
+test('legacy card creation is frozen across a lost acknowledgement and an unacknowledged message replays its original body',async()=>{
+ const f=fixture();legacyService(f);await f.bridge.refresh(f.store,1);const {run,thread}=runFixture(f);
+ const base=f.account.signedInRequest.bind(f.account);let loseCreate=true,loseMessage=true;
+ f.account.signedInRequest=async(path,input={},epoch)=>{
+  const response=await base(path,input,epoch);
+  if(path==='conversations'&&loseCreate){loseCreate=false;throw new Error('Synthetic lost create acknowledgement');}
+  if(path==='messages'&&loseMessage){loseMessage=false;throw new Error('Synthetic lost message acknowledgement');}
+  return response;
+ };
+ await assert.rejects(f.bridge.execute(run,f.store,1),/lost create acknowledgement/);
+ assert.equal(f.calls.filter(call=>call.path==='messages').length,0);
+ const creation=structuredClone(f.calls.find(call=>call.path==='conversations'));
+ assert.equal(thread.legacyCardConversation.mode,'legacy_card');assert.equal(thread.legacyCardConversation.conversation_id,null);
+ await assert.rejects(f.bridge.execute(run,f.store,1),/not confirmed/);
+ assert.deepEqual(f.calls.filter(call=>call.path==='conversations'),[creation,creation]);
+ const body=JSON.stringify(run.remoteRequest),cid=thread.remoteConversationId;
+ f.account.configuration=null;f.account.configurationLoading=true;
+ await f.bridge.execute(run,f.store,1);
+ assert.equal(run.status,'completed');assert.equal(thread.remoteConversationId,cid);
+ assert.equal(f.calls.filter(call=>call.path==='conversations').length,2);
+ assert.equal(f.calls.filter(call=>call.path==='messages').length,2);
+ for(const call of f.calls.filter(call=>call.path==='messages'))assert.equal(JSON.stringify(call.body),body);
+});
+
+test('unconfirmed capabilities and missing modern routes never authorize legacy card creation',async()=>{
+ for(const [configuration,loading] of [[null,false],[{},false],[{capabilities:{}},false],[{capabilities:{shared_agent_conversation:true}},true],[{capabilities:{shared_agent_conversation:false,conversation_context_management:false}},false],[{capabilities:{shared_agent_conversation:true,conversation_context_management:true}},false]]){
+  const f=fixture();legacyService(f);await f.bridge.refresh(f.store,1);f.account.configuration=configuration;f.account.configurationLoading=loading;
+  const {run,thread}=runFixture(f);await assert.rejects(f.bridge.execute(run,f.store,1),/unavailable context route/);
+  assert.equal(f.calls.filter(call=>call.path==='conversations'||call.path==='messages').length,0);
+  assert.equal(thread.legacyCardConversation,undefined);assert.equal(run.remoteRequest,undefined);
+ }
+});
+
+test('legacy card binding rejects a changed source or a copied thread before another request',async()=>{
+ for(const change of ['recordId','recordVersion','sourceLayer','originalText','id']){
+  const f=fixture();legacyService(f);await f.bridge.refresh(f.store,1);const {run,thread}=runFixture(f);await f.bridge.execute(run,f.store,1);
+  if(change==='recordVersion')thread.recordVersion++;
+  else thread[change]=change==='recordId'||change==='id'?randomUUID():'Changed synthetic source';
+  const before=f.calls.length,next={...run,id:randomUUID(),threadId:thread.id,status:'queued',activity:[],text:'',remoteRequest:null,remoteRunId:null,followup:'Do not send changed context.'};
+  await assert.rejects(f.bridge.execute(next,f.store,1),/source|discussion|thread/i);
+  assert.equal(f.calls.length,before);
+ }
+});
+
+test('confirmed legacy feedback keeps the original feedback endpoint without creating a card conversation',async()=>{
+ const f=fixture();legacyService(f);await f.bridge.refresh(f.store,1);const {run,thread,record}=runFixture(f);run.intent='feedback';
+ const base=f.account.signedInRequest.bind(f.account),hidden=randomUUID();
+ f.account.signedInRequest=async(path,input={},epoch)=>{
+  if(path==='records/'+record.id+'/feedback'){f.calls.push({path,...structuredClone(input)});return {run:{id:randomUUID(),agent_id:'tormie',conversation_id:hidden,status:'complete',partial_text:'Synthetic saved feedback.'}};}
+  return base(path,input,epoch);
+ };
+ await f.bridge.execute(run,f.store,1);
+ assert.equal(run.status,'completed');assert.equal(run.remoteConversationId,hidden);assert.equal(thread.remoteConversationId,undefined);
+ assert.equal(thread.legacyCardConversation,undefined);assert.equal(f.calls.filter(call=>call.path==='conversations'||call.path==='messages').length,0);
+ assert.deepEqual(f.calls.find(call=>call.path.endsWith('/feedback')).body,{expected_version:2});
+});
+
+test('legacy card creation cannot combine a changed source with an earlier target after awaiting the service',async()=>{
+ const f=fixture();legacyService(f);await f.bridge.refresh(f.store,1);const {run,thread}=runFixture(f);
+ const base=f.account.signedInRequest.bind(f.account),entered=Promise.withResolvers(),release=Promise.withResolvers();
+ f.account.signedInRequest=async(path,input={},epoch)=>{const result=await base(path,input,epoch);if(path==='conversations'){entered.resolve();await release.promise;}return result;};
+ const running=f.bridge.execute(run,f.store,1);await entered.promise;
+ thread.originalText='Synthetic source changed while waiting';release.resolve();
+ await assert.rejects(running,/source|thread/i);
+ assert.equal(f.calls.filter(call=>call.path==='messages').length,0);assert.equal(run.remoteRequest,undefined);
+});
+
+test('separate local card threads never share a legacy account conversation',async()=>{
+ const f=fixture();legacyService(f);await f.bridge.refresh(f.store,1);
+ const first=runFixture(f),second=runFixture(f);await f.bridge.execute(first.run,f.store,1);await f.bridge.execute(second.run,f.store,1);
+ const messages=f.calls.filter(call=>call.path==='messages'),creations=f.calls.filter(call=>call.path==='conversations');
+ assert.equal(messages.length,2);assert.equal(creations.length,2);assert.notEqual(creations[0].receipt,creations[1].receipt);
+ assert.notEqual(messages[0].body.conversation_id,messages[1].body.conversation_id);
+ assert.equal(messages[0].body.sources[0].record_id,first.record.id);assert.equal(messages[1].body.sources[0].record_id,second.record.id);
+});
+
+test('account departure during legacy conversation creation prevents admission and late CID adoption',async()=>{
+ const f=fixture();legacyService(f);await f.bridge.refresh(f.store,1);const {run,thread}=runFixture(f);
+ const base=f.account.signedInRequest.bind(f.account),entered=Promise.withResolvers(),release=Promise.withResolvers();
+ f.account.signedInRequest=async(path,input={},epoch)=>{const result=await base(path,input,epoch);if(path==='conversations'){entered.resolve();await release.promise;}return result;};
+ const running=f.bridge.execute(run,f.store,1);await entered.promise;f.leave();release.resolve();
+ await assert.rejects(running,/account changed/i);
+ assert.equal(thread.legacyCardConversation.conversation_id,null);assert.equal(thread.remoteConversationId,undefined);
+ assert.equal(f.calls.filter(call=>call.path==='messages').length,0);assert.equal(run.remoteRequest,undefined);
+});
+
+test('a pending legacy creation survives LocalStore restart with its original receipt and mode',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'tormie-legacy-card-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));
+ const f=fixture(),disk=new LocalStore(directory,{seed:false});disk.data=f.store.data;f.store=disk;f.account.store=disk;
+ f.account.current=(epoch,owner)=>epoch===1&&owner===f.store;f.bridge.publish=store=>store.save();
+ legacyService(f);await f.bridge.refresh(f.store,1);const {run,thread}=runFixture(f);
+ const base=f.account.signedInRequest.bind(f.account);let lose=true;
+ f.account.signedInRequest=async(path,input={},epoch)=>{
+  if(path==='conversations'){
+   const retained=JSON.parse(readFileSync(disk.path,'utf8')).threads.find(item=>item.id===thread.id).legacyCardConversation;
+   assert.equal(retained.receipt,input.receipt);assert.deepEqual(retained.request,input.body);
+  }
+  const result=await base(path,input,epoch);if(path==='conversations'&&lose){lose=false;throw new Error('Synthetic lost durable creation');}return result;
+ };
+ await assert.rejects(f.bridge.execute(run,f.store,1),/lost durable creation/);
+ const firstCreation=structuredClone(f.calls.find(call=>call.path==='conversations'));
+ f.store=new LocalStore(directory,{seed:false});f.account.store=f.store;
+ f.account.configuration.capabilities.conversation_context_management=true;
+ const resumed=f.store.data.runs.find(item=>item.id===run.id);assert.equal(resumed.status,'interrupted');
+ const bridge=new SharedTormie({account:f.account,publish:store=>store.save(),pollMs:1,timeoutMs:3000});
+ await bridge.execute(resumed,f.store,1);
+ assert.equal(resumed.status,'completed');
+ assert.deepEqual(f.calls.filter(call=>call.path==='conversations'),[firstCreation,firstCreation]);
+ assert.equal(f.calls.filter(call=>call.path==='messages').length,1);
+ assert.equal(f.store.data.threads.find(item=>item.id===thread.id).legacyCardConversation.mode,'legacy_card');
 });

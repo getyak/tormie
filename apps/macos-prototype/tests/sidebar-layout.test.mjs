@@ -205,4 +205,46 @@ for (const engine of [chromium, webkit]) {
     await unavailable.evaluate(() => layout.dispose());
     await unavailable.setViewportSize({ width: 640, height: 380 });
   });
+  test(`${engine.name()}: drawer keeps keyboard focus out of obscured writing and restores prior inert state`, async t => {
+    const page = await fixture(t, engine);
+    await page.evaluate(() => {
+      const held = document.createElement('section'); held.id = 'already-inert'; held.inert = true; shell.append(held);
+    });
+    await page.setViewportSize({ width: 380, height: 280 });
+    const opener = page.locator('#toggle'), first = page.getByRole('button', { name: 'Synthetic navigation 0', exact: true });
+    const last = page.getByRole('button', { name: 'Synthetic account', exact: true }), scrim = page.getByRole('button', { name: 'Close navigation', exact: true });
+    const openDrawer = async () => { await opener.focus(); await opener.press('Enter'); };
+    await openDrawer();
+    assert.equal(await page.locator('main').evaluate(node => node.inert), true, 'the covered writer cannot receive keyboard input');
+    await last.focus(); await page.keyboard.press('Tab'); assert.equal(await scrim.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press('Tab'); assert.equal(await first.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press('Shift+Tab'); assert.equal(await scrim.evaluate(node => node === document.activeElement), true);
+    await page.getByRole('textbox').evaluate(node => node.focus());
+    assert.equal(await scrim.evaluate(node => node === document.activeElement), true, 'programmatic focus cannot reach covered writing');
+    await page.keyboard.press('Escape');
+    assert.equal(await opener.evaluate(node => node === document.activeElement), true);
+    assert.equal(await page.locator('main').evaluate(node => node.inert), false);
+    assert.equal(await page.locator('#already-inert').evaluate(node => node.inert), true);
+    await openDrawer(); await scrim.click({ position: { x: 360, y: 100 } });
+    assert.equal(await opener.evaluate(node => node === document.activeElement), true, 'clicking the scrim returns to the opener');
+    await openDrawer(); await last.focus(); await page.setViewportSize({ width: 1000, height: 540 });
+    await page.waitForFunction(() => shell.dataset.sidebarMode === 'desktop');
+    assert.equal(await page.locator('main').evaluate(node => node.inert), false);
+    assert.equal(await last.evaluate(node => node === document.activeElement), true, 'visible desktop navigation retains focus');
+    await page.setViewportSize({ width: 380, height: 280 });
+    await page.waitForFunction(() => shell.dataset.sidebarMode === 'drawer');
+    assert.equal(await opener.evaluate(node => node === document.activeElement), true, 'hiding navigation returns focus to its opener');
+    await openDrawer();
+    await page.evaluate(() => {
+      const next = shell.cloneNode(true); shell.replaceWith(next); shell = next; layout.attach(shell); layout.dismiss();
+    });
+    assert.equal(await page.locator('main').evaluate(node => node.inert), false, 'cloned controller-owned inert state does not become permanent');
+    await openDrawer(); await last.focus();
+    await page.evaluate(() => { window.retiredFocus = 0; document.querySelector('#toggle').addEventListener('focus', () => retiredFocus++); identity.generation++; layout.attach(shell); });
+    assert.equal(await page.locator('main').evaluate(node => node.inert), false);
+    assert.equal(await page.evaluate(() => retiredFocus), 0, 'a retired owner cannot restore focus to its opener');
+    await openDrawer(); await page.evaluate(() => layout.dispose());
+    assert.equal(await page.locator('main').evaluate(node => node.inert), false);
+    assert.equal(await page.locator('#already-inert').evaluate(node => node.inert), true);
+  });
 }

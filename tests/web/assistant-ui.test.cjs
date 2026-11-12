@@ -4,6 +4,28 @@ const { randomUUID } = require('node:crypto');
 const { workspace } = require('./helpers/workspace.cjs');
 const { chooseView } = require('./helpers/ui.cjs');
 
+test('assistant-ui host chat uses Enter to send and Shift Enter for a newline without IME or repeat sends', async t => {
+  const f = await workspace(t), { page } = f;
+  await chooseView(page, 'chat');
+  const input = page.locator('#chatInput');
+  await input.fill('Synthetic first line'); await input.press('Shift+Enter'); await input.press('x');
+  assert.equal(await input.inputValue(), 'Synthetic first line\nx');
+  await input.evaluate(n => {
+    n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+    n.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+    n.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(60);
+  assert.equal(f.calls.filter(c => c.endpoint === '/messages' && c.method === 'POST').length, 0);
+  assert.equal(await input.inputValue(), 'Synthetic first line\nx');
+  await page.waitForTimeout(60); await input.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.message.user'));
+  const sent = f.calls.filter(c => c.endpoint === '/messages' && c.method === 'POST');
+  assert.equal(sent.length, 1); assert.equal(sent[0].body.text, 'Synthetic first line\nx');
+});
+
 test('assistant-ui renders safe rich replies, copies exact text and prepares an unsent reply', async t => {
   const f = await workspace(t), { page } = f;
   const text = 'A **small plan**\n\n- Read the original\n- Keep an open evening\n\n```js\nconst quiet = true;\n```\n\n<script>window.unsafe = true</script>\n[unsafe](javascript:alert(1))';

@@ -117,9 +117,26 @@ h2{font-size:21px;letter-spacing:-.4px}
 
 /* The host provides navigation and the location-aware conversation list. */
 .shell.desktop-surface .sidebar-section > .sidebar-title { display:none; }
-#app .shell.desktop-surface .record-actions [data-action="discuss-card"] { width:auto; padding-inline:7px; }
+#app .shell.desktop-surface .record-actions :is([data-action="discuss-card"],[data-action="card-insight"]) { width:auto; padding-inline:7px; font-size:12px; }
 .directory-controls :is(input,select) { min-width:0; border:1px solid #d8dfd5; border-radius:7px; background:#fff; color:inherit; font:inherit; padding:6px 9px; }
 @media(min-width:1000px) {
  .desktop-workspace-dialog.mac-conversation-detail[data-workspace-kind="conversation"] .desktop-workspace-heading { display:none; }
 }
 .shell.desktop-surface .capture .capture-save { width:auto; padding-inline:12px; white-space:nowrap; }
+/* The primary action stays at the trailing edge even when tools wrap. */
+.shell.desktop-surface .capture .capture-save { margin-inline-start:auto; }
+.inline-note-media { min-width:0; margin-top:10px; max-height:180px; overflow:auto; }
+.inline-note-media[hidden] { display:none; }
+.inline-note-media .capture-media { margin:0; padding:0; border:0; background:none; }
+.inline-note-media .capture-media-originals { margin:0; display:flex; align-items:stretch; gap:10px; overflow-x:auto; padding:2px 2px 6px; }
+.inline-note-media .capture-media-originals li { flex:0 0 156px; align-content:start; gap:5px; padding:8px; }
+.inline-note-media .capture-media-originals img { width:100%; height:86px; object-fit:contain; border-radius:5px; }
+.inline-note-media .capture-media-filename { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
+.inline-note-media .capture-media-originals a { display:none; }
+.inline-note-media .capture-media-originals button { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.inline-note-media .capture-media-originals button { min-height:28px; padding:4px 8px; border-radius:6px; font-size:11px; color:var(--secondary); }
+.inline-note-media .capture-media-status { margin:5px 0 0; font-size:11px; color:var(--secondary); }
+.shell.quick-note .inline-note-media { max-height:min(120px,30dvh); flex:none; }
+.insight-start { max-width:300px; margin:24px auto; text-align:center; }
+.insight-start h3 { font-size:17px; font-weight:600; margin:0 0 10px; }
+.insight-start p { color:var(--secondary); font-size:13px; line-height:1.6; }

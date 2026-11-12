@@ -44,7 +44,7 @@ test('Mac account work keeps the Agent, CID and attached transcript through resu
  const editor=page.getByRole('textbox',{name:'Message',exact:true});
  await editor.fill('Keep this draft under settings');
  await page.locator('.conversation-attachments summary').click();
- await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'keep-me.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1,3,255])});
+ await page.locator('.conversation-media').getByLabel('Choose original files',{exact:true}).setInputFiles({name:'keep-me.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1,3,255])});
  const original=page.getByText('keep-me.bin',{exact:true});await original.waitFor();
  await page.getByRole('button',{name:'More',exact:true}).click();await page.locator('#sidebar-more-assistant').click();
  const close=page.getByRole('dialog',{name:'Assistant settings'}).getByRole('button',{name:'Close dialog'});
