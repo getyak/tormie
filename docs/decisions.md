@@ -1,5 +1,13 @@
 # Decisions
 
+## 2026-11-12 — Quiet tag counts and nested navigation
+
+The owner requested a flomo-inspired tag directory with counts hidden by default and revealed on hover, plus a clearer second level. The shared desktop implementation uses whole-row hover, keyboard-visible counts, parent disclosure in the hash position, single-line child names and subtle hierarchy guides. Full paths remain available in search and accessible labels. Existing scoped reading, original preservation and draft continuity remain unchanged. See [implementation and verification](quiet-tag-hierarchy-2026-11-12.md); this is a local desktop presentation change.
+
+## 2026-11-12 — Quiet Mac navigation and contained collapsed footer
+
+The owner requested fewer persistent navigation controls, removal of Conversation and Account Agent from the main list, and a calmer titlebar and collapsed footer. The Mac implementation keeps capture-related entrances visible and moves secondary destinations into a keyboard-accessible More menu. Long account names cannot widen the collapsed footer, and using More or the account entrance does not expand the rail. Existing destination actions, original records and unsent drafts are retained. See [implementation and verification](macos-quiet-navigation-2026-11-12.md); this is a local Mac presentation change, not a service or iOS release.
+
 ## 2026-11-12 — Shared devices and sign-in activity
 
 The owner requested one device/presence/sign-in page and explicitly selected Web, Mac and iOS together. The implementation adds Devices to existing settings, keeps each app/browser session distinct, uses recent authenticated communication for online state, and confirms remote sign-out while keeping the current session. It does not infer location or fabricate missing legacy metadata. See [implementation and verification](devices-2026-11-12.md). Service deployment and app distribution remain separate.

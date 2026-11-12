@@ -257,15 +257,31 @@ function composerEnvelope(composer) {
   return result;
 }
 
+function closeSidebarMore(focus=false) {
+  app.sidebarMoreOpen=false;
+  const menu=$('#sidebar-more-menu');if(menu)menu.hidden=true;
+  const toggle=$('#sidebar-more-toggle');toggle?.setAttribute('aria-expanded','false');
+  if(focus)toggle?.focus({preventScroll:true});
+}
+function positionSidebarMore() {
+  if(!app.sidebarMoreOpen)return;
+  if(app.sidebarMoreOwner!==cardOwner()){closeSidebarMore();return;}
+  const menu=$('#sidebar-more-menu'),anchor=$('#sidebar-more-toggle');if(!menu||!anchor)return;
+  const rect=anchor.getBoundingClientRect(),bounds=menu.getBoundingClientRect(),margin=8;
+  menu.style.left=Math.max(margin,Math.min(rect.right+8,innerWidth-bounds.width-margin))+'px';
+  menu.style.top=Math.max(44,Math.min(rect.top,innerHeight-bounds.height-margin))+'px';
+}
 function topbar(authorized = true) {
   return `<header class="topbar ${app.sidebarOpen?'drawer-open':''}"><span class="native-window-space" aria-hidden="true"></span>${authorized && !app.quickNote ? iconButton('toggle-sidebar', 'sidebar', 'Toggle sidebar', 'id="sidebar-toggle"') : ''}${app.quickNote ? '<span class="quick-title">Quick note</span>' : !authorized ? '<span class="wordmark chrome-wordmark">Tormie</span>' : ''}<div class="titlebar-drag"></div>${authorized ? `<div class="window-actions">${iconButton('toggle-pin','pin',app.pinned ? 'Stop keeping on top' : 'Keep on top',`aria-pressed="${app.pinned}"`)}${iconButton('toggle-quick',app.quickNote ? 'expand' : 'shrink',app.quickNote ? 'Expand window' : 'Quick note',`aria-pressed="${app.quickNote}"`)}</div>` : ''}</header>`;
 }
 function sidebar() {
   const selected=app.page==='records'&&(tagNavigation.state.open||tagNavigation.state.scope)?'tags':app.page==='setup'||app.page==='profile'?'agents':app.page;
-  const pages=['records',...(app.state.account.status==='signed_in'?['conversation','account-agent','tags']:[]),'trash','agents','library','activity'];
+  const pages=['records',...(app.state.account.status==='signed_in'?['tags']:[])];
   const names={records:'Notes',conversation:'Conversation','account-agent':'Account Agent',tags:'Tags',agents:'Agents',library:'Library',activity:'Activity',trash:'Trash'};
   const symbols={trash:'trash',conversation:'conversation','account-agent':'agentSpace',tags:'hash'};
-  const navigation=pages.map(page=>desktopNavItem({id:'sidebar-nav-'+page,label:names[page],symbol:icon(symbols[page]||page,18),selected:selected===page,count:page==='records'?app.state.recordsTotal:null,attributes:'data-action="nav" data-page="'+page+'"',expanded:page==='tags'?tagNavigation.state.open:undefined,after:page==='tags'?tagNavigation.markup():''})).join('');
+  let navigation=pages.map(page=>desktopNavItem({id:'sidebar-nav-'+page,label:names[page],symbol:icon(symbols[page]||page,18),selected:selected===page,count:page==='records'?app.state.recordsTotal:null,attributes:'data-action="nav" data-page="'+page+'"',expanded:page==='tags'?tagNavigation.state.open:undefined,after:page==='tags'?tagNavigation.markup():''})).join('');
+  const secondary=[...(app.state.account.status==='signed_in'?['conversation','account-agent']:[]),'agents','library','activity','trash'];
+  navigation+=`<div class="sidebar-more"><button id="sidebar-more-toggle" data-action="toggle-sidebar-more" aria-label="More" title="More" aria-haspopup="menu" aria-controls="sidebar-more-menu" aria-expanded="${Boolean(app.sidebarMoreOpen)}">${icon('more',18)}<span>More</span></button><div id="sidebar-more-menu" class="sidebar-more-menu" role="menu" aria-label="More workspace options" ${app.sidebarMoreOpen?'':'hidden'}>${secondary.map(page=>`<button id="sidebar-more-${page}" role="menuitem" data-action="nav" data-page="${page}">${icon(symbols[page]||page,17)}<span>${names[page]}</span></button>`).join('')}<div role="separator"></div><button id="sidebar-more-host" role="menuitem" data-action="host">${icon('laptop',17)}<span>On this Mac</span></button><button id="sidebar-more-settings" role="menuitem" data-action="account">${icon('settings',17)}<span>Settings</span></button></div></div>`;
   const contacts=app.state.agents.map(item=>{
     const work=app.state.runs.findLast(run=>run.agentId===item.id&&active(run));
     const subtitle=!item.enabled?'Paused':work?agentReadiness(item,localConnection(item,app.state),app.state.runs).text:item.kind==='tormie'?'Your account':'On this Mac';
@@ -585,6 +601,7 @@ function render() {
   if(app.page==='trash')void recordTrash.open({root:$('#trash-page')});
   captureEditor.mount($('#capture-slot')||document.querySelector('.capture-dock .capture-editor'), { key: app.state.workspaceKey, generation: app.state.account.generation }, app.capture);
   sidebarLayout.attach(document.querySelector('.shell'));
+  positionSidebarMore();
   captureLayout.attach(document.querySelector('.shell'));
   inlineEditor.attach();
   discussionLayout.attach(document.querySelector('.workspace'));
@@ -610,7 +627,7 @@ function render() {
 
 function renderModal() {
   const sourceFocus=document.activeElement?.closest?.('#overlay')?document.activeElement.id:null;
-  const value = app.modal; if(value&&app.noteFilterOpen)closeNoteFilter(); if (!value) { $('#overlay').innerHTML = ''; return; }
+  const value = app.modal; if(value&&app.noteFilterOpen)closeNoteFilter(); if(value&&app.sidebarMoreOpen)closeSidebarMore(); if (!value) { $('#overlay').innerHTML = ''; return; }
   let title; let body; let footer = ''; let cls = '';
   let resultKey;
   const retainedForm = document.querySelector('#overlay form[data-cap-key]');
@@ -977,6 +994,7 @@ document.addEventListener('click', async event => {
     return;
   }
   const action = control.dataset.action;
+  if(control.closest?.('#sidebar-more-menu'))closeSidebarMore();
   if(action==='resume-inline'){inlineEditor.resume(control.dataset.id);return;}
   if(['nav','profile','account'].includes(action)&&!(action==='nav'&&control.dataset.page==='tags'))sidebarLayout.dismiss();
   try {
@@ -1017,6 +1035,7 @@ document.addEventListener('click', async event => {
     if (action === 'open-demo') { authGeneration++; const result = await api('account/demo', {}); await adoptWorkspace(result.account); }
     if (action === 'adopt-workspace') { const result = await api('account/status'); await adoptWorkspace(result.account); }
     if (action === 'oauth') await signInProvider(control.dataset.provider);
+    if(action==='toggle-sidebar-more'){if(app.sidebarMoreOpen)closeSidebarMore(true);else{app.sidebarMoreOpen=true;app.sidebarMoreOwner=cardOwner();render();$('#sidebar-more-menu [role="menuitem"]')?.focus({preventScroll:true});}return;}
     if(action==='toggle-note-filter'){if(app.noteFilterOpen)closeNoteFilter(true);else{app.noteFilterOpen=true;render();$('#note-filter-menu [aria-checked="true"]')?.focus({preventScroll:true});}return;}
     if(action==='filter-notes'){const review=control.dataset.filter==='review';clearRecordFilter();if(review){app.reviewMode=true;app.searchResult=[];app.viewRefreshing=true;}render();$('#note-filter-toggle')?.focus({preventScroll:true});if(review)await refreshView({forFilter:true});return;}
     if(action==='record-tag'){selectTag(control.dataset.recordTag);return;}
@@ -1117,10 +1136,11 @@ document.addEventListener('pointerdown',event=>{
   if(event.target.closest?.('.record-scroll')){app.returningQuickRead=false;rememberRecordScroll();}
   if(!event.target.closest?.('[data-action="record-menu"],.card-menu'))cardMenuRequest++;
   if(app.noteFilterOpen&&!event.target.closest?.('.note-filter'))closeNoteFilter();
+  if(app.sidebarMoreOpen&&!event.target.closest?.('.sidebar-more'))closeSidebarMore();
   if(event.target.closest?.('[data-action="select-mention"]')){event.preventDefault();return;}
   if(app.mentionQuery&&!event.target.closest?.('.mention-picker,[data-action="choose-recipient"]')){app.mentionQuery=null;refreshMentionPicker();}
 });
-window.addEventListener('resize',()=>{cardMenuRequest++;if(app.mentionQuery)refreshMentionPicker();requestAnimationFrame(()=>{restoreRecordScroll();scheduleRecordContinuation();});});
+window.addEventListener('resize',()=>{cardMenuRequest++;closeSidebarMore();if(app.mentionQuery)refreshMentionPicker();requestAnimationFrame(()=>{restoreRecordScroll();scheduleRecordContinuation();});});
 document.addEventListener('paste',event=>{if(event.target.id==='reply'){app.mentionQuery=null;refreshMentionPicker();}});
 document.addEventListener('keydown', event => {
   if(event.target.closest?.('.record-scroll')&&['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))app.returningQuickRead=false;
@@ -1134,6 +1154,14 @@ document.addEventListener('keydown', event => {
   }
   if (!event.target.isConnected || event.defaultPrevented) return;
   if (event.isComposing || composing || event.keyCode === 229) return;
+  if(app.sidebarMoreOpen&&event.key==='Escape'){event.preventDefault();closeSidebarMore(true);return;}
+  if(event.target.closest?.('.sidebar-more')&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
+    event.preventDefault();if(!app.sidebarMoreOpen){app.sidebarMoreOpen=true;app.sidebarMoreOwner=cardOwner();render();}
+    const items=[...document.querySelectorAll('#sidebar-more-menu [role="menuitem"]')],current=items.indexOf(document.activeElement);
+    const index=event.key==='Home'?0:event.key==='End'?items.length-1:current<0?(event.key==='ArrowUp'?items.length-1:0):(current+(event.key==='ArrowUp'?-1:1)+items.length)%items.length;
+    items[index]?.focus({preventScroll:true});return;
+  }
+  if(app.sidebarMoreOpen&&event.key==='Tab')closeSidebarMore(true);
   if(app.noteFilterOpen&&event.key==='Escape'){event.preventDefault();closeNoteFilter(true);return;}
   if(event.target.closest?.('.note-filter')&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
     event.preventDefault();const wasOpen=app.noteFilterOpen;if(!wasOpen){app.noteFilterOpen=true;render();}
@@ -1186,6 +1214,7 @@ function mediaMarkup(item) {
 }
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
+  closeSidebarMore();
   recordPageAttempt=null;recordPageFailure=null;cancelAnimationFrame(recordContinuationFrame);recordContinuationFrame=0;
   tagNavigation.reset();app.tagReturn=null;sidebarLayout.reset();discussionLayout.reset();captureLayout.reset();inlineEditor.reset();
   cardMenuRequest++;cardMenu.close();recordTrash.reset();

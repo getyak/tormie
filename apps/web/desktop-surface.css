@@ -40,12 +40,21 @@
 :is(.desktop-surface,#application.desktop-surface) .record-body p { margin:0 0 .65em; }
 :is(.desktop-surface,#application.desktop-surface) .capture { background:var(--desktop-paper); border-radius:17px; }
 :is(.desktop-surface,#application.desktop-surface) .capture-footer { display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-width:0; }
-:is(.desktop-surface,#application.desktop-surface) .capture-tools { display:flex; align-items:center; gap:8px; flex-shrink:0; }
-:is(.desktop-surface,#application.desktop-surface) .capture-tools button { display:grid; place-items:center; width:25px; height:28px; padding:0; border:0; background:transparent; color:#87947a; border-radius:6px; }
+:is(.desktop-surface,#application.desktop-surface) .capture-tools { display:flex; align-items:center; gap:4px; flex-shrink:0; margin-inline-start:-6px; }
+:is(.desktop-surface,#application.desktop-surface) .capture-tools button { display:grid; place-items:center; width:30px; height:34px; padding:0; border:0; background:transparent; color:#87947a; border-radius:6px; line-height:1; }
 :is(.desktop-surface,#application.desktop-surface) .capture-tools button:hover { background:#edf2e6; color:#567046; }
 :is(.desktop-surface,#application.desktop-surface) .capture-tools svg { width:18px; height:18px; }
+:is(.desktop-surface,#application.desktop-surface) .capture-tools [data-action="insert-mention"] { font-size:18px; }
 :is(.desktop-surface,#application.desktop-surface) .capture-save { display:grid; place-items:center; min-width:44px; height:34px; border:0; border-radius:10px; background:#7a9e61; color:#fff; }
 :is(.desktop-surface,#application.desktop-surface) .capture-save:disabled { background:#edf1e6; color:#a3ad98; }
+/* Mac capture shares the control rhythm after the writing imports have loaded. */
+.shell.desktop-surface[data-capture-layout="fluid"] .capture { padding:20px 22px 18px; }
+.shell.desktop-surface[data-capture-layout="fluid"] .capture-footer { margin-top:12px; padding-block:8px 0; box-shadow:none; }
+.shell.desktop-surface #capture-routing:empty { display:none; }
+.shell.desktop-surface[data-capture-position="pinned"] .capture-footer .search { height:34px; padding-block:0; }
+.shell.desktop-surface[data-capture-position="pinned"] .capture-footer .search input { height:18px; padding:0; line-height:18px; }
+.shell.desktop-surface .capture-footer #capture-recipient { height:34px; min-height:34px; max-width:150px; padding-block:0; line-height:18px; box-shadow:none; }
+@media(max-width:600px) { .shell.desktop-surface[data-capture-layout="fluid"] .capture { padding:16px 16px 16px; } }
 :is(.desktop-surface,#application.desktop-surface) button:focus-visible { outline:1.5px solid #6a8557; outline-offset:2px; }
 /* Browser binding retains its existing account-owned composers and alert/recovery nodes. */
 #application.connected-workspace.desktop-surface { height:100dvh; min-height:0; max-width:none; width:100%; margin:0; padding:0; display:grid; overflow:hidden; background:var(--desktop-canvas); }
