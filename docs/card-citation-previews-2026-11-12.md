@@ -22,4 +22,24 @@ The bundled Card insight instructions and host prompts describe this format. Exi
 
 The shared Markdown renderer, Mac conversation/result reader, shared Web conversation, streaming assistant-ui replies, expanded record results, independent result reader and previous-Agent conversation all use the same citation and preview behavior. This is a desktop browser/WebView interaction; no SwiftUI iOS interface or physical-device acceptance is implied.
 
-Synthetic acceptance covers many inline links without prefetch, exact-version/layer/hash admission, safe original text, keyboard dismissal/focus restoration, narrow viewports, scrolling dialog hit-testing, cancelled/late-account responses and preservation of unsent drafts. Provider, installed-app and publication evidence is recorded below after delivery checks complete.
+Synthetic acceptance covers many inline links without prefetch, exact-version/layer/hash admission, safe original text, keyboard dismissal/focus restoration, narrow viewports, scrolling dialog hit-testing, cancelled/late-account responses and preservation of unsent drafts.
+
+## Daily Mac delivery verified November 13
+
+[PR #68](https://github.com/getyak/tormie/pull/68) carries this implementation. The owner's existing `~/Applications/Tormie.app` was updated and restarted with its original runtime configuration, native executable code and quiet-navigation overlay preserved. Thirteen reviewed runtime resources match the candidate manifest; deep/strict signature verification passed. The previous application and quiescent local state remain available privately for rollback. All 5,063 originals present before the first activation retain their exact text and content versions; the new synthetic acceptance card is separate.
+
+Fresh native and server identity checks matched the registered dedicated test account before creating that explicitly synthetic card. The existing Codex contact retained its original eight tools, current-card scope and selected insight Skill. Its normal insight generated two canonical source links. A separate explicit acceptance request performed a real `tormie_notes_read` and generated three nearby links to the correct saved version. The installed application's own HTTP surface and shipped assets were then exercised in WebKit: hover returned the exact original, Open cited version showed that same text, and the unsent draft remained intact. These two deliberate source reads succeeded without dispatching another model request. Collection saving still lacks automatic approval and retains its separate review.
+
+The installed check caught a request-contract mismatch that browser-only fixtures had accepted: selected scope permits record ID/version only. Both preview clients now keep coordinate/hash in the read arguments while narrowing scope with record ID/version. A real `CardToolRoutes.scope` and `CardTools.execute` regression covers original and transcript layers, hash mismatch rejection and the unchanged scope contract. No service permission rule was loosened.
+
+Final verification:
+
+- `npm run check` passed.
+- Complete `npm test`: 1,107 tests, 1,106 passed, zero failed and one existing owner-private-overlay environment skip.
+- Focused Mac coverage: 89 passed; separate capture regressions: 25 passed.
+- Final scope-contract and affected browser/Mac HTTP checks: 67 passed.
+- Actual installed Codex/provider and shipped WebKit hover/open/draft acceptance passed. Synthetic browser cases also exercised eight distinct card versions and 90 inline references without prefetch.
+
+Two prompt-budget regressions found during the full run were corrected by loading detailed citation instructions only for source analysis. The existing input, tool-loop and feedback-context budgets remain unchanged. Final source checks passed after that correction and the scope-contract fix.
+
+Hosted Actions were skipped to preserve the owner's zero-cost CI policy. This delivery updates the daily Mac application and shared Web/service source; it does not claim a shared-service/Web deployment, native iOS release, physical-device interaction or private-history model dispatch. Installed acceptance used a WebKit browser against the native-owned helper and actual shipped resources, not a claim of manual pointer testing inside the Cocoa window. Private receipts, resource manifests and synthetic screenshots remain outside Git.
