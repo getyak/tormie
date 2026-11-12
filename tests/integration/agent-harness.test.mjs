@@ -16,7 +16,7 @@ import { importFlomo } from '../../packages/importer/index.mjs';
 const exec = promisify(execFile);
 // A contract fixture, deliberately distinct from the real gateway acceptance
 // suite. This account and every source below are synthetic.
-async function mockApi(t, { attestedHistory = false, dropFirstImportResponse = false, tokenScopes = ['records:read', 'messages:read'] } = {}) {
+async function mockApi(t, { attestedHistory = false, dropFirstImportResponse = false, tokenScopes = ['records:read', 'messages:read'], run = null } = {}) {
   const notes = new Map(); const bySource = new Map(); const assets = new Map();
   const conversations = new Map(); const messages = []; const versions = new Map();
   const user = { id: randomUUID(), email: 'synthetic@example.invalid' };
@@ -74,6 +74,7 @@ async function mockApi(t, { attestedHistory = false, dropFirstImportResponse = f
     }
     if (path === '/conversations' && req.method === 'POST') { const conversation = { id: randomUUID(), title: body.title ?? 'With Tormie' }; conversations.set(conversation.id, conversation); return send({ conversation }); }
     if (path === '/conversations') return send({ conversations: [...conversations.values()] });
+    if (path.startsWith('/runs/') && run) return send({ run });
     if (['/messages', '/agent/run'].includes(path) && req.method === 'POST') { const message = { ...body, id: randomUUID(), role: 'user' }; messages.push(message); return send({ message, run: { id: randomUUID(), status: path === '/agent/run' ? 'pending' : 'not_requested' } }); }
     if (path === '/messages') {
       const list = messages.filter(m => m.conversation_id === url.searchParams.get('conversation_id'));
@@ -208,6 +209,24 @@ test('MCP agent advertisement requires read and write message scopes and source 
       assert.equal(result.isError, true);
       assert.ok(!api.requests.some(request => request.path === '/messages' && request.method === 'POST'));
     }
+  }
+});
+test('MCP run polling never reuses unvalidated reply or error text through a broader upstream token', async t => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const run={id:randomUUID(),conversation_id:randomUUID(),message_id:randomUUID(),status:'complete',kind:'conversation',attempt:1,
+    partial_text:'SYNTHETIC_PRIVATE_HISTORY_FROM_REVOKED_MEMORY',error:{code:'synthetic_failure',message:'SYNTHETIC_PRIVATE_PROVIDER_ERROR',retryable:false}};
+  for(const scopes of ['agent:run','agent:run,messages:read,records:read,space:read']){
+    const api=await mockApi(t,{run,tokenScopes:['agent:run','messages:read','records:read','space:read']});
+    const transport=new StdioClientTransport({command:process.execPath,args:[resolve('packages/mcp/index.mjs')],env:{...process.env,TORMIE_API_URL:api.baseUrl,TORMIE_TOKEN:'tmk_synthetic_scoped',TORMIE_MCP_SCOPES:scopes},stderr:'pipe'});
+    const client=new Client({name:'synthetic-run-evidence',version:'1.0.0'});t.after(()=>client.close());await client.connect(transport);
+    const result=await client.callTool({name:'tormie_runs_read',arguments:{id:run.id}});
+    assert.equal(result.isError,undefined);
+    assert.doesNotMatch(JSON.stringify(result),/SYNTHETIC_PRIVATE_/);
+    const data=result.structuredContent.data;
+    assert.equal(data.run.status,'complete');assert.equal(data.run.message_id,run.message_id);
+    assert.equal(data.run.partial_text,'');assert.equal(data.run.partial_text_available,false);
+    assert.equal(data.run.conversation_id,run.conversation_id);
   }
 });
 test('MCP bounds multilingual originals and version reads with reachable code-point chunks and actual cursors', async t => {

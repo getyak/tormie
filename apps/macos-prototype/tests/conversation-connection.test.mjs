@@ -94,3 +94,31 @@ test('local exact Unicode ranges distinguish a final excerpt from whole input an
  assert.throws(()=>validateLocalReference(store,{...result,length:4}));
  await assert.rejects(()=>invoke('local-conversations',{...target,offset:6}),e=>e.code==='invalid_excerpt_range');
 });
+test('fresh-context answers use their own runtime generation without changing retained history',async()=>{
+ const {store}=await fixture();
+ const {readLocalConversationTool,validateLocalReference}=await import('../local-conversation-reader.mjs');
+ const thread=store.data.threads[0];
+ const legacy={id:'legacy-run',threadId:thread.id,status:'completed',text:'Retired account-history answer',toolRequests:[{status:'completed',connectionId:'account-conversations'}]};
+ const fresh={id:'fresh-run',threadId:thread.id,runtimeGeneration:1,status:'completed',text:'Clean answer from a fresh context',toolRequests:[]};
+ const later={id:'later-run',threadId:thread.id,runtimeGeneration:2,status:'completed',text:'Later protected answer',toolRequests:[{status:'completed',connectionId:'account-conversations'}]};
+ thread.runtimeGeneration=2;thread.runtimeMessageStart=4;
+ thread.messages=[
+  {id:'legacy-question',role:'user',text:'Earlier question',runId:legacy.id},
+  {id:'legacy-answer',role:'assistant',text:legacy.text,runId:legacy.id},
+  {id:'fresh-question',role:'user',text:'Fresh question',runId:fresh.id},
+  {id:'fresh-answer',role:'assistant',text:fresh.text,runId:fresh.id},
+  {id:'later-question',role:'user',text:'Later question',runId:later.id},
+  {id:'later-answer',role:'assistant',text:later.text,runId:later.id}
+ ];
+ store.data.runs.push(legacy,fresh,later);
+ const preserved=structuredClone(store.data);
+ const read=id=>readLocalConversationTool(store,'tormie_conversations_read',{conversation_id:thread.id,message_id:id}).messages[0];
+ const answer=read('fresh-answer');
+ assert.equal(answer.evidence_state,'eligible');assert.equal(answer.text,fresh.text);
+ assert.doesNotThrow(()=>validateLocalReference(store,{...answer,length:Array.from(answer.text).length}));
+ assert.equal(read('legacy-answer').evidence_state,'ineligible');
+ assert.equal(read('later-answer').evidence_state,'ineligible');
+ assert.deepEqual(store.data,preserved);
+ fresh.toolRequests=[{status:'completed',connectionId:'account-conversations'}];
+ assert.equal(read('fresh-answer').evidence_state,'ineligible','the target generation must still enforce its own evidence boundary');
+});

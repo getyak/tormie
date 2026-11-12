@@ -101,9 +101,11 @@ export function messagesPage(page, limit, supportsEvidence) {
 }
 export function runSummary(run) {
   if (!run) return run;
-  const text = clip(run.partial_text, 1000);
   const metrics = Object.fromEntries(Object.entries(run.metrics || {}).filter(([, value]) => typeof value === 'number' && Number.isFinite(value) || typeof value === 'boolean').slice(0, 24));
-  return { id: field(run.id, 80), status: field(run.status, 32), message_id: field(run.message_id, 80), kind: field(run.kind, 32), attempt: run.attempt, partial_text: text.text, partial_text_truncated: text.truncated, error: run.error ? { code: field(run.error.code, 80), message: field(run.error.message, 240), retryable: Boolean(run.error.retryable) } : null, metrics };
+  // Raw run previews have no current model-evidence attestation. This also
+  // protects callers whose local MCP grants are narrower than their API token.
+  // Read the completed message through the guarded, scope-aware history route.
+  return { id: field(run.id, 80), conversation_id: field(run.conversation_id, 80), status: field(run.status, 32), message_id: field(run.message_id, 80), kind: field(run.kind, 32), attempt: run.attempt, partial_text: '', partial_text_truncated: Boolean(run.partial_text), partial_text_available: false, error: run.error ? { code: field(run.error.code, 80), retryable: Boolean(run.error.retryable) } : null, metrics };
 }
 export function conversationSummary(conversation) {
   const title = clip(conversation.title, 160);

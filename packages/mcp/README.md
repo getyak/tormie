@@ -48,7 +48,7 @@ revocation are enforced by the backend on every request.
 | `tormie_conversations_list` | `messages:read` | Conversation list |
 | `tormie_messages_list` | `messages:read` | Up to 10 message/source previews |
 | `tormie_message_react` | `messages:read`, `messages:write`, `agent:run` | Explicit assistant reaction, separate from the original |
-| `tormie_runs_read` | `agent:run` | Actual run state |
+| `tormie_runs_read` | `agent:run` | Actual run state and saved message/conversation IDs; reply and provider error text are omitted. Read answers through the evidence-checked message tools with their separate grants. |
 | `tormie_conversations_create` | `messages:write` | Intentional conversation create |
 | `tormie_messages_create` | `messages:write` | Durable message, no AI request |
 | `tormie_feedback` | `feedback:read` or `feedback:write` | One tool: local draft, exact-confirmed file, on-demand check |

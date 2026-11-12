@@ -32,8 +32,9 @@ function sourcesFor(store,thread,entry,visited=new Set()){
  if(run?.status!=='completed'||entry.message.text!==run.text)throw failure();
  // Pi sessions retain earlier tool results. Legacy non-history receipts cannot
  // prove the inputs to a later answer. Keep those messages visible in the UI.
+ // Fresh contexts retire those inputs; validate the target answer's generation.
  const priorIDs=new Set(thread.messages.slice(0,entry.index+1).map(m=>m.runId));
- for(const prior of store.data.runs.filter(r=>r.threadId===thread.id&&priorIDs.has(r.id))){
+ for(const prior of store.data.runs.filter(r=>r.threadId===thread.id&&(r.runtimeGeneration||0)===(run.runtimeGeneration||0)&&priorIDs.has(r.id))){
   if((prior.toolRequests||[]).some(req=>req.status==='completed'&&req.connectionId!=='local-conversations'))throw failure();
   for(const activity of prior.activity||[]){
    if(activity.label!=='Reading context')continue;
