@@ -16,8 +16,8 @@ async function fixture(t, fetchImpl){
  const owner=app.store.createUser('owner@example.invalid','synthetic-password').id;
  const peer=app.store.createUser('peer@example.invalid','synthetic-password').id;
  const token=app.store.issueSession(owner).token;
- async function request(path,method='GET',body,auth=token,key=randomUUID()){
-  const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json','Idempotency-Key':key},body:body && JSON.stringify(body)});
+ async function request(path,method='GET',body,auth=token,key=randomUUID(),extraHeaders={}){
+  const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,headers:{...extraHeaders,Authorization:'Bearer '+auth,'Content-Type':'application/json','Idempotency-Key':key},body:body && JSON.stringify(body)});
   return {status:r.status,...await r.json()};
  }
  return {app,owner,peer,token,request};
@@ -350,4 +350,142 @@ test('conversation search cannot reintroduce an excluded first-turn source throu
  const search=f.app.conversationTools.execute(f.owner,'tormie_conversations_search',{query:'SENSITIVE_SYNTHETIC_FIRST_TURN'},{context});
  assert.deepEqual(search.matches,[]);
  assert.equal((await f.request('/messages?conversation_id='+card.id)).conversation.title,'SENSITIVE_SYNTHETIC_FIRST_TURN');
+});
+
+async function waitingCollection(t,removeBeforeSend=false){
+ let argumentsForSave;const bodies=[];
+ const name='tormie_collection_save';
+ const f=await fixture(t,async(_url,options)=>{
+  bodies.push(JSON.parse(options.body));
+  const step=bodies.length;
+  if(step>2)return response('Fresh synthetic answer');
+  const call=step===1?['search_tools',{query:name}]:[name,argumentsForSave];
+  return Response.json({choices:[{finish_reason:'tool_calls',message:{tool_calls:[{id:randomUUID(),type:'function',function:{name:call[0],arguments:JSON.stringify(call[1])}}]}}]});
+ });
+ const ref=record(f,'Synthetic reviewed source');
+ const topic=asserted(await f.request('/conversations','POST',{kind:'topic',sources:[ref]}),201).conversation;
+ const path='/conversations/'+topic.id+'/context';
+ const remove=()=>f.request(path,'PATCH',{expected_revision:1,sources:[]});
+ if(removeBeforeSend)asserted(await remove(),200);
+ argumentsForSave={title:'Reviewed collection',reviewed:true,draft:{refs:[ref]},expected_revision:0};
+ f.app.cardTools.save(f.owner,'tormie',{expected_generation:0,enabled:true,tools:[name],allow_collection_save:true,scope:{kind:'library'}},randomUUID());
+ const sent=asserted(await f.request('/messages','POST',{text:'Review these records',conversation_id:topic.id},f.token,randomUUID(),{'x-tormie-chat-tools':'1'}),201);
+ let pending;
+ for(let i=0;i<500;i++){
+  pending=f.app.runs.get(f.owner,sent.run.id);
+  if(pending.status==='awaiting_approval')break;
+  await new Promise(resolve=>setTimeout(resolve,10));
+ }
+ assert.equal(pending.status,'awaiting_approval',JSON.stringify(pending.error));
+ const requestID=pending.tool_requests[0].id;
+ const decide=(key=randomUUID())=>f.request('/runs/'+pending.id+'/tools/'+requestID+'/decision','POST',{approved:true},f.token,key);
+ const outcomes=()=>[
+  'SELECT count(*) n FROM card_collections WHERE user_id=?',
+  'SELECT count(*) n FROM card_collection_revisions WHERE user_id=?',
+  "SELECT count(*) n FROM changes WHERE user_id=? AND entity='collection'",
+  "SELECT count(*) n FROM receipts WHERE user_id=? AND route='card:collection:save'"
+ ].map(sql=>f.app.store.db.prepare(sql).get(f.owner).n);
+ return {f,topic,remove,decide,pending,bodies,outcomes};
+}
+
+test('stale approval terminalizes the run and releases the conversation for a fresh send',async t=>{
+ const {f,topic,remove,decide,pending,bodies,outcomes}=await waitingCollection(t);
+ asserted(await remove(),200);
+ const decision=asserted(await decide('stale-decision'),200).run;
+ assert.equal(decision.status,'failed');assert.equal(decision.error.code,'context_revision_conflict');
+ assert.equal(decision.error.retryable,false);assert.equal(decision.tool_requests[0].status,'cancelled');
+ assert.deepEqual((await decide('stale-decision')).run,decision);
+ assert.equal(f.app.runs.get(f.owner,pending.id).message_id,null);
+ assert.equal(bodies.length,2);assert.deepEqual(outcomes(),[0,0,0,0]);
+ const next=asserted(await f.request('/messages','POST',{conversation_id:topic.id,text:'Fresh question'}),201);
+ assert.equal((await terminal(f,next.run.id)).status,'complete');assert.equal(bodies.length,3);
+});
+
+test('an approved collection cannot write excluded references or create an operation receipt',async t=>{
+ const {f,decide,pending,bodies,outcomes}=await waitingCollection(t,true);
+ asserted(await decide(),200);
+ const finished=await terminal(f,pending.id);
+ assert.deepEqual(outcomes(),[0,0,0,0]);assert.equal(bodies.length,2);
+ const events=f.app.store.sync(f.owner,'0',100).changes.filter(c=>c.entity==='run'&&c.id===pending.id);
+ assert.ok(events.every(e=>!e.data.tool_requests.some(r=>r.status==='dispatching')));
+ assert.equal(finished.status,'failed');assert.equal(finished.error.code,'context_evidence_excluded');
+ assert.equal(finished.tool_requests[0].status,'failed');assert.equal(finished.tool_requests[0].result,undefined);
+});
+
+test('a committed collection remains a confirmed operation when a later check withholds model evidence',async t=>{
+ const {f,topic,decide,pending,bodies,outcomes}=await waitingCollection(t);
+ const executor=f.app.cardTools.executor,real=executor.execute.bind(executor);
+ executor.execute=(...args)=>{
+  const result=real(...args);
+  f.app.store.receipt(f.owner,'fixture:edit',randomUUID(),{},()=>f.app.agents.contexts.replace(f.owner,topic,{expected_revision:1,sources:[]}));
+  return result;
+ };
+ asserted(await decide(),200);
+ const finished=await terminal(f,pending.id);
+ assert.deepEqual(outcomes(),[1,1,1,1]);assert.equal(bodies.length,2);
+ assert.equal(finished.status,'failed');assert.equal(finished.error.code,'context_revision_conflict');
+ assert.equal(finished.tool_requests[0].status,'complete');
+ assert.equal(finished.tool_requests[0].evidence_withheld,true);assert.equal(finished.tool_requests[0].result,undefined);
+});
+
+test('restricted sync redacts inherited Space record evidence on message and run changes with an empty Memory manifest',async t=>{
+ const f=await fixture(t,async()=>response('Synthetic answer'));
+ const ref=record(f,'Space-dependent synthetic source');
+ saveSpace(f,{prompt:'Answer concisely',memory:[]});
+ const initial=asserted(await f.request('/messages','POST',{text:'Read this',sources:[ref]}),201);
+ assert.equal((await terminal(f,initial.run.id)).status,'complete');
+ const follow=asserted(await f.request('/messages','POST',{text:'Continue',conversation_id:initial.conversation.id}),201);
+ const result=await terminal(f,follow.run.id);
+ assert.equal(result.status,'complete');assert.deepEqual(result.memory_manifest,[]);
+ assert.ok(result.history_sources.some(s=>s.record_id===ref.record_id));
+ const cursor='/sync?cursor=0&limit=100';
+ const narrow=f.app.store.issueSession(f.owner,{kind:'api',scopes:['messages:read','records:read']}).token;
+ async function check(){
+  const restricted=asserted(await f.request(cursor,'GET',null,narrow),200);
+  for(const [entity,id] of [['message',result.message_id],['run',result.id]]){
+   const change=restricted.changes.findLast(c=>c.entity===entity && c.id===id);
+   assert.deepEqual(change.data.history_sources,[],entity);assert.equal(change.data.history_sources_redacted,true);
+  }
+ }
+ await check();
+ // Queued sync events from earlier builds lack the run projection flag.
+ f.app.store.db.prepare("UPDATE changes SET data=json_remove(data,'$.context_requires_space') WHERE entity='run' AND id=?").run(result.id);
+ await check();
+});
+
+test('a fresh Send releases a stale unreviewed approval even if the owner never opens its decision',async t=>{
+ const {f,topic,remove,pending,bodies,outcomes}=await waitingCollection(t);
+ asserted(await remove(),200);
+ const next=asserted(await f.request('/messages','POST',{conversation_id:topic.id,text:'Fresh question'}),201);
+ assert.equal((await terminal(f,next.run.id)).status,'complete');
+ assert.equal(f.app.runs.get(f.owner,pending.id).error.code,'context_revision_conflict');
+ assert.equal(bodies.length,3);assert.deepEqual(outcomes(),[0,0,0,0]);
+});
+
+test('an interrupted collection with a durable receipt stays confirmed on cancellation and recovery',async t=>{
+ const {f,decide,pending,bodies,outcomes}=await waitingCollection(t);
+ const executor=f.app.cardTools.executor,real=executor.execute.bind(executor);
+ let beforePublication;
+ executor.execute=(...args)=>{
+  const result=real(...args);
+  beforePublication=f.app.runs.owned(f.owner,pending.id);
+  f.app.runs.cancel(f.owner,pending.id);
+  return result;
+ };
+ asserted(await decide(),200);
+ for(let i=0;i<500&&!beforePublication;i++)await new Promise(resolve=>setTimeout(resolve,10));
+ const cancelled=f.app.runs.get(f.owner,pending.id);
+ assert.equal(cancelled.status,'cancelled');assert.equal(cancelled.tool_requests[0].status,'complete');assert.equal(cancelled.tool_requests[0].evidence_withheld,true);
+ // Reopen the exact persisted in-flight state that existed just after commit.
+ await f.app.runs.close();
+ f.app.store.db.prepare('UPDATE runs SET input=?,status=?,lease=? WHERE id=?').run(beforePublication.input,beforePublication.status,beforePublication.lease,pending.id);
+ const {RunService}=await import('../../server/runs.mjs');
+ const recovered=new RunService({store:f.app.store,agents:f.app.agents,cardTools:f.app.cardTools,config:f.app.config,fetchImpl:async()=>assert.fail('No repeated dispatch')});
+ try{
+  recovered.start();
+  const done=recovered.get(f.owner,pending.id);
+  assert.equal(done.status,'failed');assert.equal(done.error.code,'tool_evidence_withheld');
+  assert.equal(done.tool_requests[0].status,'complete');assert.equal(done.tool_requests[0].result,undefined);
+ }finally{await recovered.close();}
+ assert.deepEqual(outcomes(),[1,1,1,1]);assert.equal(bodies.length,2);
 });

@@ -556,13 +556,17 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (path === '/sync' && method === 'GET') {
       scope(session, 'records:read');scope(session, 'messages:read');
       const result=store.sync(user,url.searchParams.get('cursor')||'0',url.searchParams.get('limit'));
-      result.changes=result.changes.map(change=>['message','run'].includes(change.entity)?{...change,data:provenanceView(session,change.data)}:change);
       if(session.kind==='api')result.changes=result.changes.map(change=>{
+        if(change.entity==='message')return {...change,data:provenanceView(session,change.data)};
         if(change.entity!=='run')return change;
         const row=store.db.prepare('SELECT input FROM runs WHERE id=? AND user_id=?').get(change.id,user);
-        if(!(row&&JSON.parse(row.input).tools_authorized)&&!change.data?.tool_requests?.length)return change;
+        const input=row?JSON.parse(row.input):null;
         const data=change.data||{};
-        return {...change,data:{id:change.id,agent_id:data.agent_id,conversation_id:data.conversation_id,status:data.status,tool_activity_redacted:true}};
+        if(input?.tools_authorized||data.tool_requests?.length)
+          return {...change,data:{id:change.id,agent_id:data.agent_id,conversation_id:data.conversation_id,status:data.status,tool_activity_redacted:true}};
+        // Previously stored run changes can predate the provenance flag.
+        const projected=input?.context_requires_space?{...data,context_requires_space:true}:data;
+        return {...change,data:provenanceView(session,projected)};
       });
       // Redaction never changes the page cursor or hides sequence advancement.
       return json(response,200,result);

@@ -99,6 +99,11 @@ export class CardToolRoutes {
     }
     return true;
   }
+  hasCommittedSave(user,name,key,args) {
+    if(name!==WRITE_TOOL)return false;
+    try{return !!this.store.lookupReceipt(user,'card:collection:save',key,args);}
+    catch(error){if(error.code==='idempotency_mismatch')return false;throw error;}
+  }
   retainedSources(user,args,result) {
     const sources=new Map();
     for(const ref of evidenceRefs([args,result])){

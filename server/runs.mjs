@@ -25,7 +25,7 @@ class RunFailure extends Error {
 const failure = (code, message, retryable = false) => new RunFailure(code, message, retryable);
 function publicRun(row) {
   const input=JSON.parse(row.input);
-  return { context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  return { ...(input.context_requires_space?{context_requires_space:true}:{}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 function abortable(promise, signal) {
   if (signal.aborted) return Promise.reject(failure('aborted', 'The run was interrupted.'));
@@ -138,8 +138,9 @@ export class RunService {
     this.store.transaction(() => {
       for (const row of this.store.db.prepare("SELECT * FROM runs WHERE status IN ('running','pending')").all()) {
         const input = JSON.parse(row.input);
-        if (reconcileToolDispatch(input)) {
-          this.store.db.prepare("UPDATE runs SET input=?,status='failed',lease=NULL,error=?,updated_at=? WHERE id=?").run(json(input),json({code:'tool_outcome_uncertain',message:'The external tool outcome is uncertain. Inspect the service before requesting another call.',retryable:false}),now(),row.id);
+        const interrupted=reconcileToolDispatch(this,row,input);
+        if (interrupted) {
+          this.store.db.prepare("UPDATE runs SET input=?,status='failed',lease=NULL,error=?,updated_at=? WHERE id=?").run(json(input),json(interrupted),now(),row.id);
           this.store.event(row.user_id,'run',row.id,this.get(row.user_id,row.id)); continue;
         }
         if (row.status !== 'running') continue;
@@ -202,9 +203,12 @@ export class RunService {
   requireAllowed(input,sources,history=[]) {
     if(!contextAllows(input,sources,history))throw failure('context_evidence_excluded','This evidence was removed from the discussion. Review the context before sending.');
   }
-  sources(row, input) {
+  checkContextRevision(row,input) {
     const revision=this.store.db.prepare('SELECT revision FROM conversation_contexts WHERE user_id=? AND conversation_id=?').get(row.user_id,row.conversation_id)?.revision??1;
     if(revision!==(input.context_revision??1))throw failure('context_revision_conflict','The conversation context changed. Review it and send again.');
+  }
+  sources(row,input) {
+    this.checkContextRevision(row,input);
     this.requireAllowed(input,[...(input.sources||[]),...(input.context_sources||[]),...(input.space_references||[]),...(input.conversation_record_sources||[]),...(input.card_record_sources||[])],input.conversation_sources);
     try {
       const validated = this.store.validateSources(row.user_id, input.sources);
@@ -592,7 +596,7 @@ export class RunService {
     } catch (error) {
       if (this.closed) return;
       let safe;
-      if (error instanceof Fault && error.code === 'tool_outcome_uncertain') safe = failure(error.code,error.message);
+      if (error instanceof Fault && ['tool_evidence_withheld','tool_outcome_uncertain'].includes(error.code)) safe = failure(error.code,error.message);
       else if (controller.signal.aborted && controller.signal.reason === 'timeout') safe = failure('provider_timeout', 'The model reply timed out. Your original is saved.', true);
       else if (controller.signal.aborted) return;
       else if (error instanceof RunFailure) safe = error;
@@ -788,9 +792,9 @@ export class RunService {
     if (!['pending', 'running','awaiting_approval'].includes(before.status)) return publicRun(before);
     const result = this.store.transaction(() => {
       const input = JSON.parse(before.input);
+      reconcileToolDispatch(this,before,input,'This run was cancelled after dispatch. Inspect the service to confirm its external outcome.');
       for (const request of input.tool_state?.requests || []) {
-        if(request.status === 'dispatching') { request.status='uncertain';request.error='This run was cancelled after dispatch. Inspect the service to confirm its external outcome.'; }
-        else if(['awaiting_approval','approved'].includes(request.status)) { request.status='cancelled';request.error='This run was cancelled before the tool was dispatched.'; }
+        if(['awaiting_approval','approved'].includes(request.status)) { request.status='cancelled';request.error='This run was cancelled before the tool was dispatched.'; }
       }
       this.store.db.prepare("UPDATE runs SET input=?,status='cancelled',lease=NULL,error=NULL,updated_at=? WHERE id=? AND user_id=? AND status IN ('pending','running','awaiting_approval')").run(json(input), now(), id, user);
       const run = this.get(user, id);

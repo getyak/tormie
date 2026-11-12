@@ -12,7 +12,7 @@ const MAX_CALLS = 8;
 const MAX_TOOLS = 8;
 export const searchTool = { type: 'function', function: { name: 'search_tools', description: 'Find relevant tools in services connected to this agent. This only discovers tools; it never executes them or grants permission.', parameters: { type: 'object', properties: { query: { type: 'string', maxLength: 500 }, limit: { type: 'integer', minimum: 1, maximum: 5 } }, required: ['query'], additionalProperties: false } } };
 export function publicToolRequests(input) {
-  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error }) => ({ id, connection_id, service, tool, arguments: args, status, ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
+  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, evidence_withheld }) => ({ id, connection_id, service, tool, arguments: args, status, ...(evidence_withheld?{evidence_withheld:true}:{}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
 }
 function assistantToolTurn(calls, text) {
   const reasoning = calls.reasoning_content;
@@ -41,6 +41,17 @@ function interruptible(promise, signal) {
     signal.addEventListener('abort', abort, { once: true });
     Promise.resolve(promise).then(result => { signal.removeEventListener('abort', abort); resolve(result); }, error => { signal.removeEventListener('abort', abort); reject(error); });
   });
+}
+// A local collection receipt is authoritative even if the later model-evidence
+// checks fail. Never send the withheld result to the next provider turn.
+function confirmWithheldSave(service,row,request) {
+  if(request.connection_id!==CARD_CONNECTION_ID ||
+    !service.cardTools?.hasCommittedSave(row.user_id,request.tool,`${row.id}:${request.id}`,request.arguments))return false;
+  request.status='complete';
+  request.evidence_withheld=true;
+  delete request.result;
+  delete request.error;
+  return true;
 }
 export class RunTools {
   constructor(service, row, input) {
@@ -179,11 +190,15 @@ export class RunTools {
     // A revoked automatic grant must become a visible request again.
     if (request.automatic && !policy.auto_approved) { request.status = 'awaiting_approval'; delete request.automatic; this.persist('awaiting_approval'); return; }
     if (signal.aborted || !this.service.current(this.row)) return;
-    request.status = 'dispatching'; this.persist();
     try {
       const history=request.connection_id===CONVERSATION_CONNECTION_ID;
       const firstParty = history||request.connection_id === CARD_CONNECTION_ID;
       const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true };
+      if(request.connection_id===CARD_CONNECTION_ID){
+        const explicit=this.service.cardTools.retainedSources(this.row.user_id,request.arguments);
+        this.service.requireAllowed(this.input,explicit);
+      }
+      request.status='dispatching';this.persist();
       const result = await interruptible(history
         ? this.service.conversationTools.execute(this.row.user_id,request.tool,invocation.arguments,{generation:request.generation,context:this.input,fence:{conversation_id:this.row.conversation_id,sequence:this.input.message_sequence}})
         : firstParty
@@ -203,6 +218,11 @@ export class RunTools {
       this.state.turns.push(quotedResult(request)); this.persist();
     } catch (error) {
       if (!this.service.current(this.row)) return;
+      if(confirmWithheldSave(this.service,this.row,request)){
+        this.persist();
+        if(['context_revision_conflict','context_evidence_excluded','source_unavailable'].includes(error.code))throw error;
+        fail(409,'tool_evidence_withheld','The reviewed collection was saved. Its result is no longer eligible for this reply.');
+      }
       if([CONVERSATION_CONNECTION_ID,CARD_CONNECTION_ID].includes(request.connection_id) &&
         ['context_revision_conflict','context_evidence_excluded','source_unavailable'].includes(error.code)){
         request.status='failed';request.error=error.message;this.persist();throw error;
@@ -227,6 +247,20 @@ export class RunTools {
     }
   }
 }
+function expireApproval(service,row,input,error){
+  for(const request of input.tool_state.requests){
+    if(request.status!=='awaiting_approval')continue;
+    request.status='cancelled';
+    request.error='The conversation context changed before this tool was dispatched.';
+  }
+  input.tool_state.resume=false;
+  const outcome={code:error.code,message:error.message,retryable:false};
+  service.store.db.prepare("UPDATE runs SET input=?,status='failed',lease=NULL,error=?,partial_text='',updated_at=? WHERE id=? AND user_id=? AND status='awaiting_approval'")
+    .run(JSON.stringify(input),JSON.stringify(outcome),stamp(),row.id,row.user_id);
+  const run=service.get(row.user_id,row.id);
+  service.store.event(row.user_id,'run',row.id,run);
+  return run;
+}
 export function decideRunTool(service, user, runID, requestID, approved, key, sessionHash) {
   if (typeof approved !== 'boolean') fail(400, 'invalid_tool_decision', 'Choose approve or decline for this tool request.');
   const before = service.owned(user, runID), input = JSON.parse(before.input);
@@ -236,10 +270,20 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   runtime.authorizeActor(sessionHash);
   const request = runtime.state.requests.find(item => item.id === requestID);
   if (!request) fail(404, 'not_found', 'Tool request not found.');
-  let canResume = true;
-  if (approved) { runtime.authorize(sessionHash); runtime.policy(request); }
-  else { try { runtime.authorize(sessionHash); } catch { canResume = false; } }
+  let canResume=true,changedContext;
+  try {runtime.authorize(sessionHash);if(approved)runtime.policy(request);}
+  catch(error){
+    if(error.code==='context_revision_conflict')changedContext=error;
+    else if(approved)throw error;
+    else canResume=false;
+  }
+  const expired=before.status==='failed' && request.status==='cancelled' && JSON.parse(before.error||'{}').code==='context_revision_conflict';
+  if(changedContext && !expired && !(before.status==='awaiting_approval' && request.status==='awaiting_approval'))
+    fail(409,'context_revision_conflict',changedContext.message);
   const result = service.store.receipt(user, `run-tool:${runID}:${requestID}`, key, { approved }, () => {
+    if(changedContext){
+      return expired?service.get(user,runID):expireApproval(service,before,input,changedContext);
+    }
     if (request.status !== 'awaiting_approval') {
       if ((approved && ['approved', 'dispatching', 'complete'].includes(request.status)) || (!approved && ['denied','cancelled'].includes(request.status))) return service.get(user, runID);
       fail(409, 'tool_already_decided', 'This tool request has already been decided.');
@@ -254,10 +298,18 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   });
   service.wake(); return result;
 }
-export function reconcileToolDispatch(input) {
-  let uncertain = false;
-  for (const request of input.tool_state?.requests || []) if (request.status === 'dispatching') { request.status = 'uncertain'; request.error = 'The service stopped before its external outcome could be confirmed.'; uncertain = true; }
-  return uncertain;
+export function reconcileToolDispatch(service,row,input,uncertainMessage='The service stopped before its external outcome could be confirmed.') {
+  let outcome=null;
+  for(const request of input.tool_state?.requests||[]){
+    if(request.status!=='dispatching')continue;
+    if(confirmWithheldSave(service,row,request)){
+      outcome??={code:'tool_evidence_withheld',message:'The reviewed collection was saved. Its result was interrupted before use in this reply.',retryable:false};
+    }else{
+      request.status='uncertain';request.error=uncertainMessage;
+      outcome={code:'tool_outcome_uncertain',message:uncertainMessage,retryable:false};
+    }
+  }
+  return outcome;
 }
 
 // Suspended runs own no worker, so no execution callback can notice that their
@@ -267,16 +319,26 @@ export function reconcileOrphanToolRuns(service) {
   service.store.transaction(() => {
     for (const row of service.store.db.prepare("SELECT * FROM runs WHERE status IN ('pending','awaiting_approval')").all()) {
       const input = JSON.parse(row.input);
+      if(row.status==='awaiting_approval' && input.tool_state?.requests?.length){
+        try{service.checkContextRevision(row,input);}
+        catch(error){
+          if(error.code!=='context_revision_conflict')throw error;
+          expireApproval(service,row,input,error);continue;
+        }
+      }
       if (input.tools_authorized !== true || activeToolSession(service, row.user_id, input.tool_session_hash)) continue;
-      reconcileToolDispatch(input);
+      const interrupted=reconcileToolDispatch(service,row,input);
       const uncertain = (input.tool_state?.requests || []).some(request => request.status === 'uncertain');
       for (const request of input.tool_state?.requests || []) if (['awaiting_approval','approved'].includes(request.status)) {
         request.status = 'cancelled'; request.error = 'The authorizing sign-in expired before this tool was dispatched.';
       }
       if (input.tool_state) input.tool_state.resume = false;
       const initial = !(input.tool_state?.requests || []).length;
-      const error = uncertain ? JSON.stringify({ code:'tool_outcome_uncertain',message:'The external tool outcome is uncertain. Inspect the service before requesting another call.',retryable:false }) : initial ? JSON.stringify({ code:'tool_session_expired',message:'The sign-in authorizing connected tools expired. Send a new request after signing in.',retryable:false }) : null;
-      service.store.db.prepare("UPDATE runs SET input=?,status=?,lease=NULL,error=?,partial_text='',updated_at=? WHERE id=? AND status IN ('pending','awaiting_approval')").run(JSON.stringify(input),uncertain || initial ? 'failed' : 'cancelled',error,stamp(),row.id);
+      let outcome=interrupted;
+      if(uncertain)outcome={code:'tool_outcome_uncertain',message:'The external tool outcome is uncertain. Inspect the service before requesting another call.',retryable:false};
+      else if(initial)outcome={code:'tool_session_expired',message:'The sign-in authorizing connected tools expired. Send a new request after signing in.',retryable:false};
+      service.store.db.prepare("UPDATE runs SET input=?,status=?,lease=NULL,error=?,partial_text='',updated_at=? WHERE id=? AND status IN ('pending','awaiting_approval')")
+        .run(JSON.stringify(input),outcome?'failed':'cancelled',outcome?JSON.stringify(outcome):null,stamp(),row.id);
       service.store.event(row.user_id,'run',row.id,service.get(row.user_id,row.id));
     }
   });
