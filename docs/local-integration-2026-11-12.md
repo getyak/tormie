@@ -1,6 +1,6 @@
 # Local source integration — November 12, 2026
 
-Status: source integration; final verification in progress. This record does not claim deployment, Apple distribution, real Gmail authorization or physical-device acceptance.
+Status: reviewed source integration with the verification limits below. This record does not claim deployment, Apple distribution, real Gmail authorization or physical-device acceptance.
 
 The owner requested committing, submitting and merging all local code. The initial inventory covered 25 worktrees. Previously merged historical branches were checked against their merged PRs; all remaining local branch heads are ancestors of the integration branch. The previously uncommitted scattered-record website background was committed separately before integration. Browser artifacts and generated research-review reports remain local and are excluded from Git. A concurrently authored platform-download page is explicitly outside this inventory and remains uncommitted.
 
@@ -14,8 +14,12 @@ Integration regressions were fixed for transcript-layer feedback retry/delegatio
 
 ## Verification boundary
 
-Repository syntax, type and documentation checks passed. Website tests passed 32 cases; the production build and native-wheel forward/reverse browser acceptance passed at desktop and phone sizes. Shared conversation/tool-capability regressions passed 20 cases. The 43-case final affected Web run had one outdated title selector; the corrected narrow-title test subsequently passed. Initial broad runs exposed the integration defects above; their failures are retained in local logs and are not reported as clean full-suite results.
+The final `npm run check` passed JavaScript/resource/document checks and the assistant-ui TypeScript check. Website tests passed 32 cases; its production build and native-wheel forward/reverse browser acceptance passed at desktop and phone sizes, before the separately authored download-page changes. The Mac preview bundle built successfully and passed deep/strict signature verification.
 
-Native Trash assertions and the focused voice-observation regressions passed during the final native script. Full native tests, final Simulator compilation and broad Mac/repository reruns are still being evaluated. Logs, generated apps and browser evidence remain outside Git under the local integration output directory.
+The shared conversation/tool-capability regression run passed 20 cases. The final affected Web run passed 42 of 43; its remaining outdated title selector was corrected and that narrow-header test passed independently. These are separate-run results. Native host checks passed 82 Trash assertions, 74 shared-voice model assertions, the published-state observation regressions and 83 interaction-core assertions. Native host scripts used whole-module compilation of the same source. Source review accepted the account/draft/source boundaries and the later conversation-view extraction.
 
-GitHub-hosted checks are deliberately skipped for this integration to retain the owner's USD 0/month Actions boundary. Local verification remains a separate source of evidence; no hosted success is claimed. The PR and squash merge use the same skip marker. No release tag or deployment is part of this task.
+An earlier broad repository run completed 959 tests: 947 passed, 11 failed and one existing optional test was skipped. The broad Mac run completed 440: 430 passed and 10 failed. Those runs exposed integration defects that were corrected, along with stale selectors and browser fixture timeouts. Subsequent broad and affected runs still encountered fixture startup/navigation deadlines and approval expiry under sustained host contention; they are not represented as green full-suite results. The final broad attempts were stopped and their partial logs were preserved locally.
+
+Full iOS Simulator compilation and the complete native host script remain unverified. Two optional-identity compilation errors were corrected, and the oversized conversation builder was split into equivalent helpers and independently reviewed. Final compilation attempts were stopped during sustained machine contention, after the completed native checks above. No successful Simulator build, installed-device result or complete native pass is claimed. Logs and generated previews remain outside Git in the local integration output directory.
+
+GitHub-hosted checks are deliberately skipped to retain the owner's USD 0/month Actions boundary. Local verification is separate evidence; no hosted success is claimed. The PR and squash merge use the same skip marker. No release tag, deployment, real Gmail authorization/send or private-record operation is part of this task.
