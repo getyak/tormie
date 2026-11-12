@@ -1,4 +1,5 @@
 import {compactSources} from './conversation-evidence.mjs';
+import {messageCitationSources,projectCitationSources} from './citation-sources.mjs';
 import {unique} from '../packages/conversation-tools/contract.mjs';
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import {randomUUID} from 'node:crypto';
@@ -64,7 +65,10 @@ export class RemoteAgentChat {
   const reply=input.reply_to_message_id?this.runs.conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,undefined,admitted):null;
   if(reply){
    const quoted=this.runs.conversationTools.evidence.message(user,input.reply_to_message_id);
-   history.push({role:quoted.role,text:replyExcerpt(quoted.text),kind:'referenced_message',message_id:quoted.id,sources:reply.evidence.sources.map(ref=>({...ref,quote:''}))});
+   const saved=this.store.message(this.store.db.prepare('SELECT * FROM messages WHERE user_id=? AND id=?').get(user,quoted.id));
+   const citation_sources=projectCitationSources({sources:reply.evidence.sources,input:{sources:messageCitationSources(saved)}})||[];
+   history.push({role:quoted.role,text:replyExcerpt(quoted.text),kind:'referenced_message',message_id:quoted.id,sources:reply.evidence.sources.map(ref=>({...ref,quote:''})),citation_sources});
+   admitted.citation_context_sources=compactSources([...(admitted.citation_context_sources||[]),...citation_sources]);
    this.inherit(admitted,reply.evidence);admitted.reply_to_message_id=quoted.id;
   }
   const message=this.store.insertMessage(user,{...input,conversation_id:conversation.id,sources},'user',reply);
@@ -101,9 +105,11 @@ export class RemoteAgentChat {
     if(typeof ref.quote!=='string'||Buffer.byteLength(ref.quote)>16000)continue;
     try{quotes.push(excerpt(this.store.validateSources(user,[ref])[0]));}catch{/* A removed historical source grants no new context. */}
    }
-   return [{role,text,...(quotes.length?{sources:quotes}:{}),...(role==='assistant'?{agent_id:agent_id||null,agent_name:agent_name||'Assistant'}:{})}];
+   const citation_sources=projectCitationSources({sources:quotes,input:{sources:messageCitationSources(message)}})||[];
+   return [{role,text,...(quotes.length?{sources:quotes}:{}),citation_sources,...(role==='assistant'?{agent_id:agent_id||null,agent_name:agent_name||'Assistant'}:{})}];
   });
   while(Buffer.byteLength(JSON.stringify(history))>32000)history.shift();
+  input.citation_context_sources=compactSources(history.flatMap(message=>message.citation_sources));
   if(run)this.store.db.prepare('UPDATE runs SET input=? WHERE user_id=? AND id=?').run(JSON.stringify(input),user,run.id);
   return history;
  }

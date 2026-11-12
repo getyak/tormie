@@ -24,6 +24,24 @@ function fixture(t){
 function send(f,extra={}){return f.chat.send(f.user,f.session,{agent_id:f.agent.id,conversation_id:f.conversation.id,text:'Synthetic follow-up',sources:[],...extra});}
 function context(f){return f.agents.contexts.get(f.user,f.conversation.id);}
 
+for(const inspected of [false,true])test(`remote admission and claim preserve a separate inspected citation manifest: inspected=${inspected}`,t=>{
+ const f=fixture(t),note=f.store.createRecord(f.user,{text:'Synthetic citation history.'},'citation-source');
+ const sources=f.store.validateSources(f.user,[{record_id:note.id,version:1,quote:note.text}]);
+ const first=f.store.insertMessage(f.user,{conversation_id:f.conversation.id,text:'Look at this history.'},'user');
+ const reply=f.store.insertMessage(f.user,{conversation_id:f.conversation.id,text:'A retained synthetic answer.',sources},'assistant');
+ const sequence=Number(f.store.db.prepare('SELECT rowid AS seq FROM messages WHERE id=?').get(first.id).seq),stamp=new Date().toISOString();
+ const input={agent_id:'tormie',message_sequence:sequence,sources:[],context_sources:[],memory_manifest:[],card_record_sources:sources,note_grounding:true,tool_state:{requests:[{connection_id:'tormie_cards',status:'complete',tool:inspected?'tormie_notes_read':'tormie_notes_search',result:inspected?{ref:sources[0],text:note.text}:{items:[{ref:sources[0],preview:note.text}]}}]}};
+ f.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'conversation',?,'complete',?,?,?)").run(randomUUID(),f.user,f.conversation.id,JSON.stringify(input),reply.id,stamp,stamp);
+ const sent=send(f,{context_revision:1}),before=JSON.parse(f.runs.owned(f.user,sent.run.id).input),expected=inspected?[note.id]:[];
+ assert.deepEqual(before.citation_context_sources.map(ref=>ref.record_id),expected);
+ const task=f.chat.claim(f.user,f.session,f.host).task;assert.ok(task);
+ assert.deepEqual(task.history.find(message=>message.role==='assistant').citation_sources.map(ref=>ref.record_id),expected);
+ assert.deepEqual(JSON.parse(f.runs.owned(f.user,sent.run.id).input).citation_context_sources.map(ref=>ref.record_id),expected);
+ f.chat.complete(f.user,f.session,f.host,task.id,{lease_id:task.lease_id,status:'complete',text:'A new remote answer.'});
+ const published=f.store.listMessages(f.user,{conversation_id:f.conversation.id}).messages.at(-1);
+ assert.deepEqual(published.citation_sources,[],'history receipts cannot exceed the published message source manifest');
+});
+
 test('remote admission checks the reviewed context revision before saving a human message',t=>{
  const f=fixture(t);f.agents.contexts.replace(f.user,context(f),{expected_revision:1,sources:[]});
  assert.throws(()=>send(f,{context_revision:1}),e=>e.code==='context_revision_conflict');

@@ -6,6 +6,7 @@ import { reactionEmoji } from './message-reactions.mjs';
 import { normalizeTag, extractTags, mergeTags } from './tags.mjs';
 import {RecordTrash} from './record-trash.mjs';
 import {SessionDevices} from './session-devices.mjs';
+import {projectCitationSources} from './citation-sources.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -433,10 +434,19 @@ export class Store {
     }
     const author=this.db.prepare('SELECT agent_id,name FROM message_agent_authors WHERE message_id=? AND user_id=?').get(row.id,row.user_id);
     const authored=author?{...message,agent_id:author.agent_id,agent_name:author.name}:message;
-    const run = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND message_id=? AND status='complete' ORDER BY rowid DESC LIMIT 1").get(row.user_id,row.id);
+    const run = this.db.prepare("SELECT id,input FROM runs WHERE user_id=? AND message_id=? AND status='complete' ORDER BY rowid DESC LIMIT 1").get(row.user_id,row.id);
     if (!run) return authored;
     const input = parsed(run.input);
-    return {...authored,context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+    let remotePayload,remoteCalls;
+    if (input.remote_chat === true && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_chat_tasks'").get()) {
+      const task=this.db.prepare('SELECT id,payload FROM remote_chat_tasks WHERE user_id=? AND run_id=?').get(row.user_id,run.id);
+      if (task) {
+        remotePayload=parsed(task.payload);
+        if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_agent_tool_calls'").get()) remoteCalls=this.db.prepare("SELECT name,status,result FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND status='complete'").all(row.user_id,task.id);
+      }
+    }
+    const citationSources=projectCitationSources({sources:message.sources,input,remotePayload,remoteCalls});
+    return {...authored,...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
   }
   setMessageReaction(user, id, emoji, actor = 'user') {
     validateID(id); emoji = reactionEmoji(emoji);

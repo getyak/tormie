@@ -150,6 +150,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if(value.history_sources?.length&&(!session.scopes.includes('records:read')||((value.context_requires_space||value.memory_manifest?.length)&&!session.scopes.includes('space:read'))))Object.assign(view,{history_sources:[],history_sources_redacted:true});
     if(value.memory_sources?.length&&(!session.scopes.includes('space:read')||!session.scopes.includes('records:read')))Object.assign(view,{memory_sources:[],memory_sources_redacted:true});
+    if(Array.isArray(value.citation_sources)&&!session.scopes.includes('records:read'))Object.assign(view,{citation_sources:[],citation_sources_redacted:true});
     return view;
   };
   const taskView=(session,task)=>{

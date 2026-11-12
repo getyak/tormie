@@ -5,11 +5,20 @@ import { ConversationContext } from './tool-card';
 import { Conversation } from './thread';
 import { toThreadMessages } from './runtime';
 import type { Host, Run, SavedMessage, Snapshot, ToolState } from './types';
+import { createCardCitations, citationFromHref } from '../card-citations.mjs';
+import { collectMessageCitationSources } from '../insight-sources.mjs';
 
 export function mountAssistantChat({ root, scroller, ...host }: Host & { root: HTMLElement; scroller: HTMLElement }) {
   let snapshot: Snapshot = { messages: [], runs: [], toolState: { busy: new Set(), errors: new Map(), decisions: new Map() }, suppressEmpty: false };
   const listeners = new Set<() => void>();
   let disposed = false;
+  const citations = createCardCitations({ root, getOwner: host.getCitationOwner,
+    resolveSource: anchor => {
+      const row = anchor.closest<HTMLElement>('[data-message-id],[data-run-id]');
+      const message = snapshot.messages.find(item => item.id === row?.dataset.savedMessageId);
+      const run = snapshot.runs.find(item => item.id === row?.dataset.runId);
+      return citationFromHref(anchor.getAttribute('href'), collectMessageCitationSources(message, run?.tool_requests || []));
+    }, loadSource: host.loadCitationSource, onOpenSource: host.onCitationSource });
   const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
   const getSnapshot = () => snapshot;
   function update(next: Partial<Snapshot>) { if (disposed) return; snapshot = { ...snapshot, ...next }; listeners.forEach(listener => listener()); }
@@ -33,6 +42,7 @@ export function mountAssistantChat({ root, scroller, ...host }: Host & { root: H
       return () => scroller.removeEventListener('scroll', scroll);
     }, []);
     useLayoutEffect(() => {
+      citations.reconcile();
       if (!scroller.clientHeight) return;
       if (following.current) scroller.scrollTop = scroller.scrollHeight;
       else setLatest(true);
@@ -47,6 +57,6 @@ export function mountAssistantChat({ root, scroller, ...host }: Host & { root: H
     replaceRuns(runs: Run[]) { update({ runs: reconcileRuns(runs, true) }); },
     updateRun(run: Run) { update({ runs: reconcileRuns(snapshot.runs.some(item => item.id === run.id) ? snapshot.runs.map(item => item.id === run.id ? run : item) : [...snapshot.runs, run]) }); },
     tools(runs: Run[], toolState: ToolState, authoritative = false) { update({ runs: reconcileRuns(runs, authoritative), toolState: { busy: new Set(toolState.busy), errors: new Map(toolState.errors), decisions: new Map(toolState.decisions) } }); },
-    dispose() { disposed = true; listeners.clear(); reactRoot.unmount(); }
+    dispose() { disposed = true; citations.dispose(); listeners.clear(); reactRoot.unmount(); }
   };
 }

@@ -1,4 +1,8 @@
 import { escapeHTML as esc, plainOriginal } from './api.mjs';
+import { markdown } from './workspace-markdown.mjs';
+import { createCardCitations, citationFromHref } from './card-citations.mjs';
+import { collectInspectedSources, collectMessageCitationSources } from './insight-sources.mjs';
+import { readCitationSource } from './card-citation-read.mjs';
 
 const active = status => ['pending', 'running', 'awaiting_approval'].includes(status);
 const identifier = record => record.id || record.uuid;
@@ -7,21 +11,9 @@ const excerpt = value => String(value || '').replace(/^#{1,6}\s+/gm, '').replace
 const sourceLabel = source => source.coordinate === 'derived_transcript' ? 'Transcript' : 'Original';
 const labels = { pending: 'Waiting to start', running: 'Preparing response…', awaiting_approval: 'Needs your approval', complete: 'Response ready', failed: 'Response did not finish', cancelled: 'Cancelled' };
 
-// Interpret only a small, inert Markdown subset. Original input is never passed
-// through this renderer; generated links/HTML cannot execute or fetch assets.
-export function resultMarkup(value) {
-  const blocks = [], paragraph = [], items = [];
-  const flushParagraph = () => { if (paragraph.length) blocks.push(`<p>${esc(paragraph.splice(0).join('\n'))}</p>`); };
-  const flushList = () => { if (items.length) blocks.push(`<ul>${items.splice(0).map(item => `<li>${esc(item)}</li>`).join('')}</ul>`); };
-  for (const line of String(value || '').split(/\r?\n/)) {
-    const heading = line.match(/^(#{1,3})\s+(.+)$/);
-    if (heading) { flushParagraph(); flushList(); blocks.push(`<h${heading[1].length + 1}>${esc(heading[2])}</h${heading[1].length + 1}>`); }
-    else if (/^[-*]\s+/.test(line)) { flushParagraph(); items.push(line.slice(2)); }
-    else if (!line.trim()) { flushParagraph(); flushList(); }
-    else { flushList(); paragraph.push(line); }
-  }
-  flushParagraph(); flushList();
-  return blocks.join('');
+// Reuse the safe generated-reply renderer, with the reader's title above it.
+export function resultMarkup(value, { sources = [] } = {}) {
+  return markdown(value, { sources }).replace(/<(\/?)(h)([1-5])(?=>)/g, (_, close, tag, level) => `<${close}${tag}${Number(level) + 1}`);
 }
 
 export function mountRecordWork({ root, getState, request, isCurrent, onSource, onConversation, onPrepareReview, onRun, onNotice }) {
@@ -29,7 +21,7 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
   const controller = new AbortController(), { signal } = controller;
   const activity = new Map(), opened = new Set(), retryKeys = new Map();
   let disposed = false, refreshing = false, scope = '', generation = 0, unavailable = false;
-  let returnFocus;
+  let returnFocus, readerEntry = null;
   const toolbar = root.querySelector('.card-feed-toolbar') || root.querySelector('.toolbar');
   const review = doc.createElement('button');
   review.type = 'button'; review.id = 'reviewRecords'; review.className = 'record-review-button'; review.textContent = 'Review records';
@@ -44,11 +36,38 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
   picker.className = 'record-review-dialog'; picker.setAttribute('aria-labelledby', 'recordReviewTitle');
   doc.body.append(reader, picker);
 
-  function close(dialog) { dialog.close(); if (returnFocus?.isConnected && returnFocus.getClientRects().length) returnFocus.focus({ preventScroll: true }); }
+  const sourcesFor = entry => entry?.message ? collectMessageCitationSources(entry.message, entry?.run?.tool_requests || []) : collectInspectedSources(entry?.sources || [], entry?.run?.tool_requests || []);
+  const citationOwner = () => {
+    const state = getState();
+    return !disposed && isCurrent() && state.user ? JSON.stringify([state.user.id, state.epoch]) : null;
+  };
+  const citationOptions = {
+    getOwner: citationOwner,
+    resolveSource: anchor => {
+      const entry = reader.contains(anchor) ? readerEntry : entries().find(item => item.run.id === anchor.closest('[data-work-id]')?.dataset.workId);
+      return citationFromHref(anchor.getAttribute('href'), sourcesFor(entry));
+    },
+    loadSource: async (source, options) => {
+      const owner = citationOwner();
+      if (!owner) throw new Error('The account changed. Reopen this result.');
+      const result = await readCitationSource(request, source, { ...options, expectedUserID: getState().user.id });
+      if (owner !== citationOwner()) throw new Error('The account changed. Reopen this result.');
+      return result;
+    },
+    onOpenSource: source => {
+      if (!citationOwner()) return;
+      if (reader.open) close(reader);
+      const owner=citationOwner();Promise.resolve().then(()=>{if(owner===citationOwner())return onSource(source.record_id, source.version, source);}).catch(error => { if (owner===citationOwner()) onNotice(error.message); });
+    }
+  };
+  const citations = createCardCitations({ ...citationOptions, root });
+  const readerCitations = createCardCitations({ ...citationOptions, root: reader });
+
+  function close(dialog) { if (dialog === reader) { readerCitations.reset(); readerEntry = null; } dialog.close(); if (returnFocus?.isConnected && returnFocus.getClientRects().length) returnFocus.focus({ preventScroll: true }); }
   function present(dialog, trigger) { returnFocus = trigger || doc.activeElement; dialog.showModal(); }
   for (const modal of [reader, picker]) {
     modal.addEventListener('click', event => { if (event.target.closest('[data-work-close]')) close(modal); }, { signal });
-    modal.addEventListener('cancel', () => { if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true }); }, { signal });
+    modal.addEventListener('cancel', () => { if (modal === reader) { readerCitations.reset(); readerEntry = null; } if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true }); }, { signal });
   }
   function entries() {
     const result = [...activity.values()];
@@ -72,7 +91,7 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
       const record = state.records.find(item => identifier(item) === id), source = entry.sources.find(item => item.record_id === id);
       const { run, message } = entry, key = run.id;
       const stale = source.version !== revision(record);
-      const signature = JSON.stringify([key, run.status, run.error, message?.text, source.version, stale, unavailable]);
+      const signature = JSON.stringify([key, run.status, run.error, message?.text, source.version, stale, unavailable, sourcesFor(entry)]);
       if (node.dataset.workSignature === signature) continue;
       const focused = node.contains(doc.activeElement) ? doc.activeElement.dataset.workAction || 'summary' : null;
       const body = message?.text || message?.content || '';
@@ -84,11 +103,12 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
       const head = `<span class="record-work-author">${esc(attribution)}</span><span class="record-work-state">${esc(status)}</span>${stale ? `<span class="record-work-version">Based on version ${esc(source.version)}</span>` : ''}`;
       const retry = run.kind === 'feedback' && run.status === 'failed' && run.error?.retryable === true && !stale && !unavailable;
       node.innerHTML = ready
-        ? `<details class="record-work" data-work-id="${esc(key)}" ${opened.has(key + ':' + id) ? 'open' : ''}><summary aria-label="View ${esc(attribution)} ${multiple ? 'review' : 'response'}"><span class="record-work-heading">${head}<span class="record-work-chevron" aria-hidden="true">⌄</span></span><span class="record-work-excerpt">${esc(preview)}${preview.length === 160 ? '…' : ''}</span></summary><div class="record-work-expanded"><div class="record-work-response">${resultMarkup(body)}</div><div class="record-work-actions"><button type="button" class="quiet-button" data-work-action="read" data-work-id="${esc(key)}">${multiple ? 'Read review' : 'Read response'}</button><button type="button" class="quiet-button" data-work-action="source" data-work-id="${esc(key)}" data-work-record="${esc(id)}">Open cited original</button></div></div></details>`
+        ? `<details class="record-work" data-work-id="${esc(key)}" ${opened.has(key + ':' + id) ? 'open' : ''}><summary aria-label="View ${esc(attribution)} ${multiple ? 'review' : 'response'}"><span class="record-work-heading">${head}<span class="record-work-chevron" aria-hidden="true">⌄</span></span><span class="record-work-excerpt">${esc(preview)}${preview.length === 160 ? '…' : ''}</span></summary><div class="record-work-expanded"><div class="record-work-response">${resultMarkup(body,{sources:sourcesFor(entry)})}</div><div class="record-work-actions"><button type="button" class="quiet-button" data-work-action="read" data-work-id="${esc(key)}">${multiple ? 'Read review' : 'Read response'}</button><button type="button" class="quiet-button" data-work-action="source" data-work-id="${esc(key)}" data-work-record="${esc(id)}">Open cited original</button></div></div></details>`
         : `<section class="record-work" data-work-id="${esc(key)}" aria-label="${esc(attribution)} work"><div class="record-work-heading">${head}</div>${run.error?.message ? `<p class="record-work-error">${esc(run.error.message)}</p>` : ''}${retry ? `<button type="button" class="quiet-button" data-work-action="retry" data-work-id="${esc(key)}" data-work-record="${esc(id)}">Retry response</button>` : ''}${run.status === 'awaiting_approval' ? `<button type="button" class="quiet-button" data-work-action="conversation" data-work-id="${esc(key)}">Review request</button>` : ''}</section>`;
       node.dataset.workSignature = signature;
       if (focused) (focused === 'summary' ? node.querySelector('summary') : node.querySelector(`[data-work-action="${focused}"]`))?.focus({ preventScroll: true });
     }
+    citations.reconcile();readerCitations.reconcile();
   }
   root.addEventListener('toggle', event => {
     const details = event.target.closest?.('details[data-work-id]');
@@ -100,7 +120,8 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
   function read(entry, trigger) {
     if (!entry?.message) return;
     const message = entry.message, sources = message.sources || entry.sources;
-    reader.innerHTML = `<header class="record-result-header"><div><p class="record-result-byline">${esc(entry.agent_name || 'Tormie')} response</p><h2 id="recordResultTitle">${sources.length > 1 ? 'Review of your records' : 'A response to your note'}</h2></div><button type="button" class="quiet-button" data-work-close>Close</button></header><div class="record-result-body">${resultMarkup(message.text || message.content)}</div><section class="record-result-sources"><h3>Sources</h3>${sources.map((source, index) => `<button type="button" class="record-result-source" data-reader-source="${index}"><span>${sourceLabel(source)} ${index + 1} · version ${esc(source.version)}${source.coordinate === 'derived_transcript' ? ' · derived from audio or video' : ''}</span><span>${esc(excerpt(source.quote || source.text || 'Open original'))}</span></button>`).join('')}</section><footer class="record-result-footer"><button type="button" class="record-review-button" data-reader-conversation>Open in conversation</button></footer>`;
+    citations.reset();readerCitations.reset();readerEntry = entry;
+    reader.innerHTML = `<header class="record-result-header"><div><p class="record-result-byline">${esc(entry.agent_name || 'Tormie')} response</p><h2 id="recordResultTitle">${sources.length > 1 ? 'Review of your records' : 'A response to your note'}</h2></div><button type="button" class="quiet-button" data-work-close>Close</button></header><div class="record-result-body">${resultMarkup(message.text || message.content,{sources:sourcesFor(entry)})}</div><section class="record-result-sources"><h3>Sources</h3>${sources.map((source, index) => `<button type="button" class="record-result-source" data-reader-source="${index}"><span>${sourceLabel(source)} ${index + 1} · version ${esc(source.version)}${source.coordinate === 'derived_transcript' ? ' · derived from audio or video' : ''}</span><span>${esc(excerpt(source.quote || source.text || 'Open original'))}</span></button>`).join('')}</section><footer class="record-result-footer"><button type="button" class="record-review-button" data-reader-conversation>Open in conversation</button></footer>`;
     reader.querySelectorAll('[data-reader-source]').forEach(button => button.addEventListener('click', () => { const source = sources[Number(button.dataset.readerSource)]; close(reader); onSource(source.record_id, source.version); }, { signal }));
     reader.querySelector('[data-reader-conversation]')?.addEventListener('click', () => { close(reader); onConversation(entry); }, { signal });
     present(reader, trigger);
@@ -182,5 +203,5 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
     finally { if (current === generation) refreshing = false; }
   }
   update();
-  return { update, refresh, track, read, dispose() { disposed = true; generation++; controller.abort(); for (const modal of [reader, picker]) { if (modal.open) modal.close(); modal.replaceChildren(); modal.remove(); } activity.clear(); opened.clear(); review.remove(); recovery.remove(); } };
+  return { update, refresh, track, read, dispose() { disposed = true; generation++; controller.abort(); citations.dispose();readerCitations.dispose();readerEntry=null; for (const modal of [reader, picker]) { if (modal.open) modal.close(); modal.replaceChildren(); modal.remove(); } activity.clear(); opened.clear(); review.remove(); recovery.remove(); } };
 }

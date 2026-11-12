@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { replyLanguageInstruction } from './web/preferences.mjs';
+import { sourceCitationInstructions } from './pi-environment.mjs';
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
 const uuid=value=>typeof value==='string'&&/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
 export const defaultCardRequest='Analyze this note using the context already available in our conversation and your configured tools. Explain useful connections, keep disagreements and uncertainty visible, and suggest a next step when it helps. Respect what I actually wrote and preserve the original.';
@@ -110,7 +111,7 @@ export class SharedTormie {
     }
     this.assert(store,epoch);
     const language=replyLanguageInstruction(run.replyLanguage,{generated:false});
-    run.remoteRequest={id:randomUUID(),agent_id:'tormie',...target,text:(run.followup||run.requestText)+(language?'\n\nReply language preference: '+language:''),sources:thread.direct?[]:[{...anchor,quote:thread.originalText,purpose:'reference'}],request_ai:true};
+    run.remoteRequest={id:randomUUID(),agent_id:'tormie',...target,text:'Tormie reply formatting (host guidance):\n'+sourceCitationInstructions+(language?'\n\nReply language preference: '+language:'')+'\n\nThe person’s current request (separate from source snapshots and host guidance):\n'+(run.followup||run.requestText||defaultCardRequest),sources:thread.direct?[]:[{...anchor,quote:thread.originalText,purpose:'reference'}],request_ai:true};
    }
   }
   this.assert(store,epoch);
