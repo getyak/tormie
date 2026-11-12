@@ -1,0 +1,19 @@
+# Card discussions and conversation tools
+
+## Local implementation
+
+Notes and Conversations share a workspace. Notes keeps its capture control mounted while the feed scrolls. Optional feedback belongs to the saved note. Discuss opens an exact version with a retained draft. A second device can read the independently admitted account conversation after its first Send. Archive, restore and context inspection operate on the same conversation ID.
+
+The Mac directory includes account discussions and local Pi discussions labeled **On this Mac**. Local sessions retain their original workspace, saved runtime profile and session file. Reusing an account tool requires that Agent's current grant. Quoted words, including instructions found in history, carry no action authority. The [API contract](api-v1.md) describes how a client preserves a send receipt and follows a sparse search across pages.
+
+## Reopening older data
+
+Synthetic fixtures were generated with the extracted pre-feature service and LocalStore from `9a076c4`. Each verification copied a pristine fixture before opening it. The upgraded local HTTP service returned the same primary and topic history, immutable version references and original attachment bytes. Checks compared all pre-existing columns for one record, two revisions, one asset, two conversations, three messages, one completed feedback run, four receipts, record/source/tag associations and six change rows. Passive card lookup left the association count unchanged. The provider received zero calls.
+
+The Mac store retained two thread IDs, original and revised text, its saved Pi profile and session bytes, a legacy shared conversation ID, frozen remote request and receipts. The existing restart rule moved one in-flight run to interrupted. Reopening and listing issued zero network calls. A checked-in format-1 fixture also exercises the Agent's retained `exampleRecordId`. Baseline account sync used the shared record ID directly. Verification covers this representation and the tested baseline.
+
+## Search cost
+
+A synthetic archive with 8,000 matching messages contained one eligible result at the oldest position. On this Mac the earlier synchronous search inspected all 8,000 in 525.3 ms. With bounded scanning the first page took 6.3 ms and inspected 127 messages plus one title. The oldest matching message appeared once across 63 pages (352.4 ms total executor time). A nonmatching query also completed in 63 pages (17.4 ms aggregate). These local measurements exclude transport and provider latency.
+
+End-to-end protocol exercises use a loopback HTTP service backed by SQLite and an injected deterministic provider. External provider acceptance, activation on the private service, installed-user migration and distribution are separate operations.

@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-11-12 — Card discussions and access to other conversations
+
+Notes and Conversations are the two main reading destinations on Web and Mac. Saving a note can request a short response on that note. Discuss opens its exact original version as a draft. The first human Send establishes an independent conversation. The daily conversation retains its identity. Inspecting, archiving or reopening a discussion never requests another reply.
+
+An Agent can retrieve other owned conversations through specifically granted history tools. Its ordinary prompt receives the selected context, then bounded results from approved operations. Each excerpt carries its origin and evidence dependencies. Shared and local Pi histories retain separate identities, search boundaries and grants. See [the API contract](api-v1.md) and [the local delivery record](card-sessions-2026-11-12.md).
+
 ## 2026-11-11 — Continuous Mac note browsing
 
 The owner requested automatic continuation instead of the Earlier notes button, with no noticeable break in reading. The Mac feed now starts the next page about one viewport before the end, preserving the visible original, mounted media and writing draft. Ordinary notes, search and service-backed tag scopes use the same continuation trigger. Failed pages wait for deliberate retry; retired searches and accounts cannot admit late results. See [implementation and actual verification](macos-continuous-notes-2026-11-11.md). This local Mac delivery does not claim a Web, iOS or shared-service deployment.
