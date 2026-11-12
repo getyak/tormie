@@ -74,6 +74,32 @@ export class SharedTormie {
   this.assert(store,epoch);this.verify(remote,run);this.applyReply(remote,run,store);run.status=remote.status==='pending'?'starting':remote.status==='awaiting_approval'?'awaiting_approval':remote.status==='waiting_for_agent'?'waiting_for_agent':'running';this.publish(store);
  }
  activity(run,label,detail){run.activity.push({id:randomUUID(),label,detail,status:'completed',at:new Date().toISOString()});}
+ confirmedLegacyCards(){
+  const capabilities=this.account.configuration?.capabilities;
+  return this.account.configurationLoading===false&&capabilities&&typeof capabilities==='object'&&!Array.isArray(capabilities)&&capabilities.shared_agent_conversation===true&&(!Object.hasOwn(capabilities,'conversation_context_management')||capabilities.conversation_context_management===false);
+ }
+ async legacyCardTarget(thread,store,epoch){
+  const sourceOf=()=>({record_id:thread.recordId,version:thread.recordVersion,...(thread.sourceLayer?{coordinate:thread.sourceLayer}:{}),quote:thread.originalText,...(thread.sourceHash?{source_hash:thread.sourceHash}:{})});
+  const source=sourceOf();
+  if(!uuid(source.record_id)||!Number.isSafeInteger(source.version)||source.version<1||typeof source.quote!=='string'||source.coordinate!==undefined&&!['original_text','derived_transcript'].includes(source.coordinate))throw fail('Review this exact source before starting an account discussion.');
+  let binding=thread.legacyCardConversation;
+  if(!binding){
+   // This marker is written only during a human Send. Persist the creation
+   // receipt before network admission; an ambiguous response reuses it exactly.
+   binding=thread.legacyCardConversation={mode:'legacy_card',thread_id:thread.id,source,request:{title:'Note discussion with Tormie'},receipt:'mac-tormie-card-conversation-'+thread.id,conversation_id:null};
+   this.publish(store);
+  }
+  const validate=()=>{const current=sourceOf();if(thread.legacyCardConversation!==binding||binding.mode!=='legacy_card'||binding.thread_id!==thread.id||!binding.source||['record_id','version','coordinate','quote','source_hash'].some(key=>binding.source[key]!==current[key])||binding.receipt!=='mac-tormie-card-conversation-'+thread.id||!binding.request||typeof binding.request.title!=='string')throw fail('The legacy discussion source changed. Review this exact thread before sending.');};
+  validate();
+  if(binding.conversation_id===null){
+   const previous=thread.remoteConversationId;
+   const response=await this.account.signedInRequest('conversations',{method:'POST',body:structuredClone(binding.request),receipt:binding.receipt},epoch);this.assert(store,epoch);
+   const cid=response.conversation?.id;
+   if(!uuid(cid)||cid===previous)throw fail('The separate account discussion could not be verified.');
+   binding.conversation_id=cid;thread.remoteConversationId=cid;this.publish(store);
+  }else if(!uuid(binding.conversation_id)||thread.remoteConversationId&&thread.remoteConversationId!==binding.conversation_id)throw fail('The legacy account discussion changed. Review this thread before sending.');
+  validate();return {conversation_id:binding.conversation_id};
+ }
  async execute(run,store,epoch) {
   this.assert(store,epoch);const thread=store.data.threads.find(x=>x.id===run.threadId),record=store.data.records.find(x=>x.id===run.recordId);
   if(!thread||!record&&!thread.direct)throw fail('This original is no longer available.');
@@ -101,7 +127,9 @@ export class SharedTormie {
     if(thread.direct&&!thread.remoteConversationId){const response=await this.account.signedInRequest('conversations',{method:'POST',body:{title:'Conversation with Tormie'},receipt:'mac-tormie-conversation-'+thread.id},epoch);this.assert(store,epoch);thread.remoteConversationId=response.conversation?.id;if(!uuid(thread.remoteConversationId))throw fail('The account conversation could not be verified.');}
     const anchor={record_id:thread.recordId,version:thread.recordVersion,...(thread.sourceLayer?{coordinate:thread.sourceLayer}:{})};
     let target;
-    if(thread.remoteConversationId){
+    if(!thread.direct&&human&&(thread.legacyCardConversation||this.confirmedLegacyCards())){
+     target=await this.legacyCardTarget(thread,store,epoch);
+    }else if(thread.remoteConversationId){
      const {context}=await this.account.signedInRequest('conversations/'+thread.remoteConversationId+'/context',{},epoch);
      target={conversation_id:thread.remoteConversationId,context_revision:context.revision};
     }else{

@@ -46,7 +46,9 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     descriptions.add(id);
     attribute(node, 'aria-describedby', [...descriptions].join(' '));
   }
-  for (const input of [capture, message]) attribute(input, 'aria-keyshortcuts', 'Meta+Enter Control+Enter');
+  attribute(capture, 'aria-keyshortcuts', 'Meta+Enter Control+Enter');
+  attribute(message, 'aria-keyshortcuts', 'Enter Meta+Enter Control+Enter');
+  attribute(message, 'title', 'Enter to send. Shift+Enter for a new line.');
   attribute(capture, 'rows', '3');
   attribute(message, 'rows', '1');
   if(!sharedDesktop)className(captureArea,'card-composer');

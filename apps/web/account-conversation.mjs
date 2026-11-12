@@ -7,6 +7,7 @@ import { createChatTools } from './workspace-chat-tools.mjs';
 import { createCardCitations, citationFromHref } from './card-citations.mjs';
 import { collectMessageCitationSources } from './insight-sources.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
+import { createChatKeyboard } from './chat-keyboard.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const composerWrites = new Map();
@@ -37,7 +38,6 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let disposed = false, epoch = 0, bound = null, agentID = 'tormie', conversationID = null;
   let messages = [], selected = new Set(), nextCursor = null, cursor = null, loading = 0, sending = false, captureBusy = false;
-  let composing = false;
   let composer = emptyComposer(), saveQueue = Promise.resolve(), requestSerial = 0;
   let status = '', opened = false, restoration = null, tools = null, lastPeerCheck = 0;
   let contacts = [], previousDrafts = [], recoveryNotice = '', previousEditor = null;
@@ -45,6 +45,8 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const citationRuns = new Map();
   const requests = new Set(), urls = new Set(), deliveryURLs = new Set(), runTimers = new Map(), runs = new Map();
   const ui = {};
+  const chatKeyboard = createChatKeyboard({ onSend: () => runAction(send)(), canSend: () => !!ui.send && !ui.send.disabled });
+  let unbindCaptureInput;
   let agentName = 'Tormie';
   const shared = () => capability('shared_agent_conversation') === true && !target?.draftScope && !target?.cardContext && !target?.prepareTopic;
   const draftSuffix = () => agentID + (target?.draftScope ? ':' + target.draftScope : '');
@@ -88,7 +90,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const remoteSelected = () => (selectedContact()?.location || composer.responder?.location) === 'mac';
   const replyAvailable = () => remoteSelected() ? selectedContact()?.status === 'online' : capability('ai') !== false;
   const activeReply = () => shared() && [...runs.values()].some(run => (!run.conversation_id || run.conversation_id === conversationID) && !['complete','failed','cancelled','not_requested'].includes(run.status));
-  function updateSendAvailability() { if (ui.send) ui.send.disabled = sending || composing || !canSend() || !hasContent() || captureBusy || activeReply() || (remoteSelected() && !replyAvailable()); }
+  function updateSendAvailability() { if (ui.send) ui.send.disabled = sending || chatKeyboard.composing || ui.input.disabled || ui.fields?.disabled || !canSend() || !hasContent() || captureBusy || activeReply() || (remoteSelected() && !replyAvailable()); }
   function updateReplyAvailability() {
     if (!ui.ask) return;
     const available = replyAvailable();ui.ask.disabled = !available;
@@ -150,13 +152,14 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function resetForIdentity() {
     const next = workspaceIdentity(getIdentity());
     if (identityKey(next) === identityKey(bound)) return false;
-    epoch++; clearWork(); bound = next; agentID='tormie';agentName='Tormie';contacts=[];previousDrafts=[];recoveryNotice=''; messages = []; selected.clear(); composer = emptyComposer(); conversationID = null; nextCursor = cursor = null; sending = false; composing=false; loading = 0; restoration = null;
+    epoch++; clearWork(); bound = next; agentID='tormie';agentName='Tormie';contacts=[];previousDrafts=[];recoveryNotice=''; messages = []; selected.clear(); composer = emptyComposer(); conversationID = null; nextCursor = cursor = null; sending = false; chatKeyboard.reset(); loading = 0; restoration = null;
     capture.refreshIdentity?.();
     if (ui.input) { updateAgentIdentity();renderDraftRecovery();if(ui.vision)ui.vision.checked=false;ui.emoji.hidden=true;ui.fields.disabled=false;ui.input.value = '';ui.attachments.open=false;resizeInput(); ui.input.disabled = false; renderMessages(); renderContexts(); renderDelivery([]); announce(next ? 'Open this account’s conversation.' : 'Sign in to open your conversation.'); }
     return true;
   }
   const makeCapture = () => createCaptureMedia({ request, getIdentity, drafts, draftKey: mediaKey(),deferTranscription:capability('voice_jobs')===true, exportFile:sharing?.exportFile, liveCaptions: capability('liveCaptions') || null, onChange: (items, details = {}) => { captureBusy = !!(details.recording || details.pendingPermission); updateSendAvailability(); if(ui.attachmentsLabel)ui.attachmentsLabel.textContent=captureBusy?'Recording…':items.length?'Attachments ('+items.length+')':'Attachments';if(ui.attachments&&(captureBusy||items.length))ui.attachments.open=true; }, onError: error => announce(error.message,true) });
   let capture = suppliedMedia || makeCapture();
+  function mountCapture() { unbindCaptureInput?.(); capture.mount(ui.media); unbindCaptureInput = capture.bindInput?.(ui.form); }
   const delivery = WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedReplies:()=>capability('typed_replies')===true, onChange: event => {
     if (!current()) return;
     if (event.type === 'saved') {
@@ -263,13 +266,14 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     ui.contexts = node('div',undefined,'conversation-contexts');
     const label = node('label','Message','conversation-input-label'); const inputID = 'conversation-'+crypto.randomUUID(); label.htmlFor = inputID;
     ui.input = node('textarea'); ui.input.id = inputID; ui.input.rows = 1; ui.input.name = 'message'; ui.input.placeholder = 'Write to Tormie…';
+    ui.input.setAttribute('aria-keyshortcuts','Enter Meta+Enter Control+Enter');ui.input.title='Enter to send. Shift+Enter for a new line.';
     ui.input.addEventListener('input',()=>{if(!current()){resetForIdentity();return;}composer.text=ui.input.value;edited();});
-    ui.input.addEventListener('compositionstart',()=>{composing=true;updateSend();});
-    ui.input.addEventListener('compositionend',()=>{composing=false;updateSend();});
-    ui.input.addEventListener('keydown',event=>{if(composing||event.isComposing||event.keyCode===229)return;if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();runAction(send)();}});
+    ui.input.addEventListener('compositionstart',()=>{chatKeyboard.compositionStart();updateSend();});
+    ui.input.addEventListener('compositionend',event=>{chatKeyboard.compositionEnd(event);updateSend();});
+    ui.input.addEventListener('keydown',chatKeyboard.keyDown);
     ui.attachments=node('details',undefined,'conversation-attachments');ui.attachmentsLabel=node('summary','Attachments');
     const attachmentPanel=node('div',undefined,'conversation-attachment-panel');
-    ui.media = node('div',undefined,'conversation-media');attachmentPanel.append(ui.media);ui.attachments.append(ui.attachmentsLabel,attachmentPanel);capture.mount(ui.media);
+    ui.media = node('div',undefined,'conversation-media');attachmentPanel.append(ui.media);ui.attachments.append(ui.attachmentsLabel,attachmentPanel);mountCapture();
     const options = node('div',undefined,'conversation-send-options');
     const askLabel = node('label'); ui.ask = node('input'); ui.ask.type='checkbox'; ui.ask.checked = capability('ai') !== false; ui.askText=document.createTextNode('Ask Tormie to reply');askLabel.append(ui.ask,ui.askText); options.append(askLabel);
     ui.replyAvailability=node('small');options.append(ui.replyAvailability);
@@ -456,7 +460,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   async function send(){
     if(!current()){resetForIdentity();return;}
-    if(sending||composing||target?.sourceUnavailable)return;if(activeReply())throw problem('conversation_busy','Wait for the current reply to finish. Your draft is kept.');if(remoteSelected()&&!replyAvailable())throw problem('agent_unavailable','This Mac Agent is not available to reply. Your draft is kept.');if(captureBusy)throw problem('conversation_recording','Finish or cancel the recording before sending.');if(!canSend())throw problem('conversation_loading','Wait for this conversation to load, then send.');
+    if(sending||chatKeyboard.composing||ui.input.disabled||ui.fields.disabled||target?.sourceUnavailable)return;if(activeReply())throw problem('conversation_busy','Wait for the current reply to finish. Your draft is kept.');if(remoteSelected()&&!replyAvailable())throw problem('agent_unavailable','This Mac Agent is not available to reply. Your draft is kept.');if(captureBusy)throw problem('conversation_recording','Finish or cancel the recording before sending.');if(!canSend())throw problem('conversation_loading','Wait for this conversation to load, then send.');
     const owner=bound,token=epoch,recipient=agentID;const attachments=copy(capture.attachments());
     if(!hasContent(attachments))return;
     if(composer.reply && capability('typed_replies')!==true){
@@ -492,7 +496,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         ui.input.value=composer.text;resizeInput();renderContexts();renderDelivery(await delivery.list());await loadMessages(cursor);
         announce('Another reply is still running. Your draft is restored; send again when it finishes.');
       }
-    }finally{if(current(owner,token)){sending=false;ui.fields.disabled=false;updateSendAvailability();ui.input.disabled=false;ui.input.focus();}}
+    }finally{if(current(owner,token)){sending=false;ui.fields.disabled=false;ui.input.disabled=false;updateSendAvailability();ui.input.focus();}}
   }
   function updateAgentIdentity(){
     ui.title.textContent=target?.title||'With '+agentName;ui.avatar.textContent=agentName.slice(0,1);ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');ui.input.placeholder='Write to '+agentName+'…';ui.askText.textContent='Ask '+agentName+' to reply';updateReplyAvailability();
@@ -507,9 +511,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(disposed)return;resetForIdentity();
     if(shared() && conversationID && agentID!==nextAgent){await selectAgent({id:nextAgent,name:nextAgentName});return;}
     if(agentID!==nextAgent && !shared()){
-      epoch++;clearWork();agentID=nextAgent;agentName=nextAgentName||(nextAgent==='tormie'?'Tormie':'Agent');conversationID=null;messages=[];selected.clear();composer=emptyComposer();restoration=null;sending=false;composing=false;captureBusy=false;loading=0;cursor=nextCursor=null;
+      epoch++;clearWork();agentID=nextAgent;agentName=nextAgentName||(nextAgent==='tormie'?'Tormie':'Agent');conversationID=null;messages=[];selected.clear();composer=emptyComposer();restoration=null;sending=false;chatKeyboard.reset();captureBusy=false;loading=0;cursor=nextCursor=null;
       ui.input.value='';ui.input.disabled=false;ui.fields.disabled=false;ui.send.disabled=true;ui.emoji.hidden=true;ui.attachments.open=false;resizeInput();if(ui.vision)ui.vision.checked=false;
-      if(!suppliedMedia){capture.dispose();capture=makeCapture();capture.mount(ui.media);}
+      if(!suppliedMedia){capture.dispose();capture=makeCapture();mountCapture();}
       renderMessages();renderContexts();renderDelivery([]);announce('Opening Agent conversation…');
     }
     if(!bound){announce('Sign in to open your conversation.');return;}
@@ -517,7 +521,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     // Keep provisional empty fields read-only until that restoration settles.
     if(!restoration){ui.fields.disabled=true;ui.input.disabled=true;ui.send.disabled=true;}
     opened=true;updateAgentIdentity();
-    if(shared()&&!conversationID){try{const result=await call('/conversation');if(!UUID.test(result.conversation?.id||''))throw problem('conversation_missing','The shared conversation is unavailable.');conversationID=result.conversation.id;if(!suppliedMedia){capture.dispose();capture=makeCapture();capture.mount(ui.media);}}catch(error){if(current())announce(error.message,true);return;}}
+    if(shared()&&!conversationID){try{const result=await call('/conversation');if(!UUID.test(result.conversation?.id||''))throw problem('conversation_missing','The shared conversation is unavailable.');conversationID=result.conversation.id;if(!suppliedMedia){capture.dispose();capture=makeCapture();mountCapture();}}catch(error){if(current())announce(error.message,true);return;}}
     const owner=bound,token=epoch;
     try{await refreshContacts(owner,token);}catch{if(!current(owner,token))return;contacts=[];updateReplyAvailability();}
     if(!restoration){ui.fields.disabled=true;ui.input.disabled=true;restoration=(async()=>{await (composerWrites.get(JSON.stringify([owner.origin,owner.userId,owner.workspaceKey,draftKey()])) || Promise.resolve()).catch(()=>{});if(shared())await recoverPreviousDrafts(owner,token);const saved=await pinnedDrafts(owner).read(draftKey());if(!current(owner,token))return;if(saved){composer={...emptyComposer(),...saved};if(shared()&&saved.responder){agentID=saved.responder.id;agentName=saved.responder.name;updateAgentIdentity();}ui.input.value=composer.text;resizeInput();renderContexts();}await capture.restore();})();}
@@ -564,7 +568,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     // Inspect only the visible latest page; never retry sends or disturb history.
     if(opened&&conversationID&&current()&&!cursor&&!loading&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=1500){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
   },400);
-  function dispose(){if(disposed)return;disposed=true;epoch++;clearInterval(monitor);clearWork();citations.dispose();capture.dispose();delivery.dispose();root.replaceChildren();}
+  function dispose(){if(disposed)return;disposed=true;epoch++;chatKeyboard.reset();clearInterval(monitor);clearWork();citations.dispose();unbindCaptureInput?.();capture.dispose();delivery.dispose();root.replaceChildren();}
   mount();bound=workspaceIdentity(getIdentity());
   async function recover(item){
     if(!current() || !item?.deliveryBody || item.owner.userId!==bound.userId || item.owner.origin!==bound.origin)throw problem('delivery_owner','Reopen this message in its original account.');

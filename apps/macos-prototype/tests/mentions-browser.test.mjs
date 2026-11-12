@@ -89,7 +89,7 @@ test('real Vditor authors explicit mentions with exact ranges and deliberate ind
   });
   await page.goto('http://localhost:57961/');
   const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.waitFor();
-  await page.locator('#capture-recipient').selectOption('none');
+  assert.equal(await page.locator('#capture-recipient').count(), 0); // Saving starts without Agent selection.
   await editor.pressSequentially('@Tor');
   const tormie=page.locator('.mention-option[data-id="tormie"]');await tormie.waitFor();await tormie.click();
   await editor.pressSequentially('Read this synthetic note.');
@@ -123,7 +123,8 @@ test('Settings separates interface and reply language, recovers a failed save, a
   assert.equal(await language.inputValue(),'zh-Hans');assert.equal(await language.isDisabled(),false);
   await language.selectOption('en');await page.locator('.settings-save-state').getByText('Saved',{exact:true}).waitFor();
   await page.reload();await page.getByRole('button',{name:'Open Settings',exact:true}).click();assert.equal(await language.inputValue(),'en');
-  await page.keyboard.press('Escape');await page.locator('[data-action="invite-from-card"][data-id="note-1"]').click();
+  await page.keyboard.press('Escape');await page.locator('[data-action="card-insight"][data-id="note-1"]').click();
+  await page.locator('#discussion-actions').click();await page.getByRole('button',{name:'Invite another',exact:true}).click();
   await page.locator('[data-action="invite-agent"][data-id="tormie"]').click();
   await page.locator('.run-status').waitFor();assert.equal(f.invitations.length,1);assert.equal(f.invitations[0].expectedVersion,1);
   assert.equal(await page.locator('#tormie-request').count(),0);assert.equal(await page.getByText('Your request',{exact:true}).count(),0);
@@ -168,7 +169,7 @@ test('recipient pills switch exact rich Markdown without touching repeated liter
  try {
   const page=await browser.newPage({viewport:{width:1200,height:820}}),{requests,errors}=await fixture(page,{records:true});
   const editor=page.getByRole('textbox',{name:'New record',exact:true});
-  await page.locator('#capture-recipient').selectOption('none');
+  assert.equal(await page.locator('#capture-recipient').count(), 0); // Saving starts without Agent selection.
   await editor.pressSequentially('A thought for ');await editor.pressSequentially('@Pi');await page.locator('.mention-option[data-id="pi-reading"]').click();
   await editor.pressSequentially('Keep the original. Literal @Pi stays.');
   const pill=page.locator('#capture-routing [data-action="choose-recipient"]');

@@ -12,6 +12,7 @@ const webFiles = ['index.html', 'app.js', 'boot.js', 'api.mjs', 'workspace.mjs',
 const desktopFiles=['record-trash.mjs','record-trash.css','voice-player.mjs','voice-player.css','record-tags.mjs','desktop-card-menu.mjs','desktop-card-menu.css','desktop-view.mjs','desktop-surface.css','desktop-sidebar.mjs','desktop-discussion.mjs','desktop-capture.mjs','desktop-inline-editor.mjs','desktop-tags.mjs','desktop-icons.mjs','desktop-sidebar.css','desktop-discussion.css','desktop-inline.css','desktop-writing.css','desktop-tags.css'];
 webFiles.push('assistant-ui.generated.mjs', 'workspace-chat-attachments.mjs');
 webFiles.push('card-citations.mjs', 'card-citations.css', 'card-citation-read.mjs', 'insight-sources.mjs');
+webFiles.push('chat-keyboard.mjs');
 const routes = new Map(webFiles.map(name => ['/' + name, resolve(root, 'apps/web', name)]));
 for (const name of ['share-core.mjs', 'share-studio.mjs']) routes.set('/' + name, resolve(root, 'apps/web', name));
 routes.set('/design/workspace-sharing.css', resolve(root, 'design/workspace-sharing.css'));

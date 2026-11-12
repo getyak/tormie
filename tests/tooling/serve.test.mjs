@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPreviewServer, closePreviewServer } from '../../scripts/serve.mjs';
 import WebSocket, { WebSocketServer } from 'ws';
+import { runInNewContext } from 'node:vm';
 
 let server;
 let origin;
@@ -28,6 +29,27 @@ test('does not accept writes and scopes the service worker to this preview', asy
   const response = await fetch(origin + '/sw.js');
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('service-worker-allowed'), '/');
+});
+
+test('the shared chat keyboard is a served shell resource', async () => {
+  const response = await fetch(origin + '/chat-keyboard.mjs');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  const { createChatKeyboard } = await import('data:text/javascript;base64,' + Buffer.from(await response.text()).toString('base64'));
+  let sends = 0;
+  createChatKeyboard({ onSend: () => sends++ }).keyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+  assert.equal(sends, 1);
+});
+
+test('service worker installation retains the chat keyboard for offline loading', async () => {
+  const events = new Map();
+  let installed, cached;
+  const self = { registration: { scope: origin + '/' }, addEventListener: (type, listener) => events.set(type, listener), skipWaiting() {} };
+  const caches = { open: async () => ({ addAll: async paths => { cached = paths.map(path => new URL(path, origin).pathname); } }) };
+  runInNewContext(await (await fetch(origin + '/sw.js')).text(), { self, caches, URL });
+  events.get('install')({ waitUntil: promise => { installed = promise; } });
+  await installed;
+  assert.ok(cached.includes('/chat-keyboard.mjs'));
 });
 
 test('shutdown closes an active upgraded caption connection before waiting for HTTP drain', { timeout: 3000 }, async t => {

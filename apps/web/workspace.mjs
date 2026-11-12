@@ -24,11 +24,13 @@ import { createChatTools } from './workspace-chat-tools.mjs';
 import { mountAssistantChat } from './assistant-ui.generated.mjs';
 import { mountChatAttachments } from './workspace-chat-attachments.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
+import { createChatKeyboard } from './chat-keyboard.mjs';
 
 const api = new TormieAPI();
 const outbox = new Outbox();
 let workspaceLayout;
 let composerControls;
+let chatKeyboard;
 let quietWorkspace;
 let cardWorkspace;
 let recordWork;
@@ -757,10 +759,16 @@ function shell() {
   $('#attachmentInput').onchange = () => { selectFiles([...$('#attachmentInput').files]); $('#attachmentInput').value = ''; };
   $('#recordSearch').onsubmit = event => { event.preventDefault(); searchRecords(); };
   $('#queryInput').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(searchRecords, 300); };
-  ['captureInput', 'chatInput'].forEach(id => $('#' + id).onkeydown = event => {
+  $('#captureInput').onkeydown = event => {
     if (event.isComposing || event.keyCode === 229) return;
-    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); id === 'captureInput' ? saveCapture() : sendMessage(); }
-  });
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); saveCapture(); }
+  };
+  const chatInput = $('#chatInput');
+  const keyboard = createChatKeyboard({ onSend: () => sendMessage(), canSend: () => chatInput.isConnected && !!state.user && !state.sending && !$('#sendButton').disabled });
+  chatKeyboard = keyboard;
+  chatInput.addEventListener('compositionstart',keyboard.compositionStart);
+  chatInput.addEventListener('compositionend',keyboard.compositionEnd);
+  chatInput.addEventListener('keydown',keyboard.keyDown);
   // Unknown capabilities use the verified account's preference immediately;
   // retained older services with a known no-guide config keep their legacy key.
   const accountID = state.config.capabilities?.onboarding || (!state.config.auth && !state.config.providers) ? state.user.id : null;
@@ -1204,7 +1212,7 @@ async function saveCapture() {
   if (queued && state.epoch === epoch && navigator.onLine) await flushOutbox();
 }
 async function sendMessage(automaticText) {
-  if (state.sending || !state.user) return;
+  if (state.sending || !state.user || chatKeyboard?.composing || $('#chatInput')?.matches(':disabled')) return;
   const input = automaticText || $('#chatInput').value;
   const attachments = chatAttachments?.items || [];
   if (!input.trim() && !attachments.length) { notice('Write a message before sending your references.'); return; }

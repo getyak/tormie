@@ -302,3 +302,43 @@ test('shared live-caption bridge sends bounded 16kHz PCM and rejects late derive
 test('recording format falls back only when AAC is unavailable and never changes a chosen original',async t=>{
  const{page}=await fixture(t);const result=await page.evaluate(async()=>{const{recordingMimeType}=await import('/capture-media.mjs');const Original=window.MediaRecorder;try{window.MediaRecorder=class{static isTypeSupported(type){return type==='audio/webm;codecs=opus';}};const fallback=recordingMimeType();await capture.selectFiles([new File(['Synthetic legacy bytes'],'original.webm',{type:'audio/webm'})]);const chosen=capture.attachments()[0];return{fallback,mime:chosen.mime,filename:chosen.filename,bytes:await chosen.blob.text(),calls:calls.length};}finally{window.MediaRecorder=Original;}});assert.deepEqual(result,{fallback:'audio/webm;codecs=opus',mime:'audio/webm',filename:'original.webm',bytes:'Synthetic legacy bytes',calls:0});
 });
+
+test('clipboard image immediately renders a local preview and remains removable without uploading', async t => {
+  const { page } = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const composer = document.createElement('textarea'); composer.value = 'Synthetic unsent caption'; document.body.append(composer); capture.bindInput(composer);
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII='), c => c.charCodeAt(0));
+    const clipboard = new DataTransfer(); clipboard.items.add(new File([png], 'Synthetic clipboard.png', { type: 'image/png' }));
+    const event = new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }); composer.dispatchEvent(event);
+    const preview = document.querySelector('#media img');
+    const immediate = { image: !!preview, local: preview?.src.startsWith('blob:'), durable: capture.attachments()[0]?.durable, prevented: event.defaultPrevented };
+    await capture.settle(); await preview.decode();
+    const original = capture.attachments()[0];
+    return { immediate, decoded: preview.naturalWidth, caption: composer.value, bytes: [...new Uint8Array(await original.blob.arrayBuffer())], expectedBytes: [...png], mime: original.mime, filename: original.filename, calls: calls.length };
+  });
+  assert.deepEqual(result.immediate, { image: true, local: true, durable: false, prevented: true });
+  assert.equal(result.decoded, 1); assert.equal(result.caption, 'Synthetic unsent caption');
+  assert.deepEqual(result.bytes, result.expectedBytes); assert.equal(result.mime, 'image/png'); assert.equal(result.filename, 'Synthetic clipboard.png'); assert.equal(result.calls, 0);
+  await page.getByRole('button', { name: 'Remove Synthetic clipboard.png', exact: true }).click();
+  await page.waitForFunction(() => capture.attachments().length === 0);
+  assert.equal(await page.locator('#media img').count(), 0);
+  assert.equal(await page.evaluate(() => calls.length), 0);
+});
+
+test('composer drop preserves file order and composition and text paste remain native', async t => {
+  const { page } = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const composer = document.createElement('textarea'); composer.value = 'Synthetic text'; document.body.append(composer); capture.bindInput(composer);
+    const files = new DataTransfer(); files.items.add(new File(['Synthetic first original'], 'Synthetic first.png', { type: 'image/png' })); files.items.add(new File(['Synthetic second original'], 'Synthetic second.png', { type: 'image/png' }));
+    composer.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    const composing = new ClipboardEvent('paste', { clipboardData: files, bubbles: true, cancelable: true }); composer.dispatchEvent(composing);
+    const countWhileComposing = capture.attachments().length;
+    composer.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    const text = new DataTransfer(); text.setData('text/plain', '中文、code and email@example.test');
+    const plain = new ClipboardEvent('paste', { clipboardData: text, bubbles: true, cancelable: true }); composer.dispatchEvent(plain);
+    const drop = new DragEvent('drop', { dataTransfer: files, bubbles: true, cancelable: true }); composer.dispatchEvent(drop);
+    await capture.settle();
+    return { countWhileComposing, composingPrevented: composing.defaultPrevented, textPrevented: plain.defaultPrevented, dropPrevented: drop.defaultPrevented, names: capture.attachments().map(item => item.filename), calls: calls.length };
+  });
+  assert.deepEqual(result, { countWhileComposing: 0, composingPrevented: false, textPrevented: false, dropPrevented: true, names: ['Synthetic first.png', 'Synthetic second.png'], calls: 0 });
+});

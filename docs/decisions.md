@@ -272,3 +272,8 @@ The owner requested autonomous redesign of Chinese short and long sharing, elega
 ## November 12, 2026 — Continuous share cards and eight templates
 
 The owner clarified that even long content should adapt to the card, asked for the QR to look like Tormie and sit within the character, and then requested additional templates with their own font, color and style. Automatic height now grows to a bounded mobile image budget before continuing. Eight templates use distinct typography and geometry, including bundled open Chinese Book/Letter faces. The deterministic code is composited into a new sharing-only paper companion carrier; it does not alter the app icon or other companion states. See [the implementation record](sharing-templates-2026-11-12.md). This supersedes the earlier 1440px automatic cap and separate signature/code footer, without authorizing publication or distribution.
+
+
+## November 13, 2026 — Direct Mac Insight and inline originals
+
+The owner requested that card Insight open directly without first choosing Agents, that chat Enter send while Shift+Enter inserts a line, and that pasted/dropped images appear in the existing writer. Ordinary capture defaults to Save only; opening Insight does not create model work. Exact source versions, original/transcript layers, original bytes, account permissions and existing request receipts remain authoritative. The owner also requested a recurring 30-minute synthetic desktop experience audit. See the [implementation and verification record](macos-flow-polish-2026-11-13.md). Local Mac activation is in scope; service and Apple distribution remain separate.

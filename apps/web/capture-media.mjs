@@ -5,6 +5,14 @@ const stopTracks = stream => { for (const track of stream?.getTracks?.() || []) 
 const problem = (code, message) => Object.assign(new Error(message), { code });
 const safeAsset = asset => asset?.id ? Object.fromEntries(['id', 'filename', 'mime_type', 'size_bytes', 'url', 'sha256', 'created_at'].filter(key => asset[key] !== undefined).map(key => [key, asset[key]])) : null;
 const mediaType = mime => mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : mime.startsWith('image/') ? 'image' : 'file';
+const hex = bytes => [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2, '0')).join('');
+
+function transferredFiles(data) {
+  // Safari may expose a clipboard image only through DataTransfer.items.
+  // Prefer the file list when both exist; they describe the same originals.
+  const files = Array.from(data?.files || []);
+  return files.length ? files : Array.from(data?.items || []).filter(item => item.kind === 'file').map(item => item.getAsFile?.()).filter(Boolean);
+}
 
 /** Original bytes live in drafts before any upload/explicit processing.
  * request is a current-account pinned transport accepting Blob bodies, an
@@ -17,13 +25,14 @@ export function recordingMimeType({video=false}={}) {
   return candidates.find(type=>globalThis.MediaRecorder?.isTypeSupported?.(type));
 }
 
-export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile, deferTranscription = false } = {}) {
+export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile, deferTranscription = false, compact = false } = {}) {
   if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Capture requires an account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false;
-  let items = [], root = null, status = '', recording = null, permission = null;
+  let items = [], root = null, unbindRoot = null, status = '', recording = null, permission = null;
   let persistQueue = Promise.resolve(), liveEnabled = false, caption = '';
   const jobs = new Map(), urls = new Map(), savedTranscriptKeys = new Map();
+  const handledTransfers = new WeakSet(), inputBindings = new Set();
   const owner = () => workspaceIdentity(getIdentity());
   const current = (bound, generation = epoch) => !disposed && generation === epoch && identityKey(bound) === identityKey(owner());
   function emit() { render(); onChange(attachments(), { status, recording: !!recording, pendingPermission: !!permission, caption, identity }); }
@@ -67,17 +76,67 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     try {
       for (const file of selected) {
         if (!(file instanceof Blob) || !file.size) throw problem('capture_empty', 'This file is empty. Choose another original.');
-        // Copy picker-backed bytes; no lossy image/video conversion.
-        const blob = new Blob([await file.arrayBuffer()], { type: file.type || 'application/octet-stream' });
+        // A local immutable preview appears before copying or retaining bytes.
+        // No conversion, upload or processing is implied by selecting a file.
+        const blob = new Blob([file], { type: file.type || 'application/octet-stream' });
         additions.push({ id: id(), key: id(), transcriptionKey: id(), filename: String(file.name || 'original').slice(0, 512), mime: blob.type, blob, durable: false, asset: null, transcript: null });
       }
       if (!current(bound, generation)) { refreshIdentity(); return; }
       items.push(...additions); status = 'Keeping original files on this device…'; emit();
+      for (const [index, item] of additions.entries()) {
+        // Materialize picker/clipboard-backed bytes before persistent WebKit
+        // storage can outlive their temporary handles. Removal stays immediate.
+        if (!items.includes(item)) continue;
+        const bytes = await selected[index].arrayBuffer();
+        const sha256 = hex(await crypto.subtle.digest('SHA-256', bytes));
+        if (current(bound, generation) && items.includes(item)) {
+          item.blob = new Blob([bytes], { type: item.mime }); item.sha256 = sha256;
+        }
+      }
+      if (!current(bound, generation)) { refreshIdentity(); return; }
       await persist();
-      if (current(bound, generation)) { status = 'Draft kept on this device · not sent.'; emit(); }
+      if (current(bound, generation)) { status = items.length ? 'Draft kept on this device · not sent.' : ''; emit(); }
     } catch (error) { if (current(bound, generation)) fail(error); else refreshIdentity(); }
   }
-  async function restore() {
+  function receiveTransfer(event, data, preserveText = false) {
+    if (!event || disposed || event.defaultPrevented || event.isComposing || handledTransfers.has(event)) return false;
+    const files = transferredFiles(data);
+    if (!files.length) return false;
+    handledTransfers.add(event);
+    // Let the native editor retain a mixed clipboard's text. Ordinary text,
+    // rich text and image URLs are never rewritten or fetched by this helper.
+    if (!preserveText || !(data.getData?.('text/plain') || data.getData?.('text/html'))) event.preventDefault();
+    selectFiles(files);
+    return true;
+  }
+  function handlePaste(event) { return receiveTransfer(event, event?.clipboardData, true); }
+  function handleDrop(event) { return receiveTransfer(event, event?.dataTransfer); }
+  function handleDragOver(event) {
+    const data = event?.dataTransfer;
+    if (!event || disposed || event.defaultPrevented || event.isComposing || !(Array.from(data?.types || []).includes('Files') || Array.from(data?.items || []).some(item => item.kind === 'file') || data?.files?.length)) return false;
+    event.preventDefault();
+    try { data.dropEffect = 'copy'; } catch { /* Some host transfers are read-only. */ }
+    return true;
+  }
+  /** Bind the existing composer or its form. Returns an idempotent cleanup.
+   * Paste/drop retain local originals only; Send remains the authority boundary.
+   */
+  function bindInput(element) {
+    if (!element?.addEventListener || disposed) return () => {};
+    let composing = false;
+    const receive = handler => event => {
+      if (!composing && handler(event) && event.defaultPrevented) event.stopPropagation();
+    };
+    const listeners = { compositionstart: () => { composing = true; }, compositionend: () => { composing = false; },
+      paste: receive(handlePaste), drop: receive(handleDrop), dragover: receive(handleDragOver) };
+    // Rich editors consume file transfers at their target. Admit originals
+    // first and keep their handlers for ordinary/mixed text and composition.
+    const options = { capture: true };
+    for (const [name, handler] of Object.entries(listeners)) element.addEventListener(name, handler, options);
+    const unbind = () => { for (const [name, handler] of Object.entries(listeners)) element.removeEventListener(name, handler, options); inputBindings.delete(unbind); };
+    inputBindings.add(unbind); return unbind;
+  }
+  async function restore({ merge = false } = {}) {
     if (!refreshIdentity()) return [];
     const bound = identity, generation = epoch;
     try {
@@ -85,7 +144,8 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       if (!current(bound, generation)) { refreshIdentity(); return []; }
       const recovered = value?.attachments || [];
       if (!Array.isArray(recovered) || recovered.some(item => !(item.blob instanceof Blob) || !item.blob.size || typeof item.id !== 'string' || typeof item.key !== 'string' || typeof item.filename !== 'string' || typeof item.mime !== 'string' || typeof item.transcriptionKey !== 'string')) throw problem('draft_invalid', 'This local draft could not be recovered. Keep its original files in device storage.');
-      revokeURLs(); items = recovered.map(item => ({ ...item, durable: true }));
+      if (merge) items = [...recovered.filter(item => !items.some(current => current.id === item.id)).map(item => ({ ...item, durable: true })), ...items];
+      else { revokeURLs(); items = recovered.map(item => ({ ...item, durable: true })); }
       status = items.length ? 'Recovered original draft on this device · not sent.' : ''; emit(); return attachments();
     } catch (error) { if (current(bound, generation)) fail(error); else refreshIdentity(); return []; }
   }
@@ -129,7 +189,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       if (!current(bound, generation) || controller.signal.aborted || !items.includes(item)) { refreshIdentity(); return null; }
       const result = await request(action === 'transcribe' ? '/voice/transcribe' : '/assets', {
         method: 'POST', body: item.blob,
-        headers: { 'Content-Type': item.mime, 'X-Filename': encodeURIComponent(item.filename) },
+        headers: { 'Content-Type': item.mime, 'X-Filename': encodeURIComponent(item.filename), ...(item.sha256 ? { 'X-Content-SHA256': item.sha256 } : {}) },
         idempotencyKey: action === 'transcribe' ? item.transcriptionKey : item.key,
         expectedUserID: bound.userId, expectedOrigin: bound.origin, expectedGeneration: bound.generation, signal: controller.signal,
       });
@@ -266,8 +326,8 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (liveCaptions?.enabled && typeof liveCaptions.start === 'function') {
       const label = element('label'), checkbox = element('input', '', { type: 'checkbox', checked: liveEnabled, disabled: !idle }); checkbox.onchange = () => { liveEnabled = checkbox.checked; }; label.append(checkbox, document.createTextNode(' Live text (sends microphone audio)')); controls.append(label);
     }
-    root.append(controls);
-    if (status) { const feedback = element('p', status, { className: 'capture-media-status' }); feedback.setAttribute('role', 'status'); root.append(feedback); }
+    root.append(compact ? picker : controls);
+    if (status && !compact) { const feedback = element('p', status, { className: 'capture-media-status' }); feedback.setAttribute('role', 'status'); root.append(feedback); }
     if (caption) { const preview = element('p', 'Live text preview · ' + caption); preview.setAttribute('aria-live', 'polite'); root.append(preview); }
     const list = element('ul', '', { className: 'capture-media-originals' }); list.setAttribute('aria-label', 'Unsent original files');
     for (const item of items) {
@@ -278,12 +338,13 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       if (type === 'audio' || type === 'video') { const preview = element(type, '', { src: url, controls: true, preload: 'metadata' }); preview.setAttribute('aria-label', 'Original ' + type + ': ' + item.filename); row.append(preview); }
       if(exportFile){const bound=identity,generation=epoch;row.append(button('Download original',async()=>{if(!current(bound,generation))return;try{await exportFile({blob:item.blob,filename:item.filename,isCurrent:()=>current(bound,generation)});}catch{if(current(bound,generation))fail(problem('capture_export','The original could not be exported. Its draft is kept.'));}}));}
       else row.append(element('a', 'Download original', { href: url, download: item.filename }));
-      if (type === 'audio' || type === 'video') {
+      if (!compact && (type === 'audio' || type === 'video')) {
         const transcribe = button(item.transcriptionRequested ? 'Transcribe after saving' : item.transcript ? 'Transcribe again' : 'Create transcript', () => processOriginal(item.id, 'transcribe', { again: !!item.transcript }), jobs.has(item.id));
         transcribe.dataset.focusKey = item.id + '-transcribe'; row.append(transcribe);
         if (!item.transcript) row.append(element('small',deferTranscription?'Save the original before transcription starts.':'Transcription sends this original for processing.'));
       }
       const discard = button('Remove ' + item.filename, () => remove(item.id)); discard.dataset.focusKey = item.id + '-remove'; row.append(discard);
+      if (compact) { discard.textContent = 'Remove'; discard.setAttribute('aria-label', 'Remove ' + item.filename); }
       if (item.transcript) row.append(element('p', item.transcript.text, { className: 'capture-media-transcript' }));
       if (item.transcript) row.append(element('small', 'Derived transcript · original file retained.'));
       list.append(row);
@@ -292,9 +353,10 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     // Keep keyboard focus on the same original action across progress updates.
     if (focused) [...root.querySelectorAll('[data-focus-key]')].find(node => node.dataset.focusKey === focused)?.focus();
   }
-  function mount(element) { if (!element?.replaceChildren) throw new TypeError('Capture needs a mount element.'); root = element; refreshIdentity(); render(); return api; }
-  function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); disposed = true; root?.replaceChildren(); root = null; items = []; }
-  const api = { mount, settle, attachments, selectFiles, startRecording, stopRecording, clear, restore, dispose, remove, cancelRecording, refreshIdentity,
+  function mount(element) { if (!element?.replaceChildren) throw new TypeError('Capture needs a mount element.'); unbindRoot?.(); root = element; unbindRoot = bindInput(root); refreshIdentity(); render(); return api; }
+  function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); root = null; items = []; }
+  const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, clear, restore, dispose, remove, cancelRecording, refreshIdentity,
+    chooseFiles: () => { if (refreshIdentity()) root?.querySelector('input[type="file"]')?.click(); },
     upload: itemId => processOriginal(itemId, 'upload'),
     transcribe: (itemId, options) => processOriginal(itemId, 'transcribe', options), transcribeSaved };
   return api;
