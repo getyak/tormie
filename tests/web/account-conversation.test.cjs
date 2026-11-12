@@ -183,6 +183,20 @@ test('inline sources admit inspected tool receipts and reject candidates or a mi
  assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
 });
 
+test('shared replies honor an authoritative citation catalog while retaining their Sources disclosure',async t=>{
+ const{page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const ref={record_id:ids.record,version:2,coordinate:'original_text',source_hash:'synthetic-candidate'};
+  syntheticMessages=[{id:ids.message,role:'assistant',text:`[Candidate only](#tormie-source/${ids.record}/2/original_text)`,sources:[ref],citation_sources:[]}];
+  syntheticRuns=[{id:ids.run,status:'complete',message_id:ids.message,tool_requests:[{id:'read',connection_id:'tormie_cards',tool:'tormie_notes_read',status:'complete',result:{ref,text:'Inspected but omitted from the authoritative saved catalog.'}}]}];
+  await makeChat().open();
+ });
+ assert.equal(await page.locator('.message-body a.card-citation').count(),0);
+ await page.locator('.message-body .card-citation-unavailable').getByText('Candidate only',{exact:true}).waitFor();
+ await page.getByText('Sources',{exact:true}).first().click();await page.getByRole('button',{name:'Original · version 2',exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/card-tools/call'||c.path==='/messages').length),0);
+});
+
 test('reply keeps exact visible quote plus typed draft through restart and reference selection never sends',async t=>{
  const{page,setup}=await fixture(t);await page.evaluate(async()=>{syntheticMessages[0].text='Exact 🧠 quote\nSecond line';await makeChat().open();});
  await page.getByRole('textbox',{name:'Message'}).fill('Typed draft remains');await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('button',{name:'Reply',exact:true}).first().click();

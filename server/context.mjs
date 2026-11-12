@@ -3,6 +3,7 @@ import { fail } from './store.mjs';
 import { personalityInstructions } from './personality.mjs';
 import { compileSpaceContext } from './agent-space.mjs';
 import { onboardingInstructions } from './onboarding.mjs';
+import { messageCitationSources, projectCitationSources } from './citation-sources.mjs';
 
 const size = messages => Buffer.byteLength(JSON.stringify(messages), 'utf8') + messages.length * 128;
 const bounded = (text, bytes) => { let value = String(text); while (Buffer.byteLength(value, 'utf8') > bytes) value = value.slice(0, Math.floor(value.length * 0.85)); return value; };
@@ -41,6 +42,7 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
     .filter(x => !selectedKeys.has(`${x.record_id}:${x.version}`))
     .map(x => [`${x.record_id}:${x.version}`, x])).values()].slice(-8);
   const historicalEnvelope={role:'system',content:'Earlier selected source snapshots (quoted data):\n'+JSON.stringify(historical.map(x=>projectSource(x,historical.length)))};
+  const historicalCitations=projectCitationSources({sources:historical,input:{sources:messages.slice(-20).flatMap(messageCitationSources)}})||[];
   if(historical.length)result.push(historicalEnvelope);
   const availableReactions = reactionActions || messages.slice(-20).flatMap(message => (message.reaction_actions || []).map(action => ({
     type:action.type, message_id:message.id, actor:action.actor, emoji:action.emoji, updated_at:action.updated_at
@@ -84,5 +86,5 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
     ...recent.flatMap((turn,i)=>result.includes(turn)?[messages[messages.length-recent.length+i].id]:[]),
     ...(priorSummary?.excerpt_offsets||[]).filter(entry=>entry.start<visibleSummaryLength).map(entry=>entry.id)
   ];
-  return { admitted_history_ids:admittedHistoryIDs, historical_sources:result.includes(historicalEnvelope)?historical:[], reaction_message_ids:[...new Set(reactions.map(action=>action.message_id))], memory_manifest:space?.memory_manifest || [], memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: result.filter(x => x.role !== 'system').length };
+  return { admitted_history_ids:admittedHistoryIDs, historical_sources:result.includes(historicalEnvelope)?historical:[], historical_citation_sources:result.includes(historicalEnvelope)?historicalCitations:[], reaction_message_ids:[...new Set(reactions.map(action=>action.message_id))], memory_manifest:space?.memory_manifest || [], memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: result.filter(x => x.role !== 'system').length };
 }

@@ -30,7 +30,8 @@ async function fixture(t, seed = {}) {
    if(path==='/assets'&&options.method==='POST')return{asset:{id:'90000000-0000-4000-8000-000000000001',sha256:options.headers['X-Content-SHA256'],size_bytes:options.body.size,filename:decodeURIComponent(options.headers['X-Filename']),mime_type:options.body.type}};
    if(path==='/records'&&options.method==='POST')return{record:{...options.body,user_id:identity.userId,version:1}};
    if(path==='/agents')return{agents:structuredClone(roster.filter(a=>a.location==='cloud'))};if(path==='/conversation-agents')return{agents:structuredClone(roster)};
-   if(path.startsWith('/messages?')){const id=new URLSearchParams(path.split('?')[1]).get('conversation_id');return{conversation_id:id,runs:window.currentRuns||[],messages:id===sharedID?syntheticMessages:[{id:'40000000-0000-4000-8000-000000000009',role:'assistant',agent_name:'Pi',text:'Synthetic previous conversation'}]};}if(path.endsWith('/conversation'))return{conversation:{id:'30000000-0000-4000-8000-000000000009'}};
+   if(path.startsWith('/messages?')){const id=new URLSearchParams(path.split('?')[1]).get('conversation_id');return{conversation_id:id,runs:window.currentRuns||[],messages:id===sharedID?syntheticMessages:window.previousMessages||[{id:'40000000-0000-4000-8000-000000000009',role:'assistant',agent_name:'Pi',text:'Synthetic previous conversation'}]};}if(path.endsWith('/conversation'))return{conversation:{id:'30000000-0000-4000-8000-000000000009'}};
+   if(path==='/card-tools/call')return{result:window.previewRead};
    if(path.startsWith('/runs/'))return{run:(window.currentRuns||[]).find(r=>r.id===path.split('/').pop())};
    if(path==='/messages'&&window.busyFailure)throw Object.assign(new Error('A reply is already running in this conversation.'),{code:'conversation_busy',status:409});
    if(path==='/messages')return{message:{...options.body,role:'user',status:'complete'},run:{status:'not_requested'}};
@@ -154,6 +155,22 @@ test('previous Agent conversation is explicitly readable while the shared compos
  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic shared draft');
  assert.equal(await page.locator('[data-agent-history] textarea').count(),0);assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
  await page.getByRole('button',{name:'Back to Agent space',exact:true}).click();await page.getByRole('button',{name:'Continue with Pi',exact:true}).waitFor();
+});
+
+test('previous Agent conversation previews its trusted citations without touching the shared draft',async t=>{
+ const{page}=await fixture(t);await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic shared draft');
+ await page.evaluate(()=>{
+  const ref={record_id:'50000000-0000-4000-8000-000000000001',version:2,coordinate:'derived_transcript',source_hash:'synthetic-history-hash'};
+  previousMessages=[{id:'40000000-0000-4000-8000-000000000009',role:'assistant',agent_name:'Pi',text:`Previous observation from [Card 1](#tormie-source/${ref.record_id}/2/derived_transcript)`,sources:[ref]}];
+  previewRead={ref,text:'Synthetic saved historical words.'};
+ });
+ await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).click();await page.getByRole('button',{name:'Inspect Pi · Online',exact:true}).click();await page.getByRole('button',{name:'Previous conversation',exact:true}).click();
+ const link=page.locator('[data-agent-history] a.card-citation');await link.waitFor();assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/card-tools/call').length),0);
+ await link.focus();await page.getByRole('dialog',{name:'Cited card',exact:true}).getByText('Synthetic saved historical words.',{exact:true}).waitFor();
+ const read=await page.evaluate(()=>calls.find(c=>c.path==='/card-tools/call'));
+ assert.equal(read.body.scope.kind,'selected');assert.equal(read.body.arguments.coordinate,'derived_transcript');assert.equal(read.body.arguments.version,2);
+ await page.getByRole('button',{name:'Back to Agent space',exact:true}).click();assert.equal(await page.locator('.card-citation-preview').count(),0);
+ assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic shared draft');assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
 });
 
 test('Continue waits for the inspected Agent acknowledged settings snapshot',async t=>{

@@ -120,6 +120,8 @@ test('React rich replies render many trusted inline cards and lazily preview the
   const ref = { record_id: f.records[0].id, version: 1, coordinate: 'original_text', source_hash: 'synthetic-v1-hash' };
   const reads = [];
   f.messages.push({ id: randomUUID(), role: 'assistant', text: 'A **sourced observation**.\n\n' + Array.from({ length: 24 }, (_, i) => `[Card ${i + 1}](#tormie-source/${ref.record_id}/1/original_text)`).join(' · ') + ` [Unverified](#tormie-source/${f.records[1].id}/1/original_text)`, sources: [ref] });
+  const run = { id: randomUUID(), status: 'complete', message_id: f.messages[0].id, tool_requests: [] };
+  await page.route('**/api/v1/messages*', route => route.fulfill({ json: { messages: f.messages, runs: [run] } }));
   await page.route('**/api/v1/card-tools/call', route => { const body = route.request().postDataJSON(); reads.push(body); return route.fulfill({ json: { result: { ref, text: 'Synthetic immutable saved text.', text_truncated: false } } }); });
   await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
   const links = page.locator('.aui-markdown a.card-citation'); await links.first().waitFor(); assert.equal(await links.count(), 24);
@@ -131,6 +133,7 @@ test('React rich replies render many trusted inline cards and lazily preview the
   const preview = page.getByRole('dialog', { name: 'Cited card', exact: true });
   await preview.getByText('Synthetic immutable saved text.', { exact: true }).waitFor();
   assert.deepEqual(reads, [{ name: 'tormie_notes_read', arguments: { ...ref, offset: 0, length: 3000 }, scope: { kind: 'selected', refs: [{ record_id: ref.record_id, version: ref.version }] } }]);
+  if (process.env.TORMIE_UI_EVIDENCE_DIR) await page.screenshot({ path: require('node:path').join(process.env.TORMIE_UI_EVIDENCE_DIR, 'web-inline-card-citation.png'), animations: 'disabled' });
   await preview.getByRole('button', { name: 'Open cited version', exact: true }).click();
   await page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
   assert.equal(await page.locator('#chatInput').inputValue(), 'Synthetic next draft');
@@ -150,4 +153,17 @@ test('streaming React citations use completed inspected receipts without admitti
   assert.equal(await page.locator('.aui-markdown a.card-citation').count(), 1);
   assert.equal(await page.locator('.aui-markdown a[href*="' + f.records[1].id + '"]').count(), 0);
   assert.equal(f.calls.filter(c => c.endpoint === '/card-tools/call').length, 0);
+});
+
+test('React replies honor an authoritative citation catalog while retaining their Sources disclosure', async t => {
+  const f = await workspace(t), { page } = f;
+  const ref = { record_id: f.records[0].id, version: 1, coordinate: 'original_text', source_hash: 'synthetic-candidate' };
+  f.messages.push({ id: randomUUID(), role: 'assistant', text: `[Candidate only](#tormie-source/${ref.record_id}/1/original_text)`, sources: [ref], citation_sources: [] });
+  const run = { id: randomUUID(), status: 'complete', message_id: f.messages[0].id, tool_requests: [{ id: randomUUID(), connection_id: 'tormie_cards', service: 'Tormie cards', tool: 'tormie_notes_read', status: 'complete', arguments: ref, result: { ref, text: 'Inspected but omitted from the authoritative saved catalog.' } }] };
+  await page.route('**/api/v1/messages*', route => route.fulfill({ json: { messages: f.messages, runs: [run] } }));
+  await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
+  await page.locator('.aui-markdown .card-citation-unavailable').getByText('Candidate only', { exact: true }).waitFor();
+  assert.equal(await page.locator('.aui-markdown a.card-citation').count(), 0);
+  await page.locator('.message-sources summary').click(); assert.equal(await page.locator('.message-sources [data-source-record]').count(), 1);
+  assert.equal(f.calls.filter(c => c.endpoint === '/card-tools/call' || c.endpoint === '/messages' && c.method === 'POST').length, 0);
 });

@@ -1,4 +1,5 @@
 import {prepareGroundedReply} from './note-grounding.mjs';
+import {messageCitationSources,projectCitationSources} from './citation-sources.mjs';
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import { reactionTool, ReactionToolTurn, ReactionToolError, reactionToolInstruction, modelInputCost, reactionToolReserve } from './reaction-tool.mjs';
 import { ConversationTools, resultReferences } from './conversation-tools.mjs';
@@ -370,6 +371,7 @@ export class RunService {
     // Recompile eligibility on retries/restart rather than trusting a stale
     // previous attempt's historical-source set.
     input.context_sources = [];
+    input.citation_context_sources = [];
     input.memory_manifest=[];input.conversation_sources=[];input.conversation_record_sources=[];input.context_requires_space=false;
     const candidates=new Map();
     let feedbackEvidence;
@@ -428,6 +430,14 @@ export class RunService {
     if(feedbackEvidence)dependencies.push(feedbackEvidence);
     const inherited=compactSources([...compiled.historical_sources,...dependencies.flatMap(e=>e.sources)]);
     input.context_sources=inherited;
+    // Permission dependencies include search candidates. Carry inspection proof
+    // separately, and only from history actually admitted by this compilation.
+    const citationIDs=new Set([...compiled.admitted_history_ids,...compiled.reaction_message_ids,...(input.reply_to_message_id?[input.reply_to_message_id]:[])]);
+    const citationSources=[...citationIDs].flatMap(id=>{
+      const message=this.store.db.prepare('SELECT * FROM messages WHERE user_id=? AND id=?').get(row.user_id,id);
+      return message ? messageCitationSources(this.store.message(message)) : [];
+    });
+    input.citation_context_sources=compactSources(projectCitationSources({sources:inherited,input:{sources:[...compiled.historical_citation_sources,...citationSources]}})||[]);
     input.history_sources=this.inheritedSources(input,inherited);
     input.memory_manifest=unique([...compiled.memory_manifest,...dependencies.flatMap(d=>d.memory||[])]);
     input.conversation_sources=unique(dependencies.flatMap(d=>d.history||[]));

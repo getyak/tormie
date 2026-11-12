@@ -112,6 +112,12 @@ export function createCardCitations({ root = document, getOwner, resolveSource, 
     panel.addEventListener('pointerenter', () => clearTimeout(closeTimer));
     panel.addEventListener('pointerleave', event => { if (!anchor.contains(event.relatedTarget) && !panel.contains(doc.activeElement)) scheduleClose(); });
     (anchor.closest('dialog[open]') || doc.body).append(panel);
+    // A reader may scroll or clip its dialog contents. Joining the browser's
+    // top layer keeps this small preview visible and clickable beyond its edge.
+    if (typeof panel.showPopover === 'function') {
+      panel.popover = 'manual';
+      try { panel.showPopover(); } catch { panel.removeAttribute('popover'); }
+    }
     anchor.setAttribute('aria-controls', panel.id); anchor.setAttribute('aria-expanded', 'true');
     position(value);
     if (!valid(value)) return;

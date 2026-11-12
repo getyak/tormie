@@ -106,7 +106,7 @@ for (const engine of [chromium, webkit]) {
     const { page, errors } = await fixture(t, engine); await page.evaluate(() => { window.badHash = true; });
     await page.locator('a.card-citation').first().focus(); await page.locator('.card-citation-preview[data-unavailable=true]').waitFor();
     assert.equal(await page.locator('.card-citation-preview-text').count(), 0);
-    await page.keyboard.press('Escape'); await page.evaluate(() => { window.badHash = false; window.dialogMarkup(); });
+    await page.keyboard.press('Escape'); await page.evaluate(() => { window.badHash = false; document.querySelector('dialog').style.cssText='height:120px;overflow:auto';window.dialogMarkup(); });
     const link = page.locator('dialog a.card-citation'); await link.focus();
     await page.locator('dialog .card-citation-preview-text').waitFor();
     const hit = await page.locator('dialog .card-citation-open').evaluate(n => { const r=n.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===n; });

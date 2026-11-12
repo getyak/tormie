@@ -5,7 +5,7 @@ import { createCaptureMedia } from './capture-media.mjs';
 import { markdown } from './workspace-markdown.mjs';
 import { createChatTools } from './workspace-chat-tools.mjs';
 import { createCardCitations, citationFromHref } from './card-citations.mjs';
-import { collectInspectedSources } from './insight-sources.mjs';
+import { collectMessageCitationSources } from './insight-sources.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -69,7 +69,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     return !!card && !!view && item.body.agent_id===agentID && card.record_id===view.record_id && card.version===view.version && card.coordinate===view.coordinate;
   }
   const current = (owner = bound, token = epoch) => !disposed && token === epoch && !!owner && identityKey(owner) === identityKey(workspaceIdentity(getIdentity()));
-  const sourcesFor = (message, run) => collectInspectedSources(message?.sources || message?.references || [], run?.tool_requests || []);
+  const sourcesFor = (message, run) => collectMessageCitationSources(message, run?.tool_requests || []);
   const citations = createCardCitations({ root,
     getOwner: () => current() ? identityKey(bound) + ':' + epoch : null,
     resolveSource: anchor => {

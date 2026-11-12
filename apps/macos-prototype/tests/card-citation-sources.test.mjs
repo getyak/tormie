@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectInspectedSources, collectInsightSources, resolveInsightCitation, validateInsightRead } from '../../web/insight-sources.mjs';
+import { collectInspectedSources, collectMessageCitationSources, collectInsightSources, resolveInsightCitation, validateInsightRead } from '../../web/insight-sources.mjs';
 
 const id = number => `11111111-1111-4111-8111-${String(number).padStart(12, '0')}`;
 const ref = (number = 1, coordinate = 'original_text') => ({record_id:id(number),version:2,coordinate,source_hash:'a'.repeat(64)});
@@ -50,10 +50,22 @@ test('many exact sources and separate original/transcript layers remain availabl
   assert.equal(actual.length,121);
   assert.equal(actual.at(-1).coordinate,'derived_transcript');
   const conflicting=receipt('tormie_notes_read',{ref:{...ref(1),source_hash:'c'.repeat(64)},text:'A conflicting source cannot replace an admitted version.'});
-  const withoutConflict=collectInspectedSources(sources,[conflicting]);
-  assert.equal(withoutConflict.length,120);
-  assert.equal(withoutConflict.some(item=>item.record_id===id(1)&&item.coordinate==='original_text'),false,'conflicting hashes must remove the ambiguous citation');
-  assert.equal(withoutConflict.find(item=>item.record_id===id(1)).coordinate,'derived_transcript','the independent transcript citation remains available');
+  const checked=collectInspectedSources(sources,[conflicting,receipt('tormie_notes_read',{ref:ref(1),text:'The first hash reappears.'})]);
+  assert.equal(checked.length,120);
+  assert.equal(checked.some(item=>item.record_id===id(1)&&item.coordinate==='original_text'),false);
+  assert.equal(checked.find(item=>item.record_id===id(1)).coordinate,'derived_transcript');
+});
+
+test('delegated and phone chat excerpts admit only the explicitly known layer and keep excerpt boundaries',()=>{
+  const thread={id:'remote',direct:true};
+  const run={id:'current',threadId:thread.id,remoteChat:{sources:[{...ref(1),quote:'Explicit phone quote.'},{...ref(2),coordinate:undefined,quote:'Unknown historical layer.'}]},delegation:{sources:[{...ref(3,'derived_transcript'),quote:'Explicit delegated words.'}]},memorySources:[{...ref(4),quote:'Explicit saved Memory evidence.'}]};
+  const actual=collectInsightSources({thread,run,runs:[run]});
+  assert.deepEqual(actual.map(item=>item.record_id),[id(3),id(1),id(4)]);
+  assert.equal(actual[0].coordinate,'derived_transcript');assert.equal(actual[0].quote_truncated,true);
+  const frozen={id:'frozen',recordId:id(1),recordVersion:2,sourceLayer:'original_text',originalText:'The complete synthetic frozen source.'};
+  const duplicate={id:'read',threadId:'frozen',toolRequests:[receipt('tormie_context_build',{evidence:[{ref:ref(1),preview:'The complete',text_truncated:true}]})]};
+  const saved=collectInsightSources({thread:frozen,run:duplicate,runs:[duplicate]});
+  assert.equal(saved[0].quote,frozen.originalText);assert.equal(saved[0].quote_truncated,false);
 });
 
 test('a DOM citation can select only the current admitted version, layer and hash', () => {
@@ -74,6 +86,7 @@ test('exact source reads reject latest-version, wrong-layer and mismatched-hash 
   for(const invalid of [
     {...result,ref:{...source,version:3}},
     {...result,ref:{...source,coordinate:'original_text'}},
+    {...result,coordinate:'original_text'},
     {...result,ref:{...source,source_hash:'b'.repeat(64)}},
     {...result,ref:undefined},
     {...result,text:undefined}
@@ -101,4 +114,12 @@ test('fresh contexts retire prior receipts and delegation sources without changi
   const runs=[old,fresh,target];
   assert.deepEqual(collectInsightSources({thread,run:target,runs}).map(item=>item.record_id),[id(3)]);
   assert.deepEqual(collectInsightSources({thread,run:old,runs}).map(item=>item.record_id),[id(2),id(1)]);
+});
+
+test('completed reply catalogs remain authoritative when recent receipts contain omitted reads',()=>{
+  const receipts=[receipt('tormie_notes_read',{ref:ref(2),text:'Inspected but omitted from this saved reply.'})];
+  assert.deepEqual(collectMessageCitationSources({sources:[ref(2)],citation_sources:[]},receipts),[]);
+  assert.deepEqual(collectMessageCitationSources({sources:[ref(2)],citation_sources:[ref(1)]},receipts).map(item=>item.record_id),[id(1)]);
+  assert.deepEqual(collectMessageCitationSources({sources:[],citation_sources:null},receipts),[]);
+  assert.deepEqual(collectMessageCitationSources(null,receipts).map(item=>item.record_id),[id(2)],'streaming replies may still derive evidence from completed reads');
 });
