@@ -13,6 +13,8 @@ export function resultReferences(result){
 export class ConversationTools {
  constructor(store,agents){
   this.store=store;this.db=store.db;this.agents=agents;this.evidence=new ConversationEvidence(store,agents);
+  // A single-column index includes rowid as its tie-breaker for bounded owner scans.
+  this.db.exec('CREATE INDEX IF NOT EXISTS history_message_scan ON messages(user_id); CREATE INDEX IF NOT EXISTS history_title_scan ON conversations(user_id)');
   this.db.exec('CREATE TABLE IF NOT EXISTS agent_conversation_tool_policies(user_id TEXT NOT NULL REFERENCES users(id),agent_id TEXT NOT NULL,generation INTEGER NOT NULL,policy TEXT NOT NULL,PRIMARY KEY(user_id,agent_id))');
  }
  snapshot(user,agent='tormie'){
@@ -54,14 +56,20 @@ export class ConversationTools {
   try{page=pageContext(user,name,args,'account',[...scopes].sort().join(',')+JSON.stringify([fence,generation,context?.context_revision]));}
   catch(e){fail(e.status,e.code,e.message);}
   const {op,result,append,after}=page;
-  const titleWhere="COALESCE(x.kind,'legacy')!='feedback'";
+  // Advance over rejected rows too so a sparse archive cannot monopolize a request.
+  let remaining=128,lastScanned;
+  function canScan(phase,seq) {
+   if(remaining===0){page.resumeAfter(lastScanned);return false;}
+   remaining--;lastScanned=[phase,seq];return true;
+  }
   if(op!=='search'&&args.conversation_id)this.agents.contexts.get(user,validateID(args.conversation_id));
   if(args.message_id)validateID(args.message_id);
   if(op!=='read'&&(!after||after[0]===0)){
-   const titles=this.db.prepare(`SELECT c.rowid AS seq,c.id,c.title,c.updated_at,x.kind,x.record_id,x.version FROM conversations c LEFT JOIN conversation_contexts x ON x.conversation_id=c.id AND x.user_id=c.user_id
-    WHERE c.user_id=? AND c.rowid<? AND ${titleWhere} AND (? IS NULL OR instr(lower(c.title),lower(?))>0) ORDER BY c.rowid DESC`);
-   for(const row of titles.iterate(user,after?.[1]||Number.MAX_SAFE_INTEGER,args.query||null,args.query||null)){
-    if(context?.excluded_conversations?.includes(row.id))continue;
+   const titles=this.db.prepare(`SELECT c.rowid AS seq,c.id,c.title,c.updated_at,x.kind,instr(lower(c.title),lower(?)) AS match_position FROM conversations c LEFT JOIN conversation_contexts x ON x.conversation_id=c.id AND x.user_id=c.user_id
+    WHERE c.user_id=? AND c.rowid<? ORDER BY c.rowid DESC`);
+   for(const row of titles.iterate(args.query||'',user,after?.[1]||Number.MAX_SAFE_INTEGER)){
+    if(!canScan(0,row.seq))return result;
+    if(row.kind==='feedback'||args.query&&!row.match_position||context?.excluded_conversations?.includes(row.id))continue;
     let protectedTitle=false,sources=[];
     if(row.kind==='card'){
      try{if(scopes.includes('records:read'))sources=this.evidence.titleSources(user,row.id);else protectedTitle=true;}catch{protectedTitle=true;}
@@ -75,10 +83,11 @@ export class ConversationTools {
   const where=['m.user_id=?','m.rowid<?'],params=[user,after?.[0]===1?after[1]:Number.MAX_SAFE_INTEGER];
   if(args.conversation_id){where.push('m.conversation_id=?');params.push(args.conversation_id);}
   if(args.message_id){where.push('m.id=?');params.push(args.message_id);}
-  if(args.query){where.push("m.status='complete' AND instr(lower(m.text),lower(?))>0",titleWhere);params.push(args.query);}
   if(fence){where.push('(m.conversation_id!=? OR m.rowid<=?)');params.push(fence.conversation_id,fence.sequence);}
-  const rows=this.db.prepare(`SELECT m.*,m.rowid seq,instr(lower(m.text),lower(?)) AS match_position FROM messages m LEFT JOIN conversation_contexts x ON x.conversation_id=m.conversation_id AND x.user_id=m.user_id WHERE ${where.join(' AND ')} ORDER BY m.rowid DESC`);
+  const rows=this.db.prepare(`SELECT m.*,x.kind AS conversation_kind,m.rowid seq,instr(lower(m.text),lower(?)) AS match_position FROM messages m LEFT JOIN conversation_contexts x ON x.conversation_id=m.conversation_id AND x.user_id=m.user_id WHERE ${where.join(' AND ')} ORDER BY m.rowid DESC`);
   for(const row of rows.iterate(args.query||'',...params)){
+   if(!canScan(1,row.seq))return result;
+   if(args.query&&(!row.match_position||row.status!=='complete'||row.conversation_kind==='feedback'))continue;
    if(context?.excluded_conversations?.includes(row.conversation_id))continue;
    const evidence=this.evidence.inspect(user,row,scopes,context);
    if(op==='search'&&evidence.state!=='eligible')continue;

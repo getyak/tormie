@@ -207,3 +207,32 @@ test('explicit activity views retain exact failed or active feedback after a dis
    assert.deepEqual(other.note_work,[]);
  }
 });
+
+test('workspace title search treats SQLite wildcard characters literally',async t=>{
+ const {request}=await fixture(t);
+ const literal=await request('/conversations','POST',{title:'Synthetic 5%_Discount'});
+ const other=await request('/conversations','POST',{title:'Synthetic 500 discount'});
+ for(const row of [literal,other])assert.equal((await request('/messages','POST',{text:'Human turn',conversation_id:row.conversation.id,request_ai:false})).status,201);
+ const found=await request('/conversations?view=workspace&q='+encodeURIComponent('5%_d'));
+ assert.equal(found.status,200);
+ assert.deepEqual(found.conversations.map(row=>row.id),[literal.conversation.id]);
+});
+
+test('record work keeps active requests before newer terminal rows at the 200-row ceiling',async t=>{
+ const {app,request,owner}=await fixture(t);
+ const record=app.store.createRecord(owner,{text:'Synthetic initial version'},'record');
+ const active=[];
+ for(let i=0;i<200;i++){
+   const run=app.runs.insert(owner,{kind:'feedback',record_id:record.id});
+   app.store.db.prepare("UPDATE runs SET status='pending' WHERE id=?").run(run.id);
+   active.push(run.id);
+ }
+ const terminal=app.runs.insert(owner,{kind:'feedback',record_id:record.id});
+ app.store.db.prepare("UPDATE runs SET status='failed',updated_at='2099-01-01' WHERE id=?").run(terminal.id);
+ const read=async()=>{const page=await request('/record-work?record_ids='+record.id);assert.equal(page.status,200);return page.work.map(row=>row.run_id);};
+ assert.deepEqual(new Set(await read()),new Set(active));
+ app.store.db.prepare("UPDATE runs SET status='failed',created_at='2000-01-01' WHERE id=?").run(active[0]);
+ const second=await read();
+ assert.equal(second.length,200);assert.equal(second.at(-1),terminal.id);
+ assert.deepEqual(new Set(second.slice(0,-1)),new Set(active.slice(1)));
+});

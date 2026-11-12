@@ -55,13 +55,16 @@ export function pageContext(owner,name,args,location,scope=''){
  const field={list:'conversations',search:'matches',read:'messages'}[op];
  const result={location,[field]:[],next_cursor:null},rows=result[field],limit=args.limit||10;
  let previous;
+ function resumeAfter(position){
+  result.next_cursor=Buffer.from(JSON.stringify({binding,after:position})).toString('base64url');
+ }
  function append(position,row){
   if(rows.length>=limit || (rows.length&&Buffer.byteLength(JSON.stringify({...result,[field]:[...rows,row]}))>3670)){
-   result.next_cursor=Buffer.from(JSON.stringify({binding,after:previous})).toString('base64url');return false;
+   resumeAfter(previous);return false;
   }
   rows.push(row);previous=position;return true;
  }
- return {op,after,result,append};
+ return {op,after,result,append,resumeAfter};
 }
 export function messagePreview(ref,text,sources,offset=0){
  let limit=500;

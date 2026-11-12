@@ -219,7 +219,7 @@ export class RunService {
       this.conversationTools.evidence.validate(row.user_id,input.conversation_sources||[],undefined,input);
       if(input.conversation_sources?.length){
         const frozen=input.conversation_tool_grant;
-        for(const name of new Set(input.conversation_sources.map(ref=>ref.tool_name)))this.conversationTools.toolPolicy(row.user_id,input.agent_id,name,frozen);
+        for(const name of new Set(input.conversation_sources.map(ref=>ref.admission_tool_name||ref.tool_name)))this.conversationTools.toolPolicy(row.user_id,input.agent_id,name,frozen);
       }
       if(!this.validReferences(row.user_id,[...(input.conversation_record_sources||[]),...(input.card_record_sources||[])]))throw new Error('History sources changed.');
       return validated;
@@ -254,7 +254,7 @@ export class RunService {
       const frozen=input.conversation_tool_grant;
       if(!frozen?.enabled||!frozen.tools?.length)return null;
       const current=this.conversationTools.snapshot(row.user_id,input.agent_id);
-      if(!current.enabled||current.generation!==frozen.generation||evidence.history.some(ref=>!current.tools.includes(ref.tool_name)))return null;
+      if(!current.enabled||current.generation!==frozen.generation||evidence.history.some(ref=>!current.tools.includes(ref.admission_tool_name||ref.tool_name)))return null;
     }
     return evidence;
   }
@@ -424,7 +424,7 @@ export class RunService {
     const evidence=this.conversationTools.evidence;
     evidence.validate(row.user_id,refs,undefined,input);
     const dependencies=refs.filter(r=>r.message_id).map(ref=>evidence.inspect(row.user_id,evidence.message(row.user_id,ref.message_id),undefined,input));
-    input.conversation_sources=unique([...(input.conversation_sources||[]),...refs,...dependencies.flatMap(d=>d.history.map(r=>({...r,tool_name:toolName})))]);
+    input.conversation_sources=unique([...(input.conversation_sources||[]),...refs,...dependencies.flatMap(d=>d.history.map(ref=>({...ref,admission_tool_name:toolName})))]);
     input.conversation_record_sources=compactSources([...(input.conversation_record_sources||[]),...dependencies.flatMap(d=>d.sources),...refs.filter(r=>r.title_hash).flatMap(r=>evidence.titleSources(row.user_id,r.conversation_id))]);
     input.history_sources=this.inheritedSources(input,[...(input.history_sources||[]),...input.conversation_record_sources]);
     input.memory_manifest=unique([...(input.memory_manifest||[]),...dependencies.flatMap(d=>d.memory)]);

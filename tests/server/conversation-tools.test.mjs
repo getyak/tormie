@@ -124,3 +124,34 @@ test('a suffix is an incomplete excerpt and an invalid Unicode interval never be
  assert.doesNotThrow(()=>validate(ref));
  for(const extra of [{offset:65,length:2},{offset:-1},{length:1.5},{truncated:false}])assert.throws(()=>validate({...ref,...extra}));
 });
+
+test('a sparse history search resumes past ineligible rows and reaches the oldest eligible match exactly once',t=>{
+ const {store,owner,topic,call,send}=fixture(t);
+ const only=send('Synthetic matching message');
+ const record=store.createRecord(owner,{text:'Protected original'},'protected');
+ const sources=JSON.stringify(store.validateSources(owner,[{record_id:record.id,version:1}]));
+ const insert=store.db.prepare("INSERT INTO messages(id,user_id,conversation_id,role,text,sources,created_at,status) VALUES(?,?,?,'user',?,?,'2026-01-01','complete')");
+ store.transaction(()=>{for(let i=0;i<350;i++)insert.run(randomUUID(),owner,topic.id,'Synthetic matching '+i,sources);});
+ let page=call('search',{query:'matching'},['messages:read']);
+ assert.deepEqual(page.matches,[]);assert.ok(page.next_cursor);
+ const seen=new Set(),matches=[];
+ while(page.next_cursor){
+   assert.ok(!seen.has(page.next_cursor));seen.add(page.next_cursor);
+   page=call('search',{query:'matching',cursor:page.next_cursor},['messages:read']);matches.push(...page.matches);
+ }
+ assert.deepEqual(matches.map(row=>row.message_id),[only.id]);
+});
+
+test('nested reads preserve the original citation tool and the current admission tool',t=>{
+ const {store,owner,topic,service,send,call}=fixture(t);
+ const original=send('Synthetic search discovery');
+ const answer=store.insertMessage(owner,{conversation_id:topic.id,text:'Synthetic cited answer'},'assistant');
+ const search='tormie_conversations_search',read='tormie_conversations_read';
+ const inherited={location:'account',conversation_id:topic.id,message_id:original.id,message_hash:call('search',{query:'search discovery'}).matches[0].message_hash,tool_name:search};
+ const manifest={memory_manifest:[],conversation_sources:[inherited]};
+ store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'conversation',?,'complete',?,?,?)").run(randomUUID(),owner,topic.id,JSON.stringify(manifest),answer.id,answer.created_at,answer.created_at);
+ const input={sources:[]};
+ service.admitConversationResult({user_id:owner},input,call('read',{conversation_id:topic.id,message_id:answer.id}),read);
+ assert.deepEqual(input.conversation_sources.find(r=>r.message_id===original.id),{...inherited,admission_tool_name:read});
+ assert.equal(input.conversation_sources.find(r=>r.message_id===answer.id).tool_name,read);
+});
