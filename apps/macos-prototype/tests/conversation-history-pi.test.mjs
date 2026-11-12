@@ -113,3 +113,18 @@ test('neither Invite another nor Ask again admits a retained remotely deleted ca
  const after=f.disk();assert.deepEqual(after.runs,[]);assert.deepEqual(after.threads,[]);assert.deepEqual(after.receipts,{});
  assert.equal(existsSync(join(after.agents.find(a=>a.id===f.agent).workspace,'.fixture-full-prompts.log')),false);
 });
+
+test('sparse local search resumes after bounded candidates and only computes their legacy aliases',()=>{
+ let inspected=0,aliases=0;
+ const messages=Array.from({length:8000},(_,index)=>({get id(){aliases++;return null;},role:'user',status:index===0?'complete':'failed',get text(){inspected++;return 'Synthetic match';}}));
+ const store={directory:'/synthetic',data:{threads:[{id:'pi-thread',agentId:'pi',messages}],runs:[]}};
+ let cursor=null,first=true,found=[];
+ do{
+  const before=inspected,previous=aliases;
+  const page=readLocalConversationTool(store,'tormie_conversations_search',{query:'match',limit:1,...(cursor?{cursor}:{})});
+  assert.ok(inspected-before<=140);assert.ok(aliases-previous<=128);
+  if(first){assert.ok(page.next_cursor);assert.equal(page.matches.length,0);first=false;}
+  found.push(...page.matches);cursor=page.next_cursor;
+ }while(cursor);
+ assert.equal(found.length,1);assert.match(found[0].message_id,/^local-/);
+});
