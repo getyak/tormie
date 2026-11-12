@@ -45,7 +45,7 @@ test('a separate MCP stdio process lists only selected exact card tools and call
  assert.equal((await f.client.callTool({name:'tormie_notes_search',arguments:{query:'Synthetic'}})).isError,true);assert.equal(f.calls,1);
 });
 
-test('all eight card tools can be listed; other connection names remain unavailable',async t=>{
+test('all shared card tools can be listed; other connection names remain unavailable',async t=>{
  const f=await fixture(t,{selected:[...CARD_TOOL_NAMES]});assert.deepEqual((await f.client.listTools()).tools.map(x=>x.name),CARD_TOOL_NAMES);
  for(const name of ['read','shell','gmail_send_message','search_tools'])assert.equal((await f.client.callTool({name,arguments:{}})).isError,true);
  assert.equal(f.calls,0);
