@@ -19,3 +19,12 @@ test('received media has one user photo, intentional audio playback and collapse
  await f.page.getByText('Transcript · unreviewed',{exact:true}).click();
  assert.match(await f.page.locator('.chat-original').nth(1).innerText(),/Synthetic unreviewed speech/);
 });
+
+test('peer arrival leaves an opened voice message attached and its transcript expanded',async t=>{
+ const f=await workspace(t,{count:1,viewport:{width:1000,height:960}}),id=randomUUID();
+ f.messages.push({id,role:'user',text:'Synthetic retained voice',sources:[{record_id:f.records[0].id,version:1,purpose:'attachment',kind:'audio',coordinate:'derived_transcript',quote:'Synthetic unreviewed speech.',assets:[{id:randomUUID(),mime_type:'audio/wav',filename:'Synthetic voice.wav'}]}]});
+ await f.page.reload();await f.page.locator('.card-workspace').waitFor();await chooseView(f.page,'chat');await f.page.getByText('Transcript · unreviewed',{exact:true}).click();
+ await f.page.evaluate(id=>{window.voiceRow=document.querySelector('[data-message-id="'+id+'"]');window.voiceAudio=voiceRow.querySelector('audio');window.voiceDetached=false;new MutationObserver(records=>{if(records.some(r=>[...r.removedNodes].some(n=>n===voiceRow||n.contains?.(voiceRow))))voiceDetached=true;}).observe(document.querySelector('#messageList'),{childList:true});},id);
+ f.messages.push({id:randomUUID(),role:'user',text:'Synthetic peer arrival during playback',sources:[]});await f.page.getByText('Synthetic peer arrival during playback',{exact:true}).waitFor({timeout:6000});
+ assert.deepEqual(await f.page.evaluate(id=>({sameAudio:document.querySelector('[data-message-id="'+id+'"] audio')===voiceAudio,detached:voiceDetached,transcriptOpen:document.querySelector('[data-message-id="'+id+'"] details').open}),id),{sameAudio:true,detached:false,transcriptOpen:true});
+});

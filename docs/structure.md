@@ -1,8 +1,18 @@
 # Repository map
 
+`server/gmail.mjs` implements the bounded first-party Gmail tools and canonical MIME/review. `server/connections.mjs` owns account connection storage, independent Agent grants, OAuth and single-use prepared calls; `server/run-tools.mjs` binds cloud chat approval to persisted exact tool requests. The Mac `account-connections.mjs` projects credential-free shared connections and routes Pi through the same service. See [shared connections and Gmail](shared-mcp-gmail-2026-11-11.md).
+
+Shared voice processing is owned by `server/voice-jobs.mjs` (durable explicit ASR admissions and current-record progress), `server/audio-waveform.mjs` (bounded deterministic cached amplitude envelopes) and `server/asset-stream.mjs` (owned original byte-range delivery). `apps/web/voice-player.mjs`/`.css` provide one text-first waveform player for Web and the macOS host; native integration lives in `apps/ios/VoiceWaveform.swift` and the existing service/store/player files. See the [shared contract](superpowers/specs/2026-11-11-shared-voice-waveform-design.md).
+
+Built-in collaboration lives in `server/agent-collaboration.mjs`, with session-bound outbound host routes in `server/collaboration-http.mjs`. `server/web-search.mjs` adapts the official DeepSeek Search/Fetch APIs. Both reuse `server/run-tools.mjs`. The Mac helper's `agent-host.mjs` registers local Pi contacts, claims tasks and persists result acknowledgements without passing an account credential to Pi. See the [dated tool assessment](tools-exploration-2026-11-11.md).
+
 Conversational onboarding is owned by `server/onboarding.mjs`. Remote MCP connections use `server/connections.mjs` and its DNS-pinned `connections-network.mjs` transport, distinct from `packages/mcp/` exposing Tormie to other clients. Web surfaces are `workspace-onboarding.mjs`/`workspace-connections.mjs`; native policy and views are in `ConversationOnboarding.swift`, `OnboardingGuidance.swift` and `AgentConnections*.swift`. See the [delivery record](onboarding-and-connections-2026-10-31.md).
 
-`server/run-tools.mjs` owns durable chat approvals and bounded tool continuations; `server/connection-catalog.mjs` supplies connection presets. `workspace-chat-tools.mjs` renders separate approval/result cards without creating user messages.
+External agent workspace inspection is shared by CLI/MCP in `packages/cli/workspace.mjs`; `packages/mcp/errors.mjs` projects redacted operation/retry outcomes. MCP pins the verified account and requires caller-owned keys for writes. See the [agent interface record](agent-interface-2026-11-10.md).
+
+`server/run-tools.mjs` owns durable chat approvals and bounded tool continuations; `server/connection-catalog.mjs` supplies connection presets. `workspace-chat-tools.mjs` owns approval decisions without creating user messages. The editable `apps/web/assistant-ui/` React island renders replies and tool cards through the existing external store; `workspace-chat-attachments.mjs` stages unsent original files. `scripts/build-chat.mjs` bundles the island for the fixed Web resource allowlist.
+
+`server/record-activity.mjs` reads bounded, interactive-only source-linked work. `apps/web/workspace-record-work.mjs` owns contextual state/result disclosures, a dedicated result reader and draft-only cross-record review preparation. Styling is in `design/workspace-record-work.css`; original saving and dispatch remain in `workspace.mjs`.
 
 This is a lightweight, multi-platform source layout. It is not a framework starter or a commitment to a production monorepo tool.
 
@@ -53,4 +63,8 @@ Keep source records, media, transcripts, reference snapshots, later interpretati
 
 ## Public website
 
-`apps/website/` builds a separate public marketing site. `src/scene.js` owns progressive 3D presentation; `src/main.js` owns local synthetic demonstrations and the consented application form. `worker/index.mjs` serves public assets and the bounded early-access endpoint. Its D1 schema, tests and deployment template remain within that directory; private application data and account-specific deployment state are excluded.
+`apps/website/` builds a separate public marketing site. `src/film-world.js` owns progressive Three.js paper depth; `src/film-motion.mjs` samples the persistent DOM objects’ continuous motion; `src/main.js` coordinates motion and the consented application form. `src/device-relay.js` and `src/relay-motion.mjs` own the continuous platform sequence using captured application interfaces. `worker/index.mjs` serves public assets and the bounded early-access endpoint. Its D1 schema, tests and deployment template remain within that directory; private application data and account-specific deployment state are excluded.
+
+`src/playground.js` exposes the homepage’s continuous scroll film from `src/scroll-story.js`. `src/creative-package.mjs` keeps its selected originals, outline, illustrative captions and downloadable standalone gallery together. `src/playground/story.js` retains the earlier direct four-chapter case, and `story-data.mjs` owns their shared immutable fictional sources. The separate `playground/` Vite entry uses `src/playground/sample-api.mjs` to run the real Web client against isolated in-memory examples; `src/playground/mac.js` is the labeled browser recreation of the local Mac preview. `vite.config.js` confines client-label, asset and outbox adaptations to this public build. See [continuous-film verification](website-continuous-film-2026-11-11.md) and [earlier iteration boundaries](website-playground-2026-11-11.md).
+
+The living companion, phrase streams, photographic assets and cross-platform capture provenance are recorded in [the platform film delivery](website-living-platform-film-2026-11-11.md). Public screenshots contain only new synthetic test content; the Watch screenshot is native visual evidence from a seeded production-view host, not paired-device transport evidence.

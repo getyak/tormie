@@ -144,13 +144,9 @@ struct AgentTasksResponse:Decodable,Sendable {var tasks:[AgentSpaceTask]}
 struct AgentTaskResponse:Decodable,Sendable {var task:AgentSpaceTask}
 struct AgentTaskHistory:Decodable,Sendable {var history:[AgentTaskOccurrence]}
 
-struct AgentIdentity:Codable,Equatable,Identifiable,Sendable {var id:String;var name:String}
-struct AgentListResponse:Decodable,Sendable {var agents:[AgentIdentity]}
-struct AgentIdentityResponse:Decodable,Sendable {var agent:AgentIdentity}
-
 extension ServiceClient {
  private func agentRoute(_ agentID:String,_ suffix:String)->String {"agents/"+agentID+"/"+suffix}
- func agents()async throws->[AgentIdentity] {let value:AgentListResponse=try await request("agents");return value.agents}
+ func agents()async throws->[AgentIdentity] {try await agentsForConversation()}
  func createAgent(name:String,id:String)async throws->AgentIdentity {
   let body=try JSONSerialization.data(withJSONObject:["name":name,"id":id],options:[.sortedKeys])
   let result:AgentIdentityResponse=try await request("agents",method:"POST",body:body,idempotency:AgentSpaceWire.key(body));return result.agent

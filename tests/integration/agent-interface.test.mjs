@@ -1,0 +1,248 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createApplication } from '../../server/http.mjs';
+import { configuration } from '../../server/config.mjs';
+import { TormieClient } from '../../packages/cli/client.mjs';
+import { runCli } from '../../packages/cli/index.mjs';
+import { createTormieMcp } from '../../packages/mcp/index.mjs';
+import { createPreviewServer } from '../../scripts/serve.mjs';
+
+async function fixture(t, scopes = ['records:read', 'records:write']) {
+  const directory = await mkdtemp(join(tmpdir(), 'tormie-agent-interface-'));
+  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'none' }) });
+  const user = app.store.createUser('synthetic-agent@example.invalid', 'synthetic-password');
+  const token = app.store.issueSession(user.id, { kind: 'api', scopes });
+  const requests = [];
+  const preview = createPreviewServer();
+  const http = createServer((req, res) => {
+    if (!req.url.startsWith('/api/v1/')) return preview.emit('request', req, res);
+    requests.push({ path: req.url, method: req.method, owner: req.headers['x-tormie-user-id'] });
+    return app.handle(req, res);
+  });
+  await new Promise(resolve => http.listen(0, '127.0.0.1', resolve));
+  const client = new TormieClient({ baseUrl: `http://127.0.0.1:${http.address().port}`, token: token.token });
+  t.after(async () => { http.closeAllConnections(); await new Promise(resolve => http.close(resolve)); await app.close(); await rm(directory, { recursive: true, force: true }); });
+  async function connect(options = {}) {
+    const server = await createTormieMcp({ client, requestedScopes: scopes, ...options });
+    const [consumer, producer] = InMemoryTransport.createLinkedPair();
+    const mcp = new Client({ name: 'synthetic-agent-interface', version: '1.0.0' });
+    t.after(async () => { await mcp.close(); await server.close(); });
+    await server.connect(producer); await mcp.connect(consumer);
+    return mcp;
+  }
+  return { app, user, token, client, requests, connect };
+}
+
+test('MCP and CLI expose fresh bounded identity and capability state without reading records', async t => {
+  const f = await fixture(t);
+  const mcp = await f.connect({ requestedScopes: ['records:read', 'agent:run'] });
+  const tools = (await mcp.listTools()).tools;
+  const statusTool = tools.find(tool => tool.name === 'tormie_workspace_status');
+  assert.ok(statusTool, 'agents need a semantic workspace preflight');
+  assert.equal(statusTool.annotations.readOnlyHint, true);
+  const result = await mcp.callTool({ name: statusTool.name, arguments: {} });
+  assert.equal(result.isError, undefined);
+  const status = result.structuredContent.data;
+  assert.equal(status.account.id, f.user.id);
+  assert.equal(status.account.email, f.user.email);
+  assert.deepEqual(status.effective_scopes, ['records:read']);
+  assert.equal(status.capabilities.ai, false);
+  assert.deepEqual(status.interface_priority, ['api_mcp_cli', 'accessibility_dom', 'vision']);
+  assert.equal(status.writes.require_idempotency_key, true);
+  assert.equal(status.execution.requires_foreground, false);
+  const actions = status.actions;
+  assert.equal(actions.find(action => action.tool === 'tormie_workspace_status').primitive, 'observe');
+  assert.equal(actions.find(action => action.tool === 'tormie_notes_read').primitive, 'extract');
+  assert.ok(!actions.some(action => action.primitive === 'act'), 'the manifest must respect the local read-only allowlist');
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 32768);
+  assert.ok(!JSON.stringify(result).includes(f.token.token));
+  const cli = await runCli(['agent', 'status', '--expected-email', f.user.email], { client: f.client });
+  assert.equal(cli.account.id, f.user.id);
+  await assert.rejects(runCli(['agent', 'status', '--expected-user-id', randomUUID()], { client: f.client }), /workspace_mismatch/);
+  assert.ok(!f.requests.some(request => request.path.startsWith('/api/v1/records')));
+  f.app.store.revoke(f.token.token);
+  const revoked = await mcp.callTool({ name: statusTool.name, arguments: {} });
+  assert.equal(revoked.isError, true, 'status must verify current auth, not reuse startup identity');
+});
+
+test('MCP rejects the wrong expected account before any record read or write', async t => {
+  const f = await fixture(t);
+  for (const options of [{ expectedUserId: randomUUID() }, { expectedEmail: 'other@example.invalid' }]) {
+    await assert.rejects(f.connect(options), /workspace_mismatch/);
+  }
+  assert.ok(!f.requests.some(request => /records|messages/.test(request.path)));
+});
+
+test('MCP write schemas require retry keys and same-key recovery preserves one original after a lost response', async t => {
+  const f = await fixture(t, ['records:read', 'records:write', 'messages:read', 'messages:write', 'agent:run']);
+  const mcp = await f.connect();
+  const tools = (await mcp.listTools()).tools;
+  for (const name of ['tormie_notes_create', 'tormie_messages_create', 'tormie_conversations_create', 'tormie_agent_run', 'tormie_message_react']) {
+    assert.ok(tools.find(tool => tool.name === name).inputSchema.required.includes('idempotency_key'), name);
+  }
+  const call = args => mcp.callTool({ name: 'tormie_notes_create', arguments: args });
+  assert.equal((await call({ text: 'Synthetic missing key.' })).isError, true);
+  assert.equal((await call({ text: 'Synthetic blank key.', idempotency_key: '   ' })).isError, true);
+  assert.equal(f.app.store.listRecords(f.user.id).records.length, 0);
+  const originalFetch = f.client.fetch;
+  let drop = true;
+  f.client.fetch = async (url, options) => {
+    const response = await originalFetch(url, options);
+    if (drop && options.method === 'POST' && url.endsWith('/records')) { drop = false; await response.arrayBuffer(); throw new Error('Synthetic lost reply, private sentinel.'); }
+    return response;
+  };
+  const args = { text: 'Synthetic exact original 你好🦦\n', idempotency_key: 'synthetic-recover-original' };
+  const uncertain = await call(args);
+  assert.equal(uncertain.isError, true);
+  assert.equal(uncertain.structuredContent.data.error.code, 'connection_failed');
+  assert.equal(uncertain.structuredContent.data.error.write_outcome, 'unknown');
+  assert.equal(uncertain.structuredContent.data.error.retryable, true);
+  assert.equal(uncertain.structuredContent.data.error.next_action, 'retry_same_input_and_key');
+  assert.ok(!JSON.stringify(uncertain).includes('private sentinel'));
+  const retry = await call(args);
+  assert.equal(retry.isError, undefined);
+  assert.equal(retry.structuredContent.data.saved, true);
+  assert.deepEqual(retry.structuredContent.data.verification, { state: 'read_back_required', tool: 'tormie_notes_read', arguments: { id: retry.structuredContent.data.record.id, version: 1 } });
+  const detail = await mcp.callTool({ name: 'tormie_notes_read', arguments: { id: retry.structuredContent.data.record.id, version: 1 } });
+  assert.equal(detail.structuredContent.data.record.text, args.text);
+  assert.equal(f.app.store.listRecords(f.user.id).records.length, 1);
+  const conflict = await call({ ...args, text: 'Synthetic changed payload.' });
+  assert.equal(conflict.isError, true);
+  assert.equal(conflict.structuredContent.data.error.http_status, 409);
+  assert.equal(conflict.structuredContent.data.error.retryable, false);
+  assert.ok(f.requests.filter(request => request.path.endsWith('/records')).every(request => request.owner === f.user.id));
+  assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n, 0);
+});
+
+test('agent observation separates available reads and writes from unavailable provider actions', async t => {
+  const f = await fixture(t, ['records:read', 'records:write', 'messages:read', 'messages:write', 'agent:run']);
+  const mcp = await f.connect();
+  const result = await mcp.callTool({ name: 'tormie_workspace_status', arguments: {} });
+  const actions = result.structuredContent.data.actions;
+  const save = actions.find(action => action.tool === 'tormie_notes_create');
+  assert.equal(save.primitive, 'act');
+  assert.equal(save.available, true);
+  assert.equal(save.requires_idempotency_key, true);
+  assert.equal(save.requires_user_authorization, true);
+  const model = actions.find(action => action.tool === 'tormie_agent_run');
+  assert.equal(model.available, false);
+  assert.equal(model.unavailable_reason, 'service_capability_unavailable');
+  assert.equal(f.app.store.listRecords(f.user.id).records.length, 0);
+  assert.equal(f.app.store.listMessages(f.user.id).messages.length, 0);
+});
+
+test('invalid header retry keys are nonretryable input errors before any request is sent', async t => {
+  const f = await fixture(t);
+  const mcp = await f.connect();
+  const before = f.requests.length;
+  for (const key of ['synthetic-你好', 'synthetic\nkey', 'synthetic\rkey', 'synthetic key', 'x'.repeat(201)]) {
+    await assert.rejects(f.client.createNote({ text: 'Synthetic invalid key.' }, key), error => error.code === 'invalid_idempotency_key' && error.status === 400);
+    const result = await mcp.callTool({ name: 'tormie_notes_create', arguments: { text: 'Synthetic invalid key.', idempotency_key: key } });
+    assert.equal(result.isError, true);
+  }
+  assert.equal(f.requests.length, before);
+  assert.equal(f.app.store.listRecords(f.user.id).records.length, 0);
+});
+
+test('a write-only receipt does not suggest a read tool outside its local scope', async t => {
+  const f = await fixture(t, ['records:write']);
+  const mcp = await f.connect();
+  const result = await mcp.callTool({ name: 'tormie_notes_create', arguments: { text: 'Synthetic write-only original.', idempotency_key: 'synthetic-write-only' } });
+  assert.equal(result.isError, undefined);
+  assert.equal(result.structuredContent.data.saved, true);
+  assert.deepEqual(result.structuredContent.data.verification, { state: 'unavailable', required_scope: 'records:read' });
+  assert.ok(!f.requests.some(request => request.method === 'GET' && request.path.startsWith('/api/v1/records')));
+});
+
+test('save verification follows the current token grant after same-account scope narrowing', async t => {
+  const f = await fixture(t);
+  const mcp = await f.connect();
+  f.client.token = f.app.store.issueSession(f.user.id, { kind: 'api', scopes: ['records:write'] }).token;
+  const result = await mcp.callTool({ name: 'tormie_notes_create', arguments: { text: 'Synthetic narrowed grant.', idempotency_key: 'synthetic-narrowed' } });
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(result.structuredContent.data.verification, { state: 'unavailable', required_scope: 'records:read' });
+});
+
+test('feedback filing with unknown service configuration is not advertised as available', async t => {
+  const f = await fixture(t, ['feedback:read', 'feedback:write']);
+  const mcp = await f.connect();
+  const result = await mcp.callTool({ name: 'tormie_workspace_status', arguments: {} });
+  const actions = result.structuredContent.data.actions;
+  assert.equal(actions.find(action => action.action === 'feedback_check').available, true);
+  assert.equal(actions.find(action => action.action === 'feedback_draft').available, true);
+  assert.equal(actions.find(action => action.action === 'feedback_file').available, null);
+  assert.equal(actions.find(action => action.action === 'feedback_file').unavailable_reason, 'service_capability_unknown');
+});
+
+test('MCP pins the verified account even if its client is accidentally given another account token', async t => {
+  const f = await fixture(t);
+  const mcp = await f.connect();
+  const other = f.app.store.createUser('synthetic-other@example.invalid', 'synthetic-password');
+  f.client.token = f.app.store.issueSession(other.id, { kind: 'api', scopes: ['records:read', 'records:write'] }).token;
+  const result = await mcp.callTool({ name: 'tormie_notes_create', arguments: { text: 'Synthetic cross-account guard.', idempotency_key: 'synthetic-guard' } });
+  assert.equal(result.isError, true);
+  assert.equal(f.app.store.listRecords(other.id).records.length, 0);
+  assert.equal(f.app.store.listRecords(f.user.id).records.length, 0);
+});
+
+test('MCP-only writes appear in Web and semantic record actions preserve an unsent draft', async t => {
+  const { chromium, webkit } = await import('playwright');
+  const engine = process.env.TORMIE_TEST_BROWSER === 'webkit' ? webkit : chromium;
+  const f = await fixture(t);
+  const mcp = await f.connect({ expectedUserId: f.user.id, expectedEmail: f.user.email });
+  const browser = await engine.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(f.client.origin);
+  await page.getByLabel('Email', { exact: true }).fill(f.user.email);
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
+  await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
+  await page.locator('[data-card-nav="records"]').click();
+  const session = await (await page.request.get(f.client.origin + '/api/v1/auth/session')).json();
+  assert.equal(session.user.id, f.user.id);
+  const configuration = await (await page.request.get(f.client.origin + '/api/v1/config')).json();
+  assert.equal(configuration.capabilities.shared_workspace, true, 'exercise the actual primary shared workspace');
+  const status = await mcp.callTool({ name: 'tormie_workspace_status', arguments: {} });
+  assert.equal(status.structuredContent.data.account.id, f.user.id);
+  const text = 'Synthetic agent interface acceptance 你好🦦. Original words stay exact.';
+  const args = { text, idempotency_key: 'synthetic-web-background-save' };
+  const saved = await mcp.callTool({ name: 'tormie_notes_create', arguments: args });
+  assert.equal(saved.isError, undefined);
+  const again = await mcp.callTool({ name: 'tormie_notes_create', arguments: args });
+  assert.equal(again.structuredContent.data.record.id, saved.structuredContent.data.record.id);
+  // An independent UI observes the tool write through the existing sync path.
+  await page.getByText(text, { exact: true }).waitFor();
+  await page.getByRole('button', { name: /Record actions ·/ }).click();
+  await page.getByRole('menuitem',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
+  await page.locator('.account-records [data-record-text]').waitFor();
+  assert.equal(await page.locator('.account-records [data-record-text]').textContent(), text);
+  await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
+  await page.getByRole('button',{name:'Write a note',exact:true}).click();await page.locator('[data-workspace-page="conversation"]').click();
+  await page.locator('.account-conversation').getByRole('textbox', { name: 'Message', exact: true }).fill('Synthetic unsent draft.');
+  await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
+  await page.locator('[data-card-nav="records"]').click();
+  await page.getByRole('button', { name: /Record actions ·/ }).click();
+  await page.getByRole('menuitem',{name:'Reference in conversation',exact:true}).click();
+  const conversation = page.locator('.account-conversation');
+  await conversation.getByText('Unsent reference', { exact: true }).waitFor();
+  assert.equal(await conversation.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), 'Synthetic unsent draft.');
+  const source = conversation.locator('[data-source-record]');
+  assert.equal(await source.getAttribute('data-source-record'), saved.structuredContent.data.record.id);
+  assert.equal(await source.getAttribute('data-source-version'), '1');
+  assert.equal(await source.locator('.sent-source-excerpt').textContent(), text);
+  assert.equal(f.app.store.listRecords(f.user.id).records.length, 1);
+  assert.equal(f.app.store.listMessages(f.user.id).messages.length, 0);
+  assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n, 0);
+  assert.deepEqual(errors, []);
+});

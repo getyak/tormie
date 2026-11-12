@@ -12,7 +12,7 @@ export const SHARE_FORMATS = [
   { id: 'story', title: 'Story · 9:16', height: 1920 },
 ];
 export function conversationDocument(messages, selected) {
-  const chosen = messages.filter(message => selected.has(message.id));
+  const chosen = messages.filter(message => selected.has(message.id) && ['user', 'assistant'].includes(message.role));
   return { kind: 'conversation', title: 'Conversation', date: chosen[0]?.created_at || chosen[0]?.createdAt,
     blocks: chosen.map(message => ({ author: message.role === 'assistant' ? 'Tormie' : 'You', text: String(message.text ?? message.content ?? '') })) };
 }

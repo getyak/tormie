@@ -1,0 +1,43 @@
+{
+  "format": "tormie-resident-source-overlay-v1",
+  "baseline": "20261110-tormie-null-reasoning",
+  "accepted": "20261110-card-tools-accepted",
+  "before": {
+    "http.mjs": "e9d6b33121caa117d2ab86d2ec319a0ae97f2f5563b2ed97b755d67b467bd0cf",
+    "runs.mjs": "6aafb99791dc0670268ed36cdfe3ab5d36f985c5ae4774e7837253b746dc2abd",
+    "run-tools.mjs": "e79bd1509a9f4c74610aeac289722dcea8387d5683f292261d33dbca00b2e458",
+    "card-tools.mjs": null,
+    "card-tool-routes.mjs": null
+  },
+  "after": {
+    "http.mjs": "e3278cf4b4f819a2f203e991c4a3119a1e7add6e707b8d62c4bc47aed7ea9ad0",
+    "runs.mjs": "e9b6e3eaeaa92d28b725478c0c1d8ef890cf8b16898b070cec92a38dc00986d5",
+    "run-tools.mjs": "a385a358264b10b86d99abd68cbae409c5a83bbfa3951b8efd659a83e8a3f553",
+    "card-tools.mjs": "6ffa936d1c81f654b48d0919929bdb96894bedcfb8de0002a91d726847acd42b",
+    "card-tool-routes.mjs": "978439c99e8a2dbcaa4121eb701cc47f5261f0686afbe99032730b23e339c45d"
+  },
+  "patch": "20261110-card-tools.patch",
+  "preserved": [
+    "resident reaction behavior",
+    "resident context compiler",
+    "personality",
+    "configuration",
+    "account identities",
+    "originals and revision history",
+    "managed MCP"
+  ],
+  "compatibility": "Retain RunTools.canContinue for the resident run loop; freeze card policy at admission and revalidate successful arguments/results before provider handoff.",
+  "verification": {
+    "shared_suite_passed": 511,
+    "shared_suite_skipped": 1,
+    "mac_suite_passed": 143,
+    "resident_candidate_checks_passed": 76,
+    "all_eight_tools_real_synthetic_service": true,
+    "real_pi_read_terms_context": true,
+    "browser_frontend_capture_reply_source_topic": true,
+    "original_revision_digest_unchanged_on_activation": true,
+    "independent_backups_verified": true,
+    "native_window": "pending manual desktop unlock"
+  },
+  "publication": "Private shared-service activation only; no Apple distribution or public deployment."
+}

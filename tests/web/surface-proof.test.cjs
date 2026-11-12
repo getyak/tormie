@@ -23,7 +23,7 @@ test('content-first workspace keeps each view usable across window sizes', async
   f.records[2].kind = 'file';
   f.records[2].assets = [{ id: 'synthetic-proof-file', filename: 'Reading notes — original attachment.pdf', mime_type: 'application/pdf' }];
   await refreshRecords(page);
-  await page.getByText(samples[0], { exact: true }).waitFor();
+  await page.locator('[data-record]').first().filter({hasText:'A walk before the calendar begins.'}).waitFor();
   const artifacts = path.resolve(__dirname, '../../.local/web-tests');
   await mkdir(artifacts, { recursive: true });
   for (const width of [320, 390, 768, 1099, 1100, 1440, 1920]) {
@@ -40,7 +40,7 @@ test('content-first workspace keeps each view usable across window sizes', async
     assert.ok(alignment.capture.bottom <= alignment.record.top + 1, 'top capture stays before saved cards');
     if ([390, 1440].includes(width)) {
       await page.locator('#syncState').evaluate(node => { node.textContent = 'Synthetic review'; });
-      await page.getByRole('heading', { name: 'All records', exact: true }).click();
+      await page.locator('#recordScroller').focus();
       await page.mouse.move(1, 1);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await page.screenshot({ path: path.join(artifacts, `polished-records-${width}.png`) });
@@ -54,7 +54,7 @@ test('content-first workspace keeps each view usable across window sizes', async
   await referenceRecord(page);
   await page.locator('#chatInput').fill('Synthetic draft: Can we return to this thought?');
   await page.locator('#syncState').evaluate(node => { node.textContent = 'Synthetic review'; });
-  await page.getByRole('heading', { name: 'All records', exact: true }).click();
+  await page.locator('#recordScroller').focus();
   await page.mouse.move(1, 1);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await page.screenshot({ path: path.join(artifacts, 'polished-split-1440.png') });
@@ -98,15 +98,17 @@ test('returning to a scrolled composer reveals its focused input', async t => {
   const { page } = await workspace(t, { count: 3, viewport: { width: 390, height: 844 } });
   await page.locator('#attachmentInput').setInputFiles([{ name: 'Synthetic long attachment.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic data') }]);
   await page.locator('#voicePreview').evaluate(node => { node.hidden = false; node.textContent = 'Synthetic transcription preview. '.repeat(150); });
-  await page.locator('#captureInput').fill('Synthetic unsaved caption.');
-  const draftScroller = page.locator('.composer-draft-area');
+  await page.locator('#captureInput').fill('Synthetic unsaved caption.\n'.repeat(60));await page.locator('#captureInput').evaluate(n=>n.setSelectionRange(0,0));
+  await page.waitForFunction(()=>document.querySelector('#captureInput').getBoundingClientRect().height>500);
+  const draftScroller = page.locator('.capture-dock');
   await draftScroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
   assert.ok(await draftScroller.evaluate(node => node.scrollTop > 0), 'the draft area was actually scrolled');
   await chooseView(page, 'chat');
   await chooseView(page, 'records');
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const visibleFocus = await page.locator('#captureInput').evaluate(input => {
-    const viewport = input.closest('.composer-draft-area').getBoundingClientRect(), box = input.getBoundingClientRect();
-    return input === document.activeElement && box.top >= viewport.top && box.bottom <= viewport.bottom;
+    const viewport = input.closest('.capture-dock').getBoundingClientRect(), box = input.getBoundingClientRect(),footer=document.querySelector('.capture-footer').getBoundingClientRect();
+    return input === document.activeElement && box.top >= viewport.top && box.top+28 <= footer.top;
   });
   assert.equal(visibleFocus, true, 'returning focus must reveal the input inside its own scroller');
 });

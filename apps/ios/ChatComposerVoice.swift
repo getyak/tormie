@@ -18,7 +18,7 @@ import Observation
   @ObservationIgnored private var finishTask: Task<Void, Never>?
 
   func bind(_ store: WorkspaceStore) {
-    capture.bind(identity: store.state?.identity, client: store.client,
+    capture.bind(identity: store.identity, client: store.client,
       liveCaptionsAvailable: store.config?.voice?.liveCaptions == true)
   }
   func handle(_ action: VoicePressIntent.Action, store: WorkspaceStore) {

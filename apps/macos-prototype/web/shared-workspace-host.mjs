@@ -1,0 +1,73 @@
+import { WorkspaceDelivery } from './workspace-delivery.mjs';
+import {createMacDeviceSettings} from './device-settings.mjs';
+import { createCaptionTransport } from './live-caption-host.mjs';
+import { acknowledgeFirstRecord } from './account-onboarding.mjs';
+import { createLiveCaptionBridge } from './capture-media.mjs';
+import { WorkspaceDrafts } from './workspace-drafts.mjs';
+import { createMacRequest, createMacDraftAdapter, createMacDeviceRequest } from './host-adapters.mjs';
+import { createDesktopWorkspace } from './desktop-workspace.mjs';
+import { createMacSharing } from './sharing.mjs';
+
+const stamp=value=>value?JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]):'';
+export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},onQueued=()=>{},onSignOut,onMoreSettings,onBrowseTags,onDeviceState=()=>{},onDeviceReview=()=>{},onError=()=>{}}) {
+  const getIdentity=()=>{const account=getState()?.account;return account?.status==='signed_in'&&account.userId?{origin:account.origin,userId:account.userId,generation:account.generation,workspaceKey:account.workspaceKey}:null;};
+  const request=createMacRequest({getIdentity});
+  const draftAdapter=createMacDraftAdapter({getIdentity});
+  const drafts=new WorkspaceDrafts({getIdentity,adapter:draftAdapter});
+  const saved=(receipt,item)=>{onSaved(receipt,item);void acknowledgeFirstRecord({request,drafts,getIdentity},receipt,item).catch(onError);void backgroundDelivery.flush().catch(onError);};
+  const backgroundDelivery=WorkspaceDelivery({drafts,request,getIdentity,onChange:event=>{if(event.type==='saved')saved(event.receipt,event.item);}});
+  queueMicrotask(()=>{if(getIdentity())void backgroundDelivery.flush().catch(onError);});
+  const sharing=createMacSharing({getIdentity:()=>getIdentity()||{origin:location.origin,accountId:getState()?.workspaceKey||'demo',generation:getState()?.account?.generation},nativeRequest});
+  const external=async url=>{if(nativeRequest){const result=await nativeRequest('openExternal',{url});if(result?.error)throw new Error(result.error);}else window.open(url,'_blank','noopener,noreferrer');};
+  const linkProvider=async(provider,{identity=getIdentity(),isCurrent=()=>true}={})=>{
+    if(!nativeRequest)throw new Error('Open the Mac app to link this sign-in method.');
+    const snapshot=stamp(identity),ensure=()=>{if(snapshot!==stamp(getIdentity())||!isCurrent())throw new Error('Linking was cancelled. Your current account is kept.');};
+    ensure();
+    const result=await request('/auth/link/native',{method:'POST',body:{provider},idempotencyKey:crypto.randomUUID(),identity});
+    ensure();
+    const callback=await nativeRequest('oauth',{url:result.url});
+    ensure();
+    if(callback?.cancelled||!callback?.code)throw new Error('Linking was cancelled. Your current account is kept.');
+    const completed=await request('/auth/link/native/complete',{method:'POST',body:{code:callback.code},identity});
+    ensure();
+    await onSaved(completed);ensure();
+    return completed;
+  };
+  linkProvider.native=true;
+  const checkedNative=async(kind,payload)=>{
+    const identity=payload.identity||getIdentity();if(stamp(identity)!==stamp(getIdentity())||payload.isCurrent?.()===false)return;
+    const {identity:_,isCurrent,...nativePayload}=payload;
+    const result=await nativeRequest(kind,nativePayload);if(result?.error)throw new Error(result.error);if(result?.cancelled)throw new Error('The account changed before this action finished.');return result;
+  };
+  const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity,path:'/api/live-captions'})});
+  const availableCaptions=()=>getState()?.account?.configuration?.voice?.live_captions===true?{...liveCaptions,enabled:true}:null;
+  const deviceSettings=createMacDeviceSettings({getState,getIdentity,request:createMacDeviceRequest({getIdentity}),onState:onDeviceState,onReview:async(result,identity)=>{await desktop.close();if(stamp(identity)===stamp(getIdentity()))onDeviceReview(result);}});
+  const desktop=createDesktopWorkspace({request,getIdentity,drafts,sharing,deviceSettings,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
+    getLocation:nativeRequest?async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw new Error('Location could not be read. Your draft is kept.');return result;}:undefined,
+    scheduleReminder:nativeRequest?payload=>checkedNative('scheduleReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id,recordID:payload.source.record_id,version:payload.source.version,at:payload.at,sound:payload.sound===true,requestPermission:payload.requestPermission===true}):undefined,
+    cancelReminder:nativeRequest?payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}):undefined,
+    liveCaptions:()=>availableCaptions(),capabilities:()=>({...getState()?.account?.capabilities,liveCaptions:availableCaptions()}),
+  });
+  let writingQueue=Promise.resolve(),revision=0;
+  function keepWritingDraft(text,envelope){
+    const identity=getIdentity();if(!identity)return Promise.resolve();
+    const token=++revision,value={text,envelope};
+    writingQueue=writingQueue.catch(()=>{}).then(async()=>{if(stamp(identity)!==stamp(getIdentity())||token!==revision)return;await drafts.save('mac-inline-record',value);}).catch(onError);
+    return writingQueue;
+  }
+  const editQueues=new Map();
+  const editAction=(key,operation)=>{const identity=stamp(getIdentity());const pending=(editQueues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>{if(!identity||identity!==stamp(getIdentity()))throw new Error('The account changed. Reopen this edit.');return operation();});editQueues.set(key,pending);return pending;};
+  const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
+  return {
+    cardEdits,voiceDrafts:drafts,voiceRequest:request,
+    open:(kind,detail)=>desktop.open(kind,detail),
+    async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;const conversation=await desktop.open('conversation');if(stamp(identity)===stamp(getIdentity()))await conversation?.reference(source,{identity});},
+    exportFile:options=>sharing.exportFile(options),
+    shareNote:record=>sharing.shareNote(record),shareMessages:(messages,selected)=>sharing.shareMessages(messages,selected),
+    keepWritingDraft,
+    async restoreWritingDraft(){const identity=stamp(getIdentity());if(!identity)return null;const value=await drafts.read('mac-inline-record');return identity===stamp(getIdentity())?value:null;},
+    async flush(){await backgroundDelivery.flush();},
+    async prepareBoundary(){await desktop.close();await writingQueue;await Promise.allSettled([...editQueues.values()]);},
+    async dispose(){backgroundDelivery.dispose();revision++;sharing.dispose();await desktop.dispose();await writingQueue;await Promise.allSettled([...editQueues.values()]);await drafts.close();},
+  };
+}

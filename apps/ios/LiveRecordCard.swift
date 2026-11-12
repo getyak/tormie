@@ -12,9 +12,13 @@ struct LiveRecordRow: View {
   var onOpen: () -> Void
   var onEdit: () -> Void = {}
   var onFocus: () -> Void = {}
+  var replySummary: RecordReplySummary? = nil
+  var replyUnread = false
+  var onReplies: (() -> Void)? = nil
   var onRetryTranscription: ((UUID) async -> Bool)? = nil
   var transcriptionState: SavedVoiceTextState = .idle
   var showsFullText = false
+  @ScaledMetric(relativeTo: .body) private var readingSize: CGFloat = 16
   @State private var expanded = false
   @State private var overflows = false
   @State private var tagActivatedAt = -Double.infinity
@@ -23,8 +27,9 @@ struct LiveRecordRow: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.timeZone) private var timeZone
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   private var record: ServiceRecord { item.record }
-  private var canExpand: Bool { overflows || item.preview.hasOmittedText }
+  private var canExpand: Bool { overflows || item.preview.hasOmittedText || item.attachedTranscriptPreview?.hasOmittedText == true }
   private var imageAsset: ServiceAsset? {
     record.assets?.first { $0.mimeType?.lowercased().hasPrefix("image/") == true }
   }
@@ -60,6 +65,9 @@ struct LiveRecordRow: View {
           } else { Text("Time unavailable") }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
+        if !showsFullText, let replySummary, replySummary.count > 0, let onReplies {
+          RecordReplyIndicator(summary: replySummary, unread: replyUnread, action: onReplies)
+        }
         if !showsFullText {
         Button(action: focus) {
           Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
@@ -104,6 +112,7 @@ struct LiveRecordRow: View {
     VStack(alignment: .leading, spacing: 6) {
       if let audioAsset {
         if !record.text.isEmpty { originalText.padding(.bottom, 4) }
+        attachedWords
         ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, compact: true)
         if record.meta?.transcriptionFailed == true || transcriptionState != .idle {
           transcriptionRecovery
@@ -117,6 +126,7 @@ struct LiveRecordRow: View {
           }
         } else { originalText }
       }
+      if audioAsset == nil { attachedWords }
       if let imageAsset, record.text.isEmpty {
         LiveImagePreview(client: client, identity: identity, asset: imageAsset, height: 340, adaptive: true, opensViewer: true)
       }
@@ -127,9 +137,19 @@ struct LiveRecordRow: View {
       }
     }
   }
+  @ViewBuilder private var attachedWords: some View {
+    if let recognized = record.attachedTranscriptText {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(record.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
+        Text(showsFullText || expanded ? recognized : item.attachedTranscriptPreview?.text ?? recognized)
+          .font(.body).lineSpacing(4).textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+      }.padding(.bottom, 4)
+    }
+  }
   @ViewBuilder private var originalText: some View {
     if showsFullText {
-      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? []).font(.body).lineSpacing(4)
+      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? []).font(.system(size: readingSize)).lineSpacing(4)
         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("record-full-text")
@@ -167,11 +187,14 @@ struct LiveRecordRow: View {
       HStack(spacing: 8) {
         Image(systemName: "text.bubble").foregroundStyle(.secondary)
         Text(transcriptionState == .inProgress ? "Turning audio into text…"
+          : transcriptionState == .needsReview ? "Recognized text is ready to review."
           : (record.text.isEmpty ? "Audio saved. Text unavailable." : "Couldn’t update the text."))
           .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
         if transcriptionState == .inProgress { ProgressView().controlSize(.small) }
-        else {
+        else if transcriptionState == .needsReview {
+          Button("Review", action: onOpen).frame(minHeight: 44)
+        } else {
           Button("Retry", systemImage: "arrow.clockwise") {
             guard let onRetryTranscription else { onOpen(); return }
             Task { @MainActor in
@@ -216,8 +239,11 @@ struct FocusedRecordView: View {
   let onRetryTranscription: ((UUID) async -> Bool)?
   var transcriptionState: SavedVoiceTextState = .idle
   var onShare: (ShareCardDocument) -> Void
+  var onDelete: (() -> Void)? = nil
+  var deletionBusy = false
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   @State private var copied = false
   @State private var contentHeight: CGFloat = 200
   @AccessibilityFocusState private var closeFocused: Bool
@@ -277,7 +303,7 @@ struct FocusedRecordView: View {
           .accessibilityIdentifier("record-focus-edit")
       }.padding(.bottom, 4)
       Divider().padding(.horizontal, 12)
-      if item.record.canTranscribeOriginalAudio, let onRetryTranscription {
+      if (sharedJobs ? item.record.hasOriginalAudio : item.record.canTranscribeOriginalAudio), let onRetryTranscription {
         Button {
           Task { @MainActor in _ = await onRetryTranscription(UUID()) }
         } label: {
@@ -293,11 +319,15 @@ struct FocusedRecordView: View {
         .accessibilityIdentifier("record-focus-reference")
       Button(action: onOpen) { actionLabel("View original and versions", symbol: "doc.text") }
         .accessibilityIdentifier("record-focus-original")
+      if let onDelete {
+        Button(role: .destructive, action: onDelete) { actionLabel("Delete", symbol: "trash") }
+          .disabled(deletionBusy).accessibilityIdentifier("record-focus-delete")
+      }
     }.buttonStyle(TormiePressStyle())
   }
   private func actionHeight(_ height: CGFloat) -> CGFloat {
     let hasTranscription = item.record.canTranscribeOriginalAudio && onRetryTranscription != nil
-    return min(typeSize.isAccessibilitySize ? 360 : (hasTranscription ? 280 : 220), height * 0.45)
+    return min(typeSize.isAccessibilitySize ? 420 : ((hasTranscription ? 280 : 220) + (onDelete == nil ? 0 : 48)), height * 0.55)
   }
   private func prepareShare() { onShare(.record(item.record)) }
   private func actionLabel(_ title: String, symbol: String, stacked: Bool = false) -> some View {
@@ -320,11 +350,12 @@ private struct ExpandableRecordText: View {
   @Binding var overflows: Bool
   var catalog: [String]
   var onTag: (String) -> Void
+  @ScaledMetric(relativeTo: .body) private var readingSize: CGFloat = 16
   @State private var width: CGFloat = 0
   @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
     RecordTaggedText(text: expanded ? original : preview.text, sourceText: original, catalog: catalog, onTag: onTag)
-      .font(.body).lineSpacing(3)
+      .font(.system(size: readingSize)).lineSpacing(4)
       .lineLimit(expanded ? nil : 6)
       .fixedSize(horizontal: false, vertical: true)
       .foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
@@ -339,9 +370,9 @@ private struct ExpandableRecordText: View {
     guard width > 0, !expanded else { return }
     if preview.hasOmittedText { if !overflows { overflows = true }; return }
     let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
-    let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+    let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16), compatibleWith: traits)
     let paragraph = NSMutableParagraphStyle()
-    paragraph.lineSpacing = 3
+    paragraph.lineSpacing = 4
     // Measure only a seventh line to detect six-line overflow. Long text
     // already has an omission flag; neither path lays out a full original here.
     let reading = RecordMarkdown.cardText(preview.text)
@@ -363,9 +394,9 @@ private struct ExpandableRecordText: View {
       offset += length
     }
     let height = measured.boundingRect(
-      with: CGSize(width: width, height: font.lineHeight * 7 + 3 * 6),
+      with: CGSize(width: width, height: font.lineHeight * 7 + 4 * 6),
       options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
-    let next = preview.hasOmittedText || height > font.lineHeight * 6 + 3 * 5 + 0.5
+    let next = preview.hasOmittedText || height > font.lineHeight * 6 + 4 * 5 + 0.5
     if overflows != next { overflows = next }
   }
   private var contentSizeCategory: UIContentSizeCategory {

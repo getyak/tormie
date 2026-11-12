@@ -34,6 +34,7 @@ export function configuration(values = environment()) {
     : provider === 'openrouter' ? { base_url: values.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1', key: values.OPENROUTER_API_KEY, model: values.TORMIE_AI_MODEL || 'deepseek/deepseek-chat' } : {};
   return {
     managed_mcp: managedMCP,
+    web_search: { enabled: values.TORMIE_WEB_SEARCH_ENABLED === 'true' || values.TORMIE_WEB_SEARCH_ENABLED === '1', key: values.DEEPSEEK_API_KEY || '', timeout_ms: number('TORMIE_WEB_SEARCH_TIMEOUT_MS', 15000, 100, 60000) },
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
     public_url: values.TORMIE_PUBLIC_URL || null,
     shared_service_url: sharedServiceURL,
@@ -41,6 +42,7 @@ export function configuration(values = environment()) {
     ai: { ...ai, enabled: !!ai.key, provider, vision: !!ai.key && provider === 'deepseek' && ['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp'].includes(ai.model) && new URL(ai.base_url).origin === 'https://api.deepseek.com', timeout_ms: number('TORMIE_AI_TIMEOUT_MS', 45000, 100, 120000), input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 36000, 2000, 200000), output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 768, 64, 4096), concurrency: number('TORMIE_AI_CONCURRENCY', 2, 1, 8), max_pending_per_user: number('TORMIE_AI_QUEUE_PER_USER', 16, 1, 100) },
     voice: { provider: values.TORMIE_TRANSCRIPTION_PROVIDER || values.VOICE_ASR_PROVIDER || 'whisper', ffmpeg_path: values.TORMIE_FFMPEG_PATH || '', key: values.OPENAI_WHISPER_API_KEY || values.OPENAI_API_KEY || '', base_url: values.TORMIE_TRANSCRIPTION_BASE_URL || 'https://api.openai.com/v1', model: values.TORMIE_TRANSCRIPTION_MODEL || 'whisper-1', timeout_ms: 60000,
       doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo', streaming_resource_id: values.DOUBAO_ASR_STREAMING_RESOURCE_ID ?? 'volc.bigasr.sauc.duration' } },
+    gmail: { client_id: values.TORMIE_GMAIL_CLIENT_ID || '', client_secret: values.TORMIE_GMAIL_CLIENT_SECRET || '' },
     google: { client_id: values.TORMIE_GOOGLE_CLIENT_ID || '', client_secret: values.TORMIE_GOOGLE_CLIENT_SECRET || '' },
     apple: { client_id: values.TORMIE_APPLE_CLIENT_ID || '', team_id: values.TORMIE_APPLE_TEAM_ID || '', key_id: values.TORMIE_APPLE_KEY_ID || '', private_key: (values.TORMIE_APPLE_PRIVATE_KEY || '').replace(/\\n/g, '\n') },
     feedback: { timeout_ms: number('TORMIE_FEEDBACK_TIMEOUT_MS', 30000, 1000, 60000), project: 'tormie', version: values.TORMIE_RELEASE_SHA || '0.1.0', key: values.TORMIE_FEEDBACK_LINEAR_API_KEY || '', team_id: values.TORMIE_FEEDBACK_LINEAR_TEAM_ID || '', project_id: values.TORMIE_FEEDBACK_LINEAR_PROJECT_ID || '', workspace_id: values.TORMIE_FEEDBACK_LINEAR_WORKSPACE_ID || '', threshold: number('TORMIE_FEEDBACK_THRESHOLD', 1, 1, 100), human_subjects: (values.TORMIE_FEEDBACK_HUMAN_SUBJECTS || '').split(',').map(x => x.trim()).filter(Boolean) },

@@ -1,0 +1,364 @@
+import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
+
+const id = () => crypto.randomUUID();
+const stopTracks = stream => { for (const track of stream?.getTracks?.() || []) track.stop(); };
+const problem = (code, message) => Object.assign(new Error(message), { code });
+const safeAsset = asset => asset?.id ? Object.fromEntries(['id', 'filename', 'mime_type', 'size_bytes', 'url', 'sha256', 'created_at'].filter(key => asset[key] !== undefined).map(key => [key, asset[key]])) : null;
+const mediaType = mime => mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : mime.startsWith('image/') ? 'image' : 'file';
+
+/** Original bytes live in drafts before any upload/explicit processing.
+ * request is a current-account pinned transport accepting Blob bodies, an
+ * AbortSignal, expectedUserID and stable idempotencyKey. No credential URLs.
+ * liveCaptions.start is an authenticated HOST bridge, never a raw browser WS.
+ * It receives the active stream and must send 16kHz mono signed PCM, not blobs.
+ */
+export function recordingMimeType({video=false}={}) {
+  const candidates=video?['video/webm;codecs=vp8,opus','video/mp4','video/webm']:['audio/mp4;codecs=mp4a.40.2','audio/mp4','audio/webm;codecs=opus','audio/webm'];
+  return candidates.find(type=>globalThis.MediaRecorder?.isTypeSupported?.(type));
+}
+
+export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile, deferTranscription = false } = {}) {
+  if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Capture requires an account request and identity.');
+  drafts ||= new WorkspaceDrafts({ getIdentity });
+  let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false;
+  let items = [], root = null, status = '', recording = null, permission = null;
+  let persistQueue = Promise.resolve(), liveEnabled = false, caption = '';
+  const jobs = new Map(), urls = new Map(), savedTranscriptKeys = new Map();
+  const owner = () => workspaceIdentity(getIdentity());
+  const current = (bound, generation = epoch) => !disposed && generation === epoch && identityKey(bound) === identityKey(owner());
+  function emit() { render(); onChange(attachments(), { status, recording: !!recording, pendingPermission: !!permission, caption, identity }); }
+  function fail(error) { if (disposed) return; status = error.message || 'This action did not complete. Original files are retained.'; onError(error); emit(); }
+  function revokeURLs() { for (const url of urls.values()) URL.revokeObjectURL(url); urls.clear(); }
+  function abortJobs() { for (const job of jobs.values()) job.abort(); jobs.clear(); }
+  function refreshIdentity() {
+    const next = owner();
+    if (identityKey(next) === identityKey(identity)) return !!next && !disposed;
+    epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs();
+    items = []; savedTranscriptKeys.clear(); identity = next; caption = ''; status = ''; liveEnabled = false; emit();
+    return !!next && !disposed;
+  }
+  function attachments() { refreshIdentity(); return items.map(item => ({ ...item })); }
+  function pinnedDrafts(bound) { return drafts.forIdentity?.(bound) || drafts; }
+  async function persist(bound = identity, snapshot = items.map(item => ({ ...item }))) {
+    const generation = epoch;
+    const storage = pinnedDrafts(bound);
+    const task = persistQueue.catch(() => {}).then(async () => {
+      if (!bound) throw problem('draft_identity', 'Sign in before retaining an original.');
+      if (!current(bound, generation)) throw problem('draft_identity', 'The account changed. The previous draft stays with its account.');
+      await storage.save(draftKey, { version: 1, attachments: snapshot, updatedAt: new Date().toISOString() });
+      if (!current(bound, generation)) throw problem('draft_identity', 'The account changed. Reopen the original account to recover its draft.');
+      for (const item of items) if (snapshot.some(saved => saved.id === item.id)) item.durable = true;
+    });
+    persistQueue = task;
+    await task;
+  }
+  async function selectFiles(files) {
+    if (!refreshIdentity()) return fail(problem('draft_identity', 'Sign in before selecting original files.'));
+    const bound = identity, generation = epoch;
+    const selected = Array.from(files || []);
+    if (items.length + selected.length + (recording ? 1 : 0) > 20) return fail(problem('capture_limit', 'Choose at most 20 original files. Your existing selection is retained.'));
+    const additions = [];
+    try {
+      for (const file of selected) {
+        if (!(file instanceof Blob) || !file.size) throw problem('capture_empty', 'This file is empty. Choose another original.');
+        // Copy picker-backed bytes; no lossy image/video conversion.
+        const blob = new Blob([await file.arrayBuffer()], { type: file.type || 'application/octet-stream' });
+        additions.push({ id: id(), key: id(), transcriptionKey: id(), filename: String(file.name || 'original').slice(0, 512), mime: blob.type, blob, durable: false, asset: null, transcript: null });
+      }
+      if (!current(bound, generation)) { refreshIdentity(); return; }
+      items.push(...additions); status = 'Keeping original files on this device…'; emit();
+      await persist();
+      if (current(bound, generation)) { status = 'Draft kept on this device · not sent.'; emit(); }
+    } catch (error) { if (current(bound, generation)) fail(error); else refreshIdentity(); }
+  }
+  async function restore() {
+    if (!refreshIdentity()) return [];
+    const bound = identity, generation = epoch;
+    try {
+      const value = await drafts.read(draftKey);
+      if (!current(bound, generation)) { refreshIdentity(); return []; }
+      const recovered = value?.attachments || [];
+      if (!Array.isArray(recovered) || recovered.some(item => !(item.blob instanceof Blob) || !item.blob.size || typeof item.id !== 'string' || typeof item.key !== 'string' || typeof item.filename !== 'string' || typeof item.mime !== 'string' || typeof item.transcriptionKey !== 'string')) throw problem('draft_invalid', 'This local draft could not be recovered. Keep its original files in device storage.');
+      revokeURLs(); items = recovered.map(item => ({ ...item, durable: true }));
+      status = items.length ? 'Recovered original draft on this device · not sent.' : ''; emit(); return attachments();
+    } catch (error) { if (current(bound, generation)) fail(error); else refreshIdentity(); return []; }
+  }
+  async function remove(itemId) {
+    if (!refreshIdentity()) return;
+    jobs.get(itemId)?.abort(); jobs.delete(itemId);
+    items = items.filter(item => item.id !== itemId);
+    if (urls.has(itemId)) { URL.revokeObjectURL(urls.get(itemId)); urls.delete(itemId); }
+    emit();
+    try { await persist(); status = items.length ? 'Draft kept on this device · not sent.' : ''; emit(); } catch (error) { fail(error); }
+  }
+  async function clear() {
+    if (!refreshIdentity()) return;
+    epoch++; abortJobs(); cancelActiveRecording(false); revokeURLs(); items = []; caption = ''; status = ''; emit();
+    // Serialize behind any older snapshot so a delayed write cannot resurrect it.
+    const bound = identity, generation = epoch;
+    const task = persistQueue.catch(() => {}).then(async () => { if (current(bound, generation)) await drafts.remove(draftKey); });
+    persistQueue = task;
+    try { await task; } catch (error) { if (current(bound, generation)) fail(error); }
+  }
+  async function processOriginal(itemId, action, { again = false } = {}) {
+    if (!refreshIdentity()) return null;
+    const item = items.find(value => value.id === itemId);
+    if (!item || jobs.has(itemId)) return null;
+    const bound = identity, generation = epoch, controller = new AbortController();
+    jobs.set(itemId, controller);
+    try {
+      // Never contact even an explicit processing endpoint before local commit.
+      await persist(); if (!current(bound, generation) || !items.includes(item)) return null;
+      if(action==='transcribe'&&deferTranscription){
+        item.transcriptionRequested=true;await persist();if(!current(bound,generation))return null;status='Transcription will start after this note is saved.';emit();return {transcriptionRequested:true};
+      }
+      if (action === 'transcribe') {
+        if (again && item.transcript && !item.transcriptionPending) item.transcriptionKey = id();
+        // An earlier confirmed transcript remains readable while the separate
+        // pending recognition keeps its own stable retry identity.
+        item.transcriptionPending = true;
+        await persist();
+      }
+      status = action === 'transcribe' ? 'Creating derived transcript · original draft retained.' : 'Uploading original · draft retained; no note saved yet.'; emit();
+      if (!current(bound, generation) || controller.signal.aborted || !items.includes(item)) { refreshIdentity(); return null; }
+      const result = await request(action === 'transcribe' ? '/voice/transcribe' : '/assets', {
+        method: 'POST', body: item.blob,
+        headers: { 'Content-Type': item.mime, 'X-Filename': encodeURIComponent(item.filename) },
+        idempotencyKey: action === 'transcribe' ? item.transcriptionKey : item.key,
+        expectedUserID: bound.userId, expectedOrigin: bound.origin, expectedGeneration: bound.generation, signal: controller.signal,
+      });
+      if (!current(bound, generation) || controller.signal.aborted || !items.includes(item)) { refreshIdentity(); return null; }
+      if (result.asset) item.asset = safeAsset(result.asset);
+      if (action === 'transcribe') {
+        if (typeof result.transcript?.text !== 'string') throw problem('transcript_invalid', 'The transcript response could not be verified. Original files are retained.');
+        item.transcript = { text: result.transcript.text, provider: String(result.transcript.provider || ''), derived: true };
+        item.transcriptionPending = false;
+      }
+      await persist(); if (!current(bound, generation)) { refreshIdentity(); return null; }
+      status = action === 'transcribe' ? 'Derived transcript created · original file retained.' : 'Original uploaded · no note saved yet.'; emit();
+      return action === 'transcribe' ? { asset: item.asset, transcript: { ...item.transcript } } : item.asset;
+    } catch (error) {
+      if (current(bound, generation) && !controller.signal.aborted) {
+        // A failed ASR may already have retained the upload on the service.
+        if (error.asset && items.includes(item)) { item.asset = safeAsset(error.asset); try { await persist(); } catch {} }
+        fail(error.code === 'draft_storage' ? error : problem(error.code || 'capture_request', 'This request did not complete. Original files are retained; retry uses the same request identity.'));
+      } else refreshIdentity();
+      return null;
+    } finally { if (jobs.get(itemId) === controller) jobs.delete(itemId); if (current(bound, generation)) emit(); }
+  }
+  async function transcribeSaved(record, { again = false } = {}) {
+    if (!refreshIdentity()) return null;
+    const recordId = record?.id || record?.record_id, version = Number(record?.version || record?.currentVersion);
+    if (!/^[0-9a-f-]{36}$/i.test(recordId || '') || !Number.isInteger(version) || version < 1 || record?.kind !== 'audio') return fail(problem('transcript_record', 'Choose a current saved audio original.'));
+    const bound = identity, generation = epoch, slot = recordId + ':' + version;
+    if (jobs.has(slot)) return null;
+    const storageKey = draftKey + ':transcript:' + slot;
+    const controller = new AbortController(); jobs.set(slot, controller);
+    try {
+      let entry = savedTranscriptKeys.get(slot) || await drafts.read(storageKey);
+      if (!current(bound, generation) || controller.signal.aborted) { refreshIdentity(); return null; }
+      if (!entry || (again && entry.completed)) entry = { key: id(), completed: false };
+      // Freeze the retry identity BEFORE recognition; a lost response or reload
+      // replays the service receipt instead of dispatching ASR a second time.
+      await drafts.save(storageKey, entry); savedTranscriptKeys.set(slot, entry);
+      if (!current(bound, generation) || controller.signal.aborted) { refreshIdentity(); return null; }
+      const result = await request('/records/' + recordId + '/transcript', { method: 'POST', body: { expected_version: version }, idempotencyKey: entry.key, expectedUserID: bound.userId, signal: controller.signal });
+      if (!current(bound, generation) || controller.signal.aborted) { refreshIdentity(); return null; }
+      entry.completed = true; await drafts.save(storageKey, entry); return result;
+    } catch (error) { if (current(bound, generation)) fail(problem(error.code || 'transcript_request', 'Transcription did not complete. The saved original is unchanged.')); return null; }
+    finally { if (jobs.get(slot) === controller) jobs.delete(slot); }
+  }
+  async function startRecording({ video = false } = {}) {
+    if (!refreshIdentity() || recording || permission || disposed) return;
+    if (items.length >= 20) return fail(problem('capture_limit', 'Remove an attachment before recording another original.'));
+    const bound = identity, generation = epoch, token = {};
+    permission = token; status = video ? 'Requesting camera and microphone access…' : 'Requesting microphone access…'; emit();
+    let stream;
+    try {
+      // Prepare the exact owner/key before requesting access. Native hosts use
+      // this local read to retain an interrupted original after account change.
+      const storage=pinnedDrafts(bound);
+      if(storage.prepareRetention)await storage.prepareRetention(draftKey);else await storage.read(draftKey);
+      if (!current(bound, generation) || permission !== token) { refreshIdentity(); return; }
+      if (!navigator.mediaDevices?.getUserMedia) throw problem('capture_unavailable', 'Recording is unavailable here. Choose an original file instead.');
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: !!video });
+      if (!current(bound, generation) || permission !== token) { stopTracks(stream); refreshIdentity(); return; }
+      if (typeof MediaRecorder !== 'function') throw problem('capture_unavailable', 'Recording is unavailable here. Choose an original file instead.');
+      const mimeType = recordingMimeType({video});
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const session = { recorder, stream, bound, generation, chunks: [], cancelled: false, stopped: false, done: null, captionController: new AbortController(), bridge: null };
+      recording = session; permission = null; caption = '';
+      session.done = new Promise(resolve => {
+        recorder.ondataavailable = event => { if (event.data?.size) session.chunks.push(event.data); };
+        recorder.onerror = () => { status = 'Recording was interrupted. Finish to keep the available original.'; emit(); };
+        recorder.onstop = async () => {
+          session.stopped = true; stopTracks(stream); session.bridge?.finish?.(); session.captionController.abort();
+          if (recording === session) recording = null;
+          const blob = new Blob(session.chunks, { type: recorder.mimeType || (video ? 'video/webm' : 'audio/webm') });
+          if (!session.cancelled && !blob.size && current(bound, generation)) fail(problem('capture_empty', 'No recording bytes were captured. Try recording again or choose an original file.'));
+          if (!session.cancelled && blob.size) {
+            const extension = blob.type.includes('mp4') ? (video ? 'mp4' : 'm4a') : 'webm';
+            if (current(bound, generation)) {
+              await selectFiles([new File([blob], (video ? 'video-' : 'voice-') + id() + '.' + extension, { type: blob.type })]);
+            } else {
+              // An already started recording belongs to its original owner even
+              // when sign-out interrupts it. Save locally without network work.
+              try {
+                const storage = pinnedDrafts(bound);
+                await persistQueue.catch(() => {});
+                const prior = await storage.read(draftKey);
+                const attachment = { id: id(), key: id(), transcriptionKey: id(), filename: (video ? 'video-' : 'voice-') + id() + '.' + extension, mime: blob.type, blob, durable: true, asset: null, transcript: null };
+                await storage.save(draftKey, { version: 1, attachments: [...(prior?.attachments || []), attachment] });
+              } catch { /* No account-crossing callback or false save claim. */ }
+            }
+          }
+          if (current(bound, generation)) { caption = ''; emit(); }
+          resolve();
+        };
+      });
+      recorder.start(250); status = video ? 'Recording video · Finish keeps the original draft.' : 'Recording voice · Finish keeps the original draft.'; emit();
+      if (liveEnabled && liveCaptions?.enabled && typeof liveCaptions.start === 'function') {
+        Promise.resolve(liveCaptions.start({ stream, identity: bound, signal: session.captionController.signal,
+          onCaption: text => { if (current(bound, generation) && recording === session && !session.stopped) { caption = String(text?.text ?? text ?? ''); emit(); } },
+          onError: () => { if (current(bound, generation) && recording === session) { status = 'Live text is unavailable. Original recording continues.'; emit(); } },
+        })).then(bridge => { if (session.stopped || !current(bound, generation)) bridge?.cancel?.(); else session.bridge = bridge; }, () => { if (current(bound, generation) && recording === session) { status = 'Live text is unavailable. Original recording continues.'; emit(); } });
+      }
+    } catch (error) {
+      stopTracks(stream);
+      if (current(bound, generation) && permission === token) {
+        permission = null;
+        fail(error.name === 'NotAllowedError' ? problem('capture_permission', video ? 'Camera or microphone access was denied. Allow access in browser settings, or choose an original file.' : 'Microphone access was denied. Allow access in browser settings, or choose an original file.') : error);
+      } else refreshIdentity();
+    }
+  }
+  async function stopRecording() {
+    refreshIdentity();
+    if (permission) { permission = null; status = 'Recording cancelled before access was granted.'; emit(); return; }
+    const session = recording; if (!session) return;
+    if (session.recorder.state !== 'inactive') session.recorder.stop();
+    return session.done;
+  }
+  function cancelActiveRecording(preserveOriginal) {
+    const session = recording; if (!session) return;
+    session.cancelled = !preserveOriginal; session.captionController.abort(); session.bridge?.cancel?.();
+    if (session.recorder.state !== 'inactive') session.recorder.stop(); stopTracks(session.stream);
+  }
+  function cancelRecording() { permission = null; cancelActiveRecording(false); caption = ''; status = 'Recording cancelled.'; emit(); }
+  function element(tag, text, properties = {}) { const node = document.createElement(tag); if (text) node.textContent = text; Object.assign(node, properties); return node; }
+  function button(text, action, disabled = false) { const node = element('button', text, { type: 'button', disabled, className: 'quiet-button' }); node.onclick = action; return node; }
+  function render() {
+    if (!root || disposed) return;
+    const focused = root.contains(document.activeElement) ? document.activeElement?.dataset?.focusKey : null;
+    root.replaceChildren(); root.classList.add('capture-media');
+    const controls = element('div', '', { className: 'capture-media-controls' });
+    const picker = element('input', '', { type: 'file', multiple: true, hidden: true });
+    picker.setAttribute('aria-label', 'Choose original files'); picker.onchange = () => { const files = [...picker.files]; picker.value = ''; selectFiles(files); };
+    const camera = element('input', '', { type: 'file', accept: 'image/*', hidden: true }); camera.setAttribute('capture', 'environment'); camera.setAttribute('aria-label', 'Take or choose a photo'); camera.onchange = () => { const files = [...camera.files]; camera.value = ''; selectFiles(files); };
+    const idle = !recording && !permission;
+    controls.append(button('Add files', () => picker.click(), !identity), button('Photo', () => camera.click(), !identity), button('Record voice', () => startRecording(), !idle || !identity), button('Record video', () => startRecording({ video: true }), !idle || !identity), picker, camera);
+    if (!idle) controls.append(button('Finish recording', () => stopRecording()), button('Cancel recording', cancelRecording));
+    if (liveCaptions?.enabled && typeof liveCaptions.start === 'function') {
+      const label = element('label'), checkbox = element('input', '', { type: 'checkbox', checked: liveEnabled, disabled: !idle }); checkbox.onchange = () => { liveEnabled = checkbox.checked; }; label.append(checkbox, document.createTextNode(' Live text (sends microphone audio)')); controls.append(label);
+    }
+    root.append(controls);
+    if (status) { const feedback = element('p', status, { className: 'capture-media-status' }); feedback.setAttribute('role', 'status'); root.append(feedback); }
+    if (caption) { const preview = element('p', 'Live text preview · ' + caption); preview.setAttribute('aria-live', 'polite'); root.append(preview); }
+    const list = element('ul', '', { className: 'capture-media-originals' }); list.setAttribute('aria-label', 'Unsent original files');
+    for (const item of items) {
+      const row = element('li'), name = element('span', item.filename, { className: 'capture-media-filename' }); row.append(name);
+      let url = urls.get(item.id); if (!url) { url = URL.createObjectURL(item.blob); urls.set(item.id, url); }
+      const type = mediaType(item.mime);
+      if (type === 'image') row.append(element('img', '', { src: url, alt: item.filename }));
+      if (type === 'audio' || type === 'video') { const preview = element(type, '', { src: url, controls: true, preload: 'metadata' }); preview.setAttribute('aria-label', 'Original ' + type + ': ' + item.filename); row.append(preview); }
+      if(exportFile){const bound=identity,generation=epoch;row.append(button('Download original',async()=>{if(!current(bound,generation))return;try{await exportFile({blob:item.blob,filename:item.filename,isCurrent:()=>current(bound,generation)});}catch{if(current(bound,generation))fail(problem('capture_export','The original could not be exported. Its draft is kept.'));}}));}
+      else row.append(element('a', 'Download original', { href: url, download: item.filename }));
+      if (type === 'audio' || type === 'video') {
+        const transcribe = button(item.transcriptionRequested ? 'Transcribe after saving' : item.transcript ? 'Transcribe again' : 'Create transcript', () => processOriginal(item.id, 'transcribe', { again: !!item.transcript }), jobs.has(item.id));
+        transcribe.dataset.focusKey = item.id + '-transcribe'; row.append(transcribe);
+        if (!item.transcript) row.append(element('small',deferTranscription?'Save the original before transcription starts.':'Transcription sends this original for processing.'));
+      }
+      const discard = button('Remove ' + item.filename, () => remove(item.id)); discard.dataset.focusKey = item.id + '-remove'; row.append(discard);
+      if (item.transcript) row.append(element('p', item.transcript.text, { className: 'capture-media-transcript' }));
+      if (item.transcript) row.append(element('small', 'Derived transcript · original file retained.'));
+      list.append(row);
+    }
+    root.append(list);
+    // Keep keyboard focus on the same original action across progress updates.
+    if (focused) [...root.querySelectorAll('[data-focus-key]')].find(node => node.dataset.focusKey === focused)?.focus();
+  }
+  function mount(element) { if (!element?.replaceChildren) throw new TypeError('Capture needs a mount element.'); root = element; refreshIdentity(); render(); return api; }
+  function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); disposed = true; root?.replaceChildren(); root = null; items = []; }
+  const api = { mount, attachments, selectFiles, startRecording, stopRecording, clear, restore, dispose, remove, cancelRecording, refreshIdentity,
+    upload: itemId => processOriginal(itemId, 'upload'),
+    transcribe: (itemId, options) => processOriginal(itemId, 'transcribe', options), transcribeSaved };
+  return api;
+}
+
+/** Browser PCM adapter for an authenticated transport supplied by the host.
+ * connect({identity,signal,onEvent}) -> {sendPCM(ArrayBuffer),finish(),cancel()}.
+ * onEvent takes service ready/caption/error JSON events. Credentials stay in the
+ * host; this factory neither opens a URL nor enables itself without user input.
+ */
+export function createLiveCaptionBridge({ connect } = {}) {
+  if (typeof connect !== 'function') throw new TypeError('Live text requires an authenticated host connection.');
+  return {
+    enabled: true,
+    async start({ stream, identity, signal, onCaption = () => {}, onError = () => {} }) {
+      let closed = false, ready = false, channel, audio, source, processor, silent;
+      let frame = new Int16Array(3200), length = 0, phase = 0;
+      const cleanup = () => {
+        if (closed) return false;
+        closed = true; ready = false; signal?.removeEventListener('abort', cancel);
+        if (processor) { processor.onaudioprocess = null; processor.disconnect(); }
+        source?.disconnect(); silent?.disconnect();
+        if (audio && audio.state !== 'closed') audio.close().catch(() => {});
+        return true;
+      };
+      const cancel = () => { if (cleanup()) channel?.cancel?.(); };
+      const finish = () => { if (cleanup()) channel?.finish?.(); };
+      try {
+        if (signal?.aborted) throw problem('caption_cancelled', 'Live text was cancelled.');
+        signal?.addEventListener('abort', cancel, { once: true });
+        channel = await connect({ identity, signal, onEvent: event => {
+          if (closed || signal?.aborted) return;
+          if (event?.type === 'ready') ready = true;
+          else if (event?.type === 'caption') onCaption(String(event.text || ''));
+          else if (event?.type === 'error') { onError(problem('caption_unavailable', 'Live text is unavailable. Original recording continues.')); cancel(); }
+        } });
+        if (closed || signal?.aborted) { channel?.cancel?.(); return { finish, cancel }; }
+        if (typeof channel?.sendPCM !== 'function') throw problem('caption_transport', 'The live-text connection is unavailable.');
+        audio = new AudioContext();
+        source = audio.createMediaStreamSource(stream);
+        // The universally available WebAudio processor is scoped to explicit
+        // active capture; output is silence, never microphone playback.
+        processor = audio.createScriptProcessor(4096, 1, 1);
+        silent = audio.createGain(); silent.gain.value = 0;
+        const ratio = audio.sampleRate / 16000;
+        processor.onaudioprocess = event => {
+          if (closed || !ready || signal?.aborted) return;
+          const samples = event.inputBuffer.getChannelData(0);
+          // Carry fractional sampling phase between blocks. Both 44.1kHz and
+          // 48kHz sources become the service's signed mono 16kHz PCM contract.
+          for (; phase < samples.length; phase += ratio) {
+            const index = Math.floor(phase), fraction = phase - index;
+            const sample = Math.max(-1, Math.min(1, samples[index] + (samples[Math.min(index + 1, samples.length - 1)] - samples[index]) * fraction));
+            frame[length++] = Math.round(sample * (sample < 0 ? 32768 : 32767));
+            if (length === frame.length) {
+              try {
+                const bytes = new ArrayBuffer(6400), view = new DataView(bytes);
+                for (let i = 0; i < frame.length; i++) view.setInt16(i * 2, frame[i], true);
+                channel.sendPCM(bytes);
+              } catch { onError(problem('caption_transport', 'Live text disconnected. Original recording continues.')); cancel(); return; }
+              frame = new Int16Array(3200); length = 0;
+            }
+          }
+          phase -= samples.length;
+        };
+        source.connect(processor); processor.connect(silent); silent.connect(audio.destination);
+        await audio.resume();
+        if (closed || signal?.aborted) cancel();
+        return { finish, cancel };
+      } catch (error) { cancel(); throw error; }
+    },
+  };
+}

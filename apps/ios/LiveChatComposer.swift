@@ -13,6 +13,7 @@ struct LiveMessageComposer: View {
   private enum AttachmentDestination { case photos, files, text, voice }
   @State private var attachmentDestination: AttachmentDestination?
   @State private var attachments = false
+  @State private var pickerConversationKey: String?
   @State private var photos = false
   @State private var files = false
   @State private var voice = false
@@ -29,12 +30,13 @@ struct LiveMessageComposer: View {
   @Namespace private var sourceZoom
   @FocusState private var focused: Bool
   private var canAttach: Bool { store.config?.capabilities.chatMedia != false }
+  private var conversationBusy: Bool { importing || chatVoice.active || chatVoice.finishing || attachments || photos || files || voice || editor || emoji != nil || source != nil }
   private var busy: Bool { importing || store.preparingChatMedia || store.savingMessage || chatVoice.finishing }
   private var primary: ChatComposerPrimary {
     chatVoice.active ? .voice : ChatComposerPrimary.resolve(text: store.messageDraft,
       hasReference: store.reference != nil, hasMedia: !store.chatMedia.isEmpty, canRecord: store.canRecordChatVoice)
   }
-  var body: some View {
+  private var composerContent: some View {
     VStack(alignment: .leading, spacing: 10) {
       if let quote = ChatReplyText.split(store.messageDraft) {
         HStack(alignment: .top, spacing: 8) {
@@ -66,8 +68,13 @@ struct LiveMessageComposer: View {
           .accessibilityIdentifier("chat-voice-notice")
       }
       inputBar
-        .padding(6).background(.white, in: RoundedRectangle(cornerRadius: 28))
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .padding(6)
+        .background(.white, in: RoundedRectangle(cornerRadius: 26))
+        .overlay {
+          RoundedRectangle(cornerRadius: 26).strokeBorder(liveInk.opacity(0.08), lineWidth: 1)
+            .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.025), radius: 8, y: 2)
         .overlay(alignment: .bottom) {
           if chatVoice.active, !voice {
             VoiceRecordingModule(capture: chatVoice.capture, store: store, cancelArmed: chatVoice.cancelArmed,
@@ -90,12 +97,16 @@ struct LiveMessageComposer: View {
     }.padding(.horizontal, 12)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.reference?.contextKey)
       .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: attachments)
-      .task(id: store.state?.identity.storageKey) { await store.prepareChatDraft() }
+  }
+  private var composerLifecycle: some View {
+    composerContent
+      .disabled(store.openingConversationDraft)
+      .task(id: store.conversationPresentationKey) { await store.prepareChatDraft() }
       .task(id: store.voiceCaptionContextKey) { chatVoice.bind(store) }
       .onChange(of: Data(store.messageDraft.utf8)) { _, _ in
         store.scheduleChatDraftSave()
       }
-      .onChange(of: store.chatEmojiContext) { _, current in
+      .onChange(of: emoji != nil ? store.chatEmojiContext : nil) { _, current in
         if let emoji, current != emoji.context { invalidateEmoji() }
       }
       .onChange(of: store.reference) { _, _ in store.scheduleChatDraftSave() }
@@ -106,68 +117,23 @@ struct LiveMessageComposer: View {
       .onChange(of: chatVoice.capture.recording) { old, recording in
         if old, !recording, !chatVoice.finishing { chatVoice.interrupt() }
       }
-      .onDisappear { importTask?.cancel(); chatVoice.interrupt(); invalidateEmoji(); store.scheduleChatDraftSave(immediate: true) }
+      .onAppear { store.conversationComposerBusy = conversationBusy }
+      .onChange(of: conversationBusy) { _, busy in store.conversationComposerBusy = busy }
+      .onDisappear { importTask?.cancel(); chatVoice.interrupt(); invalidateEmoji(); store.conversationComposerBusy = false; store.scheduleChatDraftSave(immediate: true) }
+      .onChange(of: store.identity) { _, _ in retireComposerPresentation() }
+      .onChange(of: store.conversationPresentationKey) { _, _ in retireComposerPresentation() }
+  }
+  var body: some View {
+    composerLifecycle
       .sheet(item: $emoji, onDismiss: restoreEmojiFocus) { presentation in
         ChatEmojiPalette(insert: { insertEmoji($0, presentationID: presentation.id) },
           done: { if emoji?.id == presentation.id { emoji = nil } }, reduceMotion: reduceMotion)
           .environment(\.dynamicTypeSize, typeSize)
       }
-      .sheet(isPresented: $attachments, onDismiss: {
-        let destination = attachmentDestination; attachmentDestination = nil
-        guard pickerOwner == store.state?.identity else { return }
-        switch destination { case .photos: photos = true; case .files: files = true; case .text: focused = true; case .voice: voice = true; case nil: break }
-      }) {
-        NativeAttachmentPanel(title: "Add to message", textTitle: "Message", disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
-          photos: { attachmentDestination = .photos; attachments = false },
-          files: { attachmentDestination = .files; attachments = false },
-          text: { attachmentDestination = .text; attachments = false },
-          selectRecent: { url, mime in
-            let owner = pickerOwner
-            guard owner == store.state?.identity else { return }
-            if await store.stageChatMedia(url, mime: mime), owner == store.state?.identity { attachments = false }
-          }, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: true,
-          voice: { attachmentDestination = .voice; attachments = false })
-      }
-      .onChange(of: store.state?.identity) { _, _ in
-        chatVoice.interrupt()
-        importTask?.cancel(); importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
-        attachmentDestination = nil; pickerOwner = nil; picked = []
-        invalidateEmoji(); textSelection = nil
-      }
+      .sheet(isPresented: $attachments, onDismiss: dismissAttachmentPanel) { attachmentPanel }
       .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: max(1, 4 - store.chatMedia.count), matching: .images, preferredItemEncoding: .current)
-      .onChange(of: picked) { _, items in
-        guard !items.isEmpty else { return }
-        let owner = pickerOwner
-        importTask?.cancel(); importing = true
-        importTask = Task {
-          defer { importing = false; picked = [] }
-          for item in items {
-            guard !Task.isCancelled, owner == store.state?.identity else { return }
-            do {
-              if let imported = try await item.loadTransferable(type: ImportedChatImage.self) {
-                defer { try? FileManager.default.removeItem(at: imported.url.deletingLastPathComponent()) }
-                guard !Task.isCancelled, owner == store.state?.identity else { return }
-                let mime = UTType(filenameExtension: imported.url.pathExtension)?.preferredMIMEType
-                  ?? item.supportedContentTypes.first?.preferredMIMEType ?? "image/jpeg"
-                _ = await store.stageChatMedia(imported.url, mime: mime)
-              }
-            } catch { if !Task.isCancelled { store.composerError = "That photo couldn’t be opened. Your other draft items remain here." } }
-          }
-        }
-      }
-      .fileImporter(isPresented: $files, allowedContentTypes: [.image, .audio, .pdf, .plainText], allowsMultipleSelection: true) { result in
-        guard case .success(let urls) = result else { return }
-        let owner = pickerOwner; importing = true
-        importTask = Task {
-          defer { importing = false }
-          for url in urls {
-            guard !Task.isCancelled, owner == store.state?.identity else { return }
-            let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
-            let mime = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType?.preferredMIMEType) ?? "application/octet-stream"
-            _ = await store.stageChatMedia(url, mime: mime)
-          }
-        }
-      }
+      .onChange(of: picked) { _, items in importPhotos(items) }
+      .fileImporter(isPresented: $files, allowedContentTypes: [.image, .audio, .pdf, .plainText], allowsMultipleSelection: true, onCompletion: importFiles)
       .alert("Attached originals", isPresented: $originalInfo) { Button("OK", role: .cancel) {} } message: {
         Text("Sending also keeps originals in Records. Photo understanding shares only a smaller viewing copy after you enable it and Send. Voice transcription is a separate action. Your typed words stay separate.")
       }
@@ -176,6 +142,24 @@ struct LiveMessageComposer: View {
       .sheet(item: $source) { selected in
         LiveSourceSheet(store: store, source: selected.reference, referencedAssets: store.referenceAssets(for: selected.reference))
       }
+  }
+  private func dismissAttachmentPanel() {
+    let destination = attachmentDestination; attachmentDestination = nil
+    guard pickerOwner == store.identity, pickerConversationKey == store.conversationPresentationKey else { return }
+    switch destination { case .photos: photos = true; case .files: files = true; case .text: focused = true; case .voice: voice = true; case nil: break }
+  }
+  private var attachmentPanel: some View {
+    NativeAttachmentPanel(title: "Add to message", textTitle: "Message", disabled: busy || store.chatMedia.count >= ChatMediaStore.maximumItems,
+      photos: { attachmentDestination = .photos; attachments = false },
+      files: { attachmentDestination = .files; attachments = false },
+      text: { attachmentDestination = .text; attachments = false },
+      selectRecent: stageRecentImage, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: true,
+      voice: { attachmentDestination = .voice; attachments = false })
+  }
+  private func stageRecentImage(_ url: URL, _ mime: String) async {
+    let owner = pickerOwner, context = pickerConversationKey
+    guard owner == store.identity, context == store.conversationPresentationKey else { return }
+    if await store.stageChatMedia(url, mime: mime), owner == store.identity, context == store.conversationPresentationKey { attachments = false }
   }
   @ViewBuilder private var referenceTray: some View {
 if let reference = store.reference {
@@ -213,22 +197,27 @@ if let reference = store.reference {
         }
       }
     } else {
-      HStack(alignment: .bottom, spacing: 6) { leadingActions; messageField; primaryButton }
+      HStack(alignment: .bottom, spacing: 2) { leadingActions; messageField; primaryButton }
     }
   }
   private var messageField: some View {
-    TextField("Message Tormie", text: Binding(
+    TextField("Message \(store.selectedConversationAgentName)", text: Binding(
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
-      }), selection: $textSelection, prompt: Text(store.canRecordChatVoice ? "Type or hold to talk" : "Message Tormie")
+      }), selection: $textSelection, prompt: Text(store.canRecordChatVoice ? "Type or hold to talk" : "Message \(store.selectedConversationAgentName)")
         .foregroundColor(Color(red: 0.40, green: 0.45, blue: 0.42)), axis: .vertical)
+      .textFieldStyle(.plain)
+      .scrollContentBackground(.hidden)
       .font(.callout).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
       .foregroundStyle(liveInk)
-      .padding(.vertical, 11).focused($focused)
+      .padding(.vertical, 10).padding(.horizontal, 4)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).focused($focused)
       .submitLabel(.return).textInputAutocapitalization(.sentences)
-      .accessibilityLabel("Message Tormie").accessibilityIdentifier("message-draft")
+      .accessibilityLabel("Message \(store.selectedConversationAgentName)").accessibilityIdentifier("message-draft")
       .background(ChatEmojiInputProbe(state: emojiInput, bodyText: draftBody).allowsHitTesting(false))
-      .onChange(of: textSelection) { _, _ in emojiInput.inspect(body: draftBody) }
+      .onChange(of: textSelection) { _, _ in
+        if emojiInput.tracksDiagnostics { emojiInput.inspect(body: draftBody) }
+      }
       .onKeyPress(keys: [.return], phases: .down) { press in
         guard press.modifiers.contains(EventModifiers.command), keyboardEnabled else { return .ignored }
         send(); return .handled
@@ -239,14 +228,14 @@ if let reference = store.reference {
       && !busy && (chatVoice.active || store.canSendChat)
   }
   private var draftBody: String { ChatReplyText.split(store.messageDraft)?.body ?? store.messageDraft }
-  private var leadingActions: some View { HStack(spacing: 2) { attachmentMenu; emojiButton } }
+  private var leadingActions: some View { HStack(spacing: 0) { attachmentMenu; emojiButton } }
   private var emojiButton: some View {
     Button(action: openEmoji) { icon("face.smiling", size: 44) }
-      .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || store.chatEmojiContext == nil)
+      .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || !store.canUseChatEmoji)
       .accessibilityLabel("Add emoji").accessibilityIdentifier("chat-emoji")
   }
   private func openEmoji() {
-    guard isActive, !busy, !chatVoice.active, store.chatEmojiContext != nil else { return }
+    guard isActive, !busy, !chatVoice.active, store.canUseChatEmoji else { return }
     let original = Data(store.messageDraft.utf8)
     guard let range = emojiInput.prepare(body: draftBody), Data(store.messageDraft.utf8) == original else {
       store.composerError = emojiInput.metadata.contains("marked=true")
@@ -291,9 +280,10 @@ if let reference = store.reference {
       Button {
         if !attachments { stopForPresentation() }
         focused = false
-        pickerOwner = store.state?.identity
+        pickerOwner = store.identity
+        pickerConversationKey = store.conversationPresentationKey
         attachments.toggle()
-      } label: { icon(attachments ? "xmark" : "plus", size: 44).background(liveSurface, in: Circle()) }
+      } label: { icon(attachments ? "xmark" : "plus", size: 44) }
         .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active)
         .accessibilityLabel(attachments ? "Close attachments" : "Attach an original")
         .accessibilityIdentifier("chat-attach")
@@ -326,6 +316,46 @@ if let reference = store.reference {
       .foregroundStyle(liveInk).frame(width: size, height: size).contentShape(Rectangle())
   }
   private func openEditor() { stopForPresentation(); focused = false; editor = true }
+  private func importPhotos(_ items: [PhotosPickerItem]) {
+    guard !items.isEmpty else { return }
+    let owner = pickerOwner, context = pickerConversationKey
+    importTask?.cancel(); importing = true
+    importTask = Task {
+      defer { importing = false; picked = [] }
+      for item in items {
+        guard !Task.isCancelled, owner == store.identity, context == store.conversationPresentationKey else { return }
+        do {
+          if let imported = try await item.loadTransferable(type: ImportedChatImage.self) {
+            defer { try? FileManager.default.removeItem(at: imported.url.deletingLastPathComponent()) }
+            guard !Task.isCancelled, owner == store.identity, context == store.conversationPresentationKey else { return }
+            let mime = UTType(filenameExtension: imported.url.pathExtension)?.preferredMIMEType
+              ?? item.supportedContentTypes.first?.preferredMIMEType ?? "image/jpeg"
+            _ = await store.stageChatMedia(imported.url, mime: mime)
+          }
+        } catch { if !Task.isCancelled { store.composerError = "That photo couldn’t be opened. Your other draft items remain here." } }
+      }
+    }
+  }
+  private func importFiles(_ result: Result<[URL], Error>) {
+    guard case .success(let urls) = result else { return }
+    let owner = pickerOwner, context = pickerConversationKey; importing = true
+    importTask = Task {
+      defer { importing = false }
+      for url in urls {
+        guard !Task.isCancelled, owner == store.identity, context == store.conversationPresentationKey else { return }
+        let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let mime = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType?.preferredMIMEType) ?? "application/octet-stream"
+        _ = await store.stageChatMedia(url, mime: mime)
+      }
+    }
+  }
+  private func retireComposerPresentation() {
+    chatVoice.interrupt(); importTask?.cancel()
+    importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
+    attachmentDestination = nil; pickerOwner = nil; pickerConversationKey = nil; picked = []
+    invalidateEmoji(); textSelection = nil
+    store.conversationComposerBusy = false
+  }
   private func stopForPresentation() { chatVoice.interrupt(); store.invalidateChatVoice() }
   private func send() {
     guard isActive, !busy, store.chatVoiceContext != nil else { return }

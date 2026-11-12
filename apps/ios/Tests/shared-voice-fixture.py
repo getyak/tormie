@@ -1,0 +1,97 @@
+"""Disposable synthetic-only job admission boundary; no provider, microphone or credentials."""
+import json
+import pathlib
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+state = {'legacy': 0, 'creates': 0, 'admissions': 0, 'keys': [], 'selected_assets': [], 'saved_before_admission': True, 'feedback': 0, 'feedback_includes': []}
+records = {}
+jobs = {}
+latest_mode = ''
+uncertain_records = set()
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_): pass
+    def reply(self, status, value):
+        data = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers(); self.wfile.write(data)
+    def do_GET(self):
+        if self.path.endswith('/config'):
+            if latest_mode == 'config-unavailable': return self.reply(503, {'error': 'synthetic_config_unavailable'})
+            return self.reply(200, {'auth': {'mode': 'server', 'providers': {}}, 'capabilities': {'ai': True, 'voice': True, 'sync': True, 'voice_jobs': True, 'voice_waveforms': True}, 'voice': {'provider': 'doubao', 'record_transcript': True}})
+        if self.path.endswith('/qa-counts'): return self.reply(200, state)
+        if self.path.endswith('/transcription'):
+            if latest_mode == 'original-unavailable': return self.reply(404, {'error': {'code': 'not_found', 'message': 'SYNTHETIC original removed'}})
+            record_id = self.path.split('/')[4]
+            record = dict(records[record_id]); job = dict(jobs[record_id]); job['status'] = 'complete'; job['updated_at'] = '2026-11-11T00:00:05Z'
+            record.update({'version': 2, 'text': 'SYNTHETIC shared chat recognized words', 'meta': {'text_layer': 'derived_transcript', 'transcript': {'provider': 'synthetic', 'derived': True, 'original_asset_id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}}, 'voice_processing': job})
+            if latest_mode in ('other-job', 'human-edit'):
+                record['version'] = 3; record['text'] = 'SYNTHETIC newer words from another action'
+                if latest_mode == 'other-job': job['id'] = 'synthetic-other-job'; job['expected_version'] = 2
+            return self.reply(200, {'job': job, 'record': record})
+        if '/assets/' in self.path:
+            if self.headers.get('Authorization') != 'Bearer synthetic-only' or self.headers.get('X-Tormie-User-ID') != '12345678-1234-4234-8234-123456789012': return self.reply(401, {})
+            value = b'0123456789'
+            start, end = map(int, self.headers['Range'].removeprefix('bytes=').split('-'))
+            end = min(end, len(value) - 1); part = value[start:end + 1]
+            self.send_response(206); self.send_header('Content-Type', 'audio/wav')
+            self.send_header('Content-Range', f'bytes {start}-{end}/{len(value)}')
+            self.send_header('Content-Length', str(len(part))); self.end_headers(); self.wfile.write(part); return
+        return self.reply(404, {'error': 'synthetic_missing'})
+    def do_POST(self):
+        global latest_mode
+        raw = self.rfile.read(int(self.headers.get('Content-Length', '0')))
+        if self.path.endswith('/assets'):
+            return self.reply(201, {'asset': {'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'mime_type': 'audio/wav'}})
+        body = json.loads(raw or '{}')
+        if self.path.endswith('/qa-mode'):
+            latest_mode = body.get('mode', '')
+            return self.reply(200, {'ok': True})
+        if self.path.endswith('/records'):
+            state['creates'] += 1
+            assets = body.get('assets') or [{'id': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'mime_type': 'audio/wav'}]
+            assets = [{'id': value, 'mime_type': 'audio/wav'} if isinstance(value, str) else value for value in assets]
+            record = {'id': body['id'], 'text': body.get('text', ''), 'kind': 'audio', 'captured_at': '2026-11-11T00:00:00Z', 'version': 1, 'assets': assets}
+            records[record['id']] = record
+            return self.reply(201, {'record': record})
+        if self.path.endswith('/transcription'):
+            record_id = self.path.split('/')[4]
+            state['admissions'] += 1; state['keys'].append(self.headers.get('Idempotency-Key', ''))
+            state['selected_assets'].append(body.get('asset_id'))
+            if latest_mode == 'admission-conflict': return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'SYNTHETIC source changed before admission'}})
+            if latest_mode == 'admission-uncertain' and record_id not in uncertain_records:
+                uncertain_records.add(record_id)
+                return self.reply(503, {'error': 'synthetic_uncertain_ack'})
+            if self.headers.get('Idempotency-Key', '').lower() == 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb': time.sleep(.3)
+            state['saved_before_admission'] &= record_id in records
+            if state['admissions'] == 1: return self.reply(503, {'error': 'synthetic_lost_admission_ack'})
+            record = dict(records[record_id])
+            selected = body.get('asset_id') or record['assets'][0]['id']
+            job = {'id': 'synthetic-job', 'record_id': record_id, 'asset_id': selected, 'asset_ids': [selected], 'expected_version': body['expected_version'], 'status': 'processing', 'attempt': 1, 'updated_at': '2026-11-11T00:00:01Z'}
+            jobs[record_id] = job
+            record['voice_processing'] = job
+            return self.reply(202, {'job': job, 'record': record})
+        if self.path.endswith('/messages'):
+            return self.reply(201, {'message': {'id': body['id'], 'role': 'user', 'text': body.get('text', ''), 'sources': body.get('sources', []), 'conversation_id': 'synthetic-conversation', 'created_at': '2026-11-11T00:00:00Z'}})
+        if self.path.endswith('/feedback'):
+            state['feedback_includes'].append(body.get('include_transcript'))
+            if latest_mode == 'feedback-unavailable': return self.reply(503, {'error': 'synthetic_feedback_unavailable'})
+            if latest_mode == 'feedback-conflict': return self.reply(409, {'error': {'code': 'version_conflict', 'message': 'SYNTHETIC edit between feedback read and admission'}})
+            state['feedback'] += 1
+            return self.reply(202, {'run': {'status': 'completed'}})
+        state['legacy'] += 1
+        return self.reply(500, {'error': 'legacy_asr_must_not_be_called'})
+
+server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+try:
+    result = subprocess.run([str(pathlib.Path(sys.argv[1]).resolve()), 'http://127.0.0.1:' + str(server.server_address[1])])
+finally:
+    server.shutdown(); server.server_close(); thread.join(timeout=5)
+raise SystemExit(result.returncode)

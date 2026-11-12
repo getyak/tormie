@@ -47,6 +47,7 @@ struct ServiceConfig: Decodable, Sendable {
     var mode: String
     var providers: [String: Bool]
     var identityLinking: Bool?
+    var nativeIdentityLinking: Bool? = nil
   }
   struct Capabilities: Decodable, Sendable {
     var ai: Bool
@@ -58,12 +59,29 @@ struct ServiceConfig: Decodable, Sendable {
     var onboarding: Bool? = nil
     var mcpConnections: Bool? = nil
     var chatTools: Bool? = nil
+    var recordTrash: Bool? = nil
     var recordTags: Bool? = nil
+    var voiceJobs: Bool? = nil
+    var voiceWaveforms: Bool? = nil
   }
   var auth: Auth
   var capabilities: Capabilities
   struct Voice: Decodable, Sendable { var provider: String; var recordTranscript: Bool?; var liveCaptions: Bool? = nil }
   var voice: Voice? = nil
+}
+enum NativeIdentityLink {
+  static func url(_ value: String, baseURL: URL) throws -> URL {
+    guard let parts = URLComponents(string: value), let target = parts.url,
+      let base = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+      parts.scheme == base.scheme, parts.host?.lowercased() == base.host?.lowercased(), parts.port == base.port,
+      parts.user == nil, parts.password == nil, parts.fragment == nil,
+      parts.path == "/api/v1/auth/link/native/start",
+      let query = parts.queryItems, query.count == 1, query[0].name == "ticket",
+      let ticket = query[0].value, ticket.count == 43,
+      ticket.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
+    else { throw WorkspaceError.invalidResponse }
+    return target
+  }
 }
 struct RecordMetadata: Codable, Equatable, Sendable {
   var captureContext: RecordCaptureContext? = nil
@@ -116,8 +134,10 @@ struct TranscriptProvenance: Codable, Equatable, Sendable {
   var provider: String
   var derived: Bool
   var originalAssetID: String?
+  var text: String? = nil
+  var edited: Bool? = nil
   enum CodingKeys: String, CodingKey {
-    case provider, derived
+    case provider, derived, text, edited
     case originalAssetID = "originalAssetId"
   }
 }
@@ -145,6 +165,11 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
   var tags: [String]?
   var assets: [ServiceAsset]?
   var meta: RecordMetadata?
+  var voiceProcessing: VoiceProcessing? = nil
+  var attachedTranscriptText: String? {
+    guard !bodyIsDerivedTranscript, let text = meta?.transcript?.text, !text.isEmpty else { return nil }
+    return text
+  }
   var bodyIsDerivedTranscript: Bool {
     if let layer = meta?.textLayer { return layer == "derived_transcript" }
     return meta?.source == "ios" && meta?.transcript?.derived == true
@@ -155,12 +180,115 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
       assets: assets, coordinate: bodyIsDerivedTranscript ? "derived_transcript" : "original_text")
   }
 }
+struct VoiceProcessing: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var recordID: String
+  var assetID: String
+  var expectedVersion: Int
+  var status: String
+  var attempt: Int
+  var updatedAt: String
+  var error: VoiceServiceError? = nil
+  var resultText: String? = nil
+  var assetIDs: [String]? = nil
+  var sourceAssetIDs: [String] { assetIDs ?? [assetID] }
+  var isActive: Bool { status == "queued" || status == "processing" }
+  enum CodingKeys: String, CodingKey {
+    case id, expectedVersion, status, attempt, updatedAt, error, resultText
+    case recordID = "recordId", assetID = "assetId", assetIDs = "assetIds"
+  }
+}
+struct VoiceServiceError: Codable, Equatable, Sendable {
+  var code: String?
+  var message: String
+  var retryable: Bool?
+  enum CodingKeys: String, CodingKey { case code, message, retryable }
+  init(code: String?, message: String, retryable: Bool?) { self.code = code; self.message = message; self.retryable = retryable }
+  init(from decoder: Decoder) throws {
+    if let message = try? decoder.singleValueContainer().decode(String.self) {
+      self.init(code: nil, message: message, retryable: nil)
+    } else {
+      let values = try decoder.container(keyedBy: CodingKeys.self)
+      self.init(code: try values.decodeIfPresent(String.self, forKey: .code),
+        message: try values.decode(String.self, forKey: .message),
+        retryable: try values.decodeIfPresent(Bool.self, forKey: .retryable))
+    }
+  }
+}
+struct VoiceJobResponse: Decodable, Sendable { var job: VoiceProcessing?; var record: ServiceRecord }
+struct VoiceWaveformResponse: Decodable, Sendable { var waveform: VoiceWaveform }
+struct VoiceAudioRange: Sendable { let data: Data; let totalBytes: Int64 }
+struct VoiceWaveform: Codable, Equatable, Sendable {
+  var schemaVersion: Int
+  var status: String
+  var durationSeconds: Double?
+  var startSeconds: Double
+  var endSeconds: Double?
+  var peaks: [Double]
+  var rms: [Double]
+  var error: VoiceServiceError? = nil
+  var isValid: Bool {
+    schemaVersion == 1 && ["queued", "processing", "complete", "failed"].contains(status)
+      && peaks.count <= 256 && rms.count <= 256 && peaks.count == rms.count
+      && (peaks + rms).allSatisfy { $0.isFinite && (0...1).contains($0) }
+      && startSeconds.isFinite && startSeconds >= 0
+      && (durationSeconds == nil || (durationSeconds!.isFinite && durationSeconds! >= 0))
+      && (endSeconds == nil || (endSeconds!.isFinite && endSeconds! >= startSeconds))
+  }
+}
 struct RecordPage: Decodable, Sendable {
   var records: [ServiceRecord]
   var nextCursor: String?
   var total: Int
   var tagScope: String? = nil
+  var replySummaries: [RecordReplySummary]? = nil
 }
+struct RecordDeletionReceipt: Decodable, Equatable, Sendable {
+  var deleted: Bool
+  var recordID: String
+  var version: Int
+  var deletedAt: String
+  var expiresAt: String
+  var syncSeq: Int? = nil
+  enum CodingKeys: String, CodingKey {
+    case deleted, version, deletedAt, expiresAt, syncSeq
+    case recordID = "recordId"
+  }
+}
+struct TrashedRecord: Decodable, Identifiable, Sendable {
+  let record: ServiceRecord
+  let deletedAt: String
+  let expiresAt: String
+  var id: String { record.id }
+  var receipt: RecordDeletionReceipt {
+    RecordDeletionReceipt(deleted: true, recordID: id, version: record.version,
+      deletedAt: deletedAt, expiresAt: expiresAt)
+  }
+  enum CodingKeys: String, CodingKey { case deletedAt, expiresAt }
+  init(record: ServiceRecord, deletedAt: String, expiresAt: String) {
+    self.record = record; self.deletedAt = deletedAt; self.expiresAt = expiresAt
+  }
+  init(from decoder: Decoder) throws {
+    record = try ServiceRecord(from: decoder)
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    deletedAt = try values.decode(String.self, forKey: .deletedAt)
+    expiresAt = try values.decode(String.self, forKey: .expiresAt)
+  }
+}
+struct RecordTrashPage: Decodable, Sendable {
+  var records: [TrashedRecord]
+  var nextCursor: String?
+  var total: Int
+  var retentionDays: Int
+}
+struct RecordRestoreResponse: Decodable, Sendable { var restored: Bool; var record: ServiceRecord; var syncSeq: Int? = nil }
+struct RecordTrashNotice: Identifiable, Sendable {
+  let id = UUID()
+  let owner: WorkspaceIdentity
+  let receipt: RecordDeletionReceipt
+  let shownAt: Date
+}
+struct RecordReplySummaryPage: Decodable, Sendable { var replySummaries: [RecordReplySummary] }
 struct RecordResponse: Decodable, Sendable {
   var record: ServiceRecord
   var versions: [RecordVersion]?
@@ -170,6 +298,7 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var text: String
   var createdAt: String?
   var assets: [ServiceAsset]? = nil
+  var meta: RecordMetadata? = nil
   var id: Int { version }
 }
 struct MessageReaction: Codable, Equatable, Sendable {
@@ -178,7 +307,7 @@ struct MessageReaction: Codable, Equatable, Sendable {
   var updatedAt: String
 }
 struct MessageReactionResponse: Decodable, Sendable { var message: ServiceMessage }
-struct ServiceMessage: Codable, Identifiable, Sendable {
+struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
   var id: String
   var conversationID: String?
   var role: String
@@ -198,6 +327,20 @@ struct ServiceMessage: Codable, Identifiable, Sendable {
     case role, text, sources, memorySources, spaceVersion, reactions, reactionVersion, createdAt, status
   }
 }
+// Shared conversation identities must remain available to lightweight client
+// and WorkspaceStore builds that do not include Agent space administration.
+struct AgentIdentity: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var name: String
+}
+struct AgentListResponse: Decodable, Sendable { var agents: [AgentIdentity] }
+struct AgentIdentityResponse: Decodable, Sendable { var agent: AgentIdentity }
+struct AgentConversation: Decodable, Identifiable, Sendable {
+  var id: String
+  var title: String? = nil
+}
+struct AgentConversationResponse: Decodable, Sendable { var conversation: AgentConversation }
+
 struct MessagePage: Decodable, Sendable {
   var messages: [ServiceMessage]
   var nextCursor: String?
@@ -306,6 +449,10 @@ private struct FailureResponse: Decodable {
 struct ServiceRequestError: LocalizedError {
   let status: Int
   let message: String
+  let code: String?
+  init(status: Int, message: String, code: String? = nil) {
+    self.status = status; self.message = message; self.code = code
+  }
   var errorDescription: String? { message }
 }
 
@@ -381,10 +528,10 @@ struct ServiceClient: Sendable {
     guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
     try await checkAuthentication(status: http.statusCode, data: data)
     guard (200...299).contains(http.statusCode) else {
-      let message =
-        (try? decoder.decode(FailureResponse.self, from: data).error.message)
-        ?? "The service could not complete this request. Try again."
-      throw ServiceRequestError(status: http.statusCode, message: String(message.prefix(400)))
+      let failure = try? decoder.decode(FailureResponse.self, from: data)
+      let message = failure?.error.message ?? "The service could not complete this request. Try again."
+      throw ServiceRequestError(status: http.statusCode, message: String(message.prefix(400)),
+        code: failure?.error.code)
     }
     do { return try decoder.decode(T.self, from: data) } catch {
       throw WorkspaceError.invalidResponse
@@ -407,6 +554,18 @@ struct ServiceClient: Sendable {
     try await request(
       "auth/exchange", method: "POST", body: json(["code": code, "client": "native"]))
   }
+  func nativeLinkURL(provider: String) async throws -> URL {
+    guard ["apple", "google"].contains(provider), token != nil, expectedUserID != nil else {
+      throw WorkspaceError.providerUnavailable
+    }
+    struct NativeLinkResponse: Decodable, Sendable { var url: String }
+    let response: NativeLinkResponse = try await request(
+      "auth/link/native", method: "POST", body: json(["provider": provider, "redirect_uri": "tormie://auth-callback"]))
+    return try NativeIdentityLink.url(response.url, baseURL: baseURL)
+  }
+  func completeNativeLink(code: String) async throws -> AuthResponse {
+    try await request("auth/link/native/complete", method: "POST", body: json(["code": code]))
+  }
   func session() async throws -> AuthResponse { try await request("auth/session", timeout: 12) }
   func setPassword(_ password: String) async throws {
     let _: EmptyResponse = try await request(
@@ -416,13 +575,35 @@ struct ServiceClient: Sendable {
     let _: EmptyResponse = try await request("auth/logout", method: "POST", body: json([:]))
   }
   func records(cursor: String? = nil, query: String = "", tag: String? = nil) async throws -> RecordPage {
-    var items = [URLQueryItem(name: "limit", value: String(Self.recordPageSize))]
+    var items = [URLQueryItem(name: "limit", value: String(Self.recordPageSize)), URLQueryItem(name: "include_replies", value: "true")]
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
     if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
     if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
     return try await request("records", query: items)
   }
+  func recordTrash(cursor: String? = nil) async throws -> RecordTrashPage {
+    var query = [URLQueryItem(name: "limit", value: "60")]
+    if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+    return try await request("records/trash", query: query)
+  }
+  func deleteRecord(_ record: ServiceRecord, requestID: UUID) async throws -> RecordDeletionReceipt {
+    try await request("records/" + record.id, method: "DELETE",
+      body: json(["expected_version": record.version]), idempotency: requestID.uuidString.lowercased())
+  }
+  func restoreRecord(_ receipt: RecordDeletionReceipt, requestID: UUID) async throws -> RecordRestoreResponse {
+    try await request("records/" + receipt.recordID + "/restore", method: "POST",
+      body: json(["expected_deleted_at": receipt.deletedAt]), idempotency: requestID.uuidString.lowercased())
+  }
   func record(_ id: String) async throws -> RecordResponse { try await request("records/" + id) }
+  func recordReplies(_ id: String, cursor: String? = nil, limit: Int = 60) async throws -> MessagePage {
+    var query = [URLQueryItem(name: "limit", value: String(limit))]
+    if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+    return try await request("records/" + id + "/replies", query: query)
+  }
+  func recordReplySummaries(_ ids: [String]) async throws -> [RecordReplySummary] {
+    let page: RecordReplySummaryPage = try await request("record-replies", query: [URLQueryItem(name: "record_ids", value: ids.joined(separator: ","))])
+    return page.replySummaries
+  }
   func captureBody(_ capture: QueuedCapture) throws -> Data {
     var metadata: [String: Any] = [
       "source": "ios", "timezone": capture.timezone ?? TimeZone.current.identifier,
@@ -466,9 +647,25 @@ struct ServiceClient: Sendable {
       body: json(["text": text, "expected_version": record.version, "tags": record.tags ?? []]),
       idempotency: UUID().uuidString)
   }
-  func messages(cursor: String? = nil) async throws -> MessagePage {
+  func editTranscript(_ record: ServiceRecord, text: String) async throws -> RecordResponse {
+    try await request("records/" + record.id, method: "PATCH",
+      body: json(["transcript_text": text, "expected_version": record.version]), idempotency: UUID().uuidString)
+  }
+  func agentsForConversation() async throws -> [AgentIdentity] {
+    let response: AgentListResponse = try await request("agents")
+    return response.agents
+  }
+  func agentConversation(agentID: String) async throws -> AgentConversation {
+    // Matches the shared Agent module: the primary alias or an owned UUID.
+    // Reject path/query characters before constructing a scoped route.
+    guard agentID == "tormie" || UUID(uuidString: agentID) != nil else { throw WorkspaceError.invalidResponse }
+    let response: AgentConversationResponse = try await request("agents/" + agentID + "/conversation")
+    return response.conversation
+  }
+  func messages(cursor: String? = nil, conversationID: String? = nil) async throws -> MessagePage {
     var items = [URLQueryItem(name: "limit", value: "60")]
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
+    if let conversationID { items.append(URLQueryItem(name: "conversation_id", value: conversationID)) }
     return try await request("messages", query: items)
   }
   func react(messageID: String, emoji: String?, id: UUID) async throws -> ServiceMessage {
@@ -477,28 +674,33 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
       return value
     }
     var value: [String: Any] = ["id": id.uuidString.lowercased(), "text": text, "sources": refs, "request_ai": requestAI]
+    if let agentID { value["agent_id"] = agentID }
+    if let conversationID { value["conversation_id"] = conversationID }
     if analyzeImages { value["analyze_images"] = true }
     if allowReaction { value["allow_reaction"] = true }
     return try json(value)
   }
-  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil) async throws -> SendResponse {
-    let body = try frozenBody ?? messageBody(text: text, sources: sources, requestAI: requestAI, id: id)
+  func send(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, frozenBody: Data? = nil, agentID: String? = nil, conversationID: String? = nil) async throws -> SendResponse {
+    // A retry never derives a request from the current selection or draft.
+    let body = try frozenBody ?? messageBody(text: text, sources: sources, requestAI: requestAI, id: id, agentID: agentID, conversationID: conversationID)
     return try await request("messages", method: "POST", body: body, idempotency: id.uuidString)
   }
   func run(_ id: String) async throws -> ServiceRun {
     let result: RunResponse = try await request("runs/" + id)
     return result.run
   }
-  func feedback(_ record: ServiceRecord, idempotency: UUID? = nil) async throws -> ServiceRun {
+  func feedback(_ record: ServiceRecord, idempotency: UUID? = nil, includeTranscript: Bool = false) async throws -> ServiceRun {
+    var payload: [String: Any] = ["expected_version": record.version]
+    if includeTranscript { payload["include_transcript"] = true }
     let response: RunResponse = try await request(
-      "records/" + record.id + "/feedback", method: "POST", body: json([:]),
+      "records/" + record.id + "/feedback", method: "POST", body: json(payload),
       idempotency: (idempotency ?? UUID()).uuidString)
     return response.run
   }
@@ -535,6 +737,73 @@ struct ServiceClient: Sendable {
   func transcribe(record: ServiceRecord, id: UUID) async throws -> RecordResponse {
     try await request("records/" + record.id + "/transcript", method: "POST",
       body: json(["expected_version": record.version]), idempotency: id.uuidString)
+  }
+  func requestTranscription(recordID: String, expectedVersion: Int, assetID: String?, id: UUID) async throws -> VoiceJobResponse {
+    guard UUID(uuidString: recordID) != nil, expectedVersion > 0,
+      assetID == nil || UUID(uuidString: assetID!) != nil else { throw WorkspaceError.invalidResponse }
+    var payload: [String: Any] = ["expected_version": expectedVersion]
+    if let assetID { payload["asset_id"] = assetID }
+    return try await request("records/" + recordID + "/transcription", method: "POST",
+      body: json(payload), idempotency: id.uuidString)
+  }
+  func transcription(_ recordID: String) async throws -> VoiceJobResponse {
+    guard UUID(uuidString: recordID) != nil else { throw WorkspaceError.invalidResponse }
+    return try await request("records/" + recordID + "/transcription")
+  }
+  func waveform(asset: ServiceAsset, start: Double? = nil, end: Double? = nil) async throws -> VoiceWaveform {
+    guard UUID(uuidString: asset.id) != nil else { throw WorkspaceError.invalidResponse }
+    var query: [URLQueryItem] = []
+    if let start, let end {
+      guard start.isFinite, end.isFinite, start >= 0, end > start else { throw WorkspaceError.invalidResponse }
+      query = [.init(name: "start", value: String(start)), .init(name: "end", value: String(end))]
+    }
+    let response: VoiceWaveformResponse = try await request("assets/" + asset.id + "/waveform", query: query)
+    guard response.waveform.isValid else { throw WorkspaceError.invalidResponse }
+    return response.waveform
+  }
+  /// The URL carries no credentials. The native resource loader attaches these
+  /// owner-bound headers to each HEAD/range request and refuses redirects.
+  func audioPlaybackRequest(asset: ServiceAsset, owner: WorkspaceIdentity) throws -> URLRequest {
+    guard expectedUserID == owner.userID, let token,
+      (try? WorkspaceIdentity(baseURL: baseURL, userID: owner.userID).origin) == owner.origin,
+      asset.mimeType?.lowercased().hasPrefix("audio/") == true,
+      UUID(uuidString: asset.id) != nil else { throw WorkspaceError.notAuthenticated }
+    var request = URLRequest(url: baseURL.appendingPathComponent("api/v1/assets/" + asset.id),
+      cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    request.setValue(owner.userID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID")
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    return request
+  }
+  func audioRange(asset: ServiceAsset, owner: WorkspaceIdentity, start: Int64, end: Int64) async throws -> VoiceAudioRange {
+    guard start >= 0, end >= start, end - start < 131_072 else { throw WorkspaceError.invalidResponse }
+    var request = try audioPlaybackRequest(asset: asset, owner: owner)
+    request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.urlCache = nil; configuration.httpCookieStorage = nil; configuration.urlCredentialStorage = nil
+    let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    return try await withTaskCancellationHandler {
+      defer { session.invalidateAndCancel() }
+      let (stream, response) = try await session.bytes(for: request)
+      guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
+      try await checkAuthentication(status: http.statusCode)
+      guard http.statusCode == 206,
+        let contentRange = http.value(forHTTPHeaderField: "Content-Range"), contentRange.hasPrefix("bytes "),
+        let slash = contentRange.firstIndex(of: "/"), let total = Int64(contentRange[contentRange.index(after: slash)...]),
+        total > start, total <= 1_073_741_824 else { throw WorkspaceError.invalidResponse }
+      let actualEnd = min(end, total - 1)
+      guard contentRange == "bytes \(start)-\(actualEnd)/\(total)" else { throw WorkspaceError.invalidResponse }
+      let count = Int(actualEnd - start + 1)
+      var data = Data(); data.reserveCapacity(count)
+      for try await byte in stream {
+        guard data.count < count else { throw WorkspaceError.invalidResponse }
+        if data.count.isMultiple(of: 4096) { try Task.checkCancellation() }
+        data.append(byte)
+      }
+      try Task.checkCancellation()
+      guard data.count == count else { throw WorkspaceError.invalidResponse }
+      return VoiceAudioRange(data: data, totalBytes: total)
+    } onCancel: { session.invalidateAndCancel() }
   }
   func sync(cursor: String) async throws -> SyncPage {
     try await request(
@@ -700,7 +969,7 @@ struct ChatToolRequest:Decodable,Identifiable,Equatable,Sendable {
  var needsApproval:Bool{["pending","awaiting_approval"].contains(status)}
  enum CodingKeys:String,CodingKey{case id,service,tool,arguments,status,result,error;case connectionID="connectionId"}
  var statusLabel:String {
-  switch status{case "pending","awaiting_approval":"Permission needed";case "approved":"Allowed · waiting for service";case "running","dispatching":"Running on connected service…";case "complete":"External result";case "cancelled":"Cancelled · no further tool will run";case "denied":"Declined · no tool was run";case "failed":"Tool failed";case "uncertain":"Outcome unconfirmed · check the external service before trying again";default:"Status unavailable"}
+  switch status{case "pending","awaiting_approval":"Permission needed";case "approved":"Allowed · waiting for service";case "running","dispatching":"Running on connected service…";case "waiting_for_agent":"Waiting for delegated Agent…";case "complete":"External result";case "cancelled":"Cancelled · no further tool will run";case "denied":"Declined · no tool was run";case "failed":"Tool failed";case "uncertain":"Outcome unconfirmed · check the external service before trying again";default:"Status unavailable"}
  }
 }
 enum ChatToolWire {

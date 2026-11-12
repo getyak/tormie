@@ -4,6 +4,10 @@ const {mkdtemp,rm,mkdir}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
 const {join,resolve}=require('node:path');
 const {chromium}=require('playwright');
+const {legacyContext}=require('./helpers/legacy-capabilities.cjs');
+
+// Keep coverage of the retained older-service entry point. Shared account-guide
+// entry/continuity is exercised by desktop-workspace and client-parity tests.
 
 async function fixture(t, {connections,fetchImpl} = {}) {
  const [{createApplication},{configuration},{createPreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
@@ -14,7 +18,7 @@ async function fixture(t, {connections,fetchImpl} = {}) {
  const origin=`http://127.0.0.1:${server.address().port}`;
  const browser=await chromium.launch({headless:true});
  t.after(async()=>{await browser.close();await new Promise(r=>server.close(r));await app.close();await rm(directory,{recursive:true,force:true});});
- const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
+ const context=await legacyContext(browser,{viewport:{width:1280,height:900},serviceWorkers:'block'});
  const signed=await context.request.post(origin+'/api/v1/auth/email/register',{data:{email:'synthetic-onboarding@example.invalid',password:'synthetic-password',client:'web'}});
  assert.equal(signed.status(),201);
  const user=(await signed.json()).user;
@@ -57,7 +61,7 @@ test('first-use skip needs no note or connection, survives a fresh client and do
  assert.equal(result.onboarding.status,'skipped');
  assert.equal(app.store.listRecords(user.id).records.length,0);
  await page.getByRole('button',{name:'Browse records',exact:true}).waitFor();
- const peer=await context.browser().newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+ const peer=await legacyContext(context.browser(),{viewport:{width:390,height:844},serviceWorkers:'block'});
  await peer.addCookies(await context.cookies());const next=await peer.newPage();await next.goto(origin);
  await next.locator('#workspace[data-view="records"]').waitFor();
  assert.equal(await next.evaluate(()=>localStorage.length),0);
@@ -86,16 +90,23 @@ test('an unconfirmed real save keeps its draft and reuses one record on retry', 
  assert.equal(writes,2);assert.equal(app.store.listRecords(user.id).records.length,1);
 });
 
-test('entry failure offers a retry before mounting and an explicit chat link overrides an established default',async t=>{
+test('empty-account guide failure keeps capture mounted, retries inline and honors an explicit chat link',async t=>{
  const {page,origin,context}=await fixture(t);
  let reads=0;
  await page.route('**/api/v1/onboarding',async route=>{
   if(route.request().method()==='GET'&&reads++===0)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{message:'Synthetic interrupted entry'}})});
   return route.continue();
  });
- await page.goto(origin);await page.getByRole('button',{name:'Try again',exact:true}).waitFor();
- assert.equal(await page.locator('#workspace').count(),0);
- await page.getByRole('button',{name:'Try again',exact:true}).click();await page.locator('#onboardingGuide').waitFor();
+ await page.goto(origin);await page.locator('#workspace').waitFor({timeout:3000});await page.getByRole('button',{name:'Try getting started again',exact:true}).waitFor();
+ assert.equal(await page.locator('#captureInput').isVisible(),true);
+ await page.locator('#captureInput').evaluate(node=>{window.syntheticEntryCapture=node;});
+ await page.locator('#captureInput').fill('Synthetic draft authored while the empty-account guide is unavailable.');
+ assert.equal(await page.getByRole('button',{name:'Save',exact:true}).isEnabled(),true);
+ await page.getByRole('button',{name:'Try getting started again',exact:true}).click();await page.locator('#onboardingGuide').waitFor({state:'attached'});
+ assert.equal(await page.locator('#captureInput').inputValue(),'Synthetic draft authored while the empty-account guide is unavailable.');
+ assert.equal(await page.locator('#captureInput').evaluate(node=>node===syntheticEntryCapture),true);
+ assert.equal(await page.locator('#lateOnboardingRecovery').count(),0);
+ await page.locator('[data-card-nav="conversation"]').click();await page.locator('#onboardingGuide').waitFor();
  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
  const next=await context.newPage();await next.goto(origin+'/?view=chat');
  await next.locator('#workspace[data-view="chat"]').waitFor();
@@ -137,6 +148,10 @@ test('a real synthetic MCP connection discovers tools, reviews one call and disc
  assert.equal(await page.evaluate(()=>localStorage.length),0);
  assert.equal(app.store.listMessages(user.id).messages.length,0);
  assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);
+ assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM connection_grants').get().n,0,'connecting does not grant any Agent');
+ await page.getByText('Advanced tools and permissions',{exact:true}).click();
+ await page.getByLabel('Grant echo',{exact:true}).check();await page.getByLabel('Enable Synthetic service in Chat',{exact:true}).check();
+ await page.getByRole('button',{name:'Save permissions',exact:true}).click();await page.getByText('Connection permissions saved.',{exact:true}).waitFor();
  await page.getByText('Advanced tools and permissions',{exact:true}).click();
  await page.getByRole('button',{name:'Review echo',exact:true}).click();
  await page.getByLabel('Arguments (JSON)',{exact:true}).fill(JSON.stringify({value:'<script>window.syntheticUntrusted=true</script>'}));
@@ -148,14 +163,14 @@ test('a real synthetic MCP connection discovers tools, reviews one call and disc
  assert.match(await page.locator('#toolResult').textContent(),/<script>/);
  await page.getByLabel('Arguments (JSON)',{exact:true}).fill(JSON.stringify({value:'Synthetic ambiguous tool outcome.'}));
  let outcomes=0;const invocationKeys=[];
- await page.route('**/api/v1/agents/tormie/connections/*/call',async route=>{invocationKeys.push(route.request().headers()['idempotency-key']);outcomes++;const response=await route.fetch();if(outcomes===1)return route.abort('failed');return route.fulfill({response});});
+ await page.route('**/api/v1/agents/tormie/connections/*/calls/*/decision',async route=>{invocationKeys.push(route.request().headers()['idempotency-key']);outcomes++;const response=await route.fetch();if(outcomes===1)return route.abort('failed');return route.fulfill({response});});
  await page.getByLabel('Send these arguments to Synthetic service and run echo once.',{exact:true}).check();await page.getByRole('button',{name:'Run reviewed tool',exact:true}).click();
  await page.getByText(/The tool outcome is not confirmed/).waitFor();assert.equal(calls,2);
  await page.getByLabel('Send these arguments to Synthetic service and run echo once.',{exact:true}).check();await page.getByRole('button',{name:'Run reviewed tool',exact:true}).click();
- await page.getByText(/This tool call was already submitted/).waitFor();assert.equal(calls,2);assert.equal(invocationKeys[0],invocationKeys[1]);
+ await page.getByText('Tool result · returned by Synthetic service',{exact:true}).waitFor();assert.equal(calls,2);assert.equal(invocationKeys[0],invocationKeys[1]);
  await page.screenshot({path:resolve('.local/onboarding/desktop-connections.png')});
  await page.getByRole('button',{name:'Disconnect',exact:true}).click();await page.locator('.connection-status').filter({hasText:'Disconnected'}).waitFor();
- const listed=await(await context.request.get(origin+'/api/v1/agents/tormie/connections',{headers:{'X-Tormie-User-ID':user.id}})).json();assert.equal(listed.connections[0].status,'disconnected');assert.deepEqual(listed.connections[0].tools,[]);
+ const listed=await(await context.request.get(origin+'/api/v1/connections',{headers:{'X-Tormie-User-ID':user.id}})).json();assert.equal(listed.connections[0].status,'disconnected');assert.deepEqual(listed.connections[0].tools,[]);
  await page.getByRole('button',{name:'Close dialog',exact:true}).click();
  assert.equal(await page.locator('#workspace').getAttribute('data-view'),'chat');
  await page.getByRole('button',{name:'Keep chatting',exact:true}).click();
@@ -205,12 +220,12 @@ test('OAuth remains pending after cancellation and rejects an unrelated authoriz
  const {page,origin,context}=await fixture(t,{connections:{test_network:{allow_loopback:true}},fetchImpl:(url,init)=>{const target=new URL(url);target.protocol='http:';return fetch(target,init);}});
  await page.goto(origin);await page.locator('#onboardingGuide').waitFor();
  await page.getByRole('button',{name:'Open account',exact:true}).click();await page.getByRole('button',{name:'Tormie’s connections',exact:true}).click();
- await page.getByText('Add a remote MCP service',{exact:true}).click();await page.getByLabel('Service name',{exact:true}).fill('Synthetic OAuth');await page.getByLabel('Remote HTTPS endpoint',{exact:true}).fill(remoteOrigin.replace('http:','https:')+'/mcp');await page.getByLabel('Authorization',{exact:true}).selectOption('oauth');const adding=page.waitForResponse(response=>response.url().endsWith('/api/v1/agents/tormie/connections')&&response.request().method()==='POST');await page.getByRole('button',{name:'Connect service',exact:true}).click();const added=await(await adding).json();assert.equal(added.connection?.status,'authorization_required',JSON.stringify(added));
+ await page.getByText('Add a remote MCP service',{exact:true}).click();await page.getByLabel('Service name',{exact:true}).fill('Synthetic OAuth');await page.getByLabel('Remote HTTPS endpoint',{exact:true}).fill(remoteOrigin.replace('http:','https:')+'/mcp');await page.getByLabel('Authorization',{exact:true}).selectOption('oauth');const adding=page.waitForResponse(response=>response.url().endsWith('/api/v1/connections')&&response.request().method()==='POST');await page.getByRole('button',{name:'Connect service',exact:true}).click();const added=await(await adding).json();assert.equal(added.connection?.status,'authorization_required',JSON.stringify(added));
  await page.locator('.connection-status').filter({hasText:'Authorization required'}).waitFor();
  const link=page.getByRole('link',{name:'Continue authorization',exact:true});await link.waitFor();assert.match(await link.getAttribute('href'),new RegExp('^'+origin.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'/api/v1/connections/oauth/start\\?state='));
  const pending=context.waitForEvent('page');await link.click();const popup=await pending;await popup.waitForLoadState();await popup.close();
  await page.getByRole('button',{name:'Refresh connections',exact:true}).click();await page.locator('.connection-status').filter({hasText:'Authorization required'}).waitFor();assert.equal(await page.getByRole('button',{name:'Run reviewed tool',exact:true}).count(),0);
- await page.route('**/api/v1/agents/tormie/connections/*/connect',async route=>{const response=await route.fetch();const value=await response.json();value.authorization_url='https://unrelated.example.invalid/steal';await route.fulfill({response,json:value});});
+ await page.route('**/api/v1/connections/*/connect',async route=>{const response=await route.fetch();const value=await response.json();value.authorization_url='https://unrelated.example.invalid/steal';await route.fulfill({response,json:value});});
  await page.getByRole('button',{name:'Authorize',exact:true}).click();await page.getByText('The authorization link was not accepted. Refresh or reconnect the service.',{exact:true}).waitFor();
  assert.equal(await page.locator('a[href*="unrelated.example"]').count(),0);
 });

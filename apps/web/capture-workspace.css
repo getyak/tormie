@@ -1,0 +1,23 @@
+.capture-workspace { box-sizing:border-box; width:100%; max-width:880px; padding:20px; background:#fff; color:#252a28; border:1px solid #e3e8e3; border-radius:14px; font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+.capture-workspace[hidden] { display:none; }
+.capture-workspace header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:12px; }
+.capture-workspace h2 { margin:0; font-size:18px; line-height:1.4; }
+.capture-workspace button { color:#375a4b; background:#f5f7f5; border:1px solid #e3e8e3; border-radius:7px; padding:7px 11px; font:inherit; font-size:14px; cursor:pointer; }
+.capture-workspace button:disabled { opacity:.55; cursor:default; }
+.capture-workspace button:focus-visible,.capture-workspace input:focus-visible { outline:2px solid #4e6d5b; outline-offset:3px; }
+.capture-workspace-tools,.capture-workspace-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.capture-workspace-tools { margin-bottom:12px; }
+.capture-workspace .capture-editor { min-width:0; margin:0 0 12px; }
+.capture-workspace .capture-editor textarea { box-sizing:border-box; width:100%; min-height:180px; resize:vertical; padding:12px; color:inherit; background:#fff; border:1px solid #e3e8e3; border-radius:8px; font:16px/1.65 ui-monospace,monospace; }
+.capture-workspace .capture-editor textarea[hidden] { display:none; }
+.capture-workspace .capture-media { margin:12px 0; }
+.capture-workspace-actions { margin-top:16px; }
+.capture-workspace-actions label { font-size:14px; display:flex; align-items:center; gap:6px; }
+.capture-workspace .capture-workspace-save { margin-left:auto; background:#375a4b; color:#fff; border-color:#375a4b; min-width:80px; }
+.capture-workspace-status,.capture-workspace-pending { font-size:14px; overflow-wrap:anywhere; color:#66736b; }
+.capture-workspace-status:empty { display:none; }
+.capture-workspace-pending p { margin:8px 0; }
+@media(max-width:480px) { .capture-workspace {padding:12px;} .capture-workspace-actions label {width:100%;} }
+.capture-workspace .vditor-toolbar { display:none; }
+.capture-workspace .vditor-ir .vditor-reset { min-height:180px; padding:12px; }
+.capture-workspace .capture-live { border-radius:8px; border-color:#e3e8e3; }

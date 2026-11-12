@@ -1,13 +1,27 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+# Actual Web/Mac/iOS adapters against one disposable Node/SQLite service.
+if [ "${1:-}" = "--cross-client-parity" ]; then
+  cd ../..
+  exec node --test tests/integration/native-client-parity.test.mjs
+fi
 mkdir -p build
+bash test-record-trash.sh
+bash test-shared-voice.sh
+bash test-observation.sh
 python3 Tests/fixture_server_tests.py
 bash test-offline.sh
 xcrun swiftc InteractionCore.swift Tests/CoreTests.swift -o build/core-tests
 build/core-tests
 xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatReplyTests.swift -o build/chat-reply-tests
 build/chat-reply-tests
+
+# Shared Agent routing, frozen retries and isolated draft/controller state.
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/AgentConversationCoreTests.swift -o build/agent-conversation-core-tests
+build/agent-conversation-core-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/AgentConversationStoreTests.swift -o build/agent-conversation-store-tests
+build/agent-conversation-store-tests
 xcrun swiftc InteractionCore.swift Tests/ReadingChromeTests.swift -o build/reading-chrome-tests
 build/reading-chrome-tests
 
@@ -18,6 +32,8 @@ xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/ChatTimeli
 build/chat-timeline-tests
 
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift ShareCardCore.swift Tests/ShareCardTests.swift -o build/share-card-tests
+xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/NativeLinkTests.swift -o build/native-link-tests
+build/native-link-tests
 build/share-card-tests
 
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/ServiceTests.swift -o build/service-tests
@@ -66,6 +82,9 @@ build/media-preview-tests
 
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift Tests/RecordFeedTests.swift -o build/record-feed-tests
 build/record-feed-tests
+
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/RecordReplyTests.swift -o build/record-reply-tests
+build/record-reply-tests
 
 # Native Markdown structure and safe links, without remote media or models.
 xcrun swiftc ChatMarkdown.swift Tests/ChatMarkdownTests.swift -o build/chat-markdown-tests

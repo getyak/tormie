@@ -1,6 +1,9 @@
 import Foundation
 
 extension ServiceRecord {
+  var hasOriginalAudio: Bool {
+    assets?.contains(where: { $0.mimeType?.lowercased().hasPrefix("audio/") == true }) == true
+  }
   var canTranscribeOriginalAudio: Bool {
     kind == "audio" && (text.isEmpty || bodyIsDerivedTranscript)
       && assets?.contains(where: { $0.mimeType?.lowercased().hasPrefix("audio/") == true }) == true
@@ -22,6 +25,7 @@ struct RecordCardItem: Equatable, Identifiable, Sendable {
   let capturedDate: Date?
   let displayText: String
   let preview: RecordTextPreview
+  let attachedTranscriptPreview: RecordTextPreview?
   var id: String { record.id }
   init(_ record: ServiceRecord) {
     self.record = record
@@ -36,6 +40,7 @@ struct RecordCardItem: Equatable, Identifiable, Sendable {
     }
     displayText = String(record.text[..<end])
     preview = RecordTextPreview(displayText)
+    attachedTranscriptPreview = record.attachedTranscriptText.map(RecordTextPreview.init)
   }
 }
 struct RecordDaySection: Equatable, Identifiable, Sendable {

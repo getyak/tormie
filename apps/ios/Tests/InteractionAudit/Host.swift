@@ -31,6 +31,19 @@ import AVFAudio
   static var previous: CFTimeInterval = 0
   static var lastChatGeometry: CFTimeInterval = 0
   static var completedReplies: Set<String> = []
+  static var playheadTicks = 0
+  static var playheadSamples = 0
+  static var playheadFirst: Double?
+  static var playheadLast: Double?
+  static func playheadSample(_ seconds: Double) {
+    playheadSamples += 1
+    if playheadFirst == nil { playheadFirst = seconds }
+    playheadLast = seconds
+  }
+  static func probePlayhead() {
+    mark("voice-playhead-probe", ["ticks": playheadTicks, "samples": playheadSamples,
+      "first": playheadFirst ?? 0, "last": playheadLast ?? 0])
+  }
   static let root = "__AUDIT_ROOT__"
   static var run: String { ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] ?? "manual" }
   static func mark(_ name: String, _ fields: [String: Any] = [:]) {
@@ -162,7 +175,8 @@ extension UIApplication {
   var body: some Scene {
     WindowGroup {
       Group {
-        if ProcessInfo.processInfo.environment["TORMIE_QA_RECORD_TRANSCRIPTION"] == "1" { QARecordTranscriptionScene() }
+        if ProcessInfo.processInfo.environment["TORMIE_QA_SHARED_VOICE"] == "1" { QASharedVoiceScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_RECORD_TRANSCRIPTION"] == "1" { QARecordTranscriptionScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
         else { LiveWorkspace() }
@@ -176,6 +190,51 @@ extension UIApplication {
         }
         .preferredColorScheme(ProcessInfo.processInfo.environment["TORMIE_QA_DARK"] == "1" ? .dark : .light)
         .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_ACCESSIBILITY_TEXT"] == "1" ? .accessibility3 : (ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large))
+    }
+  }
+}
+
+// The production store, row, pager, transport, waveform and player against the
+// disposable service. Only the generated audio and loopback ASR are synthetic.
+private struct QASharedVoiceScene: View {
+  @State private var store = WorkspaceStore()
+  @State private var page = 0
+  @State private var hidePlayer = false
+  private let recordID = "51100000-0000-4000-8000-000000000001"
+  private var record: ServiceRecord? { store.records.first { $0.id == recordID } }
+  var body: some View {
+    WorkspacePager(selection: $page, reduceMotion: true, records: {
+      List {
+        Text("SYNTHETIC · Shared voice acceptance. Generated tone and silence; no private audio or real ASR.").font(.caption)
+        if let record {
+          if !hidePlayer {
+          LiveRecordRow(item: RecordCardItem(record), client: store.client, identity: store.state?.identity,
+            onReference: {}, onOpen: {}, onRetryTranscription: { await store.transcribeSavedVoice(record, requestID: $0) },
+            transcriptionState: store.voiceTextState(for: record))
+            .swipeActions(edge: .leading, allowsFullSwipe: true) { Button("Reference", systemImage: "quote.bubble") {} }
+          }
+          Button("Request shared text") { Task { _ = await store.transcribeSavedVoice(record, requestID: UUID()) } }
+            .disabled(store.voiceTextState(for: record) == .inProgress).accessibilityIdentifier("qa-shared-transcribe")
+          Text("Version \(record.version)").accessibilityIdentifier("qa-shared-version")
+          Button("Read playhead stats") { QAMetrics.probePlayhead() }.accessibilityIdentifier("qa-playhead-probe")
+          Button(hidePlayer ? "Show player" : "Hide player") { hidePlayer.toggle() }.accessibilityIdentifier("qa-playhead-toggle")
+        }
+        ForEach(0..<30, id: \.self) { Text("SYNTHETIC scroll row \($0)") }
+      }.accessibilityIdentifier("qa-shared-records")
+    }, conversation: {
+      Text("SYNTHETIC conversation page").accessibilityIdentifier("qa-shared-conversation")
+    })
+    .overlay(alignment: .topTrailing) { Text(page == 0 ? "Records" : "Conversation").accessibilityIdentifier("qa-shared-page").padding(8) }
+    .environment(\.voiceWaveformsEnabled, true)
+    .environment(\.sharedVoiceJobsEnabled, true)
+    .task {
+      await store.configure()
+      guard let response = try? await store.client?.record(recordID) else { return }
+      // Snapshot before opening the observable state's modifying accessor.
+      let merged = RecordMerge.apply(existing: store.records, incoming: [response.record])
+      store.state?.records = merged
+      QAMetrics.mark("shared-voice-record-ready", ["version": response.record.version,
+        "audioAssets": response.record.assets?.filter { $0.mimeType?.hasPrefix("audio/") == true }.count ?? 0])
     }
   }
 }

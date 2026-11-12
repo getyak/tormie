@@ -471,6 +471,8 @@ private final class FeedInvalidation: @unchecked Sendable {
     var sameReady = sameContextReady.stream.makeAsyncIterator()
     _ = await sameReady.next()
     let sameContextSend = WorkspaceStore(cache: sameContextCache)
+    sameContextSend.serverAddress = origin.absoluteString
+    sameContextSend.session = ServiceSession(user: user, accessToken: "synthetic-session", expiresAt: nil)
     sameContextSend.state = CachedWorkspace(identity: identity)
     sameContextSend.syncing = true
     sameContextSend.referenceRecord(imageRecord)

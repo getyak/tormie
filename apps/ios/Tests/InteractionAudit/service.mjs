@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
-import { writeFileSync } from 'node:fs';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 const repo = process.argv[2];
@@ -9,6 +9,8 @@ const { Store } = await import(pathToFileURL(join(repo, 'server/store.mjs')));
 const { configuration } = await import(pathToFileURL(join(repo, 'server/config.mjs')));
 const { createApplication } = await import(pathToFileURL(join(repo, 'server/http.mjs')));
 const config = configuration({ TORMIE_DATA_DIR: root + '/synthetic-db-' + process.pid, TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-qa-only', DEEPSEEK_MODEL: 'synthetic' });
+config.voice.provider = 'doubao'; config.voice.doubao.app_id = 'synthetic-only'; config.voice.doubao.access_token = 'synthetic-only';
+config.voice.ffmpeg_path = process.env.TORMIE_FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg';
 const store = new Store(config.directory);
 const user = store.createUser('synthetic-get366@example.invalid', randomBytes(24).toString('hex'), true);
 const fixtures = [];
@@ -25,7 +27,29 @@ store.transaction(() => {
   for (let i = 0; i < 100; i++) store.insertMessage(user.id, { text: `SYNTHETIC GET-366 MESSAGE ${i}. ` + 'This is a generated conversation for viewport checks. '.repeat(i % 3 === 0 ? 4 : 1) }, i % 2 === 0 ? 'user' : 'assistant');
 });
 const session = store.issueSession(user.id);
-const app = createApplication({ config, store });
+// A decodable 12 s original: tone, quiet, tone. It is generated here and never
+// comes from a private library. The normal service computes its cached envelope.
+const voiceBytes = Buffer.alloc(44 + 16000 * 12 * 2);
+voiceBytes.write('RIFF'); voiceBytes.writeUInt32LE(voiceBytes.length - 8, 4); voiceBytes.write('WAVEfmt ', 8);
+voiceBytes.writeUInt32LE(16, 16); voiceBytes.writeUInt16LE(1, 20); voiceBytes.writeUInt16LE(1, 22);
+voiceBytes.writeUInt32LE(16000, 24); voiceBytes.writeUInt32LE(32000, 28); voiceBytes.writeUInt16LE(2, 32); voiceBytes.writeUInt16LE(16, 34);
+voiceBytes.write('data', 36); voiceBytes.writeUInt32LE(voiceBytes.length - 44, 40);
+for (let i = 0; i < 16000 * 12; i++) voiceBytes.writeInt16LE(i < 64000 || i >= 128000 ? Math.round(Math.sin(i * 2 * Math.PI * 440 / 16000) * 12000) : 0, 44 + i * 2);
+const voiceSHA = createHash('sha256').update(voiceBytes).digest('hex'), voiceAssetID = randomUUID();
+const voiceFolder = join(config.directory, 'assets', user.id); mkdirSync(voiceFolder, { recursive: true });
+const voicePath = join(voiceFolder, voiceSHA); writeFileSync(voicePath, voiceBytes);
+store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(voiceAssetID, user.id, voiceSHA, 'SYNTHETIC-waveform.wav', 'audio/wav', voiceBytes.length, voicePath, new Date().toISOString());
+const voiceRecord = store.insertRecord(user.id, { id: '51100000-0000-4000-8000-000000000001', kind: 'audio', text: 'SYNTHETIC typed voice caption.', captured_at: '2026-01-01T00:00:00Z', assets: [voiceAssetID], meta: { source: 'synthetic-audit', text_layer: 'original_text', audio_duration_seconds: 12 } });
+let voiceGate = true, heldVoice = [], voiceProviderRequests = 0, voiceRangeRequests = 0, voiceWaveformRequests = 0;
+const releaseVoice = () => { for (const release of heldVoice.splice(0)) release(); };
+const app = createApplication({ config, store, fetchImpl: async (url, options) => {
+  if (String(url).startsWith('https://openspeech.bytedance.com/')) {
+    voiceProviderRequests++;
+    if (voiceGate) await new Promise(resolve => heldVoice.push(resolve));
+    return new Response(JSON.stringify({ result: { text: 'SYNTHETIC shared recognized words.' } }), { status: 200, headers: { 'Content-Type': 'application/json', 'X-Api-Status-Code': '20000000' } });
+  }
+  return fetch(url, options);
+} });
 let delay = 0;
 let captureGate = false;
 let captureTexts = [];
@@ -53,6 +77,15 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (req.url.startsWith('/qa/')) {
+    if (req.url === '/qa/shared-voice-status') {
+      const record = store.getRecord(user.id, voiceRecord.id).record;
+      const waveformStatus = store.db.prepare('SELECT status FROM audio_waveforms WHERE user_id=? AND asset_sha256=?').get(user.id, voiceSHA)?.status || null;
+      res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({ ranges: voiceRangeRequests, waveforms: voiceWaveformRequests, waveform_status: waveformStatus, provider: voiceProviderRequests, job: record.voice_processing || null, version: record.version })); return;
+    }
+    if (req.url === '/qa/shared-voice-gate') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      voiceGate = JSON.parse(body).hold === true; if (!voiceGate) releaseVoice();
+    }
     if (req.url === '/qa/reference-status') {
       const count = table => store.db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id=?`).get(user.id).count;
       const source = store.db.prepare('SELECT id,version,text FROM records WHERE user_id=? AND id=?').get(user.id, fixtures.find(item => item.index === 0).id);
@@ -72,6 +105,8 @@ const server = createServer(async (req, res) => {
     if (req.url === '/qa/message') { let body = ''; for await (const chunk of req) body += chunk; store.insertMessage(user.id, { text: 'SYNTHETIC GET-366 delayed reply. ' + JSON.parse(body).text }, 'assistant'); }
     res.writeHead(200, {'Content-Type': 'application/json'}).end('{"ok":true}'); return;
   }
+  if (req.url.startsWith('/api/v1/assets/' + voiceAssetID + '/waveform')) voiceWaveformRequests++;
+  if (req.url === '/api/v1/assets/' + voiceAssetID && req.headers.range) voiceRangeRequests++;
   if (captureGate && req.method === 'POST' && req.url === '/api/v1/records') await new Promise(resolve => heldCaptures.push(resolve));
   if (delay && req.url.includes('/sync')) await new Promise(resolve => setTimeout(resolve, delay));
   await app.handle(req, res);
@@ -80,8 +115,8 @@ server.listen(0, '127.0.0.1', () => {
   const origin = 'http://127.0.0.1:' + server.address().port;
   config.ai.base_url = origin + '/synthetic-provider/v1';
   writeFileSync(root + '/synthetic-auth.json', JSON.stringify({ user, access_token: session.token, expires_at: session.expires_at }), { mode: 0o600 });
-  writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: 5000, messages: 100 }));
-  console.log(JSON.stringify({ origin, records: 5000, messages: 100, synthetic: true }));
+  writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: 5001, messages: 100, voice_record: voiceRecord.id }));
+  console.log(JSON.stringify({ origin, records: 5001, messages: 100, synthetic: true }));
 });
-const stop = () => { captureGate = false; releaseCaptures(); server.close(async () => { await app.close(); process.exit(0); }); };
+const stop = () => { captureGate = false; voiceGate = false; releaseVoice(); releaseCaptures(); server.close(async () => { await app.close(); process.exit(0); }); };
 process.once('SIGINT', stop); process.once('SIGTERM', stop);

@@ -1,0 +1,137 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFile } = require('node:fs/promises');
+const path = require('node:path');
+const { workspace } = require('./helpers/workspace.cjs');
+
+async function macSharing(t) {
+  const fixture = await workspace(t, { count: 1 });
+  await fixture.page.route('**/sharing.mjs', async route => {
+    let body;
+    try { body = await readFile(path.resolve(__dirname, '../../apps/macos-prototype/web/sharing.mjs'), 'utf8'); }
+    catch { body = 'export const createMacSharing = undefined;'; }
+    return route.fulfill({ contentType: 'text/javascript', body });
+  });
+  return fixture;
+}
+
+test('Mac original export preserves opaque bytes and rejects a late account handoff',async t=>{
+  const {page}=await macSharing(t);
+  const result=await page.evaluate(async()=>{
+    const {createMacSharing}=await import('/sharing.mjs');
+    let identity={origin:location.origin,userId:'synthetic-a',generation:1};const calls=[];
+    const sharing=createMacSharing({getIdentity:()=>identity,nativeRequest:async(kind,payload)=>{calls.push({kind,...payload});return {ok:true};}});
+    await sharing.exportFile({blob:new Blob([new Uint8Array([0,255,10,13])]),filename:'Synthetic 原件.bin'});
+    const blob=new Blob(['Synthetic stale']);blob.arrayBuffer=async()=>{identity={...identity,userId:'synthetic-b'};return new TextEncoder().encode('Synthetic stale').buffer;};
+    const stale=await sharing.exportFile({blob,filename:'stale.bin'});
+    return {calls,stale};
+  });
+  assert.deepEqual(result.calls,[{kind:'saveOriginal',filename:'Synthetic 原件.bin',base64:'AP8KDQ=='}]);
+  assert.deepEqual(result.stale,{cancelled:true});
+});
+
+test('a retired native export cannot close a newer share studio', async t => {
+  const {page}=await macSharing(t);
+  await page.evaluate(async()=>{
+    const {createMacSharing}=await import('/sharing.mjs');
+    window.macSharing=createMacSharing({
+      getIdentity:()=>({origin:'https://synthetic.test',userId:'synthetic-owner',generation:1}),
+      nativeRequest:()=>new Promise(resolve=>{window.finishOldExport=resolve;}),
+    });
+    window.macSharing.shareNote({text:'First synthetic share'});
+  });
+  await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  await page.locator('[data-save]').click();
+  await page.waitForFunction(()=>typeof window.finishOldExport==='function');
+  await page.evaluate(()=>window.macSharing.shareNote({text:'New synthetic share stays open'}));
+  await page.evaluate(async()=>{window.finishOldExport({ok:true});await new Promise(requestAnimationFrame);});
+  assert.equal(await page.locator('.share-studio').count(),1);
+  assert.equal(await page.locator('.share-readable pre').textContent(),'New synthetic share stays open');
+});
+
+test('Mac uses the common studio, exact text, PNG host sharing and explicit save', async t => {
+  const { page } = await macSharing(t);
+  await page.evaluate(async () => {
+    const { createMacSharing } = await import('/sharing.mjs');
+    window.shareIdentity = { origin: 'https://synthetic.test', accountId: 'synthetic-account', generation: 1 };
+    window.hostExports = [];
+    window.macSharing = createMacSharing({ getIdentity: () => window.shareIdentity, nativeRequest: async (kind, payload) => { window.hostExports.push({ kind, ...payload }); return { ok: true }; } });
+    window.macSharing.shareNote({ text: '  Exact synthetic 👩🏽‍🚀\n\n# words  ', kind: 'audio', meta: { text_layer: 'derived_transcript' }, captured_at: '2026-11-05T00:00:00Z', sources: [{ quote: 'PRIVATE' }] });
+  });
+  const studio = page.locator('.share-studio');
+  assert.equal(await studio.locator('pre').textContent(), '  Exact synthetic 👩🏽‍🚀\n\n# words  ');
+  assert.equal(await studio.locator('[data-style]').count(), 6);
+  assert.equal(await studio.getByLabel('Format', { exact: true }).locator('option').count(), 3);
+  await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
+  await studio.locator('[data-share]').click();
+  await page.waitForFunction(() => window.hostExports.length === 1 && !document.querySelector('[data-share]').disabled);
+  await studio.getByLabel('Format', { exact: true }).selectOption('square');
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  await studio.locator('[data-save]').click();
+  await page.waitForFunction(() => window.hostExports.length === 2);
+  const exports = await page.evaluate(() => window.hostExports);
+  assert.deepEqual(exports.map(row => row.kind), ['shareCard', 'saveShareCard']);
+  for (const [index, row] of exports.entries()) {
+    const bytes = Buffer.from(row.pngBase64, 'base64');
+    assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.equal(bytes.readUInt32BE(16), 1080); assert.equal(bytes.readUInt32BE(20), index ? 1080 : 1350);
+    assert.equal(row.filename, 'Tormie-001.png');
+    assert.ok(!JSON.stringify(row).includes('PRIVATE'));
+  }
+  await page.evaluate(() => window.macSharing.dispose());
+  assert.equal(await studio.count(), 0);
+});
+
+test('Mac rejects stale export preparation and clears the studio when identity changes', async t => {
+  const { page } = await macSharing(t);
+  await page.evaluate(async () => {
+    const { createMacSharing } = await import('/sharing.mjs');
+    window.shareIdentity = { origin: 'https://synthetic.test', accountId: 'first', generation: 1 };
+    window.hostExports = [];
+    window.macSharing = createMacSharing({ getIdentity: () => window.shareIdentity, nativeRequest: async (...args) => { window.hostExports.push(args); return { ok: true }; } });
+    window.macSharing.shareMessages([{ id: 'a', role: 'user', text: 'Synthetic selected' }, { id: 'b', role: 'assistant', text: 'Unselected private' }], new Set(['a']));
+  });
+  await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
+  await page.evaluate(() => {
+    const original = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function () {
+      const result = await original.call(this);
+      window.shareIdentity = { ...window.shareIdentity, generation: 2 };
+      return result;
+    };
+  });
+  await page.locator('.share-studio [data-share]').click();
+  await page.waitForFunction(() => !document.querySelector('.share-studio'));
+  assert.deepEqual(await page.evaluate(() => window.hostExports), []);
+});
+
+test('Mac exports all pages in order and keeps cancelled or failed host exports recoverable', async t => {
+  const { page } = await macSharing(t);
+  await page.evaluate(async () => {
+    const { createMacSharing } = await import('/sharing.mjs');
+    window.hostExports = []; window.exportOutcome = 'ok';
+    window.macSharing = createMacSharing({ getIdentity: () => 'synthetic-owner-epoch-1', nativeRequest: async (kind, payload) => {
+      window.hostExports.push({ kind, filename: payload.filename });
+      return window.exportOutcome === 'error' ? { error: 'Synthetic unavailable' } : window.exportOutcome === 'cancelled' ? { cancelled: true } : { ok: true };
+    } });
+    window.macSharing.shareNote({ text: 'Synthetic full pagination 👩🏽‍🚀 中文. '.repeat(200) });
+  });
+  const studio = page.locator('.share-studio');
+  await page.waitForFunction(() => !document.querySelector('[data-all]').disabled);
+  const pages = Number((await studio.locator('output').textContent()).split('/')[1]);
+  assert.ok(pages > 1);
+  await studio.locator('[data-all]').click();
+  await page.waitForFunction(() => !document.querySelector('[data-all]').disabled);
+  assert.deepEqual(await page.evaluate(() => window.hostExports), Array.from({ length: pages }, (_, index) => ({ kind: 'saveShareCard', filename: `Tormie-${String(index + 1).padStart(3, '0')}.png` })));
+  await page.evaluate(() => { window.hostExports = []; window.exportOutcome = 'cancelled'; });
+  await studio.locator('[data-all]').click();
+  await page.waitForFunction(() => !document.querySelector('[data-all]').disabled);
+  assert.equal(await page.evaluate(() => window.hostExports.length), 1);
+  assert.equal(await studio.locator('[data-status]').textContent(), '');
+  await page.evaluate(() => { window.exportOutcome = 'error'; });
+  await studio.locator('[data-share]').click();
+  await studio.getByText('Sharing didn’t finish. Try again or choose Save image.', { exact: true }).waitFor();
+  assert.equal(await studio.locator('[data-share]').isEnabled(), true);
+  await page.evaluate(() => window.macSharing.dispose());
+});

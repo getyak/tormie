@@ -168,4 +168,19 @@ test('application upgrade enforces owner, scopes and origin before exposing live
   app.store.revoke(auth.token);
   await once(client, 'close');
   assert.equal(client.readyState, WebSocket.CLOSED, 'A revoked identity cannot keep a microphone stream alive');
+  const browserAuth=app.store.issueSession(user.id);
+  const path='/api/v1/voice/live?owner='+user.id+'&client=12345678-1234-4234-8234-123456789012&attempt=1';
+  async function browserOutcome(query=path,originHeader=origin){
+    return new Promise(resolve=>{
+      const headers={Cookie:'tormie_session='+browserAuth.token,...(originHeader?{Origin:originHeader}:{})};
+      const ws=new WebSocket(origin.replace('http:','ws:')+query,{headers});clients.push(ws);
+      ws.on('error',()=>{});ws.once('message',()=>resolve({status:101,ws}));ws.once('unexpected-response',(_,response)=>{response.resume();resolve({status:response.statusCode,ws});ws.terminate();});
+    });
+  }
+  assert.equal((await browserOutcome(path.replace(user.id,'00000000-0000-4000-8000-000000000000'))).status,409);
+  assert.equal((await browserOutcome(path,'https://cross-origin.invalid')).status,403);
+  assert.equal((await browserOutcome(path,null)).status,403);
+  const browser=await browserOutcome();
+  assert.equal(browser.status,101,'Same-origin browser cookies and an explicit owner can start live text without a bearer in the URL');
+  app.store.revoke(browserAuth.token);await once(browser.ws,'close');
 });

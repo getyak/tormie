@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "styles": ["paper", "editorial", "botanical", "midnight", "terracotta", "postcard"],
+  "formats": [{"id":"portrait","height":1350},{"id":"square","height":1080},{"id":"story","height":1920}],
+  "messages": [
+    {"id":"one","role":"user","text":"  Synthetic words\n👩🏽‍🚀 中文  ","created_at":"2026-11-05T00:00:00Z"},
+    {"id":"two","role":"assistant","text":"**Synthetic reply**","sources":[{"quote":"PRIVATE_SOURCE_SENTINEL","filename":"PRIVATE.png"}]},
+    {"id":"three","role":"user","text":"UNSELECTED_MESSAGE_SENTINEL"},
+    {"id":"system","role":"system","text":"PRIVATE_SYSTEM_SENTINEL"}
+  ],
+  "selected": ["two", "one", "system"],
+  "expectedText": "You\n  Synthetic words\n👩🏽‍🚀 中文  \n\nTormie\n**Synthetic reply**"
+}

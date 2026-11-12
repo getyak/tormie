@@ -1,0 +1,27 @@
+/* Writing is the primary interaction; actions stay clear and close to the text. */
+[data-capture-layout="fluid"] .capture { border-radius:14px; padding:21px 22px 13px; }
+[data-capture-layout="fluid"] .capture:focus-within { box-shadow:0 3px 17px #26804816; }
+[data-capture-layout="fluid"] .capture-footer { column-gap:11px; margin-top:16px; }
+.capture-tools .icon-button { width:30px; height:30px; color:#818b7b; border-radius:7px; }
+.capture-tools .icon-button:hover { background:#f0f6ed; color:#2b7845; }
+.capture-tools .icon-button[aria-pressed="true"] { background:#eaf4e5; color:#2b7845; }
+.capture-tools [data-action="insert-mention"] { font-size:19px; font-weight:500; }
+[data-capture-layout="fluid"] .capture-footer select { border:0; background-color:transparent; color:#727d69; font-size:12px; max-width:150px; padding-block:7px; }
+[data-capture-layout="fluid"] .capture-footer select:hover { background-color:#f1f6ec; }
+.capture-save.mention-save { min-width:46px; width:46px; height:34px; min-height:34px; padding:7px 12px; margin-left:0; border-radius:8px; }
+[data-capture-layout="fluid"] .capture-save:not(:disabled) { background:#279757; color:#fff; box-shadow:0 2px 5px #24834b18; }
+[data-capture-layout="fluid"] .capture-save:disabled { background:#d6dad2; color:#fff; opacity:1; }
+.capture-save svg { display:block; }
+[data-capture-layout="fluid"] .format-menu { left:0; bottom:calc(100% + 8px); max-width:100%; flex-wrap:wrap; padding:6px; border-radius:11px; box-shadow:0 7px 28px #2533211a; }
+[data-capture-layout="fluid"] .format-menu button { font-size:12px; padding:8px 10px; }
+[data-capture-layout="fluid"] .capture-editor textarea::selection,[data-capture-layout="fluid"] .capture-live ::selection { background:#caecd6; }
+@media(max-width:600px){
+  [data-capture-layout="fluid"] .capture { padding:16px 16px 11px; }
+  [data-capture-layout="fluid"] .capture-footer { column-gap:7px; row-gap:7px; }
+  .capture-tools { gap:2px; }
+  .capture-tools .icon-button { width:27px; height:29px; }
+  [data-capture-layout="fluid"] .capture-footer select { max-width:128px; font-size:11px; }
+  .capture-save.mention-save { min-width:42px; width:42px; height:32px; min-height:32px; padding:6px 10px; }
+}
+
+.agent-nav-avatar { width:32px; height:32px; }

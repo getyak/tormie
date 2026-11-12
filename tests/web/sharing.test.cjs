@@ -19,7 +19,7 @@ test('cards preview, export, recover and select conversations without exporting 
   await page.locator('[data-record]').first().waitFor();
   await page.locator('#captureInput').fill('Synthetic unsaved draft');
   await page.locator('[data-card-menu]').first().click();
-  await page.getByRole('menuitem', { name: 'Share card', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   const studio = page.locator('.share-studio');
   await studio.getByRole('button', { name: 'Share image', exact: true }).waitFor();
   assert.equal(await studio.locator('.share-readable pre').textContent(), original);
@@ -70,7 +70,7 @@ test('cards preview, export, recover and select conversations without exporting 
   assert.equal(await studio.count(), 0);
   assert.equal(await page.locator('#captureInput').inputValue(), 'Synthetic unsaved draft');
   await chooseView(page, 'chat');
-  await page.locator('.share-message-actions').first().getByRole('button', { name: 'Select messages', exact: true }).click();
+  await page.getByLabel('More message actions', { exact: true }).first().click(); await page.getByRole('button', { name: 'Select messages', exact: true }).click();
   await page.locator('#shareMessageChoices input').nth(0).check();
   await page.locator('#shareMessageChoices input').nth(1).check();
   await page.locator('#shareMessageChoices input').nth(2).uncheck();
@@ -89,7 +89,7 @@ test('all six styles produce distinct cards and rapidly changed options keep the
   const { page, records } = await workspace(t, { count: 1 });
   records[0].text = 'Synthetic design sample\n\nI kept a little room in the day.\nThe afternoon found its way in.';
   await page.reload(); await page.locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'Share card', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   const studio = page.locator('.share-studio');
   const rendered = new Set();
   for (const style of ['Paper', 'Editorial', 'Botanical', 'Midnight', 'Terracotta', 'Postcard']) {
@@ -117,7 +117,7 @@ test('media-only records explain the original-file route without inactive share 
   const { page, records } = await workspace(t, { count: 1 });
   records[0].text = ''; records[0].kind = 'audio';
   await page.reload(); await page.locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'Share card', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   const studio = page.locator('.share-studio');
   await studio.getByText(/This selection has no text to turn into a card/).waitFor();
   assert.equal(await studio.getByRole('button', { name: 'Share image', exact: true }).isVisible(), false);
@@ -129,7 +129,7 @@ test('a details toggle preserves pending text-size reflow before image export', 
   const { page, records } = await workspace(t, { count: 1 });
   records[0].text = 'Synthetic words must remain inside the exported card. '.repeat(120);
   await page.reload(); await page.locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'Share card', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   await page.evaluate(() => {
     const studio = document.querySelector('.share-studio');

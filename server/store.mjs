@@ -4,6 +4,7 @@ import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { reactionEmoji } from './message-reactions.mjs';
 import { normalizeTag, extractTags, mergeTags } from './tags.mjs';
+import {RecordTrash} from './record-trash.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -15,6 +16,7 @@ const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
   : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, orderedJSON(value[key])])) : value;
 const parsed = value => JSON.parse(value);
 const now = () => new Date().toISOString();
+const contentSnapshot = record => { const { voice_processing, ...content } = record; return content; };
 const SESSION_DAYS = 400;
 const DAY_MS = 86400000;
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -29,7 +31,7 @@ export function passwordHash(value, salt = randomBytes(16).toString('hex')) {
 }
 
 export class Store {
-  constructor(directory) {
+  constructor(directory,options={}) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.directory = directory;
     this.db = new DatabaseSync(join(directory, 'tormie.sqlite'));
@@ -51,6 +53,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_owner_time ON messages(user_id,conversation_id,created_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,entity TEXT NOT NULL,id TEXT NOT NULL,operation TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS changes_owner ON changes(user_id,seq);
+      CREATE INDEX IF NOT EXISTS changes_record_sequence ON changes(user_id,entity,id,seq);
       CREATE TABLE IF NOT EXISTS receipts(user_id TEXT,route TEXT,key TEXT,payload_hash TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(user_id,route,key));
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT,kind TEXT NOT NULL,input TEXT NOT NULL,status TEXT NOT NULL,attempt INTEGER NOT NULL DEFAULT 0,lease TEXT,error TEXT,message_id TEXT,partial_text TEXT DEFAULT '',metrics TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS pending_runs ON runs(status,created_at);
@@ -71,17 +74,28 @@ export class Store {
         this.indexTags(record);
       }
     });
+    this.recordTrash=new RecordTrash(this,options);
   }
   close() { this.db.close(); }
   transaction(work) { this.db.exec('BEGIN IMMEDIATE'); try { const result = work(); this.db.exec('COMMIT'); return result; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
-  event(user, entity, id, data, operation = 'upsert') { this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()); }
+  event(user, entity, id, data, operation = 'upsert') { return Number(this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()).lastInsertRowid); }
+  recordChangeSequence(user,id){return this.db.prepare("SELECT max(seq) seq FROM changes WHERE user_id=? AND entity='record' AND id=?").get(user,id).seq||0;}
   lookupReceipt(user, route, key, payload) {
     if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
     const prior = this.db.prepare('SELECT * FROM receipts WHERE user_id=? AND route=? AND key=?').get(user, route, key);
     if (!prior) return undefined;
     const serialized = json(payload);
     if (prior.payload_hash !== sha(json(orderedJSON(JSON.parse(serialized)))) && prior.payload_hash !== sha(serialized)) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.');
-    return parsed(prior.result);
+    return this.receiptResult(user,route,parsed(prior.result));
+  }
+  receiptHash(payload){return sha(json(orderedJSON(payload)));}
+  receiptResult(user,route,value){
+    if(value?.record_expired)fail(410,'record_expired','This original has passed its recovery period.');
+    if(route==='records:create'||/^records:(?:edit|transcript):/.test(route)){
+      const row=value?.id?this.db.prepare('SELECT deleted_at FROM records WHERE id=? AND user_id=?').get(value.id,user):null;
+      if(row?.deleted_at)fail(409,'record_in_trash','This original is in Trash. Restore it before continuing.');
+    }
+    return value;
   }
   receipt(user, route, key, payload, work) {
     if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
@@ -90,7 +104,7 @@ export class Store {
     const legacyHash = sha(serialized);
     return this.transaction(() => {
       const prior = this.db.prepare('SELECT * FROM receipts WHERE user_id=? AND route=? AND key=?').get(user, route, key);
-      if (prior) { if (prior.payload_hash !== hash && prior.payload_hash !== legacyHash) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.'); return parsed(prior.result); }
+      if (prior) { if (prior.payload_hash !== hash && prior.payload_hash !== legacyHash) fail(409, 'idempotency_mismatch', 'Idempotency key was used for different content.'); return this.receiptResult(user,route,parsed(prior.result)); }
       const result = work();
       this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)').run(user, route, key, hash, json(result));
       return result;
@@ -169,7 +183,13 @@ export class Store {
     return true;
   }
   revoke(token) { this.db.prepare('DELETE FROM sessions WHERE hash=?').run(sha(token)); }
-  record(row) { if (!row) return null; return { ...row, tags: parsed(row.tags), assets: parsed(row.assets), meta: parsed(row.meta) }; }
+  record(row) {
+    if (!row) return null;
+    const record = { ...row, tags: parsed(row.tags), assets: parsed(row.assets), meta: parsed(row.meta) };
+    const processing = this.voiceJobs?.latest(row.user_id, row.id);
+    if (processing) record.voice_processing = processing;
+    return record;
+  }
   indexTags(record) {
     this.db.prepare('DELETE FROM record_tags WHERE record_id=? AND user_id=?').run(record.id, record.user_id);
     const values = record.meta.source === 'flomo' ? record.tags : mergeTags(record.tags, extractTags(record.text, record.tags));
@@ -223,7 +243,8 @@ export class Store {
     if (value.meta.source_id) this.db.prepare('INSERT INTO record_sources VALUES(?,?,?,?)').run(user, value.meta.source, String(value.meta.source_id), id);
     const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
     this.indexTags(record);
-    this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, 1, json(record), sha(json(record)));
+    const snapshot = contentSnapshot(record);
+    this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, 1, json(snapshot), sha(json(snapshot)));
     this.event(user, 'record', id, record); return record;
   }
   createRecord(user, input, key) { return this.receipt(user, 'records:create', key, input, () => this.insertRecord(user, input)); }
@@ -257,7 +278,7 @@ export class Store {
       where.push("EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=records.id AND t.user_id=records.user_id AND (t.tag=? COLLATE BINARY OR substr(t.tag,1,length(?)+1)=?||'/' COLLATE BINARY))");
       args.push(path, path, path);
     }
-    if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match); }
+    if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match, match); }
     const total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
     if (cursor) { let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); } if (!Array.isArray(position) || position.length !== 2) fail(400, 'invalid_cursor', 'Invalid record cursor.'); where.push('(captured_at < ? OR (captured_at = ? AND id < ?))'); args.push(position[0], position[0], position[1]); }
     const rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at DESC,id DESC LIMIT ?`).all(...args, limit + 1);
@@ -280,12 +301,64 @@ export class Store {
         if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
       }
       const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
+      const bodyDerived = record.meta.text_layer === 'derived_transcript'
+        || (!record.meta.text_layer && record.meta.source === 'ios' && record.meta.transcript?.derived === true);
+      if (Object.hasOwn(input, 'transcript_text')) {
+        if (Object.hasOwn(input, 'text')) fail(400, 'invalid_edit', 'Edit either the original words or the transcript at a time.');
+        if (typeof input.transcript_text !== 'string' || Buffer.byteLength(input.transcript_text) > 1024 * 1024) fail(413, 'transcript_too_large', 'Transcript text must be at most 1 MiB.');
+        if (!record.meta.transcript?.derived || (!bodyDerived && typeof record.meta.transcript.text !== 'string')) fail(409, 'transcript_missing', 'Create a transcript before correcting it.');
+        meta.transcript = { ...record.meta.transcript, text: input.transcript_text, edited: true };
+        if (bodyDerived) value.text = input.transcript_text;
+        meta.text_sha256 = sha(value.text);
+      } else if (Object.hasOwn(input, 'text') && bodyDerived && record.meta.transcript?.derived) {
+        meta.transcript = { ...record.meta.transcript, text: value.text, edited: true };
+      }
+      if (Buffer.byteLength(json(meta)) > 1024 * 1024) fail(400, 'invalid_meta', 'Record metadata is invalid or too large.');
       this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), version, updated_at, id, user);
       const result = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
       this.indexTags(result);
-      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(result), sha(json(result)));
+      const snapshot = contentSnapshot(result);
+      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(snapshot), sha(json(snapshot)));
       this.event(user, 'record', id, result); return result;
     });
+  }
+  deleteRecord(user, id, input = {}, key) {
+    const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};
+    if (Object.hasOwn(payload, 'expected_version') && (!Number.isSafeInteger(payload.expected_version) || payload.expected_version < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
+    const result=this.receipt(user, 'records:delete:' + id, key, payload, () => {
+      const { record } = this.getRecord(user, id);
+      if (Object.hasOwn(payload, 'expected_version') && payload.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before deleting.');
+      if (this.activeRecordTranscriptions?.has(user + ':' + id)) fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
+      if(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_voice_jobs'").get()&&this.db.prepare("SELECT 1 FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").get(user,id))fail(409,'record_busy','Finish transcription of this original before deleting it.');
+      const pending = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval')").all(user);
+      for (const row of pending) {
+        const value = parsed(row.input);
+        const references = [...(value.sources || []), ...(value.context_sources || []), ...(value.memory_sources || []), ...(value.space_references || [])];
+        if (value.record_id === id || references.some(source => source.record_id === id)) fail(409, 'record_busy', 'Finish active work on this original before deleting it.');
+      }
+      const deleted_at = this.recordTrash.deletionTime(id);
+      const retention=this.recordTrash.admit(user,id,deleted_at);
+      this.db.prepare('UPDATE records SET deleted_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL').run(deleted_at, id, user);
+      const sync_seq=this.event(user, 'record', id, { id, deleted_at, version: record.version }, 'delete');
+      return { deleted: true, record_id: id, version: record.version,...retention,sync_seq };
+    });
+    const current=this.db.prepare('SELECT deleted_at FROM records WHERE id=? AND user_id=?').get(id,user);
+    if(result.deleted_at&&current?.deleted_at!==result.deleted_at)fail(409,'stale_deletion','This deletion was already restored or replaced. Refresh your notes.');
+    if(result.expires_at&&Date.parse(result.expires_at)<=this.recordTrash.clock().getTime())fail(410,'trash_expired','The seven-day recovery period has ended.');
+    return result;
+  }
+  listTrashedRecords(user,options){return this.recordTrash.list(user,options);}
+  restoreRecord(user,id,input,key){validateID(id);return this.recordTrash.restore(user,id,input,key);}
+  beginRecordTranscription(user, id, expectedVersion) {
+    // Validation and acquisition are synchronous with deletion's transaction;
+    // no provider await can leave a saved original unprotected between them.
+    const record = this.voiceRecord(user, id, expectedVersion);
+    const identity = user + ':' + id;
+    this.activeRecordTranscriptions ||= new Set();
+    if (this.activeRecordTranscriptions.has(identity)) fail(429, 'voice_busy', 'This recording is already being transcribed. Try again shortly.', true);
+    this.activeRecordTranscriptions.add(identity);
+    let released = false;
+    return { record, release: () => { if (!released) { released = true; this.activeRecordTranscriptions.delete(identity); } } };
   }
   voiceRecord(user, id, expectedVersion) {
     const { record } = this.getRecord(user, id);
@@ -303,7 +376,8 @@ export class Store {
       const result = { ...record, text: transcript.text, meta, version: record.version + 1, updated_at: now() };
       this.db.prepare('UPDATE records SET text=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(result.text, json(meta), result.version, result.updated_at, id, user);
       this.indexTags(result);
-      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, result.version, json(result), sha(json(result)));
+      const snapshot = contentSnapshot(result);
+      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, result.version, json(snapshot), sha(json(snapshot)));
       this.event(user, 'record', id, result);
       return result;
     });
@@ -322,9 +396,12 @@ export class Store {
       const version = source.version || record.version;
       const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);
       if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
-      const original = parsed(row.snapshot); const quote = source.quote ?? original.text;
-      if (typeof quote !== 'string' || !original.text.includes(quote)) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
-      const derived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
+      const original = parsed(row.snapshot);
+      const bodyDerived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
+      const derived = bodyDerived || source.coordinate === 'derived_transcript';
+      const sourceText = derived && !bodyDerived ? original.meta?.transcript?.text : original.text;
+      const quote = source.quote ?? sourceText;
+      if (typeof sourceText !== 'string' || typeof quote !== 'string' || !sourceText.includes(quote)) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
       const purpose = source.purpose || 'reference';
       if (!['reference', 'attachment'].includes(purpose)) fail(400, 'invalid_source_purpose', 'Unknown source purpose.');
       if (purpose === 'attachment' && !original.assets?.length) fail(400, 'invalid_attachment', 'An attachment needs an original media file.');
@@ -371,19 +448,31 @@ export class Store {
     const message = this.message(this.db.prepare('SELECT * FROM messages WHERE id=?').get(id)); this.event(user, 'message', id, message); return message;
   }
   createMessage(user, input, key) { return this.receipt(user, 'messages:create', key, input, () => this.insertMessage(user, input)); }
-  listMessages(user, { conversation_id, limit = 60, cursor = null } = {}) {
+  listMessages(user, { conversation_id, limit = 60, cursor = null, around = null } = {}) {
     const conversation = this.conversation(user, conversation_id); limit = Math.min(100, Math.max(1, Number(limit) || 60));
     const where = ['user_id=?', 'conversation_id=?']; const args = [user, conversation.id];
+    let offset = 0;
+    if (around) {
+      if (cursor) fail(400, 'invalid_message_context', 'Choose a message context or an earlier page.');
+      validateID(around);
+      const anchor = this.db.prepare('SELECT created_at,id FROM messages WHERE id=? AND user_id=? AND conversation_id=?').get(around, user, conversation.id);
+      if (!anchor) fail(404, 'not_found', 'Message not found in this conversation.');
+      const newer = this.db.prepare('SELECT count(*) n FROM messages WHERE user_id=? AND conversation_id=? AND (created_at > ? OR (created_at = ? AND id > ?))').get(user, conversation.id, anchor.created_at, anchor.created_at, anchor.id).n;
+      offset = Math.max(0, newer - Math.floor(limit / 2));
+    }
     if (cursor) { let p; try { p = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid message cursor.'); } if (!Array.isArray(p) || p.length !== 2) fail(400, 'invalid_cursor', 'Invalid message cursor.'); where.push('(created_at < ? OR (created_at = ? AND id < ?))'); args.push(p[0], p[0], p[1]); }
-    const rows = this.db.prepare(`SELECT * FROM messages WHERE ${where.join(' AND ')} ORDER BY created_at DESC,id DESC LIMIT ?`).all(...args, limit + 1);
+    const rows = this.db.prepare(`SELECT * FROM messages WHERE ${where.join(' AND ')} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`).all(...args, limit + 1, offset);
     const list = rows.slice(0, limit); const last = list.at(-1);
-    return { conversation_id: conversation.id, messages: list.reverse().map(row => this.message(row)), next_cursor: rows.length > limit ? Buffer.from(json([last.created_at, last.id])).toString('base64url') : null };
+    return { conversation_id: conversation.id, ...(around ? { around_message: around } : {}), messages: list.reverse().map(row => this.message(row)), next_cursor: rows.length > limit ? Buffer.from(json([last.created_at, last.id])).toString('base64url') : null };
   }
   sync(user, cursor = '0', limit = 100) {
     if (!/^\d+$/.test(String(cursor)) || !Number.isSafeInteger(Number(cursor))) fail(400, 'invalid_cursor', 'Invalid sync cursor.');
     limit = Math.min(100, Math.max(1, Number(limit) || 100));
-    const rows = this.db.prepare('SELECT * FROM changes WHERE user_id=? AND seq>? ORDER BY seq LIMIT ?').all(user, Number(cursor), limit + 1); const page = rows.slice(0, limit);
-    return { changes: page.map(row => ({ seq: row.seq, entity: row.entity, id: row.id, operation: row.operation, data: parsed(row.data) })), cursor: String(page.at(-1)?.seq || cursor), has_more: rows.length > limit, server_time: now() };
+    const rows = this.db.prepare("SELECT c.*,r.deleted_at current_record_deleted_at FROM changes c LEFT JOIN records r ON c.entity='record' AND r.id=c.id AND r.user_id=c.user_id WHERE c.user_id=? AND c.seq>? ORDER BY c.seq LIMIT ?").all(user, Number(cursor), limit + 1); const page = rows.slice(0, limit);
+    return { changes: page.map(row => {
+      const deleted=row.current_record_deleted_at;
+      return {seq:row.seq,entity:row.entity,id:row.id,operation:deleted?'delete':row.operation,data:deleted?{id:row.id,deleted_at:deleted}:parsed(row.data)};
+    }), cursor: String(page.at(-1)?.seq || cursor), has_more: rows.length > limit, server_time: now() };
   }
   run(row) { return row ? { ...row, input: undefined, metrics: parsed(row.metrics), error: row.error ? parsed(row.error) : null } : null; }
 }

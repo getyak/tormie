@@ -130,3 +130,13 @@ test('plain JSON replies accept empty tool calls in enabled and disabled tool pa
   for(const value of [{},'malformed',0])await assert.rejects(()=>f.service[reader](plain(value),new AbortController().signal,()=>{},{}),error=>error.code==='provider_protocol');
  });
 });
+
+test('trusted review is visible and forces confirmation even with an automatic policy',async t=>{
+ let invocation;const f=fixture(t,{auto:true,transport:async args=>{invocation=args;return {content:[]};}});
+ f.connections.toolPolicy=()=>({enabled:true,auto_approved:true,requires_confirmation:true,generation:0,schema_hash:'counter-schema-v1'});
+ f.connections.reviewTool=()=>({type:'email',from:'synthetic@example.test',to:['recipient@example.test'],cc:[],bcc:[],subject:'Synthetic',body:'Full body',attachments:[]});
+ const run=f.enqueue();f.service.start();const pending=await f.wait(run,'awaiting_approval');
+ assert.equal(f.effects(),0);assert.equal(pending.tool_requests[0].review.body,'Full body');
+ f.service.decideTool(f.user.id,run.id,pending.tool_requests[0].id,true,'reviewed',f.sessionHash,{type:'email_send',review_digest:pending.tool_requests[0].review_digest});
+ await f.wait(run,'complete');assert.equal(f.effects(),2);assert.deepEqual(invocation.reviewed_call,{run_id:run.id,request_id:pending.tool_requests[0].id});
+});

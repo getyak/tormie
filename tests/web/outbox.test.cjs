@@ -8,6 +8,7 @@ const { join } = require('node:path');
 const { createServer } = require('node:http');
 const { createHash, randomUUID } = require('node:crypto');
 const { chromium, webkit } = require('playwright');
+const {useLegacyWorkspace}=require('./helpers/legacy-capabilities.cjs');
 
 async function fixture(t, { quotaFailure = false, serviceWorkers = 'allow' } = {}) {
   const [{ createPreviewServer }, { createApplication }, { configuration }] = await Promise.all([import('../../scripts/serve.mjs'), import('../../server/http.mjs'), import('../../server/config.mjs')]);
@@ -38,6 +39,7 @@ async function fixture(t, { quotaFailure = false, serviceWorkers = 'allow' } = {
   // UnknownError. Exercise disk-backed browser storage for durability proof.
   const browser = process.env.TORMIE_TEST_BROWSER === 'webkit' ? null : await chromium.launch({ headless: true });
   const context = browser ? await browser.newContext({ acceptDownloads: true, serviceWorkers }) : await webkit.launchPersistentContext(join(directory, 'browser-profile'), { headless: true, acceptDownloads: true, serviceWorkers });
+  await useLegacyWorkspace(context);
   if (quotaFailure) await context.addInitScript(() => {
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args) { if (this.name === 'items') throw new DOMException('Synthetic quota rejection', 'QuotaExceededError'); return put.apply(this, args); };
@@ -382,4 +384,89 @@ test('media above the device quota remains selected and downloadable without a s
   const original = await downloadBytes(f.page, () => f.page.getByRole('link', { name: 'Download original file', exact: true }).click());
   assert.equal(createHash('sha256').update(original).digest('hex'), createHash('sha256').update(bytes).digest('hex'));
   assert.equal(f.assetWrites.length, 0); assert.equal(f.writes.length, 0);
+});
+
+test('chat attachments commit with the referring message, sync exact originals and clear on account switch', async t => {
+  const f = await fixture(t, { serviceWorkers: 'block' });
+  const { page, context, app, a, b, origin } = f;
+  await chooseView(page, 'chat');
+  await context.setOffline(true);
+  const bytes = Buffer.from('Synthetic original chat attachment bytes.');
+  await page.locator('#chatAttachmentInput').setInputFiles({ name: 'synthetic-chat.txt', mimeType: 'text/plain', buffer: bytes });
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('#outboxButton').filter({ hasText: '2 waiting' }).waitFor();
+  assert.equal(app.store.listRecords(a.id).records.length, 0);
+  assert.equal(app.store.listMessages(a.id).messages.length, 0);
+  await context.setOffline(false);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await page.locator('.message.user').waitFor();
+  const sent = app.store.listMessages(a.id).messages.find(message => message.role === 'user');
+  assert.equal(sent.sources[0].purpose, 'attachment'); assert.equal(sent.sources[0].version, 1);
+  const original = app.store.listRecords(a.id).records.find(record => record.id === sent.sources[0].record_id);
+  assert.ok(original); assert.equal(original.text, '');
+  const downloaded = await context.request.get(origin + '/api/v1/assets/' + sent.sources[0].assets[0].id, { headers: { 'X-Tormie-User-ID': a.id } });
+  assert.deepEqual(await downloaded.body(), bytes);
+  assert.equal(f.asrCalls(), 0);
+  await page.locator('#chatAttachmentInput').setInputFiles({ name: 'synthetic-unsent.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic not sent.') });
+  await f.signOut(); await f.signIn(b); await chooseView(page, 'chat');
+  assert.equal(await page.locator('[data-chat-file]').count(), 0);
+  assert.equal(app.store.listRecords(b.id).records.length, 0);
+  assert.equal(app.store.listMessages(b.id).messages.length, 0);
+});
+
+test('an oversized chat attachment batch creates no partial upload obligation', async t => {
+  const { page, app, a, assetWrites, writes } = await fixture(t, { serviceWorkers: 'block' });
+  await chooseView(page, 'chat');
+  await page.locator('#chatAttachmentInput').setInputFiles([
+    { name: 'synthetic-first.txt', mimeType: 'text/plain', buffer: Buffer.alloc(5 * 1024 * 1024, 65) },
+    { name: 'synthetic-second.txt', mimeType: 'text/plain', buffer: Buffer.alloc(5 * 1024 * 1024, 66) }
+  ]);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByText('Message not saved yet.', { exact: true }).waitFor();
+  await page.waitForTimeout(2000); // Cross the normal polling interval.
+  assert.equal(await page.locator('[data-chat-file]').count(), 2);
+  assert.equal(app.store.listRecords(a.id).records.length, 0);
+  assert.equal(app.store.listMessages(a.id).messages.length, 0);
+  assert.equal(assetWrites.length, 0); assert.equal(writes.length, 0);
+  const queued = await page.evaluate(async owner => { const { Outbox } = await import('/outbox.mjs'); return (await new Outbox().list(owner)).length; }, a.id);
+  assert.equal(queued, 0);
+});
+
+test('messages waiting for a blocked original cannot starve an unrelated queued note', async t => {
+  const { page, context, app, a } = await fixture(t, { serviceWorkers: 'block' });
+  await context.setOffline(true);
+  await page.evaluate(async owner => {
+    const { Outbox } = await import('/outbox.mjs'); const box = new Outbox();
+    const source = crypto.randomUUID(), clock = Date.now();
+    await box.enqueue(owner, { id: source, key: crypto.randomUUID(), kind: 'record', body: { id: source, text: 'Synthetic blocked original.', kind: 'text', assets: [] } });
+    await box.block(owner, source, { code: 'synthetic_block', message: 'Synthetic upload needs review.' });
+    for (let index = 0; index < 10; index++) {
+      const id = crypto.randomUUID();
+      await box.enqueue(owner, { id, key: crypto.randomUUID(), kind: 'message', body: { id, text: 'Synthetic waiting reference.', sources: [{ record_id: source, version: 1 }], request_ai: false } });
+      await box.update(owner, id, item => ({ ...item, createdAt: new Date(clock + index).toISOString() }));
+    }
+    const id = crypto.randomUUID();
+    await box.enqueue(owner, { id, key: crypto.randomUUID(), kind: 'record', body: { id, text: 'Synthetic unrelated note gets through.', kind: 'text', assets: [] } });
+    await box.update(owner, id, item => ({ ...item, createdAt: new Date(clock + 100).toISOString() }));
+  }, a.id);
+  await context.setOffline(false); await page.evaluate(() => dispatchEvent(new Event('online')));
+  await page.getByText('Synthetic unrelated note gets through.', { exact: true }).waitFor();
+  assert.equal(app.store.listRecords(a.id).records.length, 1);
+  assert.equal(app.store.listMessages(a.id).messages.length, 0);
+});
+
+
+test('the legacy durable outbox retains the exact custom Agent recipient through real service delivery',async t=>{
+ const {app,a,page}=await fixture(t,{serviceWorkers:'block'});
+ const agent=app.agents.create(a.id,{name:'Synthetic scoped reader'},randomUUID());
+ const conversation=app.agents.conversation(a.id,agent.id);
+ const result=await page.evaluate(async({owner,agent,conversation})=>{
+  const {Outbox}=await import('/outbox.mjs'),box=new Outbox(),id=crypto.randomUUID(),key=crypto.randomUUID();
+  const item=await box.enqueue(owner,{id,key,kind:'message',body:{id,text:'Synthetic custom-Agent follow-up.',sources:[],request_ai:false,agent_id:agent,conversation_id:conversation}});
+  const saved=await fetch('/api/v1/messages',{method:'POST',headers:{'Content-Type':'application/json','X-Tormie-User-ID':owner,'Idempotency-Key':key},body:JSON.stringify(item.body)});
+  return {queued:item.body,status:saved.status,result:await saved.json()};
+ },{owner:a.id,agent:agent.id,conversation:conversation.id});
+ assert.equal(result.queued.agent_id,agent.id);assert.equal(result.status,201);
+ assert.equal(result.result.message.conversation_id,conversation.id);
+ assert.equal(app.agents.conversation(a.id,agent.id,conversation.id).id,conversation.id);
 });

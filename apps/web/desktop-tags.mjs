@@ -1,0 +1,52 @@
+// Service-backed reading state; no drafts, credentials or record text are persisted here.
+export function createTagNavigation({request,getOwner,getQuery,onChange,icon,escape:esc,onSelect}) {
+  let owner=getOwner(),directoryRequest=0,pageRequest=0,refreshPending=false,failedLoad=null;
+  const state={open:false,filter:'',catalog:null,directoryError:'',directoryLoading:false,expanded:new Set(),scope:null,records:[],total:0,cursor:null,loading:false,error:''};
+  function reset(){refreshPending=false;failedLoad=null;directoryRequest++;pageRequest++;owner=getOwner();Object.assign(state,{open:false,filter:'',catalog:null,directoryError:'',directoryLoading:false,expanded:new Set(),scope:null,records:[],total:0,cursor:null,loading:false,error:''});}
+  const valid=(identity,sequence,kind)=>identity===getOwner()&&sequence===(kind==='directory'?directoryRequest:pageRequest);
+  async function catalog(){const identity=getOwner(),sequence=++directoryRequest;owner=identity;state.directoryLoading=true;state.directoryError='';onChange();try{const result=await request('records/tags');if(!valid(identity,sequence,'directory'))return;state.catalog=result.tags;}catch(error){if(valid(identity,sequence,'directory'))state.directoryError=error.message;}finally{if(valid(identity,sequence,'directory')){state.directoryLoading=false;onChange();}}}
+  async function load(more=false,refresh=false){
+    if(!state.scope||more&&(state.loading||!state.cursor))return;
+    const identity=getOwner(),sequence=++pageRequest,scope=state.scope,query=getQuery(),target=refresh?state.records.length:0;
+    const current=()=>valid(identity,sequence,'page')&&state.scope===scope&&getQuery()===query;
+    state.loading=true;state.error='';failedLoad=null;if(!more&&!refresh)state.records=[];onChange();
+    try{
+      let cursor=more?state.cursor:null,records=[],result;const seen=new Set(cursor?[cursor]:[]);
+      do{
+        const params=new URLSearchParams({tag:scope,q:query});if(cursor)params.set('cursor',cursor);
+        result=await request('records/tag-page?'+params);if(!current())return;
+        if(result.tag_scope!==scope)throw new Error('This service could not verify the tag filter.');
+        records.push(...result.records);cursor=result.next_cursor||null;
+        if(cursor&&seen.has(cursor))throw new Error('The next page could not be verified. Try again.');if(cursor)seen.add(cursor);
+      }while(refresh&&cursor&&records.length<target);
+      if(!current())return;
+      state.records=[...new Map([...(more?state.records:[]),...records].map(item=>[item.id,item])).values()];state.total=result.total;state.cursor=cursor;
+    }catch(error){if(current()){state.error=error.message;failedLoad={more,refresh};}}
+    finally{if(current()){state.loading=false;onChange();if(refreshPending&&!state.error){refreshPending=false;void load(false,true);}}}
+  }
+  function select(path){for(let index=path.indexOf('/');index>=0;index=path.indexOf('/',index+1))state.expanded.add(path.slice(0,index));state.open=true;refreshPending=false;failedLoad=null;if(!state.catalog&&!state.directoryLoading)void catalog();pageRequest++;state.scope=path;state.records=[];state.total=0;state.cursor=null;state.error='';return onSelect?onSelect(path):load();}
+  function clear(){refreshPending=false;failedLoad=null;pageRequest++;state.scope=null;state.records=[];state.total=0;state.cursor=null;state.loading=false;state.error='';}
+  function queryChanged(){refreshPending=false;failedLoad=null;pageRequest++;state.records=[];state.cursor=null;state.total=0;state.error='';state.loading=true;}
+  function toggle(){state.open=!state.open;onChange();if(state.open)void catalog();}
+  function setFilter(value){state.filter=value;onChange();}
+  function branch(path){state.expanded.has(path)?state.expanded.delete(path):state.expanded.add(path);onChange();}
+  function recordDeleted(id){
+    // A delayed tag page/directory belongs to the pre-deletion snapshot.
+    pageRequest++;directoryRequest++;refreshPending=false;failedLoad=null;
+    state.loading=false;state.directoryLoading=false;
+    const visible=state.records.some(record=>record.id===id);state.records=state.records.filter(record=>record.id!==id);
+    if(visible)state.total=Math.max(0,state.total-1);
+  }
+  function dirty(){if(owner!==getOwner()){reset();return;}if(state.open)void catalog();if(state.scope&&!onSelect){if(state.loading)refreshPending=true;else void load(false,true);}}
+  function markup(){
+    if(!state.open)return '';
+    const filter=state.filter.trim().toLocaleLowerCase(),catalog=state.catalog||[],paths=new Set(catalog.map(tag=>tag.path)),children=new Map();
+    for(const tag of catalog){const parent=tag.parent&&paths.has(tag.parent)?tag.parent:null;const list=children.get(parent)||[];list.push(tag);children.set(parent,list);}
+    const row=(tag,depth=0)=>{const branch=children.has(tag.path),expanded=state.expanded.has(tag.path);return `<div class="tag-row" style="--tag-depth:${Math.min(depth,4)}">${branch&&!filter?`<button id="tag-branch-${esc(encodeURIComponent(tag.path))}" class="tag-branch" data-action="tag-branch" data-tag="${esc(tag.path)}" aria-label="${expanded?'Collapse':'Expand'} ${esc(tag.path)}" aria-expanded="${expanded}">${icon(expanded?'down':'right',11)}</button>`:`<span class="tag-leaf" aria-hidden="true">${icon('hash',12)}</span>`}<button id="tag-path-${esc(encodeURIComponent(tag.path))}" class="tag-path ${state.scope===tag.path?'current':''}" data-action="select-tag" data-tag="${esc(tag.path)}" aria-label="${esc(tag.path)}, ${tag.count} notes" ${state.scope===tag.path?'aria-current="page"':''}><span class="tag-name" title="${esc(tag.path)}">${esc(filter?tag.path:tag.name)}</span><span class="tag-count">${Number(tag.count).toLocaleString()}</span></button></div>${!filter&&expanded?(children.get(tag.path)||[]).map(child=>row(child,depth+1)).join(''):''}`;};
+    const rows=filter?catalog.filter(tag=>tag.path.toLocaleLowerCase().includes(filter)).map(tag=>row(tag)).join(''):(children.get(null)||[]).map(tag=>row(tag)).join('');
+    return `<section class="tag-directory" aria-label="Tag directory"><label class="tag-search">${icon('search',13)}<input id="tag-query" type="search" aria-label="Find a tag" placeholder="Find a tag" value="${esc(state.filter)}" autocomplete="off"></label><div class="tag-list" aria-label="Available tags">${rows||(!state.directoryLoading&&!state.directoryError?`<p class="tag-message">${filter?'No matching tags.':'No tags yet.'}</p>`:'')}${state.directoryLoading&&!state.catalog?'<p class="tag-message" role="status">Loading tags…</p>':''}</div>${state.directoryError?`<p class="tag-message" role="status">${esc(state.directoryError)}</p><button class="tag-retry" data-action="retry-tags">Try again</button>`:''}</section>`;
+  }
+  function scopeMarkup(){return state.scope?`<div class="tag-scope"><span class="tag-scope-name">${icon('hash',13)}<span>${esc(state.scope.slice(1))}</span></span><span class="tag-scope-count" role="status">${state.loading?'Loading…':Number(state.total).toLocaleString()+' notes'}</span><button id="clear-tag-filter" data-action="clear-tag-filter" aria-label="Clear tag filter" title="Back to previous notes">${icon('close',14)}</button></div>`:'';}
+  function resultMarkup(){return state.error?`<div class="tag-result-state" role="status"><p>${esc(state.error)}</p><button data-action="retry-tagged" aria-label="Retry tagged notes">Try again</button></div>`:state.loading&&!state.records.length?'<p class="tag-result-state" role="status">Finding notes…</p>':'';}
+  return {state,reset,catalog,load,recordDeleted,retry:()=>load(failedLoad?.more||false,failedLoad?.refresh||false),select,clear,queryChanged,toggle,setFilter,branch,dirty,markup,scopeMarkup,resultMarkup};
+}

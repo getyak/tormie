@@ -8,12 +8,13 @@ import XCTest
   var config: [String: Any] { (try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-config.json")))) as! [String: Any] }
   var firstID: String { ((config["fixtures"] as! [[String: Any]]).first { $0["index"] as? Int == 0 }!["id"] as! String) }
   var firstCard: XCUIElement { app.descendants(matching: .any)["record-card-" + firstID].firstMatch }
-  var workspaceIdentity: XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "tormie-agent-space", "tormie-account-settings")).firstMatch }
+  var workspaceIdentity: XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@ OR identifier == %@", "tormie-agent-space", "tormie-account-settings", "conversation-agent-picker")).firstMatch }
   override func setUpWithError() throws { continueAfterFailure = false }
   override func tearDownWithError() throws {
     // A failed delayed-update assertion must not leave later cases offline/slow.
     control("delay", ["milliseconds": 0])
     control("capture-gate", ["hold": false])
+    control("shared-voice-gate", ["hold": false])
     app.terminate()
   }
   func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true) {
@@ -492,8 +493,9 @@ import XCTest
     let play = app.buttons["voice-play"].firstMatch
     XCTAssertTrue(play.waitForExistence(timeout: 8))
     play.tap()
-    XCTAssertTrue(app.sliders["voice-seek"].waitForExistence(timeout: 8))
-    app.sliders["voice-seek"].adjust(toNormalizedSliderPosition: 0.5)
+    let waveform = app.descendants(matching: .any)["voice-seek"].firstMatch
+    XCTAssertTrue(waveform.waitForExistence(timeout: 8))
+    waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     editor.tap(); editor.typeText("Synthetic caption retained after restart")
     app.buttons["Done"].tap()
     app.terminate(); launch(undo: true)
@@ -740,6 +742,140 @@ import XCTest
     XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 6), .completed)
     XCTAssertTrue(action.isEnabled)
     snapshot("voice-retranscription-updated")
+  }
+  private func launchSharedVoice(cancelGesture: Bool = false) {
+    app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String,
+      "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName,
+      "TORMIE_QA_SHARED_VOICE": "1", "TORMIE_QA_WAVEFORM_CANCEL": cancelGesture ? "1" : "0"]
+    app.launch()
+    let found = app.descendants(matching: .any)["voice-seek"].firstMatch.waitForExistence(timeout: 30)
+    if !found {
+      snapshot("shared-voice-startup-failed")
+      if app.state == .runningForeground || app.state == .runningBackground {
+        try? app.debugDescription.write(toFile: root + "/" + runName + "-startup-hierarchy.txt", atomically: true, encoding: .utf8)
+      }
+    }
+    XCTAssertTrue(found)
+  }
+  private func sharedVoiceStatus() async throws -> [String: Any] {
+    let url = URL(string: (config["origin"] as! String) + "/qa/shared-voice-status")!
+    let (data, response) = try await URLSession.shared.data(from: url)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    return try JSONSerialization.jsonObject(with: data) as! [String: Any]
+  }
+  private func sharedVoiceEvents() throws -> [[String: Any]] {
+    let text = try String(contentsOfFile: root + "/events-" + runName + ".jsonl", encoding: .utf8)
+    return try text.split(separator: "\n").map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any] }
+  }
+  func testSharedVoiceCancelledGesture() async throws {
+    launchSharedVoice(cancelGesture: true)
+    let waveform = app.descendants(matching: .any)["voice-seek"].firstMatch
+    let before = try await sharedVoiceStatus()
+    let position = waveform.value as? String
+    waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.05,
+      thenDragTo: waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)),
+      withVelocity: XCUIGestureVelocity(rawValue: 60), thenHoldForDuration: 0.3)
+    let events = try sharedVoiceEvents()
+    XCTAssertTrue(events.contains { $0["event"] as? String == "waveform-cancel-injected" }, "The generated QA build must actually cancel an accepted UIKit waveform pan")
+    XCTAssertTrue(events.contains { $0["event"] as? String == "waveform-cancelled" }, "The production cancelled branch must run")
+    XCTAssertFalse(events.contains { $0["event"] as? String == "waveform-commit" })
+    XCTAssertEqual(waveform.value as? String, position)
+    XCTAssertTrue(app.buttons["voice-play"].firstMatch.label.hasPrefix("Play"))
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["ranges"] as? Int, before["ranges"] as? Int, "Cancelled seeking cannot load original bytes")
+    XCTAssertEqual(after["provider"] as? Int, before["provider"] as? Int)
+    XCTAssertEqual(app.staticTexts["qa-shared-page"].label, "Records")
+    snapshot("shared-voice-cancelled")
+  }
+  func testSharedVoiceWaveformAndJobSync() async throws {
+    control("shared-voice-gate", ["hold": true])
+    launchSharedVoice()
+    let waveform = app.descendants(matching: .any)["voice-seek"].firstMatch
+    var status = try await sharedVoiceStatus()
+    for _ in 0..<100 {
+      if status["waveform_status"] as? String == "complete" { break }
+      try await Task.sleep(for: .milliseconds(100)); status = try await sharedVoiceStatus()
+    }
+    XCTAssertEqual(status["waveform_status"] as? String, "complete", "The actual service must complete its deterministic waveform worker")
+    XCTAssertGreaterThan(status["waveforms"] as? Int ?? 0, 0)
+    XCTAssertTrue(try sharedVoiceEvents().contains { $0["event"] as? String == "waveform-data" && $0["status"] as? String == "complete" && ($0["bins"] as? Int ?? 0) > 0 }, "The production waveform must receive the analyzed envelope")
+    XCTAssertEqual(status["ranges"] as? Int, 0, "Visible waveform reads must not load original media")
+    let before = waveform.value as? String
+    let rowBefore = app.staticTexts["SYNTHETIC scroll row 0"].frame.minY
+    let point = waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    point.press(forDuration: 0.05, thenDragTo: point.withOffset(CGVector(dx: 0, dy: -60)),
+      withVelocity: XCUIGestureVelocity(rawValue: 100), thenHoldForDuration: 0.1)
+    XCTAssertEqual(waveform.value as? String, before, "Vertical scrolling cannot seek")
+    XCTAssertLessThan(app.staticTexts["SYNTHETIC scroll row 0"].frame.minY, rowBefore - 5, "Vertical waveform-origin dragging must actually scroll the native List")
+    XCTAssertEqual(app.staticTexts["qa-shared-page"].label, "Records")
+    XCTAssertFalse(try sharedVoiceEvents().contains { $0["event"] as? String == "waveform-commit" })
+    waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.05,
+      thenDragTo: waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)),
+      withVelocity: XCUIGestureVelocity(rawValue: 150), thenHoldForDuration: 0.15)
+    let play = app.buttons["voice-play"].firstMatch
+    let started = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Pause'"), object: play)
+    XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 12), .completed)
+    XCTAssertEqual(app.staticTexts["qa-shared-page"].label, "Records", "Waveform dragging must win over card paging")
+    XCTAssertFalse(app.buttons["Reference"].exists, "Waveform seeking cannot reveal the native record action")
+    let commits = try sharedVoiceEvents().filter { $0["event"] as? String == "waveform-commit" }
+    XCTAssertEqual(commits.count, 1)
+    XCTAssertEqual((commits.first?["seconds"] as? NSNumber)?.doubleValue ?? -1, 7.8, accuracy: 1.0)
+    status = try await sharedVoiceStatus()
+    for _ in 0..<100 {
+      if (status["ranges"] as? Int ?? 0) > 0 { break }
+      try await Task.sleep(for: .milliseconds(100)); status = try await sharedVoiceStatus()
+    }
+    XCTAssertGreaterThan(status["ranges"] as? Int ?? 0, 0, "Playback must use actual authenticated HTTP byte ranges")
+    try await Task.sleep(for: .milliseconds(1100))
+    play.tap()
+    let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Play'"), object: play)
+    XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 5), .completed)
+    try await Task.sleep(for: .milliseconds(100))
+    app.buttons["qa-playhead-probe"].tap()
+    let activeProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
+    XCTAssertGreaterThanOrEqual(activeProbe["samples"] as? Int ?? 0, 10, "An active original must advance its UIKit playhead substantially faster than the coarse 4 Hz text observer")
+    XCTAssertGreaterThan((activeProbe["last"] as? Double ?? 0) - (activeProbe["first"] as? Double ?? 0), 0.25, "Playhead frames must sample actual advancing AVPlayer media time")
+    try await Task.sleep(for: .milliseconds(400))
+    app.buttons["qa-playhead-probe"].tap()
+    let pausedProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
+    XCTAssertEqual(pausedProbe["ticks"] as? Int, activeProbe["ticks"] as? Int, "Paused playback must leave no display-link loop")
+    let prepareCount = try sharedVoiceEvents().filter { $0["event"] as? String == "voice-player-prepare" }.count
+    app.buttons["qa-shared-transcribe"].tap()
+    for _ in 0..<100 {
+      status = try await sharedVoiceStatus()
+      if (status["job"] as? [String: Any])?["status"] as? String == "processing" { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    XCTAssertEqual((status["job"] as? [String: Any])?["status"] as? String, "processing")
+    XCTAssertEqual(status["version"] as? Int, 1)
+    XCTAssertEqual(app.staticTexts["qa-shared-version"].label, "Version 1")
+    XCTAssertTrue(app.staticTexts["Turning audio into text…"].waitForExistence(timeout: 8), "Same-version job updates must reach the production card")
+    control("shared-voice-gate", ["hold": false])
+    XCTAssertTrue(app.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC typed voice caption.")).firstMatch.exists)
+    XCTAssertEqual(app.staticTexts["qa-shared-version"].label, "Version 2")
+    XCTAssertEqual(try sharedVoiceEvents().filter { $0["event"] as? String == "voice-player-prepare" }.count, prepareCount, "Progress and new words must retain the actual original player")
+    snapshot("shared-voice-text-first-complete")
+    waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let resumed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Pause'"), object: play)
+    XCTAssertEqual(XCTWaiter.wait(for: [resumed], timeout: 5), .completed)
+    var resumedSamples = pausedProbe["samples"] as? Int ?? 0
+    for _ in 0..<8 {
+      try await Task.sleep(for: .milliseconds(100))
+      app.buttons["qa-playhead-probe"].tap()
+      resumedSamples = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }?["samples"] as? Int ?? 0
+      if resumedSamples > (pausedProbe["samples"] as? Int ?? 0) { break }
+    }
+    XCTAssertGreaterThan(resumedSamples, pausedProbe["samples"] as? Int ?? 0, "Actual playing must restart the playhead link after a paused seek")
+    app.buttons["qa-playhead-toggle"].tap()
+    XCTAssertTrue(waveform.waitForNonExistence(timeout: 5))
+    try await Task.sleep(for: .milliseconds(100))
+    app.buttons["qa-playhead-probe"].tap()
+    let removedProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
+    try await Task.sleep(for: .milliseconds(400))
+    app.buttons["qa-playhead-probe"].tap()
+    let settledProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
+    XCTAssertEqual(settledProbe["ticks"] as? Int, removedProbe["ticks"] as? Int, "Dismantled waveform views must invalidate their display link")
   }
   func test16FocusedRecordLargeTextAndReducedMotion() {
     launch(reduced: true, large: true, accessibility: true)

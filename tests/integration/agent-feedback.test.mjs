@@ -22,7 +22,7 @@ const report={action:'feedback_draft',kind:'missing-capability',subject:'markdow
 
 test('one feedback MCP tool handles local draft, exact-confirmed file and pull check',async t=>{
  const {client,app}=await fixture(t,['feedback:read','feedback:write']);
- const tools=(await client.listTools()).tools;assert.deepEqual(tools.map(x=>x.name),['tormie_feedback']);
+ const tools=(await client.listTools()).tools;assert.deepEqual(tools.map(x=>x.name),['tormie_workspace_status','tormie_feedback']);
  const drafted=await client.callTool({name:'tormie_feedback',arguments:report});assert.ok(!drafted.isError);const text=JSON.parse(drafted.content[0].text);assert.equal(text.draft.surface,'mcp');
  const missing=await client.callTool({name:'tormie_feedback',arguments:{...report,idempotency_key:undefined}});assert.equal(missing.isError,true);
  const file=await client.callTool({name:'tormie_feedback',arguments:{action:'feedback_file',draft_id:text.draft.id,confirmed_summary:text.draft.summary,idempotency_key:'file-one'}});assert.equal(file.isError,true);assert.match(file.content[0].text,/feedback_not_configured/);

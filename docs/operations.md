@@ -20,7 +20,7 @@ The service uses a pinned Node 22 runtime, SQLite WAL with full synchronous comm
 
 The deployment separates source releases from a private `shared/` area containing configuration, database, originals, imports and backups. Secret configuration is permission-restricted and copied over SSH; it is not in Git, client code or URLs. Application logs omit notes, transcripts, tokens and provider response bodies. Temporary acceptance tokens are scoped and expired or revoked independently.
 
-For local development use `npm ci`, copy only the needed blank keys from [.env.example](../.env.example) into an ignored `.env`, then `npm run dev`. There is no default production password or automatic development account. The authorized owner test workspace was provisioned separately without recording its password in repository files.
+For local development use `npm ci`, copy only the needed blank keys from [.env.example](../.env.example) into an ignored `.env`, then `TORMIE_LOCAL_SERVICE=1 npm run dev` for a deliberately independent service. Normal `npm run dev` opens the canonical shared HTTPS workspace without initializing a database. There is no default production password or automatic development account. The authorized owner test workspace was provisioned separately without recording its password in repository files.
 
 The October 30 password-minimum patch is deployed as `20261030-password-six-3a13687d2272`, copied from the previous `20261030-oauth-sealed-5870ac6b58d3` release. Only the Web password validators and service-worker cache version changed. Web registration and password updates now accept six characters, matching the existing server. The previous release remains available for rollback; private configuration and storage retain their separate locations. Local checks passed 222/222 with serial test execution; WebKit auth/workspace checks passed 25 with three platform-specific skips. An earlier concurrent run exposed a navigation resize regression; the local guard now preserves real breakpoint-crossing notifications, and the final complete suite passed.
 
@@ -53,6 +53,12 @@ Provider linking is now limited to the current account's verified email. Authent
 Actual owner linking and signed-out Web sign-ins have passed for both providers. Synthetic checks separately cover cancellation, expired state and identity isolation. Separate private-relay and physical native OAuth/cross-client acceptance remain open; passing a generated-token test is not that acceptance.
 
 ### Local Web preview entrance
+
+As of November 11, normal local Web startup performs a fixed-origin navigation to the canonical shared HTTPS workspace. The browser uses that service's existing HTTP-only cookie and OAuth callbacks. No credentials or API writes are proxied through localhost. `TORMIE_LOCAL_SERVICE=1` is required for an independent development service unless `TORMIE_PUBLIC_URL` explicitly configures an authoritative service. Existing local databases are retained. `TORMIE_SHARED_SERVICE_URL` overrides the handoff destination with a validated HTTPS origin.
+
+Web/Mac desktop presentation lives in the same `apps/web/desktop-*` sources; Mac compatibility entries import those exports. Browser and native authentication/delivery adapters stay platform-owned. The private frontend staging tool is [prepare-private-web-release.mjs](../scripts/prepare-private-web-release.mjs): it checks the exact resident server hash, rejects write-path symlinks and release-local private data, reserves a fresh candidate, and adds fixed public routes while preserving the resident backend. Activation and rollback are separate operator actions.
+
+The following October 30 record describes the earlier, explicitly isolated preview entrance:
 
 The local preview can set `TORMIE_SHARED_SERVICE_URL` to the shared service's HTTPS origin in its ignored `.env`. Google and Apple entrances then open that service's existing registered OAuth flow. Sign-in finishes in the shared workspace; the local email account and local records remain separate. Account linking is offered only for providers configured on the current service.
 
@@ -105,3 +111,18 @@ Validation used isolated synthetic data: 76 focused checks and 17 independent Ag
 The paired full suites report baseline **328 passed, 19 failed, 1 skipped of 348**, and candidate **336 passed, the same 19 failed, 1 skipped of 356**. All eight added checks passed. Failure diagnostics were unchanged except paths/ports/timing and a one-line stack shift for the new index. The historical failures cover obsolete cross-email linking expectations, a Google-link identity-context expectation, a missing native tool fixture, and browser fixtures omitting the existing expected-account context. The resident package also retains its existing missing research-document link; syntax/JSON validation passed before that link check. The updated upstream checkout passes its repository checks. This publication does not claim a fully passing resident suite.
 
 Post-switch acceptance signed into the dedicated test account, verified its UUID against current identity metadata and confirmed zero cross-email bindings. Its record count remained 5,012. HTTPS configuration, Agent space, tasks and messages returned 200; the primary-conversation identifier is now present. The actual native `ServiceClient` decoded the live Agent/list/task/message DTOs and confirmed that external-tool availability remains advertised. Temporary sessions were revoked. No private-account sign-in, private-record acceptance, model or ASR test was performed. Physical-device and host-reboot acceptance remain separate.
+
+## November 10 — Nullable provider reasoning compatibility
+
+The built-in Mac Tormie acceptance exposed a pre-existing provider parser failure on valid optional `reasoning_content: null`. The private service derivative `20261110-tormie-null-reasoning` changes only that parser condition in the previously active source. A live database snapshot and previous release were retained; no shared runs were active at activation. Health, database integrity and the original-revision digest passed. An isolated synthetic reply and follow-up then completed through the native App. The model, private configuration, credentials, account bindings and schema were unchanged. See [the Mac integration evidence](macos-built-in-tormie-2026-11-10.md).
+
+
+## November 10 — Card research tools
+
+The private service now uses the accepted card-tools overlay described in [the source manifest](../ops/private-service/releases/20261110-card-tools.json). It preserves the earlier resident reaction/context/personality overlay and nullable reasoning fix. Independent verified backups precede each activation; source hashes, SQLite integrity, health and original revision digests were checked. The previous immutable releases remain available for rollback. All Agent card grants start disabled; no historical index/model/ASR job follows from activation. Actual checks and remaining native-window/semantic/handoff boundaries are in [the delivery record](card-tools-2026-11-10.md).
+
+## Mac direct analysis and language — November 10
+
+The Mac preview now starts card analysis when an Agent is chosen and saves a workspace-owned preferred reply language for all its Agents. Interface localization remains a disabled placeholder. Real Tormie/Pi bilingual acceptance and the installed/native-window boundaries are in [the delivery record](macos-analysis-language-2026-11-10.md).
+
+That acceptance found a 768-token cloud analysis budget exhausted before visible output. The same private source release now has one explicit configuration addition, `TORMIE_AI_OUTPUT_TOKENS=4096`. Private configuration/standalone online-backup verification preceded graceful activation with no active cloud work. Health, integrity and every prior revision hash were verified; model, secrets, tools, source release and the separate feedback cap stayed as configured. See the [configuration receipt](../ops/private-service/releases/20261110-analysis-budget.json). This is not a service-source deployment or Apple release.

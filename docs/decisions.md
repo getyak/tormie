@@ -1,5 +1,32 @@
 # Decisions
 
+## 2026-11-11 — Shared account connections and confirmed Gmail sends
+
+The owner authorized user-added MCP services, one account connection with independent Tormie/Pi tool grants, and Gmail reading, note-based replies, drafts and sending after confirmation. The implementation keeps credentials in the shared connection broker and preserves separate Agent permissions. Gmail sending always uses a single-use persisted review of the complete message; drafts remain a separate action. Reconnecting a different mailbox requires a new connection and fresh grants. Source originals remain unchanged. See [implementation and actual acceptance boundaries](shared-mcp-gmail-2026-11-11.md); real Google consent, service deployment and distribution are separate evidence.
+
+## 2026-11-11 — Continuous Mac note browsing
+
+The owner requested automatic continuation instead of the Earlier notes button, with no noticeable break in reading. The Mac feed now starts the next page about one viewport before the end, preserving the visible original, mounted media and writing draft. Ordinary notes, search and service-backed tag scopes use the same continuation trigger. Failed pages wait for deliberate retry; retired searches and accounts cannot admit late results. See [implementation and actual verification](macos-continuous-notes-2026-11-11.md). This local Mac delivery does not claim a Web, iOS or shared-service deployment.
+
+## 2026-11-11 — Text-first voice, real waveforms and shared processing
+
+The owner selected the text-first direction, requested visible real amplitude/quiet regions and drag-to-play positioning, then explicitly authorized implementation across Web, iOS and macOS. Extend the existing shared browser UI and native SwiftUI client rather than creating another desktop product. Original audio remains immutable; typed captions, derived words and human corrections remain distinguishable. A static cached waveform supports navigation without decoding every original in the list. Shared durable transcription jobs expose progress/retry/review across devices, join duplicate work and cannot replace a newer human version. Recording-time captions remain temporary feedback; reads and synchronization do not authorize historical ASR or AI. Implementation details and acceptance boundaries are in [the design](superpowers/specs/2026-11-11-shared-voice-waveform-design.md) and [plan](superpowers/plans/2026-11-11-shared-voice-waveform.md).
+
+## 2026-11-10 — Quiet Web records with contextual work
+
+The owner requested design and implementation of the discussed UI direction. The implementation keeps the existing single-column Records surface, strengthens control hierarchy, places source-linked Agent work beside originals and adds an independent result reader. Cross-record review preparation selects bounded source snapshots and creates an unsent prompt, preserving existing drafts. Save, reference, feedback and conversation remain distinct actions. The supporting interactive activity read restores actual work after reload; version-guarded feedback retries cannot silently switch to a newer original. The [design](superpowers/specs/2026-11-10-record-work-ui-design.md) records implementation choices; native changes and service deployment are separate.
+
+## 2026-11-10 — Structured agent access and verifiable retry
+
+The owner requested better agent operability with API/structured tools ahead of accessibility/DOM and vision fallback. The local implementation extends the existing MCP and CLI with fresh workspace identity/capability inspection, optional expected-account checks and account-pinned requests. MCP writes now require a stable caller-supplied retry key; uncertain errors remain distinct from saved receipts, and original ID/version reads verify results. Existing source, scope and explicit-AI boundaries remain in force. See [implementation and actual verification](agent-interface-2026-11-10.md); local acceptance does not imply service deployment or generic background GUI support.
+## 2026-11-11 — Quiet reply indicators inside iOS card metadata
+
+The owner approved the reviewed top-right conversation symbol and explicitly declined reply previews and explanatory card copy. Reuse the existing metadata row and retain count only for multiple completed replies, with a subtle unread dot. Saved-reply inspection and exact-version sources live in a native sheet; Continue locates the existing primary conversation without sending or replacing drafts. Historical owner-scoped reads, account-bound reply caching and stale-summary protection support the entrance. This preserves the current single-primary-conversation iOS boundary; it does not introduce Agent chat switching. See [design](superpowers/specs/2026-11-11-record-replies-design.md). Local verification, service deployment and distribution remain distinct.
+
+## 2026-11-11 — Agent collaboration and explicit web research
+
+The owner requested Agent availability discovery, bounded delegation with confirmed result return, and DeepSeek Harness search/web access. The source implementation reuses the existing discovery and exact-argument approval runner. Account Agents and session-bound Mac Pi hosts share a durable task ledger; waiting parents own no execution worker, child invocations are visibly delegated work, and uncertain side effects are never automatically repeated. Shared excerpts do not grant access to an entire original or archive. Web research uses the official independent DeepSeek Search/Fetch APIs, a server-only key and a separate explicit enablement flag. This is source implementation, not service deployment or app distribution. See the [tool assessment](tools-exploration-2026-11-11.md) and [design](superpowers/specs/2026-11-11-agent-collaboration-and-web-design.md).
+
 ## 2026-11-08 — Separate Reference from conversation paging
 
 The owner identified the conflicting leftward card gestures and requested rightward Reference. Native Notes rows now use the leading action: in LTR, leftward motion on a closed card belongs to interactive conversation paging, while rightward motion reveals Reference or invokes it with a full native swipe. A revealed row still closes before a separate page gesture. Preserve semantic layout-direction handling, exact-version unsent references, typed drafts and menu/accessibility alternatives. This supersedes only the November 6 trailing-action direction; current evidence and remaining acceptance gates are in [the correction record](reference-paging-direction-2026-11-08.md) and [design](superpowers/specs/2026-11-08-reference-paging-direction-design.md).
@@ -197,3 +224,11 @@ Implementation choices: original paper-world 3D storytelling over accessible HTM
 ## 2026-11-08 — Native record writing and deliberate context
 
 The owner requested reachable search, quieter Markdown cards and in-place live Markdown writing with image and current-location input. The native implementation retains exact Markdown as the editable original, uses a restrained reading projection, preserves original files and keeps unsent writing in the account-owned local cache. Location is a deliberate one-shot input with visible coordinates, time and uncertainty; no passive collection or new automatic model authority is granted. Implementation choices, limitations and verification are in [the writing record](native-writing-2026-11-08.md).
+
+## 2026-11-11 — Immediate deletion and seven-day Trash
+
+The owner requested deletion without a confirmation prompt, a bottom Undo notification and a recoverable Trash entry across Web, Mac and iOS/iPadOS. The retention window is seven days per deletion. Restore preserves original identity, files and versions. Old Undo requests are bound to their exact deletion cycle; restoring does not silently enable AI or transcription. The owner separately approved this change for the existing Private Preview TestFlight audience. Implementation, deployed-service acceptance, test limits and client distribution evidence are in [the delivery record](record-trash-2026-11-11.md).
+
+## 2026-11-11 — Mac Agent work hierarchy
+
+The owner approved implementation of the proposed design mechanisms drawn from the locally inspected CrommaCode application: restrained raised selections, adjacent identity and real state, and compact expandable work evidence. Implementation extends the existing Mac Notes/Conversation interface, preserves its typography and folded-paper identity, and groups evidence as Sources, Activity and Results. It reuses exact-argument tool approval and the existing source/result readers; no provider availability or task completion is invented. See [the local implementation and acceptance record](macos-agent-work-refinement-2026-11-11.md). This does not authorize a production release or copying the reference's artwork, branding or code.

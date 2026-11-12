@@ -1,17 +1,9 @@
-Tormie 0.1.21 — Private Preview
+Tormie 0.1.24 — Private Preview
 
-New in this preview:
-• Tap Search, including the edge of its 44-point target. The search field should appear immediately, stay usable with the keyboard and retain Done.
-• Read Markdown notes as quiet cards: compact headings, emphasis, lists, tasks and code. Original words, source links, hashtags, selection, expansion and exact-version Reference must remain available.
-• Write and edit in one live Markdown surface. Try headings, bold, italic, lists, quotes and code; inactive paragraphs hide supported punctuation, while the active paragraph reveals it. Switch to Source to inspect the exact Markdown. Try Chinese composition, Emoji, selection, undo and larger text. Complex nesting, tables and HTML remain source editing.
-• Insert an image or file from the writing toolbar. Each record keeps one original attachment; selecting another preserves the earlier unsent capture. Small UTF-8/UTF-16 Markdown/text files append editable text while preserving the original file. Existing words must not be replaced.
-• Insert current location deliberately. It should add an inspectable map link, coordinates, time and accuracy to the original. Denying permission or dismissing the sheet must preserve writing. It requests one fix only; no background location or reverse geocoding. Remove the visible location before saving to remove the draft snapshot too.
-• Close, background or restart while writing. The exact text, attachment and capture context should return to the same account. Save once, reconnect and verify one original record; another account must not inherit the draft.
+Compact reading and original paragraphs:
+• On Notes, check Chinese and English originals with ordinary line breaks, blank paragraphs, lists and inline formatting. Line breaks must remain visible after expanding or holding a note.
+• Record text uses a 16-point base and follows Dynamic Type. Check ordinary and larger system text, six-line previews, Show More and the full reader.
+• Desktop Web and Mac reading, writing and conversation text use a compact 15-pixel baseline with comfortable line spacing.
+• Original words, versions, attachments, seven-day Trash and existing voice delivery remain intact. Styling must not save an edit or request AI/transcription.
 
-Retained checks:
-• Swipe left from a card to enter the conversation; swipe right for Reference. Short/cancelled drags must retain the current page. An already revealed action closes before a separate page gesture. Referencing must never send automatically.
-• Keep the existing offline text/voice/video journals, image viewer, paginated tags, chat replies, Emoji, native capture controls, Watch transport and account isolation working.
-
-Use synthetic content. Physical keyboard/IME, location accuracy, camera/photos, paired Watch, microphone quality, haptics, VoiceOver speech and physical frame pacing still need device acceptance. Existing originals and versions must remain inspectable and recoverable.
-
-Existing Private Preview internal group and approved private-network service only. Connect to that network before signing in. No audience expansion, public link, external beta review or App Store submission.
+Use synthetic notes for acceptance. Existing Private Preview internal group and private-network service only. No new testers, public link, external review or App Store submission.

@@ -34,6 +34,7 @@
 .connected-app .chat-tool-event details { margin: 12px 0; }
 .connected-app .chat-tool-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .connected-app .chat-tool-actions button { min-height: 44px; }
+.email-send-review dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:12px 0}.email-send-review dt{color:#66736b}.email-send-review dd{margin:0;overflow-wrap:anywhere}.connected-app .email-send-review .email-send-body{max-height:none;white-space:pre-wrap;font:inherit;background:white;padding:14px;border-radius:8px}
 .connected-app .connection-presets { display: grid; gap: 12px; margin: 16px 0 24px; }
 .connected-app .connection-preset { padding: 14px; border: 1px solid #e3e8e3; border-radius: 12px; }
 .connected-app .connection-preset h3, .connected-app .connection-preset p { margin: 0 0 8px; }

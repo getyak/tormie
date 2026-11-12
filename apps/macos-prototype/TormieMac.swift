@@ -1,0 +1,443 @@
+import Cocoa
+import WebKit
+import AuthenticationServices
+
+final class WindowDragRegion: NSView {
+    override var isOpaque: Bool { false }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, ASWebAuthenticationPresentationContextProviding {
+    var window: NSWindow!
+    var webView: WKWebView!
+    var helper: Process?
+    var origin: URL?
+    var output = Data()
+    var remoteService: URL?
+    var workspaceKey = "signed-out"
+    var nativeEpoch = 0
+    var workspaceGeneration = 0
+    var authentication: ASWebAuthenticationSession?
+    weak var authenticationWindow: NSWindow?
+    var authenticationID: UUID?
+    let recordWindows = RecordWindows()
+    var pendingRecordLinks = PendingRecordLinks()
+    var recordWindowOwner: RecordWindowOwner { RecordWindowOwner(key: workspaceKey, generation: workspaceGeneration) }
+    var activeShareSave: NSSavePanel?
+    var activeShare: ShareCardActivity?
+    var activePicker: NSOpenPanel?
+    lazy var workspaceServices = NativeWorkspaceServices(currentWorkspace: { [weak self] in self?.workspaceKey ?? "signed-out" }, openRecord: { [weak self] source in
+        guard let data=try? JSONSerialization.data(withJSONObject:source), let json=String(data:data,encoding:.utf8) else { return }
+        self?.webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-reminder-open',{detail:"+json+"}))")
+    })
+    var regularFrame: NSRect?
+    var lastWindowState = ""
+    var isCompact: Bool { window != nil && window.frame.width <= 600 && window.frame.height <= 480 }
+
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        if let iconURL = Bundle.main.url(forResource: "Tormie", withExtension: "icns") ?? Bundle.main.url(forResource: "TormieIcon", withExtension: "png"), let icon = NSImage(contentsOf: iconURL) { NSApp.applicationIconImage = icon }
+        buildMenu()
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(self, name: "tormie")
+        webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = false
+        let available = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1200, available.width - 80), height: min(820, available.height - 70)), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.title = "Tormie"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = NSColor(calibratedWhite: 0.98, alpha: 1)
+        window.minSize = NSSize(width: 380, height: 280)
+        let root = NSView(frame: window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 1200, height: 820))
+        webView.frame = root.bounds; webView.autoresizingMask = [.width, .height]
+        root.addSubview(webView)
+        let drag = WindowDragRegion(frame: NSRect(x: 200, y: root.bounds.height - 44, width: max(0, root.bounds.width - 306), height: 44))
+        drag.autoresizingMask = [.width, .minYMargin]
+        root.addSubview(drag)
+        window.contentView = root
+        window.delegate = self
+        window.setFrameAutosaveName("TormieCaptureWindow")
+        if !window.setFrameUsingName("TormieCaptureWindow") { window.center() }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        startHelper()
+    }
+
+    func buildMenu() {
+        let main = NSMenu()
+        let appRoot = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "About Tormie", action: #selector(about), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Tormie", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appRoot.submenu = appMenu; main.addItem(appRoot)
+        let editRoot = NSMenuItem(); editRoot.title = "Edit"
+        let edit = NSMenu(title: "Edit")
+        for (title, selector, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
+        editRoot.submenu = edit; main.addItem(editRoot)
+        let windowRoot = NSMenuItem(); windowRoot.title = "Window"
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Quick note", action: #selector(quickNote), keyEquivalent: "N")
+        windowMenu.addItem(withTitle: "Expand workspace", action: #selector(expandWorkspace), keyEquivalent: "1")
+        windowMenu.addItem(withTitle: "Medium window", action: #selector(mediumWindow), keyEquivalent: "2")
+        windowMenu.addItem(withTitle: "Keep on top", action: #selector(toggleOnTop), keyEquivalent: "P")
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowRoot.submenu = windowMenu; main.addItem(windowRoot)
+        NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu
+    }
+
+    @objc func quickNote() { setWindowMode("quick", focus: true) }
+    @objc func openSettings() {
+        window.makeKeyAndOrderFront(nil)
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-open-settings'))", completionHandler: nil)
+    }
+    @objc func expandWorkspace() { setWindowMode("expand", focus: true) }
+    @objc func mediumWindow() { setWindowMode("medium", focus: true) }
+    @objc func toggleOnTop() { setWindowMode("pin", focus: false) }
+
+    func setWindowMode(_ action: String, focus: Bool) {
+        if action == "pin" { window.level = window.level == .floating ? .normal : .floating }
+        else {
+            let screen = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
+            var target: NSRect
+            if action == "quick" {
+                if !isCompact { regularFrame = window.frame }
+                target = NSRect(x: window.frame.maxX - 420, y: window.frame.maxY - 340, width: 420, height: 340)
+            } else if action == "medium" {
+                if !isCompact { regularFrame = window.frame }
+                target = NSRect(x: window.frame.midX - 410, y: window.frame.maxY - min(760, screen.height), width: 820, height: min(760, screen.height))
+            } else {
+                target = regularFrame ?? NSRect(x: screen.midX - min(1200, screen.width - 50) / 2, y: screen.midY - min(820, screen.height - 50) / 2, width: min(1200, screen.width - 50), height: min(820, screen.height - 50))
+            }
+            target.size.width = min(target.width, screen.width); target.size.height = min(target.height, screen.height)
+            target.origin.x = min(max(target.minX, screen.minX), screen.maxX - target.width)
+            target.origin.y = min(max(target.minY, screen.minY), screen.maxY - target.height)
+            window.setFrame(target, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
+        reportWindow(focus: focus, force: true)
+    }
+    func reportWindow(focus: Bool = false, force: Bool = false) {
+        let state = "\(isCompact)-\(window.level == .floating)"
+        guard force || state != lastWindowState else { return }; lastWindowState = state
+        let object: [String: Any] = ["compact": isCompact, "pinned": window.level == .floating, "focusCapture": focus]
+        if let data = try? JSONSerialization.data(withJSONObject: object), let text = String(data: data, encoding: .utf8) {
+            webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-window-state',{detail:" + text + "}));", completionHandler: nil)
+        }
+    }
+    func windowDidResize(_ notification: Notification) { reportWindow() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView === self.webView { reportWindow(force: true) }
+        else { recordWindows.reportState(for: webView, owner: recordWindowOwner) }
+    }
+
+    @objc func about() {
+        let alert = NSAlert(); alert.messageText = "Tormie"
+        alert.informativeText = "A macOS preview with your Tormie account, synchronized originals, named Pi Agents, real replies and verified local files. Pi replies and files stay on this Mac."
+        alert.runModal()
+    }
+
+    func startHelper() {
+        guard let resource = Bundle.main.resourceURL,
+              let bytes = try? Data(contentsOf: resource.appendingPathComponent("runtime.json")),
+              let settings = try? JSONSerialization.jsonObject(with: bytes) as? [String: String],
+              let node = settings["node"], let pi = settings["pi"] else { fail("The local runtime could not be found. Rebuild this prototype on your Mac."); return }
+        let process = Process(); process.executableURL = URL(fileURLWithPath: node)
+        process.arguments = [resource.appendingPathComponent("prototype/server.mjs").path]
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = URL(fileURLWithPath: node).deletingLastPathComponent().path + ":" + URL(fileURLWithPath: pi).deletingLastPathComponent().path + ":/opt/homebrew/bin:/usr/bin:/bin"
+        environment["TORMIE_PI_BIN"] = pi
+        for kind in ["codex", "claude"] {
+            if let executable = settings[kind] { environment["TORMIE_\(kind.uppercased())_BIN"] = executable }
+        }
+        if let model = settings["piModelKey"] { environment["TORMIE_PI_MODEL_KEY"] = model }
+        environment["PI_TELEMETRY"] = "0"
+        if let dataRoot = settings["data"] { environment["TORMIE_PROTO_DATA"] = dataRoot }
+        environment["TORMIE_KEYCHAIN_HELPER"] = resource.appendingPathComponent("TormieSessionVault").path
+        if let service = settings["service"] { environment["TORMIE_SERVICE_URL"] = service; remoteService = URL(string: service) }
+        process.environment = environment
+        let pipe = Pipe(); process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.output.append(data)
+                while let range = self.output.range(of: Data([10])) {
+                    let line = self.output.subdata(in: 0..<range.lowerBound)
+                    self.output.removeSubrange(0...range.lowerBound)
+                    if let row = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let ready = row["ready"] as? Bool, ready, let text = row["url"] as? String, let url = URL(string: text), url.host == "127.0.0.1" {
+                        self.origin = url
+                        self.openPendingRecordLinks()
+                        var query = [URLQueryItem(name: "native", value: "1")]
+                        if let search = settings["initialSearch"], !search.isEmpty { query.append(URLQueryItem(name: "q", value: search)) }
+                        self.webView.load(URLRequest(url: url.appendingPathComponent("/").appending(queryItems: query)))
+                    }
+                }
+            }
+        }
+        process.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async { if NSApp.isRunning, self?.origin == nil { self?.fail("The local connection did not start. Your saved originals remain in the prototype’s data folder.") } }
+        }
+        do { try process.run(); helper = process } catch { fail("The local runtime could not start. Check that Node and Pi are installed.") }
+    }
+
+    func fail(_ text: String) { let alert = NSAlert(); alert.messageText = "Tormie couldn’t open"; alert.informativeText = text; alert.runModal() }
+
+    func isCurrentWebView(_ source: WKWebView, owner: RecordWindowOwner) -> Bool {
+        owner == recordWindowOwner && (source === webView || recordWindows.contains(source, owner: owner))
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        // ASWebAuthenticationSession continues to own auth-callback URLs.
+        for url in urls {
+            guard let target = RecordWindowTarget(deepLink: url) else { continue }
+            pendingRecordLinks.enqueue(target, owner: recordWindowOwner.isReady ? recordWindowOwner : nil)
+        }
+        openPendingRecordLinks()
+    }
+
+    func openPendingRecordLinks() {
+        guard origin != nil, recordWindowOwner.isReady else { return }
+        let owner = recordWindowOwner, epoch = nativeEpoch
+        for target in pendingRecordLinks.take(readyOwner: owner) {
+            openRecordWindow(target, floating: false, owner: owner, epoch: epoch) { _ in }
+        }
+    }
+
+    func openRecordWindow(_ target: RecordWindowTarget, floating: Bool, owner: RecordWindowOwner, epoch: Int, isCurrent: @escaping () -> Bool = { true }, completion: @escaping ([String: Any]) -> Void) {
+        // An inaccessible, deleted, foreign or unknown revision never creates a
+        // window, even if a syntactically valid deep link names it.
+        scopedRequest("api/records/" + target.recordID + "/card", key: owner.key, epoch: epoch, query: [URLQueryItem(name: "version", value: String(target.version))]) { row in
+            guard isCurrent(), owner == self.recordWindowOwner, epoch == self.nativeEpoch else { completion(["cancelled": true]); return }
+            guard let record = row?["record"] as? [String: Any], let id = record["id"] as? String,
+                  let version = record["version"], let exact = RecordWindowTarget(recordID: id, version: version), exact == target,
+                  let origin = self.origin,
+                  self.recordWindows.open(target, owner: owner, origin: origin, floating: floating, mainWebView: self.webView, handler: self, navigationDelegate: self, uiDelegate: self) != nil else {
+                completion(["error": "This saved version is unavailable in the current workspace."]); return
+            }
+            completion(["ok": true, "floating": floating])
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let sender = message.webView, let source = message.frameInfo.request.url,
+              source.scheme == "http", source.host == origin?.host, source.port == origin?.port,
+              let body = message.body as? [String: Any], let id = body["id"] as? String, let kind = body["kind"] as? String else { return }
+        if kind == "workspaceChanged" {
+            guard sender === webView, let key = body["workspaceKey"] as? String, !key.isEmpty,
+                  let generation = body["generation"] as? Int, generation >= 0 else { return }
+            if workspaceKey != key || workspaceGeneration != generation {
+                if recordWindowOwner.isReady { pendingRecordLinks.invalidate() }
+                workspaceServices.invalidate(workspace: workspaceKey); nativeEpoch += 1
+                activeShareSave?.cancel(nil); activeShare?.cancel(); activeShare = nil; activePicker?.cancel(nil)
+                authentication?.cancel(); authentication = nil; authenticationWindow = nil; authenticationID = nil
+            }
+            workspaceKey = key; workspaceGeneration = generation
+            recordWindows.replaceOwner(recordWindowOwner)
+            openPendingRecordLinks()
+            return
+        }
+        guard let key = body["workspaceKey"] as? String, key == workspaceKey,
+              body["generation"] as? Int == workspaceGeneration, isCurrentWebView(sender, owner: recordWindowOwner) else {
+            reply(id, values: ["cancelled": true], to: sender); return
+        }
+        let epoch = nativeEpoch, owner = recordWindowOwner
+        let document = sender.url
+        let isCurrent = { self.nativeEpoch == epoch && self.isCurrentWebView(sender, owner: owner) && sender.url == document }
+        let respond: ([String: Any]) -> Void = { values in
+            guard isCurrent() else { return }
+            self.reply(id, values: values, to: sender)
+        }
+        scopedRequest("api/account/context", key: key, epoch: epoch) { context in
+            guard isCurrent(), context != nil else { respond(["cancelled": true]); return }
+            if kind == "openRecordWindow" {
+                guard let id = body["recordID"] as? String, let version = body["version"],
+                      let target = RecordWindowTarget(recordID: id, version: version), let floating = body["floating"] as? Bool else {
+                    respond(["error": "The saved version is invalid."]); return
+                }
+                self.openRecordWindow(target, floating: floating, owner: owner, epoch: epoch, isCurrent: isCurrent, completion: respond)
+            } else if kind == "getRecordWindowState" {
+                if let floating = self.recordWindows.floatingState(for: sender, owner: owner) {
+                    respond(["ok": true, "floating": floating])
+                } else { respond(["error": "Only a record window can read its floating state."]) }
+            } else if kind == "setRecordFloating", let floating = body["floating"] as? Bool {
+                respond(self.recordWindows.setFloating(floating, for: sender, owner: owner) ? ["ok": true, "floating": floating] : ["error": "Only a record window can change its floating state."])
+            } else if kind == "closeRecordWindow" {
+                // Send the acknowledgement before retiring the child view.
+                if self.recordWindows.contains(sender, owner: owner) { respond(["ok": true]); self.recordWindows.close(sender, owner: owner) }
+                else { respond(["error": "Only a record window can close itself."]) }
+            } else if kind == "location" {
+                self.workspaceServices.location(isCurrent:{isCurrent()}) { respond($0) }
+            } else if kind == "scheduleReminder" {
+                self.workspaceServices.schedule(body,workspace:key,isCurrent:{isCurrent()}) { respond($0) }
+            } else if kind == "cancelReminder", let reminder=body["reminderId"] as? String, UUID(uuidString:reminder) != nil {
+                self.workspaceServices.cancelReminder(reminder,workspace:key); respond(["ok":true])
+            } else if kind == "openExternal", let value=body["url"] as? String, let url=URL(string:value), url.scheme == "https", url.user == nil, url.password == nil {
+                NSWorkspace.shared.open(url); respond(["ok":true])
+            } else if kind == "window", sender === self.webView, let action = body["action"] as? String, ["quick", "expand", "pin"].contains(action) {
+                self.setWindowMode(action, focus: action != "pin")
+                respond(["ok": true, "compact": self.isCompact, "pinned": self.window.level == .floating])
+            } else if kind == "saveOriginal" {
+                guard let base64=body["base64"] as? String,let filename=body["filename"] as? String,
+                      let payload=OriginalFilePayload(base64:base64,filename:filename) else { respond(["error":"The original file could not be prepared."]);return }
+                let panel=NSSavePanel();self.activeShareSave?.cancel(nil);self.activeShareSave=panel
+                panel.nameFieldStringValue=payload.filename;panel.canCreateDirectories=true
+                panel.beginSheetModal(for:sender.window ?? self.window) { result in
+                    if self.activeShareSave === panel { self.activeShareSave=nil }
+                    guard isCurrent(),result == .OK,let destination=panel.url else { respond(["cancelled":true]);return }
+                    self.scopedRequest("api/account/context",key:key,epoch:epoch) { confirmed in
+                        guard isCurrent(), confirmed != nil else { respond(["cancelled":true]);return }
+                        do { try payload.data.write(to:destination,options:.atomic);respond(["ok":true]) }
+                        catch { respond(["error":"The original could not be saved. Try another location."]) }
+                    }
+                }
+            } else if kind == "shareCard" || kind == "saveShareCard" {
+                guard let base64 = body["pngBase64"] as? String, let filename = body["filename"] as? String,
+                      let payload = ShareCardPayload(base64: base64, filename: filename) else {
+                    respond(["error": "The card image is unavailable. Prepare it again."]); return
+                }
+                if kind == "saveShareCard" {
+                    let panel = NSSavePanel(); self.activeShareSave?.cancel(nil); self.activeShareSave = panel
+                    panel.nameFieldStringValue = payload.filename; panel.allowedContentTypes = [.png]
+                    panel.canCreateDirectories = true
+                    panel.beginSheetModal(for: sender.window ?? self.window) { result in
+                        if self.activeShareSave === panel { self.activeShareSave = nil }
+                        guard isCurrent(), result == .OK, let destination = panel.url else {
+                            respond(["cancelled": true]); return
+                        }
+                        self.scopedRequest("api/account/context", key: key, epoch: epoch) { confirmed in
+                            guard isCurrent(), confirmed != nil else { respond(["cancelled": true]); return }
+                            do { try payload.data.write(to: destination, options: .atomic); respond(["ok": true]) }
+                            catch { respond(["error": "The image could not be saved. Try another location."]) }
+                        }
+                    }
+                } else {
+                    self.activeShare?.cancel()
+                    do {
+                        let activity = try ShareCardActivity(payload: payload) { cancelled, error in
+                            self.activeShare = nil
+                            guard isCurrent() else { respond(["cancelled": true]); return }
+                            if let error = error { respond(["error": error]) }
+                            else { respond(cancelled ? ["cancelled": true] : ["ok": true]) }
+                        }
+                        self.activeShare = activity; activity.show(in: sender)
+                    } catch { respond(["error": "The image could not be prepared. Try again."]) }
+                }
+            } else if kind == "chooseFolder" || kind == "chooseSkill" {
+                let picker = NSOpenPanel(); self.activePicker = picker
+                picker.canChooseDirectories = kind == "chooseFolder"; picker.canChooseFiles = kind == "chooseSkill"; picker.allowsMultipleSelection = false
+                picker.prompt = kind == "chooseFolder" ? "Use workspace" : "Add Skill"
+                picker.message = kind == "chooseFolder" ? "Pi can read and create files within the folder you choose." : "Choose the SKILL.md file to make available to this Agent."
+                picker.beginSheetModal(for: sender.window ?? self.window) { result in
+                    if self.activePicker === picker { self.activePicker = nil }
+                    guard isCurrent() else { return }
+                    self.scopedRequest("api/account/context", key: key, epoch: epoch) { confirmed in
+                        guard isCurrent(), confirmed != nil else { return }
+                        respond(result == .OK && picker.url != nil ? ["path": picker.url!.path] : [:])
+                    }
+                }
+            } else if kind == "reveal", let artifact = body["artifactId"] as? String, UUID(uuidString: artifact) != nil {
+                self.scopedRequest("api/artifacts/" + artifact, key: key, epoch: epoch) { row in
+                    guard isCurrent(), let path = row?["localPath"] as? String else { respond(["error": "File unavailable"]); return }
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                    respond(["ok": true])
+                }
+            } else if kind == "oauth", let text = body["url"] as? String, let url = URL(string: text), let remote = self.remoteService,
+                      url.scheme == remote.scheme, url.host == remote.host, url.port == remote.port,
+                      ["/api/v1/auth/apple/start", "/api/v1/auth/google/start", "/api/v1/auth/link/native/start"].contains(url.path),
+                      url.user == nil, url.password == nil, url.fragment == nil {
+                self.authentication?.cancel()
+                self.authenticationWindow = sender.window
+                let authenticationID = UUID(); self.authenticationID = authenticationID
+                let next = ASWebAuthenticationSession(url: url, callbackURLScheme: "tormie") { callback, _ in
+                    DispatchQueue.main.async {
+                        guard isCurrent(), self.authenticationID == authenticationID else { return }
+                        self.authentication = nil; self.authenticationID = nil; self.authenticationWindow = nil
+                        guard let callback = callback, callback.scheme == "tormie", callback.host == "auth-callback", callback.user == nil, callback.password == nil,
+                              let parts = URLComponents(url: callback, resolvingAgainstBaseURL: false),
+                              let codes = parts.queryItems?.filter({ $0.name == "code" }), codes.count == 1,
+                              let code = codes[0].value, !code.isEmpty, code.count < 4096 else { respond(["cancelled": true]); return }
+                        respond(["code": code])
+                    }
+                }
+                next.presentationContextProvider = self; next.prefersEphemeralWebBrowserSession = true; self.authentication = next
+                if !next.start() { self.authentication = nil; self.authenticationID = nil; self.authenticationWindow = nil; respond(["cancelled": true]) }
+            } else { respond(["error": "Unsupported action"]) }
+        }
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor securityOrigin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        guard frame.isMainFrame, securityOrigin.protocol == "http", securityOrigin.host == origin?.host, securityOrigin.port == origin?.port, recordWindowOwner.isReady, isCurrentWebView(webView, owner: recordWindowOwner) else { decisionHandler(.deny); return }
+        decisionHandler(.prompt)
+    }
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        guard frame.isMainFrame, frame.request.url?.scheme == "http", frame.request.url?.host == origin?.host, frame.request.url?.port == origin?.port, recordWindowOwner.isReady, isCurrentWebView(webView, owner: recordWindowOwner) else { completionHandler(nil); return }
+        let epoch=nativeEpoch,key=workspaceKey,owner=recordWindowOwner,picker=NSOpenPanel(); activePicker=picker
+        picker.canChooseFiles=true;picker.canChooseDirectories=false;picker.allowsMultipleSelection=parameters.allowsMultipleSelection
+        picker.beginSheetModal(for:webView.window ?? window) { result in
+            if self.activePicker === picker { self.activePicker=nil }
+            completionHandler(result == .OK && self.nativeEpoch == epoch && self.workspaceKey == key && self.isCurrentWebView(webView, owner: owner) ? picker.urls : nil)
+        }
+    }
+    func scopedRequest(_ path: String, key: String, epoch: Int, query: [URLQueryItem] = [], completion: @escaping ([String: Any]?) -> Void) {
+        guard let origin = origin else { completion(nil); return }
+        let generation = workspaceGeneration
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+            guard self.nativeEpoch == epoch, self.workspaceKey == key, self.workspaceGeneration == generation,
+                  var components = URLComponents(url: origin.appendingPathComponent(path), resolvingAgainstBaseURL: false) else { completion(nil); return }
+            components.queryItems = query.isEmpty ? nil : query
+            guard let url = components.url else { completion(nil); return }
+            var request = URLRequest(url: url)
+            request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies.filter { $0.domain == "127.0.0.1" })
+            request.setValue(key, forHTTPHeaderField: "X-Tormie-Workspace")
+            request.setValue(String(generation), forHTTPHeaderField: "X-Tormie-Epoch")
+            URLSession.shared.dataTask(with: request) { data, response, _ in
+                DispatchQueue.main.async {
+                    guard self.nativeEpoch == epoch, self.workspaceKey == key, self.workspaceGeneration == generation, let data = data, (response as? HTTPURLResponse)?.statusCode == 200,
+                          let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { completion(nil); return }
+                    completion(row)
+                }
+            }.resume()
+        }
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { authenticationWindow ?? window }
+
+    func reply(_ id: String, values: [String: Any], to recipient: WKWebView) {
+        var object = values; object["id"] = id
+        guard let data = try? JSONSerialization.data(withJSONObject: object), let json = String(data: data, encoding: .utf8) else { return }
+        recipient.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-native-result',{detail:" + json + "}));", completionHandler: nil)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        if url.host == origin?.host && url.port == origin?.port && url.scheme == "http" {
+            if webView === self.webView { decisionHandler(.allow) }
+            else if let target = recordWindows.target(for: webView, owner: recordWindowOwner), let origin = origin,
+                    let expected = target.documentURL(origin: origin, owner: recordWindowOwner), url == expected { decisionHandler(.allow) }
+            else { decisionHandler(.cancel) }
+        }
+        else { if navigationAction.navigationType == .linkActivated && ["https", "http"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }; decisionHandler(.cancel) }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ notification: Notification) { authentication?.cancel(); activeShareSave?.cancel(nil); activeShare?.cancel(); activePicker?.cancel(nil); recordWindows.closeAll(); helper?.terminate() }
+}
+
+@main struct TormieMacApp {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+}

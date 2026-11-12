@@ -68,7 +68,7 @@ struct AgentConnectionsView:View {
    .toolbar{ToolbarItem(placement:.primaryAction){Button("Refresh",systemImage:"arrow.clockwise"){Task{await model.reload()}}.disabled(model.loading||model.busy)}}
    .sheet(isPresented:$adding){MCPConnectionForm(model:model,onAuthorization:authorize)}
    .sheet(item:$selectedPreset){preset in MCPPresetForm(model:model,preset:preset,onAuthorization:authorize)}
-   .task(id:(store.state?.identity.storageKey ?? "")+":"+agentID){await model.activate(owner:store.state?.identity,client:store.client,agentID:agentID)}
+   .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID)}
    .onChange(of:phase){_,next in if next == .active{Task{await model.reload()}}}
  }
  private func authorize(_ response:MCPConnectionResponse) {

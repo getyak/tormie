@@ -427,3 +427,29 @@ Before publication, the [Mac mini resident update](private-service-source-sync-2
 At **2026-11-08T16:44:11.725Z**, Apple's exact-build readback confirmed **0.1.21 (1022)** as `VALID`, `INTERNAL_ONLY`, in the existing automatic **Private Preview** group and `IN_BETA_TESTING`, with exact committed English notes. The single binary upload returned zero errors. Four signed bundles, excluded prototype resources and original keychain state were independently verified. The existing audience, private-network service and original data were preserved.
 
 See [the writing delivery record](native-writing-2026-11-08.md) for exact test counts, retained complete-run failures and passing scoped rechecks, supported Markdown/input limits, Simulator identity/relaunch evidence and physical-device boundaries. No backend executable change, service restart, tester addition, public link, external beta review or App Store submission was introduced.
+
+## 0.1.22 shared voice publication preparation — November 11, 2026
+
+The owner explicitly requested direct publication of Web, the installed macOS preview and the private shared service, plus a new internal TestFlight build. The accepted [shared voice implementation](shared-voice-waveform-2026-11-11.md) provides text-first waveform playback, exact-original transcription jobs, shared processing state, version-preserving corrections and durable explicit post-transcription follow-ups. English testing notes now describe those flows across the existing clients.
+
+Fresh GET-only Apple inspection at 05:47 UTC still reports 0.1.21 / 1022 as valid and installable in the existing automatic Private Preview group. Version 0.1.22 and build 1023 are provisional until the immutable tag's actual workflow allocation is verified. Existing App/Widget/Share/Watch profiles and distribution identity remain valid; no audience expansion, public link, external review or App Store submission is included.
+
+The current Mac mini service is a separately maintained resident source with additional recovery behavior. Its complete source is being reconciled with the accepted runtime before activation, retaining private configuration, data, original files, rollback source and the independent MCP process. An earlier local QA bundle is not the installed Mac release: the installed preview's real Node/Pi runtime, secure helper and data bindings must be retained. Source checks, resident migration/backup and activation, actual three-client acceptance, signed archive/export, single upload, Apple processing and private installability remain separate gates. Final receipts will be recorded after execution; this preparation is not a publication claim.
+
+
+## 0.1.22 verified shared voice publication — November 11, 2026
+
+Immutable `v0.1.22` binds source `28cb5e50ddd05f8df5ed5135579ad01c76c8319c`; the [tag allocation](https://github.com/getyak/tormie/actions/runs/42976767712) assigned **1023**, with no hosted runner or executed step. The local App/Widget/Share/Watch archive, independent export inspection, Apple validation and single upload passed using the existing exact signing identity. Original keychain search/lock/file-mode state was restored. The IPA is 17,016,382 bytes, SHA-256 `da65fd70d6b389e0e72ba8aca8c7fc79300ac2cded4f242f1bc64546c37c13c1`.
+
+At **2026-11-11T07:28:41.887Z**, independent Apple readback confirmed **0.1.22 (1023)** as `VALID`, `INTERNAL_ONLY`, unexpired and `IN_BETA_TESTING` in the existing automatic **Private Preview** group, with exact English testing notes and no public link. This supersedes the preparation-only status above; no external audience or App Store submission was introduced.
+
+Web and the shared service are active with the reviewed retained resident behavior, original data/configuration and separate MCP process preserved. The existing Mac application was updated in place with its runtime, secure helper and data profile retained. Live synthetic recognition and the actual Web/Mac/Swift clients observed the same processing/completed job and caption-preserving native correction; actual waveforms, seek/playback, byte ranges and original versions passed. See [the publication record](shared-voice-publication-2026-11-11.md) for complete acceptance and recovery evidence, source-overlay binding, Simulator versus live-client scope and remaining physical-device checks.
+
+
+## 0.1.24 reading typography — November 11, 2026
+
+The owner requested publication and local application updates for compact reading and retained note paragraphs. Frozen source `314e1e027ab7747b06d60e795cef6e4c49b83c6e` preserves the already published 0.1.23 native/Watch graph apart from the reading changes, regression checks and English notes. Web styles and the installed Mac preview were updated separately with their existing runtime/data retained.
+
+App, Widget, Share and Watch were signed, exported and independently inspected as **0.1.24 / 1025**. Apple validation and one upload succeeded. GET-only readback at **2026-11-11T15:39:19.009Z** confirmed `VALID`, `INTERNAL_ONLY`, existing automatic **Private Preview** membership and `IN_BETA_TESTING`, with exact English notes. The IPA is 17,240,973 bytes, SHA-256 `aa961c056f4888c0cedb8c936a8e31547627b5c0af1d1758231d78043515076c`. Existing signing/keychain state was restored. Publication used a host-global exclusive Apple-readback allocation and local immutable tag, without starting GitHub Actions or paid runners. No new tester, public link, external review or App Store submission occurred.
+
+The full native host/build and Watch host/type checks passed. Current desktop checks passed 33 cases; Node decoder retries and earlier environment/test limits remain explicit in [the delivery record](reading-typography-2026-11-11.md). TestFlight installability is separate from physical-device installation and accessibility acceptance.

@@ -37,7 +37,7 @@ struct ShareCardDocument: Identifiable, Sendable {
       blocks: [ShareCardBlock(text: record.text)], date: record.capturedAt)
   }
   static func messages(_ messages: [ServiceMessage], selected: Set<String>) -> Self {
-    let chosen = messages.filter { selected.contains($0.id) }
+    let chosen = messages.filter { selected.contains($0.id) && ["user", "assistant"].contains($0.role) }
     return Self(title: "Conversation", blocks: chosen.map {
       // Only the selected message body: no source snapshots, filenames or Memory.
       ShareCardBlock(text: $0.text, author: $0.role == "user" ? "You" : "Tormie")

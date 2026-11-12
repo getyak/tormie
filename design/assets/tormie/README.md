@@ -19,3 +19,7 @@ All seven sprites are 1254 × 1254 RGBA PNGs with verified transparent pixels an
 `app-icon.png` is a byte-for-byte copy of `outputs/brand-icons/2026-10-30/tormie-page-pal-anime-icon-v3.png`. It is a 1254 × 1254 RGB icon exploration with an opaque background, not a transparent sprite or a final production icon.
 
 `prompts.json` records the exact prompts used for the seven generations. `manifest.json` records file metadata, source identifiers and the current concept status. No source references imply access to a real user's records.
+
+## macOS Dock refinement
+
+`macos-icon.png` is the separate November 9 macOS icon with alpha corners. See [its prompt and packaging record](macos-icon.md). The earlier `app-icon.png` remains the iOS/reference asset.

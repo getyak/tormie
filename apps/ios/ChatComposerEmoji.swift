@@ -11,6 +11,7 @@ struct ChatEmojiPresentation: Identifiable {
 /// Public UIKit inspection, scoped to the native field's own background bounds.
 /// No delegates, private view names, keyboard switching or window responder scan.
 @MainActor @Observable final class ChatEmojiInputState {
+  let tracksDiagnostics = ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] != nil
   @ObservationIgnored weak var marker: UIView?
   private(set) var metadata = "unresolved"
   private func describe(_ value: String) { if metadata != value { metadata = value } }
@@ -98,7 +99,9 @@ struct ChatEmojiInputProbe: UIViewRepresentable {
   }
   func updateUIView(_ view: UIView, context: Context) {
     state.marker = view
-    // Layout discovery only; insertion always performs a fresh synchronous read.
+    // Insertion always performs a fresh synchronous read. Routine production
+    // typing needs no view-tree traversal for the hidden QA metadata label.
+    guard state.tracksDiagnostics else { return }
     DispatchQueue.main.async { [weak view] in
       guard state.marker === view else { return }
       state.inspect(body: bodyText)

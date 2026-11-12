@@ -92,7 +92,7 @@ struct RecordWritingDraft: Codable, Sendable {
   var context: RecordCaptureContext
   var attachmentID: UUID? = nil
 }
-struct QueuedCapture: Codable, Identifiable, Sendable {
+struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
   var createdAt: String
@@ -120,16 +120,99 @@ struct CaptureOutbox: Codable, Sendable {
   }
   mutating func acknowledge(_ id: UUID) { items.removeAll { $0.id == id } }
 }
+struct QueuedVoiceTranscription: Codable, Equatable, Identifiable, Sendable {
+  var id: UUID
+  var recordID: String
+  var expectedVersion: Int
+  var blocked: Bool? = nil
+  // Nil belongs only to an older admitted/retry body which omitted selection.
+  var assetID: String? = nil
+}
+struct QueuedVoiceFeedback: Codable, Identifiable, Sendable {
+  var id: UUID
+  var recordID: String
+  var expectedVersion: Int
+  var jobID: String? = nil
+  var needsReview: Bool? = nil
+  // New explicit post-ASR choices include that derived layer; older receipts
+  // retain the exact body omission they were originally admitted with.
+  var includeTranscript: Bool? = nil
+}
+struct CachedAgentConversation: Codable, Sendable {
+  var conversationID: String
+  var messages: [ServiceMessage] = []
+  var nextCursor: String? = nil
+  var agentName: String? = nil
+}
+struct RecordReplySummary: Codable, Equatable, Sendable {
+  var recordID: String
+  var count: Int
+  var latestMessageID: String
+  var latestCreatedAt: String? = nil
+  func hasUnread(lastReadMessageID: String?) -> Bool { count > 0 && latestMessageID != lastReadMessageID }
+  enum CodingKeys: String, CodingKey {
+    case recordID = "recordId", count, latestMessageID = "latestMessageId", latestCreatedAt
+  }
+  static func index(messages: [ServiceMessage], conversationID: String?, summaries: [String: Self] = [:]) -> [String: Self] {
+    guard let conversationID else { return [:] }
+    var grouped: [String: [String: ServiceMessage]] = [:]
+    for message in messages where message.role == "assistant" && (message.status == nil || message.status == "complete")
+      && message.conversationID == conversationID {
+      for id in Set((message.sources ?? []).map(\.recordID)) { grouped[id, default: [:]][message.id] = message }
+    }
+    var result: [String: Self] = [:]
+    for (recordID, values) in grouped {
+      let latest = values.values.max { $0.createdAt < $1.createdAt || ($0.createdAt == $1.createdAt && $0.id < $1.id) }!
+      result[recordID] = Self(recordID: recordID, count: values.count, latestMessageID: latest.id, latestCreatedAt: latest.createdAt)
+    }
+    for (recordID, summary) in summaries {
+      guard let boundary = summary.latestCreatedAt else {
+        if summary.count >= (result[recordID]?.count ?? 0) { result[recordID] = summary }
+        continue
+      }
+      let newer = (grouped[recordID] ?? [:]).values.filter {
+        $0.createdAt > boundary || ($0.createdAt == boundary && $0.id > summary.latestMessageID)
+      }
+      if let latest = newer.max(by: { $0.createdAt < $1.createdAt || ($0.createdAt == $1.createdAt && $0.id < $1.id) }) {
+        result[recordID] = Self(recordID: recordID, count: summary.count + newer.count, latestMessageID: latest.id, latestCreatedAt: latest.createdAt)
+      } else { result[recordID] = summary }
+    }
+    return result
+  }
+}
+
+struct RecordReplyContext: Identifiable, Sendable {
+  let record: ServiceRecord
+  let owner: WorkspaceIdentity
+  let sessionID: UUID
+  var id: String { record.id + "|" + sessionID.uuidString }
+}
+
+enum RecordReplyTimeline {
+  static func merging(_ cached: [ServiceMessage], with incoming: [ServiceMessage]) -> [ServiceMessage] {
+    var unique = Dictionary(cached.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    for message in incoming { unique[message.id] = message }
+    return unique.values.sorted { $0.createdAt > $1.createdAt || ($0.createdAt == $1.createdAt && $0.id > $1.id) }
+  }
+}
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
   var records: [ServiceRecord] = []
   var messages: [ServiceMessage] = []
   var primaryConversationID: String? = nil
+  var agentChats: [String: CachedAgentConversation]? = nil
+  var selectedConversationAgentID: String? = nil
+  var recordReplySummaries: [String: RecordReplySummary]? = nil
+  var recordReplyReadIDs: [String: String]? = nil
+  var recordReplyMessages: [String: [ServiceMessage]]? = nil
   var pending = CaptureOutbox()
+  var pendingTranscriptions: [QueuedVoiceTranscription]? = nil
+  var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil
   var pendingMessages: [QueuedMessage] = []
   var mediaDrafts: [QueuedCapture]? = nil
   var messageDrafts: [QueuedMessage]? = nil
   var writingDraft: RecordWritingDraft? = nil
+  var recordTrashSyncBarriers: [String: Int]? = nil
   var syncCursor = "0"
 }
 struct WorkspaceCache: Sendable {
@@ -162,7 +245,7 @@ struct WorkspaceCache: Sendable {
 }
 // Wire models are defined alongside the service client.
 
-struct QueuedMessage: Codable, Identifiable, Sendable {
+struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
   var sources: [SourceReference]
@@ -172,6 +255,10 @@ struct QueuedMessage: Codable, Identifiable, Sendable {
   var wireBody: Data? = nil
   var analyzeImages: Bool? = nil
   var notBefore: Date? = nil
+  // Frozen at admission, before uploads or other network work. Nil preserves
+  // the pre-Agent primary conversation contract for existing queued messages.
+  var agentID: String? = nil
+  var conversationID: String? = nil
   func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
 }
 
@@ -194,6 +281,8 @@ struct ChatTimelineRow: Identifiable {
   enum Content { case message(ServiceMessage), pending(QueuedMessage), replying(String) }
   let id: String
   let content: Content
+  var partialText: String? = nil
+  var failure: String? = nil
   var fromUser: Bool {
     switch content { case .message(let message): message.role == "user"; case .pending: true; case .replying: false }
   }
@@ -216,7 +305,7 @@ enum ChatTimeline {
     return result
   }
   static func rows(messages: [ServiceMessage], pending: [QueuedMessage], active: Set<String>,
-    drafts: [String: String], replyIDs: [String: String], order: [String], anchors: [String: String]) -> [ChatTimelineRow] {
+    drafts: [String: String], replyIDs: [String: String], order: [String], anchors: [String: String], errors: [String: String] = [:]) -> [ChatTimelineRow] {
     func key(_ id: String) -> String { replyIDs[id.lowercased()].map { "run:" + $0 } ?? id.lowercased() }
     let acknowledged = Set(messages.map { $0.id.lowercased() })
     let slots = Set(order)
@@ -231,7 +320,9 @@ enum ChatTimeline {
     for id in runs {
       let row: ChatTimelineRow
       if let message = completed[id] { row = ChatTimelineRow(id: "run:" + id, content: .message(message)) }
-      else if active.contains(id) || drafts[id] != nil { row = ChatTimelineRow(id: "run:" + id, content: .replying(id)) }
+      else if active.contains(id) || drafts[id] != nil {
+        row = ChatTimelineRow(id: "run:" + id, content: .replying(id), partialText: drafts[id], failure: errors[id])
+      }
       else { continue }
       if let anchor = anchors[id]?.lowercased(),
         let index = rows.firstIndex(where: { $0.id == (lastSlot[anchor] ?? key(anchor)) }) {
@@ -282,8 +373,19 @@ enum RecordMerge {
     guard !incoming.isEmpty else { return existing }
     var map = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
     var changed = false
-    for record in incoming {
+    for var record in incoming {
       if let current = map[record.id], current.version > record.version { continue }
+      if let current = map[record.id], current.version == record.version,
+        let prior = current.voiceProcessing {
+        let before = RecordTimestamp.date(prior.updatedAt) ?? .distantPast
+        let after = record.voiceProcessing.flatMap { RecordTimestamp.date($0.updatedAt) } ?? .distantPast
+        let regressesSameJob = record.voiceProcessing.map {
+          $0.id == prior.id && before == after && ((!prior.isActive && $0.isActive) || (prior.status == "processing" && $0.status == "queued"))
+        } ?? false
+        if record.voiceProcessing == nil || before > after || regressesSameJob {
+          record.voiceProcessing = prior
+        }
+      }
       if map[record.id] == record { continue }
       map[record.id] = record
       changed = true

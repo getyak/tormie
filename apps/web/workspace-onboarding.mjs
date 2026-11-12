@@ -2,7 +2,7 @@ import { escapeHTML as esc } from './api.mjs';
 
 // The guide is account-owned service progress, separate from conversation messages.
 // Its unsaved text lives only in this mounted tab. Ordinary chat never saves a note.
-export function mountOnboarding({ root, progress, request, isCurrent, onView, onSaved, onMedia, onConnections, onProgress = () => {} }) {
+export function mountOnboarding({ root, progress, request, isCurrent, onView, onSaved, onMedia, onConnections, onProgress = () => {}, focusOnMount = true }) {
   let current = progress, disposed = false, busy = false, draft = '', mutation = null, acknowledged = null, progressMutation = null;
   const host = document.createElement('section');
   host.id = 'onboardingGuide'; host.className = 'onboarding-guide'; host.setAttribute('aria-label', 'Getting started with Tormie');
@@ -25,7 +25,7 @@ export function mountOnboarding({ root, progress, request, isCurrent, onView, on
       throw error;
     }
   }
-  function render(error = '') {
+  function render(error = '', focus = true) {
     if (!valid()) return;
     if (current.status !== 'active') { host.replaceChildren(); host.hidden = true; host.removeAttribute('id'); return; }
     host.id = 'onboardingGuide';
@@ -55,7 +55,7 @@ export function mountOnboarding({ root, progress, request, isCurrent, onView, on
       await saveProgress({ status: action === 'skip' ? 'skipped' : 'completed', step: 'finish', ...(acknowledged ? { first_record_id: acknowledged } : {}) });
       if (valid() && action === 'records' && current.status === 'completed') onView('records');
     }));
-    if (!busy && !saved && current.step === 'record') host.querySelector('#firstRecordInput')?.focus({ preventScroll: true });
+    if (focus && !busy && !saved && current.step === 'record') host.querySelector('#firstRecordInput')?.focus({ preventScroll: true });
   }
   async function act(operation) {
     if (busy || !valid()) return;
@@ -64,7 +64,7 @@ export function mountOnboarding({ root, progress, request, isCurrent, onView, on
     try { await operation(); } catch (problem) { error = problem.status === 409 ? 'The guide changed on another device. The latest step is shown; try your action again.' : problem.message || 'The action was not confirmed. Try again.'; }
     finally { busy = false; render(error); }
   }
-  render();
+  render('', focusOnMount);
   return {
     async restart() { let opened = false; await act(async () => { await saveProgress({ restart: true }); if (valid()) { draft = ''; mutation = null; acknowledged = null; onView('chat'); opened = true; } }); return opened; },
     async recordSaved(id) { if (!valid() || current.status !== 'active' || current.first_record_id || busy) return; await act(async () => { acknowledged = id; await saveProgress({ first_record_id: id, step: 'connections' }); }); },

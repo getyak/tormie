@@ -1,5 +1,20 @@
 # Tormie design baseline
 
+Latest shared voice direction: text leads on Web, iOS and macOS, with a compact static amplitude waveform and directly reachable original playback below it. Hover previews time; click or horizontal drag/release locates playback; vertical scrolling and cancelled gestures do not seek. Quiet regions preserve their duration and are not speech labels. Processing/retry/review states are shared service facts, while local play/pause remains local. This owner-approved direction supersedes oversized browser audio controls and per-client saved-transcription status. See [the shared voice design](docs/superpowers/specs/2026-11-11-shared-voice-waveform-design.md) and [implementation and verification](docs/shared-voice-waveform-2026-11-11.md).
+
+Mac Tags belongs to the writing workspace: an expandable sidebar directory with quiet counts, path search and a removable scope in the pinned capture area. Selection filters the existing note stream using service pagination; clearing restores the prior reading context. Original/version inspection remains a deliberate separate action. See [the Tags design](docs/superpowers/specs/2026-11-11-quiet-tags-design.md). This is a local implementation direction, not a distribution claim.
+
+## November 10 Web records and visible work
+
+The owner requested design and implementation following the quiet-records discussion. Keep the established single record column, original cards and separate conversation. Use readable secondary tools, a pale sage navigation selection and a clear Save primary. Only records with actual source-linked AI work show attribution and state below the original. Short results expand in place; longer results use an independent reader with exact-version sources. Review records prepares an unsent, bounded selection in the existing conversation and preserves drafts. See [the implementation design](docs/superpowers/specs/2026-11-10-record-work-ui-design.md); this changes Web presentation and supporting activity reads, not the native layout or deployment state.
+The owner approved a quiet iOS record-reply entrance on November 11: an outlined conversation symbol in the existing timestamp row, before More. One reply shows only the symbol; multiple replies add a small count, and a small dot indicates a newly completed reply. Do not add preview text, Agent avatars, labels or another footer row. Saved replies, authorship, exact sources and Continue live in the native sheet. Continue reopens the existing primary conversation and preserves drafts. See the [approved design](docs/superpowers/specs/2026-11-11-record-replies-design.md); this is source implementation, not a release claim.
+
+The owner's latest November 11 correction places **Tormie** in the main feed heading as a clickable scope filter. The standalone sidebar wordmark and signed-in titlebar wordmark are removed. This supersedes the placement in the earlier wordmark paragraph below; see [the feed filter record](docs/macos-feed-filter-2026-11-11.md).
+
+The Mac navigation now uses a single rounded Tormie wordmark in the sidebar, with a compact titlebar fallback when navigation is absent. Notes is a deliberate navigation control; All notes is a quieter contextual heading. This is a local working treatment following the owner's November 11 visual correction, not a final global brand asset. See [the wordmark and navigation record](docs/macos-wordmark-navigation-2026-11-11.md).
+
+The November 11 Mac refinement groups existing Agent work into collapsed Sources, Activity and Results, with adjacent executor identity and actual run state. Raised surfaces indicate selection or a pending decision; original notes keep their existing reading treatment. Exact-version sources, selected delegation excerpts and verified outputs remain distinguishable. See [the implementation and acceptance record](docs/macos-agent-work-refinement-2026-11-11.md).
+
 Native Notes uses a semantic leading Reference action: in LTR, a rightward card swipe reveals it and a full native swipe selects an unsent exact-version source. A leftward drag on a closed card pages interactively to the conversation; card-free space and explicit navigation remain available. A revealed row closes before a separate page gesture. The action mirrors with layout direction and keeps its menu/VoiceOver alternatives. See [the November 8 design](docs/superpowers/specs/2026-11-08-reference-paging-direction-design.md) and [verification boundaries](docs/reference-paging-direction-2026-11-08.md). This supersedes the November 6 trailing direction and the earlier leading, tap-only behavior below.
 
 Sharing uses a local composition studio: six distinct card treatments, 4:5 / 1:1 / 9:16 formats, readable pagination and explicit message authorship. Keep originals in inspection and selected words in the composed image. Dates and the quiet Tormie signature are optional. See [the sharing design](docs/superpowers/specs/2026-11-05-sharing-design.md). This is an implemented direction, with runtime and distribution limits recorded separately.
@@ -63,17 +78,19 @@ Use the platform system sans stack for both reading and controls. This is an int
 
 | Role | Initial Web baseline |
 | --- | --- |
-| English record body | 16px / 1.65, regular |
-| Conversation body | 16px / 1.65, regular |
+| English record body | 15px / 1.65, regular |
+| Conversation body | 15px / 1.65, regular |
 | Secondary controls | 14px / 1.5 |
 | Time, source and version metadata | 12px / 1.5 |
 | Section title | 18px / 1.4, semibold |
 | Card date and time | 12px / 1.5, regular |
 | Wordmark placeholder | 20px / 1.2, semibold, normal capitalization |
 
+Desktop record, conversation and writing text share the 15px reading baseline. Native iOS records use a 16pt base with Dynamic Type scaling; authored line breaks and visible paragraph boundaries are retained.
+
 Use tabular numerals for timestamps and dates. In the current Web design, timestamps belong inside each card's quiet top row, alongside one more-actions entrance. Keep the full timestamp inspectable without turning it into a separate time rail. Use readable card widths and test real lengths; do not stretch the cards across an entire large monitor. Preserve original line breaks where meaningful. Long file names, source identifiers and quotes must wrap. Input leading scales with its actual text size.
 
-The inherited Chinese prototype uses 15px text with more leading. The English baseline above is a new working default, not a claim that the old layout has already been checked with every language. Future native implementation should use semantic platform styles and scale with the user's text settings. The migrated iOS prototype still uses inherited fixed-size system fonts; Dynamic Type support has not been implemented or verified. Do not copy CSS pixel sizes into native typography.
+The November 11 reading refinement uses the same system sans family for Chinese and English. iOS record text scales its 16pt base with Dynamic Type, and overflow measurement uses the matching scaled font and line spacing. This does not establish accessibility acceptance for every native screen or every language.
 
 ## Color
 
@@ -167,7 +184,7 @@ The owner rejected the first refinement as still too noisy. Default tools now fo
 
 Idle capture is one line. Typing, recording or adding media expands the mounted form. Do not display constant capture headings, shortcut legends, mascots or redundant scope paragraphs in the reading flow. Keep accessible names and shortcuts, and show actual pending/failure/storage states when relevant. A typed note's AI-response choice and scope must remain visible with the save action, including short-height windows; hiding a default model request is not an acceptable reduction.
 
-Keep the original 16px reading type and meaningful source/derived labels. The reduction comes from fewer default layers and fewer repeated actions, not from unreadably faint controls. Preserve the previous three workspace views and all original/source version boundaries. See [the second iteration](docs/research/2026-10-30-quiet-workspace-iteration.md) for the compared alternatives and evidence.
+Keep the shared reading type and meaningful source/derived labels. The reduction comes from fewer default layers and fewer repeated actions, not from unreadably faint controls. Preserve the previous three workspace views and all original/source version boundaries. See [the second iteration](docs/research/2026-10-30-quiet-workspace-iteration.md) for the compared alternatives and evidence.
 
 ## Perceived quality and finite motion
 
@@ -210,3 +227,7 @@ The owner's latest request makes bottom-toolbar holds enter a distinct recording
 ## October 31 conversational first use
 
 First-use onboarding lives in the actual Chat surface as brief, labeled Tormie guidance and deliberate action cards. Keep ordinary conversation available and first-record saving explicit. Optional remote-service connections use dedicated credential/authorization surfaces, then return to the same context. Only real capability discovery earns Connected. Preserve the current page when finishing; normal fresh sessions subsequently open Records. The guide can be skipped and deliberately reopened. See the [delivery boundaries](docs/onboarding-and-connections-2026-10-31.md).
+
+## November 11 recoverable note deletion
+
+Delete in a saved note's existing actions moves it directly into Trash without a confirmation dialog. After acknowledgment, show a restrained bottom notification with Undo for six seconds: “Deleted. Recover from Trash within 7 days.” Only the latest deletion owns that transient notification. Trash remains reachable through normal navigation and offers Restore for each retained note; earlier deletions do not require stacked notifications. Preserve the reading context and current draft through both operations. Show real pending, failure, expiry and conflict states; a failed request must not claim deletion or restoration. Use native semantic actions and the existing shared browser styling. See [the delivery record](docs/record-trash-2026-11-11.md).

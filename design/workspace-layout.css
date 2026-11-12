@@ -190,9 +190,9 @@
   .connected-workspace .connection-state { max-width: 76px; }
   .connected-workspace .profile-button { gap: 6px; padding-inline: 0; }
   .connected-workspace .profile-button .caret { margin-left: 0; }
-  .connected-workspace #workspace .record-scroller,
-  .connected-workspace #workspace .pane-heading,
-  .connected-workspace #workspace .capture { padding-inline: 16px !important; }
+  .connected-workspace:not(.desktop-surface) #workspace .record-scroller,
+  .connected-workspace:not(.desktop-surface) #workspace .pane-heading,
+  .connected-workspace:not(.desktop-surface) #workspace .capture { padding-inline: 16px !important; }
   .connected-workspace .connected-search { margin-inline: 16px; }
   .connected-workspace .companion-heading { padding-inline: 16px; }
   .connected-workspace .companion-heading > .companion-identity { gap: 5px; }
