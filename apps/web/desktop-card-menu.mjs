@@ -8,7 +8,7 @@ export function countWords(text){
 }
 const groups=record=>[
  [['share','Share','share'],['edit','Edit','edit']],
- [['reference','Reference in conversation','reply'],['ask','Ask an Agent','agents']],
+ record.discussionEntry ? [['discuss','Discuss','reply'],...(record.legacyReference?[['reference','Reference in conversation','conversation']]:[])] : [['reference','Reference in conversation','reply'],['ask','Ask an Agent','agents']],
  [['open-window','Open in new window','window'],['pin',record.pinned?'Unpin':'Pin','pin'],['floating','Floating window','floating']],
  [['related','Related notes','search'],['annotate','Add annotation','annotation'],['copy-link','Copy link','link']],
  [['more','More','more']],

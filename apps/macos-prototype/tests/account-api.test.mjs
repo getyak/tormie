@@ -64,3 +64,13 @@ test('shared voice job admission and waveform views stay JSON and owner pinned',
 });
 
 test('Trash listing and exact-cycle restoration cross only the pinned account boundary',async()=>{const f=fixture();await handleAccountAPI({...f,path:'/records/trash?limit=60&cursor=opaque',method:'GET'});await handleAccountAPI({...f,path:'/records/'+id+'/restore',method:'POST',body:{expected_deleted_at:'2026-11-11T00:00:00.000Z'},headers:{'Idempotency-Key':'restore-cycle'}});assert.equal(f.calls[0].path,'records/trash?limit=60&cursor=opaque');assert.equal(f.calls[1].options.receipt,'restore-cycle');assert.equal(f.calls[1].options.body.expected_deleted_at,'2026-11-11T00:00:00.000Z');await assert.rejects(handleAccountAPI({...f,epoch:6,path:'/records/trash',method:'GET'}));});
+test('native conversation workspace can inspect exact card context, archive and recover account work', async()=>{
+ const f=fixture();
+ for(const [path,method] of [
+  ['/conversations?view=workspace&activity=attention&archived=false','GET'],
+  ['/conversations/card-context?record_id='+id+'&version=1&coordinate=original_text&space_version=0','GET'],
+  ['/conversations/'+id,'GET'],['/conversations/'+id,'PATCH'],['/conversations/'+id+'/context','PATCH'],
+  ['/messages/'+id+'/inspection','GET'],['/messages/'+id+'/memory','GET'],['/record-work?record_ids='+id,'GET']
+ ])await handleAccountAPI({...f,path,method});
+ assert.equal(f.calls.length,8);
+});

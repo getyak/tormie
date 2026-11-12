@@ -1,4 +1,5 @@
 import {createRecordTrash} from './record-trash.mjs';
+import {workTarget} from './workspace-conversations.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { recordingMimeType } from './capture-media.mjs';
 import {desktopCard,desktopMarkdown,desktopTimestamp} from './desktop-view.mjs';
@@ -55,11 +56,12 @@ let sharedBrowserWorkspace=null;
 function commonWorkspace() {
   if(!sharedBrowserWorkspace)sharedBrowserWorkspace=createBrowserWorkspaceHost({getState:()=>state,request,
     onError:error=>notice(error.message),
+    onNotes:()=>workspaceLayout?.setView('records',{focus:false}),
     onBrowseTags:path=>path?selectTagPath(path):cardWorkspace?.showTags(),
     onMoreSettings:()=>account({legacy:true,section:'data'}),
     onSaved:()=>loadRecords(),
     onQueued:(receipt,item)=>{if(item?.body?.meta?.annotation_source)return;const input=$('#captureInput');if(input&&input.value===item?.body?.text&&sharedBrowserWorkspace?.ownsWritingDraft(fullCaptureLease)){input.value='';void sharedBrowserWorkspace.clearWritingDraft(fullCaptureLease);fullCaptureLease=null;composerControls?.update();}},
-    onSignOut:async()=>{await request('/auth/logout',{method:'POST',body:{}});state.outboxFlushing?.controller?.abort();state.epoch++;recordTrash.reset();clearInterval(refreshTimer);state.runTimers.forEach(clearTimeout);state.runTimers.clear();clearSelectedFiles();discardVoice();state.user=null;state.records=[];state.messages=[];state.chatToolRuns=[];state.contexts=[];state.queued=[];api.bindUser(null);const prior=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void prior?.dispose();authGate();}});
+    onSignOut:async()=>{await request('/auth/logout',{method:'POST',body:{}});state.outboxFlushing?.controller?.abort();state.epoch++;recordTrash.reset();clearInterval(refreshTimer);state.runTimers.forEach(clearTimeout);state.runTimers.clear();clearSelectedFiles();discardVoice();state.user=null;state.recordWork=[];state.records=[];state.messages=[];state.chatToolRuns=[];state.contexts=[];state.queued=[];api.bindUser(null);const prior=sharedBrowserWorkspace;sharedBrowserWorkspace=null;void prior?.dispose();authGate();}});
   return sharedBrowserWorkspace;
 }
 function inlineEditor(){
@@ -265,7 +267,7 @@ function authGate(message = '', unavailable = false) {
   clearInterval(refreshTimer); clearTimeout(searchTimer);
   state.runTimers.forEach(clearTimeout); state.runTimers.clear();
   clearSelectedFiles(); discardVoice();
-  state.user = null; state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = [];
+  state.user = null; state.recordWork=[];state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = [];
   state.captureMutation = null; state.messageMutation = null;
   onboardingGuide?.dispose(); onboardingGuide = null;
   connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
@@ -489,7 +491,7 @@ async function openSession(result) {
   recordWork?.dispose(); recordWork = null;
   state.saving = false; state.sending = false;
   const epoch = state.epoch;
-  capabilitySession = { epoch, pending: null, onboardingRead: null, ready: null, touched: false, initialViewSettled: false, guideOpened: false, acknowledgedRecordID: null, configurationFailed: false, configurationPending: false, configurationController: null };
+  capabilitySession = { epoch, pending: null, onboardingRead: null, ready: null, touched: false, acknowledgedRecordID: null, configurationFailed: false, configurationPending: false, configurationController: null };
   onboardingGuide?.dispose(); onboardingGuide = null;
   connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
   conversationDrafts.clear(); state.conversationID = null; state.primaryConversationID = null; state.conversationAgentID = 'tormie'; state.conversationName = 'Tormie'; state.messageAnchor = null;
@@ -500,7 +502,7 @@ async function openSession(result) {
   if (!state.user) { await boot(); return; }
   api.bindUser(state.user.id);
   clearSelectedFiles(); discardVoice();
-  state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
+  state.recordWork=[];state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
   state.onboarding = null; state.chatToolRuns = [];
   if (epoch !== state.epoch) return;
   shell();
@@ -544,6 +546,17 @@ function mountLegacyAssistant(epoch) {
 }
 function attachSharedEntrances() {
   if (!sharedWorkspaceAvailable(state.config) || !$('#captureForm')) return;
+  if(state.config.capabilities?.conversation_context_management && $('#application').dataset.sharedNavigation!=='true'){
+    $('#application').dataset.sharedNavigation='true';
+    const session=capabilitySession;
+    if(session && !session.touched && !$('#chatInput')?.value){
+      workspaceLayout?.setView('records',{focus:false});
+      if(new URLSearchParams(location.search).get('view')==='chat')queueMicrotask(()=>{
+        if(currentCapabilities(session) && !session.touched)void openCommonWorkspace('conversation',{daily:true});
+      });
+    }
+    cardWorkspace?.update();
+  }
   const entrances=[['#conversationButton','conversation'], ['#accountButton','settings']];
   if(state.config.capabilities?.shared_agent_conversation===true)for(const selector of ['[data-card-nav="conversation"]','[data-workspace-view="chat"]','[data-workspace-view="split"]'])entrances.push([selector,'conversation']);
   for (const [selector, page] of entrances) {
@@ -551,6 +564,15 @@ function attachSharedEntrances() {
     if (!entrance || entrance.dataset.sharedEntrance === 'true') continue;
     entrance.dataset.sharedEntrance = 'true';
     entrance.addEventListener('click', event => { event.preventDefault(); event.stopImmediatePropagation(); void openCommonWorkspace(page); }, true);
+  }
+  const searchButton=$('#searchRecordsButton');
+  if(searchButton && !searchButton.dataset.sharedSearch){
+    searchButton.dataset.sharedSearch='true';
+    searchButton.addEventListener('click',event=>{
+      if(!document.querySelector('.desktop-workspace-dialog[open]'))return;
+      event.preventDefault();event.stopImmediatePropagation();
+      void commonWorkspace().close().then(()=>{cardWorkspace?.sidebar.dismiss();workspaceLayout?.setView('records',{focus:false});$('#application').dataset.notesSearchOpen='true';$('#queryInput')?.focus();}).catch(error=>notice(error.message));
+    },true);
   }
   if ($('#full-note-capture')) return;
   const tools = document.createElement('div'); tools.className = 'shared-workspace-entrances';
@@ -574,7 +596,7 @@ function mountLegacyGuide(session) {
   if (onboardingGuide || !state.onboarding || !currentCapabilities(session)) return;
   const isCurrent = () => currentCapabilities(session);
   onboardingGuide = mountOnboarding({ root: $('#application'), progress: state.onboarding, request, isCurrent,
-    focusOnMount: !session.touched && !hasWorkspaceDrafts(),
+    focusOnMount: false,
     onProgress: progress => { state.onboarding = progress; if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || progress.status === 'active'; },
     onView: view => { workspaceLayout?.setView(view, { focus: false }); quietWorkspace?.update(); cardWorkspace?.update(); },
     onSaved: () => loadRecords(),
@@ -582,9 +604,6 @@ function mountLegacyGuide(session) {
     onConnections: connections ? () => connections.open() : null
   });
   if (session.acknowledgedRecordID) void onboardingGuide.recordSaved(session.acknowledgedRecordID);
-}
-function hasWorkspaceDrafts() {
-  return !!($('#captureInput')?.value || $('#chatInput')?.value || state.contexts.length || selectedMedia.length || voiceBlob || mediaRecorder || state.saving || state.sending || state.transcribing || retainedCardDrafts.size || state.queued.length);
 }
 async function attachWorkspaceCapabilities(epoch) {
   const session = capabilitySession;
@@ -608,18 +627,7 @@ async function attachWorkspaceCapabilities(epoch) {
       if (!isCurrent() || !$('#workspace')) return;
       $('#lateOnboardingRecovery')?.remove();
       if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents').children.length;
-      const automaticEntry = state.onboarding?.status === 'active' && !session.touched && !session.hasLayoutPreference && !hasWorkspaceDrafts();
-      if (!session.initialViewSettled) {
-        session.initialViewSettled = true;
-        // Only untouched first-use entry chooses Chat. Late discovery must not
-        // replace layout listeners, a chosen surface, focus or reading position.
-        if (automaticEntry) {
-          workspaceLayout?.setView('chat', { focus: false }); quietWorkspace?.update(); cardWorkspace?.update();
-        }
-      }
-      if (sharedWorkspaceAvailable(state.config)) {
-        if (automaticEntry && !session.guideOpened) { session.guideOpened = true; await openCommonWorkspace('onboarding'); }
-      } else mountLegacyGuide(session);
+      if(!sharedWorkspaceAvailable(state.config))mountLegacyGuide(session);
     } catch (error) {
       if (!isCurrent() || !$('#workspace') || $('#lateOnboardingRecovery')) return;
       const recovery = document.createElement('section'); recovery.id = 'lateOnboardingRecovery';
@@ -645,12 +653,12 @@ function enhanceWorkspace() {
   composerControls?.dispose();
   cardWorkspace = mountCardWorkspace({
     root: $('#application'), getState: () => state,
-    onRecords:()=>{workspaceLayout?.setView('records',{focus:false});clearTimeout(searchTimer);state.tag='';state.tagReturn=null;state.query='';state.cursor=null;state.previous=[];$('#queryInput').value='';$('#clearSearch').hidden=true;void loadRecords(null);cardWorkspace?.update();},
-    onConversation:()=>{if(!switchConversation())return;void loadMessages(null,{around:null});workspaceLayout?.openConversation(true);quietWorkspace?.update();cardWorkspace?.update();},
+    onRecords:()=>{if(document.querySelector('.desktop-workspace-dialog[open]')){void commonWorkspace().close();return;}workspaceLayout?.setView('records',{focus:false});clearTimeout(searchTimer);state.tag='';state.tagReturn=null;state.query='';state.cursor=null;state.previous=[];$('#queryInput').value='';$('#clearSearch').hidden=true;void loadRecords(null);cardWorkspace?.update();},
+    onConversation:()=>{if(sharedWorkspaceAvailable(state.config))return openCommonWorkspace('conversation');if(!switchConversation())return;void loadMessages(null,{around:null});workspaceLayout?.openConversation(true);quietWorkspace?.update();cardWorkspace?.update();},
     request, onSelectTag:selectTagPath,onAgent:()=>openCommonWorkspace('agent'),onError:error=>notice(error.message),
     onAccount: account,
     onOriginal: (id,snapshot) => openOriginal(id,snapshot?version(snapshot):undefined),
-    onReference: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
+    onReference: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if(record && state.config.capabilities?.conversation_context_management)return openCommonWorkspace('conversation',{card:{record_id:recordID(record),version:version(record),coordinate:bodyIsDerivedTranscript(record)?'derived_transcript':'original_text',quote:text(record)}});if(record)referenceRecord(record); },
     onEdit:editCard,onTrash:()=>recordTrash.open(),
     onCardAction:async(action,record,context)=>{if(!context.isCurrent())return;const source={record_id:recordID(record),version:version(record),quote:text(record)};if(action==='delete'){if(inlineEditor().isEditing(recordID(record)))throw new Error('Save or discard this note’s edit before deleting it.');return recordTrash.remove(record);}if(action==='annotate')return openCommonWorkspace('annotation',{source});if(action==='reminder')return openCommonWorkspace('records',{source,reminder:true});throw new Error('This action is unavailable in this workspace.');},
     onShare: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { assets: record.assets, derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },
@@ -667,7 +675,7 @@ function enhanceWorkspace() {
   composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => mediaRecorder, getSelectedMedia: () => selectedMedia });
   $('#captureStatus').textContent = '';
   const captureOwner=state.epoch,captureInput=$('#captureInput'),captureHost=commonWorkspace();let captureRevision=0;
-  captureInput.addEventListener('input',()=>{if(captureOwner!==state.epoch||!captureInput.isConnected||sharedBrowserWorkspace!==captureHost)return;captureRevision++;void captureHost.keepWritingDraft(captureInput.value);});
+  captureInput.addEventListener('input',()=>{if(captureOwner!==state.epoch||!captureInput.isConnected||sharedBrowserWorkspace!==captureHost)return;captureRevision++;clearPreviousCaptureStatus();void captureHost.keepWritingDraft(captureInput.value);});
   const restoredRevision = captureRevision;
   const restoredCapture = !captureInput.value ? captureHost.restoreWritingDraft().then(saved=>{if(saved&&captureOwner===state.epoch&&restoredRevision===captureRevision&&!captureInput.value&&captureInput.isConnected){captureInput.value=saved.text||'';composerControls?.update();cardWorkspace?.update();}}).catch(error=>notice(error.message)) : Promise.resolve();
   const restoredEdits = captureHost.recoverCardDrafts().then(records=>{if(captureOwner!==state.epoch||sharedBrowserWorkspace!==captureHost)return;for(const record of records)retainedCardDrafts.set(record.id,record);renderRecords();}).catch(error=>notice(error.message));
@@ -698,7 +706,7 @@ function shell() {
   recordWork?.dispose(); recordWork = null;
   cardWorkspace?.dispose(); cardWorkspace = null;
   workspaceLayout?.dispose();
-  $('#application').className = 'connected-workspace';
+  $('#application').className = 'connected-workspace';delete $('#application').dataset.sharedNavigation;delete $('#application').dataset.notesSearchOpen;
   $('#application').removeAttribute('role');
   $('#application').innerHTML = `<header class="toolbar">
     <button id="accountButton" class="profile-button" aria-label="Open account"><img class="tormie-app-icon" src="/design/assets/tormie/app-icon.png" alt="" width="30" height="30"><span class="tormie-wordmark">Tormie</span><span class="caret">⌄</span></button>
@@ -741,8 +749,6 @@ function shell() {
   // Unknown capabilities use the verified account's preference immediately;
   // retained older services with a known no-guide config keep their legacy key.
   const accountID = state.config.capabilities?.onboarding || (!state.config.auth && !state.config.providers) ? state.user.id : null;
-  const preferenceKey = 'tormie:workspace-layout:v1' + (accountID ? ':' + encodeURIComponent(accountID) : '');
-  try { capabilitySession.hasLayoutPreference = ['records', 'split', 'chat'].includes(JSON.parse(sessionStorage.getItem(preferenceKey))?.view); } catch { capabilitySession.hasLayoutPreference = false; }
   workspaceLayout = mountWorkspaceLayout({ root: $('#application'), accountID, entryView: new URLSearchParams(location.search).get('view') === 'chat' ? 'chat' : null });
   const session = capabilitySession;
   for (const event of ['pointerdown', 'keydown', 'input', 'wheel']) $('#workspace').addEventListener(event, () => { if (currentCapabilities(session)) session.touched = true; }, { capture: true, passive: true });
@@ -761,7 +767,7 @@ async function request(path, options) {
     if ((error.status === 401 || (error.status === 409 && ['user_context_required', 'user_context_mismatch'].includes(error.code))) && state.user && epoch === state.epoch) {
       clearInterval(refreshTimer);
       state.epoch++;recordTrash.reset();
-      state.user = null; state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = [];
+      state.user = null; state.recordWork=[];state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = [];
       // Keep unsaved words reachable in this tab while reauthentication happens.
       const capture = $('#captureInput')?.value || '', chat = $('#chatInput')?.value || '';
       authGate(error.status === 409 ? 'The signed-in account changed. Sign in again before continuing. Queued originals remain with their original account.' : 'Your session ended. Sign in to continue.');
@@ -805,6 +811,7 @@ async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
     clearIssue($('#recordsError'));
     if (changed || !$('#recordList').children.length) renderRecords();
     recordWork?.refresh();
+    if(state.config.capabilities?.conversation_contexts && incoming.length)void refreshRecordWork(incoming,generation,state.epoch);
     setStatus('Up to date');
     return true;
   } catch (error) {
@@ -816,6 +823,13 @@ async function loadRecords(cursor = state.cursor, { silent = false } = {}) {
     setStatus('Records did not refresh'); return false;
   }
   finally { if (generation === state.request) { state.busy = false; $('#recordList')?.removeAttribute('aria-busy'); } }
+}
+async function refreshRecordWork(records,generation,epoch){
+  try{
+    const {work}=await request('/record-work?record_ids='+records.map(recordID).join(','));
+    if(state.request!==generation || state.epoch!==epoch || !Array.isArray(work))return;
+    if(JSON.stringify(state.recordWork)!==JSON.stringify(work)){state.recordWork=work;renderRecords();}
+  }catch{/* An unavailable work preview must not block reading the originals. */}
 }
 function recordExcerpt(value, limit = 220) {
   const original = String(value || '');
@@ -869,8 +883,10 @@ function renderRecords() {
     const preview = long ? content.slice(0, 600).split('\n').slice(0, 6).join('\n') + '…' : content;
     const assets = recordAssets(record);
     const attachments = assets.length ? `<ul class="record-attachments" aria-label="Original attachments">${assets.filter(asset=>!String(asset.mime_type||asset.mime||'').startsWith('audio/')).map(asset => `<li><button type="button" class="record-file-open" data-original="${token(recordID(record))}" aria-label="Inspect attachment: ${esc(recordAssetName(asset, record))}"><span class="record-file-name">${esc(recordAssetName(asset, record))}</span><span class="record-file-type">${esc(recordAssetType(asset, record))}</span></button></li>`).join('')}</ul>` : record.kind === 'audio' ? '<span class="record-origin">Original audio</span>' : '';
+    const work=(state.recordWork||[]).filter(row=>row.record_id===recordID(record));
+    const related=work.map(row=>`<section class="record-work" aria-label="Note work"><small>${row.agent_id==='tormie'?'Tormie':esc(row.agent_name||'Agent')} · ${row.kind==='feedback'?'Brief reply':'Discussion'} · ${esc(row.status)}${row.version!==version(record)?' · based on an earlier version':''}</small>${row.text?'<p>'+esc(row.text)+'</p>':''}<button type="button" data-note-work="${token(row.run_id)}">${row.status==='complete'?'Read result':'Inspect'}</button><button type="button" data-work-discuss="${token(row.run_id)}">Discuss</button></section>`).join('');
     const editing=webInlineEditor?.isEditing(recordID(record));
-    return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div><div data-record-work="${token(recordID(record))}"></div>`});
+    return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div>${related}<div data-record-work="${token(recordID(record))}"></div>`});
   }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`);
   voiceRecords.sync($('#recordList'),visibleRecords);
   const paged = state.records.length && (state.previous.length || state.nextCursor);
@@ -879,6 +895,10 @@ function renderRecords() {
   if ($('#newerPage')) $('#newerPage').onclick = () => pageRecords('newer');
   if ($('#olderPage')) $('#olderPage').onclick = () => pageRecords('older');
   document.querySelectorAll('[data-original]').forEach(button => button.onclick = () => openOriginal(button.dataset.original));
+  for(const button of document.querySelectorAll('[data-note-work],[data-work-discuss]'))button.onclick=()=>{
+    const work=state.recordWork?.find(row=>row.run_id===(button.dataset.noteWork||button.dataset.workDiscuss));
+    if(work)void openCommonWorkspace('conversation',workTarget(work,!!button.dataset.noteWork));
+  };
   webInlineEditor?.attach();$('#recordScroller').scrollTop=readingTop;
   cardWorkspace?.update(); recordWork?.update();
   performance.measure('tormie:records:render', { start, end: performance.now() });
@@ -1106,6 +1126,7 @@ function selectSharingMessages(firstID) {
 function mediaKind(mime = '') { return mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'file'; }
 function selectFiles(files) {
   if (selectedMedia.length + files.length > 20) { notice('Choose up to 20 original files for one note.'); return; }
+  if(files.length)clearPreviousCaptureStatus();
   for (const file of files) selectedMedia.push({ id: crypto.randomUUID(), key: crypto.randomUUID(), filename: file.name, mime: file.type || 'application/octet-stream', blob: file, url: URL.createObjectURL(file) });
   renderSelectedFiles();
 }
@@ -1119,6 +1140,11 @@ function renderSelectedFiles() {
   $('#attachmentPreview').innerHTML = selectedMedia.map(item => `<div class="selected-file" data-selected-file="${token(item.id)}">${/^image\/(png|jpeg|webp|gif)$/.test(item.mime) ? `<img src="${esc(item.url)}" alt="Selected original image" loading="lazy">` : ''}<div><strong>${esc(item.filename)}</strong><span class="muted">Original ${esc(mediaKind(item.mime))} · ${formatFileSize(item.blob.size)} · not saved</span><a href="${esc(item.url)}" download="${esc(item.filename)}">Download original file</a></div><button type="button" class="quiet-button" data-remove-file="${token(item.id)}">Remove</button></div>`).join('');
   document.querySelectorAll('[data-remove-file]').forEach(button => button.onclick = () => { const item = selectedMedia.find(entry => entry.id === button.dataset.removeFile); if (item) URL.revokeObjectURL(item.url); selectedMedia = selectedMedia.filter(entry => entry.id !== button.dataset.removeFile); renderSelectedFiles(); });
   composerControls?.update();
+}
+function clearPreviousCaptureStatus(){
+  if($('#application')?.dataset.sharedNavigation!=='true')return;
+  state.lastCapturedId=null;
+  if($('#captureStatus'))$('#captureStatus').replaceChildren();
 }
 async function saveCapture() {
   if (state.saving || state.transcribing || !state.user || mediaRecorder?.state === 'recording') return;
@@ -1145,7 +1171,8 @@ async function saveCapture() {
     state.lastCapturedId = mutation.id;
     if ($('#captureInput').value === original&&(!draftLease||captureHost.ownsWritingDraft(draftLease))){$('#captureInput').value='';if(draftLease)void captureHost.clearWritingDraft(draftLease);}
     discardVoice(); clearSelectedFiles(); state.captureMutation = null;
-    $('#captureStatus').textContent = 'Saved on this device · queued for sync.';
+    if($('#application').dataset.sharedNavigation==='true' && $('#captureInput').value)clearPreviousCaptureStatus();
+    else $('#captureStatus').textContent = 'Saved on this device · queued for sync.';
     companionPose('liveCaptureCompanion', 'saved', { motion: 'once', resetAfter: 1700 });
     await refreshOutbox();
     if (['captureInput', 'saveCapture'].includes(document.activeElement?.id) || document.activeElement === document.body) $('#captureInput')?.focus({ preventScroll: true });
@@ -1214,6 +1241,8 @@ function watchRun(run, attempts = 0, origin = {}) {
   if (!run.conversation_id || !currentConversation || run.conversation_id === currentConversation) {if(chatTools)chatTools.update(run);else assistantChat?.updateRun(run);}
   recordWork?.track(run, origin);
   const feedback = origin.kind === 'capture';
+  if(feedback && ['complete','failed','cancelled'].includes(run.status) && state.config.capabilities?.conversation_contexts && state.records.length)
+    void refreshRecordWork(state.records,state.request,epoch);
   function status(message, viewResponse = false) {
     if (state.epoch !== epoch) return;
     if (!feedback) {
@@ -1225,6 +1254,12 @@ function watchRun(run, attempts = 0, origin = {}) {
     if (viewResponse) {
       $('#captureStatus').insertAdjacentHTML('beforeend', ' <button type="button" class="quiet-button" id="viewCaptureResponse">View response</button>');
       $('#viewCaptureResponse').onclick = async () => {
+        if(state.config.capabilities?.conversation_contexts){
+          const result=await request('/record-work?record_ids='+origin.recordId);
+          const work=result.work.find(row=>row.run_id===run.id);
+          if(work && state.epoch===epoch)await openCommonWorkspace('conversation',workTarget(work));
+          return;
+        }
         await openWorkConversation({ run, message: { id: run.message_id, conversation_id: run.conversation_id } });
       };
     }
@@ -1437,7 +1472,7 @@ function account(options={}) {
   };
   $('#signOut').onclick = async () => {
     await sharedBrowserWorkspace?.prepareBoundary(); $('#signOut').disabled = true;
-    try { await request('/auth/logout', { method: 'POST', body: {} }); state.outboxFlushing?.controller?.abort(); clearSelectedFiles(); state.epoch++;recordTrash.reset(); clearInterval(refreshTimer); state.runTimers.forEach(clearTimeout); state.runTimers.clear(); discardVoice(); state.user = null; state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = []; state.captureMutation = null; state.messageMutation = null; api.csrf = ''; $('#accountDialog').close(); authGate(); }
+    try { await request('/auth/logout', { method: 'POST', body: {} }); state.outboxFlushing?.controller?.abort(); clearSelectedFiles(); state.epoch++;recordTrash.reset(); clearInterval(refreshTimer); state.runTimers.forEach(clearTimeout); state.runTimers.clear(); discardVoice(); state.user = null; state.recordWork=[];state.records = []; state.messages = []; state.chatToolRuns = []; state.contexts = []; state.queued = []; state.captureMutation = null; state.messageMutation = null; api.csrf = ''; $('#accountDialog').close(); authGate(); }
     catch (error) { if ($('#accountError')) { $('#accountError').hidden = false; $('#accountError').textContent = error.message; $('#signOut').disabled = false; } }
   };
 }
@@ -1509,7 +1544,7 @@ async function recordVoice() {
       composerControls?.update();
     };
     mediaRecorder.onerror = () => { companionPose('liveCaptureCompanion', 'idle'); mediaStream.getTracks().forEach(track => track.stop()); notice('Recording stopped unexpectedly. Check the preview before saving.'); };
-    mediaRecorder.start(1000); companionPose('liveCaptureCompanion', 'listening', { motion: 'once' }); $('#voiceButton').textContent = 'Stop recording'; $('#saveCapture').disabled = true;
+    mediaRecorder.start(1000); clearPreviousCaptureStatus(); companionPose('liveCaptureCompanion', 'listening', { motion: 'once' }); $('#voiceButton').textContent = 'Stop recording'; $('#saveCapture').disabled = true;
     $('#captureStatus').textContent = 'Recording · microphone active. Stop to review before saving.';
     composerControls?.update();
   } catch { notice('Microphone access did not start. You can write a note instead.'); }

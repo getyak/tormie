@@ -84,7 +84,7 @@ export function replaceConnectionDiscovery(store,id,result) {
  return row;
 }
 export function disconnectConnection(store,id) {
- const row=findConnection(store,id);if(['workspace','cards'].includes(row.kind))fail('Built-in connections are managed on each Agent.');
+ const row=findConnection(store,id);if(['workspace','cards','history'].includes(row.kind))fail('Built-in connections are managed on each Agent.');
  row.status='disconnected';row.tools=[];row.generation++;row.updatedAt=stamp();row.error=null;return row;
 }
 export function setAgentCapabilities(store,id,input) {

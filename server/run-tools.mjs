@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { emailReviewDigest, confirmEmailReview } from './gmail.mjs';
 import { Fault, fail } from './store.mjs';
+import { unique } from '../packages/conversation-tools/contract.mjs';
+import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
 
@@ -12,7 +14,7 @@ const MAX_CALLS = 8;
 const MAX_TOOLS = 8;
 export const searchTool = { type: 'function', function: { name: 'search_tools', description: 'Find relevant available tools for Agent discovery and delegation, public web research, cards, or services connected to this Agent. This only discovers tools; it never executes them or grants permission. Unconfigured abilities are not returned.', parameters: { type: 'object', properties: { query: { type: 'string', maxLength: 500 }, limit: { type: 'integer', minimum: 1, maximum: 5 } }, required: ['query'], additionalProperties: false } } };
 export function publicToolRequests(input) {
-  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review }) => ({ id, connection_id, service, tool, arguments: args, status, ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
+  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, evidence_withheld }) => ({ id, connection_id, service, tool, arguments: args, status, ...(evidence_withheld?{evidence_withheld:true}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
 }
 function assistantToolTurn(calls, text) {
   const reasoning = calls.reasoning_content;
@@ -42,6 +44,17 @@ function interruptible(promise, signal) {
     Promise.resolve(promise).then(result => { signal.removeEventListener('abort', abort); resolve(result); }, error => { signal.removeEventListener('abort', abort); reject(error); });
   });
 }
+// A local collection receipt is authoritative even if the later model-evidence
+// checks fail. Never send the withheld result to the next provider turn.
+function confirmWithheldSave(service,row,request) {
+  if(request.connection_id!==CARD_CONNECTION_ID ||
+    !service.cardTools?.hasCommittedSave(row.user_id,request.tool,`${row.id}:${request.id}`,request.arguments))return false;
+  request.status='complete';
+  request.evidence_withheld=true;
+  delete request.result;
+  delete request.error;
+  return true;
+}
 export class RunTools {
   constructor(service, row, input) {
     this.service = service; this.row = row; this.input = input;
@@ -64,6 +77,11 @@ export class RunTools {
     s.sources(row, input);
   }
   policy(request) {
+    if(request.connection_id===CONVERSATION_CONNECTION_ID){
+      const policy=this.service.conversationTools.toolPolicy(this.row.user_id,this.input.agent_id,request.tool,this.input.conversation_tool_grant);
+      if(request.generation!==policy.generation||request.schema_hash!==policy.schema_hash)fail(409,'tool_permission_changed','Conversation access changed.');
+      return policy;
+    }
     const adapter = this.adapter(request.connection_id);
     if (['tormie-agents', 'tormie-web'].includes(request.connection_id)) {
       if (!adapter) fail(403, 'tool_unavailable', 'This built-in tool is unavailable.');
@@ -94,6 +112,11 @@ export class RunTools {
     return [searchTool, ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
   }
   validateEvidence() {
+    for(const item of this.state.tools.filter(tool=>tool.connection_id===CONVERSATION_CONNECTION_ID))this.policy({...item,tool:item.name});
+    for(const request of this.state.requests.filter(request=>request.connection_id===CONVERSATION_CONNECTION_ID)){
+      this.policy(request);
+      if(request.status==='complete')this.service.conversationTools.evidence.validate(this.row.user_id,resultReferences(request.result),undefined,this.input);
+    }
     const cards = this.state.tools.filter(tool => tool.connection_id === CARD_CONNECTION_ID);
     const requests = this.state.requests.filter(request => request.connection_id === CARD_CONNECTION_ID);
     if (!cards.length && !requests.length) return;
@@ -142,7 +165,8 @@ export class RunTools {
         Promise.resolve(this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, limit, this.input.card_tool_grant) || []),
         this.input.builtin_tools_only ? Promise.resolve([]) : this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, limit),
       ]),signal);
-      const found = [...agents, ...web, ...cards, ...(Array.isArray(connected) ? connected : [])];
+      const history=this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,args.query,limit,this.input.conversation_tool_grant);
+      const found = [...agents,...web,...history,...cards, ...(Array.isArray(connected) ? connected : [])];
       if (signal.aborted || !this.service.current(this.row)) return false;
       this.authorize();
       const selected = [];
@@ -163,7 +187,7 @@ export class RunTools {
     const request = { id: randomUUID(), call_id: call.id, connection_id: tool.connection_id, service: tool.service, tool: tool.name, arguments: args, generation: tool.generation, schema_hash: tool.schema_hash, status: 'awaiting_approval' };
     const policy = this.policy(request);
     if (policy.grant_revision !== undefined) request.grant_revision = policy.grant_revision;
-    if (tool.connection_id !== CARD_CONNECTION_ID && !this.adapter(tool.connection_id) && this.service.connections.reviewTool) {
+    if (![CARD_CONNECTION_ID,CONVERSATION_CONNECTION_ID].includes(tool.connection_id) && !this.adapter(tool.connection_id) && this.service.connections.reviewTool) {
       const review = await this.service.connections.reviewTool(this.row.user_id, this.input.agent_id || 'tormie', tool.connection_id, tool.name, structuredClone(args));
       if (review) request.review = review;
       this.authorize(); this.policy(request);
@@ -189,12 +213,19 @@ export class RunTools {
     // A revoked automatic grant must become a visible request again.
     if (request.automatic && (!policy.auto_approved || policy.requires_confirmation)) { request.status = 'awaiting_approval'; delete request.automatic; this.persist('awaiting_approval'); return; }
     if (signal.aborted || !this.service.current(this.row)) return;
-    request.status = 'dispatching'; this.persist();
     try {
-      const firstParty = request.connection_id === CARD_CONNECTION_ID;
+      const history=request.connection_id===CONVERSATION_CONNECTION_ID;
+      const firstParty = history||request.connection_id === CARD_CONNECTION_ID;
       const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true, reviewed_call: { run_id: this.row.id, request_id: request.id }, check_context: () => { this.authorize(); this.policy(request); } };
       const adapter = this.adapter(request.connection_id);
-      const result = await interruptible(adapter
+      if(request.connection_id===CARD_CONNECTION_ID){
+        const explicit=this.service.cardTools.retainedSources(this.row.user_id,request.arguments);
+        this.service.requireAllowed(this.input,explicit);
+      }
+      request.status='dispatching';this.persist();
+      const result = await interruptible(history
+        ? this.service.conversationTools.execute(this.row.user_id,request.tool,invocation.arguments,{generation:request.generation,context:this.input,fence:{conversation_id:this.row.conversation_id,sequence:this.input.message_sequence}})
+        : adapter
         ? adapter.invokeTool({ ...invocation, runId: this.row.id, approved: request.automatic !== true })
         : firstParty
         ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, approved: request.status === 'dispatching' && request.automatic !== true })
@@ -209,13 +240,34 @@ export class RunTools {
         return;
       }
       if (firstParty && bytes(result) > cardToolBudget(request.tool)) fail(502, 'card_output_budget', 'The card tool exceeded its structural output budget.');
+      if(history)this.service.admitConversationResult(this.row,this.input,result,request.tool);
+      if(request.connection_id===CARD_CONNECTION_ID&&result?.isError!==true){
+        const sources=this.service.cardTools.retainedSources(this.row.user_id,request.arguments,result);
+        this.service.requireAllowed(this.input,sources);
+        this.input.card_record_sources=unique([...(this.input.card_record_sources||[]),...sources]);
+      }
       request.result = firstParty ? result : boundedResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
       if(result?.isError === true)request.error = 'The service reported that this tool operation failed.';
       this.state.turns.push(quotedResult(request)); this.persist();
     } catch (error) {
       if (!this.service.current(this.row)) return;
+      if(confirmWithheldSave(this.service,this.row,request)){
+        this.persist();
+        if(['context_revision_conflict','context_evidence_excluded','source_unavailable'].includes(error.code))throw error;
+        fail(409,'tool_evidence_withheld','The reviewed collection was saved. Its result is no longer eligible for this reply.');
+      }
+      if([CONVERSATION_CONNECTION_ID,CARD_CONNECTION_ID].includes(request.connection_id) &&
+        ['context_revision_conflict','context_evidence_excluded','source_unavailable'].includes(error.code)){
+        request.status='failed';request.error=error.message;this.persist();throw error;
+      }
+      if(request.connection_id===CONVERSATION_CONNECTION_ID&&error instanceof Fault){
+        request.status='failed';request.error='Conversation evidence could not be read with the current access.';
+        this.state.turns.push(quotedResult(request));this.persist();
+        if([401,403,409].includes(error.status))throw error;
+        return;
+      }
       if ((request.connection_id === CARD_CONNECTION_ID || this.adapter(request.connection_id)) && error instanceof Fault) {
-        request.status = 'failed'; request.error = error.message;
+        request.status = 'failed'; request.error = 'The card tool could not complete under its current source and access limits.';
         request.result = { error: { code: error.code, message: request.error } };
         this.state.turns.push(quotedResult(request)); this.persist(); return;
       }
@@ -228,6 +280,20 @@ export class RunTools {
     }
   }
 }
+function expireApproval(service,row,input,error){
+  for(const request of input.tool_state.requests){
+    if(request.status!=='awaiting_approval')continue;
+    request.status='cancelled';
+    request.error='The conversation context changed before this tool was dispatched.';
+  }
+  input.tool_state.resume=false;
+  const outcome={code:error.code,message:error.message,retryable:false};
+  service.store.db.prepare("UPDATE runs SET input=?,status='failed',lease=NULL,error=?,partial_text='',updated_at=? WHERE id=? AND user_id=? AND status='awaiting_approval'")
+    .run(JSON.stringify(input),JSON.stringify(outcome),stamp(),row.id,row.user_id);
+  const run=service.get(row.user_id,row.id);
+  service.store.event(row.user_id,'run',row.id,run);
+  return run;
+}
 export function decideRunTool(service, user, runID, requestID, approved, key, sessionHash, confirmation) {
   if (typeof approved !== 'boolean') fail(400, 'invalid_tool_decision', 'Choose approve or decline for this tool request.');
   const before = service.owned(user, runID), input = JSON.parse(before.input);
@@ -237,13 +303,20 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   runtime.authorizeActor(sessionHash);
   const request = runtime.state.requests.find(item => item.id === requestID);
   if (!request) fail(404, 'not_found', 'Tool request not found.');
-  let canResume = true, confirmedDigest;
-  if (approved) {
-    runtime.authorize(sessionHash);
-    if (runtime.policy(request).requires_confirmation) confirmedDigest = confirmEmailReview(request.review, confirmation);
+  let canResume=true,changedContext,confirmedDigest;
+  try {runtime.authorize(sessionHash);if(approved && runtime.policy(request).requires_confirmation)confirmedDigest=confirmEmailReview(request.review,confirmation);}
+  catch(error){
+    if(error.code==='context_revision_conflict')changedContext=error;
+    else if(approved)throw error;
+    else canResume=false;
   }
-  else { try { runtime.authorize(sessionHash); } catch { canResume = false; } }
-  const result = service.store.receipt(user, `run-tool:${runID}:${requestID}`, key, { approved, ...(confirmedDigest ? { confirmation } : {}) }, () => {
+  const expired=before.status==='failed' && request.status==='cancelled' && JSON.parse(before.error||'{}').code==='context_revision_conflict';
+  if(changedContext && !expired && !(before.status==='awaiting_approval' && request.status==='awaiting_approval'))
+    fail(409,'context_revision_conflict',changedContext.message);
+  const result = service.store.receipt(user, `run-tool:${runID}:${requestID}`, key, { approved,...(confirmedDigest?{confirmation}:{}) }, () => {
+    if(changedContext){
+      return expired?service.get(user,runID):expireApproval(service,before,input,changedContext);
+    }
     if (request.status !== 'awaiting_approval') {
       if ((approved && ['approved', 'dispatching', 'waiting_for_agent', 'complete'].includes(request.status)) || (!approved && ['denied','cancelled'].includes(request.status))) return service.get(user, runID);
       fail(409, 'tool_already_decided', 'This tool request has already been decided.');
@@ -259,10 +332,18 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   });
   service.wake(); return result;
 }
-export function reconcileToolDispatch(input) {
-  let uncertain = false;
-  for (const request of input.tool_state?.requests || []) if (request.status === 'dispatching') { request.status = 'uncertain'; request.error = 'The service stopped before its external outcome could be confirmed.'; uncertain = true; }
-  return uncertain;
+export function reconcileToolDispatch(service,row,input,uncertainMessage='The service stopped before its external outcome could be confirmed.') {
+  let outcome=null;
+  for(const request of input.tool_state?.requests||[]){
+    if(request.status!=='dispatching')continue;
+    if(confirmWithheldSave(service,row,request)){
+      outcome??={code:'tool_evidence_withheld',message:'The reviewed collection was saved. Its result was interrupted before use in this reply.',retryable:false};
+    }else{
+      request.status='uncertain';request.error=uncertainMessage;
+      outcome={code:'tool_outcome_uncertain',message:uncertainMessage,retryable:false};
+    }
+  }
+  return outcome;
 }
 
 // Suspended runs own no worker, so no execution callback can notice that their
@@ -272,16 +353,26 @@ export function reconcileOrphanToolRuns(service) {
   service.store.transaction(() => {
     for (const row of service.store.db.prepare("SELECT * FROM runs WHERE status IN ('pending','awaiting_approval','waiting_for_agent')").all()) {
       const input = JSON.parse(row.input);
+      if(row.status==='awaiting_approval' && input.tool_state?.requests?.length){
+        try{service.checkContextRevision(row,input);}
+        catch(error){
+          if(error.code!=='context_revision_conflict')throw error;
+          expireApproval(service,row,input,error);continue;
+        }
+      }
       if (input.tools_authorized !== true || activeToolSession(service, row.user_id, input.tool_session_hash)) continue;
-      reconcileToolDispatch(input);
+      const interrupted=reconcileToolDispatch(service,row,input);
       const uncertain = (input.tool_state?.requests || []).some(request => request.status === 'uncertain');
       for (const request of input.tool_state?.requests || []) if (['awaiting_approval','approved','waiting_for_agent'].includes(request.status)) {
         request.status = 'cancelled'; request.error = 'The authorizing sign-in expired before this tool was dispatched.';
       }
       if (input.tool_state) input.tool_state.resume = false;
       const initial = !(input.tool_state?.requests || []).length;
-      const error = uncertain ? JSON.stringify({ code:'tool_outcome_uncertain',message:'The external tool outcome is uncertain. Inspect the service before requesting another call.',retryable:false }) : initial ? JSON.stringify({ code:'tool_session_expired',message:'The sign-in authorizing connected tools expired. Send a new request after signing in.',retryable:false }) : null;
-      service.store.db.prepare("UPDATE runs SET input=?,status=?,lease=NULL,error=?,partial_text='',updated_at=? WHERE id=? AND status IN ('pending','awaiting_approval','waiting_for_agent')").run(JSON.stringify(input),uncertain || initial ? 'failed' : 'cancelled',error,stamp(),row.id);
+      let outcome=interrupted;
+      if(uncertain)outcome={code:'tool_outcome_uncertain',message:'The external tool outcome is uncertain. Inspect the service before requesting another call.',retryable:false};
+      else if(initial)outcome={code:'tool_session_expired',message:'The sign-in authorizing connected tools expired. Send a new request after signing in.',retryable:false};
+      service.store.db.prepare("UPDATE runs SET input=?,status=?,lease=NULL,error=?,partial_text='',updated_at=? WHERE id=? AND status IN ('pending','awaiting_approval','waiting_for_agent')")
+        .run(JSON.stringify(input),outcome?'failed':'cancelled',outcome?JSON.stringify(outcome):null,stamp(),row.id);
       service.store.event(row.user_id,'run',row.id,service.get(row.user_id,row.id));
     }
   });

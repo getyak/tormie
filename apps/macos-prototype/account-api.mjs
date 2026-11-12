@@ -9,6 +9,9 @@ const routes = [
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
   ['GET', /^records\/trash$/],
   ['POST', new RegExp(`^records/${uuid}/restore$`, 'i')],
+  ['GET', /^record-work$/], ['GET', /^conversations\/card-context$/],
+  ['GET|PATCH', new RegExp(`^conversations/${uuid}(?:/context)?$`, 'i')],
+  ['GET', new RegExp(`^messages/${uuid}/(?:inspection|memory)$`, 'i')],
   ['GET', /^records$/], ['PUT', /^onboarding$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],
@@ -46,8 +49,9 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   const query = separator < 0 ? '' : path.slice(separator + 1);
   if (!routes.some(([methods, expression]) => methods.split('|').includes(method) && expression.test(pathname))) throw fail('This shared account route is unavailable.', 404);
   const params = new URLSearchParams(query), seen = new Set();
+  const contextParams=pathname==='conversations/card-context'?['record_id','version','coordinate','space_version']:pathname==='conversations'?['view','archived','activity']:pathname==='record-work'?['record_ids']:[];
   for (const [name] of params) {
-    if (!['limit','cursor','q','tag','conversation_id','agent_id','before','after','unattached','start','end'].includes(name) || seen.has(name)) throw fail('This account query is unavailable.');
+    if (![...contextParams,'limit','cursor','q','tag','conversation_id','agent_id','before','after','unattached','start','end'].includes(name) || seen.has(name)) throw fail('This account query is unavailable.');
     seen.add(name);
   }
   if(params.has('start')||params.has('end')){

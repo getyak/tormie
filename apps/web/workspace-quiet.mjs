@@ -14,7 +14,7 @@ export function mountQuietWorkspace({ root = document, clearSearch = () => {} } 
 
   function update() {
     if (persistentSearch && search) search.hidden = false;
-    searchButton?.setAttribute('aria-expanded', String(!search?.hidden && !records?.hidden));
+    searchButton?.setAttribute('aria-expanded', String(!search?.hidden && !records?.hidden && (root.dataset?.sharedNavigation!=='true'||root.dataset.notesSearchOpen==='true')));
   }
   function closeOptions({ restoreFocus = false } = {}) {
     if (!options?.open) return;
@@ -23,6 +23,7 @@ export function mountQuietWorkspace({ root = document, clearSearch = () => {} } 
     if (restoreFocus || focusInside) summary?.focus({ preventScroll: true });
   }
   function revealSearch({ switchSurface = true } = {}) {
+    if(root.dataset?.sharedNavigation==='true')root.dataset.notesSearchOpen='true';
     closeOptions();
     if (switchSurface && records?.hidden) doc.dispatchEvent(new Event('tormie:browse-records'));
     search.hidden = false;
@@ -31,11 +32,12 @@ export function mountQuietWorkspace({ root = document, clearSearch = () => {} } 
   }
   function closeSearch() {
     // Clearing also cancels a pending query, so a dismissed filter cannot reappear.
+    if(root.dataset?.sharedNavigation==='true')delete root.dataset.notesSearchOpen;
     clearSearch();
     query.value = '';
     search.hidden = !persistentSearch;
     update();
-    (persistentSearch ? query : searchButton)?.focus({ preventScroll: true });
+    (persistentSearch && root.dataset?.sharedNavigation!=='true' ? query : searchButton)?.focus({ preventScroll: true });
   }
   function modalOpen() {
     return !!doc.querySelector('dialog[open], [role="dialog"][aria-modal="true"]');

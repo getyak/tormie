@@ -176,10 +176,10 @@ test('recipient pills switch exact rich Markdown without touching repeated liter
   await page.locator('.mention-option[data-id="tormie"]').click();
   assert.match(await editor.innerText(),/A thought for @Tormie Keep the original\. Literal @Pi stays\./);
   assert.equal(await page.locator('#capture-routing .mention-recipient-name').innerText(),'Tormie');
-  assert.equal(await page.locator('.agent-nav.recipient-current').getAttribute('data-id'),'tormie');
+  assert.equal(await pill.getAttribute('data-id'),'tormie');
   assert.equal(requests.length,0);
   await screenshot(page,'agent-selected-refined');
-  assert.equal(await page.locator('.agent-nav.recipient-current').getAttribute('data-id'),'tormie');
+  assert.equal(await pill.getAttribute('data-id'),'tormie');
   // Undo is still an editor action; body formatting and original whitespace are
   // not reconstructed through setValue when the selected token changes.
   await page.locator('[data-action="save-record"]').click();await page.waitForFunction(()=>document.querySelector('[data-action="save-record"]')?.disabled);
