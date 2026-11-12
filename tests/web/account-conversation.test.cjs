@@ -347,3 +347,25 @@ test('peer updates preserve a reading anchor and never detach an unchanged media
  await page.getByText('Second peer arrival',{exact:true}).waitFor({state:'attached',timeout:5500});
  const result=await page.evaluate(()=>({removedMedia,anchorDelta:Math.abs(readerRow.getBoundingClientRect().top-readerTop)}));assert.equal(result.removedMedia,false);assert.ok(result.anchorDelta<2,JSON.stringify(result));
 });
+
+test('a failed message from another conversation leaves the current editor status and draft intact',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+   const otherCID=crypto.randomUUID();
+   await delivery.enqueueMessage({body:{text:'Synthetic pending elsewhere',conversation_id:otherCID}});
+   delivery.dispose();
+   const respond=request;
+   window.request=async(path,opts)=>{
+     if(path==='/messages'&&opts?.body?.conversation_id===otherCID)throw Object.assign(Error('Other conversation unavailable'),{status:409,code:'context_revision_conflict'});
+     return respond(path,opts);
+   };
+   await makeChat().open();
+ });
+ await page.getByLabel('Message',{exact:true}).fill('Keep this draft');
+ await page.getByText('Draft kept on this device · not sent.').waitFor();
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await page.waitForFunction(async()=>(await drafts.read('workspace-delivery-v1')).items[0]?.status==='failed');
+ assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Keep this draft');
+ assert.equal(await page.locator('.conversation-status').innerText(),'Draft kept on this device · not sent.');
+ assert.equal(await page.locator('.conversation-pending').count(),0);
+});
