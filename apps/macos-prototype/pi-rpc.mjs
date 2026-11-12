@@ -4,6 +4,10 @@ import { join, delimiter } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 
+// Loading a selected tool extension can take longer than an ordinary RPC on a
+// busy Mac. Keep initialization bounded without changing command/model budgets.
+export const PI_INITIALIZATION_TIMEOUT_MS = 90000;
+
 export function findPi() {
   const candidates = [process.env.TORMIE_PI_BIN, ...String(process.env.PATH || '').split(delimiter).map(dir => join(dir, 'pi')), join(homedir(), '.local/bin/pi'), '/opt/homebrew/bin/pi'];
   return candidates.find(path => path && existsSync(path)) || null;

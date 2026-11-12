@@ -45,6 +45,10 @@ struct CaptureDraftEditor: View {
   @State private var sending = false
   @State private var error: String?
   @Environment(\.dismiss) private var dismiss
+  private var sendDisabledReason: String? {
+    guard case .message(let message) = selection else { return nil }
+    return store.messageRecoveryDisabledReason(message, text: text)
+  }
   init(store: WorkspaceStore, selection: CaptureEditSelection) {
     self.store = store; self.selection = selection; _text = State(initialValue: selection.text)
   }
@@ -70,6 +74,7 @@ struct CaptureDraftEditor: View {
           }
           TextEditor(text: $text).font(.body).frame(minHeight: 160).scrollContentBackground(.hidden)
             .accessibilityLabel("Capture draft").accessibilityIdentifier("capture-edit-text")
+          if let sendDisabledReason { Text(sendDisabledReason).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("capture-edit-send-unavailable") }
           if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }.padding(20).disabled(sending)
       }.navigationTitle("Edit before sending").navigationBarTitleDisplayMode(.inline)
@@ -89,7 +94,7 @@ struct CaptureDraftEditor: View {
                 sending = false
                 if saved { dismiss() } else { error = "Your original is still here. Try sending again." }
               }
-            }.disabled(sending || text.utf8.count > 256_000).accessibilityIdentifier("capture-edit-send")
+            }.disabled(sending || text.utf8.count > 256_000 || sendDisabledReason != nil).accessibilityIdentifier("capture-edit-send")
           }
         }
     }.task {

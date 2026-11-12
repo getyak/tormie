@@ -48,7 +48,7 @@ export class CLIHarness {
   }
   this.starting=false;
   if(this.stopping||this.closed){await this.cleanup();this.emit({type:'message_end',message:{role:'assistant',content:[],stopReason:'aborted'}});this.emit({type:'agent_settled'});return {};}
-  let buffer='',size=0,text='',confirmed=false,failure=false,finished=false,timer;
+  let buffer='',size=0,text='',confirmed=false,failure=false,protocolError=false,finished=false,timer;
   let resolveSettled;this.settled=new Promise(resolve=>resolveSettled=resolve);
   const child=this.child=spawn(this.executable,args,{cwd:this.kind==='codex'?this.runtime:this.workspace,env,shell:false,detached:process.platform!=='win32',stdio:['pipe','pipe','pipe']});
   const finish=async code=>{
@@ -56,15 +56,18 @@ export class CLIHarness {
    if(text.trim()&&this.broker){try{await this.broker({operation:'context-check',runId:this.runId});}catch{failure=true;text='';}}
    if(this.broker&&text)this.emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:text}});
    this.endTools();await this.cleanup();this.child=null;
-   const stopReason=this.stopping?'aborted':!failure&&code===0&&confirmed&&text.trim()?'stop':'error';
+   const stopReason=this.stopping?'aborted':!failure&&!protocolError&&code===0&&confirmed&&text.trim()?'stop':'error';
    if(stopReason==='stop')this.messages=[...history,{role:'assistant',text}];
    this.emit({type:'message_end',message:{role:'assistant',content:[{type:'text',text}],stopReason}});this.emit({type:'agent_settled'});resolveSettled();
   };
   const consume=event=>{
    if(this.kind==='codex'){
     if(event.type==='item.completed'&&event.item?.type==='agent_message'){text+=(text?'\n\n':'')+event.item.text;if(!this.broker)this.emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:(text===event.item.text?'':'\n\n')+event.item.text}});}
-    if(event.type==='turn.completed')confirmed=true;
-    if(['error','turn.failed'].includes(event.type))failure=true;
+    // Codex also emits error events while reconnecting. Final completion can
+    // recover those warnings; terminal turns and adapter limits stay failed.
+    if(event.type==='turn.completed'){confirmed=true;protocolError=false;}
+    if(event.type==='error')protocolError=true;
+    if(event.type==='turn.failed')failure=true;
    }else{
     const delta=event.type==='stream_event'&&event.event?.type==='content_block_delta'&&event.event.delta?.type==='text_delta'?event.event.delta.text:null;
     if(delta){text+=delta;this.emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta}});}

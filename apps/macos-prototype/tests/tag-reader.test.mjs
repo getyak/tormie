@@ -10,3 +10,41 @@ test('signed-out, invalid query and malformed catalog never dispatch or expose u
 test('a tag response started before remote deletion cannot resurrect an original or clear its conflict',async()=>{
  for(const pending of [false,true]){const f=fixture(),call=f.account.signedInRequest;f.store.data.cloudSync={cursor:'1'};f.store.data.records=[{id,version:2,text:'Saved original',versions:[],...(pending?{pendingEdit:{text:'Unsent local edit',status:'pending'}}:{})}];f.account.signedInRequest=async path=>{const response=await call(path);f.store.data.cloudSync.cursor='2';if(pending){f.store.data.records[0].remoteDeleted=true;f.store.data.records[0].pendingEdit.status='conflict';}else f.store.data.records=[];return response;};await assert.rejects(readTagPage({...f,tag:'#Work '}),{status:409});assert.equal(f.store.data.records.length,pending?1:0);if(pending){assert.equal(f.store.data.records[0].remoteDeleted,true);assert.equal(f.store.data.records[0].pendingEdit.text,'Unsent local edit');}assert.equal(f.account.saved,undefined);}
 });
+
+function exampleFixture(){
+ const f=fixture();delete f.store.data.owner;
+ Object.assign(f.account,{status:'demo',session:null,store:null,current(epoch,store=this.store){return epoch===this.epoch&&store===this.store;}});
+ return f;
+}
+test('example tags filter original text and slash descendants without a signed-in service',async()=>{
+ const f=exampleFixture();
+ f.store.data.records=[
+  {id:'one',version:1,text:'Read a book #QA/Reading',createdAt:'2026-11-11T00:00:00Z'},
+  {id:'two',version:1,text:'Bring a notebook #QA/Reading/Notes',createdAt:'2026-11-10T00:00:00Z'},
+  {id:'other',version:1,text:'Different tag #QA/ReadingList',createdAt:'2026-11-09T00:00:00Z'},
+  {id:'url',version:1,text:'https://example.invalid/#QA/Reading',createdAt:'2026-11-08T00:00:00Z'},
+  {id:'hidden',version:1,text:'Deleted #QA/Reading',createdAt:'2026-11-07T00:00:00Z'}
+ ];f.store.data.cardState={deleted:{hidden:{}}};
+ const before=structuredClone(f.store.data);
+ const catalog=await readTagCatalog(f);
+ assert.equal(catalog.tags.find(tag=>tag.path==='#QA').count,3);
+ assert.equal(catalog.tags.find(tag=>tag.path==='#QA/Reading').count,2);
+ assert.equal(catalog.tags.find(tag=>tag.path==='#QA/Reading/Notes').parent,'#QA/Reading');
+ const page=await readTagPage({...f,tag:'#QA/Reading'});
+ assert.deepEqual(page.records.map(record=>record.id),['one','two']);
+ assert.equal(page.total,2);assert.equal(page.next_cursor,null);
+ assert.deepEqual((await readTagPage({...f,tag:'#QA/Reading',query:'NOTEBOOK'})).records.map(record=>record.id),['two']);
+ assert.deepEqual(f.calls,[]);assert.deepEqual(f.store.data,before);
+});
+
+test('example tag continuation rejects changed filters, retired workspaces and account caches',async()=>{
+ const f=exampleFixture();f.store.data.records=Array.from({length:65},(_,index)=>({id:'example-'+index,version:1,text:'Example #qa/reading',createdAt:'2026-11-11T00:00:00Z'}));
+ const first=await readTagPage({...f,tag:'#qa'});assert.equal(first.records.length,60);assert.equal(first.total,65);assert.ok(first.next_cursor);
+ const second=await readTagPage({...f,tag:'#qa',cursor:first.next_cursor});assert.equal(second.records.length,5);assert.equal(second.next_cursor,null);
+ assert.equal(new Set([...first.records,...second.records].map(record=>record.id)).size,65);
+ await assert.rejects(readTagPage({...f,tag:'#qa',query:'changed',cursor:first.next_cursor}));
+ f.store.data.records.pop();await assert.rejects(readTagPage({...f,tag:'#qa',cursor:first.next_cursor}));
+ f.account.epoch++;await assert.rejects(readTagCatalog(f));
+ f.epoch=f.account.epoch;f.store.data.owner={id:user};await assert.rejects(readTagCatalog(f));
+ assert.deepEqual(f.calls,[]);
+});

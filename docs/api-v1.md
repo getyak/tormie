@@ -211,3 +211,9 @@ Each entry contains an opaque random UUID `id`, `client`, `platform`, nullable `
 `DELETE /auth/devices/:id` revokes one owned other session. It is safe to retry, returns 404 for an unknown/other-account ID and 409 for the current device; use the existing local sign-out for that device. `POST /auth/devices/sign-out-others` returns `{ok:true,revoked:number}` and keeps the caller's session. Both require interactive authority, preserve owner-bound local originals and never revoke API tokens.
 
 First-party clients send `X-Tormie-Client: macos|ios|ipados`; browser labels are inferred from a bounded user agent. These labels are hints, not authentication. Legacy details remain unknown until observed. Credential refresh preserves the metadata ID and original sign-in time. See [implementation and verification](devices-2026-11-12.md).
+
+## Remote Mac conversations
+
+Interactive `GET /conversation-agents` combines editable account Agents with same-account registered Mac contacts. Mac entries have a stable UUID, `location: "mac"`, `host_name`, `status` and `last_seen_at`; `/agents` remains the cloud configuration directory. Existing `/agents/:id/conversation`, `/messages` and `/runs/:id` routes carry shared remote histories and terminal replies. Remote sending requires `request_ai:true`, bounded text and explicit text quotes; media analysis and attachment forwarding are rejected.
+
+Host registration accepts a durable `installation_id` distinct from its session-bound `host_id`. `POST /agent-hosts/:id/chats/claim` leases one admitted remote turn; `POST /agent-hosts/:id/chats/:task/result` confirms its bounded outcome. Heartbeats include stop requests from either task ledger. Rebinding the same installation preserves contact identity and retains unresolved execution slots until their old leases are drained. A late or invalidated outcome can acknowledge stopping without inserting a reply. See [implementation and delivery](mobile-local-agents-2026-11-12.md).

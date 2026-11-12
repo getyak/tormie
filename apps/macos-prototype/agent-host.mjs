@@ -6,14 +6,14 @@ const boundedText=(value,limit)=>{let result=String(value||'');while(Buffer.byte
 
 /** Outbound, account-bound adapter. Its native credential never enters Pi. */
 export class AgentHost {
-  constructor({account,getStore,getHost,admit,cancel,now=()=>Date.now(),pollMs=2000}) {
-    Object.assign(this,{account,getStore,getHost,admit,cancel,now,pollMs});
+  constructor({account,getStore,getHost,getHarnesses,admit,admitChat,cancel,now=()=>Date.now(),pollMs=2000}) {
+    Object.assign(this,{account,getStore,getHost,getHarnesses,admit,admitChat,cancel,now,pollMs});
     this.registered=null;this.lastHeartbeat=0;this.fingerprint='';this.busy=false;this.closed=false;
   }
   current(store,epoch){return !this.closed&&this.account.status==='signed_in'&&this.account.store===store&&this.account.current(epoch,store);}
+  ready(kind){const harness=this.getHarnesses?.().find(item=>item.kind===kind);return harness?harness.connected===true:kind==='pi'&&this.getHost().connected===true;}
   metadata(store){
-    const ready=this.getHost().connected===true;
-    return store.data.agents.filter(x=>x.kind==='pi').map(agent=>({id:agent.id,name:agent.name,revision:agent.revision,enabled:agent.enabled===true,ready,busy:store.data.runs.some(run=>run.agentId===agent.id&&active.has(run.status))}));
+    return store.data.agents.filter(x=>['pi','codex','claude'].includes(x.kind)).map(agent=>({id:agent.id,name:agent.name,kind:agent.kind,revision:agent.revision,enabled:agent.enabled===true,ready:this.ready(agent.kind),busy:store.data.runs.some(run=>run.agentId===agent.id&&active.has(run.status))}));
   }
   start(){if(this.timer||this.closed)return;this.timer=setInterval(()=>{void this.tick();},this.pollMs);this.timer.unref?.();void this.tick();}
   close(){this.closed=true;clearInterval(this.timer);this.timer=null;}
@@ -22,13 +22,13 @@ export class AgentHost {
     const store=this.getStore(),epoch=this.account.epoch;if(!this.current(store,epoch)||store.data.agentHostRevoked)return;
     this.busy=true;
     try{
-      store.data.agentHostID ||= randomUUID();store.data.agentTaskReceipts ||= {};
+      store.data.agentHostID ||= randomUUID();store.data.agentInstallationID ||= store.data.agentHostID;store.data.agentTaskReceipts ||= {};
       const hostID=store.data.agentHostID,registration=epoch+':'+hostID;
       const request=(suffix,body={})=>this.account.signedInRequest('agent-hosts'+suffix,{method:'POST',body},epoch);
       const agents=this.metadata(store),fingerprint=JSON.stringify(agents);
       let heartbeat;
       if(this.registered!==registration){
-        store.save();await request('',{host_id:hostID,name:'My Mac',agents});
+        store.save();await request('',{host_id:hostID,installation_id:store.data.agentInstallationID,name:'My Mac',agents});
         if(!this.current(store,epoch))return;
         this.registered=registration;this.lastHeartbeat=this.now();this.fingerprint=fingerprint;
       }else if(this.now()-this.lastHeartbeat>=15000||fingerprint!==this.fingerprint||Object.values(store.data.agentTaskReceipts).some(x=>!x.acknowledged)){
@@ -51,9 +51,9 @@ export class AgentHost {
           store.save();
         }
         if(!receipt.result)continue;
-        try{await request('/'+hostID+'/tasks/'+taskID+'/result',receipt.result);}
+        try{await request('/'+hostID+'/'+(receipt.transport==='chat'?'chats':'tasks')+'/'+taskID+'/result',receipt.result);}
         catch(error){
-          if(!['task_outcome_closed','task_outcome_expired'].includes(error.code))throw error;
+          if(receipt.transport==='chat'||!['task_outcome_closed','task_outcome_expired'].includes(error.code))throw error;
           const remote=await this.account.signedInRequest('agent-delegations/'+taskID,{},epoch);
           if(!['complete','failed','cancelled','uncertain'].includes(remote.task?.status))throw error;
           receipt.serverStatus=remote.task.status;
@@ -61,15 +61,19 @@ export class AgentHost {
         if(!this.current(store,epoch))return;
         receipt.acknowledged=true;store.save();
       }
-      if(!this.getHost().connected||store.data.runs.some(run=>run.profile?.kind!=='tormie'&&active.has(run.status))||Object.values(store.data.agentTaskReceipts).some(x=>!x.acknowledged))return;
-      const {task}=await request('/'+hostID+'/claim');if(!task||!this.current(store,epoch))return;
+      if(!agents.some(agent=>agent.enabled&&agent.ready)||store.data.runs.some(run=>run.profile?.kind!=='tormie'&&active.has(run.status))||Object.values(store.data.agentTaskReceipts).some(x=>!x.acknowledged))return;
+      let task,transport='delegation';
+      if(agents.some(agent=>agent.kind==='pi'&&agent.enabled&&agent.ready))({task}=await request('/'+hostID+'/claim'));
+      if(!this.current(store,epoch))return;
+      if(!task&&this.admitChat){transport='chat';({task}=await request('/'+hostID+'/chats/claim'));}
+      if(!task||!this.current(store,epoch))return;
       if(store.data.agentTaskReceipts[task.id])return;
-      const receipt={lease_id:task.lease_id,runId:null,acknowledged:false};
+      const receipt={lease_id:task.lease_id,transport,runId:null,acknowledged:false};
       store.data.agentTaskReceipts[task.id]=receipt;store.save();
       try{
         const agent=store.data.agents.find(x=>x.id===task.local_agent_id);
-        if(!agent?.enabled||agent.kind!=='pi'||agent.revision!==task.agent_revision)throw Error('Agent setup changed.');
-        const run=this.admit(task,agent,store,epoch);receipt.runId=run.id;store.save();
+        if(!agent?.enabled||!this.ready(agent.kind)||agent.revision!==task.agent_revision||(transport==='delegation'?agent.kind!=='pi':task.transport!=='chat'||!['pi','codex','claude'].includes(agent.kind)))throw Error('Agent setup changed.');
+        const run=(transport==='chat'?this.admitChat:this.admit)(task,agent,store,epoch);receipt.runId=run.id;store.save();
       }catch{
         // Admission may have crossed a local persistence boundary. Preserve the
         // task identity and report uncertainty instead of executing it again.
@@ -79,11 +83,14 @@ export class AgentHost {
       // Authentication and capability errors carry no note or provider output.
       // A later tick retries the persisted result, never the Agent execution.
       if(this.current(store,epoch)&&error.code==='host_session_mismatch'){
-        for(const receipt of Object.values(store.data.agentTaskReceipts||{}))if(!receipt.acknowledged){receipt.retired=true;receipt.acknowledged=true;}
+        const outstanding=new Set(Object.values(store.data.agentTaskReceipts||{}).filter(receipt=>!receipt.acknowledged).map(receipt=>receipt.runId));
+        // The new binding may acknowledge old leases for this installation only
+        // after their local execution stops. Keep every unacknowledged receipt.
         store.data.agentHostID=randomUUID();this.registered=null;store.save();
+        for(const run of store.data.runs.filter(x=>(x.delegation||x.remoteChat||outstanding.has(x.id))&&active.has(x.status))){if(!this.current(store,epoch))return;await this.cancel(run);}
       }else if(this.current(store,epoch)&&error.code==='host_revoked'){
         store.data.agentHostRevoked=true;store.save();
-        for(const run of store.data.runs.filter(x=>x.delegation&&active.has(x.status)))await this.cancel(run);
+        for(const run of store.data.runs.filter(x=>(x.delegation||x.remoteChat)&&active.has(x.status))){if(!this.current(store,epoch))return;await this.cancel(run);}
       }else if([401,403,404,409].includes(error.status))this.registered=null;
     }finally{this.busy=false;}
   }

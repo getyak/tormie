@@ -632,6 +632,7 @@ struct AccountWorkspace: View {
             Button("Switch Agent", systemImage: "person.2") { sheet = .conversationAgents }
               .disabled(!store.canSwitchConversationAgent || chatVoice.active)
             Button("Agent settings", systemImage: "slider.horizontal.3") { sheet = tab == 1 ? store.selectedAgentSettings : .agentSpace("tormie") }
+              .disabled(tab == 1 && store.selectedAgentSettings == nil)
           } label: { Label("Agent", systemImage: "person.crop.circle") }
           Button("App settings", systemImage: "gearshape") { sheet = .settings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
@@ -642,7 +643,8 @@ struct AccountWorkspace: View {
         Button { sheet = .identityButton(onChat: tab == 1) } label: {
           HStack(spacing: 6) {
             ConversationAgentMark(agentID: tab == 1 ? store.selectedConversationAgentID : "tormie",
-              name: tab == 1 ? store.selectedConversationAgentName : "Tormie", size: 22)
+              name: tab == 1 ? store.selectedConversationAgentName : "Tormie", size: 22,
+              muted: tab == 1 && store.selectedConversationAgentIsMac && !store.selectedConversationAvailability.canSend)
             Text(tab == 1 ? store.selectedConversationAgentName : "Tormie")
               .font(.subheadline.weight(.semibold)).lineLimit(1)
               .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -1139,11 +1141,22 @@ struct LiveConversation: View {
     // and inset builders, so native scroll callbacks invalidate its shelf.
     let followsLatest = following
     let showsLatest = latest.visible && !followsLatest
-    return Group {
+    return VStack(spacing:0) {
+      if store.conversationAgents.count > 1 {
+        ConversationAgentStrip(store:store).padding(.top,76).padding(.bottom,6)
+      }
+      Group {
       if preparedOwner == store.identity?.storageKey, preparedOwner != nil {
         ScrollViewReader { proxy in conversationContent(proxy, showsLatest: showsLatest) }
       } else {
         WorkspaceStateView(kind: .loading, title: "Opening your conversation…")
+      }
+      }
+    }.task(id:isActive) {
+      guard isActive else{return}
+      while !Task.isCancelled {
+        store.updateConversationPresence();await store.refreshConversationAgents()
+        do {try await Task.sleep(for:.seconds(8))} catch {return}
       }
     }.task(id: store.identity?.storageKey) {
       let owner = store.identity?.storageKey
@@ -1273,7 +1286,7 @@ struct LiveConversation: View {
         OnboardingGuidance(model: store.onboarding, connectionsAvailable: store.config?.capabilities.mcpConnections == true,
           onCapture: onCapture, onConnections: onConnections)
         }
-        if store.config?.capabilities.ai != true, !store.messages.isEmpty {
+        if !store.selectedConversationAgentIsMac, store.config?.capabilities.ai != true, !store.messages.isEmpty {
           Text("\(store.selectedConversationAgentName) can’t reply right now. Your messages are still saved.")
             .font(.footnote).foregroundStyle(.secondary)
         }
@@ -1306,7 +1319,7 @@ struct LiveConversation: View {
     .environment(\.defaultMinListRowHeight, 0)
     .scrollContentBackground(.hidden)
     .contentMargins(.horizontal, 0, for: .scrollContent)
-    .contentMargins(.top, 76, for: .scrollContent)
+    .contentMargins(.top, store.conversationAgents.count > 1 ? 12:76, for: .scrollContent)
     .contentMargins(.bottom, 0, for: .scrollContent)
     .defaultScrollAnchor(.bottom, for: .alignment)
     .defaultScrollAnchor(nil, for: .sizeChanges)
@@ -1323,8 +1336,8 @@ struct LiveConversation: View {
           VStack(spacing: 12) {
             ConversationAgentMark(agentID: store.selectedConversationAgentID, name: store.selectedConversationAgentName, size: 48)
             Text("Message \(store.selectedConversationAgentName)").font(.title3.weight(.semibold)).foregroundStyle(liveInk)
-            Text(store.config?.capabilities.ai == true ? "Write a thought or ask a question."
-              : "Your messages are saved here. \(store.selectedConversationAgentName) can’t reply right now.")
+            Text(store.conversationSendDisabledReason ?? (store.selectedConversationCanReply ? "Write a thought or ask a question."
+              : "Your messages are saved here. \(store.selectedConversationAgentName) can’t reply right now."))
               .font(.subheadline).foregroundStyle(liveGreen).multilineTextAlignment(.center)
           }.padding(24).allowsHitTesting(false)
         }

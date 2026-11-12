@@ -30,8 +30,9 @@ test('a crash after task receipt persistence reports uncertainty and releases th
  const f=fixture(t);await f.host.tick();const receipt=f.store.data.agentTaskReceipts[f.task.id];receipt.runId=null;f.store.data.runs=[];await f.host.tick();
  assert.equal(f.calls.find(x=>x.path.endsWith('/result')).body.status,'uncertain');assert.equal(receipt.acknowledged,true);assert.equal(f.admitted(),1);
 });
-test('a new sign-in rotates the host binding without re-executing its old tasks',async t=>{
+test('a new sign-in rotates the host binding and acknowledges stopped old tasks without re-execution',async t=>{
  const f=fixture(t);await f.host.tick();const old=f.store.data.agentHostID,request=f.account.signedInRequest;
  f.account.epoch++;f.account.signedInRequest=async(path,options)=>{if(path==='agent-hosts'&&options.body.host_id===old)throw Object.assign(Error('Old session binding'),{status:403,code:'host_session_mismatch'});return request(path,options);};
- await f.host.tick();assert.notEqual(f.store.data.agentHostID,old);assert.equal(f.store.data.agentTaskReceipts[f.task.id].retired,true);assert.equal(f.admitted(),1);
+ await f.host.tick();assert.notEqual(f.store.data.agentHostID,old);assert.equal(f.store.data.agentTaskReceipts[f.task.id].acknowledged,false);assert.equal(f.store.data.runs[0].status,'cancelled');assert.equal(f.admitted(),1);
+ await f.host.tick();assert.equal(f.store.data.agentTaskReceipts[f.task.id].acknowledged,true);const stop=f.calls.find(x=>x.path==='agent-hosts/'+f.store.data.agentHostID+'/tasks/'+f.task.id+'/result');assert.equal(stop.body.status,'cancelled');assert.equal(f.admitted(),1);
 });

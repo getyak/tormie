@@ -417,7 +417,7 @@ function applyVoiceRecord(record){
 }
 function recordsPane() {
   const records=displayedRecords();
-  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${noteFilterMarkup()}${tagNavigation.scopeMarkup()}${captureMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records">No notes in this tag match your search.</div>':''):`<div class="no-records">${app.noteFilterError?`<p>${esc(app.noteFilterError)}</p><button class="text-button" data-action="filter-notes" data-filter="review">Try again</button>`:app.viewRefreshing?'Loading notes…':app.reviewMode?'Nothing needs review.':app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${app.reviewMode&&app.searchNext!=null?'<button class="load-records" data-action="load-records">More notes</button>':''}${recordContinuationMarkup()}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
+  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${noteFilterMarkup()}${tagNavigation.scopeMarkup()}${captureMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list">${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records" role="status" aria-live="polite">No notes in this tag match your search.</div>':''):`<div class="no-records" role="status" aria-live="polite">${app.noteFilterError?`<p>${esc(app.noteFilterError)}</p><button class="text-button" data-action="filter-notes" data-filter="review">Try again</button>`:app.viewRefreshing?'Loading notes…':app.reviewMode?'Nothing needs review.':app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${app.reviewMode&&app.searchNext!=null?'<button class="load-records" data-action="load-records">More notes</button>':''}${recordContinuationMarkup()}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
 
 function activityMarkup(run) {
@@ -680,7 +680,8 @@ function renderModal() {
   } else if (value.type === 'path') {
     title = value.kind === 'folder' ? 'Choose a workspace' : 'Add a Skill'; body = '<p class="muted">' + (native ? 'Choose a path on this Mac.' : 'For browser testing, enter an absolute path on this Mac.') + '</p><input id="local-path" class="field" style="margin-top:20px" value="' + esc(value.pathText || '') + '" placeholder="' + (value.kind === 'folder' ? '/Users/you/Documents/Reading' : '/path/to/SKILL.md') + '">'; footer = button('use-path', 'Use this ' + (value.kind === 'folder' ? 'folder' : 'Skill'), 'primary');
   } else if (value.type === 'account') {
-    title = 'Settings'; body = accountDetails(app.state.account,app.state.preferences,value); footer = app.state.account.status === 'demo' ? button('show-sign-in', 'Sign in', 'primary') : button('sync-now', 'Sync now') + button('sign-out', 'Sign out', 'subtle');
+    const details = app.state.account.status === 'demo' ? {...app.state.account,total:app.state.recordsTotal} : app.state.account;
+    title = 'Settings'; body = accountDetails(details,app.state.preferences,value); footer = app.state.account.status === 'demo' ? button('show-sign-in', 'Sign in', 'primary') : button('sync-now', 'Sync now') + button('sign-out', 'Sign out', 'subtle');
   } else if (value.type === 'host') {
     title = 'On this Mac'; body = harnessCards()+'<div class="detail-row"><label>Connection</label><p>' + (app.state.host.connected ? 'RPC connection checked' : 'Not connected') + '</p></div><div class="detail-row"><label>Pi version</label><p>' + esc(app.state.host.version || 'Not found') + '</p></div><div class="detail-row"><label>Selected model</label><p>' + esc(app.state.host.modelName || 'Unavailable') + '</p></div><p class="helper">Connection checked means Pi responds. A confirmed reply requires a successful model run. Pi replies and files remain local to this workspace.</p>';
     footer = button('discover-again', 'Check connection', 'primary', app.state.host.checking ? 'disabled' : '');
@@ -827,10 +828,9 @@ async function handleCapabilityAction(control) {
 }
 
 function startSetup(existing,kind='pi') {
-  const lastWorkingModel = [...app.state.runs].reverse().find(run => run.status === 'completed' && run.model && app.state.host.models?.some(model=>model.provider===run.model.provider&&model.id===run.model.id))?.model;
+  sidebarLayout.dismiss();
   app.setup = existing ? { kind:existing.kind,agentId: existing.id, name: existing.name, workspace: existing.workspace, workspaceLabel: existing.workspaceLabel, routing: existing.routing, tags: existing.tags.join(' '), instructions: existing.instructions, tools: existing.tools, modelKey: existing.provider + '/' + existing.model, quietPlanning: existing.skills.includes('Quiet planning') } : { name: 'Pi', workspace: '', workspaceLabel: '', routing: 'manual', tags: '', instructions: 'Help me turn thoughts into useful next steps. Use your tools when they help.', tools: ['read', 'write'], quietPlanning: true };
   if(!existing){app.setup.kind=kind;if(kind!=='pi'){app.setup.name=kind==='codex'?'Codex':'Claude Code';app.setup.tools=[];app.setup.quietPlanning=false;}}
-  if (!existing && kind==='pi' && lastWorkingModel) app.setup.modelKey = lastWorkingModel.provider + '/' + lastWorkingModel.id;
   app.page = 'setup'; app.modal = null; render();
 }
 async function inviteAgent(id, again = false, requestText = undefined) {
@@ -928,7 +928,17 @@ document.addEventListener('input', event => {
   if (input.id === 'reply') { updateComposerText('reply',input.value); updateMentionQuery('reply',{text:input.value,caret:input.selectionStart,collapsed:input.selectionStart===input.selectionEnd,inputType:event.inputType,isComposing:event.isComposing}); refreshRouting(); }
   if(input.id==='tag-query'){tagNavigation.setFilter(input.value);return;}
   if (input.id === 'search') {closeNoteFilter();app.noteFilterError=null;searchGeneration++;viewRequest++;app.viewRefreshing=false;app.searchNext=null;recordPageFailure=null;if(tagNavigation.state.scope)tagNavigation.queryChanged(); app.returningQuickRead=false;app.quickReadPosition=null; app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
-  if (input.dataset.setup) { app.setup[input.dataset.setup] = input.value; if (input.dataset.setup === 'name') { $('#preview-name').textContent = input.value || 'Pi'; $('#agent-form [type=submit]').textContent = app.setup.agentId ? 'Save setup' : 'Create ' + (input.value || 'Pi'); $('#agent-form [type=submit]').disabled = !input.value.trim(); } }
+  if (input.dataset.setup) {
+    app.setup[input.dataset.setup] = input.value;
+    if (input.dataset.setup === 'name') {
+      const preview = $('#preview-name'), submit = $('#agent-form [type=submit]');
+      if (preview) preview.textContent = input.value || 'Pi';
+      if (submit) {
+        submit.textContent = app.setup.agentId ? 'Save setup' : 'Create ' + (input.value || 'Agent');
+        submit.disabled = !input.value.trim();
+      }
+    }
+  }
 });
 document.addEventListener('change', event => {
   const input = event.target;

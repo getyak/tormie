@@ -474,3 +474,18 @@ Independent exported-package inspection verified all four bundles as **0.1.25 / 
 Independent Apple readback at **2026-11-12T03:11:28.448Z** confirmed **VALID**, **INTERNAL_ONLY**, unexpired status, exact membership in the existing automatic **Private Preview** group and **IN_BETA_TESTING**. English testing notes exactly match the committed text. The internal audience and private-network requirement remain unchanged; no tester, public link, external beta review or App Store submission was added.
 
 Web and the private shared service are active with the retained resident behavior, verified backup/independent restore, preserved originals/configuration and unchanged independent MCP process. The installed Mac application's device assets and real runtime/secure helper were verified, and its native host is running. Live dedicated-account HTTPS checks passed device, presence, history and targeted sign-out without revoking existing other sessions. These results establish distribution and the stated service/client checks; physical iPhone installation, native device-page interaction, VoiceOver speech, finger/haptic feel and native provider completion remain unverified.
+
+## 0.1.26 Mac Agent conversation publication preparation — November 12, 2026
+
+The owner requested completing the update after the Mac Agent conversation implementation and actual Simulator acceptance. The candidate includes Pi/Codex discovery, native swipe switching with isolated drafts, honest offline states, shared replies and the reviewed capture/recovery/setup corrections. The private service and installed Mac helper are already active as recorded in [the feature delivery](mobile-local-agents-2026-11-12.md).
+
+Fresh GET-only Apple preflight reports 0.1.25 / 1026 as the latest valid internal upload, with no 0.1.26 build and the existing automatic Private Preview group. Version 0.1.26 and build 1027 remain provisional until host-wide exclusive allocation and final absence checks. Publication uses the existing local Mac mini signing/export path and preserves Keychain state, the internal audience and the private-network requirement. No paid hosted runner, external beta review, new tester or App Store submission is included.
+
+
+## 0.1.26 verified Mac Agent conversation publication — November 12, 2026
+
+[PR #63](https://github.com/getyak/tormie/pull/63) merged as `460b36a8d2c2ecbf9e2ddd238319443782d1ee5c`. Its tree matches accepted candidate `6fac908507773403c3bd03782b1313c738bc4489`; local immutable `v0.1.26` identifies **0.1.26 / 1027**. No tag push, hosted runner or paid CI was started.
+
+Local archive/export and independent App/Widget/Share/Watch inspection passed. Apple validation and one upload returned zero errors. GET-only readback at **2026-11-12T08:30:11.086Z** confirmed `VALID`, `INTERNAL_ONLY`, the existing automatic Private Preview group, exact English notes and `IN_BETA_TESTING`. The IPA is 17,771,284 bytes with SHA-256 `2c9fb7397e05e9a052a02734ef0c5e768c3a385b8281dba822305d1655771122`. Existing signing identity/profiles and original Keychain search/lock/file-mode state were retained, without changing login ACLs.
+
+The final full Node/Web run passed 981 of 990 cases with nine conditional skips and zero failures; complete native host, Watch host/device-type, signing and distribution checks passed. Real Simulator fast-swipe/draft/offline acceptance and installed Mac Pi/Codex replies are verified. See [the complete publication record](mobile-agent-publication-2026-11-12.md) for first-run environment failures, source binding, Web delivery and preservation evidence. Physical iPhone acceptance remains separate.

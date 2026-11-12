@@ -178,4 +178,8 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   state = await until(state => state.runs.find(run => run.id === retry.data.runId)?.status === 'completed');
   const altWorkspace = state.agents.find(item => item.id === altId).workspace;
   assert.equal(readFileSync(join(altWorkspace, '.fixture-prompts.log'), 'utf8').trim(), 'fixture-alt', 'Retry must initialize the selected model, never inherit the default after failed setup.');
+  const nextDefault = await request('agents', {name:'Next successful default',tools:[]});
+  assert.equal(nextDefault.data.state.host.model,'fixture-alt');
+  assert.equal(nextDefault.data.state.agents.find(item=>item.id===nextDefault.data.agentId).model,'fixture-alt');
+  assert.equal(nextDefault.data.state.agents.find(item=>item.id===agentId).model,'fixture-model','Existing Agent configurations stay frozen.');
 });

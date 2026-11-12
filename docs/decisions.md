@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-12 — Local Agents on iPhone
+
+The owner approved displaying the configured Mac Agents on iPhone, gray offline states and swipe switching. Implementation uses the existing account-owned conversations and outbound Mac host: stable installation/contact identity, bounded explicit text context, durable execution leases and confirmed replies. Phone chats retain the configured Agent identity/model while executing without local file tools, Skills or MCP grants. Ordinary local histories/files and credentials stay on the Mac. See [design](superpowers/specs/2026-11-12-mobile-local-agents-design.md) and [actual delivery evidence](mobile-local-agents-2026-11-12.md). Native distribution is a separate gate.
+
 ## 2026-11-12 — Shared devices and sign-in activity
 
 The owner requested one device/presence/sign-in page and explicitly selected Web, Mac and iOS together. The implementation adds Devices to existing settings, keeps each app/browser session distinct, uses recent authenticated communication for online state, and confirms remote sign-out while keeping the current session. It does not infer location or fabricate missing legacy metadata. See [implementation and verification](devices-2026-11-12.md). Service deployment and app distribution remain separate.

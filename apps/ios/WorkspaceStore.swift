@@ -107,6 +107,10 @@ private struct SavedVoiceTextKey: Hashable {
   var loadingMessages = false
   private(set) var conversationAgents: [AgentIdentity] = [.init(id: "tormie", name: "Tormie")]
   private(set) var selectedConversationAgentID = "tormie"
+  var selectedConversationAgent: AgentIdentity? {
+    conversationAgents.first { $0.id == selectedConversationAgentID } ?? state?.agentChats?[selectedConversationAgentID]?.agentIdentity
+  }
+  var selectedConversationAgentIsMac: Bool { selectedConversationAgent?.isMac == true }
   var selectedConversationAgentName: String {
     conversationAgents.first { $0.id == selectedConversationAgentID }?.name ?? state?.agentChats?[selectedConversationAgentID]?.agentName ?? (selectedConversationAgentID == "tormie" ? "Tormie" : "Agent")
   }
@@ -117,7 +121,44 @@ private struct SavedVoiceTextKey: Hashable {
   // The composer reports recording/import work that begins before media reaches this store.
   var conversationComposerBusy = false
   private(set) var openingConversationDraft = false
-  var selectedAgentSettings: WorkspaceSheet { .agentSpace(selectedConversationAgentID) }
+  var selectedAgentSettings: WorkspaceSheet? { selectedConversationAgentIsMac ? nil : .agentSpace(selectedConversationAgentID) }
+  private(set) var conversationPresenceNow = Date()
+  private(set) var conversationDirectoryRefreshedAt: Date?
+  private(set) var conversationDirectoryFailed = false
+  func updateConversationPresence(at now: Date = Date()) { conversationPresenceNow = now }
+  func conversationAvailability(_ agent: AgentIdentity) -> ConversationAgentAvailability {
+    agent.availability(at: conversationPresenceNow, directoryRefreshedAt: conversationDirectoryRefreshedAt,
+      directoryFailed: conversationDirectoryFailed)
+  }
+  var selectedConversationAvailability: ConversationAgentAvailability {
+    selectedConversationAgent.map(conversationAvailability) ?? (selectedConversationAgentID == "tormie" ? .online : .unavailable)
+  }
+  var conversationSendDisabledReason: String? {
+    conversationMessageDisabledReason(text: messageDraft, sources: reference.map { [$0] } ?? [],
+      hasAttachments: !chatMedia.isEmpty, analyzeImages: analyzeChatImages)
+  }
+  private func conversationMessageDisabledReason(text: String, sources: [SourceReference], hasAttachments: Bool, analyzeImages: Bool) -> String? {
+    if selectedConversationAgentIsMac {
+      if let reason = selectedConversationAvailability.reason { return reason }
+      if text.utf8.count > 8_000 { return "This Mac message is too long. Split it into smaller messages." }
+      if sources.contains(where: { $0.quote.utf8.count > 16_000 }) { return "This quoted note is too long for a Mac conversation. Choose a shorter excerpt." }
+      if sources.count > 20 || sources.reduce(0, { $0 + $1.quote.utf8.count }) > 32_000 { return "Too much quoted text for one Mac message. Choose fewer excerpts." }
+      if hasAttachments || analyzeImages { return "Mac conversations support text and quoted notes. Remove attachments to send." }
+    } else if selectedConversationAgent == nil, selectedConversationAgentID != "tormie" {
+      return "Refresh Agents before sending to this conversation."
+    }
+    return nil
+  }
+  func messageRecoveryDisabledReason(_ message: QueuedMessage, text: String) -> String? {
+    guard messageBelongsToSelection(message) else { return "Open this Agent’s conversation before sending." }
+    let saved = conversationUnsentMessageDrafts.first { $0.id == message.id } ?? message
+    return conversationMessageDisabledReason(text: text, sources: saved.sources,
+      hasAttachments: !(saved.attachments ?? []).isEmpty, analyzeImages: saved.analyzeImages == true)
+  }
+  var canAttachChatMedia: Bool { !selectedConversationAgentIsMac && config?.capabilities.chatMedia != false }
+  var selectedConversationCanReply: Bool {
+    selectedConversationAgentIsMac ? selectedConversationAvailability.canSend : config?.capabilities.ai == true
+  }
   var canSwitchConversationAgent: Bool {
     activation == nil && !openingConversationDraft && state != nil && session != nil && !changingConversationAgent
       && !conversationComposerBusy && !preparingChatMedia && !savingMessage && committingMessages.isEmpty
@@ -451,6 +492,7 @@ private struct SavedVoiceTextKey: Hashable {
     selectedConversationAgentID = "tormie"
     conversationPresentationKey = UUID().uuidString
     loadingConversationAgents = false; changingConversationAgent = false; conversationAgentError = nil
+    conversationDirectoryRefreshedAt = nil; conversationDirectoryFailed = false; conversationPresenceNow = Date()
     conversationComposerBusy = false
     runAgentIDs = [:]; runConversationIDs = [:]; agentDraftMedia = [:]; conversationHistoryErrors = [:]
     invalidateChatVoice()
@@ -471,8 +513,16 @@ private struct SavedVoiceTextKey: Hashable {
       var seen = Set<String>()
       conversationAgents = agents.filter { ($0.id == "tormie" || UUID(uuidString: $0.id) != nil) && seen.insert($0.id).inserted }
       if !seen.contains("tormie") { conversationAgents.insert(.init(id: "tormie", name: "Tormie"), at: 0) }
+      conversationDirectoryRefreshedAt = Date(); conversationPresenceNow = Date(); conversationDirectoryFailed = false
+      // Retain a selected removed contact for reading, while revoking send.
+      if !seen.contains(selectedConversationAgentID), let saved = state?.agentChats?[selectedConversationAgentID]?.agentIdentity {
+        var unavailable = saved; unavailable.status = "unavailable"; unavailable.lastSeenAt = nil
+        conversationAgents.append(unavailable)
+      }
     } catch {
-      if generation == stamp, directoryRequestID == request, !Task.isCancelled { conversationAgentError = friendly(error) }
+      if generation == stamp, directoryRequestID == request, !Task.isCancelled {
+        conversationAgentError = friendly(error); conversationDirectoryFailed = true; conversationPresenceNow = Date()
+      }
     }
   }
   @discardableResult func selectConversationAgent(_ id: String) async -> Bool {
@@ -539,7 +589,10 @@ private struct SavedVoiceTextKey: Hashable {
     if state?.agentChats?[agentID]?.conversationID != conversationID {
       state?.agentChats?[agentID] = CachedAgentConversation(conversationID: conversationID)
     }
-    if let name = conversationAgents.first(where: { $0.id == agentID })?.name { state?.agentChats?[agentID]?.agentName = name }
+    if let agent = conversationAgents.first(where: { $0.id == agentID }) {
+      state?.agentChats?[agentID]?.agentName = agent.name
+      state?.agentChats?[agentID]?.agentIdentity = agent
+    }
     let values = page.messages.filter { ($0.conversationID == nil || $0.conversationID == conversationID) && ($0.agentID == nil || $0.agentID == agentID) }
     let merged = mergedMessages(existing: conversationMessages(agentID: agentID), incoming: values)
     state?.agentChats?[agentID]?.messages = merged
@@ -714,6 +767,7 @@ private struct SavedVoiceTextKey: Hashable {
     syncPaused = false
     session = next
     state = local
+    conversationAgents += (local.agentChats ?? [:]).values.compactMap(\.agentIdentity).filter { $0.id != "tormie" }
     if let selected = local.selectedConversationAgentID, selected != "tormie", local.agentChats?[selected] != nil {
       selectedConversationAgentID = selected
       conversationPresentationKey = UUID().uuidString
@@ -1323,18 +1377,20 @@ private struct SavedVoiceTextKey: Hashable {
     await flush()
   }
   func sendMessage(undoWindow: TimeInterval? = nil, deliveryInBackground: Bool = false) async {
+    updateConversationPresence()
     guard !savingMessage, !preparingChatMedia, canSendChat else { return }
     let text = messageDraft
     let selectedMedia = chatMedia
     savingMessage = true
     let stamp = generation
-    let selectedReference = reference
+    let originalReference = reference
+    let selectedReference = selectedConversationAgentIsMac ? reference.map { SourceReference(recordID: $0.recordID, version: $0.version, quote: $0.quote) } : reference
     let selectedRevision = referenceSelectionRevision
     let selectedAssets = selectedReference.map { referenceAssets(for: $0) } ?? []
     let shareImages = analyzeChatImages && config?.capabilities.vision == true && selectedMedia.contains( where: { $0.supportsPhotoUnderstanding })
-    let wantsReply = shareImages || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedMedia.contains { !($0.transcript?.text ?? "").isEmpty || $0.transcribeOnSend == true }
+    let wantsReply = shareImages || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (selectedConversationAgentIsMac && selectedReference != nil) || selectedMedia.contains { !($0.transcript?.text ?? "").isEmpty || $0.transcribeOnSend == true }
     let item = QueuedMessage(
-      text: text, sources: selectedReference.map { [$0] } ?? [], requestAI: wantsReply && config?.capabilities.ai == true,
+      text: text, sources: selectedReference.map { [$0] } ?? [], requestAI: wantsReply && selectedConversationCanReply,
       createdAt: Self.timestamp(), attachments: selectedMedia.isEmpty ? nil : selectedMedia, analyzeImages: shareImages,
       notBefore: undoWindow.map { _ in .distantFuture }, agentID: selectedConversationAgentID, conversationID: selectedConversationID)
     committingMessages.insert(item.id)
@@ -1361,7 +1417,7 @@ private struct SavedVoiceTextKey: Hashable {
       analyzeChatImages = false
     }
     scheduleChatDraftSave(immediate: true)
-    if referenceSelectionRevision == selectedRevision, reference == selectedReference {
+    if referenceSelectionRevision == selectedRevision, reference == originalReference {
       clearReference()
     }
     notice = nil
@@ -1389,13 +1445,19 @@ private struct SavedVoiceTextKey: Hashable {
     return message
   }
   func resendMessage(_ draft: QueuedMessage, text: String) async -> Bool {
+    updateConversationPresence()
     guard hasCurrentComposer, let owner = state?.identity, let saved = conversationUnsentMessageDrafts.first(where: { $0.id == draft.id }),
+      conversationMessageDisabledReason(text: text, sources: saved.sources, hasAttachments: !(saved.attachments ?? []).isEmpty, analyzeImages: saved.analyzeImages == true) == nil,
       text.utf8.count <= 256_000, (saved.attachments ?? []).allSatisfy({ $0.owner == owner }),
       (saved.attachments ?? []).allSatisfy({ ($0.transcript?.text.utf8.count ?? 0) <= 256_000 }),
       !committingMessages.contains(draft.id), !pendingMessages.contains(where: { $0.id == draft.id }), !messages.contains(where: { $0.id == draft.id.uuidString.lowercased() }) else { return false }
     let stamp = generation
-    committingMessages.insert(draft.id)
     var message = saved
+    if selectedConversationAgentIsMac {
+      guard (message.attachments ?? []).isEmpty, message.analyzeImages != true else { return false }
+      message.sources = message.sources.map { SourceReference(recordID: $0.recordID, version: $0.version, quote: $0.quote) }
+    }
+    committingMessages.insert(draft.id)
     var stagedCopies: [ChatMediaDraft] = []
     do {
       for index in (message.attachments ?? []).indices {
@@ -1418,7 +1480,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
     message.text = text; message.wireBody = nil; message.notBefore = nil
     let wantsReply = message.analyzeImages == true || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (message.attachments ?? []).contains { !($0.transcript?.text ?? "").isEmpty }
-    message.requestAI = wantsReply && config?.capabilities.ai == true
+    message.requestAI = (wantsReply || (selectedConversationAgentIsMac && !message.sources.isEmpty)) && selectedConversationCanReply
     committingMessages.insert(draft.id)
     state?.pendingMessages.append(message)
     state?.messageDrafts?.removeAll { $0.id == draft.id }
@@ -1631,6 +1693,13 @@ private struct SavedVoiceTextKey: Hashable {
   private func deliverMessage(_ queued: QueuedMessage, client: ServiceClient, generation stamp: UUID) async throws {
     var item = queued
     guard let owner = state?.identity else { throw WorkspaceError.notAuthenticated }
+    let targetIdentity = conversationAgents.first { $0.id == item.agentID } ?? item.agentID.flatMap { state?.agentChats?[$0]?.agentIdentity }
+    if targetIdentity?.isMac == true {
+      guard (item.attachments ?? []).isEmpty, item.analyzeImages != true,
+        item.sources.allSatisfy({ ($0.assets ?? []).isEmpty && $0.viewingAsset == nil }) else {
+        throw WorkspaceError.server("Mac conversations support text and quoted notes. Review this unsent message.")
+      }
+    }
     for index in (item.attachments ?? []).indices {
       guard stamp == generation, state?.identity == owner else { return }
       var media = item.attachments![index]
@@ -1751,7 +1820,7 @@ private struct SavedVoiceTextKey: Hashable {
     let sources = item.sources + (item.attachments ?? []).compactMap(\.source)
     if item.wireBody == nil {
       // Failed ASR never pretends that a model heard an empty original.
-      if item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, item.analyzeImages != true,
+      if item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, item.sources.isEmpty, item.analyzeImages != true,
         !(item.attachments ?? []).contains(where: { !($0.transcript?.text ?? "").isEmpty }) { item.requestAI = false }
       item.wireBody = try client.messageBody(text: item.text, sources: sources, requestAI: item.requestAI, id: item.id, analyzeImages: item.analyzeImages == true, allowReaction: config?.capabilities.messageReactions == true, agentID: item.agentID, conversationID: item.conversationID)
       try await checkpointChatMessage(item)
@@ -2347,8 +2416,8 @@ private struct SavedVoiceTextKey: Hashable {
     } catch { if generation == stamp { self.error = friendly(error) } }
   }
   private func receiveToolRuns(_ runs: [ServiceRun]?, latestPage: Bool = true, agentID: String = "tormie", conversationID: String? = nil) {
-    guard config?.capabilities.chatTools == true, let runs else { return }
-    if latestPage {
+    guard let runs else { return }
+    if latestPage, config?.capabilities.chatTools == true {
       // The service returns a bounded recent run window. Keep that window plus
       // active requests; browsing a long-lived account cannot retain every result.
       let retained = Set(runs.compactMap(\.id)).union(activeRuns)
@@ -2860,7 +2929,7 @@ private struct SavedVoiceTextKey: Hashable {
     return selectedConversationAgentID == "tormie" || selectedConversationID != nil
   }
   var canSendChat: Bool {
-    hasCurrentComposer && chatMedia.allSatisfy { $0.owner == state?.identity } && messageDraft.utf8.count <= 256_000 && (!messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chatMedia.isEmpty || reference != nil)
+    hasCurrentComposer && conversationSendDisabledReason == nil && chatMedia.allSatisfy { $0.owner == state?.identity } && messageDraft.utf8.count <= 256_000 && (!messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chatMedia.isEmpty || reference != nil)
   }
   var chatVoiceContext: ChatVoiceContext? {
     guard hasCurrentComposer, chatVoiceActive, !selectingMessages, activation == nil, let owner = state?.identity, let session, let url = URL(string: serverAddress),
@@ -2870,7 +2939,7 @@ private struct SavedVoiceTextKey: Hashable {
       referenceRevision: referenceSelectionRevision, replyRevision: replySelectionRevision,
       media: chatMedia, analyzeImages: analyzeChatImages)
   }
-  var canRecordChatVoice: Bool { chatVoiceContext != nil && config?.capabilities.chatMedia != false }
+  var canRecordChatVoice: Bool { chatVoiceContext != nil && canAttachChatMedia }
   // Rendering a button must not encode the draft's complete source and media
   // snapshots. Exact byte-bound context is created only for an Emoji action.
   var canUseChatEmoji: Bool {
@@ -2982,7 +3051,7 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   func stageChatMedia(_ url: URL, mime: String, createdAt: String? = nil, timezone: String? = nil, recordingID: UUID? = nil, transcript: ChatTranscript? = nil, transcribe: Bool = false, duration: Double? = nil) async -> Bool {
-    guard hasCurrentComposer, let owner = state?.identity, !preparingChatMedia else { return false }
+    guard hasCurrentComposer, canAttachChatMedia, let owner = state?.identity, !preparingChatMedia else { return false }
     guard chatMedia.count < ChatMediaStore.maximumItems else { composerError = "Attach up to four originals in one message."; return false }
     let stamp = generation, presentation = conversationPresentationKey
     preparingChatMedia = true; composerError = nil
