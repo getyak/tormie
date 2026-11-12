@@ -243,3 +243,30 @@ test('reply language settings save independently of runs and ignore a result fro
  const second=f.get('saveReplyLanguage')('en');f.get('resetWorkspace')(owner('account:b',2).account);const expected=f.app.state;
  finish({...expected,workspaceKey:'account:a',preferences:{replyLanguage:'en'}});await second;assert.equal(f.app.state.workspaceKey,'account:b');assert.equal(f.app.state.preferences?.replyLanguage,undefined);
 });
+
+test('an uncertain note save retries the same intent with its original receipt and separates an authored request',async()=>{
+ const f=mentionSurface(),sent=[];
+ f.app.capture='A synthetic request';f.app.recipient='tormie';
+ f.app.captureEnvelope={recipient_agent_ids:['tormie'],mentions:[],dispatch_mode:'single'};
+ f.get('globalThis').uncertain=input=>{sent.push(structuredClone(input));throw Error('Unconfirmed fixture');};
+ f.get('api=(path,input)=>uncertain(input)');
+ await click(f,'save-record');await click(f,'save-record');
+ f.app.recipient='mentions';await click(f,'save-record');
+ assert.equal(sent.length,3);
+ assert.equal(sent[0].receipt,sent[1].receipt);assert.notEqual(sent[1].receipt,sent[2].receipt);
+ assert.equal(sent[0].capture_intent,'feedback');assert.equal(sent[2].capture_intent,undefined);
+ assert.deepEqual(sent[0].recipient_agent_ids,sent[2].recipient_agent_ids);assert.equal(sent[0].text,sent[2].text);
+});
+
+test('the next visible-note refresh can recover record work after an outage without a sync revision change',async()=>{
+ const f=mentionSurface();
+ f.app.state.account.capabilities={conversation_context_management:true};f.app.state.records=[{id:'visible',cloud:true}];f.app.page='records';
+ const bounds=()=>({top:10,bottom:100}),card={dataset:{record:'visible'},getBoundingClientRect:bounds};
+ f.get('globalThis').viewport={clientHeight:200,getBoundingClientRect:bounds,querySelectorAll:()=>[card]};
+ let calls=0;const work=[{record_id:'visible',run_id:'work',status:'pending'}];
+ f.get('globalThis').readVisible=async ids=>{assert.deepEqual(Array.from(ids),['visible']);if(++calls===1)throw Error('Temporary failure');return {work};};
+ f.get('recordViewport=()=>viewport;accountWorkspace=()=>({recordWork:readVisible})');
+ async function refresh(){f.get('scheduleAccountWork')();await f.frames.shift()();}
+ await refresh();await refresh();await refresh();
+ assert.equal(calls,2);assert.deepEqual(f.get("accountWork.rows.get('visible')"),work);
+});
