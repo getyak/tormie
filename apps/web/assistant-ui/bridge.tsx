@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AssistantRuntimeProvider, useExternalStoreRuntime } from '@assistant-ui/react';
 import { ConversationContext } from './tool-card';
@@ -23,23 +23,23 @@ export function mountAssistantChat({ root, scroller, ...host }: Host & { root: H
   function App() {
     const state = useSyncExternalStore(subscribe, getSnapshot);
     const [latest, setLatest] = useState(false);
-    const [following, setFollowing] = useState(true);
+    const following = useRef(true);
     const onNew = useCallback(async (message: { content: readonly { type: string; text?: string }[] }) => { await host.onSend(message.content.filter(part => part.type === 'text').map(part => part.text || '').join('\n')); }, []);
     const runtime = useExternalStoreRuntime({ messages: toThreadMessages(state), convertMessage: message => message, isRunning: state.runs.some(run => ['pending', 'running', 'dispatching'].includes(run.status)), onNew,
       onRespondToToolApproval: ({ approvalId, approved }) => host.onDecision(approvalId, approved) });
     useEffect(() => {
-      const scroll = () => { const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 72; setFollowing(near); if (near) setLatest(false); };
+      const scroll = () => { const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 72; following.current = near; if (near) setLatest(false); };
       scroller.addEventListener('scroll', scroll, { passive: true });
       return () => scroller.removeEventListener('scroll', scroll);
     }, []);
     useLayoutEffect(() => {
       if (!scroller.clientHeight) return;
-      if (following) scroller.scrollTop = scroller.scrollHeight;
+      if (following.current) scroller.scrollTop = scroller.scrollHeight;
       else setLatest(true);
-    }, [state.messages, state.runs, following]);
+    }, [state.messages, state.runs]);
     // A hidden split pane can reopen without a data update.
-    useEffect(() => { const observer = new ResizeObserver(() => { if (following && scroller.clientHeight) scroller.scrollTop = scroller.scrollHeight; }); observer.observe(scroller); return () => observer.disconnect(); }, [following]);
-    return <AssistantRuntimeProvider runtime={runtime}><ConversationContext.Provider value={{ host, snapshot: state }}><Conversation latest={latest} onLatest={() => { scroller.scrollTop = scroller.scrollHeight; setFollowing(true); setLatest(false); }} /></ConversationContext.Provider></AssistantRuntimeProvider>;
+    useEffect(() => { const observer = new ResizeObserver(() => { if (following.current && scroller.clientHeight) scroller.scrollTop = scroller.scrollHeight; }); observer.observe(scroller); return () => observer.disconnect(); }, []);
+    return <AssistantRuntimeProvider runtime={runtime}><ConversationContext.Provider value={{ host, snapshot: state }}><Conversation latest={latest} onLatest={() => { following.current = true; scroller.scrollTop = scroller.scrollHeight; setLatest(false); }} /></ConversationContext.Provider></AssistantRuntimeProvider>;
   }
   const reactRoot = createRoot(root); reactRoot.render(<App />);
   return {

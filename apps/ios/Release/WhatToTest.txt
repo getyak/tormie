@@ -1,9 +1,10 @@
-Tormie 0.1.24 — Private Preview
+Tormie 0.1.25 — Private Preview
 
-Compact reading and original paragraphs:
-• On Notes, check Chinese and English originals with ordinary line breaks, blank paragraphs, lists and inline formatting. Line breaks must remain visible after expanding or holding a note.
-• Record text uses a 16-point base and follows Dynamic Type. Check ordinary and larger system text, six-line previews, Show More and the full reader.
-• Desktop Web and Mac reading, writing and conversation text use a compact 15-pixel baseline with comfortable line spacing.
-• Original words, versions, attachments, seven-day Trash and existing voice delivery remain intact. Styling must not save an edit or request AI/transcription.
+Devices and recent sign-ins:
+• Open App settings → Devices on iPhone, or Settings → Devices on Web and Mac. Check the current-device marker, application/browser labels, recent activity and sign-in times.
+• Online means the session contacted Tormie within the last two minutes; background sync also counts. Each application or browser sign-in appears separately.
+• Confirm signing out one other device or all other devices. The current session stays signed in, and a revoked device must sign in again. Queued local originals remain recoverable.
+• Review the last 30 days of successful sign-ins, including signed-out sessions. Older details can be unknown.
+• Check large text, narrow windows, refresh/retry and returning after the network is unavailable. Original notes, media and source versions remain intact.
 
 Use synthetic notes for acceptance. Existing Private Preview internal group and private-network service only. No new testers, public link, external review or App Store submission.
