@@ -1,0 +1,61 @@
+const object = value => value && typeof value === 'object' && !Array.isArray(value);
+const array = value => Array.isArray(value) ? value : [];
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function reference(value) {
+  if (!object(value) || !uuid.test(value.record_id || '') || !Number.isSafeInteger(value.version) || value.version < 1) return null;
+  const coordinate = value.coordinate ?? 'original_text';
+  if (!['original_text','derived_transcript'].includes(coordinate) || value.source_hash !== undefined && typeof value.source_hash !== 'string') return null;
+  return { record_id:value.record_id.toLowerCase(),version:value.version,coordinate,...(value.source_hash !== undefined ? {source_hash:value.source_hash} : {}) };
+}
+const key = ref => `${ref.record_id}:${ref.version}:${ref.coordinate}`;
+function resultData(value) {
+  if (typeof value === 'string') { try { value=JSON.parse(value); } catch { return null; } }
+  if (!object(value) || value.isError === true || value.error) return null;
+  let data=value.structuredContent?.data ?? value.structuredContent ?? value;
+  if (Array.isArray(data.content)) {
+    const text=data.content.find(item=>item.type==='text');
+    if (!text) return null;
+    try { data=JSON.parse(text.text); } catch { return null; }
+  }
+  return object(data) && data.isError !== true && !data.error ? data : null;
+}
+function inspectedReferences(name, result) {
+  const data=resultData(result);
+  if (!data) return [];
+  const exact = item => reference({...item.ref,coordinate:item.ref?.coordinate ?? item.coordinate});
+  if (name === 'tormie_notes_read' && typeof data.text === 'string') return [exact(data)].filter(Boolean);
+  if (name === 'tormie_context_build') return array(data.evidence)
+    .filter(item=>object(item) && typeof (item.text ?? item.preview) === 'string').map(exact).filter(Boolean);
+  return [];
+}
+
+/** A service-owned allowlist for inline citations, separate from historical
+ * grounding semantics. Select only already-saved source objects: this neither
+ * expands a quote nor adds a reference/body beyond the message's source limit.
+ * Undefined preserves fallback for legacy replies without known provenance. */
+export function projectCitationSources({sources = [],input,remotePayload,remoteCalls = []} = {}) {
+  if (!object(input)) return undefined;
+  const explicit=[...array(input.sources),...array(input.context_sources)].map(reference).filter(Boolean);
+  const known=input.note_grounding === true || input.remote_chat === true || explicit.length > 0;
+  if (!known) return undefined;
+  const inspected=[...explicit];
+  for (const request of array(input.tool_state?.requests)) {
+    if (!object(request) || request.connection_id !== 'tormie-cards' || request.status !== 'complete') continue;
+    inspected.push(...inspectedReferences(request.tool,request.result));
+  }
+  if (input.remote_chat === true) {
+    // The caller loads this payload and these receipts by the same owner/run.
+    inspected.push(...[...array(remotePayload?.sources),...array(remotePayload?.history).flatMap(message=>array(message?.sources))].map(reference).filter(Boolean));
+    for (const call of array(remoteCalls)) {
+      if (object(call) && call.status === 'complete') inspected.push(...inspectedReferences(call.name,call.result));
+    }
+  }
+  const admitted=new Map();
+  for (const ref of inspected) {
+    const hashes=admitted.get(key(ref)) || new Set();hashes.add(ref.source_hash);admitted.set(key(ref),hashes);
+  }
+  return array(sources).filter(source=>{
+    const ref=reference(source),hashes=ref && admitted.get(key(ref));
+    return hashes && (hashes.has(undefined) || hashes.has(ref.source_hash));
+  });
+}
