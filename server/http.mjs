@@ -25,6 +25,7 @@ import { CardToolRoutes } from './card-tool-routes.mjs';
 import {AgentCollaboration} from './agent-collaboration.mjs';
 import {WebSearchTools} from './web-search.mjs';
 import {collaborationRoute} from './collaboration-http.mjs';
+import {RemoteAgentChat} from './remote-agent-chat.mjs';
 import { requireIdentityContext, assertIdentityEmailIntegrity } from './identity-context.mjs';
 import {TrashCleanupService,TRASH_RETENTION_DAYS} from './record-trash.mjs';
 import { recordReplySummaries, recordReplies } from './record-replies.mjs';
@@ -67,6 +68,8 @@ export function createApplication({ config = configuration(), store = null, fetc
   const spaces = agents.spaces;
   runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, agentTools, webTools });
   agentTools.setRuns(runs);
+  const remoteChat=new RemoteAgentChat({store,agents,hosts:agentTools,runs});
+  agentTools.remoteChat=remoteChat;
   const tasks = new AgentTaskService({store,runs});
   const discoverSharedSignIn = !config.public_url && config.shared_service_url ? sharedSignIn(config.shared_service_url, fetchImpl) : null;
   // Warm only the public configuration while the local preview starts.
@@ -100,7 +103,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   const voiceJobs = new VoiceJobService({ store, recognize });
   const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path });
   const trashCleanup=new TrashCleanupService(store);
-  try { trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); } catch (error) { agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
+  try { trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start(); } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
   const originOf = request => {
     if (config.public_url) return new URL(config.public_url).origin;
     const host = request.headers.host || '127.0.0.1';
@@ -174,7 +177,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -243,7 +246,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (!session) fail(401, 'unauthorized', 'Sign in to continue.');
     renew();
     const user = session.user_id;
-    if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data}))return;
+    if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
     if(await cardTools.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if(await connections.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if (path === '/auth/link/native/complete' && method === 'POST') { sessionOnly(session); return json(response, 200, nativeLinks.complete(session, await data(request), origin)); }
@@ -272,6 +275,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       const result = await feedback.handle(user, input, { key: key(request), surface, api: session.kind === 'api', scopes: session.scopes.filter(value => value !== 'records:read' || request.headers['x-tormie-feedback-source-read'] !== 'no') });
       return json(response, input.action === 'feedback_draft' ? 201 : 200, result);
     }
+    if (path === '/conversation-agents' && method === 'GET') {sessionOnly(session);return json(response,200,{agents:[...agents.list(user),...remoteChat.list(user)]});}
     if (path === '/agents' && method === 'GET') {scope(session,'space:read');return json(response,200,{agents:agents.list(user)});}
     if (path === '/agents' && method === 'POST') {sessionOnly(session);return json(response,201,{agent:agents.create(user,await data(request),key(request))});}
     if(agentPath) {
@@ -428,9 +432,9 @@ export function createApplication({ config = configuration(), store = null, fetc
         // Active approvals remain reachable even after later queue-full failures.
         // Only completed activity has a recent-history limit; both sets stay owned.
         result.runs=store.db.prepare(`SELECT id FROM runs
-          WHERE user_id=? AND conversation_id=? AND json_extract(input,'$.tools_authorized')=1
+          WHERE user_id=? AND conversation_id=? AND (json_extract(input,'$.tools_authorized')=1 OR json_extract(input,'$.remote_chat')=1)
             AND (status IN ('pending','running','awaiting_approval','waiting_for_agent') OR id IN (
-              SELECT id FROM runs WHERE user_id=? AND conversation_id=? AND json_extract(input,'$.tools_authorized')=1
+              SELECT id FROM runs WHERE user_id=? AND conversation_id=? AND (json_extract(input,'$.tools_authorized')=1 OR json_extract(input,'$.remote_chat')=1)
                 AND status NOT IN ('pending','running','awaiting_approval','waiting_for_agent') ORDER BY created_at DESC,rowid DESC LIMIT 20
             )) ORDER BY created_at DESC,rowid DESC`).all(user,conversation.id,user,conversation.id).map(row=>runs.get(user,row.id));
       }
@@ -440,6 +444,11 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false;
       if (input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
+      if(remoteChat.binding(user,input.agent_id)){
+        sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
+        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input));
+        return json(response,201,result);
+      }
       const result = store.receipt(user, 'messages:withrun', key(request), input, () => { const conversation=agents.conversation(user,input.agent_id||'tormie',input.conversation_id); const message = store.insertMessage(user, {...input,conversation_id:conversation.id}); const run = useAI ? runs.insert(user, { kind: 'conversation', agent_id:input.agent_id||'tormie', conversation_id: message.conversation_id, message_id: message.id, sources: message.sources, analyze_images: input.analyze_images === true, allow_reaction: input.allow_reaction === true, tools_authorized: session.kind === 'session' && request.headers['x-tormie-chat-tools'] === '1', builtin_tools_only: input.builtin_tools_only === true, tool_session_hash: session.kind === 'session' ? session.hash : null, tool_origin: origin, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') }) : { id: null, status: 'not_requested' }; return { message, run }; });
       runs.wake(); return json(response, 201, result);
     }
@@ -519,7 +528,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   let closed = false;
   return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, cardTools, agentTools, webTools, voiceJobs, waveforms,trashCleanup,
     async close() {
-      if (closed) return; closed = true; trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close();
+      if (closed) return; closed = true; trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
       try { await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };

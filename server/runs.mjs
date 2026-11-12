@@ -63,7 +63,7 @@ export class RunService {
   insert(user, { kind, conversation_id, message_id, sources = [], record_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
-    this.agents.resolve(user,agent_id);
+    if(this.agents.resolve(user,agent_id).location==='mac')fail(400,'remote_conversation_required','Send a direct message to this Mac Agent while it is online.');
     let input; let conversation;
     if (kind === 'scheduled' || kind === 'delegation') {
       validateID(task_id);

@@ -14,13 +14,14 @@ private final class AgentStoreFixture {
   init() throws {
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = ["python3", "-u", "-c", #"""
-import http.server,json,urllib.parse,threading,uuid
+import http.server,json,urllib.parse,threading,uuid,datetime
 A='11111111-1111-4111-8111-111111111111';B='22222222-2222-4222-8222-222222222222';C='33333333-3333-4333-8333-333333333333'
 IDS={'tormie':'44444444-4444-4444-8444-444444444444',A:'55555555-5555-4555-8555-555555555555',B:'66666666-6666-4666-8666-666666666666',C:'77777777-7777-4777-8777-777777777777'}
 NAMES={'tormie':'Tormie',A:'Synthetic Alpha',B:'Synthetic Beta',C:'Unavailable'}
 HISTORY={a:[dict(id=str(uuid.uuid4()),conversation_id=c,agent_id=a,role='assistant',text='Synthetic history '+NAMES[a],sources=[],created_at='2026-11-11T00:00:00Z',status='complete')] for a,c in IDS.items()}
 selection=threading.Event();selection_release=threading.Event();send=threading.Event();send_release=threading.Event();primary_fetch=threading.Event();primary_release=threading.Event();hold_selection=False;hold_send=False;hold_primary=False;mode='partial';sent=[];runs={};changes=[];decisions=0;message_status=200
 beta_history=threading.Event();beta_release=threading.Event();hold_beta=False;beta_status=200;beta_send_status=200;sync_reads=0
+remote_status=None;directory_status=200
 def run_value(run):
  r=dict(run);r['status']='running' if mode=='partial' else ('awaiting_approval' if mode=='approval' else mode);r['partial_text']='Synthetic partial '+r['agent_id']
  if mode=='approval':r['tool_requests']=[dict(id='99999999-9999-4999-8999-999999999999',connection_id='synthetic-connection',service='Synthetic service',tool='synthetic.lookup',arguments={},status='awaiting_approval')]
@@ -37,8 +38,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
   try:self.wfile.write(raw)
   except BrokenPipeError:pass
  def do_GET(self):
-  global hold_selection,hold_send,hold_primary,mode,message_status,hold_beta,beta_status,beta_send_status,sync_reads
+  global hold_selection,hold_send,hold_primary,mode,message_status,hold_beta,beta_status,beta_send_status,sync_reads,remote_status,directory_status
   u=urllib.parse.urlsplit(self.path);q=urllib.parse.parse_qs(u.query);p=u.path
+  if p=='/qa/remote':remote_status=q.get('status',['online'])[0];directory_status=int(q.get('directory',['200'])[0]);return self.reply({})
   if p=='/qa/hold-selection':hold_selection=True;selection.clear();selection_release.clear();return self.reply({})
   if p=='/qa/release-selection':hold_selection=False;selection_release.set();return self.reply({})
   if p=='/qa/hold-primary':hold_primary=True;primary_fetch.clear();primary_release.clear();return self.reply({})
@@ -60,6 +62,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     m=dict(id=str(uuid.uuid4()),conversation_id=IDS[a],agent_id=a,role='assistant',text='Synthetic synced '+NAMES[a],sources=[],created_at='2026-11-11T00:04:00Z',status='complete');HISTORY[a].append(m);changes.append(dict(seq=len(changes)+1,entity='message',id=m['id'],operation='upsert',data=m))
    return self.reply({})
   if p=='/api/v1/agents':return self.reply({'agents':[dict(id=a,name=n) for a,n in NAMES.items()]})
+  if p=='/api/v1/conversation-agents':
+   if directory_status!=200:return self.reply({'error':{'message':'Synthetic directory unavailable'}},directory_status)
+   agents=[dict(id=a,name=n) for a,n in NAMES.items()]
+   if remote_status:
+    for a in agents:
+     if a['id']==B:a.update(location='mac',host_name='Synthetic Mac',status=remote_status,last_seen_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
+   return self.reply({'agents':agents})
   if p.startswith('/api/v1/agents/') and p.endswith('/conversation'):
    a=p.split('/')[-2]
    if a==C:return self.reply({'error':{'message':'Synthetic selection denied'}},403)
@@ -524,6 +533,125 @@ print(server.server_port,flush=True);server.serve_forever()
     check(await correctionStore.selectConversationAgent(alpha) && correctionStore.messageDraft == "Alpha draft stays separate",
       "The unrelated Agent draft receives no correction text")
     correctionStore.pause()
+    // The Mac's presence and execution do not depend on the service's cloud AI.
+    try await control("/qa/message-status?value=200")
+    try await control("/qa/remote?status=online")
+    let remote = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("remote-cache"))),
+      chatFiles: ChatMediaStore(root: root.appendingPathComponent("remote-media")))
+    remote.serverAddress = fixture.baseURL.absoluteString; remote.session = session
+    remote.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
+    remote.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: false, voice: false, sync: true))
+    remote.setChatVoiceActive(true)
+    await remote.refreshConversationAgents()
+    remote.messageDraft = "Primary stays here"
+    check(await remote.selectConversationAgent(beta), "Registered Mac contact opens shared history")
+    check(remote.selectedConversationAgentIsMac && remote.selectedAgentSettings == nil && remote.selectedConversationCanReply,
+      "Mac contact uses its own availability and cannot open cloud Agent settings")
+    remote.messageDraft = "Synthetic remote unsent"
+    check(remote.canSendChat && !remote.canAttachChatMedia && !remote.canRecordChatVoice,
+      "Online Mac enables text while keeping media and voice capture out of remote messages")
+    check(!(await remote.stageChatMedia(original, mime: "text/plain")) && remote.chatMedia.isEmpty,
+      "A retained attachment callback cannot import into a Mac draft")
+    remote.messageDraft = String(repeating: "中", count: 2_667)
+    check(!remote.canSendChat && remote.conversationSendDisabledReason != nil,
+      "Mac input rejects more than 8000 UTF-8 bytes with a visible reason")
+    remote.messageDraft = "Synthetic remote unsent"
+    remote.reference = SourceReference(recordID: record.id, version: record.version, quote: String(repeating: "中", count: 5_334))
+    check(!remote.canSendChat && remote.conversationSendDisabledReason != nil,
+      "Mac quotes reject more than 16000 UTF-8 bytes before admission")
+    remote.messageDraft = String(repeating: "a", count: 8_000)
+    remote.reference = SourceReference(recordID: record.id, version: record.version, quote: String(repeating: "b", count: 16_000))
+    check(remote.canSendChat, "Exact Mac text and quote byte limits remain sendable")
+    remote.messageDraft = "Synthetic remote unsent"
+    let asset = ServiceAsset(id: "synthetic-private-media", mimeType: "image/png")
+    remote.reference = SourceReference(recordID: record.id, version: record.version, quote: record.text, assets: [asset], viewingAsset: asset)
+    remote.syncing = true
+    await remote.sendMessage()
+    let remotePending = remote.pendingMessages.last!
+    check(remotePending.requestAI && remotePending.agentID == beta && remotePending.conversationID == betaChat,
+      "Remote reply request stays true when cloud AI is disabled")
+    check(remotePending.sources.first?.quote == record.text && remotePending.sources.first?.assets == nil
+      && remotePending.sources.first?.viewingAsset == nil && remote.reference == nil,
+      "Selected exact-version text is frozen without forwarding original or viewing assets")
+    try await control("/qa/mode?value=waiting_for_agent")
+    remote.syncing = false; await remote.flush()
+    let remoteRun = remote.conversationActiveRuns.first!
+    check(remote.pendingMessages.isEmpty && remote.conversationActiveRuns.contains(remoteRun),
+      "Remote transport tracks a real waiting run without cloud AI or cloud tools")
+    remote.messageDraft = "Mac draft stays here"
+    check(await remote.selectConversationAgent("tormie") && remote.messageDraft == "Primary stays here",
+      "Mac selection preserves the original primary draft")
+    check(await remote.selectConversationAgent(beta) && remote.messageDraft == "Mac draft stays here",
+      "Stable Mac identity restores its own independent draft")
+    let resumedRemote = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("remote-resumed-cache"))))
+    resumedRemote.serverAddress = fixture.baseURL.absoluteString; resumedRemote.session = session
+    resumedRemote.state = CachedWorkspace(identity: owner, primaryConversationID: primary); resumedRemote.config = remote.config
+    await resumedRemote.refreshConversationAgents()
+    check(await resumedRemote.selectConversationAgent(beta) && resumedRemote.conversationActiveRuns.contains(remoteRun),
+      "Reopening Mac history resumes waiting_for_agent even when chat tools are unavailable")
+    resumedRemote.pause()
+    try await control("/qa/remote?status=offline")
+    await remote.refreshConversationAgents()
+    let retainedHistory = remote.messages.map(\.id), pendingBeforeOffline = remote.pendingMessages.count
+    await remote.sendMessage()
+    check(remote.selectedConversationAvailability == .offline && !remote.canSendChat && remote.conversationSendDisabledReason != nil
+      && remote.messages.map(\.id) == retainedHistory && remote.messageDraft == "Mac draft stays here"
+      && remote.pendingMessages.count == pendingBeforeOffline,
+      "Offline selected Mac keeps history and draft readable and refuses a new send")
+    let openedPrimaryOffline = await remote.selectConversationAgent("tormie")
+    let openedMacOffline = await remote.selectConversationAgent(beta)
+    check(openedPrimaryOffline && openedMacOffline,
+      "Offline contacts remain selectable for history")
+    for status in ["busy", "paused", "unavailable"] {
+      try await control("/qa/remote?status=" + status); await remote.refreshConversationAgents()
+      check(!remote.canSendChat && remote.conversationSendDisabledReason != nil, "\(status) Mac cannot accept a second request")
+    }
+    try await control("/qa/remote?status=online")
+    await remote.refreshConversationAgents()
+    remote.updateConversationPresence(at: Date().addingTimeInterval(46))
+    check(remote.selectedConversationAvailability == .offline && !remote.canSendChat, "A quiet foreground clock expires Mac availability")
+    try await control("/qa/remote?status=online&directory=503")
+    await remote.refreshConversationAgents()
+    check(remote.selectedConversationAvailability == .offline && !remote.canSendChat && remote.conversationDirectoryFailed,
+      "Failed directory refresh immediately grays a previously online Mac")
+    remote.pause()
+    try await control("/qa/remote?status=online")
+    let recoveryStore = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("remote-recovery-cache"))))
+    recoveryStore.serverAddress = fixture.baseURL.absoluteString; recoveryStore.session = session
+    recoveryStore.state = CachedWorkspace(identity: owner, primaryConversationID: primary); recoveryStore.config = remote.config
+    await recoveryStore.refreshConversationAgents()
+    check(await recoveryStore.selectConversationAgent(beta), "Recovery admission opens the owned Mac conversation")
+    recoveryStore.syncing = true; recoveryStore.messageDraft = "Small independent composer"
+    let recovery = QueuedMessage(text: "Synthetic saved recovery", sources: [record.reference], requestAI: true,
+      createdAt: "2026-11-12T00:00:00Z", agentID: beta, conversationID: betaChat)
+    recoveryStore.state?.messageDrafts = [recovery]
+    let oversizedRecoveryText = String(repeating: "x", count: 9_000)
+    check(!(await recoveryStore.resendMessage(recovery, text: oversizedRecoveryText))
+      && recoveryStore.pendingMessages.isEmpty && recoveryStore.unsentMessageDrafts == [recovery]
+      && recoveryStore.messageRecoveryDisabledReason(recovery, text: oversizedRecoveryText) != nil,
+      "Recovery validates its edited payload rather than the short composer and keeps the saved draft")
+    var oversizedQuoteRecovery = recovery
+    oversizedQuoteRecovery.sources = [SourceReference(recordID: record.id, version: record.version, quote: String(repeating: "q", count: 16_001))]
+    recoveryStore.state?.messageDrafts = [oversizedQuoteRecovery]
+    check(!(await recoveryStore.resendMessage(recovery, text: "Small recovered message"))
+      && recoveryStore.pendingMessages.isEmpty && recoveryStore.unsentMessageDrafts == [oversizedQuoteRecovery]
+      && recoveryStore.messageRecoveryDisabledReason(recovery, text: "Small recovered message") != nil,
+      "Recovery validates the actual saved quote rather than stale editor metadata and retains it on rejection")
+    var excessiveReferences = recovery
+    excessiveReferences.sources = Array(repeating: record.reference, count: 21)
+    recoveryStore.state?.messageDrafts = [excessiveReferences]
+    check(!(await recoveryStore.resendMessage(recovery, text: "Small recovered message")) && recoveryStore.unsentMessageDrafts == [excessiveReferences],
+      "Recovered Mac messages enforce the source count before queue admission")
+    excessiveReferences.sources = (0..<3).map { SourceReference(recordID: "synthetic-\($0)", version: 1, quote: String(repeating: "q", count: 11_000)) }
+    recoveryStore.state?.messageDrafts = [excessiveReferences]
+    check(!(await recoveryStore.resendMessage(recovery, text: "Small recovered message")) && recoveryStore.unsentMessageDrafts == [excessiveReferences],
+      "Recovered Mac messages enforce the combined quote byte limit")
+    recoveryStore.state?.messageDrafts = [recovery]; recoveryStore.messageDraft = oversizedRecoveryText
+    check(await recoveryStore.resendMessage(recovery, text: "Valid recovered message")
+      && recoveryStore.unsentMessageDrafts.isEmpty && recoveryStore.pendingMessages.first?.text == "Valid recovered message"
+      && recoveryStore.messageDraft == oversizedRecoveryText,
+      "Valid recovery uses its own payload even when the unrelated current composer is oversized")
+    recoveryStore.pause()
     delivery.pause(); store.pause(); reopened.pause()
     print("\(checks) Agent conversation controller checks, 0 failures")
   }
