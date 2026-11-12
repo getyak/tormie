@@ -205,9 +205,9 @@ function captureSaveLabel() {
 }
 function captureSaveText() {
   const count=app.captureEnvelope.recipient_agent_ids.length;
-  return count>1?'Ask separately':count?'Save & ask':'Save';
+  return agent(app.recipient)?'Save':count>1?'Ask separately':count?'Save & ask':'Save';
 }
-function captureSaveMarkup(){return icon('save',18)+'<span class="sr-only">'+esc(captureSaveText())+'</span>';}
+function captureSaveMarkup(){return '<span>'+esc(captureSaveText())+'</span>';}
 function activeRecipientIds() {
   const composer=app.activeComposer==='capture'?'capture':!app.hideInspector&&currentThread()?'reply':'capture';
   return app[composer+'Envelope']?.recipient_agent_ids||[];
@@ -294,9 +294,8 @@ function topbar(authorized = true) {
 function sidebar() {
   const nav=(page,name,symbol)=>desktopNavItem({id:'sidebar-nav-'+page,label:name,symbol:icon(symbol,18),selected:app.page===page,count:page==='records'?app.state.recordsTotal:null,attributes:'data-action="nav" data-page="'+page+'"'});
   const navigation=nav('records','Notes','records')+nav('conversations','Conversations','conversation');
-  const search=button('search-notes',icon('search',16)+' Search <kbd>⌘ K</kbd>','subtle','id="sidebar-search"');
   const tags=app.state.account.status==='signed_in'?'<button id="sidebar-nav-tags" class="button subtle" data-action="nav" data-page="tags" aria-label="Tags" aria-expanded="'+tagNavigation.state.open+'">Filter</button>'+tagNavigation.markup():'';
-  return desktopSidebar({navigation,utilities:'<div class="sidebar-utilities">'+search+tags+'</div>',footer:button('assistant-settings',icon('logo',20)+' Tormie','agent-nav','id="sidebar-assistant" aria-label="Tormie assistant settings"')+accountRow(app.state.account)});
+  return desktopSidebar({navigation,utilities:'<div class="sidebar-utilities">'+tags+'</div>',footer:button('assistant-settings',icon('logo',20)+' Tormie','agent-nav','id="sidebar-assistant" aria-label="Tormie assistant settings"')+accountRow(app.state.account)});
 
 }
 
@@ -396,7 +395,10 @@ function scheduleAccountWork(){
    let changed=false;
    for(const id of ids){const rows=work.filter(row=>row.record_id===id);if(JSON.stringify(rows)!==JSON.stringify(cache.rows.get(id)||[])){cache.rows.set(id,rows);changed=true;}}
    if(changed)render();
-  }catch{/* Keep the note readable during account outages. */}
+  }catch{
+   // The next visibility refresh can retry the same notes after an outage.
+   if(cache.key===key)cache.key=null;
+  }
  });
 }
 function recordWorkMarkup(item) {
@@ -1069,7 +1071,6 @@ document.addEventListener('click', async event => {
     if(action==='remove-mention'){const composer=control.dataset.composer;app[composer+'Envelope']=removeMentionRecipient(app[composer+'Envelope'],control.dataset.id);if(composer==='capture'&&!app.captureEnvelope.recipient_agent_ids.length)app.recipient='none';if(composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
     if(action==='save-only'){app.captureEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.recipient='none';app.mentionQuery=null;refreshRouting();refreshMentionPicker();return;}
     if(action==='assistant-settings'){app.modal={type:'assistant-settings'};renderModal();return;}
-    if(action==='search-notes'){app.page='records';sidebarLayout.dismiss();render();$('#search')?.focus();return;}
     if(action==='nav'&&control.dataset.page==='conversations'){
       const owner=cardOwner(),choice=++directoryChoice;app.page='conversations';app.hideInspector=true;await loadDirectory();
       if(app.state.account.capabilities?.conversation_context_management&&owner===cardOwner()&&app.page==='conversations'){
@@ -1172,10 +1173,11 @@ document.addEventListener('click', async event => {
       updateComposerText('capture',captureEditor.read() ?? app.capture);
       if (!app.capture.trim() || app.busy) return;
       const envelope=composerEnvelope('capture'),submitted=app.capture,signature=JSON.stringify(app.captureEnvelope),reception=app.recipient==='rules'?'rules':envelope.recipient_agent_ids.length?'manual':'none';
-      const key=JSON.stringify([app.state.workspaceKey,submitted,envelope,reception]);
+      const intent=agent(app.recipient)?'feedback':undefined;
+      const key=JSON.stringify([app.state.workspaceKey,submitted,envelope,reception,intent]);
       if(app.captureSend?.key!==key)app.captureSend={key,receipt:crypto.randomUUID()};
       app.busy=true;
-      try { const result = await api('records', {text:submitted,receipt:app.captureSend.receipt,idempotency_key:app.captureSend.receipt,reception,...(agent(app.recipient)?{capture_intent:'feedback'}:{}),agentIds:envelope.recipient_agent_ids,...(reception==='rules'?{}:envelope)}); app.state=result.state;app.selectedRecord=result.recordId;app.selectedThread=null;const latestDraft=captureEditor.read()??app.capture;if(latestDraft===submitted&&JSON.stringify(app.captureEnvelope)===signature){captureEditor.clear();app.capture='';app.captureEnvelope={...envelope,mentions:[]};app.captureSend=null;}else updateComposerText('capture',latestDraft);app.mentionQuery=null;app.hideInspector=true;void refreshView();if(latestDraft===submitted)toast(app.state.account.status==='signed_in'?'Original saved. Syncing with your account.':'Original saved on this Mac.'); } finally {app.busy=false;render();}
+      try { const result = await api('records', {text:submitted,receipt:app.captureSend.receipt,idempotency_key:app.captureSend.receipt,reception,capture_intent:intent,agentIds:envelope.recipient_agent_ids,...(reception==='rules'?{}:envelope)}); app.state=result.state;app.selectedRecord=result.recordId;app.selectedThread=null;const latestDraft=captureEditor.read()??app.capture;if(latestDraft===submitted&&JSON.stringify(app.captureEnvelope)===signature){captureEditor.clear();app.capture='';app.captureEnvelope={...envelope,mentions:[]};app.captureSend=null;}else updateComposerText('capture',latestDraft);app.mentionQuery=null;app.hideInspector=true;void refreshView();if(latestDraft===submitted)toast(app.state.account.status==='signed_in'?'Original saved. Syncing with your account.':'Original saved on this Mac.'); } finally {app.busy=false;render();}
     }
     if (action === 'send-reply') {
       const thread=currentThread();if(!thread||thread.requiresNewConversation||!app.reply.trim()||app.busy||active(runForThread(thread.id)))return;

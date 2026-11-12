@@ -92,8 +92,8 @@ for(const engine of [chromium,webkit]) {
     assert.equal(await contact.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     await page.waitForTimeout(300);assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'peek');
     const remainingFocus=[];
-    for(const action of ['search-notes','account','assistant-settings']) {
-      const control=page.locator(`.sidebar [data-action="${action}"]`);
+    for(const action of ['sidebar-nav-conversations','account','assistant-settings']) {
+      const control=page.locator(action.startsWith('sidebar-nav-')?'#'+action:`.sidebar [data-action="${action}"]`);
       await control.focus();await sync(`Synthetic ${action} refresh.`);await page.waitForTimeout(300);
       remainingFocus.push([action,await control.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),await page.locator('.shell').getAttribute('data-sidebar-state')]);
     }
@@ -109,7 +109,7 @@ for(const engine of [chromium,webkit]) {
     const scrim=page.getByRole('button',{name:'Close sidebar',exact:true});
     await scrim.focus();await sync('Synthetic focused drawer scrim refresh.');
     remainingFocus.push(['scrim',await scrim.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),await page.locator('.shell').getAttribute('data-sidebar-state')]);
-    assert.deepEqual(remainingFocus,[['search-notes',true,'peek'],['account',true,'peek'],['assistant-settings',true,'peek'],['scrim',true,'open']]);
+    assert.deepEqual(remainingFocus,[['sidebar-nav-conversations',true,'peek'],['account',true,'peek'],['assistant-settings',true,'peek'],['scrim',true,'open']]);
     await page.keyboard.press('Escape');assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'closed');
     assert.equal(await opener.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);

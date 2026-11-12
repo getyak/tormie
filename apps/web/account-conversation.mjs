@@ -132,7 +132,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       }
     }
     if (event.type === 'originalSaved') { try { onSaved(event.receipt,event.item); } catch {} }
-    if (event.type === 'failed') announce(event.item?.error?.message || 'Saved on this device. Delivery did not finish.',true);
+    if (event.type === 'failed' && event.item?.kind==='message' && visibleItem(event.item)) announce(event.item?.error?.message || 'Saved on this device. Delivery did not finish.',true);
     delivery.list().then(items=>{if(current())renderDelivery(items);}).catch(error=>{if(current())announce(error.message,true);});
   } });
   function mount() {
@@ -406,7 +406,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(composer.text || composer.references.length || capture.attachments().length)throw problem('draft_occupied','Keep or finish your current draft before restoring these words.');
     const retained=(await delivery.list()).find(value=>value.id===item.id && value.key===item.key);
     if(!retained || !['failed','withdrawn'].includes(retained.status))throw problem('delivery_active','Check the original delivery before reviewing it.');
-    await delivery.withdraw(item.id);
+    if(retained.status === 'failed')await delivery.withdraw(item.id);
     if(!current())return;
     composer.text=retained.deliveryBody.text;composer.references=copy(retained.deliveryBody.sources||[]);composer.prepared=null;
     await saveDraft();if(!current())return;ui.input.value=composer.text;renderContexts();resizeInput();ui.input.focus();announce('Restored for review. Send when you are ready.');

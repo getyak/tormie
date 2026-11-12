@@ -114,3 +114,12 @@ h2{font-size:21px;letter-spacing:-.4px}
  body:has(.mac-conversation-detail[open]) main.shell{margin-right:clamp(360px,40vw,640px);width:auto}
 }
 .directory-row[aria-current=true]{background:#eaf0e6}
+
+/* The host provides navigation and the location-aware conversation list. */
+.shell.desktop-surface .sidebar-section > .sidebar-title { display:none; }
+.shell.desktop-surface .record-actions [data-action="discuss-card"] { width:auto; padding-inline:7px; }
+.directory-controls :is(input,select) { min-width:0; border:1px solid #d8dfd5; border-radius:7px; background:#fff; color:inherit; font:inherit; padding:6px 9px; }
+@media(min-width:1000px) {
+ .desktop-workspace-dialog.mac-conversation-detail[data-workspace-kind="conversation"] .desktop-workspace-heading { display:none; }
+}
+.shell.desktop-surface .capture .capture-save { width:auto; padding-inline:12px; white-space:nowrap; }

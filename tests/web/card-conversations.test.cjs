@@ -110,9 +110,31 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();assert.equal(await message.inputValue(),'');
   await notes();
   const requested=new Promise(resolve=>started=resolve);holdResponse=new Promise(resolve=>releaseHeld=resolve);failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
-  await requested;await capture.fill('New words during feedback');releaseHeld();holdResponse=null;
+  await requested;
+  if(name==='Chromium'){
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>({getTracks:()=>[{stop(){}}]})});
+      window.MediaRecorder=class {
+        static isTypeSupported(){return true;}
+        mimeType='audio/webm';
+        start(){this.state='recording';}
+        stop(){this.state='inactive';this.ondataavailable({data:new Blob(['synthetic recording'])});this.onstop();}
+      };
+      document.querySelector('#voiceButton').click();
+    });
+    await page.getByText(/Recording · microphone active/).waitFor();
+  }else await capture.fill('New words during feedback');
+  releaseHeld();holdResponse=null;
   await page.locator('.record-work').filter({hasText:'failed'}).first().waitFor();
-  assert.equal(await page.locator('#captureStatus').innerText(),'');assert.equal(await capture.inputValue(),'New words during feedback');
+  if(name==='Chromium'){
+    assert.match(await page.locator('#captureStatus').innerText(),/Recording · microphone active/);
+    await page.evaluate(()=>document.querySelector('#voiceButton').click());
+    assert.equal(await page.locator('#downloadVoice').evaluate(async a=>(await fetch(a.href)).text()),'synthetic recording');
+    assert.equal(writes.some(url=>url.includes('transcri')),false);
+    await page.locator('#discardVoice').click();
+  }else{
+    assert.equal(await page.locator('#captureStatus').innerText(),'');assert.equal(await capture.inputValue(),'New words during feedback');
+  }
   await globalChat();await showList();await page.getByLabel('Conversation filter').selectOption('Needs attention');await page.getByRole('heading',{name:'Note work'}).waitFor();
   await page.locator('.conversation-directory').getByRole('button',{name:/Needs attention ·/}).click();await page.getByRole('heading',{name:'Note feedback'}).waitFor();assert.equal(providerCalls,2);
   await notes();failNext=false;
@@ -213,6 +235,8 @@ test('outstanding old-settings send reopens and restores its uploaded original w
 
  const retained=f.app.store.getRecord(f.owner,frozen.body.sources[0].record_id).record;
  const original=await f.page.request.get(new URL('/api/v1/assets/'+retained.assets[0].id,f.page.url()).href,{headers:{'X-Tormie-User-ID':f.owner}});assert.deepEqual(await original.body(),Buffer.from([13,55,255,0]));
+ await f.page.getByRole('button',{name:'Stop retrying; keep originals'}).click();
+ await f.page.getByText('Retained on this device · retries stopped').waitFor();
  await f.back();await f.discuss();await f.page.getByRole('button',{name:'Review updated settings'}).click();
  await f.page.getByRole('button',{name:'Restore words and attachments'}).click();
  await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Prepared with earlier instructions');

@@ -224,7 +224,7 @@ export function createConversationWorkspace(options) {
   }
   async function open(detailOptions={}) {
     const token=++serial;await chat?.prepareClose?.();if(!live(token))return;++listSerial;chat?.dispose();chat=null;target=null;context=null;
-    tools.replaceChildren();panel.replaceChildren();detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=!managed;status.textContent='';
+    tools.replaceChildren();panel.replaceChildren();detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=!managed||!!options.hasConversationDirectory?.();status.textContent='';
     let value={...detailOptions};
     if(!Object.keys(value).length && managed)value=await drafts.read(remembered)||{daily:true};
     assertLive(token);selection=value;
@@ -279,7 +279,7 @@ export function createConversationWorkspace(options) {
     if(conversation){target.conversationID=conversation.id;target.revision=context?.revision;target.archived=!!conversation.archived_at;}
     if(managed && !card && !conversation && !value.topic){conversation=(await call('/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;target.conversationID=conversation.id;context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;target.revision=context.revision;}
     toolbar();
-    if(!card && managed && matchMedia('(min-width:1120px)').matches)shelf.open=true;
+    if(!card && !shelf.hidden && matchMedia('(min-width:1120px)').matches)shelf.open=true;
     const ref=context?.anchor||card;
     if(ref){
       const original=await call('/records/'+ref.record_id,{},token),snap=snapshot(original,ref.version);
