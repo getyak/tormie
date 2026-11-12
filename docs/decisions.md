@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-12 — Shared devices and sign-in activity
+
+The owner requested one device/presence/sign-in page and explicitly selected Web, Mac and iOS together. The implementation adds Devices to existing settings, keeps each app/browser session distinct, uses recent authenticated communication for online state, and confirms remote sign-out while keeping the current session. It does not infer location or fabricate missing legacy metadata. See [implementation and verification](devices-2026-11-12.md). Service deployment and app distribution remain separate.
+
 ## 2026-11-11 — Shared account connections and confirmed Gmail sends
 
 The owner authorized user-added MCP services, one account connection with independent Tormie/Pi tool grants, and Gmail reading, note-based replies, drafts and sending after confirmation. The implementation keeps credentials in the shared connection broker and preserves separate Agent permissions. Gmail sending always uses a single-use persisted review of the complete message; drafts remain a separate action. Reconnecting a different mailbox requires a new connection and fresh grants. Source originals remain unchanged. See [implementation and actual acceptance boundaries](shared-mcp-gmail-2026-11-11.md); real Google consent, service deployment and distribution are separate evidence.

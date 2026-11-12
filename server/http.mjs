@@ -28,6 +28,7 @@ import {collaborationRoute} from './collaboration-http.mjs';
 import { requireIdentityContext, assertIdentityEmailIntegrity } from './identity-context.mjs';
 import {TrashCleanupService,TRASH_RETENTION_DAYS} from './record-trash.mjs';
 import { recordReplySummaries, recordReplies } from './record-replies.mjs';
+import {deviceMetadata} from './session-devices.mjs';
 
 const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read'];
 const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_email_mismatch', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
@@ -173,7 +174,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -184,6 +185,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const renew = (browser = false) => {
       if (!session) return;
       store.renewSession(session);
+      store.sessionDevices.touch(session,deviceMetadata(request.headers));
       // Slow uploads/provider work must never reissue an old browser identity
       // after another tab has signed out or selected a replacement account.
       if (browser && session.kind === 'session' && !request.headers.authorization?.startsWith('Bearer ')) setCookie(response, origin, supplied, session.expires_at);
@@ -205,7 +207,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         else { code = randomBytes(32).toString('base64url'); store.db.prepare('INSERT INTO exchange_codes VALUES(?,?,?)').run(sha(code), result.user.id, new Date(Date.now() + 60000).toISOString()); }
         const destination = new URL(result.nativeRedirect); destination.searchParams.set('code', code); response.writeHead(302, { Location: destination.href }).end(); return;
       }
-      const token = store.issueSession(result.user.id); setCookie(response, origin, token.token, token.expires_at); response.writeHead(302, { Location: origin + '/' }).end(); return;
+      const token = store.issueSession(result.user.id,{device:{...deviceMetadata(request.headers),sign_in_method:result.provider}}); setCookie(response, origin, token.token, token.expires_at); response.writeHead(302, { Location: origin + '/' }).end(); return;
     }
     const authStart = path.match(/^\/auth\/(google|apple)\/start$/);
     if (method === 'GET' && authStart) {
@@ -227,7 +229,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       limitRate(request, 'password', 20); const input = await data(request);
       if (!['web', 'native', 'cli', undefined].includes(input.client)) fail(400, 'invalid_client', 'Unknown sign-in client.');
       const user = path.endsWith('register') ? store.createUser(input.email, input.password) : store.login(input.email, input.password);
-      const token = store.issueSession(user.id); setCookie(response, origin, token.token, token.expires_at);
+      const token = store.issueSession(user.id,{device:{...deviceMetadata(request.headers,input.client),sign_in_method:'email'}}); setCookie(response, origin, token.token, token.expires_at);
       return json(response, path.endsWith('register') ? 201 : 200, sessionResult(user, token, origin, input.client));
     }
     if (method === 'POST' && path === '/auth/exchange') {
@@ -235,7 +237,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (typeof input.code !== 'string' || input.code.length > 100) fail(400, 'invalid_code', 'Invalid one-use sign-in code.');
       const row = store.db.prepare('DELETE FROM exchange_codes WHERE hash=? RETURNING user_id,expires_at').get(sha(input.code));
       if (!row || Date.parse(row.expires_at) <= Date.now()) fail(401, 'code_expired', 'This one-use code expired or was already used.');
-      const token = store.issueSession(row.user_id); return json(response, 200, sessionResult(store.publicUser(row.user_id), token, origin, 'native'));
+      const token = store.issueSession(row.user_id,{device:deviceMetadata(request.headers,'native')}); return json(response, 200, sessionResult(store.publicUser(row.user_id), token, origin, 'native'));
     }
     requireIdentityContext(request, session, path, url);
     if (!session) fail(401, 'unauthorized', 'Sign in to continue.');
@@ -249,7 +251,11 @@ export function createApplication({ config = configuration(), store = null, fetc
     if(path==='/onboarding'&&method==='GET') {sessionOnly(session);return json(response,200,{onboarding:onboarding.get(user)});}
     if(path==='/onboarding'&&method==='PUT') {sessionOnly(session);return json(response,200,{onboarding:onboarding.save(user,await data(request),key(request))});}
     if (method === 'POST' && path === '/auth/logout') { store.revoke(supplied); store.db.prepare("DELETE FROM oauth_flows WHERE json_extract(data,'$.linkUserId')=?").run(user); setCookie(response, origin, '', new Date(0).toISOString()); return json(response, 200, { ok: true }); }
-    if (method === 'POST' && path === '/auth/refresh') { sessionOnly(session); const token = store.issueSession(user); store.revoke(supplied); setCookie(response, origin, token.token, token.expires_at); return json(response, 200, sessionResult(session.user, token, origin, (await data(request)).client)); }
+    if (method === 'POST' && path === '/auth/refresh') { sessionOnly(session); const input=await data(request);const token=store.transaction(()=>{store.authenticate(supplied);const value=store.issueSession(user,{previousHash:session.hash});store.db.prepare('DELETE FROM sessions WHERE hash=?').run(session.hash);return value;});setCookie(response,origin,token.token,token.expires_at);return json(response,200,sessionResult(session.user,token,origin,input.client)); }
+    if (method === 'GET' && path === '/auth/devices') {sessionOnly(session);return json(response,200,store.sessionDevices.list(user,session.hash));}
+    if (method === 'POST' && path === '/auth/devices/sign-out-others') {sessionOnly(session);const revoked=store.transaction(()=>store.sessionDevices.revokeOthers(user,session.hash));return json(response,200,{ok:true,revoked});}
+    const devicePath=path.match(/^\/auth\/devices\/([^/]+)$/);
+    if (method === 'DELETE' && devicePath) {sessionOnly(session);const result=store.transaction(()=>store.sessionDevices.revoke(user,validateID(devicePath[1]),session.hash));if(result==='missing')fail(404,'device_not_found','This device is unavailable. Refresh your devices.');if(result==='current')fail(409,'current_device','Use Sign out to leave this device.');return json(response,200,{ok:true});}
     if (method === 'POST' && path === '/auth/email/password') { sessionOnly(session); const input = await data(request); return json(response, 200, { user: store.setPassword(user, input.password) }); }
     if (path === '/tokens' && method === 'POST') {
       sessionOnly(session); const input = await data(request); const scopes = input.scopes || ['records:read', 'messages:read'];

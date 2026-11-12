@@ -65,6 +65,7 @@ targets:
       - path: AgentSpaceViews.swift
       - path: AgentSpaceEditors.swift
       - path: AgentSpaceActivity.swift
+      - path: DeviceSettings.swift
       - path: ServiceClient.swift
       - path: SecureSession.swift
       - path: WorkspaceStore.swift
