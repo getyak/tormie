@@ -188,3 +188,22 @@ test('work rows preserve recovery state and redact preview text according to its
   await check(recover,'work',item,all,item!==tool);
  }
 });
+
+test('explicit activity views retain exact failed or active feedback after a discussion exists',async t=>{
+ const {app,request,owner,peer}=await fixture(t);
+ const source=app.store.createRecord(owner,{text:'Synthetic attention note'},'attention-note');
+ const opened=await request('/messages','POST',{text:'Discussed',card_context:{record_id:source.id,version:1},request_ai:false});
+ assert.equal(opened.status,201);
+ const feedback=app.runs.insert(owner,{kind:'feedback',record_id:source.id});
+ const path='/conversations?view=workspace';
+ for(const [status,filter] of [['failed','attention'],['running','active']]){
+   app.store.db.prepare('UPDATE runs SET status=? WHERE id=?').run(status,feedback.id);
+   assert.equal((await request(path)).note_work.some(row=>row.run_id===feedback.id),false);
+   const result=await request(path+'&activity='+filter);
+   const item=result.note_work.find(row=>row.run_id===feedback.id);
+   assert.deepEqual([item.record_id,item.version,item.status,item.conversation_id],[source.id,1,status,feedback.conversation_id]);
+   assert.ok(!result.conversations.some(row=>row.id===feedback.conversation_id));
+   const other=await request(path+'&activity='+filter,'GET',null,app.store.issueSession(peer).token);
+   assert.deepEqual(other.note_work,[]);
+ }
+});

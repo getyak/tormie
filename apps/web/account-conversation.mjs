@@ -53,11 +53,16 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   const ownsItem = item => {
     const body=item.body;
     if(body.conversation_id)return body.conversation_id===conversationID;
-    if(body.agent_id!==agentID || !target?.cardContext)return false;
-    if(item.draftScope && item.draftScope===target.draftScope)return true;
-    const card=body.card_context,view=target.cardContext;
-    return item.error?.code==='card_context_changed' && card?.record_id===view.record_id && card.version===view.version && card.coordinate===view.coordinate;
+    return body.agent_id===agentID && !!item.draftScope && item.draftScope===target?.draftScope;
   };
+  function visibleItem(item){
+    if(ownsItem(item))return true;
+    // A pending request remains inspectable beside the exact card it came from,
+    // even if its old configuration no longer owns the current draft. Only its
+    // own controller may adopt a receipt or bind a run to a conversation.
+    const card=item.body.card_context,view=target?.cardContext||target?.anchor;
+    return !!card && !!view && item.body.agent_id===agentID && card.record_id===view.record_id && card.version===view.version && card.coordinate===view.coordinate;
+  }
   const current = (owner = bound, token = epoch) => !disposed && token === epoch && !!owner && identityKey(owner) === identityKey(workspaceIdentity(getIdentity()));
   const capability = name => typeof capabilities === 'function' ? capabilities()?.[name] : capabilities[name];
   const pinnedDrafts = owner => drafts.forIdentity?.(owner) || drafts;
@@ -278,10 +283,10 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   function renderDelivery(items){
     for(const url of deliveryURLs)URL.revokeObjectURL(url);deliveryURLs.clear();ui.delivery.replaceChildren();
-    const visible=items.filter(item=>item.kind==='message'&&ownsItem(item));
+    const visible=items.filter(item=>item.kind==='message'&&visibleItem(item));
     for(const item of visible){const row=node('article',undefined,'conversation-pending');row.append(node('strong',item.status==='withdrawn'?'Retained on this device · retries stopped':item.status==='failed'?'Account delivery did not finish':item.status==='sending'?'Delivering · originals retained on this device':'Queued on this device'),node('p',item.body.text||'Original attachment · no generated message'));
       if(item.error)row.append(node('p',item.error.message,'inline-error'));
-      if(onReviewContext && ['card_context_changed','context_revision_conflict'].includes(item.error?.code))row.append(button('Review changed context',runAction(()=>onReviewContext(item))));
+      if(onReviewContext && ['card_context_changed','context_revision_conflict','space_version_conflict'].includes(item.error?.code))row.append(button(item.error.code==='space_version_conflict'?'Review updated settings':'Review changed context',runAction(()=>onReviewContext(item))));
       row.append(button(item.status==='withdrawn'?'Resume unchanged delivery':item.error?.permanent?'Retry unchanged delivery':'Retry delivery',runAction(async()=>{await delivery.retry(item.id);await delivery.flush();})));if(item.status==='failed')row.append(button('Stop retrying; keep originals',runAction(()=>delivery.withdraw(item.id))));row.append(button('Copy retained words',runAction(()=>copyMessages([{role:'user',text:item.body.text}]))));for(const original of item.media||[]){if(!(original.blob instanceof Blob))continue;row.append(originalDownload(original.blob,original.filename,'Download '+original.filename,deliveryURLs));}ui.delivery.append(row);
     }
   }

@@ -153,9 +153,10 @@ export class ConversationContexts {
  }
  settings(user,conversation) {
   const state=this.state(user,conversation.id),space=this.spaces.get(user,conversation.agent_id);
-  const changed=state.space_version!==null && state.space_version!==space.version &&
-   configurationHash(this.spaces.version(user,state.space_version,conversation.agent_id))!==configurationHash(space);
-  return {...state,latest_space_version:space.version,configuration_changed:changed};
+  const latestKey=configurationHash(space);
+  const savedKey=state.space_version===null?null:state.space_version===space.version?latestKey:
+   configurationHash(this.spaces.version(user,state.space_version,conversation.agent_id));
+  return {...state,latest_space_version:space.version,saved_configuration_key:savedKey,configuration_changed:savedKey!==null && savedKey!==latestKey};
  }
  checkRevision(expected,actual) {
   if(!Number.isSafeInteger(expected)||expected<1)fail(400,'invalid_context_revision','Choose a positive context revision.');
@@ -231,9 +232,9 @@ export class ConversationContexts {
   const rows=this.db.prepare(`SELECT ${fields} ${joins} WHERE ${predicates.join(' AND ')} ORDER BY c.updated_at DESC,c.id DESC LIMIT ?`).all(...args,limit+1);
   const conversations=rows.slice(0,limit).map(metadata),last=conversations.at(-1);
   return {conversations,next_cursor:rows.length>limit?Buffer.from(JSON.stringify([last.updated_at,last.id])).toString('base64url'):null,
-   primary_conversation_id:this.db.prepare('SELECT id FROM conversations WHERE user_id=? AND is_primary=1').get(user)?.id??null,note_work:this.work(user,{transient:true},previewScopes)};
+   primary_conversation_id:this.db.prepare('SELECT id FROM conversations WHERE user_id=? AND is_primary=1').get(user)?.id??null,note_work:this.work(user,{transient:true,includeDiscussed:['attention','active'].includes(activity)},previewScopes)};
  }
- work(user,{recordIDs,conversationID,transient=false}={},previewScopes) {
+ work(user,{recordIDs,conversationID,transient=false,includeDiscussed=false}={},previewScopes) {
   const where=['r.user_id=?'],args=[user];
   if(recordIDs) {
    if(!Array.isArray(recordIDs)||!recordIDs.length||recordIDs.length>50) fail(400,'invalid_record_ids','Choose one to fifty record IDs.');
@@ -268,8 +269,8 @@ export class ConversationContexts {
     LEFT JOIN messages m ON m.id=r.message_id AND m.user_id=r.user_id AND m.conversation_id=r.conversation_id
     WHERE ${where.join(' AND ')} AND (f.id IS NOT NULL OR (r.kind='conversation' AND x.record_id IS NOT NULL))
    ) SELECT * FROM projected WHERE (ranking=1 OR status IN ${active})
-     ${transient?`AND kind='feedback' AND (status='failed' OR status IN ${active})
-      AND NOT EXISTS(SELECT 1 FROM conversation_contexts c WHERE c.user_id=? AND c.agent_id=projected.agent_id AND c.record_id=projected.record_id AND c.version=projected.version AND c.kind='card' AND c.archived_at IS NULL)`:''}
-   ORDER BY (status IN ${active}) DESC,updated_at DESC,sequence DESC LIMIT 200`).all(...args,...(transient?[user]:[])).map(row=>workPreview(row,previewScopes));
+     ${transient?`AND kind='feedback' AND (status='failed' OR status IN ${active})`:''}
+     ${transient&&!includeDiscussed?`AND NOT EXISTS(SELECT 1 FROM conversation_contexts c WHERE c.user_id=? AND c.agent_id=projected.agent_id AND c.record_id=projected.record_id AND c.version=projected.version AND c.kind='card' AND c.archived_at IS NULL)`:''}
+   ORDER BY (status IN ${active}) DESC,updated_at DESC,sequence DESC LIMIT 200`).all(...args,...(transient&&!includeDiscussed?[user]:[])).map(row=>workPreview(row,previewScopes));
  }
 }

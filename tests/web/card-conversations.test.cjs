@@ -144,3 +144,124 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   assert.deepEqual(errors,[]);
  });
 }
+
+// Each case gets the actual served workspace, a fresh synthetic owner and an
+// isolated persistent profile, so a prior owner's provisional keys cannot help it.
+async function reviewWorkspace(t,{legacy=false}={}) {
+ const [{createPreviewServer},{createApplication},{configuration}]=await Promise.all([import('../../scripts/serve.mjs'),import('../../server/http.mjs'),import('../../server/config.mjs')]);
+ const dir=await mkdtemp(join(tmpdir(),'tormie-card-review-'));
+ const app=createApplication({config:configuration({TORMIE_DATA_DIR:dir,TORMIE_AI_PROVIDER:'none'}),fetchImpl:()=>{throw Error('Unexpected provider call');}});
+ const server=createPreviewServer({application:app});let browser;
+ t.after(async()=>{try{await browser?.close();}finally{server.closeAllConnections();await new Promise(r=>server.close(r));await app.close();await rm(dir,{recursive:true,force:true});}});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const owner=app.store.createUser('review-card@example.invalid','synthetic-password').id;
+ const bearer=app.store.issueSession(owner).token;
+ const note=text=>app.store.createRecord(owner,{text},randomUUID());
+ const a=note('Synthetic review anchor'),b=note('Synthetic peer choice');
+ browser=await chromium.launchPersistentContext(join(dir,'browser'),{viewport:{width:1280,height:900},serviceWorkers:'block'});
+ const page=await browser.newPage();page.setDefaultTimeout(5000);
+ if(legacy)await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),value=await response.json();delete value.capabilities.conversation_contexts;delete value.capabilities.conversation_context_management;await route.fulfill({response,json:value});});
+ await browser.addCookies([{name:'tormie_session',value:bearer,url:origin}]);
+ const writes=[];page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/v1/messages')writes.push({body:r.postDataJSON(),key:r.headers()['idempotency-key']});});
+ await page.goto(origin);await page.locator('[data-card-menu]').first().waitFor();
+ const msg=page.getByLabel('Message',{exact:true});
+ const openMenu=async()=>{await page.locator('[data-card-menu="'+a.id+'"]').click();};
+ const discuss=async()=>{await openMenu();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await msg.waitFor();};
+ const back=async()=>{await page.getByRole('button',{name:'Back to note'}).click();await page.locator('.card-discussion-pane').waitFor({state:'detached'});};
+ const attach=async()=>{await page.locator('.conversation-attachments summary').click();await page.locator('.conversation-media input[type=file]').first().setInputFiles({name:'review-original.bin',mimeType:'application/octet-stream',buffer:Buffer.from([13,55,255,0])});await page.locator('.conversation-media').getByText('review-original.bin',{exact:true}).waitFor();};
+ const request=async(path,method='GET',data)=>{const response=await page.request.fetch(origin+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+bearer,'Idempotency-Key':randomUUID()},data});assert.ok(response.ok(),await response.text());return response.json();};
+ const saveSettings=(prompt,id='tormie')=>{const prior=app.agents.spaces.get(owner,id);return app.agents.spaces.save(owner,{...prior,prompt,expected_version:prior.version},randomUUID(),id);};
+ return {app,owner,page,a,b,msg,openMenu,discuss,back,attach,request,saveSettings,writes};
+}
+
+for(const divergent of [false,true])test('closed unbound draft retains words, bytes and first-send selection after '+(divergent?'divergent':'matching')+' peer creation',async t=>{
+ const f=await reviewWorkspace(t);
+ await f.discuss();await f.msg.fill('Closed first draft');await f.attach();await f.back();
+ const peer=await f.request('/messages','POST',{text:'Peer',card_context:{record_id:f.a.id,version:1},sources:divergent?[{record_id:f.b.id,version:1}]:[],request_ai:false});
+ await f.discuss();assert.equal(await f.msg.inputValue(),'Closed first draft');
+ await f.page.locator('.conversation-media').getByText('review-original.bin',{exact:true}).waitFor();
+ if(!divergent)await f.page.getByRole('button',{name:'Remove review-original.bin'}).click();
+ await f.page.getByRole('button',{name:'Send',exact:true}).click();
+ if(divergent){
+   await f.page.getByRole('button',{name:'Review changed context'}).waitFor();
+   assert.equal(f.app.store.listMessages(f.owner,{conversation_id:peer.conversation.id}).messages.length,1);
+   const retained=f.app.store.getRecord(f.owner,f.writes[0].body.sources[0].record_id).record;
+   const original=await f.page.request.get(new URL('/api/v1/assets/'+retained.assets[0].id,f.page.url()).href,{headers:{'X-Tormie-User-ID':f.owner}});
+   assert.deepEqual(await original.body(),Buffer.from([13,55,255,0]));
+ }else await f.page.locator('[data-account-messages]').getByText('Closed first draft',{exact:true}).waitFor();
+ assert.equal(f.writes.length,1);assert.equal(f.writes[0].body.conversation_id,undefined);assert.equal(f.writes[0].body.card_context.match_initial_sources,true);
+ assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,0);
+});
+
+test('outstanding old-settings send reopens and restores its uploaded original without a CID',async t=>{
+ const f=await reviewWorkspace(t);
+ await f.discuss();await f.msg.fill('Prepared with earlier instructions');await f.attach();
+ f.saveSettings('New material settings');
+ await f.page.getByRole('button',{name:'Send',exact:true}).click();
+ await f.page.getByText('Account delivery did not finish',{exact:true}).waitFor();
+ const frozen=structuredClone(f.writes[0]);assert.equal(frozen.body.card_context.space_version,0);
+ const retainedItem=()=>f.page.evaluate(async({owner,id})=>{
+   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+   const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:owner,generation:1})});
+   try{const queue=await drafts.read('workspace-delivery-v1');const item=queue.items.find(row=>row.id===id);
+     return {key:item.key,body:item.deliveryBody,bytes:[...new Uint8Array(await item.media[0].blob.arrayBuffer())],permanent:item.error.permanent,status:item.status};
+   }finally{await drafts.close();}
+ },{owner:f.owner,id:frozen.body.id});
+ const failed=await retainedItem();
+ assert.deepEqual(failed,{key:frozen.key,body:frozen.body,bytes:[13,55,255,0],permanent:true,status:'failed'});
+
+ const retained=f.app.store.getRecord(f.owner,frozen.body.sources[0].record_id).record;
+ const original=await f.page.request.get(new URL('/api/v1/assets/'+retained.assets[0].id,f.page.url()).href,{headers:{'X-Tormie-User-ID':f.owner}});assert.deepEqual(await original.body(),Buffer.from([13,55,255,0]));
+ await f.back();await f.discuss();await f.page.getByRole('button',{name:'Review updated settings'}).click();
+ await f.page.getByRole('button',{name:'Restore words and attachments'}).click();
+ await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Prepared with earlier instructions');
+ assert.equal(f.writes.length,1);assert.equal((await f.request('/conversations/card-context?record_id='+f.a.id+'&version=1')).conversation,null);
+ await f.page.getByRole('button',{name:'Send',exact:true}).click();
+ await f.page.locator('[data-account-messages]').getByText('Prepared with earlier instructions',{exact:true}).waitFor();
+ assert.equal(f.writes.length,2);assert.deepEqual(f.writes[0],frozen);assert.deepEqual(f.writes[1].body.sources,frozen.body.sources);
+ assert.equal(f.writes[1].body.card_context.space_version,1);assert.notEqual(f.writes[1].key,frozen.key);
+ assert.deepEqual(await retainedItem(),{...failed,status:'withdrawn'});
+ assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM messages WHERE user_id=? AND text=?').get(f.owner,frozen.body.text).n,1);
+ assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,0);
+});
+
+test('attention filter opens both the daily approval and failed feedback on an already discussed note',async t=>{
+ const f=await reviewWorkspace(t),daily=await f.request('/messages','POST',{text:'Daily human',request_ai:false});
+ await f.request('/messages','POST',{text:'Already discussed',card_context:{record_id:f.a.id,version:1},request_ai:false});
+ const failed=f.app.runs.insert(f.owner,{kind:'feedback',record_id:f.a.id});
+ f.app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(JSON.stringify({message:'Review failed feedback'}),failed.id);
+ const run=f.app.runs.insert(f.owner,{kind:'conversation',conversation_id:daily.conversation.id,message_id:daily.message.id});
+ const input=JSON.parse(f.app.runs.owned(f.owner,run.id).input);
+ input.tool_state={requests:[{id:randomUUID(),service:'Synthetic',tool:'review_daily',status:'awaiting_approval',arguments:{}}]};
+ f.app.store.db.prepare("UPDATE runs SET status='awaiting_approval',input=? WHERE id=?").run(JSON.stringify(input),run.id);
+ const projection=await f.request('/conversations?view=workspace&activity=attention');
+ assert.ok(projection.note_work.some(row=>row.run_id===failed.id));assert.ok(projection.conversations.some(row=>row.id===daily.conversation.id));
+ await f.page.locator('[data-card-nav=conversation]').click();await f.page.getByLabel('Conversation filter').selectOption('Needs attention');
+ await f.page.locator('.conversation-directory').getByRole('button',{name:'With Tormie',exact:true}).click();
+ await f.page.getByRole('heading',{name:'review_daily',exact:true}).waitFor();
+ await f.page.getByLabel('Conversation filter').selectOption('Needs attention');
+ await f.page.locator('.conversation-directory').getByRole('button',{name:/Needs attention · Review failed feedback/}).click();
+ await f.page.getByRole('heading',{name:'Note feedback'}).waitFor();
+});
+
+test('CID-only selection keeps its custom Agent when using updated settings',async t=>{
+ const f=await reviewWorkspace(t);
+ const {agent}=await f.request('/agents','POST',{name:'Synthetic Cedar'});
+ const peer=await f.request('/messages','POST',{text:'Cedar context',card_context:{record_id:f.a.id,version:1},agent_id:agent.id,request_ai:false});
+ f.saveSettings('Cedar updated instructions',agent.id);
+ await f.page.evaluate(async({owner,id})=>{const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:owner,generation:1})});await drafts.save('conversation-last-selection',{conversationID:id});await drafts.close();},{owner:f.owner,id:peer.conversation.id});
+ await f.page.locator('[data-card-nav=conversation]').click();await f.page.getByRole('button',{name:'Use updated settings'}).click();
+ await f.page.getByRole('heading',{name:'Discuss note'}).waitFor();await f.msg.fill('Cedar updated follow-up');
+ await f.page.getByRole('button',{name:'Send',exact:true}).click();await f.page.locator('[data-account-messages]').getByText('Cedar updated follow-up',{exact:true}).waitFor();
+ assert.equal(f.writes[0].body.agent_id,agent.id);assert.equal(f.writes[0].body.card_context.space_version,2);
+});
+
+test('older shared service keeps explicit daily reference independent of unsupported Discuss',async t=>{
+ const f=await reviewWorkspace(t,{legacy:true});
+ await f.openMenu();await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await f.page.getByText('Card discussions require an updated service.').waitFor();
+ await f.openMenu();await f.page.getByRole('menuitem',{name:'Reference in conversation',exact:true}).click();
+ await f.page.locator('.conversation-reference').getByText(f.a.text,{exact:true}).waitFor();assert.equal(f.writes.length,0);
+ await f.msg.fill('Explicit legacy message');await f.page.getByRole('button',{name:'Send',exact:true}).click();await f.page.locator('[data-account-messages]').getByText('Explicit legacy message',{exact:true}).waitFor();
+ assert.equal(f.writes[0].body.conversation_id,f.app.store.primaryConversation(f.owner).id);assert.equal(f.writes[0].body.sources[0].version,1);
+});

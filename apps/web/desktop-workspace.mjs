@@ -62,7 +62,7 @@ export function createDesktopWorkspace(options) {
     dialog.querySelector('[data-workspace-more]').hidden=true;
       const common={embedded:true,deviceSettings,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());await close();if(expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut:typeof onSignOut==='function'?async()=>{const expected=fingerprint(getIdentity());await close();if(expected!==fingerprint(getIdentity()))return;try{await onSignOut();}catch(error){await open('settings');showError(error);}}:undefined,request,getIdentity,drafts,sharing,onSaved,onQueued,onChanged:onSaved,openExternal,getLocation,liveCaptions:typeof liveCaptions==='function'?liveCaptions():liveCaptions,source,onClose:close,reminders,onTag:typeof onBrowseTags==='function'?tag=>open('records',{tag}):undefined,
       onOriginal:source=>open('records',{source}).catch(showError),
-      onReference:async source=>{const selectedIdentity=structuredClone(identity);if(fingerprint(selectedIdentity)!==fingerprint(getIdentity()))return;await open('conversation',{card:source});},
+      onReference:source=>reference(source,identity),
       onConversation:agentID=>open('conversation',{agentID}).catch(showError),
       onNavigate:(page,detail)=>open(page==='chat'?'conversation':page,detail).catch(showError)};
     if(!controller){
@@ -82,6 +82,14 @@ export function createDesktopWorkspace(options) {
     if(token!==generation||owner!==fingerprint(getIdentity()))return;
     return controller;
   }
+  async function reference(source,identity=getIdentity()){
+    const selected=fingerprint(identity);if(!selected || selected!==fingerprint(getIdentity()))return;
+    const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
+    if(available?.conversation_context_management)return open('conversation',{card:source});
+    const daily=await open('conversation',{daily:true});
+    if(selected===fingerprint(getIdentity()))await daily?.reference(source,{identity});
+    return daily;
+  }
   function showError(error){if(content){const p=document.createElement('p');p.role='alert';p.textContent=error.message;content.append(p);}}
-  return {open,close,dispose(){closed=true;reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};
+  return {open,close,reference,dispose(){closed=true;reminders.dispose();return close();},async refresh(){await reminders.refresh();return controller?.refresh();}};
 }
