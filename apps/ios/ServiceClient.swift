@@ -62,6 +62,7 @@ struct ServiceConfig: Decodable, Sendable {
     var onboarding: Bool? = nil
     var mcpConnections: Bool? = nil
     var chatTools: Bool? = nil
+    var sharedAgentConversation: Bool? = nil
     var recordTrash: Bool? = nil
     var recordTags: Bool? = nil
     var voiceJobs: Bool? = nil
@@ -318,6 +319,7 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
   var sources: [SourceReference]?
   var memorySources: [SourceReference]? = nil
   var agentID: String? = nil
+  var agentName: String? = nil
   var spaceVersion: Int? = nil
   var reactions: [MessageReaction]? = nil
   var reactionVersion: Int? = nil
@@ -327,7 +329,7 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, memorySources, spaceVersion, reactions, reactionVersion, createdAt, status
+    case role, text, sources, memorySources, agentName, spaceVersion, reactions, reactionVersion, createdAt, status
   }
 }
 // Shared conversation identities must remain available to lightweight client
@@ -443,11 +445,12 @@ struct ServiceRun: Decodable, Sendable {
   var partialText: String?
   var memorySources: [SourceReference]? = nil
   var agentID: String? = nil
+  var agentName: String? = nil
   var spaceVersion: Int? = nil
   var error: RunError?
   var toolRequests: [ChatToolRequest]? = nil
   enum CodingKeys: String, CodingKey {
-    case id, status, partialText, memorySources, spaceVersion, toolRequests
+    case id, status, partialText, memorySources, agentName, spaceVersion, toolRequests
     case messageID = "messageId"
     case agentID = "agentId"
     case error
@@ -731,6 +734,10 @@ struct ServiceClient: Sendable {
       let response: AgentListResponse = try await request("agents")
       return response.agents
     }
+  }
+  func sharedConversation() async throws -> AgentConversation {
+    let response: AgentConversationResponse = try await request("conversation")
+    return response.conversation
   }
   func agentConversation(agentID: String) async throws -> AgentConversation {
     // Matches the shared Agent module: the primary alias or an owned UUID.

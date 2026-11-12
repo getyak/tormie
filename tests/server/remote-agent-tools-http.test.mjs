@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import {createApplication} from '../../server/http.mjs';
+import {configuration} from '../../server/config.mjs';
+
+test('shared phone conversation executes scoped note tools over HTTP and commits their exact sources',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'tormie-tools-http-')),app=createApplication({config:configuration({TORMIE_DATA_DIR:directory})}),server=createServer(app.handle);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
+ const user=app.store.createUser('tool-http@synthetic.invalid','synthetic-password'),hostToken=app.store.issueSession(user.id).token,phoneToken=app.store.issueSession(user.id).token;
+ const request=async(path,{body,token=phoneToken,method=body?'POST':'GET'}={})=>{const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user.id,'Content-Type':'application/json','Idempotency-Key':randomUUID()},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,value:await response.json()};};
+ const host=randomUUID(),local=randomUUID();await request('/agent-hosts',{token:hostToken,body:{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Codex',kind:'codex',revision:1,enabled:true,ready:true,busy:false}]}});
+ const agent=(await request('/conversation-agents')).value.agents.find(x=>x.location==='mac');
+ const note=app.store.createRecord(user.id,{text:'45 synthetic minutes'},'synthetic-note');
+ await request('/agents/'+agent.id+'/card-tools',{method:'PATCH',body:{expected_generation:0,enabled:true,tools:['tormie_notes_list','tormie_notes_read','tormie_eval'],scope:{kind:'library'}}});
+ const conversation=(await request('/conversation')).value.conversation;
+ const sent=await request('/messages',{body:{agent_id:agent.id,conversation_id:conversation.id,text:'Calculate the minutes in my synthetic note.',sources:[],request_ai:true}});assert.equal(sent.status,201);
+ const task=(await request('/agent-hosts/'+host+'/chats/claim',{token:hostToken,body:{}})).value.task;assert.equal(task.agent_id,agent.id);
+ const prefix='/agent-hosts/'+host+'/chats/'+task.id+'/tools/';
+ const discovered=await request(prefix+'discover',{token:hostToken,body:{lease_id:task.lease_id}});assert.equal(discovered.status,200);assert.ok(discovered.value.tools.some(x=>x.name==='tormie_eval'));
+ const read=await request(prefix+'call',{token:hostToken,body:{lease_id:task.lease_id,call_id:'read-1',name:'tormie_notes_read',arguments:{record_id:note.id,version:1}}});assert.equal(read.value.result.text,note.text);
+ const computed=await request(prefix+'call',{token:hostToken,body:{lease_id:task.lease_id,call_id:'eval-1',name:'tormie_eval',arguments:{refs:[{record_id:note.id,version:1}],code:'return Number(notes[0].text.match(/\\d+/)[0]);'}}});assert.equal(computed.status,200);assert.equal(computed.value.result.result,45);
+ const completed=await request('/agent-hosts/'+host+'/chats/'+task.id+'/result',{token:hostToken,body:{lease_id:task.lease_id,status:'complete',text:'The admitted note contains 45 synthetic minutes.'}});assert.equal(completed.status,200);
+ const answer=(await request('/messages?conversation_id='+conversation.id)).value.messages.find(x=>x.role==='assistant');assert.equal(answer.agent_name,'Codex');assert.equal(answer.sources[0].record_id,note.id);assert.equal(answer.sources[0].version,1);
+ assert.equal((await request('/runs/'+sent.value.run.id)).value.run.grounding.state,'verified_sources');
+});

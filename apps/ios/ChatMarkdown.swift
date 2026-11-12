@@ -121,10 +121,16 @@ struct ChatReplyText: Equatable, Identifiable {
     guard !clean.isEmpty else { return draft }
     let excerpt = String(clean.prefix(600)) + (clean.count > 600 ? "…" : "")
     return Self(messageID: uuid.uuidString.lowercased(), quote: excerpt,
-      body: split(draft)?.body ?? draft, author: author == "You" ? "You" : "Tormie").replacingBody(split(draft)?.body ?? draft)
+      body: split(draft)?.body ?? draft, author: safeAuthor(author)).replacingBody(split(draft)?.body ?? draft)
+  }
+  private static func safeAuthor(_ value: String) -> String {
+    let cleaned = String(value.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.map(String.init).joined().replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "").prefix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
+    return cleaned.isEmpty ? "Tormie" : cleaned
   }
   static func split(_ text: String) -> Self? {
-    let author = text.hasPrefix("> [You](") ? "You" : "Tormie"
+    guard text.hasPrefix("> ["), let labelEnd = text.range(of: "](tormie://message/") else { return nil }
+    let author = String(text[text.index(text.startIndex, offsetBy: 3)..<labelEnd.lowerBound])
+    guard author == safeAuthor(author) else { return nil }
     let opening = "> [\(author)](tormie://message/"
     guard text.hasPrefix(opening), let end = text.range(of: ")\n"),
       let uuid = UUID(uuidString: String(text[ text.index(text.startIndex, offsetBy: opening.count)..<end.lowerBound ]))

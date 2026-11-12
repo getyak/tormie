@@ -1,9 +1,8 @@
 import SwiftUI
 import OSLog
 
-private let agentStripLog = Logger(subsystem:"com.tormie.app",category:"AgentStrip")
 
-private enum AgentSpaceSection:String,CaseIterable {case overview="Overview",connections="Connections",activity="Activity"}
+private enum AgentSpaceSection:String,CaseIterable {case overview="Overview",connections="Tools",activity="Activity"}
 enum AgentSpaceEditor:Identifiable {
  case profile,soul,prompt,memory(AgentSpaceMemory),skill(AgentSpaceSkill),link(AgentSpaceLink),task(AgentTaskDraft),newAgent
  var id:String {
@@ -27,6 +26,7 @@ private struct AgentSpaceWorkspace:View {
  @State private var editor:AgentSpaceEditor?
  @Environment(\.dismiss) private var dismiss
  @Environment(\.dynamicTypeSize) private var typeSize
+ @ScaledMetric(relativeTo:.body) private var readingSize=16.0
  init(store:WorkspaceStore,initialAgentID:String){self.store=store;_agentID=State(initialValue:initialAgentID)}
  var body:some View {
   NavigationStack {
@@ -39,52 +39,90 @@ private struct AgentSpaceWorkspace:View {
      switch section {
      case .overview: overview
      case .connections: connections
-     case .activity: AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)})
+     case .activity:
+      if isRemoteSpace {Text("Conversation work stays in your conversation. Scheduled tasks are managed on this Mac.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
+      else{AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)})}
      }
     }.disabled(model.loading||model.busy).padding(.horizontal,20).padding(.top,12).padding(.bottom,32).frame(maxWidth:720)
      .frame(maxWidth:.infinity)
-   }.background(Color(.systemBackground)).navigationTitle("Agent space").navigationBarTitleDisplayMode(.inline)
+   }.safeAreaInset(edge:.top,spacing:0) {
+    VStack(spacing:0){roster;Divider()}.background(Color(.systemBackground))
+   }.background(Color(.systemBackground)).navigationTitle("Agent Space").navigationBarTitleDisplayMode(.inline)
     .toolbar {
-     ToolbarItem(placement:.topBarLeading){
-      Menu {
-       ForEach(model.agents){agent in Button(agent.name,systemImage:agent.id==agentID ? "checkmark":"person.crop.circle"){agentID=agent.id}}
-       Divider();Button("New agent",systemImage:"plus"){editor = .newAgent}
-      }label:{Label("Agents",systemImage:"person.2")}.disabled(model.busy||model.loading).accessibilityIdentifier("agent-switcher")
-     }
+     ToolbarItem(placement:.topBarLeading){Button("New Agent",systemImage:"plus"){editor = .newAgent}.labelStyle(.iconOnly).disabled(model.busy)}
      ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.disabled(model.busy)}
     }
     .sheet(item:$editor){target in
      AgentSpaceEditorSheet(target:target,model:model,store:store,onCreated:{agentID=$0})
     }
-    .refreshable{await model.reload()}
+    .safeAreaInset(edge:.bottom){continueAction}
+    .refreshable{await model.reload();await store.refreshConversationAgents()}
     .interactiveDismissDisabled(model.busy)
   }.tint(liveInk)
    .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID)}
+   .task {
+    while !Task.isCancelled {
+     store.updateConversationPresence();await store.refreshConversationAgents()
+     if model.isRemote && model.pendingUpdate?.awaitingAcknowledgement == true && !model.busy {await model.reload()}
+     do{try await Task.sleep(for:.seconds(8))}catch{return}
+    }
+   }
    .onDisappear{model.deactivate()}
  }
+ private var isRemoteSpace:Bool {inspectedAgent?.isMac == true || model.isRemote}
+ private var inspectedAgent:AgentIdentity? {store.conversationAgents.first{$0.id==agentID}}
+ private var inspectedName:String {model.hasLocalCopy || model.serviceAvailable ? model.document.profile.name : inspectedAgent?.name ?? "Agent"}
+ private var inspectedAvailability:ConversationAgentAvailability {inspectedAgent.map(store.conversationAvailability) ?? .unavailable}
+ private var roster:some View {
+  ScrollView(.horizontal) {
+   HStack(alignment:.top,spacing:10) {
+    ForEach(store.conversationAgents){agent in
+     AgentSpaceRosterItem(agent:agent,availability:store.conversationAvailability(agent),selected:agent.id==agentID) {agentID=agent.id;section = .overview}
+      .disabled(model.busy)
+    }
+   }.padding(.horizontal,20).padding(.vertical,12)
+    .background(AgentSpaceRosterInsets())
+  }.contentMargins(.vertical,0,for:.scrollContent)
+   .scrollIndicators(.hidden).fixedSize(horizontal:false,vertical:true)
+   .accessibilityIdentifier("agent-space-roster")
+ }
+ private var continueAction:some View {
+  VStack(spacing:8) {
+   Button {
+    Task{if await store.selectConversationAgent(agentID){dismiss()}}
+   }label:{HStack{Spacer();Text("Continue with "+inspectedName).font(.body.weight(.semibold));Image(systemName:"arrow.right");Spacer()}.frame(minHeight:48)}
+    .foregroundStyle(.white).background(liveGreen,in:RoundedRectangle(cornerRadius:14)).buttonStyle(TormiePressStyle())
+    .disabled(!inspectedAvailability.canSend || !store.canSwitchConversationAgent || model.busy || model.loading)
+    .accessibilityIdentifier("agent-space-continue")
+   Text(inspectedAvailability.canSend ? (store.config?.capabilities.sharedAgentConversation == true ? "Your conversation, draft and notes stay here.":"Opens this Agent’s existing conversation."):inspectedAvailability.reason ?? "This Agent is unavailable.")
+    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+   if let error=store.conversationAgentError {Text(error).font(.footnote).foregroundStyle(.secondary)}
+  }.padding(.horizontal,20).padding(.vertical,12).background(.background)
+ }
  private var hero:some View {
-  VStack(spacing:10) {
-   Group {
-    if agentID=="tormie" {TormieCompanion(state:TormieCompanionState(rawValue:model.document.profile.pose) ?? .idle,size:104)}
-    else {ConversationAgentMark(agentID:agentID,name:model.document.profile.name,size:76)}
-   }
-    .padding(16).background(Color(.secondarySystemBackground),in:Circle())
-    .overlay(alignment:.bottomTrailing){Button{editor = .profile}label:{Image(systemName:"pencil").font(.body).frame(width:44,height:44).background(.background,in:Circle())}.accessibilityLabel("Edit agent profile")}
-   Text(model.document.profile.name).font(.title2.weight(.semibold)).textSelection(.enabled)
-   if !model.document.profile.tagline.isEmpty {Text(model.document.profile.tagline).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)}
-   HStack(spacing:6){Circle().fill(Color.secondary.opacity(0.65)).frame(width:5,height:5);Text(statusText).font(.caption).foregroundStyle(.secondary)}
-  }.frame(maxWidth:.infinity).padding(.vertical,6)
+  HStack(alignment:.top,spacing:16) {
+   ConversationAgentMark(agentID:agentID,name:inspectedName,size:64,muted:inspectedAgent?.isMac == true && !inspectedAvailability.canSend)
+   VStack(alignment:.leading,spacing:6) {
+    Text(inspectedName).font(.title2.weight(.semibold)).textSelection(.enabled)
+    Text([inspectedAvailability.label,inspectedAgent?.hostName].compactMap{$0}.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
+    if !model.document.profile.tagline.isEmpty {Text(model.document.profile.tagline).font(.subheadline).foregroundStyle(.secondary)}
+    Text(statusText).font(.caption).foregroundStyle(.secondary)
+   }.frame(maxWidth:.infinity,alignment:.leading)
+   if !isRemoteSpace || model.runtime?.editableFields?.contains("profile.name") == true {Button{editor = .profile}label:{Image(systemName:"pencil").frame(width:44,height:44)}.accessibilityLabel("Edit agent profile")}
+  }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
  }
  private var statusText:String {
   if model.loading{return "Opening space…"}
+  if let pending=model.pendingStatus{return pending}
   if model.dirty{return "Edits on this device"}
-  if model.serviceAvailable{return "Shared space · v\(model.document.version)"}
+  if model.serviceAvailable{return (model.isRemote ? "Last acknowledged · v":"Shared space · v")+String(model.baseline.version)}
   return model.hasLocalCopy ? "On this device":"Not connected"
  }
  @ViewBuilder private var status:some View {
+  if let pending=model.pendingStatus {Text(pending).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
   if let incoming=model.incoming {
    NavigationLink{AgentSpaceConflict(model:model)}label:{SpaceRowLabel(symbol:"arrow.triangle.2.circlepath",title:"Review newer version",detail:"The service has v\(incoming.version). Your draft is still here.")}.buttonStyle(.plain)
-  } else if model.dirty {
+  } else if model.dirty && model.pendingUpdate?.awaitingAcknowledgement != true {
    VStack(alignment:.leading,spacing:8){Text("Unsynced edits").font(.subheadline.weight(.medium));Button(model.busy ? "Saving…":"Save again"){Task{_=await model.save()}}.disabled(model.busy)}
     .frame(maxWidth:.infinity,alignment:.leading).padding(14).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:14))
   }
@@ -92,6 +130,13 @@ private struct AgentSpaceWorkspace:View {
  }
  private var overview:some View {
   VStack(spacing:16) {
+   if isRemoteSpace {
+    VStack(alignment:.leading,spacing:12) {
+     HStack{Text("Instructions").font(.subheadline).foregroundStyle(.secondary);Spacer();if model.runtime?.editableFields?.contains("prompt") == true{Button("Edit"){editor = .prompt}.frame(minHeight:44)}}
+     Text(model.document.prompt.isEmpty ? "No shared instructions.":model.document.prompt).font(.system(size:readingSize)).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
+     Text("Changes wait for acknowledgement from this Mac. New replies use its acknowledged settings.").font(.footnote).foregroundStyle(.secondary)
+    }
+   }else{
    LazyVGrid(columns:typeSize.isAccessibilitySize ? [GridItem(.flexible())]:[GridItem(.adaptive(minimum:148),spacing:12)],spacing:12) {
     Button{editor = .soul}label:{SpaceMindCard(title:"Soul",symbol:"sparkle",detail:model.document.soul.isEmpty ? "The character behind the conversation.":String(model.document.soul.prefix(86)),footer:model.document.soul.isEmpty ? "Write what matters":"Space v\(model.document.version)",color:Color(red:0.95,green:0.93,blue:0.90))}
      .buttonStyle(.plain).accessibilityIdentifier("agent-soul")
@@ -107,21 +152,27 @@ private struct AgentSpaceWorkspace:View {
    }.buttonStyle(.plain).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20))
    NavigationLink{AgentSpaceVersions(model:model)}label:{HStack{Text("Space version \(model.baseline.version)");Spacer();Text("History");Image(systemName:"chevron.right").font(.caption)}}
     .font(.caption).foregroundStyle(.secondary).frame(minHeight:44)
+   }
+   if store.config?.capabilities.sharedAgentConversation == true {
+    NavigationLink{AgentPreviousConversationView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"clock.arrow.circlepath",title:"Previous conversation",detail:"Read this Agent’s earlier messages")}.buttonStyle(.plain).accessibilityIdentifier("agent-previous-conversation")
+   }
   }
  }
  private var connections:some View {
   VStack(alignment:.leading,spacing:18) {
-   if store.config?.capabilities.mcpConnections == true {
+   if !isRemoteSpace && store.config?.capabilities.mcpConnections == true {
     NavigationLink { AgentConnectionsView(store: store, agentID: agentID) } label: {
       SpaceRowLabel(symbol: "link", title: "Connected services", detail: "Review remote tools and permissions")
     }.buttonStyle(.plain)
    }
+   NavigationLink {AgentNoteAccessView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"doc.text.magnifyingglass",title:"Your notes",detail:"Review this Agent’s note access and tools")}.buttonStyle(.plain).accessibilityIdentifier("agent-note-access")
    Text("Agent runtime").font(.headline)
    VStack(spacing:12) {
     LabeledContent("AI",value:model.runtime?.configured==true ? "Configured":"Not configured")
     if let runtime=model.runtime {LabeledContent("Provider",value:runtime.provider);LabeledContent("Model",value:runtime.model ?? "Not configured");LabeledContent("Behavior version",value:runtime.behaviorVersion)}
-    LabeledContent("Tools",value:model.runtime.map{$0.externalTools ? "Configured tools available":"No external tools"} ?? "Not connected")
+    LabeledContent("External services",value:isRemoteSpace ? "Managed on Mac":model.runtime.map{$0.externalTools ? "Configured tools available":"No external tools"} ?? "Not connected")
    }.font(.subheadline).padding(16).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:18))
+   if isRemoteSpace {Text("Tools, skills and files are managed on this Mac.").font(.footnote).foregroundStyle(.secondary)}else{
    HStack{Text("Links").font(.headline);Spacer();Button("Add",systemImage:"plus"){editor = .link(AgentSpaceLink())}.accessibilityIdentifier("agent-add-link")}
    if model.document.links.isEmpty {Text("Keep useful links beside this agent. Links open only when you tap them.").font(.subheadline).foregroundStyle(.secondary)}
    ForEach(model.document.links){item in
@@ -129,6 +180,7 @@ private struct AgentSpaceWorkspace:View {
      if AgentSpaceLink.allowed(item.url),let url=URL(string:item.url){Link(destination:url){SpaceRowLabel(symbol:"link",title:item.label.isEmpty ? (url.host ?? "Link"):item.label,detail:url.host ?? "HTTPS link",chevron:false)}}
      Button{editor = .link(item)}label:{Image(systemName:"pencil").frame(width:44,height:44)}.accessibilityLabel("Edit link")
     }.background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:16))
+   }
    }
   }.frame(maxWidth:.infinity,alignment:.leading)
  }
@@ -240,119 +292,66 @@ struct ConversationAgentMark:View {
  }
 }
 
-/// Browsing belongs to this compact strip; message and workspace swipes retain
-/// their existing meanings outside its native horizontal scroll view.
-struct ConversationAgentStrip:View {
- @Bindable var store:WorkspaceStore
- @State private var visibleAgentID:String?
- @State private var swipe=ConversationAgentSwipeSelection()
- @Environment(\.layoutDirection) private var layoutDirection
- var body:some View {
-   ScrollView(.horizontal) {
-    HStack(spacing:8) {
-     ForEach(store.conversationAgents) { agent in
-      let selected=agent.id==store.selectedConversationAgentID
-      let availability=store.conversationAvailability(agent)
-      Button {Task{_=await store.selectConversationAgent(agent.id)}} label:{
-       HStack(spacing:8) {
-        ConversationAgentMark(agentID:agent.id,name:agent.name,size:28,muted:agent.isMac && !availability.canSend)
-        VStack(alignment:.leading,spacing:2) {
-         Text(agent.name).font(.subheadline.weight(selected ? .semibold:.regular))
-          .foregroundStyle(agent.isMac && !availability.canSend ? .secondary:liveInk)
-         if agent.isMac {Text(availability.label).font(.caption2).foregroundStyle(.secondary)}
-        }.lineLimit(2).frame(maxWidth:180,alignment:.leading).fixedSize(horizontal:false,vertical:true)
-        if selected {Image(systemName:"checkmark").font(.caption.weight(.semibold)).foregroundStyle(.secondary)}
-       }.padding(.horizontal,12).padding(.vertical,8).frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
-        .background(selected ? Color(.tertiarySystemFill):Color.clear,in:RoundedRectangle(cornerRadius:16))
-        .contentShape(RoundedRectangle(cornerRadius:16))
-      }.buttonStyle(.plain).disabled(!store.canSwitchConversationAgent)
-       .containerRelativeFrame(.horizontal){width,_ in max(160,width-44)}
-       .accessibilityLabel(agent.name)
-       .accessibilityValue((selected ? "Selected. ":"") + (agent.isMac ? availability.label:""))
-       .accessibilityAddTraits(selected ? .isSelected:[])
-       .accessibilityIdentifier("conversation-agent-strip-"+agent.id).id(agent.id)
-     }
-    }.scrollTargetLayout().background(ConversationAgentStripGestureBoundary(onPan:handlePan))
-   }.scrollIndicators(.hidden).fixedSize(horizontal:false,vertical:true)
-    .contentMargins(.horizontal,22,for:.scrollContent)
-    .scrollTargetBehavior(.viewAligned(limitBehavior:.alwaysByOne))
-    .scrollPosition(id:$visibleAgentID,anchor:.center)
-    .onAppear {visibleAgentID=store.selectedConversationAgentID}
-    .onChange(of:store.selectedConversationAgentID){_,id in visibleAgentID=id}
-   .accessibilityElement(children:.contain).accessibilityLabel("Agents")
-   .accessibilityHint("Swipe to switch Agent, or tap an Agent.")
-   .accessibilityIdentifier("conversation-agent-strip")
- }
- private func handlePan(_ phase:UIGestureRecognizer.State,_ translation:CGSize) {
-  if phase == .began {
-   swipe.begin(selectedID:store.selectedConversationAgentID,presentationKey:store.conversationPresentationKey)
-  } else if phase == .ended || phase == .cancelled || phase == .failed {
-   let selected=store.selectedConversationAgentID
-   let target=swipe.finish(horizontalTranslation:Double(translation.width),verticalTranslation:Double(translation.height),
-    completed:phase == .ended,rightToLeft:layoutDirection == .rightToLeft,selectedID:selected,
-    presentationKey:store.conversationPresentationKey,orderedIDs:store.conversationAgents.map(\.id),
-    canSwitch:store.canSwitchConversationAgent)
-   agentStripLog.debug("pan selection selected=\(selected,privacy:.public) target=\(target ?? "none",privacy:.public)")
-   if let target {Task{
-    if !(await store.selectConversationAgent(target)){restoreSelectedPosition()}
-   }} else {restoreSelectedPosition()}
-  }
- }
- private func restoreSelectedPosition() {
-  let key=store.conversationPresentationKey
-  visibleAgentID=nil
-  Task{@MainActor in
-   await Task.yield()
-   guard key==store.conversationPresentationKey else{return}
-   visibleAgentID=store.selectedConversationAgentID
-  }
- }
+// Navigation can automatically inset an embedded horizontal UIScrollView as
+// though it were the page scroller. Only this roster owns the override.
+private struct AgentSpaceRosterInsets:UIViewRepresentable {
+ func makeUIView(context:Context)->AgentSpaceRosterInsetView {AgentSpaceRosterInsetView()}
+ func updateUIView(_ view:AgentSpaceRosterInsetView,context:Context){view.resolve()}
 }
-
-private struct ConversationAgentStripGestureBoundary:UIViewRepresentable {
- let onPan:(UIGestureRecognizer.State,CGSize)->Void
- func makeUIView(context:Context)->AgentStripBoundaryView {AgentStripBoundaryView()}
- func updateUIView(_ view:AgentStripBoundaryView,context:Context){view.onPan=onPan;view.resolve()}
- static func dismantleUIView(_ view:AgentStripBoundaryView,coordinator:()){view.detach();view.onPan=nil}
-}
-private final class AgentStripBoundaryView:UIView {
- private weak var observedScroll:UIScrollView?
- var onPan:((UIGestureRecognizer.State,CGSize)->Void)?
+private final class AgentSpaceRosterInsetView:UIView {
+ private weak var roster:UIScrollView?
+ private var scheduled=false
+ private let log=Logger(subsystem:"com.tormie.app",category:"AgentSpaceRosterLayout")
  override init(frame:CGRect){super.init(frame:frame);isUserInteractionEnabled=false;isAccessibilityElement=false}
  required init?(coder:NSCoder){nil}
- override func didMoveToWindow(){super.didMoveToWindow();if window==nil {detach()} else {resolve()}}
- func detach(){observedScroll?.panGestureRecognizer.removeTarget(self,action:#selector(panChanged(_:)));observedScroll=nil}
- private func observe(_ scroll:UIScrollView){
-  guard observedScroll !== scroll else{return}
-  detach();observedScroll=scroll
-  scroll.panGestureRecognizer.addTarget(self,action:#selector(panChanged(_:)))
- }
- @objc private func panChanged(_ recognizer:UIPanGestureRecognizer){
-  let phase=recognizer.state
-  guard phase == .began || phase == .ended || phase == .cancelled || phase == .failed else{return}
-  let translation=recognizer.translation(in:observedScroll)
-  agentStripLog.debug("pan phase=\(phase.rawValue,privacy:.public) x=\(translation.x,privacy:.public) y=\(translation.y,privacy:.public)")
-  onPan?(phase,CGSize(width:translation.x,height:translation.y))
- }
+ override func didMoveToWindow(){super.didMoveToWindow();resolve()}
+ override func layoutSubviews(){super.layoutSubviews();resolve()}
  func resolve(){
+  guard !scheduled else{return};scheduled=true
   DispatchQueue.main.async{[weak self] in
-   guard let self,self.window != nil else{return}
+   guard let self else{return};self.scheduled=false
+   guard self.window != nil else{return}
    var ancestor=self.superview
-   var inner:UIScrollView?
    while let view=ancestor {
     if let scroll=view as? UIScrollView {
-     if inner==nil {
-      guard !scroll.isPagingEnabled else{return}
-      inner=scroll;self.observe(scroll)
-     }
-     else if scroll.isPagingEnabled,let inner {
-      scroll.panGestureRecognizer.require(toFail:inner.panGestureRecognizer)
-      return
-     }
+     let first=self.roster !== scroll
+     if first {self.roster=scroll;self.describe(scroll,phase:"before")}
+     if scroll.contentInsetAdjustmentBehavior != .never {scroll.contentInsetAdjustmentBehavior = .never}
+     if scroll.contentInset != .zero {scroll.contentInset = .zero}
+     if scroll.contentOffset.y != 0 {scroll.setContentOffset(CGPoint(x:scroll.contentOffset.x,y:0),animated:false)}
+     if first {DispatchQueue.main.async{[weak self,weak scroll] in if let scroll {self?.describe(scroll,phase:"after")}}}
+     return
     }
     ancestor=view.superview
    }
   }
+ }
+ private func describe(_ scroll:UIScrollView,phase:String){
+  log.debug("roster \(phase,privacy:.public) inset=\(String(describing:scroll.contentInset),privacy:.public) adjusted=\(String(describing:scroll.adjustedContentInset),privacy:.public) offset=\(String(describing:scroll.contentOffset),privacy:.public) bounds=\(String(describing:scroll.bounds),privacy:.public)")
+ }
+}
+
+private struct AgentSpaceRosterItem:View {
+ let agent:AgentIdentity
+ let availability:ConversationAgentAvailability
+ let selected:Bool
+ let inspect:()->Void
+ var body:some View {
+  Button(action:inspect) {
+   VStack(spacing:7) {
+    ConversationAgentMark(agentID:agent.id,name:agent.name,size:36,muted:agent.isMac && !availability.canSend)
+    Text(agent.name).font(.subheadline.weight(selected ? .semibold:.medium)).foregroundStyle(liveInk).lineLimit(2).fixedSize(horizontal:false,vertical:true)
+    Text(availability.label).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+   }.frame(minWidth:62,maxWidth:110,minHeight:84).padding(10)
+    .background(selected ? liveSurface:Color.clear,in:RoundedRectangle(cornerRadius:18))
+    .overlay(RoundedRectangle(cornerRadius:18).stroke(selected ? liveGreen.opacity(0.45):Color.clear,lineWidth:1))
+    .contentShape(RoundedRectangle(cornerRadius:18))
+  }.buttonStyle(.plain)
+   .accessibilityLabel(agent.name+", "+availability.label)
+   .accessibilityValue(selected ? "Inspecting":"")
+   .accessibilityAddTraits(selected ? .isSelected:[])
+   .accessibilityHint("Inspect Agent settings. Continue changes who replies next.")
+   .accessibilityIdentifier("agent-space-roster-"+agent.id)
  }
 }
 
@@ -403,4 +402,108 @@ struct AgentSkillList:View {
   }.navigationTitle("Skills").toolbar{ToolbarItem(placement:.primaryAction){Button("Add skill",systemImage:"plus"){selected = .skill(AgentSpaceSkill())}}}
    .sheet(item:$selected){AgentSpaceEditorSheet(target:$0,model:model,store:nil,onCreated:{_ in})}
  }
+}
+
+private struct AgentNoteAccessView:View {
+ let store:WorkspaceStore
+ let agentID:String
+ @State private var grant:AgentNoteGrant?
+ @State private var loadedOwner:WorkspaceIdentity?
+ @State private var baseline:AgentNoteGrant?
+ @State private var tools:[AgentNoteTool]=[]
+ @State private var selectedRefs:[AgentNoteScope.Reference]=[]
+ @State private var error:String?
+ @State private var busy=false
+ @State private var request=UUID()
+ @State private var operationKey=UUID().uuidString
+ var body:some View {
+  Form {
+   if grant != nil {
+    Section {
+     Toggle("Allow note tools",isOn:Binding(get:{grant?.enabled ?? false},set:{grant?.enabled=$0}))
+     Text("This permission belongs only to this Agent. Changes apply to future requests.").font(.footnote).foregroundStyle(.secondary)
+    }
+    Section("Which notes") {
+     Picker("Access",selection:Binding(get:{grant?.scope.kind ?? "selected"},set:{grant?.scope=AgentNoteScope(kind:$0,refs:$0 == "selected" ? selectedRefs:nil)})) {
+      Text("Selected note versions").tag("selected")
+      Text("Your entire note library").tag("library")
+     }.pickerStyle(.inline)
+     Text(grant?.scope.kind == "library" ? "This Agent may retrieve notes across your library when you ask it to work. Originals stay unchanged.":selectedRefs.isEmpty ? "Only exact note versions attached to the request. Other notes stay outside this grant.":"Only the \(selectedRefs.count) saved note versions already selected for this Agent.").font(.footnote).foregroundStyle(.secondary)
+    }
+    Section("Available tools") {
+     ForEach(tools){tool in
+      Toggle(isOn:Binding(get:{grant?.tools.contains(tool.name) == true},set:{value in
+       grant?.tools.removeAll{$0==tool.name};if value{grant?.tools.append(tool.name)}
+      })) {VStack(alignment:.leading,spacing:4){Text(tool.title);Text(tool.description).font(.footnote).foregroundStyle(.secondary)}}
+     }
+    }
+    if tools.contains(where:{$0.name=="tormie_collection_save"}) {
+     Section {Toggle("Allow reviewed collection saves",isOn:Binding(get:{grant?.allowCollectionSave ?? false},set:{grant?.allowCollectionSave=$0}));Text("Saving a derived collection still requires review. This does not permit changing or deleting originals.").font(.footnote).foregroundStyle(.secondary)}
+    }
+   }else if busy{ProgressView("Opening note access…")}
+   if let error {Section{Text(error).font(.footnote).foregroundStyle(.secondary);Button("Reload permissions"){Task{await load()}}}}
+  }.navigationTitle("Note access").navigationBarTitleDisplayMode(.inline).disabled(busy)
+   .toolbar{ToolbarItem(placement:.confirmationAction){Button(busy ? "Saving…":"Save"){Task{await save()}}.disabled(busy || grant==nil || grant==baseline)}}
+   .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await load()}
+   .onDisappear{request=UUID();loadedOwner=nil}
+ }
+ private func load()async {
+  guard let owner=store.identity,let client=store.client else{return}
+  if loadedOwner != owner {grant=nil;baseline=nil;tools=[];selectedRefs=[];loadedOwner=nil}
+  let stamp=UUID();request=stamp;busy=true;error=nil
+  defer{if request==stamp{busy=false}}
+  do {
+   let result=try await client.agentNoteAccess(agentID:agentID)
+   guard !Task.isCancelled,request==stamp,store.identity==owner else{return}
+   loadedOwner=owner;grant=result.grant;baseline=result.grant;tools=result.tools ?? [];selectedRefs=result.grant.scope.refs ?? [];operationKey=UUID().uuidString
+  }catch{if request==stamp,store.identity==owner{self.error="Note access couldn’t be reached. No permissions changed."}}
+ }
+ private func save()async {
+  guard let owner=store.identity,loadedOwner==owner,let client=store.client,let grant,!busy else{return}
+  let stamp=request;busy=true;error=nil
+  defer{if request==stamp{busy=false}}
+  do {
+   let saved=try await client.saveAgentNoteAccess(grant,agentID:agentID,key:operationKey)
+   guard !Task.isCancelled,request==stamp,store.identity==owner else{return}
+   self.grant=saved;baseline=saved;operationKey=UUID().uuidString
+  }catch{if request==stamp,store.identity==owner{self.error="Permission changes weren’t confirmed. Your choices stay here. Reload to review the current grant."}}
+ }
+}
+
+private struct AgentPreviousConversationView:View {
+ let store:WorkspaceStore
+ let agentID:String
+ @State private var model=AgentPreviousConversationModel()
+ @State private var source:SourceReference?
+ private var current:Bool {model.owner != nil && model.owner==store.identity}
+ var body:some View {
+  ScrollView {
+   LazyVStack(alignment:.leading,spacing:20) {
+    Text("Earlier messages · read only").font(.subheadline).foregroundStyle(.secondary)
+    Text("Your current conversation and draft stay open.").font(.footnote).foregroundStyle(.secondary)
+    if current {
+     ForEach(model.messages){message in
+      VStack(alignment:.leading,spacing:8) {
+       Text(store.messageAuthor(message)).font(.subheadline.weight(.semibold))
+       if message.role=="assistant"{AssistantMarkdown(text:message.text)}else{Text(message.text).font(.body).textSelection(.enabled)}
+       ForEach(message.sources ?? []){ref in
+        Button{source=ref}label:{Label("Original · version \(ref.version)",systemImage:"doc.text").font(.footnote).frame(minHeight:44)}.buttonStyle(.plain)
+       }
+      }.frame(maxWidth:.infinity,alignment:.leading)
+      Divider()
+     }
+     if model.loading {ProgressView("Opening earlier messages…")}
+     else if let error=model.error {Text(error).font(.footnote).foregroundStyle(.secondary);Button("Try again"){Task{if model.messages.isEmpty{await open()}else{await model.loadEarlier()}}}.frame(minHeight:44)}
+     else if model.nextCursor != nil {Button("Earlier messages"){Task{await model.loadEarlier()}}.frame(minHeight:44)}
+     else if model.messages.isEmpty {Text("No earlier messages for this Agent.").font(.body).foregroundStyle(.secondary)}
+    }
+   }.padding(20).frame(maxWidth:720).frame(maxWidth:.infinity)
+  }.navigationTitle("Previous conversation").navigationBarTitleDisplayMode(.inline)
+   .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await open()}
+   .onChange(of:store.identity){_,_ in model.deactivate();source=nil}
+   .navigationDestination(isPresented:Binding(get:{source != nil},set:{if !$0{source=nil}})) {
+    if let source,current{LiveSourceSheet(store:store,source:source,referencedAssets:source.assets ?? store.referenceAssets(for:source))}
+   }
+ }
+ private func open()async {await model.activate(owner:store.identity,client:store.client,agentID:agentID,sharedConversationID:store.state?.sharedConversationID)}
 }

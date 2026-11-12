@@ -36,7 +36,7 @@ const read={name:'tormie_notes_read',arguments:{record_id:'synthetic',version:1}
 const waitFor=async predicate=>{const start=Date.now();while(!predicate()){if(Date.now()-start>2000)throw new Error('Timed out waiting for broker review');await new Promise(resolve=>setTimeout(resolve,5));}};
 
 test('a separate MCP stdio process lists only selected exact card tools and calls the native broker',async t=>{
- assert.deepEqual(CODEX_CARD_TOOL_NAMES,CARD_TOOL_NAMES);
+ assert.equal(CODEX_CARD_TOOL_NAMES.length,8);assert.deepEqual(CODEX_CARD_TOOL_NAMES,CARD_TOOL_NAMES.slice(0,8));
  const f=await fixture(t);assert.equal(statSync(f.directory).mode&0o777,0o700);
  assert.deepEqual((await f.client.listTools()).tools.map(x=>x.name),['tormie_notes_read']);
  const result=await f.client.callTool(read);assert.equal(result.isError,undefined);assert.match(result.content[0].text,/Synthetic exact original/);assert.equal(f.calls,1);assert.ok(f.validations>=3);
@@ -46,8 +46,8 @@ test('a separate MCP stdio process lists only selected exact card tools and call
 });
 
 test('all eight card tools can be listed; other connection names remain unavailable',async t=>{
- const f=await fixture(t,{selected:[...CARD_TOOL_NAMES]});assert.deepEqual((await f.client.listTools()).tools.map(x=>x.name),CARD_TOOL_NAMES);
- for(const name of ['read','shell','gmail_send_message','search_tools'])assert.equal((await f.client.callTool({name,arguments:{}})).isError,true);
+ const f=await fixture(t,{selected:[...CODEX_CARD_TOOL_NAMES]});assert.deepEqual((await f.client.listTools()).tools.map(x=>x.name),CODEX_CARD_TOOL_NAMES);
+ for(const name of ['read','shell','gmail_send_message','search_tools',...CARD_TOOL_NAMES.filter(name=>!CODEX_CARD_TOOL_NAMES.includes(name))])assert.equal((await f.client.callTool({name,arguments:{}})).isError,true);
  assert.equal(f.calls,0);
 });
 

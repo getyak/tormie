@@ -54,9 +54,11 @@ struct AgentSpaceEditorSheet:View {
  @ViewBuilder private var fields:some View {
   switch target {
   case .profile:
-   Section("Identity"){TextField("Name",text:$profile.name);TextField("A short introduction",text:$profile.tagline,axis:.vertical).lineLimit(2...4)}
+   Section("Identity"){TextField("Name",text:$profile.name);if !model.isRemote{TextField("A short introduction",text:$profile.tagline,axis:.vertical).lineLimit(2...4)}}
+   if !model.isRemote {
    Section("Role"){TextEditor(text:$profile.role).frame(minHeight:130).accessibilityLabel("Agent role")}
    Section("Companion"){Picker("Appearance",selection:$profile.pose){Text("Here").tag("idle");Text("Hello").tag("wave");Text("Resting").tag("rest");Text("Thinking").tag("thinking")}}
+   }
   case .soul,.prompt:
    Section{TextEditor(text:$words).frame(minHeight:280).accessibilityLabel(title).accessibilityIdentifier("agent-instruction-editor")}
    Section{Text(title=="Soul" ? "Describe this agent’s character, values and boundaries." : "Add guidance for the way this agent responds. Saved changes apply to future runs.").font(.footnote).foregroundStyle(.secondary)}

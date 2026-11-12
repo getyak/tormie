@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fail, sha, validateID } from './store.mjs';
+import { safeRemoteSettings } from './remote-agent-settings.mjs';
 
 export const AGENT_CONNECTION_ID = 'tormie-agents';
 const HOST_TTL = 45000;
@@ -99,9 +100,9 @@ export class AgentCollaboration {
     if (!Array.isArray(value) || value.length > 12) fail(400, 'invalid_host_agents', 'Register at most twelve local Agents.');
     const seen = new Set();
     return value.map(item => {
-      if (!object(item) || Object.keys(item).some(key => !['id', 'name', 'kind', 'revision', 'enabled', 'busy', 'ready'].includes(key)) || item.kind!==undefined&&!['pi','codex','claude'].includes(item.kind) || !Number.isSafeInteger(item.revision) || item.revision < 1 || typeof item.enabled !== 'boolean' || typeof item.busy !== 'boolean' || item.ready !== undefined && typeof item.ready !== 'boolean') fail(400, 'invalid_host_agents', 'Local Agents need an exact identity, revision and availability.');
+      if (!object(item) || Object.keys(item).some(key => !['id', 'name', 'kind', 'revision', 'enabled', 'busy', 'ready','chat_ready','settings'].includes(key)) || item.kind!==undefined&&!['pi','codex','claude'].includes(item.kind) || !Number.isSafeInteger(item.revision) || item.revision < 1 || typeof item.enabled !== 'boolean' || typeof item.busy !== 'boolean' || item.ready !== undefined && typeof item.ready !== 'boolean' || item.chat_ready!==undefined&&typeof item.chat_ready!=='boolean') fail(400, 'invalid_host_agents', 'Local Agents need an exact identity, revision and availability.');
       validateID(item.id); if (seen.has(item.id)) fail(400, 'invalid_host_agents', 'Local Agent identities must be unique.'); seen.add(item.id);
-      return { id: item.id, name: safeText(text(item.name, 120, 'Agent name')), ...(item.kind?{kind:item.kind}:{}), revision: item.revision, enabled: item.enabled, busy: item.busy, ready: item.ready !== false };
+      return { id: item.id, name: safeText(text(item.name, 120, 'Agent name')), ...(item.kind?{kind:item.kind}:{}), revision: item.revision, enabled: item.enabled, busy: item.busy, ready: item.ready !== false,chat_ready:item.chat_ready===undefined?item.ready!==false:item.chat_ready, ...(item.settings?{settings:safeRemoteSettings(item.settings)}:{}) };
     });
   }
   hostView(row) {
@@ -147,8 +148,9 @@ export class AgentCollaboration {
     const local = this.store.db.prepare('SELECT * FROM collaboration_hosts WHERE user_id=? AND revoked=0 ORDER BY name,id').all(user).flatMap(row => {
       const host = this.hostView(row);
       return host.agents.map(item => {
-        const id = `host:${row.id}:${item.id}`, busy = item.busy || this.remoteChat?.hasHostWork(user,row.id) || this.hostWork(user,row.id);
-        return { id, agent_id: item.id, name: item.name, kind:item.kind||'pi', location: 'mac', host_id: row.id, installation_id:row.installation_id||row.id, host_name: row.name, revision: item.revision, last_seen_at: host.last_seen_at, status: !item.enabled ? 'paused' : host.status !== 'online' ? 'offline' : item.ready === false ? 'unavailable' : busy ? 'busy' : 'online' };
+        const id = `host:${row.id}:${item.id}`, busy = item.busy || this.remoteChat?.hasHostWork(user,row.id) || this.remoteSettings?.hasHostWork(user,row.id) || this.hostWork(user,row.id);
+        const status=!item.enabled?'paused':host.status!=='online'?'offline':item.ready===false?'unavailable':busy?'busy':'online',chatReady=item.ready!==false&&item.chat_ready!==false;
+        return { id, agent_id: item.id, name: item.name, kind:item.kind||'pi', location: 'mac', host_id: row.id, installation_id:row.installation_id||row.id, host_name: row.name, revision: item.revision, last_seen_at: host.last_seen_at, status,chat_ready:chatReady,chat_status:['online','busy'].includes(status)&&!chatReady?'unavailable':status,capabilities:{delegation:(item.kind||'pi')==='pi'&&item.ready!==false,remote_chat:chatReady} };
       });
     });
     return [...cloud, ...local];
@@ -283,7 +285,7 @@ export class AgentCollaboration {
   }
   claimTask(user, sessionHash, hostID) {
     this.host(user, sessionHash, hostID); this.reconcile();
-    if(this.remoteChat?.hasHostWork(user,hostID)||this.store.db.prepare("SELECT 1 FROM agent_delegations t JOIN collaboration_hosts h ON h.id=json_extract(t.target,'$.host_id') WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('running','cancel_requested') OR t.stop_requested=1)").get(user,this.installation(user,hostID)))return {task:null};
+    if(this.remoteChat?.hasHostWork(user,hostID)||this.remoteSettings?.hasHostWork(user,hostID)||this.store.db.prepare("SELECT 1 FROM agent_delegations t JOIN collaboration_hosts h ON h.id=json_extract(t.target,'$.host_id') WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('running','cancel_requested') OR t.stop_requested=1)").get(user,this.installation(user,hostID)))return {task:null};
     const host = this.host(user, sessionHash, hostID);
     if (this.hostView(host).status !== 'online') fail(409, 'host_offline', 'Refresh this Mac connection before receiving work.');
     return this.store.transaction(() => {

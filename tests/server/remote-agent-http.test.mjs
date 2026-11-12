@@ -25,7 +25,7 @@ test('phone and host share durable local-Agent conversations without cloud AI',{
  assert.equal((await request('/agent-hosts',{token:hostToken,body:{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Codex',kind:'codex',revision:1,enabled:true,ready:true,busy:false}]}})).status,200);
  const directoryResult=await request('/conversation-agents');assert.equal(directoryResult.status,200);
  const agent=directoryResult.value.agents.find(item=>item.location==='mac');assert.ok(agent);assert.equal(agent.status,'online');
- assert.equal((await request('/agents/'+agent.id+'/space')).status,409);
+ const remoteSpace=await request('/agents/'+agent.id+'/space');assert.equal(remoteSpace.status,200);assert.deepEqual(remoteSpace.value.runtime.editable_fields,[]);
  assert.equal((await request('/agents')).value.agents.some(item=>item.id===agent.id),false);
  const conversation=await request('/agents/'+agent.id+'/conversation');assert.equal(conversation.status,200);
  const body={agent_id:agent.id,conversation_id:conversation.value.conversation.id,text:'Synthetic phone question',sources:[],request_ai:true};

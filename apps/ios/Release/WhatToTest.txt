@@ -1,19 +1,18 @@
-Tormie 0.1.26 — Private Preview
+Tormie 0.1.27 — Private Preview
 
-Mac Agents on iPhone:
-• Sign in to the same account on iPhone and Mac, and keep Tormie open on the Mac. Pi and Codex should appear beside your account Agents.
-• Swipe the Agent selector to change conversations, including quick swipes. Each Agent keeps its own unsent draft and quoted note.
-• Close Tormie on the Mac. Its Agents should turn gray after presence expires; history remains readable and sending is disabled. Reopen the Mac app and check that sending becomes available again.
-• Send a short text or an explicitly quoted note. The Mac executes the request and the reply appears in the shared phone conversation. Reopen the conversation to check continuity.
-• Phone turns use conversation access only. Local credentials, files and existing local chats stay on the Mac; phone messages do not inherit file tools, Skills or connected services.
-• Long Mac messages and quotes explain their limits before sending, including when recovering a saved draft.
+One conversation, several Agents:
+• Tap the conversation avatar to open that Agent’s Space directly. The persistent Agent row supports scrolling; offline Agents stay visible in gray.
+• Inspect another Agent, then choose Continue. Your conversation, draft, quoted notes and reading position should remain. Earlier replies keep their actual author.
+• A running reply stays assigned to the Agent selected when sending. Later sends wait for that turn; changing settings does not redirect an in-flight request.
+• Previous conversation keeps older Agent histories separate. Existing per-Agent drafts remain recoverable rather than being merged.
+• On Mac and Web, open the settings inspector beside the conversation. Check narrow windows, keyboard navigation and draft recovery after relaunch.
 
-Reading and recent sign-ins:
-• Previous versions lists only versions older than the current note.
-• Open App settings → Devices on iPhone, or Settings → Devices on Web and Mac. Check the current-device marker, application/browser labels, recent activity and sign-in times.
-• Online means the session contacted Tormie within the last two minutes; background sync also counts. Each application or browser sign-in appears separately.
-• Confirm signing out one other device or all other devices. The current session stays signed in, and a revoked device must sign in again. Queued local originals remain recoverable.
-• Review the last 30 days of successful sign-ins, including signed-out sessions. Older details can be unknown.
-• Check large text, narrow windows, refresh/retry and returning after the network is unavailable. Original notes, media and source versions remain intact.
+Mac settings and note tools:
+• Use the same account on Mac and iPhone to see its Mac Agents. Separate accounts remain separate workspaces.
+• Mac Agent name and instructions can be edited from Space when supported. A save remains pending until that Mac acknowledges it. Check offline and revision-conflict recovery.
+• In Tools, deliberately select note permissions. Listing, date reads, related-word retrieval and exact-version reads respect those grants. Adding an Agent does not grant library access.
+• Use newly created synthetic notes to test code calculations. Results show exact source versions and supplied-snapshot coverage; a small batch is not the whole library. Related-note retrieval currently uses lexical matching.
+• With no supporting notes or no note access, a personal-history answer must say so. Confirmed connected-tool results and declined actions remain visible without fabricated note citations.
+• Phone-originated Pi/Codex turns use scoped account tools, without native file, terminal or local Skill access. Pi remote chat requires supported API-key authentication; ordinary Mac delegation retains its existing sign-in behavior.
 
-Use synthetic notes for acceptance. Existing Private Preview internal group and private-network service only. No new testers, public link, external review or App Store submission.
+Check large text, offline status, interrupted sends, consent, account switching and relaunch. Preserve original notes and media. Existing Private Preview internal group and private-network service only; no new testers, public link, external review or App Store submission.

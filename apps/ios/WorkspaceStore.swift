@@ -8,7 +8,7 @@ enum WorkspaceSheet: Hashable, Identifiable {
   case capture, attachment, photos, voice, video, settings, search, conversationAgents, captureDrafts, connections, trash
   case agentSpace(String)
   var id: Self { self }
-  static func identityButton(onChat: Bool) -> Self { onChat ? .conversationAgents : .agentSpace("tormie") }
+  static func identityButton(onChat: Bool, agentID: String = "tormie") -> Self { .agentSpace(onChat ? agentID : "tormie") }
 }
 
 // Undo opens its own durable draft, leaving any newer composer untouched.
@@ -54,7 +54,7 @@ private struct SavedVoiceTextKey: Hashable {
   private var recordReplyMessageSnapshots: [String: [ServiceMessage]] = [:]
   private var agentMessageSnapshots: [String: [ServiceMessage]] = [:]
   var messages: [ServiceMessage] {
-    selectedConversationAgentID == "tormie" ? primaryMessages : (agentMessageSnapshots[selectedConversationAgentID] ?? [])
+    usesSharedConversation || selectedConversationAgentID == "tormie" ? primaryMessages : (agentMessageSnapshots[selectedConversationAgentID] ?? [])
   }
   private(set) var pending: [QueuedCapture] = []
   private(set) var pendingMessages: [QueuedMessage] = []
@@ -121,7 +121,7 @@ private struct SavedVoiceTextKey: Hashable {
   // The composer reports recording/import work that begins before media reaches this store.
   var conversationComposerBusy = false
   private(set) var openingConversationDraft = false
-  var selectedAgentSettings: WorkspaceSheet? { selectedConversationAgentIsMac ? nil : .agentSpace(selectedConversationAgentID) }
+  var selectedAgentSettings: WorkspaceSheet? { .agentSpace(selectedConversationAgentID) }
   private(set) var conversationPresenceNow = Date()
   private(set) var conversationDirectoryRefreshedAt: Date?
   private(set) var conversationDirectoryFailed = false
@@ -134,7 +134,10 @@ private struct SavedVoiceTextKey: Hashable {
     selectedConversationAgent.map(conversationAvailability) ?? (selectedConversationAgentID == "tormie" ? .online : .unavailable)
   }
   var conversationSendDisabledReason: String? {
-    conversationMessageDisabledReason(text: messageDraft, sources: reference.map { [$0] } ?? [],
+    if usesSharedConversation && config?.capabilities.sharedAgentConversation != true { return "Connect to a service that supports this shared conversation. Your draft stays here." }
+    if config?.capabilities.sharedAgentConversation == true && !usesSharedConversation { return "Connect to open this conversation before sending." }
+    if usesSharedConversation && (!conversationActiveRuns.isEmpty || !conversationPendingMessages.isEmpty) { return "Wait for the current reply before sending another message." }
+    return conversationMessageDisabledReason(text: messageDraft, sources: reference.map { [$0] } ?? [],
       hasAttachments: !chatMedia.isEmpty, analyzeImages: analyzeChatImages)
   }
   private func conversationMessageDisabledReason(text: String, sources: [SourceReference], hasAttachments: Bool, analyzeImages: Bool) -> String? {
@@ -163,11 +166,17 @@ private struct SavedVoiceTextKey: Hashable {
     activation == nil && !openingConversationDraft && state != nil && session != nil && !changingConversationAgent
       && !conversationComposerBusy && !preparingChatMedia && !savingMessage && committingMessages.isEmpty
   }
+  // The cached conversation owns local text and references even before public
+  // capability discovery. Network authority is checked separately below.
+  var usesSharedConversation: Bool { state?.sharedConversationID != nil }
+  private var chatDraftStorageID: String { usesSharedConversation ? "conversation:" + state!.sharedConversationID! : selectedConversationAgentID }
   private var selectedConversationID: String? {
-    selectedConversationAgentID == "tormie" ? state?.primaryConversationID : state?.agentChats?[selectedConversationAgentID]?.conversationID
+    if usesSharedConversation { return state?.sharedConversationID }
+    return selectedConversationAgentID == "tormie" ? state?.primaryConversationID : state?.agentChats?[selectedConversationAgentID]?.conversationID
   }
   @ObservationIgnored private var directoryRequestID = UUID()
   @ObservationIgnored private var selectionRequestID = UUID()
+  private var runAgentNames: [String: String] = [:]
   @ObservationIgnored private var runAgentIDs: [String: String] = [:]
   @ObservationIgnored private var runConversationIDs: [String: String] = [:]
   var conversationActiveRuns: Set<String> { activeRuns.filter { runBelongsToSelection($0) } }
@@ -187,12 +196,25 @@ private struct SavedVoiceTextKey: Hashable {
     let id = message.agentID ?? "tormie"
     return conversationAgents.first { $0.id == id }?.name ?? state?.agentChats?[id]?.agentName ?? (id == "tormie" ? "Tormie" : id)
   }
+  func messageAuthor(_ message: ServiceMessage) -> String {
+    if message.role == "user" { return "You" }
+    if let name = message.agentName, !name.isEmpty { return name }
+    let id = message.agentID ?? "tormie"
+    return conversationAgents.first { $0.id == id }?.name ?? state?.agentChats?[id]?.agentName ?? (id == "tormie" ? "Tormie" : "Agent")
+  }
+  func runAuthor(_ id: String) -> String {
+    if let name = runAgentNames[id] ?? toolRuns[id]?.agentName, !name.isEmpty { return name }
+    let agent = runAgentIDs[id] ?? toolRuns[id]?.agentID ?? "tormie"
+    return conversationAgents.first { $0.id == agent }?.name ?? (agent == "tormie" ? "Tormie" : "Agent")
+  }
   private func runBelongsToSelection(_ id: String) -> Bool {
-    (runAgentIDs[id] ?? toolRuns[id]?.agentID ?? "tormie") == selectedConversationAgentID
+    if usesSharedConversation { return runConversationIDs[id] == selectedConversationID }
+    return (runAgentIDs[id] ?? toolRuns[id]?.agentID ?? "tormie") == selectedConversationAgentID
       && (runConversationIDs[id] == nil || runConversationIDs[id] == selectedConversationID)
   }
   private func messageBelongsToSelection(_ message: QueuedMessage) -> Bool {
-    (message.agentID ?? "tormie") == selectedConversationAgentID
+    if usesSharedConversation { return message.conversationID == selectedConversationID || (message.conversationID == nil && (message.agentID == nil || message.agentID == "tormie")) }
+    return (message.agentID ?? "tormie") == selectedConversationAgentID
       && (message.conversationID == nil || message.conversationID == selectedConversationID)
   }
   var savingMessage = false
@@ -269,7 +291,7 @@ private struct SavedVoiceTextKey: Hashable {
       let message = messages.first(where: { $0.id.lowercased() == messageID.lowercased() }),
       message.canPrepareReply else { return false }
     let next = ChatReplyText.quoting(id: message.id, text: ChatMessageShare.text(message), draft: messageDraft,
-      author: message.role == "user" ? "You" : selectedConversationAgentName)
+      author: messageAuthor(message))
     messageDraft = next
     replySelectionRevision &+= 1
     return true
@@ -332,13 +354,15 @@ private struct SavedVoiceTextKey: Hashable {
   private func voiceTextKey(_ record: ServiceRecord, owner: WorkspaceIdentity) -> SavedVoiceTextKey {
     SavedVoiceTextKey(origin: owner.origin, userID: owner.userID, recordID: record.id, version: record.version)
   }
+  @ObservationIgnored private let sessionVault: (String) -> any SessionPersistence
   @ObservationIgnored private let cache: WorkspaceDisk
   @ObservationIgnored var onIdentityChange: ((WorkspaceIdentity?) -> Void)?
   @ObservationIgnored var onRecordDeletion: ((Set<String>) -> Void)?
   @ObservationIgnored private let recordFeedBuilder = RecordFeedBuilder()
   @ObservationIgnored private var recordCalendar = Calendar.current
   @ObservationIgnored private var publishedRecordCalendar: Calendar?
-  init(cache: WorkspaceDisk = WorkspaceDisk(), chatFiles: ChatMediaStore? = nil) {
+  init(cache: WorkspaceDisk = WorkspaceDisk(), chatFiles: ChatMediaStore? = nil, sessionVault: @escaping (String) -> any SessionPersistence = { SessionVault(origin: $0) }) {
+    self.sessionVault = sessionVault
     self.cache = cache; self.chatFiles = chatFiles ?? ChatMediaStore(root: cache.chatDraftRoot)
     recordTagScope.onReplyPage = { [weak self] page in self?.receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id)) }
   }
@@ -366,10 +390,10 @@ private struct SavedVoiceTextKey: Hashable {
     if identity != next?.identity { identity = next?.identity }
     if previous?.records != next?.records { records = next?.records ?? [] }
     if pendingVoiceTranscriptions != (next?.pendingTranscriptions ?? []) { pendingVoiceTranscriptions = next?.pendingTranscriptions ?? [] }
-    if previous?.messages != next?.messages || previous?.primaryConversationID != next?.primaryConversationID {
+    if previous?.messages != next?.messages || previous?.primaryConversationID != next?.primaryConversationID || previous?.sharedConversationID != next?.sharedConversationID {
       let primary = next?.primaryConversationID
       let visible = (next?.messages ?? []).filter {
-        (primary == nil || $0.conversationID == primary || $0.conversationID == nil) && ($0.agentID == nil || $0.agentID == "tormie")
+        (primary == nil || $0.conversationID == primary || $0.conversationID == nil) && (next?.sharedConversationID == primary && primary != nil || $0.agentID == nil || $0.agentID == "tormie")
       }
       if primaryMessages != visible { primaryMessages = visible }
     }
@@ -494,7 +518,7 @@ private struct SavedVoiceTextKey: Hashable {
     loadingConversationAgents = false; changingConversationAgent = false; conversationAgentError = nil
     conversationDirectoryRefreshedAt = nil; conversationDirectoryFailed = false; conversationPresenceNow = Date()
     conversationComposerBusy = false
-    runAgentIDs = [:]; runConversationIDs = [:]; agentDraftMedia = [:]; conversationHistoryErrors = [:]
+    runAgentNames = [:]; runAgentIDs = [:]; runConversationIDs = [:]; agentDraftMedia = [:]; conversationHistoryErrors = [:]
     invalidateChatVoice()
   }
   private func hasCurrentConversationOwner(_ owner: WorkspaceIdentity) -> Bool {
@@ -511,7 +535,10 @@ private struct SavedVoiceTextKey: Hashable {
       let agents = try await client.agentsForConversation()
       guard generation == stamp, hasCurrentConversationOwner(owner), directoryRequestID == request, !Task.isCancelled else { return }
       var seen = Set<String>()
-      conversationAgents = agents.filter { ($0.id == "tormie" || UUID(uuidString: $0.id) != nil) && seen.insert($0.id).inserted }
+      let incoming = agents.filter { ($0.id == "tormie" || UUID(uuidString: $0.id) != nil) && seen.insert($0.id).inserted }
+      let byID = Dictionary(uniqueKeysWithValues: incoming.map { ($0.id, $0) })
+      let existing = Set(conversationAgents.map(\.id))
+      conversationAgents = conversationAgents.compactMap { byID[$0.id] } + incoming.filter { !existing.contains($0.id) }
       if !seen.contains("tormie") { conversationAgents.insert(.init(id: "tormie", name: "Tormie"), at: 0) }
       conversationDirectoryRefreshedAt = Date(); conversationPresenceNow = Date(); conversationDirectoryFailed = false
       // Retain a selected removed contact for reading, while revoking send.
@@ -525,8 +552,50 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
   }
+  /// Adopt only the primary conversation. A legacy Agent composer is first
+  /// checkpointed under its own identity; its words never become shared input.
+  private func admitSharedConversation(_ conversation: AgentConversation, owner: WorkspaceIdentity, stamp: UUID) async throws -> Bool {
+    guard generation == stamp, hasCurrentConversationOwner(owner), !Task.isCancelled else { return false }
+    guard state?.primaryConversationID == nil || state?.primaryConversationID == conversation.id else { throw WorkspaceError.invalidResponse }
+    if state?.sharedConversationID == conversation.id { return true }
+    let previous = selectedConversationAgentID, presentation = conversationPresentationKey
+    var saved: ChatDraftSnapshot?
+    if previous != "tormie" {
+      saved = try await chatFiles.load(owner: owner, agentID: "conversation:" + conversation.id)
+      if saved == nil { saved = try await chatFiles.load(owner: owner, agentID: "tormie") }
+      guard generation == stamp, hasCurrentConversationOwner(owner), selectedConversationAgentID == previous,
+        conversationPresentationKey == presentation, !Task.isCancelled else { return false }
+      if state?.sharedConversationID == conversation.id { return true }
+      while true {
+        let snapshot = ChatDraftSnapshot(owner: owner, text: messageDraft, reference: reference,
+          referenceRecord: referenceRecordSnapshot, media: chatMedia, analyzeImages: analyzeChatImages, agentID: previous)
+        if snapshot.isEmpty && (restoredChatDraftOwner != owner || restoredChatDraftAgentID != previous) { break }
+        chatDraftRevision += 1
+        try await chatFiles.save(snapshot, revision: chatDraftRevision)
+        guard generation == stamp, hasCurrentConversationOwner(owner), selectedConversationAgentID == previous,
+          conversationPresentationKey == presentation, !Task.isCancelled else { return false }
+        if state?.sharedConversationID == conversation.id { return true }
+        let latest = ChatDraftSnapshot(owner: owner, text: messageDraft, reference: reference,
+          referenceRecord: referenceRecordSnapshot, media: chatMedia, analyzeImages: analyzeChatImages, agentID: previous)
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        if try encoder.encode(snapshot) == encoder.encode(latest) { break }
+      }
+    }
+    state?.primaryConversationID = conversation.id; state?.sharedConversationID = conversation.id
+    if previous != "tormie" {
+      applyChatDraft(saved);referenceSelectionRevision &+= 1;replySelectionRevision &+= 1
+      conversationPresentationKey = UUID().uuidString;invalidateChatVoice()
+    }
+    restoredChatDraftOwner = owner; restoredChatDraftAgentID = chatDraftStorageID
+    scheduleChatDraftSave(immediate: true)
+    return true
+  }
   @discardableResult func selectConversationAgent(_ id: String) async -> Bool {
-    if id == selectedConversationAgentID { return true }
+    if id == selectedConversationAgentID && (config?.capabilities.sharedAgentConversation != true || usesSharedConversation) { return true }
+    guard !usesSharedConversation || config?.capabilities.sharedAgentConversation == true else {
+      conversationAgentError = "This service hasn’t confirmed shared conversations. Your current conversation and draft stay here."
+      return false
+    }
     guard canSwitchConversationAgent, let client, let owner = state?.identity,
       hasCurrentConversationOwner(owner), conversationAgents.contains(where: { $0.id == id }) else { return false }
     let stamp = generation, request = UUID()
@@ -534,6 +603,18 @@ private struct SavedVoiceTextKey: Hashable {
     changingConversationAgent = true; conversationAgentError = nil
     defer { if selectionRequestID == request { changingConversationAgent = false } }
     do {
+      if config?.capabilities.sharedAgentConversation == true {
+        if !usesSharedConversation {
+          let conversation = try await client.sharedConversation()
+          guard generation == stamp, hasCurrentConversationOwner(owner), selectionRequestID == request, !Task.isCancelled else { return false }
+          guard try await admitSharedConversation(conversation, owner: owner, stamp: stamp) else { return false }
+        }
+        guard generation == stamp, hasCurrentConversationOwner(owner), selectionRequestID == request, !Task.isCancelled else { return false }
+        selectedConversationAgentID = id; state?.selectedConversationAgentID = id
+        scheduleChatDraftSave(immediate: true)
+        try await persist()
+        return generation == stamp && hasCurrentConversationOwner(owner) && selectedConversationAgentID == id
+      }
       // Resolve ownership and fetch history before disturbing the usable composer.
       let conversation = try await client.agentConversation(agentID: id)
       guard generation == stamp, hasCurrentConversationOwner(owner), selectionRequestID == request, !Task.isCancelled else { return false }
@@ -580,9 +661,10 @@ private struct SavedVoiceTextKey: Hashable {
     }
   }
   private func conversationMessages(agentID: String) -> [ServiceMessage] {
-    agentID == "tormie" ? (state?.messages ?? []) : (state?.agentChats?[agentID]?.messages ?? [])
+    usesSharedConversation || agentID == "tormie" ? (state?.messages ?? []) : (state?.agentChats?[agentID]?.messages ?? [])
   }
   private func applyConversationPage(_ page: MessagePage, agentID: String, conversationID: String?, updateCursor: Bool = true) {
+    if conversationID == state?.sharedConversationID, state?.sharedConversationID != nil { applyPrimaryMessages(page); return }
     if agentID == "tormie" { applyPrimaryMessages(page); return }
     guard let conversationID, page.conversationID == nil || page.conversationID == conversationID else { return }
     if state?.agentChats == nil { state?.agentChats = [:] }
@@ -630,7 +712,7 @@ private struct SavedVoiceTextKey: Hashable {
     busy = true
     defer { busy = false }
     var stamp = generation
-    let vault = SessionVault(origin: url.absoluteString)
+    let vault = sessionVault(url.absoluteString)
     var saved: ServiceSession?
     let requiresSignIn = UserDefaults.standard.bool(forKey: offlineAccessKey(url))
     do {
@@ -697,7 +779,7 @@ private struct SavedVoiceTextKey: Hashable {
     else { throw WorkspaceError.invalidResponse }
     let next = ServiceSession(user: user, accessToken: token, expiresAt: response.effectiveExpiresAt,
       verifiedEmail: ServiceSession.normalizedEmail(user.email))
-    try SessionVault(origin: url.absoluteString).save(next)
+    try sessionVault(url.absoluteString).save(next)
     try await activate(next)
     if session?.accessToken == token {
       UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
@@ -768,7 +850,7 @@ private struct SavedVoiceTextKey: Hashable {
     session = next
     state = local
     conversationAgents += (local.agentChats ?? [:]).values.compactMap(\.agentIdentity).filter { $0.id != "tormie" }
-    if let selected = local.selectedConversationAgentID, selected != "tormie", local.agentChats?[selected] != nil {
+    if let selected = local.selectedConversationAgentID, selected != "tormie", (local.sharedConversationID != nil || local.agentChats?[selected] != nil) {
       selectedConversationAgentID = selected
       conversationPresentationKey = UUID().uuidString
       nextMessageCursor = local.agentChats?[selected]?.nextCursor
@@ -811,7 +893,7 @@ private struct SavedVoiceTextKey: Hashable {
         let address = URL(string: serverAddress) else { throw WorkspaceError.invalidResponse }
       current.user = updatedUser
       current.expiresAt = result.effectiveExpiresAt ?? current.expiresAt
-      try SessionVault(origin: address.absoluteString).save(current)
+      try sessionVault(address.absoluteString).save(current)
       session = current
       return session?.user.id == owner.userID
     } catch { if generation == stamp { self.error = friendly(error) }; return false }
@@ -854,7 +936,7 @@ private struct SavedVoiceTextKey: Hashable {
       if let url = URL(string: serverAddress) {
         UserDefaults.standard.set(true, forKey: offlineAccessKey(url))
         // Hide the old workspace even if secure storage cannot confirm deletion.
-        try? SessionVault(origin: url.absoluteString).clear()
+        try? sessionVault(url.absoluteString).clear()
       }
       session = nil
       state = nil
@@ -905,7 +987,7 @@ private struct SavedVoiceTextKey: Hashable {
       verified.verifiedEmail = ServiceSession.normalizedEmail(verified.user.email)
       verified.expiresAt = proof.effectiveExpiresAt ?? verified.expiresAt
       if let url = URL(string: serverAddress) {
-        let vault = SessionVault(origin: url.absoluteString)
+        let vault = sessionVault(url.absoluteString)
         if let persisted = try? vault.read(), persisted.accessToken == verified.accessToken {
           try vault.save(verified)
           UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
@@ -918,6 +1000,11 @@ private struct SavedVoiceTextKey: Hashable {
       }
       await onboarding.load(available: config?.capabilities.onboarding == true, resolveEntry: pendingConversationEntry == nil)
       guard stamp == generation else { return }
+      if config?.capabilities.sharedAgentConversation == true {
+        let conversation = try await client.sharedConversation()
+        guard stamp == generation else { return }
+        guard let owner = state?.identity, try await admitSharedConversation(conversation, owner: owner, stamp: stamp) else { return }
+      }
       async let notes = client.records(query: query)
       async let chat = client.messages()
       let (page, conversation) = try await (notes, chat)
@@ -931,8 +1018,8 @@ private struct SavedVoiceTextKey: Hashable {
       guard stamp == generation else { return }
       applyPrimaryMessages(conversation)
       receiveToolRuns(conversation.runs)
-      if selectedConversationAgentID == "tormie" { nextMessageCursor = conversation.nextCursor }
-      if selectedConversationAgentID != "tormie", let selectedID = selectedConversationID {
+      if usesSharedConversation || selectedConversationAgentID == "tormie" { nextMessageCursor = conversation.nextCursor }
+      if !usesSharedConversation, selectedConversationAgentID != "tormie", let selectedID = selectedConversationID {
         let agentID = selectedConversationAgentID
         let presentation = conversationPresentationKey
         do {
@@ -1063,7 +1150,7 @@ private struct SavedVoiceTextKey: Hashable {
     let stamp = generation, agentID = selectedConversationAgentID, conversationID = selectedConversationID
     let presentation = conversationPresentationKey
     do {
-      let page = try await client.messages(cursor: cursor, conversationID: agentID == "tormie" ? nil : conversationID)
+      let page = try await client.messages(cursor: cursor, conversationID: usesSharedConversation ? conversationID : (agentID == "tormie" ? nil : conversationID))
       guard stamp == generation else { return }
       try await self.prepareMessagePresentation(page.messages, client: client, generation: stamp)
       guard stamp == generation else { return }
@@ -1644,13 +1731,15 @@ private struct SavedVoiceTextKey: Hashable {
       struct Route: Hashable { let agent: String; let conversation: String? }
       func route(_ item: QueuedMessage) -> Route {
         let agent = item.agentID ?? "tormie"
-        return Route(agent: agent, conversation: item.conversationID ?? (agent == "tormie" ? state?.primaryConversationID : nil))
+        return Route(agent: usesSharedConversation && item.conversationID == state?.sharedConversationID ? "shared" : agent, conversation: item.conversationID ?? (agent == "tormie" ? state?.primaryConversationID : nil))
       }
       var waiting = Set<Route>()
       while let item = pendingMessages.first(where: { !waiting.contains(route($0)) }) {
         guard stamp == generation, !Task.isCancelled else { return }
         let target = route(item)
-        if committingMessages.contains(item.id) || (item.notBefore.map { Date() < $0 } ?? false) {
+        let waitsForSharedReply = usesSharedConversation && item.conversationID == state?.sharedConversationID
+          && activeRuns.contains { runConversationIDs[$0] == item.conversationID }
+        if waitsForSharedReply || committingMessages.contains(item.id) || (item.notBefore.map { Date() < $0 } ?? false) {
           waiting.insert(target)
           continue
         }
@@ -1693,6 +1782,13 @@ private struct SavedVoiceTextKey: Hashable {
   private func deliverMessage(_ queued: QueuedMessage, client: ServiceClient, generation stamp: UUID) async throws {
     var item = queued
     guard let owner = state?.identity else { throw WorkspaceError.notAuthenticated }
+    if let shared = state?.sharedConversationID, item.conversationID == shared {
+      if config == nil { await discoverConfiguration() }
+      guard generation == stamp, hasCurrentConversationOwner(owner) else { return }
+      guard config?.capabilities.sharedAgentConversation == true else {
+        throw WorkspaceError.server("Shared conversation delivery is unavailable. This message stays on this device.")
+      }
+    }
     let targetIdentity = conversationAgents.first { $0.id == item.agentID } ?? item.agentID.flatMap { state?.agentChats?[$0]?.agentIdentity }
     if targetIdentity?.isMac == true {
       guard (item.attachments ?? []).isEmpty, item.analyzeImages != true,
@@ -2430,7 +2526,7 @@ private struct SavedVoiceTextKey: Hashable {
         requestKeys.contains(String(key.dropLast(key.hasSuffix(":true") ? 5 : 6)))
       }
     }
-    for run in runs where run.agentID == nil || run.agentID == agentID { watch(run, agentID: agentID, conversationID: conversationID) }
+    for run in runs where usesSharedConversation || run.agentID == nil || run.agentID == agentID { watch(run, agentID: run.agentID ?? agentID, conversationID: conversationID ?? (usesSharedConversation ? state?.sharedConversationID : nil)) }
   }
   func decideTool(runID: String, requestID: String, approved: Bool) async {
     let identity = runID + ":" + requestID
@@ -2449,7 +2545,7 @@ private struct SavedVoiceTextKey: Hashable {
       guard stamp == generation else { return }
       watch(run, agentID: agentID, conversationID: conversationID)
       if run.status == "complete" {
-        let page = try await client.messages(conversationID: agentID == "tormie" ? nil : conversationID)
+        let page = try await client.messages(conversationID: usesSharedConversation ? conversationID : (agentID == "tormie" ? nil : conversationID))
         try await prepareMessagePresentation(page.messages, client: client, generation: stamp)
         guard stamp == generation else { return }
         applyConversationPage(page, agentID: agentID, conversationID: conversationID); receiveToolRuns(page.runs, agentID: agentID, conversationID: conversationID)
@@ -2461,8 +2557,9 @@ private struct SavedVoiceTextKey: Hashable {
   }
   private func watch(_ run: ServiceRun, after messageID: String? = nil, agentID: String? = nil, conversationID: String? = nil) {
     guard let runID = run.id else { return }
+    if runAgentNames[runID] == nil, let name = run.agentName, !name.isEmpty { runAgentNames[runID] = name }
     let agentID = runAgentIDs[runID] ?? agentID ?? run.agentID ?? "tormie"
-    let conversationID = runConversationIDs[runID] ?? conversationID ?? (agentID == "tormie" ? state?.primaryConversationID : state?.agentChats?[agentID]?.conversationID)
+    let conversationID = runConversationIDs[runID] ?? conversationID ?? (usesSharedConversation ? state?.sharedConversationID : (agentID == "tormie" ? state?.primaryConversationID : state?.agentChats?[agentID]?.conversationID))
     runAgentIDs[runID] = agentID
     if let conversationID { runConversationIDs[runID] = conversationID }
     guard agentID == "tormie" || conversationID != nil else { return }
@@ -2490,6 +2587,7 @@ private struct SavedVoiceTextKey: Hashable {
           guard let self, self.generation == stamp, !Task.isCancelled else { return }
           let result = try await client.run(runID)
           guard self.generation == stamp else { return }
+          if self.runAgentNames[runID] == nil, let name = result.agentName, !name.isEmpty { self.runAgentNames[runID] = name }
           if self.config?.capabilities.chatTools == true, !(result.toolRequests ?? []).isEmpty { self.toolRuns[runID] = result }
           if self.activeRuns.contains(runID), let partial = result.partialText,
             !partial.isEmpty, partial != self.runDrafts[runID] {
@@ -2506,7 +2604,7 @@ private struct SavedVoiceTextKey: Hashable {
             return
           }
           if ["complete", "cancelled"].contains(result.status) {
-            let page = try await client.messages(conversationID: agentID == "tormie" ? nil : conversationID)
+            let page = try await client.messages(conversationID: usesSharedConversation ? conversationID : (agentID == "tormie" ? nil : conversationID))
             try await self.prepareMessagePresentation(page.messages, client: client, generation: stamp)
             guard self.generation == stamp else { return }
             if result.status == "complete", let messageID = result.messageID,
@@ -2707,7 +2805,7 @@ private struct SavedVoiceTextKey: Hashable {
         }
         receiveToolRuns(agentPage.runs, agentID: agentID, conversationID: conversationID)
       }
-      let primaryRuns = changedRuns.filter { ($0.id.flatMap { runAgentIDs[$0] } ?? $0.agentID ?? "tormie") == "tormie" }
+      let primaryRuns = changedRuns.filter { usesSharedConversation || ($0.id.flatMap { runAgentIDs[$0] } ?? $0.agentID ?? "tormie") == "tormie" }
       if needsPrimary || !primaryRuns.isEmpty {
         let messages = try await client.messages()
         try await prepareMessagePresentation(messages.messages, client: client, generation: stamp)
@@ -2861,7 +2959,7 @@ private struct SavedVoiceTextKey: Hashable {
     let primary = state?.primaryConversationID
     let secondaryIDs = Set(state?.agentChats?.values.map(\.conversationID) ?? [])
     let primaryValues = values.filter {
-      ($0.agentID == nil || $0.agentID == "tormie") && (primary == nil || $0.conversationID == primary || $0.conversationID == nil)
+      (state?.sharedConversationID == primary && primary != nil || $0.agentID == nil || $0.agentID == "tormie") && (primary == nil || $0.conversationID == primary || $0.conversationID == nil)
         && $0.conversationID.map { !secondaryIDs.contains($0) } != false
     }
     if !primaryValues.isEmpty {
@@ -2996,18 +3094,18 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func scheduleChatDraftSave(immediate: Bool = false) {
     guard activation == nil, !openingConversationDraft, let owner = state?.identity else { return }
-    agentDraftMedia[selectedConversationAgentID] = chatMedia
+    agentDraftMedia[chatDraftStorageID] = chatMedia
     let snapshot = ChatDraftSnapshot(owner: owner, text: messageDraft, reference: reference,
-      referenceRecord: referenceRecordSnapshot, media: chatMedia, analyzeImages: analyzeChatImages, agentID: selectedConversationAgentID)
+      referenceRecord: referenceRecordSnapshot, media: chatMedia, analyzeImages: analyzeChatImages, agentID: chatDraftStorageID)
     // An initial empty UI is not a user clearing a draft that has not loaded.
-    guard !snapshot.isEmpty || (restoredChatDraftOwner == owner && restoredChatDraftAgentID == selectedConversationAgentID) else { return }
+    guard !snapshot.isEmpty || (restoredChatDraftOwner == owner && restoredChatDraftAgentID == chatDraftStorageID) else { return }
     restoredChatDraftOwner = owner
-    restoredChatDraftAgentID = selectedConversationAgentID
+    restoredChatDraftAgentID = chatDraftStorageID
     chatDraftRevision += 1
     let revision = chatDraftRevision, stamp = generation
-    if chatDraftTaskOwner == owner && chatDraftTaskAgentID == selectedConversationAgentID { chatDraftTask?.cancel() }
+    if chatDraftTaskOwner == owner && chatDraftTaskAgentID == chatDraftStorageID { chatDraftTask?.cancel() }
     chatDraftTaskOwner = owner
-    chatDraftTaskAgentID = selectedConversationAgentID
+    chatDraftTaskAgentID = chatDraftStorageID
     chatDraftTask = Task {
       do {
         if !immediate { try await Task.sleep(for: .milliseconds(250)) }
@@ -3031,21 +3129,21 @@ private struct SavedVoiceTextKey: Hashable {
     reference = saved?.reference
     referenceRecordSnapshot = saved?.referenceRecord
     chatMedia = saved?.media ?? []
-    agentDraftMedia[selectedConversationAgentID] = chatMedia
+    agentDraftMedia[chatDraftStorageID] = chatMedia
     analyzeChatImages = saved?.analyzeImages ?? false
   }
   func restoreChatDraft(replacingPlaceholder: Bool = false) async {
     guard !changingConversationAgent, let owner = state?.identity,
       replacingPlaceholder || (messageDraft.isEmpty && reference == nil && chatMedia.isEmpty) else { return }
-    let revision = chatDraftRevision, stamp = generation, agentID = selectedConversationAgentID
+    let revision = chatDraftRevision, stamp = generation, agentID = chatDraftStorageID
     do {
       let saved = try await chatFiles.load(owner: owner, agentID: agentID)
-      guard stamp == generation, revision == chatDraftRevision, state?.identity == owner, selectedConversationAgentID == agentID else { return }
+      guard stamp == generation, revision == chatDraftRevision, state?.identity == owner, chatDraftStorageID == agentID else { return }
       restoredChatDraftOwner = owner
       restoredChatDraftAgentID = agentID
       if replacingPlaceholder || saved != nil { applyChatDraft(saved) }
     } catch {
-      guard stamp == generation, selectedConversationAgentID == agentID else { return }
+      guard stamp == generation, chatDraftStorageID == agentID else { return }
       if replacingPlaceholder { applyChatDraft(nil) }
       composerError = "Your draft couldn’t be reopened. Local originals remain on this device."
     }

@@ -6,6 +6,17 @@ export async function collaborationRoute(tools,request,response,{path,method,ses
   const user=session.user_id,hash=session.hash;
   if(path==='/agent-directory'&&method==='GET'){json(response,200,{agents:tools.listAgents(user)});return true;}
   if(path==='/agent-hosts'&&method==='POST'){json(response,200,tools.registerHost(user,hash,await data(request)));return true;}
+  const settings=path.match(/^\/agent-hosts\/([^/]+)\/settings\/(claim|([^/]+)\/result)$/);
+  if(settings&&method==='POST'&&tools.remoteSettings){
+    validateID(settings[1]);const input=await data(request);
+    json(response,200,settings[2]==='claim'?tools.remoteSettings.claim(user,hash,settings[1]):tools.remoteSettings.complete(user,hash,settings[1],validateID(settings[3]),input));return true;
+  }
+  const toolPath=path.match(/^\/agent-hosts\/([^/]+)\/chats\/([^/]+)\/tools\/(discover|call)$/);
+  if(toolPath&&method==='POST'&&remoteChat?.tools){
+    validateID(toolPath[1]);validateID(toolPath[2]);const input=await data(request);
+    const result=toolPath[3]==='discover'?remoteChat.tools.discover(user,hash,toolPath[1],toolPath[2],input):await remoteChat.tools.invoke(user,hash,toolPath[1],toolPath[2],input);
+    json(response,200,result);return true;
+  }
   const chat=path.match(/^\/agent-hosts\/([^/]+)\/chats\/(claim|([^/]+)\/result)$/);
   if(chat&&method==='POST'&&remoteChat){
     validateID(chat[1]);const input=await data(request);

@@ -20,6 +20,7 @@ import Foundation
     check(nested.first { String($0.text.characters) == "Inner" }?.marker == "•", "nested unordered marker does not inherit ordered parent")
     check(nested.first { String($0.text.characters) == "Inner" }?.indentation == 2, "nested level counts list containers")
     let id = "73B65158-3C89-46EB-8A04-56F3C9EE3AE8"
+    check(ChatReplyText.split(ChatReplyText.quoting(id: id, text: "Synthetic reply", draft: "", author: "Original Beta"))?.author == "Original Beta", "A quoted Agent reply preserves its actual author")
     let original = "## A reply\n\nKeep **these words**. 中文 👨‍👩‍👧‍👦"
     let draft = "  My own words\nnext line  "
     let quoted = ChatReplyText.quoting(id: id, text: original, draft: draft)
