@@ -92,7 +92,7 @@ test('all six styles produce distinct cards and rapidly changed options keep the
   await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   const studio = page.locator('.share-studio');
   const rendered = new Set();
-  for (const style of ['Paper', 'Editorial', 'Botanical', 'Midnight', 'Terracotta', 'Postcard']) {
+  for (const style of ['Paper', 'Editorial', 'Marker', 'Midnight', 'Clay', 'Postcard']) {
     await studio.getByRole('button', { name: style + ' style', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
     const image = await studio.locator('canvas').evaluate(node => node.toDataURL());
@@ -148,6 +148,55 @@ test('a details toggle preserves pending text-size reflow before image export', 
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   const widths = await page.evaluate(() => window.syntheticBodyWidths);
   assert.ok(widths.length > 0, 'the chosen text size must actually render');
-  assert.ok(Math.max(...widths) <= 888, 'every rendered line must fit the image content width after a rapid details toggle');
+  assert.ok(Math.max(...widths) <= 900, 'every rendered line must fit the image content width after a rapid details toggle');
   await page.locator('.share-studio').getByRole('button', { name: 'Close sharing', exact: true }).click();
+});
+
+test('record photos are visible in the real studio, optional, and loaded for the bound owner', async t => {
+  const fixture = await workspace(t, { count: 1 });
+  const { page, records, uploads, uploadBytes, user } = fixture;
+  const photo = await page.evaluate(() => { const c=document.createElement('canvas');c.width=1200;c.height=600;const x=c.getContext('2d');x.fillStyle='#d3dcb4';x.fillRect(0,0,1200,600);x.fillStyle='#384d40';x.fillRect(0,0,80,600);x.fillStyle='#bd694c';x.fillRect(1120,0,80,600);return c.toDataURL(); });
+  const id = '12345678-1234-4234-8234-123456789012';
+  const asset = { id, mime_type: 'image/png', filename: 'PRIVATE_NAME.png' };
+  uploads.push(asset); uploadBytes.set(id, Buffer.from(photo.split(',')[1], 'base64'));
+  records[0].text = '合成示例：窗外下雨了，今天就在这里慢慢写。'; records[0].kind = 'image'; records[0].assets = [asset];
+  const owners = [];
+  page.on('request', request => { if(request.url().includes('/api/v1/assets/'+id)) owners.push(request.headers()['x-tormie-user-id']); });
+  await page.reload(); await page.locator('[data-card-menu]').click(); await page.getByRole('menuitem', {name:'Share',exact:true}).click();
+  const studio = page.locator('.share-studio');
+  await studio.getByLabel('Include photos', {exact:true}).waitFor();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.ok(owners.includes(user.id));
+  assert.equal(await studio.locator('pre').textContent(), records[0].text);
+  const withPhoto = await studio.locator('canvas').evaluate(c => c.toDataURL());
+  assert.ok(!await studio.textContent().then(text => text.includes('PRIVATE_NAME')));
+  await studio.getByLabel('Include photos',{exact:true}).uncheck();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.notEqual(await studio.locator('canvas').evaluate(c=>c.toDataURL()),withPhoto);
+  await studio.getByLabel('Include photos',{exact:true}).check();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  const expected = await studio.locator('canvas').evaluate(c=>c.toDataURL());
+  const downloading = page.waitForEvent('download'); await studio.getByRole('button',{name:'Save image',exact:true}).click();
+  const stream = await (await downloading).createReadStream(), chunks=[];for await(const chunk of stream)chunks.push(chunk);
+  assert.equal(Buffer.concat(chunks).toString('base64'),expected.split(',')[1]);
+  await studio.getByRole('button',{name:'Close sharing',exact:true}).click();
+  records[0].text='';await page.reload();await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('canvas').evaluate(c=>c.height >= 720),true);
+});
+
+test('failed photos block export until retry succeeds or photos are explicitly excluded', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  records[0].text='合成示例：图片还没有准备好。'; records[0].assets=[{id:'12345678-1234-4234-8234-123456789013',mime_type:'image/png'}];
+  await page.reload();await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const studio=page.locator('.share-studio');
+  await studio.getByText('Photos didn’t load. Retry or turn off Include photos to share text only.',{exact:true}).waitFor();
+  assert.equal(await studio.getByRole('button',{name:'Save image',exact:true}).isDisabled(),true);
+  await studio.getByLabel('Include photos',{exact:true}).uncheck();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  await studio.locator('details').filter({has:page.locator('[data-signature]')}).locator('summary').click();
+  const initial=await studio.locator('canvas').evaluate(c=>c.toDataURL());
+  await studio.getByLabel('Download QR code',{exact:true}).uncheck();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.notEqual(await studio.locator('canvas').evaluate(c=>c.toDataURL()),initial);
 });

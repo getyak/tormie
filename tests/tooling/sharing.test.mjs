@@ -26,13 +26,16 @@ test('measured pagination preserves every grapheme, blank line and long token', 
   }
   assert.ok(pages.every(p => p.lines.length > 0 && p.lines.every(l => l.y + l.height <= 1080 - 140)));
   assert.equal(module.SHARE_STYLES.length, 6);
-  assert.equal(module.SHARE_FORMATS.length, 3);
+  assert.equal(module.SHARE_FORMATS.length, 4);
 });
 test('a short note uses the card space as a composition', () => {
   const document = module.noteDocument('A synthetic short thought.');
   const pages = module.layoutCards(document, { format: 'portrait', textSize: 44 }, value => value.length * 22);
   assert.equal(pages.length, 1);
-  assert.ok(pages[0].lines[0].y > 400, 'short words sit within the composition instead of leaving an unused page below them');
+  assert.equal(pages[0].lines[0].y, 96, 'words lead the card without a decorative title');
+  const fitted = module.layoutCards(document, { format: 'auto' }, value => value.length * 24);
+  assert.ok(fitted[0].geometry.height < 1080);
+  assert.equal(fitted[0].geometry.fontSize, 64);
 });
 
 test('the shared synthetic contract excludes internal roles and keeps exact selected words', async () => {
@@ -46,4 +49,29 @@ test('the shared synthetic contract excludes internal roles and keeps exact sele
     const pages = module.layoutCards(document, { format: format.id, style }, text => text.length * 22);
     assert.equal(pages.flatMap(page => page.lines).filter(line => line.block === 0).map(line => line.raw).join(''), fixture.messages[0].text);
   }
+});
+
+test('Chinese punctuation wraps with its sentence and exact originals survive pagination', () => {
+  const text = '今天去散步，看见一棵树。它的叶子很绿，风吹过来，才发现夏天还没有走远。';
+  const lines = module.wrapText(text, 200, value => Array.from(value).length * 20);
+  assert.equal(lines.map(line => line.raw).join(''), text);
+  assert.ok(lines.every(line => !/^[，。！？；：、）】》」』]/u.test(line.text)));
+  assert.ok(lines.every(line => Array.from(line.text).length <= 10));
+});
+
+test('selected record photos retain order and aspect ratios without source URLs or filenames', () => {
+  const doc = module.noteDocument('照片旁的一句话。', { assets: [
+    { id: 'one', mime_type: 'image/png', filename: 'PRIVATE', url: 'https://private.invalid' },
+    { id: 'audio', mime_type: 'audio/mp4' }, { id: 'two', mime_type: 'image/jpeg' },
+  ] });
+  assert.ok(!JSON.stringify(doc).includes('PRIVATE') && !JSON.stringify(doc).includes('private.invalid'));
+  Object.assign(doc.blocks[0].images[0], { bitmap: {}, width: 1200, height: 600 });
+  Object.assign(doc.blocks[0].images[1], { bitmap: {}, width: 600, height: 1200 });
+  const pages = module.layoutCards(doc, { format: 'auto' }, value => value.length * 56);
+  const images = pages.flatMap(page => page.images);
+  assert.deepEqual(images.map(image => image.id), ['one', 'two']);
+  assert.equal(images[0].width / images[0].height, 2);
+  assert.equal(images[1].width / images[1].height, .5);
+  assert.ok(pages.every(page => [...page.images, ...page.lines].every(item => item.y + item.height <= page.geometry.height - 256)));
+  assert.equal(module.layoutCards(doc, { includesImages: false }, value => value.length * 56).flatMap(page => page.images).length, 0);
 });

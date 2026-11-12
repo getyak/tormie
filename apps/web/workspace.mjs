@@ -651,7 +651,7 @@ function enhanceWorkspace() {
     onReference: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) referenceRecord(record); },
     onEdit:editCard,onTrash:()=>recordTrash.open(),
     onCardAction:async(action,record,context)=>{if(!context.isCurrent())return;const source={record_id:recordID(record),version:version(record),quote:text(record)};if(action==='delete'){if(inlineEditor().isEditing(recordID(record)))throw new Error('Save or discard this note’s edit before deleting it.');return recordTrash.remove(record);}if(action==='annotate')return openCommonWorkspace('annotation',{source});if(action==='reminder')return openCommonWorkspace('records',{source,reminder:true});throw new Error('This action is unavailable in this workspace.');},
-    onShare: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },
+    onShare: (id,snapshot) => { const record = snapshot||state.records.find(item => recordID(item) === id); if (record) shareDocument(noteDocument(text(record), { assets: record.assets, derived: bodyIsDerivedTranscript(record), date: record.captured_at || record.capturedAt || record.created_at || record.createdAt })); },
     onClearTag: clearTagFilter,
   });
   const epoch = state.epoch;
@@ -1081,7 +1081,7 @@ function shareDocument(document) {
   shareStudio?.dispose();
   const owner = state.user?.id, epoch = state.epoch;
   if (!owner) return;
-  shareStudio = openShareStudio({ document, isCurrent: () => state.user?.id === owner && state.epoch === epoch });
+  shareStudio = openShareStudio({ document, ownerID: owner, isCurrent: () => state.user?.id === owner && state.epoch === epoch });
 }
 function selectSharingMessages(firstID) {
   const owner = state.user?.id, epoch = state.epoch;

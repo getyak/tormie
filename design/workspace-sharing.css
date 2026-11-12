@@ -19,7 +19,7 @@
 .share-style[aria-pressed="true"] { border-color: #375a4b; }
 .share-style[aria-pressed="true"] > span:last-child { font-weight: 700; }
 .share-style-sample { display: grid; place-items: center; height: 58px; width: 100%; border: 1px solid rgb(50 70 55 / 10%); border-radius: 5px; font-size: 26px; background: var(--share-paper); color: var(--share-ink); }
-.share-serif { font-family: Georgia, 'Times New Roman', serif; }
+.share-serif { font-family: 'Songti SC', 'Noto Serif CJK SC', Georgia, serif; }
 .share-settings select, .share-settings input[type="range"] { display: block; width: 100%; margin-top: 8px; min-height: 44px; accent-color: #375a4b; }
 .share-toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; }
 .share-settings summary, .share-readable summary { font-size: 14px; cursor: pointer; padding: 12px 0; }

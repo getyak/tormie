@@ -14,8 +14,19 @@ import Foundation
     precondition(ShareCardDocument.messages([omitted], selected: []).blocks.isEmpty)
     let record = ServiceRecord(id: "record", text: first.text, kind: "text", capturedAt: first.createdAt, version: 1)
     precondition(ShareCardDocument.record(record).copyText == first.text)
-    precondition(ShareCardStyle.allCases.count == 6 && ShareCardFormat.allCases.count == 3)
+    precondition(ShareCardStyle.allCases.count == 6 && ShareCardFormat.allCases.count == 4)
     precondition(ShareCardFormat.story.height == 1920)
+    precondition(ShareCardOptions().format == .auto && ShareCardOptions().textSize == 0)
+    precondition(ShareCardOptions().showsDownload && ShareCardOptions().includesImages)
+    precondition(ShareCardDocument.downloadURL == "https://tormie.com/download/")
+    precondition(ShareCardDocument.record(record).automaticTextSize == 64)
+    var photoRecord = record
+    photoRecord.text = ""
+    photoRecord.assets = [ServiceAsset(id: "photo", mimeType: "image/png"), ServiceAsset(id: "audio", mimeType: "audio/mp4")]
+    let photoDocument = ShareCardDocument.record(photoRecord)
+    precondition(photoDocument.hasContent && !photoDocument.hasWords)
+    precondition(photoDocument.images.map(\.id) == ["photo"])
+    precondition(photoDocument.copyText.isEmpty)
     // Both native and browser clients consume the same synthetic contract.
     let fixtureURL = URL(fileURLWithPath: #filePath).absoluteURL.deletingLastPathComponent()
       .appendingPathComponent("../../../tests/fixtures/share-contract.json").standardized

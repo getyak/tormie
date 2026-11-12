@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -5,6 +6,10 @@ private struct ShareCardPreviewKey: Equatable { let options: ShareCardOptions; l
 
 struct ShareCardStudio: View {
   let document: ShareCardDocument
+  var client: ServiceClient? = nil
+  var isCurrent: @MainActor () -> Bool = { true }
+  @State private var photos: [String: UIImage] = [:]
+  @State private var previewRevision = 0
   @Environment(\.dismiss) private var dismiss
   @State private var options = ShareCardOptions()
   @State private var layout: ShareCardLayout?
@@ -20,24 +25,30 @@ struct ShareCardStudio: View {
     NavigationStack {
       ScrollView {
         VStack(spacing: 22) {
-          if document.hasWords {
+          if document.hasContent {
             previewCard
             pageControls
             stylePicker
             Picker("Format", selection: $options.format) {
               ForEach(ShareCardFormat.allCases) { Text($0.title).tag($0) }
             }.pickerStyle(.menu).frame(minHeight: 44).accessibilityIdentifier("share-card-format")
+            Toggle("Automatic text size", isOn: Binding(get: { options.textSize == 0 }, set: { options.textSize = $0 ? 0 : document.automaticTextSize })).frame(minHeight: 44)
             HStack {
               Image(systemName: "textformat.size").accessibilityHidden(true)
-              Slider(value: $options.textSize, in: 32...60, step: 2).accessibilityLabel("Card text size")
+              Slider(value: Binding(get: { options.textSize == 0 ? document.automaticTextSize : options.textSize }, set: { options.textSize = $0 }), in: 32...72, step: 2).accessibilityLabel("Card text size")
             }
+            if !document.images.isEmpty { Toggle("Include photos", isOn: $options.includesImages).frame(minHeight: 44) }
             DisclosureGroup("Details") {
               Toggle("Include date", isOn: $options.showsDate).frame(minHeight: 44)
               Toggle("Tormie signature", isOn: $options.showsSignature).frame(minHeight: 44)
-              Text("Only the selected words are included. Attachments and source notes stay private.")
+              Toggle("Download QR code", isOn: $options.showsDownload).frame(minHeight: 44)
+              Text("Selected words and photos only. The QR code opens Tormie’s download page.")
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let error { Text(error).font(.footnote).foregroundStyle(.red).accessibilityAddTraits(.updatesFrequently) }
+            if let error {
+              Text(error).font(.footnote).foregroundStyle(.red).accessibilityAddTraits(.updatesFrequently)
+              Button("Retry preview") { Task { await updatePreview() } }.frame(minHeight: 44)
+            }
           } else {
             ContentUnavailableView("No text to turn into a card", systemImage: "photo.on.rectangle.angled",
               description: Text("Add text or create a transcript first. You can export the original media from its original and versions view."))
@@ -53,7 +64,7 @@ struct ShareCardStudio: View {
           }
         }
         .safeAreaInset(edge: .bottom) {
-          if document.hasWords {
+          if document.hasContent {
             VStack(spacing: 8) {
               Button { prepareExport(all: false) } label: {
                 Label(exporting ? "Preparing images…" : "Share image", systemImage: "square.and.arrow.up")
@@ -97,7 +108,7 @@ struct ShareCardStudio: View {
         ForEach(ShareCardStyle.allCases) { style in
           Button { options.style = style } label: {
             VStack(spacing: 6) {
-              Text("Aa").font(.system(size: 26, design: style.serif ? .serif : .default))
+              Text("字").font(.system(size: 26, design: style.serif ? .serif : .default))
                 .foregroundStyle(Color(uiColor: ShareCardPalette(style).ink))
                 .frame(width: 70, height: 64).background(Color(uiColor: ShareCardPalette(style).paper), in: RoundedRectangle(cornerRadius: 8))
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(options.style == style ? liveGreen : .clear, lineWidth: 2) }
@@ -110,39 +121,60 @@ struct ShareCardStudio: View {
     }.scrollIndicators(.hidden)
   }
   private func updatePreview() async {
-    guard document.hasWords else { return }
+    guard document.hasContent else { return }
+    previewRevision += 1
+    let requestedRevision = previewRevision
     rendering = true; error = nil
+    guard isCurrent() else { dismiss(); return }
     let document = document, options = options, old = layout
     let reflow = old?.options != options
     let requested = reflow ? 0 : page
     do {
       if reflow { try await Task.sleep(for: .milliseconds(100)) }
+      if options.includesImages {
+        for asset in document.images where photos[asset.id] == nil {
+          guard let client else { throw ShareCardError.layout }
+          let data = try await client.previewBytes(asset: asset)
+          try Task.checkCancellation()
+          guard isCurrent() else { dismiss(); return }
+          let image = try await Task.detached(priority: .userInitiated) { () throws -> UIImage in
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1800, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+            else { throw ShareCardError.layout }
+            return UIImage(cgImage: cg)
+          }.value
+          try Task.checkCancellation()
+          guard isCurrent() else { dismiss(); return }
+          photos[asset.id] = image
+        }
+      }
+      let loadedPhotos = photos
       let task = Task.detached(priority: .userInitiated) { () throws -> (ShareCardLayout, UIImage, Int) in
         try Task.checkCancellation()
         let next: ShareCardLayout
         if let old, !reflow { next = old }
-        else { next = try ShareCardLayout(document: document, options: options) }
+        else { next = try ShareCardLayout(document: document, options: options, photos: loadedPhotos) }
         let index = min(requested, max(0, next.ranges.count - 1))
         return (next, try next.image(page: index), index)
       }
       let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-      guard !Task.isCancelled, self.options == options else { return }
+      guard !Task.isCancelled, isCurrent(), self.options == options, previewRevision == requestedRevision else { return }
       layout = result.0; preview = result.1; page = result.2; rendering = false
     } catch {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, isCurrent(), previewRevision == requestedRevision else { return }
       layout = nil; preview = nil
-      self.error = "The preview couldn’t be prepared. Change a style or format to try again."; rendering = false
+      self.error = "The preview couldn’t be prepared. Try again, or turn off Include photos to share text only."; rendering = false
     }
   }
   private func prepareExport(all: Bool) {
-    guard !exporting, !rendering, let layout else { return }
+    guard isCurrent(), !exporting, !rendering, let layout else { return }
     exporting = true; error = nil
     let indices = all ? Array(layout.ranges.indices) : [page]
     exportTask = Task {
       do {
         let task = Task.detached(priority: .userInitiated) { try ShareCardExport(layout: layout, pages: indices) }
         let payload = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, isCurrent() else { return }
         export = payload
       } catch {
         if !Task.isCancelled { self.error = "The images couldn’t be prepared. Try sharing again." }
