@@ -1,11 +1,23 @@
 // The same pinned browser parser runs in Node acceptance and the local WebView.
 const { default: MarkdownIt } = await import(typeof window === 'undefined' ? 'markdown-it/browser' : '/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs');
+import { citationAttributes } from './card-citations.mjs';
 function parser(breaks) {
   const md = new MarkdownIt({ html: false, breaks, linkify: false, typographer: false });
   const validate = md.validateLink;
   md.validateLink = value => validate(value) && /^(?:https?:\/\/|mailto:|#)/i.test(value);
   md.renderer.rules.softbreak = () => breaks ? '<br>' : ' ';
   md.renderer.rules.link_open = (tokens, index, options, env, self) => {
+    const href = tokens[index].attrGet('href');
+    if (href?.startsWith('#tormie-source/')) {
+      const attributes = citationAttributes(href, env.sources || []);
+      const close = tokens.slice(index + 1).find(token => token.type === 'link_close');
+      if (!attributes) {
+        if (close) close.tag = 'span';
+        return '<span class="card-citation-unavailable">';
+      }
+      for (const [name, value] of Object.entries(attributes)) tokens[index].attrSet(name === 'className' ? 'class' : name, value);
+      return self.renderToken(tokens, index, options);
+    }
     tokens[index].attrSet('target', '_blank'); tokens[index].attrSet('rel', 'noopener noreferrer');
     return self.renderToken(tokens, index, options);
   };
@@ -28,9 +40,9 @@ function parser(breaks) {
   return md;
 }
 const ordinary = parser(false); const authored = parser(true);
-export function markdown(text, { preserveLineBreaks = false } = {}) {
+export function markdown(text, { preserveLineBreaks = false, sources = [] } = {}) {
   const source = String(text || '');
   // Keep pathological nesting visible instead of dropping text at the parser's limit.
   if (/^(?:[ \t]*>[ \t]*){20}/m.test(source)) return '<pre><code>' + ordinary.utils.escapeHtml(source) + '</code></pre>';
-  return (preserveLineBreaks ? authored : ordinary).render(source).trim().replace(/>\n</g, '><');
+  return (preserveLineBreaks ? authored : ordinary).render(source, { sources }).trim().replace(/>\n</g, '><');
 }

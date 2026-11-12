@@ -41,14 +41,20 @@ There is no summary CLI, tag-taxonomy endpoint or automatic year-wide read in th
 
 Lead with the finding, qualified to the inspected evidence. Then provide:
 
-- The basis: exact source references for each material observation or interpretation, with short supporting passages where useful. Preserve record ID, version, text layer and returned hash/coordinates; use the host's source format when supplied. Keep originals, transcripts, interpretations and proposed actions distinct.
+- The basis: exact source references for each material observation or interpretation, with short supporting passages where useful. Use the inline citation contract below. Preserve record ID, version, text layer and returned hash/coordinates in the evidence receipt. Keep originals, transcripts, interpretations and proposed actions distinct.
 - The competing account: the strongest contradiction or alternative, and what remains uncertain. Weak evidence means a question or local observation, not a personality conclusion. Do not diagnose, assign MBTI or emotional altitude rankings, or invent famous advisors' opinions. Directness does not require blame or forced criticism.
 - Coverage: requested dates versus inspected dates, candidate / inspected / cited counts, and material omissions, caps or failures. Count distinct record-version-layer references, not repeated calls. Do not describe a sampled set as a complete monthly or annual review.
 - When useful, one optional question or small experiment tied to the uncertainty. Invite correction of the interpretation without rewriting the original.
 
 Keep this compact for sparse evidence. For a supported longer review, discuss notable events, repeated tensions, observed changes and recorded outcomes; omit empty sections. A recorded intention is not a completed outcome, and a synthetic test is not a deployed result.
 
-For example: “The two inspected November records show an experiment with smaller plans, alongside a dependency block. They do not establish whole-month improvement over October. [exact sources] One possible next step is to compare the next small test with its planned scope.” This conclusion remains tentative even if a grouping tool accepts it.
+### Inline source citations
+
+Place each material source-backed claim beside a nearby inline Markdown citation: `[short label](#tormie-source/UUID/VERSION/COORDINATE)`. Replace UUID with `record_id`, VERSION with the exact positive saved version, and COORDINATE with `original_text` or `derived_transcript`. Use only the supplied exact source snapshots or actual successful exact-version read/context evidence for those values. Search and group candidates are not inspected evidence; a truncated excerpt supports only its inspected span. Keep `source_hash` in trusted tool receipts, not the URL or visible label.
+
+Use short human labels such as `Nov 12, 1` or a meaningful phrase, never UUID walls. Cite as many distinct inspected cards as the evidence needs, with no fixed citation count or quota; reuse the same link for the same record/version/layer. Place each link where its support can be understood, rather than collecting every reference at the end. Missing exact metadata means state the limitation, never invent a link or substitute the latest version. Citation coverage does not widen the granted scope or the run's tool budget. A link to a derived transcript remains a transcript reference, not proof of the original recording's contents.
+
+For example, attach the smaller-plan card's exact link to “The inspected November record describes an experiment with smaller plans” and the dependency card's exact link to “A second record describes a dependency block.” Then qualify: “These two inspected records do not establish whole-month improvement over October.” This conclusion remains tentative even if a grouping tool accepts it.
 
 Saving is separate from analysis. A collection preserves only `task` (up to 1000 characters), exact `refs`, validated `groups` (title, members, rationale up to 1000 characters) and exact `evidence` excerpts. Each evidence item uses `{ref, preview, range_codepoints}`; reuse the read's returned reference/range and place its exact `text` in `preview`. Put a concise interpretation in an appropriate group rationale; arbitrary `body`, `summary` or `conclusion` fields are not stored. If the full review will not fit, explain what the collection will preserve instead of claiming to save the full report. Keep evidence text exact, never replace it with an interpretation.
 

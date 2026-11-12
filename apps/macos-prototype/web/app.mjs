@@ -7,6 +7,8 @@ import { createInlineCardEditor } from './inline-card-editor.mjs';
 import { createMacWorkspaceHost } from './shared-workspace-host.mjs';
 import { loginView, accountRow, accountDetails, syncLabel } from './account-ui.mjs';
 import { markdown } from './markdown.mjs';
+import { createCardCitations } from '/card-citations.mjs';
+import { collectInsightSources, resolveInsightCitation, validateInsightRead } from '/insight-sources.mjs';
 import { icon } from './icons.mjs';
 import { createCaptureLayout } from './capture-layout.mjs';
 import { createSidebarLayout } from './sidebar-layout.mjs';
@@ -70,9 +72,9 @@ const captureEditor = createCaptureEditor({
 });
 
 
-async function api(path, data, method = data ? 'POST' : 'GET') {
+async function api(path, data, method = data ? 'POST' : 'GET', options = {}) {
   const expectedWorkspace = app.state?.workspaceKey; const expectedEpoch = app.state?.account?.generation;
-  const response = await fetch('/api/' + path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': app.state?.workspaceKey || 'signed-out', 'X-Tormie-Epoch': String(app.state?.account?.generation ?? '') }, body: data ? JSON.stringify(data) : undefined });
+  const response = await fetch('/api/' + path, { method, credentials: 'same-origin', signal: options.signal, headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': app.state?.workspaceKey || 'signed-out', 'X-Tormie-Epoch': String(app.state?.account?.generation ?? '') }, body: data ? JSON.stringify(data) : undefined });
   const result = await response.json(); if (!path.startsWith('account/') && expectedWorkspace && (expectedWorkspace !== app.state?.workspaceKey || expectedEpoch !== app.state?.account?.generation)) throw new Error('The workspace changed before this request finished.'); if (!response.ok) throw Object.assign(new Error(result.error || 'This action could not finish.'),{status:response.status,...(/^[a-z][a-z0-9_]{0,63}$/.test(result.code||'')?{code:result.code}:{})}); return result;
 }
 function toast(text) { $('#toast').textContent = text; $('#toast').classList.add('toast-visible'); clearTimeout(toast.timer); toast.timer = setTimeout(() => $('#toast').classList.remove('toast-visible'), 4500); }
@@ -90,6 +92,26 @@ function iconButton(action, name, title, extra = '') { return '<button class="ic
 
 let cardMenuRequest=0;
 const cardOwner=()=>JSON.stringify([app.state?.workspaceKey,app.state?.account?.generation]);
+function insightSources(run, thread = app.state?.threads.find(item => item.id === run?.threadId)) {
+  return collectInsightSources({thread,run,runs:app.state?.runs || []});
+}
+function citationSources(anchor) {
+  const context=anchor.closest('[data-citation-run]');
+  const run=app.state?.runs.find(item=>item.id===context?.dataset.citationRun);
+  return run ? insightSources(run) : [];
+}
+async function readInsightSource(source,{signal,offset=0,length=1600}={}) {
+  if(signal?.aborted)throw new DOMException('This source preview closed.','AbortError');
+  if(app.state?.account?.status==='demo') {
+    if(typeof source.quote!=='string')throw new Error('This example source is unavailable.');
+    const chars=[...source.quote],text=chars.slice(offset,offset+length).join('');
+    return {ref:source,text,coordinate:source.coordinate,range_codepoints:[offset,Math.min(chars.length,offset+length)],total_codepoints:chars.length,text_truncated:source.quote_truncated===true||offset+length<chars.length,next_offset:offset+length<chars.length?offset+length:null,captured_at:source.captured_at};
+  }
+  const response=await api('research/read',{record_id:source.record_id,version:source.version,coordinate:source.coordinate,...(source.source_hash?{source_hash:source.source_hash}:{}),offset,length},'POST',{signal});
+  return validateInsightRead(source,response.result);
+}
+const cardCitations=createCardCitations({root:document,getOwner:()=>!workspaceGate&&['demo','signed_in'].includes(app.state?.account?.status)?cardOwner():null,
+  resolveSource:anchor=>resolveInsightCitation(anchor,citationSources(anchor)),loadSource:readInsightSource,onOpenSource:source=>openResearchSource(source)});
 const recordTrash=createRecordTrash({getOwner:cardOwner,request:(path,options={})=>{
   if(options.method==='DELETE')return api(path.slice(1),{expectedVersion:options.body.expected_version,receipt:options.idempotencyKey},'DELETE');
   if(path.endsWith('/restore'))return api(path.slice(1),{...options.body,receipt:options.idempotencyKey},'POST');
@@ -433,7 +455,7 @@ function messageMarkup(message, thread) {
   const approvalMarkup = approval ? '<div class="cap-pending-call"><p><strong>' + esc(approval.connectionName) + '</strong> · ' + esc(approval.name) + '</p><button class="button primary" data-cap-action="review-tool" data-run-id="' + run.id + '" data-request-id="' + approval.id + '">Review tool call</button><p class="small muted">Waiting for your decision. This tool call has not been sent.</p></div>' : '';
   const memory = run?.memorySources?.length ? '<button class="text-button" data-action="account-memory-sources" data-run-id="'+run.id+'">Account Memory · '+run.memorySources.length+' sources</button>' : run?.memorySourcesRedacted ? '<p class="small muted">Account Memory sources are unavailable in this session.</p>' : '';
   const details = run ? '<details class="message-details" data-keep="message-details-'+esc(run.id)+'"><summary id="discussion-details-'+esc(run.id)+'">Details'+icon('right',12)+'</summary><div>'+accountVersion+memory+serviceReceipts(run)+activityMarkup(run)+'</div></details>' : '';
-  return '<article class="message" aria-label="Reply from '+esc(author?.name||'Agent')+'" data-reply-run="'+esc(message.runId||'')+'"><div class="message-head"><time>'+esc(label(run?.status)||'Reply')+' · '+time(message.at)+'</time></div>'+status+approvalMarkup+'<div class="markdown">'+(message.text?markdown(message.text):active(run)?'<p class="muted small">'+esc(author?.name||'The Agent')+' has this record. Its reply will appear here.</p>':'')+'</div>'+(run?.error?'<div class="notice error">'+esc(run.error)+'</div>':'')+(run?.status==='cancelled'?'<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>':'')+(run?.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+file.id+'"><span class="file-icon">'+icon('file',24)+'</span><div><strong>'+esc(file.name)+'</strong><span>Saved in '+esc(file.workspaceLabel)+'</span></div><span class="arrow">'+icon('open',17)+'</span></button>').join('')+details+'</article>';
+  return '<article class="message" aria-label="Reply from '+esc(author?.name||'Agent')+'" data-reply-run="'+esc(message.runId||'')+'" data-citation-run="'+esc(message.runId||'')+'"><div class="message-head"><time>'+esc(label(run?.status)||'Reply')+' · '+time(message.at)+'</time></div>'+status+approvalMarkup+'<div class="markdown">'+(message.text?markdown(message.text,{sources:insightSources(run,thread)}):active(run)?'<p class="muted small">'+esc(author?.name||'The Agent')+' has this record. Its reply will appear here.</p>':'')+'</div>'+(run?.error?'<div class="notice error">'+esc(run.error)+'</div>':'')+(run?.status==='cancelled'?'<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>':'')+(run?.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+file.id+'"><span class="file-icon">'+icon('file',24)+'</span><div><strong>'+esc(file.name)+'</strong><span>Saved in '+esc(file.workspaceLabel)+'</span></div><span class="arrow">'+icon('open',17)+'</span></button>').join('')+details+'</article>';
 }
 
 function serviceReceipts(run, expanded = false, scope = '') {
@@ -453,19 +475,19 @@ function cardResultData(receipt) {
 function cardResultMarkup(receipt,runId) {
   const result=cardResultData(receipt);if(!result)return '';
   const evidence=[...(result.terms||[]).flatMap(term=>(term.occurrences||[]).map(item=>({ref:item.ref}))),...(result.items||[]),...(result.evidence||[]),...(result.ref?[result]:[]),...(result.groups||[]).flatMap(group=>(group.members||[]).map(ref=>({ref})))];
-  const seen=new Set(),refs=evidence.filter(item=>{const key=item?.ref?.record_id+':'+item?.ref?.version;if(!item?.ref?.record_id||!Number.isInteger(item.ref.version)||seen.has(key))return false;seen.add(key);return true;}).slice(0,30);
+  const seen=new Set(),refs=evidence.filter(item=>{const key=item?.ref?.record_id+':'+item?.ref?.version+':'+(item?.ref?.coordinate||item?.coordinate||'original_text');if(!item?.ref?.record_id||!Number.isInteger(item.ref.version)||seen.has(key))return false;seen.add(key);return true;}).slice(0,30);
   const coverage=Array.isArray(result.terms)?'<p>'+esc(result.terms.length)+' literal terms · '+esc(result.coverage?.analyzed_refs??0)+(result.coverage?.analyzed_refs===1?' card analyzed':' cards analyzed')+(result.coverage?.omitted_terms?' · '+esc(result.coverage.omitted_terms)+' terms omitted':'')+'</p>':Number.isInteger(result.coverage?.included)?'<p>'+esc(result.coverage.included)+' included · '+esc(result.coverage.omitted??0)+' omitted</p>':Array.isArray(result.items)?'<p>'+esc(result.items.length)+' candidates shown'+(result.next_cursor?' · more available':'')+'</p>':'';
   const terms=Array.isArray(result.terms)?'<p class="cap-literal-terms">'+result.terms.slice(0,20).map(item=>esc(item.term)).join(' · ')+'</p>':'';
   const mode=result.semantic_available===false?'<p>Literal search · semantic index unavailable</p>':'';
   const groups=(result.groups||[]).slice(0,10).map(group=>'<p><strong>'+esc(group.title)+'</strong> · Inferred group'+(group.rationale?'<br>'+esc(group.rationale):'')+'</p>').join('');
   const save=refs.length&&receipt.id&&['tormie_context_build','tormie_groups_preview'].includes(receipt.name)?'<button class="text-button" data-action="review-topic" data-run-id="'+esc(runId)+'" data-receipt-id="'+esc(receipt.id)+'">Save topic…</button>':'';
-  return '<div class="cap-result">'+mode+coverage+terms+groups+refs.map(item=>'<button class="cap-source-link" data-action="research-source" data-id="'+esc(item.ref.record_id)+'" data-version="'+item.ref.version+'" data-source-hash="'+esc(item.ref.source_hash||'')+'">Original · version '+item.ref.version+(item.preview?'<br>'+esc(item.preview):'')+'</button>').join('')+(result.text_truncated?'<p>Excerpt only · open the original to read more.</p>':'')+save+'<details><summary>Result details</summary><pre>'+esc(JSON.stringify(result,null,2).slice(0,12000))+'</pre></details></div>';
+  return '<div class="cap-result">'+mode+coverage+terms+groups+refs.map(item=>'<button class="cap-source-link" data-action="research-source" data-id="'+esc(item.ref.record_id)+'" data-version="'+item.ref.version+'" data-source-hash="'+esc(item.ref.source_hash||'')+'" data-coordinate="'+esc(item.ref.coordinate||item.coordinate||'original_text')+'">'+(item.ref.coordinate==='derived_transcript'||item.coordinate==='derived_transcript'?'Transcript':'Original')+' · version '+item.ref.version+(item.preview?'<br>'+esc(item.preview):'')+'</button>').join('')+(result.text_truncated?'<p>Excerpt only · open the original to read more.</p>':'')+save+'<details><summary>Result details</summary><pre>'+esc(JSON.stringify(result,null,2).slice(0,12000))+'</pre></details></div>';
 }
 async function openResearchSource(ref,offset=0) {
   const returnTo=app.modal?.type==='research-topic'?app.modal:app.modal?.returnTo;
-  const modal=app.modal={type:'research-source',ref,loading:true,returnTo};renderModal();
-  try {const response=await api('research/read',{...ref,offset,max_chars:2000});if(app.modal!==modal)return;modal.result=response.result;modal.loading=false;}
-  catch(error){if(app.modal!==modal)return;modal.loading=false;modal.error=error.message;}
+  const owner=cardOwner(),modal=app.modal={type:'research-source',ref,loading:true,returnTo};renderModal();
+  try {const result=await readInsightSource(ref,{offset,length:2000});if(app.modal!==modal||owner!==cardOwner())return;modal.result=result;modal.loading=false;}
+  catch(error){if(app.modal!==modal||owner!==cardOwner())return;modal.loading=false;modal.error=error.message;}
   renderModal();
 }
 
@@ -556,6 +578,7 @@ function render() {
   if (composing || document.querySelector('.shell')?.dataset?.sidebarDragging==='true' || document.querySelector('.workspace')?.dataset?.discussionDragging==='true') { deferredRender = true; return; }
   if (!app.state) { $('#app').innerHTML = '<div class="loading">Opening your local workspace…</div>'; return; }
   if (workspaceGate || !['demo', 'signed_in'].includes(app.state.account?.status)) {
+    cardCitations.reset();
     const password = document.querySelector('#auth-password')?.value || '';
     const focusedAuth = document.activeElement?.id;
     tagNavigation.reset();app.tagReturn=null;sidebarLayout.reset();discussionLayout.reset();captureLayout.reset();inlineEditor.reset();
@@ -606,11 +629,12 @@ function render() {
   if (focused?.isConnected && (focused.closest?.('#overlay')||focused.closest?.('.record-trash-page'))) focused.focus({preventScroll:true});
   for (const [id,top] of textareaScrolls) { const el=document.getElementById(id); if(el) el.scrollTop=top; }
   scheduleRecordContinuation();
+  cardCitations.reconcile();
 }
 
 function renderModal() {
   const sourceFocus=document.activeElement?.closest?.('#overlay')?document.activeElement.id:null;
-  const value = app.modal; if(value&&app.noteFilterOpen)closeNoteFilter(); if (!value) { $('#overlay').innerHTML = ''; return; }
+  const value = app.modal; if(value&&app.noteFilterOpen)closeNoteFilter(); if (!value) { $('#overlay').innerHTML = ''; cardCitations.reconcile(); return; }
   let title; let body; let footer = ''; let cls = '';
   let resultKey;
   const retainedForm = document.querySelector('#overlay form[data-cap-key]');
@@ -625,12 +649,12 @@ function renderModal() {
     }
     ({title,body,footer}=capabilityModal({...app.state,capabilityBusy:app.capabilityBusy},presentation)); cls='cap-modal';
   } else if(value.type==='research-source') {
-    title='Original · version '+esc(value.ref.version);const result=value.result;
+    title=(value.ref.coordinate==='derived_transcript'?'Transcript':'Original')+' · version '+esc(value.ref.version);const result=value.result;
     body=value.loading?'<p class="muted">Reading this exact source…</p>':value.error?'<p class="notice error">'+esc(value.error)+'</p>':'<p class="small muted">'+(result.coordinate==='derived_transcript'?'Derived transcript':'Original text')+' · characters '+esc(result.range_codepoints?.[0])+'–'+esc(result.range_codepoints?.[1])+' of '+esc(result.total_codepoints)+'</p><div class="source-original">'+esc(result.text)+'</div>';
     if(result?.next_offset!==null&&Number.isInteger(result?.next_offset))footer=button('research-source-next','Next excerpt','subtle');
     if(value.returnTo)footer+=button('research-back-topic','Back to topic');
   } else if(value.type==='research-topic') {
-    title='Save topic';body='<p class="muted">Save a derived collection of these exact sources. Originals stay unchanged.</p><label class="helper" for="topic-title">Title</label><input id="topic-title" class="field" maxlength="160" value="'+esc(value.title)+'">'+(value.draft.groups||[]).map(group=>'<p class="small"><strong>'+esc(group.title)+'</strong> · Inferred group</p>').join('')+value.draft.refs.map(ref=>'<button class="cap-source-link" data-action="research-source" data-id="'+esc(ref.record_id)+'" data-version="'+ref.version+'" data-source-hash="'+esc(ref.source_hash||'')+'">Original · version '+ref.version+'</button>').join('')+(value.error?'<p class="notice error">'+esc(value.error)+'</p>':'');footer=button('confirm-topic',value.saving?'Saving…':'Save topic','primary',value.saving?'disabled':'');
+    title='Save topic';body='<p class="muted">Save a derived collection of these exact sources. Originals stay unchanged.</p><label class="helper" for="topic-title">Title</label><input id="topic-title" class="field" maxlength="160" value="'+esc(value.title)+'">'+(value.draft.groups||[]).map(group=>'<p class="small"><strong>'+esc(group.title)+'</strong> · Inferred group</p>').join('')+value.draft.refs.map(ref=>'<button class="cap-source-link" data-action="research-source" data-id="'+esc(ref.record_id)+'" data-version="'+ref.version+'" data-source-hash="'+esc(ref.source_hash||'')+'" data-coordinate="'+esc(ref.coordinate||'original_text')+'">'+(ref.coordinate==='derived_transcript'?'Transcript':'Original')+' · version '+ref.version+'</button>').join('')+(value.error?'<p class="notice error">'+esc(value.error)+'</p>':'');footer=button('confirm-topic',value.saving?'Saving…':'Save topic','primary',value.saving?'disabled':'');
   } else if (value.type === 'card-original') {
     title='Original and versions';body='<p class="small muted">Original note · Version '+esc(value.source.version)+'</p><nav aria-label="Saved versions">'+value.versions.map(version=>button('card-original-version','Version '+version,'subtle','data-version="'+version+'" aria-pressed="'+(version===value.source.version)+'"')).join('')+'</nav><div class="source-original">'+esc(value.source.text)+'</div>';footer=button('card-original-copy','Copy original');
   } else if (value.type === 'card-related') {
@@ -649,7 +673,8 @@ function renderModal() {
     const original=selectedSource?selectedSource.text:sourceSnapshot(thread,item);
     const layer=thread.sourceLayer;
     const synthetic=thread.synthetic??item?.synthetic;
-    resultKey=JSON.stringify(value.type==='record-result-source'?[value.type,run.id,original,layer,thread.recordVersion,synthetic,value.fromWork,value.sourceIndex]:[value.type,run.id,run.status,workText({run,thread}),thread.recordVersion,author?.name,author?.kind,run.artifacts,run.memorySources,run.memorySourcesRedacted]);
+    const citations=insightSources(run,thread);
+    resultKey=JSON.stringify(value.type==='record-result-source'?[value.type,run.id,original,layer,thread.recordVersion,synthetic,value.fromWork,value.sourceIndex]:[value.type,run.id,run.status,workText({run,thread}),thread.recordVersion,author?.name,author?.kind,run.artifacts,run.memorySources,run.memorySourcesRedacted,citations]);
     if(document.querySelector('.record-result-modal')?.dataset.resultKey===resultKey)return;
     cls='result-modal record-result-modal';
     if(value.type==='record-result-source'){
@@ -658,7 +683,7 @@ function renderModal() {
       footer=value.fromWork?button('close-modal','Back to note','subtle'):button('back-record-result','Back to result','subtle',`data-run-id="${esc(run.id)}"`);
     }else{
       title='A result from '+(author?.name||'your Agent');
-      body='<p class="result-provenance">'+esc(label(run.status))+' · '+(author?.kind==='tormie'?'Your account':'On My Mac')+' · source version '+esc(thread.recordVersion)+'</p><div class="markdown">'+markdown(workText({run,thread}))+'</div>'+(run?.memorySources?.length?'<button class="text-button" data-action="account-memory-sources" data-run-id="'+esc(run.id)+'">Account Memory · '+run.memorySources.length+' sources</button>':run.memorySourcesRedacted?'<p class="small muted">Account Memory sources are unavailable in this session.</p>':'')+(run.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+esc(file.id)+'"><span class="file-icon">'+icon('file',22)+'</span><div><strong>'+esc(file.name)+'</strong><span>Verified local file</span></div>'+icon('open',16)+'</button>').join('');
+      body='<p class="result-provenance">'+esc(label(run.status))+' · '+(author?.kind==='tormie'?'Your account':'On My Mac')+' · source version '+esc(thread.recordVersion)+'</p><div class="markdown" data-citation-run="'+esc(run.id)+'">'+markdown(workText({run,thread}),{sources:citations})+'</div>'+(run?.memorySources?.length?'<button class="text-button" data-action="account-memory-sources" data-run-id="'+esc(run.id)+'">Account Memory · '+run.memorySources.length+' sources</button>':run.memorySourcesRedacted?'<p class="small muted">Account Memory sources are unavailable in this session.</p>':'')+(run.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+esc(file.id)+'"><span class="file-icon">'+icon('file',22)+'</span><div><strong>'+esc(file.name)+'</strong><span>Verified local file</span></div>'+icon('open',16)+'</button>').join('');
       footer=button('record-result-source','Inspect source','subtle',`data-run-id="${esc(run.id)}"`)+button('result-discussion','Continue discussion','primary',`data-run-id="${esc(run.id)}"`);
     }
   } else if (value.type === 'account-memory-sources') {
@@ -687,6 +712,7 @@ function renderModal() {
     footer = button('discover-again', 'Check connection', 'primary', app.state.host.checking ? 'disabled' : '');
   }
   $('#overlay').innerHTML = '<div class="modal-backdrop"><section class="modal ' + cls + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="modal-head"><h2>' + esc(title) + '</h2>' + iconButton('close-modal', 'close', 'Close dialog',value.type==='source'?'id="source-close"':'') + '</div>' + body + '<div class="modal-footer">' + footer + '</div></section></div>';
+  cardCitations.reconcile();
   if(value.type==='source')(document.getElementById(sourceFocus)||document.getElementById('source-close'))?.focus({preventScroll:true});
   if(value.type==='cap-approval'){const controls=[...document.querySelectorAll('#overlay button,#overlay [tabindex="0"]')];const target=controls.find(node=>modalFocus?.cap?node.dataset.capAction===modalFocus.cap:modalFocus?.args?node.matches('[aria-label="Exact tool arguments"]'):node.dataset.action==='close-modal');(target||controls[0])?.focus({preventScroll:true});}
   if(resultKey){const modal=document.querySelector('.record-result-modal');modal.dataset.resultKey=resultKey;modal.querySelector('[data-action="close-modal"]').focus({preventScroll:true});}
@@ -994,10 +1020,10 @@ document.addEventListener('click', async event => {
     if(action==='card-original-copy'){const modal=app.modal;if(modal?.owner===cardOwner())await performCardAction('copy-text',modal.source,{isCurrent:()=>modal.owner===cardOwner()});return;}
     if(action==='card-original-version'){const modal=app.modal,version=Number(control.dataset.version);if(modal?.owner!==cardOwner()||!modal.versions.includes(version))return;const result=await api('records/'+modal.source.id+'/card?version='+version);if(app.modal===modal&&modal.owner===cardOwner()){modal.source=result.record;renderModal();}return;}
     if(action==='card-related-open'){const modal=app.modal;if(modal?.owner!==cardOwner())return;const item=modal.records.find(item=>item.id===control.dataset.id&&item.version===Number(control.dataset.version));if(item){closeModal();await performCardAction('original',item,{isCurrent:()=>modal.owner===cardOwner()});}return;}
-    if(action==='review-topic') {const receipt=app.state.runs.find(item=>item.id===control.dataset.runId)?.toolRequests?.find(item=>item.id===control.dataset.receiptId),result=cardResultData(receipt);if(!result)return;const candidates=[...(result.evidence||[]).map(item=>item.ref),...(result.groups||[]).flatMap(group=>group.members||[])],seen=new Set(),refs=candidates.filter(ref=>{const key=ref.record_id+':'+ref.version;if(seen.has(key))return false;seen.add(key);return true;});app.modal={type:'research-topic',title:result.groups?.[0]?.title||'Related notes',draft:{refs,evidence:result.evidence||[],groups:result.groups||[],task:result.task||''},receipt:crypto.randomUUID()};renderModal();return;}
+    if(action==='review-topic') {const receipt=app.state.runs.find(item=>item.id===control.dataset.runId)?.toolRequests?.find(item=>item.id===control.dataset.receiptId),result=cardResultData(receipt);if(!result)return;const candidates=[...(result.evidence||[]).map(item=>item.ref),...(result.groups||[]).flatMap(group=>group.members||[])],seen=new Set(),refs=candidates.filter(ref=>{const key=ref.record_id+':'+ref.version+':'+(ref.coordinate||'original_text');if(seen.has(key))return false;seen.add(key);return true;});app.modal={type:'research-topic',title:result.groups?.[0]?.title||'Related notes',draft:{refs,evidence:result.evidence||[],groups:result.groups||[],task:result.task||''},receipt:crypto.randomUUID()};renderModal();return;}
     if(action==='research-back-topic'){app.modal=app.modal.returnTo;renderModal();return;}
     if(action==='confirm-topic'){const modal=app.modal;if(modal?.type!=='research-topic'||modal.saving)return;if(!modal.title.trim())throw new Error('Give this topic a title.');modal.saving=true;modal.error=null;renderModal();try{const result=await api('research/save',{title:modal.title.trim(),draft:modal.draft,expected_revision:0,receipt:modal.receipt});if(app.modal===modal){app.modal=null;toast('Topic saved · '+result.result.collection.source_count+' exact sources.');}}catch(error){if(app.modal===modal)modal.error=error.message;}finally{modal.saving=false;renderModal();}return;}
-    if(action==='research-source'){await openResearchSource({record_id:control.dataset.id,version:Number(control.dataset.version),...(control.dataset.sourceHash?{source_hash:control.dataset.sourceHash}:{})});return;}
+    if(action==='research-source'){await openResearchSource({record_id:control.dataset.id,version:Number(control.dataset.version),coordinate:control.dataset.coordinate||'original_text',...(control.dataset.sourceHash?{source_hash:control.dataset.sourceHash}:{})});return;}
     if(action==='research-source-next'){await openResearchSource(app.modal.ref,app.modal.result.next_offset);return;}
     if(action==='choose-recipient'){openRecipientChoices(control.dataset.id,control.dataset.composer);return;}
     if(action==='select-mention'){chooseMention(control.dataset.id,control.dataset.composer);return;}
@@ -1196,6 +1222,7 @@ function mediaMarkup(item) {
 }
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
+  cardCitations.reset();
   recordPageAttempt=null;recordPageFailure=null;cancelAnimationFrame(recordContinuationFrame);recordContinuationFrame=0;
   tagNavigation.reset();app.tagReturn=null;sidebarLayout.reset();discussionLayout.reset();captureLayout.reset();inlineEditor.reset();
   cardMenuRequest++;cardMenu.close();recordTrash.reset();

@@ -50,3 +50,14 @@ test('an unsupported personal final is replaced by explicit absence, and excess 
  const empty=await execute([final('Invented personal-history conclusion',false)],{discover:async()=>({...catalog,tools:[],grounding:{needs_retrieval:false,no_evidence:true}})});assert.equal(JSON.stringify(empty.events).includes('Invented personal-history conclusion'),false);assert.match(empty.events.find(event=>event.type==='message_end').message.content[0].text,/cannot draw a conclusion/);
  const bounded=await execute([final()],{discover:async()=>({...catalog,grounding:{needs_retrieval:false,no_evidence:false,reply_omitted_sources:1}})});assert.match(bounded.events.find(event=>event.type==='message_end').message.content[0].text,/1 additional inspected sources/);
 });
+
+test('the bounded protocol retains inline source links inside final text without enabling native tools',async()=>{
+ const citation='[Nov 12, 1](#tormie-source/176f044b-0604-471e-85da-231ab429ea8a/3/derived_transcript)';
+ const {rpc,events}=await execute([final('Synthetic observation. '+citation)],{discover:async()=>({...catalog,grounding:{needs_retrieval:false,no_evidence:false}})});
+ const prompt=rpc.messages[0];
+ assert.ok(prompt.includes('[short label](#tormie-source/UUID/VERSION/COORDINATE)'));
+ assert.match(prompt,/final.*text|text.*final/s);
+ assert.match(prompt,/Native file, shell, web, Skills and MCP tools are disabled/);
+ assert.match(prompt,/Maximum six model rounds/);
+ assert.equal(events.find(event=>event.type==='message_end').message.content[0].text,'Synthetic observation. '+citation);
+});

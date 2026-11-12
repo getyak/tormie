@@ -16,6 +16,19 @@ function fixture(t){
  library.initializeCapabilities(store);return store;
 }
 
+test('the insight method gives literal inline source syntax while retaining inspection and save boundaries',()=>{
+ const source=readFileSync(join(root,'skills/tormie-card-insight/SKILL.md'),'utf8');
+ assert.ok(source.includes('[short label](#tormie-source/UUID/VERSION/COORDINATE)'));
+ assert.match(source,/original_text.*derived_transcript/);
+ assert.match(source,/each material.*claim.*nearby/i);
+ assert.match(source,/only.*supplied exact.*successful.*read/i);
+ assert.match(source,/search.*group.*not.*inspected evidence/i);
+ assert.match(source,/hash.*receipt.*not.*URL/i);
+ assert.match(source,/eight actual calls/);
+ assert.match(source,/exact-content review/);
+ assert.match(source,/model arguments cannot supply review authority/);
+});
+
 test('built-in insight is discoverable without changing any Agent permissions',t=>{
  const store=fixture(t),before=structuredClone(store.data.agents);
  installCardConnection(store,cardToolDefinitions);installCardConnection(store,cardToolDefinitions);
