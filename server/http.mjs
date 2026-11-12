@@ -383,8 +383,8 @@ export function createApplication({ config = configuration(), store = null, fetc
       const integer=value=>typeof value==='string'&&/^\d+$/.test(value)?Number(value):NaN;
       const ref={record_id:query.record_id,version:integer(query.version),coordinate:query.coordinate,
         ...(Object.hasOwn(query,'space_version')?{space_version:integer(query.space_version)}:{})};
-      const {conversation,space}=contexts.lookupCard(user,agent,ref);
-      return json(response,200,{conversation,context:conversation?contexts.settings(user,conversation):null,latest_space_version:space.version,latest_configuration_key:configurationHash(space)});
+      const {conversation,space,anchor}=contexts.lookupCard(user,agent,ref);
+      return json(response,200,{anchor,conversation,context:conversation?contexts.settings(user,conversation):null,latest_space_version:space.version,latest_configuration_key:configurationHash(space)});
     }
     const contextRoute=path.match(/^\/conversations\/([^/]+)\/context$/);
     if(contextRoute && ['GET','PATCH'].includes(method)){
@@ -435,6 +435,22 @@ export function createApplication({ config = configuration(), store = null, fetc
       // Receipts freeze the intentional action, never replay mutable UI state.
       const message = store.message(store.db.prepare('SELECT * FROM messages WHERE id=? AND user_id=?').get(id,user));
       return json(response,200,{...result,message:provenanceView(session,message)});
+    }
+    const inspection=path.match(/^\/messages\/([0-9a-f-]+)\/(memory|inspection)$/i);
+    if(inspection && method==='GET'){
+      scope(session,'messages:read');
+      const id=validateID(inspection[1]);
+      const message=store.message(store.db.prepare('SELECT * FROM messages WHERE user_id=? AND id=?').get(user,id));
+      if(!message)fail(404,'not_found','Message not found.');
+      const refs=contexts.messageEvidence(user,id),conversation=contexts.get(user,message.conversation_id);
+      if(conversation.anchor || conversation.sources?.length || Object.values(refs).some(items=>items.length))scope(session,'records:read');
+      if(inspection[2]==='memory' || message.memory_manifest?.length || message.context_requires_space || refs.memory_sources.length || refs.space_references.length)scope(session,'space:read');
+      if(inspection[2]==='memory'){
+        const items=spaces.historicalMemory(user,message);
+        if(items.some(item=>item.sources?.length))scope(session,'records:read');
+        return json(response,200,{items});
+      }
+      return json(response,200,{message:provenanceView(session,message)});
     }
     if (path === '/messages' && method === 'GET') {
       const ceiling=url.searchParams.get('scope_ceiling')?.split(',');

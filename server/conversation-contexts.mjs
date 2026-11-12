@@ -96,7 +96,17 @@ export class ConversationContexts {
     .run(user,agent,kind,anchor.record_id,anchor.version,anchor.coordinate);
    if(conversation)this.db.prepare('UPDATE conversation_contexts SET is_default=1 WHERE user_id=? AND conversation_id=?').run(user,conversation.id);
   }
-  if(conversation)return conversation;
+  if(Object.hasOwn(ref,'match_initial_sources') && typeof ref.match_initial_sources!=='boolean')
+   fail(400,'invalid_card_context','Choose whether to match the source selection.');
+  if(conversation){
+   if(ref.match_initial_sources){
+    const state=this.state(user,conversation.id),expected=this.selected(user,sources,anchor,true);
+    const ordered=list=>list.map(value=>JSON.stringify(value)).sort();
+    if(state.revision!==1 || JSON.stringify(ordered(state.sources))!==JSON.stringify(ordered(expected)))
+     fail(409,'card_context_changed','Another device started this discussion with a different context. Review its selected notes before sending.');
+   }
+   return conversation;
+  }
   const selected=kind==='card'?this.selected(user,sources,anchor,true):null;
   return this.create(user,agent,kind,kind==='feedback'?'Note feedback':title,anchor,selected,kind==='card'?space:null);
  }
@@ -202,12 +212,16 @@ export class ConversationContexts {
   this.db.prepare('UPDATE conversations SET title=?,updated_at=? WHERE id=? AND user_id=?').run(input.title?.trim()||value.title,now(),id,user);
   const result=this.get(user,id);this.store.event(user,'conversation',id,result);return result;
  }
- workspace(user,{limit=60,cursor,q='',archived=false}={},previewScopes) {
+ workspace(user,{limit=60,cursor,q='',archived=false,activity}={},previewScopes) {
   limit=Math.min(100,Math.max(1,Math.trunc(Number(limit)||60)));
   const predicates=["c.user_id=?","COALESCE(x.kind,'legacy')!='feedback'", 'x.archived_at IS '+([true,'true'].includes(archived)?'NOT NULL':'NULL'),
    `EXISTS(SELECT 1 FROM messages m WHERE m.user_id=c.user_id AND m.conversation_id=c.id AND
     NOT EXISTS(SELECT 1 FROM attributed_feedback f WHERE m.role='assistant' AND f.user_id=m.user_id AND f.message_id=m.id AND f.conversation_id=m.conversation_id))`];
   const args=[user];
+  if(['active','attention'].includes(activity)){
+   const status=activity==='active'?"r.status IN ('pending','running','awaiting_approval')":"(r.status='awaiting_approval' OR (r.status='failed' AND NOT EXISTS (SELECT 1 FROM runs later WHERE later.user_id=r.user_id AND later.conversation_id=r.conversation_id AND later.rowid>r.rowid)))";
+   predicates.push("EXISTS(SELECT 1 FROM runs r WHERE r.user_id=c.user_id AND r.conversation_id=c.id AND r.kind='conversation' AND "+status+")");
+  }
   if(q){predicates.push("instr(lower(c.title),lower(?))>0");args.push(String(q).slice(0,512));}
   if(cursor){
    let key;try{key=JSON.parse(Buffer.from(cursor,'base64url').toString());}catch{}

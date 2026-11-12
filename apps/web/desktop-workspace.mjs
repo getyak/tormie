@@ -12,12 +12,12 @@ export function loadWorkspaceStyles() {
 /** A common account workspace; Mac-only local execution remains in its host. */
 export function createDesktopWorkspace(options) {
   const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,onBrowseTags,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source,deviceSettings}=options;
-  let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null;
+  let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null,frameObserver=null;
   const reminders=createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
   void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
   loadWorkspaceStyles();
   function disposeController(){const previous=controller;controller=null;content?.replaceChildren();return previous?.dispose();}
-  async function close(){const token=++generation,closingOwner=owner,restore=opener,restoreID=opener?.id;try{await controller?.prepareClose?.();}catch(error){if(token===generation)showError(error);throw error;}if(token!==generation)return;const pending=disposeController();clearInterval(monitor);monitor=null;dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';await pending;if(token===generation&&!dialog&&closingOwner===fingerprint(getIdentity()))(restore?.isConnected?restore:restoreID?document.getElementById(restoreID):null)?.focus({preventScroll:true});}
+  async function close(){const token=++generation,closingOwner=owner,restore=opener,restoreID=opener?.id;try{await controller?.prepareClose?.();}catch(error){if(token===generation)showError(error);throw error;}if(token!==generation)return;const pending=disposeController();clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';await pending;if(token===generation&&!dialog&&closingOwner===fingerprint(getIdentity()))(restore?.isConnected?restore:restoreID?document.getElementById(restoreID):null)?.focus({preventScroll:true});}
   async function open(next,detail={}) {
     if(closed)return;
     const identity=getIdentity();if(!identity)throw new Error('Sign in to open your shared workspace.');
@@ -31,24 +31,30 @@ export function createDesktopWorkspace(options) {
     }
     const nextKey=annotationSource?'note-annotation:'+annotationSource.record_id+':'+annotationSource.version:next;
     if(!dialog){
-      opener=document.activeElement;owner=expected;
+      opener=detail.card?document.querySelector('[data-card-menu="'+CSS.escape(detail.card.record_id)+'"]')||document.activeElement:document.activeElement;owner=expected;
       dialog=document.createElement('dialog');dialog.className='desktop-workspace-dialog';
       dialog.innerHTML='<header class="desktop-workspace-heading"><strong data-workspace-title>Tormie</strong><nav aria-label="Account workspace"></nav><button type="button" data-workspace-more hidden>More settings</button><button type="button" data-workspace-signout hidden>Sign out</button><button type="button" data-workspace-close aria-label="Close workspace">Close</button></header><main class="desktop-workspace-content"></main>';
       content=dialog.querySelector('main');
       const nav=dialog.querySelector('nav');
-      for(const [value,label] of Object.entries(labels)){const button=document.createElement('button');button.type='button';button.dataset.workspacePage=value;button.textContent=label;button.addEventListener('click',()=>open(value).catch(showError));nav.append(button);}
+      for(const [value,label] of Object.entries(labels)){const button=document.createElement('button');button.type='button';button.dataset.workspacePage=value;button.textContent=label;button.addEventListener('click',()=>{if(value==='records' && options.onNotes)void close().then(()=>options.onNotes()).catch(showError);else void open(value).catch(showError);});nav.append(button);}
       dialog.querySelector('[data-workspace-close]').addEventListener('click',()=>void close().catch(()=>{}));
       dialog.querySelector('[data-workspace-more]').addEventListener('click',async()=>{await close();await onMoreSettings?.();});
       dialog.querySelector('[data-workspace-signout]').addEventListener('click',async()=>{await close();try{await onSignOut?.();}catch(error){await open('settings');showError(error);}});
       dialog.addEventListener('cancel',event=>{event.preventDefault();void close().catch(()=>{});});
       document.body.append(dialog);dialog.show();
+      const frame=source==='web' && document.querySelector('.card-main-frame');
+      if(frame){const align=()=>dialog?.style.setProperty('--workspace-start',frame.getBoundingClientRect().left+'px');frameObserver=new ResizeObserver(align);frameObserver.observe(frame);align();}
+      dialog.addEventListener('keydown',event=>{if(event.key==='Escape' && !event.defaultPrevented && !dialog.matches(':modal')){event.preventDefault();void close().catch(()=>{});}});
       monitor=setInterval(()=>{if(owner!==fingerprint(getIdentity()))void close().catch(()=>{});},100);
     }
     const side=next==='conversation' && !!detail.card;dialog.classList.toggle('card-discussion-pane',side);
-    if(side && dialog.matches(':modal')){dialog.close();dialog.show();}else if(!side && !dialog.matches(':modal')){dialog.close();dialog.showModal();}
+    const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
+    const workspacePage=next==='conversation' && !side && source==='web' && available?.conversation_context_management;dialog.classList.toggle('web-conversations-page',!!workspacePage);
+    const outside=side || workspacePage && innerWidth>=700;
+    if(outside && dialog.matches(':modal')){dialog.close();dialog.show();}else if(!outside && !dialog.matches(':modal')){dialog.close();dialog.showModal();}
     dialog.querySelector('[data-workspace-close]').textContent=side?'Back to note':'Close';dialog.querySelector('[data-workspace-close]').setAttribute('aria-label',side?'Back to note':'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
-    const token=++generation;dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':'Tormie';dialog.querySelector('nav').hidden=next==='settings'||side;
+    const token=++generation;dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':'Tormie';dialog.querySelector('nav').hidden=next==='settings'||side||workspacePage&&innerWidth>=700;
     if(controllerKey!==nextKey){await controller?.prepareClose?.();if(token!==generation||owner!==fingerprint(getIdentity()))return;disposeController();controllerKey=nextKey;content.innerHTML='<p role="status">Opening…</p>';}
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;

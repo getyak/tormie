@@ -489,3 +489,40 @@ test('an interrupted collection with a durable receipt stays confirmed on cancel
  }finally{await recovered.close();}
  assert.deepEqual(outcomes(),[1,1,1,1]);assert.equal(bodies.length,2);
 });
+
+test('interactive result inspection resolves only admitted historical Memory under owned source and space grants',async t=>{
+ const f=await fixture(t),ref=record(f,'Memory source'),id=randomUUID();
+ const space=saveSpace(f,{memory:[{id,title:'Earlier',text:'Before correction',enabled:true,sources:[ref]},{id:randomUUID(),title:'Other',text:'Never admitted',enabled:true}]});
+ const {memoryRevision}=await import('../../server/conversation-evidence.mjs');
+ const m=f.app.store.insertMessage(f.owner,{text:'Synthetic answer'},'assistant');
+ const input={agent_id:'tormie',space_version:0,memory_space_version:space.version,memory_manifest:[{agent_id:'tormie',item_id:id,revision:memoryRevision(space.memory[0])}]};
+ const stamp=new Date().toISOString();
+ f.app.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'conversation',?,'complete',?,?,?)").run(randomUUID(),f.owner,m.conversation_id,JSON.stringify(input),m.id,stamp,stamp);
+ saveSpace(f,{memory:[{...space.memory[0],text:'Current correction'}]});
+ const path='/messages/'+m.id+'/memory';
+ const read=await f.request(path);
+ assert.equal(read.status,200);assert.deepEqual(read.items.map(i=>i.text),['Before correction']);
+ for(const scopes of [['messages:read'],['messages:read','space:read'],['messages:read','records:read']]){
+  const auth=f.app.store.issueSession(f.owner,{kind:'api',scopes}).token;
+  assert.equal((await f.request(path,'GET',null,auth)).status,403);
+ }
+ assert.equal((await f.request(path,'GET',null,f.app.store.issueSession(f.peer).token)).status,404);
+});
+
+test('two unbound drafts may converge only when the guarded first send confirms the selected scope',async t=>{
+ const calls=[];
+ const f=await fixture(t,async(url,opts)=>{calls.push(JSON.parse(opts.body));return response('OK');});
+ const anchor=record(f,'Anchor'),extra=record(f,'Only device B chose this note');
+ const send=(sources,guard,text,ask=false)=>f.request('/messages','POST',{text,card_context:{...anchor,...(guard?{match_initial_sources:true}:{})},sources,request_ai:ask});
+ const prior=await f.request('/conversations/card-context?'+new URLSearchParams(anchor));
+ assert.equal(prior.conversation,null);
+ const first=asserted(await send([extra],true,'B'),201);
+ const count=()=>f.app.store.db.prepare('SELECT count(*) n FROM messages WHERE user_id=?').get(f.owner).n;
+ const before=count();
+ assert.equal((await send([],true,'A',true)).status,409);
+ assert.equal(count(),before);
+ assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,0);
+ assert.deepEqual(calls,[]);
+ assert.equal(asserted(await send([extra],true,'Equivalent B'),201).conversation.id,first.conversation.id);
+ assert.equal(asserted(await send([],false,'Legacy'),201).conversation.id,first.conversation.id);
+});

@@ -119,3 +119,11 @@
 #application.desktop-surface .capture { --capture-min-height:112px; }
 
 @media(max-height:420px){#application.desktop-surface .capture,#application.desktop-surface .capture:focus-within{--capture-min-height:44px;}}
+#application.desktop-surface #searchRecordsButton{display:inline-flex;align-items:center;gap:6px}
+#application.desktop-surface #searchRecordsButton .search-label{display:inline}
+#application.desktop-surface #searchRecordsButton::after{content:'⌘ K';font-size:11px;color:#74806d}
+#application.desktop-surface .desktop-brand{background:transparent;border:0;color:inherit;cursor:pointer}
+#application.desktop-surface .record-work{padding:6px 12px;margin-top:10px;border-left:2px solid #dce4d8;color:#61715c;font-size:13px}
+#application.desktop-surface .record-work p{margin:4px 0}
+#application.desktop-surface .record-work button{padding:3px 8px 3px 0;border:0;background:transparent;color:#455e40;font-size:12px;cursor:pointer}
+@media(min-width:1120px){body:has(.card-discussion-pane[open]) #application.desktop-surface{margin-right:clamp(360px,34vw,440px);width:auto} }

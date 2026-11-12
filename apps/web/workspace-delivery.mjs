@@ -24,6 +24,7 @@ function checkConversationReceipt(item, result, owner) {
   const {body}=item, {message,conversation,run}=result, cid=message?.conversation_id;
   if (!UUID.test(cid || '') || (body.conversation_id && cid !== body.conversation_id) ||
       (run?.conversation_id && run.conversation_id !== cid) ||
+      (body.agent_id && [message?.agent_id,run?.agent_id].some(agent=>agent && agent!==body.agent_id)) ||
       (conversation && (conversation.id !== cid || conversation.user_id && conversation.user_id !== owner.userId ||
         conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
     throw fail('delivery_ack','The service did not confirm the selected conversation.');
@@ -133,7 +134,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
     const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback }))));
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
-    const item = { id: body.id, key, kind, owner: bound, body, media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true, feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    const item = { id: body.id, key, kind, owner: bound, body, ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true, feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
@@ -210,7 +211,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
       result = await call(bound, controller, item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: item.deliveryBody, idempotencyKey: item.key });
       if (item.kind === 'record') checkRecord(result.record, item.id, bound);
       else if (result.message?.id !== item.id || (result.message.user_id && result.message.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this message. Its device copy is retained.');
-      if (item.kind === 'message') checkConversationReceipt(item,result,bound);
+      if (item.kind === 'message') {
+        checkConversationReceipt(item,result,bound);
+        if(item.body.card_context && item.draftScope)await storage(bound).save('conversation-draft-scope:'+result.message.conversation_id,{scope:item.draftScope});
+      }
       if (item.kind === 'record' && (item.askFeedback||item.media.some(m=>m.transcriptionRequested))) {
         item = await update(bound, item.id, value => ({ ...value, stage: value.media.some(m=>m.transcriptionRequested)?'transcription':'feedback', status: 'queued', media:[],transcriptionBody:value.media.some(m=>m.transcriptionRequested)?{expected_version:result.record.version,asset_ids:[...new Set(value.media.filter(m=>m.transcriptionRequested).map(m=>m.asset.id))]}:null, receipt: result, error: null }));
         notify(bound, { type: 'saved', item, receipt: result });
@@ -243,7 +247,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
     if(!feedback.run?.id)throw fail('delivery_feedback_ack','Original saved. The brief response acknowledgement was not confirmed.');
     await update(bound, item.id, () => null); notify(bound, { type: 'feedback', item, receipt: feedback });
   }
-  const permanent = error => [400,404,413,422].includes(Number(error?.status)) || ['invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
+  const permanent = error => [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','context_revision_conflict','invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
   async function withdraw(id) {
     const bound=identity();ensure(bound);
     const item=await update(bound,id,value=>{
@@ -286,7 +290,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
           } catch(error) {
             if (!current(bound) || controller.signal.aborted) break;
             if (item.kind === 'message') blocked.add(conversation);
-            const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), message: value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
+            const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), message: ['card_context_changed','context_revision_conflict'].includes(error.code)?'Discussion context changed. Your words and originals are kept here. Reopen the discussion to review its selected notes before sending again.':value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
             notify(bound, { type: 'failed', item: failed });
           }
         }

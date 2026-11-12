@@ -205,14 +205,16 @@ test('a held shared guide never opens over the chosen surface or its typed draft
   await page.getByRole('heading', { name: 'Getting started', exact: true }).waitFor();
 });
 
-test('an untouched first shared entry still opens its account-owned guide', async t => {
+test('an untouched first shared entry keeps Notes open and its account-owned guide reachable', async t => {
   const { page } = await workspace(t, { count: 0, ai: false });
   await configureBeforeSession(page, { ...configuration, capabilities: { ...configuration.capabilities, shared_workspace: true } });
   await guideRoutes(page, (route, progress) => route.fulfill({ json: { onboarding: progress } }));
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.getByRole('heading', { name: 'Getting started', exact: true }).waitFor();
-  assert.equal(await page.locator('.desktop-workspace-dialog').count(), 1);
-  assert.equal(await page.locator('#workspace').getAttribute('data-view'), 'chat');
+  await page.locator('#captureInput').waitFor();
+  assert.equal(await page.locator('.desktop-workspace-dialog').count(), 0);
+  assert.equal(await page.locator('#workspace').getAttribute('data-view'), 'records');
+  await page.locator('#accountButton').click();await page.getByRole('button',{name:'Continue getting started'}).click();
+  await page.getByRole('heading',{name:'Getting started',exact:true}).waitFor();
 });
 
 test('mobile startup recovery has a reachable retry and cancellation target', async t => {

@@ -26,10 +26,18 @@ async function fixture(t, {connections,fetchImpl} = {}) {
  return {app,browser,context,page,origin,user};
 }
 
+async function enterGuide(page,origin){
+ await page.goto(origin);
+ await page.locator('#onboardingGuide').waitFor({state:'attached'});
+ if(await page.locator('#application').getAttribute('data-sidebar-mode')==='drawer' && await page.locator('#application').getAttribute('data-sidebar-state')!=='open')await page.locator('#sidebar-toggle').click();
+ await page.locator('#accountButton').click();
+ await page.getByRole('button',{name:'Open getting started guide',exact:true}).click();
+ await page.locator('#onboardingGuide').waitFor();
+}
+
 test('first use guides a real save in Chat and keeps completion in place until a deliberate exit',async t=>{
  const {app,context,page,origin,user}=await fixture(t);
- await page.goto(origin);
- await page.locator('#onboardingGuide').waitFor();
+ await enterGuide(page,origin);
  await mkdir(resolve('.local/onboarding'),{recursive:true});await page.screenshot({path:resolve('.local/onboarding/desktop-welcome.png')});
  assert.equal(await page.locator('#workspace').getAttribute('data-view'),'chat');
  await page.getByRole('button',{name:'Write my first note',exact:true}).click();
@@ -54,7 +62,7 @@ test('first use guides a real save in Chat and keeps completion in place until a
 
 test('first-use skip needs no note or connection, survives a fresh client and does not copy credentials',async t=>{
  const {context,page,origin,app,user}=await fixture(t);
- await page.goto(origin);await page.locator('#onboardingGuide').waitFor();
+ await enterGuide(page,origin);
  await page.setViewportSize({width:390,height:844});await mkdir(resolve('.local/onboarding'),{recursive:true});await page.screenshot({path:resolve('.local/onboarding/mobile-welcome.png')});
  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
  const result=await (await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}})).json();
@@ -79,7 +87,7 @@ test('an unconfirmed real save keeps its draft and reuses one record on retry', 
   if(writes===1)return route.abort('failed');
   return route.fulfill({response});
  });
- await page.goto(origin);await page.getByRole('button',{name:'Write my first note',exact:true}).click();
+ await enterGuide(page,origin);await page.getByRole('button',{name:'Write my first note',exact:true}).click();
  await page.getByLabel('Your first record',{exact:true}).fill('  Synthetic uncertain original.  ');
  await page.getByRole('button',{name:'Save my first note',exact:true}).click();
  await page.getByText('Cannot reach Tormie. Your unsaved words are still in this open tab.',{exact:true}).waitFor();
@@ -132,7 +140,7 @@ test('a real synthetic MCP connection discovers tools, reviews one call and disc
  // actual MCP JSON-RPC goes to a local synthetic HTTP server with no TLS fixture.
  const localTransport=(url,init)=>{const target=new URL(url);target.protocol='http:';return fetch(target,init);};
  const {app,page,context,origin,user}=await fixture(t,{connections:{test_network:{allow_loopback:true}},fetchImpl:localTransport});
- await page.goto(origin);await page.getByRole('button',{name:'Write my first note',exact:true}).click();
+ await enterGuide(page,origin);await page.getByRole('button',{name:'Write my first note',exact:true}).click();
  await page.getByLabel('Your first record',{exact:true}).fill('Synthetic connection context.');await page.getByRole('button',{name:'Save my first note',exact:true}).click();
  await page.getByRole('button',{name:'Connect a service',exact:true}).click();
  await page.getByText('Add a remote MCP service',{exact:true}).click();
@@ -174,7 +182,7 @@ test('a real synthetic MCP connection discovers tools, reviews one call and disc
 
 test('same-tab layout is scoped to the signed-in account and deliberate restart reopens the guide',async t=>{
  const {app,page,origin,context,user}=await fixture(t);
- await page.goto(origin);await page.locator('#onboardingGuide').waitFor();await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+ await enterGuide(page,origin);await page.getByRole('button',{name:'Skip for now',exact:true}).click();
  assert.equal(await page.locator('#workspace').getAttribute('data-view'),'chat');
  const other=app.store.createUser('synthetic-layout-peer@example.invalid','synthetic-peer-password');
  const signed=await context.request.post(origin+'/api/v1/auth/email/login',{data:{email:other.email,password:'synthetic-peer-password',client:'web'}});assert.equal(signed.status(),200);
@@ -191,7 +199,7 @@ test('same-tab layout is scoped to the signed-in account and deliberate restart 
 
 test('a concurrent skip refreshes progress without rewinding the account or forcing a mounted page',async t=>{
  const {page,origin,context,user}=await fixture(t);
- await page.goto(origin);await page.locator('#onboardingGuide').waitFor();
+ await enterGuide(page,origin);
  const progress=(await(await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}})).json()).onboarding;
  const skipped=await context.request.put(origin+'/api/v1/onboarding',{data:{expected_version:progress.version,status:'skipped'},headers:{'Idempotency-Key':crypto.randomUUID(),'X-Tormie-User-ID':user.id}});assert.equal(skipped.status(),200);
  await page.getByRole('button',{name:'Write my first note',exact:true}).click();
@@ -214,7 +222,7 @@ test('OAuth remains pending after cancellation and rejects an unrelated authoriz
  await new Promise(r=>remote.listen(0,'127.0.0.1',r));remoteOrigin=`http://127.0.0.1:${remote.address().port}`;
  t.after(async()=>{remote.closeAllConnections();await new Promise(r=>remote.close(r));});
  const {page,origin,context}=await fixture(t,{connections:{test_network:{allow_loopback:true}},fetchImpl:(url,init)=>{const target=new URL(url);target.protocol='http:';return fetch(target,init);}});
- await page.goto(origin);await page.locator('#onboardingGuide').waitFor();
+ await enterGuide(page,origin);
  await page.getByRole('button',{name:'Open account',exact:true}).click();await page.getByRole('button',{name:'Tormie’s connections',exact:true}).click();
  await page.getByText('Add a remote MCP service',{exact:true}).click();await page.getByLabel('Service name',{exact:true}).fill('Synthetic OAuth');await page.getByLabel('Remote HTTPS endpoint',{exact:true}).fill(remoteOrigin.replace('http:','https:')+'/mcp');await page.getByLabel('Authorization',{exact:true}).selectOption('oauth');const adding=page.waitForResponse(response=>response.url().endsWith('/api/v1/agents/tormie/connections')&&response.request().method()==='POST');await page.getByRole('button',{name:'Connect service',exact:true}).click();const added=await(await adding).json();assert.equal(added.connection?.status,'authorization_required',JSON.stringify(added));
  await page.locator('.connection-status').filter({hasText:'Authorization required'}).waitFor();
@@ -229,7 +237,7 @@ test('OAuth remains pending after cancellation and rejects an unrelated authoriz
 test('a short phone viewport keeps the first-record draft and ordinary chat distinct and usable',async t=>{
  const {page,origin,app,user}=await fixture(t);
  await page.setViewportSize({width:390,height:520});await page.emulateMedia({reducedMotion:'reduce'});
- await page.goto(origin);await page.getByRole('button',{name:'Write my first note',exact:true}).click();
+ await enterGuide(page,origin);await page.getByRole('button',{name:'Write my first note',exact:true}).click();
  const input=page.getByLabel('Your first record',{exact:true});await input.fill('Synthetic small-screen draft.');
  await page.screenshot({path:resolve('.local/onboarding/mobile-record-draft-short.png')});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);

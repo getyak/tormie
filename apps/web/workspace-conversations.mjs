@@ -6,12 +6,16 @@ function element(tag,text) {
   if(text!==undefined)node.textContent=text;
   return node;
 }
-const coordinate=record=>record.meta?.text_layer==='derived_transcript'?'derived_transcript':'original_text';
+const coordinate=record=>record.meta?.text_layer==='derived_transcript' || (!record.meta?.text_layer && record.kind==='audio' && record.meta?.source==='ios' && record.meta?.transcript?.derived===true)?'derived_transcript':'original_text';
+async function digest(value){
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+}
 function exact(source) {
   return {record_id:source.record_id,version:source.version,...(source.coordinate?{coordinate:source.coordinate}:{})};
 }
 function snapshot(result,version) {
-  return result.record?.version===version ? result.record : result.versions?.find(row=>row.version===version)?.snapshot;
+  return result.record?.version===version ? result.record : result.versions?.map(row=>row.snapshot||row).find(row=>row.version===version);
 }
 
 // All network mutations use the captured account and view. The existing account
@@ -48,6 +52,7 @@ export function createConversationWorkspace(options) {
   async function list(more=false) {
     const ticket=++listSerial;
     const params=new URLSearchParams({view:'workspace',q:search,limit:'30',archived:String(filter==='Archived')});
+    if(filter==='Needs attention' || filter==='Active')params.set('activity',filter==='Active'?'active':'attention');
     if(more && cursor)params.set('cursor',cursor);
     const result=await call('/conversations?'+params);if(ticket!==listSerial)return;
     if(!more) {
@@ -56,20 +61,26 @@ export function createConversationWorkspace(options) {
       const form=element('form');form.append(input,button('Search',()=>{search=input.value;return list();}));
       form.onsubmit=e=>{e.preventDefault();form.querySelector('button').click();};
       const select=element('select');select.setAttribute('aria-label','Conversation filter');
-      for(const value of ['All','Needs attention','Archived'])select.append(element('option',value));
+      for(const value of ['All','Active','Needs attention','Archived'])select.append(element('option',value));
       select.value=filter;select.onchange=()=>{filter=select.value;list().catch(error=>{if(live(serial))status.textContent=error.message;});};
       directory.append(form,select,button('New topic',()=>pickSources(true)));
       if(!search && filter==='All')directory.append(button('With Tormie',()=>choose(null)));
     }
     directory.querySelector('[data-more]')?.remove();
-    if(filter!=='Needs attention')for(const row of result.conversations.filter(row=>!row.is_primary || search))directory.append(button(row.title,()=>choose(row)));
-    if(!more && filter!=='Archived' && result.note_work.length){
+    for(const row of result.conversations.filter(row=>!row.is_primary || search))directory.append(button(row.title,()=>choose(row)));
+    const workRows=result.note_work.filter(row=>filter==='Active'?row.status!=='failed':['failed','awaiting_approval'].includes(row.status));
+    if(!more && ['Needs attention','Active'].includes(filter) && workRows.length){
       directory.append(element('h3','Note work'));
-      for(const work of result.note_work)directory.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open({card:{record_id:work.record_id,version:work.version},agentID:work.agent_id})));
+      for(const work of workRows)directory.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open({card:{record_id:work.record_id,version:work.version},agentID:work.agent_id,work})));
     }
     cursor=result.next_cursor;
-    if(cursor && filter!=='Needs attention'){const next=button('More conversations',()=>list(true));next.dataset.more='';directory.append(next);}
+    if(cursor){const next=button('More conversations',()=>list(true));next.dataset.more='';directory.append(next);}
   }
+  root.addEventListener('keydown',event=>{
+    if(!managed || event.isComposing || event.key.toLowerCase()!=='k' || !(event.metaKey||event.ctrlKey))return;
+    event.preventDefault();shelf.open=true;
+    list().then(()=>directory.querySelector('input[type=search]')?.focus()).catch(error=>{if(live(serial))status.textContent=error.message;});
+  });
   shelf.ontoggle=()=>{if(shelf.open && managed)list().catch(error=>{if(live(serial))status.textContent=error.message;});};
   function showPanel(...nodes){panel.replaceChildren(button('Close details',()=>panel.replaceChildren()),...nodes);}
   async function sourceView(ref,back) {
@@ -78,6 +89,10 @@ export function createConversationWorkspace(options) {
   }
   function sourceButton(ref,back) {
     return button((ref.quote?.slice(0,65)||'View source')+' · v'+ref.version,()=>sourceView(ref,back));
+  }
+  async function editSelection(sources){
+    if(!selection.topic || target.conversationID)return replaceSources(sources);
+    selection={...selection,topic:{...selection.topic,sources}};await drafts.save(remembered,selection);await open(selection);inspectContext();
   }
   async function replaceSources(sources,excluded=context.excluded_conversations){
     const id=target.conversationID,body={expected_revision:context.revision,sources,excluded_conversations:excluded};
@@ -88,28 +103,48 @@ export function createConversationWorkspace(options) {
     const anchor=context?.anchor||target.cardContext,sources=context?.sources||[];
     const nodes=[element('h3','Selected notes')];
     if(anchor)nodes.push(element('small','Discussion anchor'),sourceButton(anchor,inspectContext));
-    for(const ref of sources)nodes.push(sourceButton(ref,inspectContext),button('Remove source',()=>replaceSources(sources.filter(item=>item!==ref))));
-    nodes.push(button('Add notes',()=>pickSources(false)));showPanel(...nodes);
+    for(const ref of sources)nodes.push(sourceButton(ref,inspectContext),button('Remove source',()=>editSelection(sources.filter(item=>item!==ref))));
+    nodes.push(button('Add notes',()=>pickSources(false)));
+    const reply=chat?.visibleReply();
+    if(reply?.history_sources?.length)nodes.push(element('h4','Retrieved notes · last visible reply'),...reply.history_sources.map(source=>sourceButton(source,inspectContext)));
+    if(reply?.conversation_sources?.length)nodes.push(element('h4','Conversation evidence'),...reply.conversation_sources.map(ref=>button('Inspect reference',()=>onEvidence(ref))));
+    if(reply?.memory_manifest?.length)nodes.push(button('Memory used for the last visible reply',()=>inspectResult(reply)));
+    showPanel(...nodes);
   }
   async function pickSources(topic) {
-    const {records}=await call('/records?limit=50');
-    const form=element('form'),name=element('input'),picked=[];
+    const token=serial,form=element('form'),name=element('input'),picked=new Map();
     if(topic){name.placeholder='Topic title';name.setAttribute('aria-label','Topic title');form.append(name);}
-    for(const record of records){
-      const ref={record_id:record.id,version:record.version,coordinate:coordinate(record)};
-      const anchor=context?.anchor||target?.cardContext;
-      if(!topic && [anchor,...(context?.sources||[])].some(item=>item?.record_id===record.id&&item.version===record.version))continue;
-      const label=element('label'),check=element('input');check.type='checkbox';label.append(check,document.createTextNode(record.text?.slice(0,100)||'Original attachment'));form.append(label);picked.push([check,ref]);
+    const query=element('input'),choices=element('div'),pages=element('div');query.type='search';query.placeholder='Find notes';query.setAttribute('aria-label','Find notes');
+    let queryText='',requestNumber=0;
+    async function load(pageCursor=null){
+      const number=++requestNumber,params=new URLSearchParams({limit:'30',q:queryText});
+      if(pageCursor)params.set('cursor',pageCursor);
+      const {records,next_cursor}=await call('/records?'+params,{},token);if(number!==requestNumber)return;
+      if(!pageCursor)choices.replaceChildren();
+      for(const record of records){
+        const ref={record_id:record.id,version:record.version,coordinate:coordinate(record)},id=JSON.stringify(ref);
+        const anchor=context?.anchor||target?.cardContext;
+        if(!topic && [anchor,...(context?.sources||[])].some(item=>item?.record_id===record.id&&item.version===record.version))continue;
+        const label=element('label'),check=element('input');check.type='checkbox';check.checked=picked.has(id);
+        check.onchange=()=>{if(check.checked)picked.set(id,ref);else picked.delete(id);};
+        label.append(check,document.createTextNode(record.text?.slice(0,100)||'Original attachment'));choices.append(label);
+      }
+      pages.replaceChildren();if(next_cursor)pages.append(button('More notes',()=>load(next_cursor)));
     }
+    form.append(query,button('Find notes',()=>{queryText=query.value;return load();}),choices,pages);
     const key=crypto.randomUUID();
     form.onsubmit=e=>e.preventDefault();
-    form.append(button(topic?'Create topic':'Add selected',async()=>{
-      const refs=picked.filter(([check])=>check.checked).map(([,ref])=>ref);
-      if(topic){if(!name.value.trim())throw new Error('Enter a topic title.');const result=await write('/conversations','POST',{kind:'topic',title:name.value.trim(),sources:refs,agent_id:selection.agentID||'tormie'},key);await choose(result.conversation);}
-      else if(target.conversationID)await replaceSources([...(context?.sources||[]),...refs]);
+    form.append(button(topic?'Discuss together':'Add selected',async()=>{
+      const refs=[...picked.values()];
+      if(topic){
+        if(!name.value.trim())throw new Error('Enter a topic title.');
+        const value={agentID:selection.agentID||'tormie',topic:{id:key,title:name.value.trim(),sources:refs,...(Number.isInteger(context?.latest_space_version)?{space_version:context.latest_space_version}:{})}};
+        await drafts.save(remembered,value);await open(value);
+      }
+      else if(target.conversationID || selection.topic)await editSelection([...(context?.sources||[]),...refs]);
       else {for(const ref of refs)await chat.reference(ref,{identity:owner});panel.replaceChildren();}
     }));
-    shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);
+    shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);await load();
   }
   async function inspectResult(message) {
     const cid=message.conversation_id || target?.conversationID;
@@ -123,48 +158,83 @@ export function createConversationWorkspace(options) {
       for(const item of items)nodes.push(element('p',item.text||'Historical wording unavailable.'));
       nodes.push(button('Review current Memory',()=>onNavigate('agent',{agentID:message.agent_id})));
     }
-    const key='derived:'+message.id, id=crypto.randomUUID();
+    const key='derived:'+message.id;
     nodes.push(button('Save as note',async()=>{
-      const result=await write('/records','POST',{id,text:message.text,kind:'text',meta:{source:'web',derived_from:{conversation_id:cid,message_id:message.id}}},key+':'+id);
-      options.onSaved?.(result,{kind:'record',id});showPanel(element('p','Saved as a separate note.'));
+      const result=await write('/records','POST',{text:message.text,kind:'text',meta:{source:'web',derived_from:{conversation_id:cid,message_id:message.id}}},key);
+      options.onSaved?.(result,{kind:'record',id:result.record.id});showPanel(element('p','Saved as a separate note.'));
     }));
     showPanel(...nodes);
   }
   async function onEvidence(ref){
-    showPanel(element('h3','Conversation evidence'),element('p',ref.quote||ref.excerpt||'Owned conversation reference'),button('Open conversation',()=>choose({id:ref.conversation_id})),...(target?.conversationID?[button('Exclude conversation from context',()=>replaceSources(context.sources,[...new Set([...context.excluded_conversations,ref.conversation_id])]))]:[]));
+    let wording='Conversation title reference';
+    if(ref.message_id){
+      const token=serial,{message}=await call('/messages/'+ref.message_id+'/inspection');
+      if(message.conversation_id!==ref.conversation_id || ref.message_hash!==await digest(message.text))throw new Error('The referenced message no longer matches.');
+      assertLive(token);wording=Number.isInteger(ref.length)?Array.from(message.text).slice(ref.offset,ref.offset+ref.length).join(''):message.text;
+    }
+    showPanel(element('h3','Conversation evidence'),element('p',wording),button('Open conversation',()=>choose({id:ref.conversation_id})),...(target?.conversationID?[button('Exclude conversation from context',()=>replaceSources(context.sources,[...new Set([...context.excluded_conversations,ref.conversation_id])]))]:[]));
   }
   async function workView(row){
     const {run}=await call('/runs/'+row.run_id);
     const nodes=[element('h3','Note feedback'),element('small','Version '+row.version+' · '+run.status)];
-    if(run.message_id){const result=await call('/messages?conversation_id='+row.conversation_id+'&limit=50');const found=result.messages.find(m=>m.id===run.message_id);if(found)return inspectResult(found);}
+    if(run.message_id){const {message}=await call('/messages/'+run.message_id+'/inspection');if(message.conversation_id===row.conversation_id)return inspectResult(message);}
     nodes.push(element('p',run.error?.message||run.partial_text||row.text||''));
     if(['pending','running','awaiting_approval'].includes(run.status))nodes.push(button('Stop',async()=>{await write('/runs/'+run.id+'/cancel','POST',{});await open(selection);}));
-    if(run.status==='failed' && run.error?.retryable)nodes.push(button('Retry',async()=>{await write('/runs/'+run.id+'/retry','POST',{});await open(selection);}));
+    if(row.kind==='feedback' && run.status==='failed' && run.error?.retryable){const retryKey=crypto.randomUUID();nodes.push(button('Retry',async()=>{await write('/records/'+row.record_id+'/feedback','POST',{expected_version:row.version},retryKey);await open(selection);}));}
     showPanel(...nodes);
   }
+  async function reviewChanged(item){
+    const card=item.body.card_context;
+    const next=card?{card:exact(card),agentID:item.body.agent_id}:{conversationID:item.body.conversation_id};
+    await open(next);
+    if(!target?.conversationID)throw new Error('The selected discussion is unavailable.');
+    inspectContext();
+    panel.append(element('p','Review these selected notes before restoring your message.'),button('Restore words and attachments',async()=>{await chat.recover(item);panel.replaceChildren();}));
+  }
+  async function startUpdatedTopic(){
+    const value={agentID:selection.agentID||'tormie',topic:{id:crypto.randomUUID(),title:target.title,sources:context.sources,space_version:context.latest_space_version}};
+    await drafts.save(remembered,value);await open(value);
+  }
   function toolbar(){
-    tools.replaceChildren();if(!managed)return;
-    tools.append(button('Context',inspectContext));
-    if(context?.configuration_changed && (context.anchor || target.kind==='topic'))tools.append(button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):pickSources(true)));
-    if(target.conversationID && target.kind && !['daily','primary'].includes(target.kind)){
-      tools.append(button(target.archived?'Restore':'Archive',async()=>{await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();}));
+    for(const node of tools.querySelectorAll('[data-context-action]'))node.remove();if(!managed)return;
+    const group=element('div');group.dataset.contextAction='';tools.prepend(group);group.append(button('Context',inspectContext));
+    if(context?.configuration_changed && (context.anchor || target.kind==='topic')){
+      group.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));
+    }
+    if(target?.conversationID && target.kind && !['daily','primary'].includes(target.kind)){
+      const more=element('details');more.append(element('summary','More'),button(target.archived?'Restore':'Archive',async()=>{await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();if(shelf.open)await list();}));group.append(more);
     }
   }
   async function open(detailOptions={}) {
-    const token=++serial;++listSerial;chat?.dispose();chat=null;target=null;context=null;
+    const token=++serial;await chat?.prepareClose?.();if(!live(token))return;++listSerial;chat?.dispose();chat=null;target=null;context=null;
     tools.replaceChildren();panel.replaceChildren();detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=!managed;status.textContent='';
     let value={...detailOptions};
     if(!Object.keys(value).length && managed)value=await drafts.read(remembered)||{daily:true};
     assertLive(token);selection=value;
     const agentID=value.agentID||'tormie';
     let conversation,card=value.card,result;
-    if(card){
+    if(value.topic){
+      if(!managed){status.textContent='Topics require an updated service.';return;}
+      const topic=value.topic;
+      context={sources:topic.sources,anchor:null,excluded_conversations:[],latest_space_version:topic.space_version};
+      target={title:topic.title,kind:'topic',draftScope:'topic:'+topic.id,async prepareTopic(){
+        const payload={kind:'topic',title:topic.title,sources:topic.sources,agent_id:agentID,...(Number.isInteger(topic.space_version)?{space_version:topic.space_version}:{})};
+        const {conversation:row}=await write('/conversations','POST',payload,topic.id);
+        if(!row?.id || row.kind!=='topic' || row.agent_id!==agentID || row.user_id!==owner.userId)throw new Error('The service did not confirm the selected topic.');
+        await drafts.save('conversation-draft-scope:'+row.id,{scope:'topic:'+topic.id});assertLive(token);
+        await drafts.save(remembered,{conversationID:row.id,agentID});assertLive(token);
+        context.revision=row.context_revision;target.revision=row.context_revision;target.conversationID=row.id;toolbar();return row.id;
+      }};
+    }else if(card){
       if(!managed){status.textContent='Card discussions require an updated service.';return;}
       const ref=exact(card),params=new URLSearchParams({...ref,agent_id:agentID});
       result=await call('/conversations/card-context?'+params,{},token);
       if(value.updated){params.set('space_version',result.latest_space_version);ref.space_version=result.latest_space_version;result=await call('/conversations/card-context?'+params,{},token);}
       conversation=result.conversation;context=result.context;
-      target={cardContext:ref,draftScope:conversation?'id:'+conversation.id:'card:'+ref.record_id+':'+ref.version+':'+(ref.coordinate||'auto')+':'+(value.updated?'updated:':'')+result.latest_configuration_key,title:conversation?.title||'Discuss note',kind:'card'};
+      ref.coordinate=result.anchor?.coordinate||ref.coordinate;
+      if(!conversation){ref.space_version=result.latest_space_version;ref.match_initial_sources=true;}
+      const key=await digest(JSON.stringify([exact(ref),!!value.updated,result.latest_configuration_key]));assertLive(token);
+      target={cardContext:ref,activateSettings:!!value.updated && !!conversation,draftScope:conversation?'id:'+conversation.id:'card:'+key,title:conversation?.title||'Discuss note',kind:'card'};
     }else if(value.conversationID){
       if(!managed){status.textContent='This discussion requires an updated service.';return;}
       const params=new URLSearchParams({conversation_id:value.conversationID,limit:'1'});
@@ -173,9 +243,11 @@ export function createConversationWorkspace(options) {
       context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;
       target={draftScope:conversation.is_primary?'':'id:'+conversation.id,title:conversation.title,kind:conversation.kind};
     }else target={title:agentID==='tormie'?'With Tormie':'Agent conversation'};
+    if(['card','topic'].includes(conversation?.kind)){const local=await drafts.read('conversation-draft-scope:'+conversation.id);assertLive(token);if(local?.scope)target.draftScope=local.scope;}
     if(conversation){target.conversationID=conversation.id;target.revision=context?.revision;target.archived=!!conversation.archived_at;}
-    if(managed && !card && !conversation){conversation=(await call('/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;target.conversationID=conversation.id;context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;target.revision=context.revision;}
+    if(managed && !card && !conversation && !value.topic){conversation=(await call('/agents/'+encodeURIComponent(agentID)+'/conversation',{},token)).conversation;target.conversationID=conversation.id;context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;target.revision=context.revision;}
     toolbar();
+    if(!card && managed && matchMedia('(min-width:1120px)').matches)shelf.open=true;
     const ref=context?.anchor||card;
     if(ref){
       const original=await call('/records/'+ref.record_id,{},token),snap=snapshot(original,ref.version);
@@ -186,8 +258,20 @@ export function createConversationWorkspace(options) {
       for(const row of work.filter(row=>row.version===ref.version&&row.agent_id===(conversation?.agent_id||agentID)))tools.append(button((row.kind==='feedback'?'Note feedback':'Discussion reply')+' · '+row.status,()=>workView(row)));
     }
     assertLive(token);
-    chat=createAccountConversation({...options,root:detail,target,onOriginal:source=>sourceView(source),onInspect:inspectResult,onResolved:row=>{if(live(token)){target.kind='card';target.archived=!!row.archived_at;toolbar();}}});
+    function resolved(row){
+      if(!live(token))return;
+      target.kind='card';target.archived=!!row.archived_at;
+      context={...context,anchor:target.cardContext,revision:target.revision,sources:context?.sources||[],excluded_conversations:context?.excluded_conversations||[]};
+      toolbar();
+      call('/conversations/'+row.id+'/context',{},token).then(result=>{
+        if(live(token)){context=result.context;target.revision=context.revision;toolbar();}
+      }).catch(error=>{if(live(token))status.textContent=error.message;});
+    }
+    chat=createAccountConversation({...options,root:detail,target,
+      getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
+      onOriginal:source=>sourceView(source),onInspect:inspectResult,onReviewContext:reviewChanged,onResolved:resolved});
     await chat.open({agentID:conversation?.agent_id||agentID});
+    assertLive(token);if(value.work)await workView(value.work);
   }
-  return {open,reference:(...args)=>chat?.reference(...args),refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;chat?.dispose();root.replaceChildren();}};
+  return {open,prepareClose:()=>chat?.prepareClose?.(),reference:(...args)=>chat?.reference(...args),refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;chat?.dispose();root.replaceChildren();}};
 }

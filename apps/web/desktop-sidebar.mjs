@@ -4,8 +4,8 @@ const clamp = value => Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, value));
 
 // Geometry is device-local. Identity is used only to reject retired interactions;
 // neither identity nor authoring content is ever persisted or inspected here.
-export function createSidebarLayout({ getIdentity = () => null } = {}) {
-  let width = DEFAULT_WIDTH, collapsed = false;
+export function createSidebarLayout({ getIdentity = () => null, defaultWidth = DEFAULT_WIDTH } = {}) {
+  let width = defaultWidth, collapsed = false;
   try {
     const value = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (value && !Array.isArray(value) && Object.keys(value).length === 2 &&

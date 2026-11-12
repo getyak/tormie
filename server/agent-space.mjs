@@ -40,6 +40,23 @@ export class AgentSpaceStore {
     if(!row) fail(404,'not_found','That space version is unavailable.');
     return JSON.parse(row.body);
   }
+  historicalMemory(user,message) {
+    const admitted=message.memory_manifest || [];
+    return admitted.map(ref=>{
+      // Direct items come from the actual Memory snapshot, independent of the
+      // pinned instructions. Inherited evidence can cite another Agent/version.
+      let item;
+      if(ref.agent_id===message.agent_id && Number.isSafeInteger(message.memory_space_version)){
+        item=this.version(user,message.memory_space_version,ref.agent_id).memory.find(candidate=>candidate.id===ref.item_id && memoryRevision(candidate)===ref.revision);
+      }
+      if(!item){
+        const matches=this.store.db.prepare(`SELECT entry.value FROM agent_module_space_versions v, json_each(v.body,'$.memory') entry
+          WHERE v.user_id=? AND v.agent_id=? AND json_extract(entry.value,'$.id')=? ORDER BY v.version DESC`).iterate(user,ref.agent_id,ref.item_id);
+        for(const row of matches){const candidate=JSON.parse(row.value);if(memoryRevision(candidate)===ref.revision){item=candidate;break;}}
+      }
+      return item?{title:item.title,text:item.text,sources:item.sources||[]}:{unavailable:true};
+    });
+  }
   sourcesAvailable(user,item) {
     try { this.store.validateSources(user,item.sources||[]); return true; } catch { return false; }
   }
