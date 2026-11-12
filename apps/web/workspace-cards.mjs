@@ -16,7 +16,7 @@ export function mountCardWorkspace({root=document,getState=()=>({}),onRecords=()
  const move=(node,target,before=null)=>{if(!node||!target)return;const parent=node.parentNode,next=node.nextSibling;target.insertBefore(node,before);cleanups.push(()=>{if(next?.parentNode===parent)parent.insertBefore(node,next);else parent?.append(node);});};
  app.classList.add('card-workspace','desktop-surface','shell');app.dataset.capturePosition='pinned';
  const frame=create('div','card-main-frame workspace');app.prepend(frame);move(toolbar,frame);move(app.querySelector('.workspace-alerts'),frame);move(workspace,frame);
- const navItems=[['records','Notes','records'],['conversation','Conversations','conversation']];
+ const navItems=[['records','Notes','records'],['conversation','Conversations','conversation'],['trash','Trash','trash']];
  const nav=navItems.map(([id,label,symbol])=>desktopNavItem({id:'sidebar-nav-'+id,label,symbol:icon(symbol,18),selected:id==='records',attributes:`data-card-nav="${id}"` })).join('');
  const contact=`<button id="sidebar-account-agent" class="agent-nav" data-desktop-agent aria-label="Tormie"><span class="agent-nav-avatar"><img src="/design/assets/tormie/idle.png" alt="" width="28" height="28"></span><span class="agent-nav-copy"><span class="name">Tormie</span><span class="agent-nav-caption">Assistant settings</span></span></button>`;
  frame.insertAdjacentHTML('beforebegin',desktopSidebar({navigation:nav,contacts:contact,footer:'<div data-desktop-account-slot></div><div data-desktop-status-slot></div>',classes:'card-sidebar'}));
