@@ -8,8 +8,8 @@ import {ListToolsRequestSchema,CallToolRequestSchema} from '@modelcontextprotoco
 import {ReadBuffer,serializeMessage} from '@modelcontextprotocol/sdk/shared/stdio.js';
 
 // Keep this transport independent of shared-service implementation and credentials.
-// The catalog test pins this boundary to the shared service's eight card tools.
-export const CODEX_CARD_TOOL_NAMES=Object.freeze(['tormie_notes_search','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_collection_save']);
+// The catalog test pins this boundary to the shared service's card tools.
+export const CODEX_CARD_TOOL_NAMES=Object.freeze(['tormie_notes_search','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_collection_save','tormie_notes_list','tormie_eval']);
 const allowedNames=new Set(CODEX_CARD_TOOL_NAMES);
 const blocked=()=>new Error('This card tool is not selected for this run.');
 const errorResult=error=>({isError:true,content:[{type:'text',text:String(error.message||'This card tool could not finish.').slice(0,1000)}]});
