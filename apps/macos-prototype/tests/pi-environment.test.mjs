@@ -62,6 +62,12 @@ test('the app-local Pi model default resolves only an available model and preser
  assert.match(localModelFailure('Pi','401 invalid_key'),/Edit setup/);assert.match(localModelFailure('Pi','429 quota'),/usage limit/);assert.doesNotMatch(localModelFailure('Pi','private diagnostic secret'),/private diagnostic/);
 });
 
+test('Codex card prompts use exact source metadata and selected tools without suggesting file access',()=>{
+ const thread={recordId:'synthetic',recordVersion:1,originalText:'Synthetic original',messages:[]};
+ const prompt=cardRunPrompt({id:'run',profile:{kind:'codex'}},thread,'/synthetic/source.json');
+ assert.match(prompt,/Synthetic original/);assert.match(prompt,/record_id.*synthetic/);assert.doesNotMatch(prompt,/preferences\.json|save a Markdown|\/synthetic\/source\.json/);assert.match(prompt,/review|selected/i);
+});
+
 test('new Pi defaults reuse this workspace’s last successful available model, preserving explicit choices and other workspaces',()=>{
  const host={provider:'old',model:'old-model',models:[{provider:'old',id:'old-model',name:'Old model'},{provider:'working',id:'flash',name:'Working Flash'}]};
  const success={status:'completed',profile:{kind:'pi',provider:'working',model:'flash'}};

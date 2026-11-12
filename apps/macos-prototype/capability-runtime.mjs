@@ -42,6 +42,7 @@ export class CapabilityRuntime {
   if(frozen.grantRevision!==undefined&&frozen.grantRevision!==grant.grantRevision)throw failure('This service grant changed. Start a new conversation with the current setup.');
   const tool=frozen.tools.find(x=>x.name===input.name);
   if(!tool)throw failure('This service tool was not included in this run’s permission.');
+  if(input.connectionId==='tormie-cards'&&input.name==='tormie_collection_save'&&(!frozen.allowCollectionSave||!grant.allowCollectionSave))throw failure('Grant derivative collection permission before reviewing a collection save.');
   if(!connection||connection.status!=='connected')throw failure('This connection is no longer available. Reconnect it before another call.');
   const currentTool=connection.tools.find(x=>x.name===input.name);
   if(connection.generation!==frozen.generation||currentTool?.schemaHash!==tool.schemaHash)throw failure('This service tool changed. Review its schema and grant again.');

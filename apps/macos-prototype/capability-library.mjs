@@ -1,3 +1,4 @@
+import {CODEX_CARD_TOOL_NAMES} from './codex-card-bridge.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, lstatSync } from 'node:fs';
 import { join, basename, dirname, resolve, relative, isAbsolute } from 'node:path';
@@ -99,7 +100,8 @@ export function setAgentCapabilities(store,id,input) {
  const connections=input.connections.map(binding=>{
   if(seenConnections.has(binding.id))fail('Choose each connection once.');seenConnections.add(binding.id);
   const row=findConnection(store,binding.id),tools=unique(binding.tools||[],100,'tools'),autoApprovedTools=unique(binding.autoApprovedTools||[],100,'automatic approvals');
-  if(['codex','claude'].includes(agent.kind)&&tools.length)fail('This Agent supports conversation and instruction Skills. Use Pi for file and service tools.');
+  if(agent.kind==='claude'&&tools.length)fail('Claude supports conversation and instruction Skills only.');
+  if(agent.kind==='codex'&&tools.length&&(row.id!=='tormie-cards'||row.kind!=='cards'||tools.some(name=>!CODEX_CARD_TOOL_NAMES.includes(name))))fail('Codex supports only the selected built-in card tools.');
   if(tools.some(name=>!row.tools.some(tool=>tool.name===name)))fail('Choose tools actually discovered from this connection.');
   if(autoApprovedTools.some(name=>name==='gmail_send_message'||row.tools.find(tool=>tool.name===name)?.requiresConfirmation))fail('This tool always requires review.');
   if(autoApprovedTools.some(name=>!tools.includes(name)))fail('Automatic approval must use selected tools only.');
