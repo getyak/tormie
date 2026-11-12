@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-12 — Inline card citations and hover previews
+
+The owner requested many source-card links throughout insight replies, with elegant hover previews. The implementation reuses exact original/transcript versions, trusted source metadata and the existing source reader; it adds no Agent access or automatic save authority. Short inline labels keep prose readable, previews load on demand, and keyboard/touch retain source access. See [the design and actual verification](card-citation-previews-2026-11-12.md). Shared-service/Web publication and native iOS behavior remain separately reported.
+
 ## 2026-11-12 — Direct Agent Space and one conversation
 
 The owner selected approach A after reviewing a local interactive design: the conversation avatar opens the current Agent Space; its stable roster supports inspection and explicit Continue. Switching responders preserves the shared conversation, draft, sources and historical authors. The owner also requested discoverable Agents, complete scoped note access and code-based note analysis. The implementation preserves legacy histories, explicit per-Agent note grants and acknowledged Mac settings. See [the approved direction](superpowers/specs/2026-11-12-agent-continuity-design.md) and [source behavior and actual acceptance boundaries](agent-continuity-2026-11-12.md). No account merge, automatic archive model sweep or publication is implied by source implementation.
