@@ -40,6 +40,24 @@ test('Pi event stream and durable thread never expose a provider reply after his
   assert.doesNotMatch(JSON.stringify(f.disk()),/SYNTHETIC_PROVIDER_OUTPUT/);
  }finally{controller.abort();await reading;}
  assert.doesNotMatch(events,/SYNTHETIC_PROVIDER_OUTPUT/);
+ const before=f.disk(),old=before.threads.find(t=>t.messages.some(m=>m.runId===before.runs.at(-1).id));
+ const last=before.runs.at(-1),revision=before.agents.find(a=>a.id===old.agentId).revision;
+ assert.ok(last.toolRequests.some(r=>r.status==='completed'&&r.connectionId==='local-conversations'));
+ const promptFile=join(old.profile.workspace,'.fixture-full-prompts.log'),oldPrompts=readFileSync(promptFile,'utf8');
+ await f.request('threads/'+old.id+'/fresh-context',{expectedGeneration:0,expectedRevision:revision});
+ const reviewed=f.disk();
+ assert.equal(readFileSync(promptFile,'utf8'),oldPrompts);
+ assert.deepEqual(reviewed.runs,before.runs);
+ assert.deepEqual(reviewed.threads.find(t=>t.id===old.id).messages,old.messages);
+ const next=await f.request('threads/'+old.id+'/messages',{text:'FRESH_CONTEXT_QUESTION',receipt:crypto.randomUUID()});
+ await f.until(s=>s.runs.find(r=>r.id===next.runId)?.status==='completed');
+ const after=f.disk(),fresh=after.runs.find(r=>r.id===next.runId),thread=after.threads.find(t=>t.id===old.id);
+ assert.equal(fresh.threadId,old.id);assert.equal(fresh.runtimeGeneration,1);
+ assert.deepEqual(after.runs.find(r=>r.id===last.id),last);assert.equal(thread.previousSessions[0].sessionFile,old.sessionFile);
+ const prompt=JSON.parse(readFileSync(promptFile,'utf8').slice(oldPrompts.length).trim());
+ assert.ok(prompt.includes(old.originalText));assert.ok(prompt.includes('FRESH_CONTEXT_QUESTION'));
+ assert.doesNotMatch(prompt,/SYNTHETIC_PROVIDER_OUTPUT|tormie_conversations_list|list-[0-9a-f]{8}-/);
+
 });
 test('a real Pi read of a same-named workspace file is not evidence from the owned snapshot',{timeout:90000},async t=>{
  const f=await fixture(t);await f.grant([{id:'workspace-files',tools:['read'],autoApprovedTools:[]}]);
@@ -61,6 +79,11 @@ test('explicit fresh context keeps old session evidence and prepares the origina
  await f.until(s=>s.runs.find(r=>r.id===id)?.status==='completed');
  const before=f.disk(),old=before.threads.find(th=>th.id===before.runs.find(r=>r.id===id).threadId);
  const revision=before.agents.find(a=>a.id===old.agentId).revision;
+ const draft={generation:0,expectedRevision:0,text:'Unsent local question',envelope:{recipient_agent_ids:[old.agentId],mentions:[],dispatch_mode:'single'}};
+ assert.equal((await f.request('threads/'+old.id+'/draft',draft)).revision,1);
+ await assert.rejects(()=>f.request('threads/'+old.id+'/draft',{...draft,text:'Stale edit'}),/draft changed/);
+ assert.equal(f.disk().threads.find(t=>t.id===old.id).replyDraft.text,draft.text);
+
  await f.request('threads/'+old.id+'/fresh-context',{expectedGeneration:0,expectedRevision:revision});
  const after=f.disk(),thread=after.threads.find(th=>th.id===old.id);
  assert.deepEqual(thread.messages,old.messages);assert.deepEqual(after.runs,before.runs);

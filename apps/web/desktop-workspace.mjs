@@ -51,7 +51,9 @@ export function createDesktopWorkspace(options) {
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
     const workspacePage=next==='conversation' && !side && source==='web' && available?.conversation_context_management;dialog.classList.toggle('web-conversations-page',!!workspacePage);
     dialog.querySelector('[data-workspace-close]').hidden=!!workspacePage;
-    const outside=side || workspacePage && innerWidth>=700;
+    const macDetail=next==='conversation'&&!side&&options.hasConversationDirectory?.()&&innerWidth>=1000;
+    dialog.classList.toggle('mac-conversation-detail',!!macDetail);
+    const outside=macDetail || side || workspacePage && innerWidth>=700;
     if(outside && dialog.matches(':modal')){dialog.close();dialog.show();}else if(!outside && !dialog.matches(':modal')){dialog.close();dialog.showModal();}
     dialog.querySelector('[data-workspace-close]').textContent=side?'Back to note':'Close';dialog.querySelector('[data-workspace-close]').setAttribute('aria-label',side?'Back to note':'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}

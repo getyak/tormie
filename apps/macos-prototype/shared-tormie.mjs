@@ -113,6 +113,7 @@ export class SharedTormie {
   this.assert(store,epoch);
   const cid=run.remoteConversationId||run.remoteRequest.conversation_id||(feedback?admitted.run?.conversation_id:admitted.conversation?.id);
   if(!uuid(cid))throw fail('The account conversation could not be verified.');
+  if(!feedback && (admitted.message?.id!==run.remoteRequest.id||admitted.message?.conversation_id!==cid))throw fail('The sent message could not be verified.');
   this.verify(admitted.run,{...run,remoteConversationId:cid});
   if(!feedback && !thread.remoteConversationId)thread.remoteConversationId=cid;
   run.remoteConversationId=cid;run.remoteRunId=admitted.run.id;this.publish(store);

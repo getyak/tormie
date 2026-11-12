@@ -28,6 +28,23 @@ app.captureEnvelope = {recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
 app.replyEnvelope = {recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
 app.mentionQuery = null; app.mentionIndex = 0;
 const replyDrafts = new Map();
+const replyDraftWrites=new Map();
+function retainReply(thread,text,envelope){
+ if(!thread||!native)return;
+ const owner=cardOwner(),generation=thread.runtimeGeneration||0,key=JSON.stringify([owner,thread.id,generation]);
+ let entry=replyDraftWrites.get(key);
+ if(!entry){entry={revision:thread.replyDraft?.revision||0,pending:null,writing:false};replyDraftWrites.set(key,entry);}
+ entry.pending={text,envelope:structuredClone(envelope)};
+ if(entry.writing)return;
+ entry.writing=true;
+ void (async()=>{
+  try{while(entry.pending&&owner===cardOwner()){
+   const value=entry.pending;entry.pending=null;
+   const result=await api('threads/'+thread.id+'/draft',{...value,generation,expectedRevision:entry.revision});
+   entry.revision=result.revision;
+  }}catch(error){if(owner===cardOwner())toast(error.message);}finally{entry.writing=false;}
+ })();
+}
 const auth = { email: '', showEmail: false, register: false, busy: false, error: null };
 const startupParameters = new URLSearchParams(location.search);
 let initialSearch = startupParameters.get('q') || '';
@@ -47,7 +64,7 @@ const native = new URLSearchParams(location.search).get('native') === '1';
 
 let sharedWorkspaceHost=null;
 function accountWorkspace() {
-  if(!sharedWorkspaceHost)sharedWorkspaceHost=createMacWorkspaceHost({getState:()=>app.state,nativeRequest:native?nativeRequest:undefined,
+  if(!sharedWorkspaceHost)sharedWorkspaceHost=createMacWorkspaceHost({getState:()=>app.state,hasConversationDirectory:()=>app.page==='conversations',nativeRequest:native?nativeRequest:undefined,
     onDeviceState:state=>updateState(state),
     onBrowseTags:path=>{if(path)selectTag(path);else{app.page='records';if(!tagNavigation.state.open)tagNavigation.toggle();else render();const shell=document.querySelector('.shell');if(shell?.dataset.sidebarMode==='drawer'&&shell.dataset.sidebarState==='closed')sidebarLayout.toggle();document.getElementById('tag-query')?.focus({preventScroll:true});}},
     onDeviceReview:result=>{clearRecordFilter();app.reviewMode=true;app.search='';app.searchResult=result.records;app.searchNext=null;app.page='records';render();},
@@ -145,6 +162,7 @@ async function performCardAction(action,item,context){
 
 function updateComposerText(composer,text) {
   const key=composer+'Envelope'; app[key]=reconcileMentions(app[composer],text,app[key]); app[composer]=text;
+  if(composer==='reply')retainReply(currentThread(),text,app[key]);
   if(composer==='capture'&&app.recipient==='mentions'&&!app[key].recipient_agent_ids.length)app.recipient='none';
   if(composer==='capture'&&app.state?.account?.status==='signed_in')void accountWorkspace().keepWritingDraft(text,app[key]);
 }
@@ -226,6 +244,7 @@ function chooseMention(id,composer) {
   }
   if(text===null||text===undefined){app.mentionQuery=null;refreshMentionPicker();toast('Choose Markdown source to select this mention. Your draft is unchanged.');return;}
   app[composer]=text;app[composer+'Envelope']=reconcileMentions(next.text,text,next);
+  if(composer==='reply')retainReply(currentThread(),text,app.replyEnvelope);
   if(composer==='capture')app.recipient='mentions';app.mentionQuery=null;refreshRouting();refreshMentionPicker();
 }
 
@@ -267,17 +286,37 @@ async function loadDirectory(more=false){
  }catch(error){if(owner===cardOwner()&&ticket===d.serial)d.error=error.message;}
  if(owner===cardOwner()&&app.page==='conversations')render();
 }
+let directoryChoice=0;
+async function selectDirectoryRow(location,id,remember=true){
+ const choice=++directoryChoice;
+ const owner=cardOwner(),account=app.state.account.status==='signed_in';
+ if(account&&remember)await accountWorkspace().saveSelection({location,id});
+ if(choice!==directoryChoice||owner!==cardOwner()||app.page!=='conversations')return;
+ directory.selection={location,id};
+ if(location==='account'){
+  app.hideInspector=true;render();
+  await openAccountWorkspace('conversation',id?{conversationID:id}:{daily:true});return;
+ }
+ await sharedWorkspaceHost?.close();
+ if(choice!==directoryChoice||owner!==cardOwner()||app.page!=='conversations')return;
+ const thread=app.state.threads.find(t=>t.id===id);if(!thread)return;
+ app.selectedRecord=thread.recordId;app.selectedThread=id;app.selectedItem=findRecord(thread.recordId)||null;
+ if(!app.selectedItem){try{app.selectedItem=(await api('records/'+thread.recordId+'/card?version='+thread.recordVersion)).record;}catch{if(owner!==cardOwner())return;}}
+ if(choice!==directoryChoice||owner!==cardOwner()||app.page!=='conversations')return;
+ app.hideInspector=false;render();
+}
 function conversationsPage(){
  const d=directory.owner===cardOwner()?directory:{rows:[],work:[],filter:'All',query:''};
- const row=(location,id,title,caption)=>button('open-directory-row',esc(title)+'<small>'+esc(caption)+'</small>','directory-row','data-key="'+esc(rowKey(app.state,location,id))+'" data-location="'+location+'" data-id="'+esc(id)+'"');
- const local=localRows(app.state,d.filter,d.query).map(r=>row('local',r.id,r.title,'On this Mac'+(r.work?' · '+label(r.work):''))).join('');
- const shared=d.rows.filter(r=>!r.is_primary||d.query||d.filter!=='All').map(r=>row('account',r.id,r.title||'With Tormie','In your account')).join('');
+ const row=(location,id,title,caption)=>button('open-directory-row',esc(title)+'<small>'+esc(caption)+'</small>','directory-row','data-key="'+esc(rowKey(app.state,location,id))+'" aria-current="'+(d.selection?.location===location&&d.selection.id===id?'true':'false')+'" data-location="'+location+'" data-id="'+esc(id)+'"');
+ const local=localRows(app.state,d.filter,d.query).map(r=>({...r,location:'local',caption:'On this Mac'+(r.work?' · '+label(r.work):'')}));
+ const shared=d.rows.filter(r=>!r.is_primary||d.query||d.filter!=='All').map(r=>({id:r.id,title:r.title||'With Tormie',location:'account',caption:'In your account',updatedAt:r.updated_at||''}));
+ const history=[...shared,...local].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id)).map(r=>row(r.location,r.id,r.title,r.caption)).join('');
  const pendingMirrors=app.state.runs.filter(r=>app.state.threads.some(t=>t.id===r.threadId&&t.agentId==='tormie')&&(d.filter==='Needs attention'?['interrupted','failed','awaiting_approval'].includes(r.status):d.filter==='Active'&&active(r))).filter(r=>!d.work.some(w=>w.run_id===r.remoteRunId)&&!d.rows.some(row=>row.id===r.remoteConversationId)).map(r=>row('receipt',r.id,r.followup||'Note work',label(r.status))).join('');
  const work=d.work.filter(w=>d.filter==='Needs attention'?['failed','awaiting_approval'].includes(w.status):d.filter==='Active'&&['running','pending','awaiting_approval'].includes(w.status)).map(w=>row('work',w.run_id,w.text||'Note feedback',label(w.status))).join('');
  const accountPage=app.state.account.status==='signed_in';
  const topic=accountPage&&app.state.account.capabilities?.conversation_context_management?button('new-topic','New conversation','subtle'):'';
  const daily=accountPage&&!d.query&&d.filter==='All'?button('daily-discussion','With Tormie','directory-row'):'';
- return '<section class="full-pane"><h1>Conversations</h1><div class="directory-controls"><input type="search" id="directory-query" aria-label="Search conversations" placeholder="Search conversations" value="'+esc(d.query)+'">'+button('directory-search','Search','subtle')+'<select id="directory-filter" aria-label="Conversation filter">'+['All','Active','Needs attention','Archived'].map(f=>'<option '+(f===d.filter?'selected':'')+'>'+f+'</option>').join('')+'</select>'+topic+'</div>'+daily+shared+local+work+pendingMirrors+(d.cursor?button('directory-more','More conversations'):'')+(d.error?'<p role="alert">'+esc(d.error)+'</p>'+button('directory-search','Try again'):'')+'</section>';
+ return '<section class="full-pane"><h1>Conversations</h1><div class="directory-controls"><input type="search" id="directory-query" aria-label="Search conversations" placeholder="Search conversations" value="'+esc(d.typedQuery??d.query)+'">'+button('directory-search','Search','subtle')+'<select id="directory-filter" aria-label="Conversation filter">'+['All','Active','Needs attention','Archived'].map(f=>'<option '+(f===d.filter?'selected':'')+'>'+f+'</option>').join('')+'</select>'+topic+'</div>'+daily+history+work+pendingMirrors+(d.cursor?button('directory-more','More conversations'):'')+(d.error?'<p role="alert">'+esc(d.error)+'</p>'+button('directory-search','Try again'):'')+'</section>';
 }
 function assistantSettings(){
  const nav=(page,title)=>button('nav',title,'directory-row','data-page="'+page+'"');
@@ -306,14 +345,42 @@ function workExcerpt(value) {
   const paragraph=String(value).split(/\n\s*\n/).map(block=>block.split('\n').filter(line=>line.trim()&&!/^#{1,6}\s/.test(line)).join(' ')).find(block=>block.trim())||'';
   return paragraph.replace(/[*`]/g,'').replace(/\s+/g,' ').slice(0,180);
 }
+let accountWork={owner:null,key:null,rows:new Map()},accountWorkFrame=0;
+function scheduleAccountWork(){
+ if(accountWorkFrame||app.page!=='records'||!app.state?.account.capabilities?.conversation_context_management)return;
+ accountWorkFrame=requestAnimationFrame(async()=>{
+  accountWorkFrame=0;
+  const owner=cardOwner(),viewport=recordViewport();if(!viewport||!viewport.clientHeight)return;
+  const bounds=viewport.getBoundingClientRect();
+  const ids=[...viewport.querySelectorAll('[data-record]')].filter(el=>{
+   const box=el.getBoundingClientRect();return box.bottom>=bounds.top-200&&box.top<=bounds.bottom+200&&findRecord(el.dataset.record)?.cloud;
+  }).slice(0,50).map(el=>el.dataset.record);
+  if(!ids.length)return;
+  if(accountWork.owner!==owner)accountWork={owner,key:null,rows:new Map()};
+  const cache=accountWork,key=JSON.stringify([ids,app.state.account.lastSyncedAt,app.state.recordsRevision]);
+  if(cache.key===key)return;cache.key=key;
+  try{
+   const {work}=await accountWorkspace().recordWork(ids);
+   if(cardOwner()!==owner||cache.key!==key||!Array.isArray(work))return;
+   let changed=false;
+   for(const id of ids){const rows=work.filter(row=>row.record_id===id);if(JSON.stringify(rows)!==JSON.stringify(cache.rows.get(id)||[])){cache.rows.set(id,rows);changed=true;}}
+   if(changed)render();
+  }catch{/* Keep the note readable during account outages. */}
+ });
+}
 function recordWorkMarkup(item) {
   const entries = recordWorkEntries(item);
-  if (!entries.length) return '';
+  const accountRows=accountWork.owner===cardOwner()?(accountWork.rows.get(item.id)||[]):[];
+  const remote=accountRows.filter(row=>!app.state.runs.some(run=>run.remoteRunId===row.run_id)).map(row=>{
+    const status=row.status==='complete'?'Completed':label(row.status);
+    return '<div class="record-work-item"><button class="record-feedback" data-action="read-account-work" data-id="'+esc(item.id)+'" data-run="'+esc(row.run_id)+'"><span class="feedback-meta"><strong>Tormie</strong> '+esc(status)+' · v'+esc(row.version)+'</span><span class="feedback-preview">'+esc(workExcerpt(row.text||''))+'</span></button></div>';
+  }).join('');
+  if (!entries.length&&!remote) return '';
   return `<section class="record-work" aria-label="Agent work on this note">${entries.map(entry => {
     const {thread,run} = entry, author = agent(thread.agentId), text = workText(entry), preview = workExcerpt(text);
     const step = active(run) ? run.activity?.at(-1)?.label : null;
     return `<div class="record-work-item ${!app.hideInspector&&app.page==='records'&&app.selectedRecord===item.id&&currentThread()?.id===thread.id?'discussion-current':''}" data-record-run="${esc(run.id)}"><button id="record-work-${esc(run.id)}" class="record-feedback" data-action="show-discussion" data-id="${esc(item.id)}" data-thread="${esc(thread.id)}" aria-label="Open ${esc(author?.name||'Agent')} reply"><span class="feedback-meta">${dot(run,true)}<strong>${esc(author?.name||'Agent')}</strong><span class="work-status">${esc(label(run.status))}</span>${thread.recordVersion!==item.version?`<span class="work-source-version">Based on version ${esc(thread.recordVersion)}</span>`:''}${icon('right',14)}</span>${preview?`<span class="feedback-preview">${esc(preview)}${preview.length===180?'…':''}</span>`:step?`<span class="feedback-preview">${esc(step)}</span>`:''}</button>${!active(run)&&text.length>280?`<button class="read-result" id="read-result-${esc(run.id)}" data-action="read-record-result" data-run-id="${esc(run.id)}">Read result ${icon('open',13)}</button>`:''}${['failed','interrupted'].includes(run.status)?'<span class="work-next-step">Open the discussion to review and ask again.</span>':''}${run.status==='awaiting_approval'?'<span class="work-next-step">Open the discussion to review the tool request.</span>':''}</div>`;
-  }).join('')}</section>`;
+  }).join('')}${remote}</section>`;
 }
 function recordCard(item) {
   const long = item.text.length>850 || item.text.split('\n').length>15;
@@ -486,7 +553,8 @@ function inspector() {
   const header='<div class="discussion-header"><div class="discussion-identity"><span class="discussion-avatar">'+(recipient?agentIdentityMarkup(recipient):icon('agents',22))+'</span><div><h2>'+esc(recipient?.name||'Agent discussion')+'</h2><p>'+esc(recipient?(recipient.kind==='tormie'?'In your account':'On this Mac'):'Replies stay with this note')+'</p></div></div><div class="discussion-controls">'+menu+iconButton('close-inspector','close','Close record discussion','id="discussion-close"')+'</div></div>';
   const threadSelect=allThreads.length>1?'<select id="thread-select" aria-label="Record conversation">'+allThreads.map(value=>'<option value="'+esc(value.id)+'" '+(value.id===thread?.id?'selected':'')+'>'+esc(agent(value.agentId)?.name)+(value.agentRevision!==agent(value.agentId)?.revision?' · earlier setup':'')+(value.recordVersion!==item.version?' · earlier version '+value.recordVersion:'')+'</option>').join('')+'</select>':'';
   const content=thread?(thread.recordVersion!==item.version?'<p class="discussion-earlier">Earlier record · version '+thread.recordVersion+'. Replies keep their original source.</p>':'')+thread.messages.map(message=>messageMarkup(message,thread)).join(''):'<div class="empty-conversation"><h3>Give this thought some room</h3><p>Invite an Agent to work with this record. Its reply and anything it makes stay here.</p>'+button(app.state.agents.length?'invite':'add-agent',app.state.agents.length?'Ask an Agent':'Connect your Pi','primary')+'<p class="small">Your original stays unchanged.</p></div>';
-  const composer=thread?'<div class="reply-wrap"><div class="reply-composer">'+(thread.requiresNewConversation?'<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>'+button('ask-again','Start with current setup','primary'):'')+'<textarea id="reply" aria-label="'+esc(app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @')+'" placeholder="Ask a follow-up…" '+(active(latest)||thread.requiresNewConversation?'disabled':'')+'>'+esc(app.reply)+'</textarea><div id="reply-mention-picker" class="mention-anchor"></div><div class="reply-actions"><div class="reply-recipient-area"><div id="reply-routing">'+routingMarkup('reply')+'</div>'+(active(latest)?'<span class="reply-hint">You can reply when the Agent finishes.</span>':'')+'</div><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send follow-up (⌘ Return)" '+(!app.reply.trim()||active(latest)||thread.requiresNewConversation||app.busy?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div>':'';
+  const sharedContinuation=recipient?.kind==='tormie'&&app.state.account.capabilities?.conversation_context_management;
+  const composer=sharedContinuation?'<div class="reply-wrap">'+button('continue-shared','Discuss','primary')+'</div>':thread?'<div class="reply-wrap"><div class="reply-composer">'+(thread.requiresNewConversation?'<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>'+button('ask-again','Start with current setup','primary'):'')+'<textarea id="reply" aria-label="'+esc(app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @')+'" placeholder="Ask a follow-up…" '+(active(latest)||thread.requiresNewConversation?'disabled':'')+'>'+esc(app.reply)+'</textarea><div id="reply-mention-picker" class="mention-anchor"></div><div class="reply-actions"><div class="reply-recipient-area"><div id="reply-routing">'+routingMarkup('reply')+'</div>'+(active(latest)?'<span class="reply-hint">You can reply when the Agent finishes.</span>':'')+'</div><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send follow-up (⌘ Return)" '+(!app.reply.trim()||active(latest)||thread.requiresNewConversation||app.busy?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div>':'';
   return '<aside class="inspector"><div class="inspector-heading">'+header+source+threadSelect+'</div><div class="conversation" id="conversation">'+content+'</div>'+composer+'</aside>';
 }
 
@@ -547,12 +615,12 @@ function render() {
   const preservedEditors = new Map([...document.querySelectorAll('textarea[id]:not(#capture):not([data-inline-editor] textarea)')].map(node=>[node.id,{node,start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection,top:node.scrollTop,thread:editorContext}]));
   const preservedMedia = new Map([...document.querySelectorAll('[data-asset][data-owner]')].map(node => [node.dataset.owner + '/' + node.dataset.asset, node]));
   const focused = document.activeElement; const focusId = focused?.id; const range = focused && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
-  const threadChanged = app.renderedThread !== currentThread()?.id; app.renderedThread = currentThread()?.id; if (threadChanged) { if(editorContext) replyDrafts.set(editorContext,{text:app.reply,envelope:structuredClone(app.replyEnvelope)}); const draft=replyDrafts.get(app.renderedThread); app.reply=draft?.text||''; app.replyEnvelope=draft?.envelope||{recipient_agent_ids:currentThread()?[currentThread().agentId]:[],mentions:[],dispatch_mode:currentThread()?'single':'none'}; app.mentionQuery=null; }
+  const threadChanged = app.renderedThread !== currentThread()?.id; app.renderedThread = currentThread()?.id; if (threadChanged) { if(editorContext) replyDrafts.set(editorContext,{text:app.reply,envelope:structuredClone(app.replyEnvelope)}); const draft=replyDrafts.get(app.renderedThread)||currentThread()?.replyDraft; app.reply=draft?.text||''; app.replyEnvelope=draft?.envelope||{recipient_agent_ids:currentThread()?[currentThread().agentId]:[],mentions:[],dispatch_mode:currentThread()?'single':'none'}; app.mentionQuery=null; }
   const scrolls = [...document.querySelectorAll('.conversation,.records-pane,.record-scroll,.capture-dock,.full-pane,.setup,.sidebar-scroll,.tag-list')].map(el => [el.className, el.scrollTop, el.scrollHeight - el.clientHeight - el.scrollTop < 60]);
   const textareaScrolls = [...document.querySelectorAll('textarea[id]')].map(el=>[el.id,el.scrollTop]);
   const disclosures = [...document.querySelectorAll('details[open][data-keep]')].map(el => el.dataset.keep);
   if (!app.selectedRecord) app.selectedRecord = app.state.records[0]?.id;
-  const content = app.page === 'conversations' ? conversationsPage() : app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'library' ? libraryPage({...app.state,capabilityBusy:app.capabilityBusy}, app.libraryView) : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
+  const content = app.page === 'conversations' ? conversationsPage()+(app.hideInspector?'':inspector()) : app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'library' ? libraryPage({...app.state,capabilityBusy:app.capabilityBusy}, app.libraryView) : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
   reconcileVoiceDOM($('#app'),topbar() + '<main data-capture-position="pinned" class="shell desktop-surface '+(app.quickNote?'quick-note':'')+'">'+sidebar()+'<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin="60" aria-valuemax="360" aria-valuenow="252" tabindex="0" style="position:absolute"></div><button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sidebar"></button><div class="workspace '+(app.hideInspector?'':'discussion-open')+'">'+content+'<div id="discussion-resize" class="discussion-resize" data-discussion-resize role="separator" aria-label="Resize notes and AI" aria-orientation="vertical" tabindex="0" hidden></div><button class="discussion-scrim" data-discussion-scrim aria-label="Back to notes" hidden></button></div></main>');
   syncVoiceRecords();
   captureEditor.mount($('#capture-slot')||document.querySelector('.capture-dock .capture-editor'), { key: app.state.workspaceKey, generation: app.state.account.generation }, app.capture);
@@ -577,7 +645,7 @@ function render() {
   if (focusId && (app.modal?.type!=='source'||focused?.closest?.('#overlay')) && document.getElementById(focusId)) { const el = document.getElementById(focusId); el.focus({ preventScroll: true }); if (range && Number.isInteger(range[0]) && Number.isInteger(range[1]) && el.setSelectionRange) el.setSelectionRange(...range); }
   if (focused?.isConnected && focused.closest?.('#overlay')) focused.focus({preventScroll:true});
   for (const [id,top] of textareaScrolls) { const el=document.getElementById(id); if(el) el.scrollTop=top; }
-  scheduleRecordContinuation();
+  scheduleRecordContinuation();scheduleAccountWork();
 }
 
 function renderModal() {
@@ -879,6 +947,7 @@ document.addEventListener('input', event => {
   if (input.id === 'review-edit-text') app.modal.draft = input.value;
   if (input.id === 'capture') { updateComposerText('capture',input.value); refreshRouting(); }
   if (input.id === 'reply') { updateComposerText('reply',input.value); updateMentionQuery('reply',{text:input.value,caret:input.selectionStart,collapsed:input.selectionStart===input.selectionEnd,inputType:event.inputType,isComposing:event.isComposing}); refreshRouting(); }
+  if(input.id==='directory-query'){directory.typedQuery=input.value;return;}
   if(input.id==='tag-query'){tagNavigation.setFilter(input.value);return;}
   if (input.id === 'search') {searchGeneration++;viewRequest++;app.viewRefreshing=false;app.searchNext=null;recordPageFailure=null;if(tagNavigation.state.scope)tagNavigation.queryChanged(); app.returningQuickRead=false;app.quickReadPosition=null; app.reviewMode = false; app.search = input.value; app.searchResult = null; clearTimeout(app.searchTimer); app.searchTimer = setTimeout(() => searchRecords(), 180); render(); }
   if (input.dataset.setup) { app.setup[input.dataset.setup] = input.value; if (input.dataset.setup === 'name') { $('#preview-name').textContent = input.value || 'Pi'; $('#agent-form [type=submit]').textContent = app.setup.agentId ? 'Save setup' : 'Create ' + (input.value || 'Pi'); $('#agent-form [type=submit]').disabled = !input.value.trim(); } }
@@ -955,15 +1024,28 @@ document.addEventListener('click', async event => {
     if(action==='save-only'){app.captureEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.recipient='none';app.mentionQuery=null;refreshRouting();refreshMentionPicker();return;}
     if(action==='assistant-settings'){app.modal={type:'assistant-settings'};renderModal();return;}
     if(action==='search-notes'){app.page='records';sidebarLayout.dismiss();render();$('#search')?.focus();return;}
-    if(action==='nav'&&control.dataset.page==='conversations'){app.page='conversations';await loadDirectory();return;}
+    if(action==='nav'&&control.dataset.page==='conversations'){
+      const owner=cardOwner(),choice=++directoryChoice;app.page='conversations';app.hideInspector=true;await loadDirectory();
+      if(app.state.account.capabilities?.conversation_context_management&&owner===cardOwner()&&app.page==='conversations'){
+       const saved=await accountWorkspace().readSelection();
+       if(choice!==directoryChoice||owner!==cardOwner()||app.page!=='conversations')return;
+       directory.selection=saved||{location:'account',id:null};
+       if(innerWidth>=1000)await selectDirectoryRow(directory.selection.location,directory.selection.id,false);else render();
+      }return;
+    }
     if(action==='directory-search'){directory.query=$('#directory-query').value;await loadDirectory();return;}
     if(action==='directory-more'){await loadDirectory(true);return;}
     if(action==='new-topic'){const workspace=await openAccountWorkspace('conversation',{daily:true});await workspace?.newTopic();return;}
-    if(action==='daily-discussion'){await openAccountWorkspace('conversation',{daily:true});return;}
+    if(action==='continue-shared'){const t=currentThread();if(t.remoteConversationId)await openAccountWorkspace('conversation',{conversationID:t.remoteConversationId});else await openAccountWorkspace('conversation',{card:{record_id:t.recordId,version:t.recordVersion,...(t.sourceLayer?{coordinate:t.sourceLayer}:{})}});return;}
+    if(action==='daily-discussion'){await selectDirectoryRow('account',null);return;}
+    if(action==='read-account-work'){
+      const row=accountWork.owner===cardOwner()&&accountWork.rows.get(control.dataset.id)?.find(w=>w.run_id===control.dataset.run);
+      if(row)await openAccountWorkspace('conversation',{card:{record_id:row.record_id,version:row.version},agentID:row.agent_id,work:row});return;
+    }
     if(action==='discuss-card'){const item=findRecord(control.dataset.id);if(item)await accountWorkspace().reference(cardSource(item));return;}
     if(action==='open-directory-row'){
      const {id,location,key}=control.dataset;if(key!==rowKey(app.state,location,id))return;
-     if(location==='account'){await openAccountWorkspace('conversation',{conversationID:id});return;}
+     if(location==='account'||location==='local'){await selectDirectoryRow(location,id);return;}
      if(location==='work'){const work=directory.work.find(w=>w.run_id===id);if(work)await openAccountWorkspace('conversation',{card:{record_id:work.record_id,version:work.version},agentID:work.agent_id,work});return;}
      const threadID=location==='receipt'?app.state.runs.find(r=>r.id===id)?.threadId:id;
      const thread=app.state.threads.find(t=>t.id===threadID);if(!thread)return;
@@ -1005,7 +1087,7 @@ document.addEventListener('click', async event => {
     if (action === 'share-note') {const value=findRecord(control.dataset.id);if(value)accountWorkspace().shareNote(value);return;}
     if(action==='nav'&&control.dataset.page==='tags'){app.page='records';tagNavigation.toggle();return;}
     if (action === 'nav' && ['conversation','account-agent'].includes(control.dataset.page)) {await openAccountWorkspace(control.dataset.page==='conversation'?'conversation':control.dataset.page==='account-agent'?'agent':'records');return;}
-    if (action === 'nav') { if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
+    if (action === 'nav') { await sharedWorkspaceHost?.close(); if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
     if (action === 'profile') { app.selectedAgent = control.dataset.id; app.page = 'profile'; app.profileTab = 'overview'; app.newlyCreated = false; render(); }
     if (action === 'profile-tab') { app.profileTab = control.dataset.tab; render(); }
     if (action === 'add-agent') { app.modal = { type: 'discover' }; renderModal(); }
@@ -1057,7 +1139,7 @@ document.addEventListener('click', async event => {
         const ownsVisibleDraft=app.renderedThread===thread.id;
         const submittedDraft=ownsVisibleDraft?{text:app.reply,envelope:app.replyEnvelope}:replyDrafts.get(thread.id);
         if(submittedDraft?.text===submitted&&JSON.stringify(submittedDraft.envelope)===signature){
-          replyDrafts.delete(thread.id);
+          replyDrafts.set(thread.id,{text:'',envelope});retainReply(thread,'',envelope);
           if(ownsVisibleDraft){app.reply='';app.replyEnvelope={...envelope,mentions:[]};}
           if(app.replySend?.key===key)app.replySend=null;
         }
@@ -1091,7 +1173,7 @@ document.addEventListener('contextmenu',event=>{
 });
 
 document.addEventListener('wheel',event=>{if(event.target.closest?.('.record-scroll'))app.returningQuickRead=false;},{passive:true});
-document.addEventListener('scroll',event=>{if(!event.target.closest?.('.card-menu'))cardMenuRequest++;if(event.target?.classList?.contains('record-scroll')){rememberRecordScroll(event.target);scheduleRecordContinuation();}},true);
+document.addEventListener('scroll',event=>{if(!event.target.closest?.('.card-menu'))cardMenuRequest++;if(event.target?.classList?.contains('record-scroll')){rememberRecordScroll(event.target);scheduleRecordContinuation();scheduleAccountWork();}},true);
 
 document.addEventListener('pointerdown',event=>{
   if(!event.target.closest?.('.discussion-actions'))for(const menu of document.querySelectorAll('.discussion-actions[open]'))menu.open=false;
@@ -1169,7 +1251,7 @@ function resetWorkspace(account) {
   composing=false; compositionSession=null; deferredRender=false;
   $('#app').replaceChildren(); $('#overlay').replaceChildren(); $('#toast').textContent='';
   app.capture = draftOwners.get(account.workspaceKey)?.capture || ''; app.reply = ''; app.search = ''; app.searchResult = null; app.olderRecords = []; app.olderOffset = 80; app.searchNext = null;
-  app.captureEnvelope=draftOwners.get(account.workspaceKey)?.envelope||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.replyEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.mentionQuery=null;app.captureSend=null;app.replySend=null;replyDrafts.clear();app.renderedThread=null;
+  app.captureEnvelope=draftOwners.get(account.workspaceKey)?.envelope||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.replyEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.mentionQuery=null;app.captureSend=null;app.replySend=null;replyDrafts.clear();replyDraftWrites.clear();app.renderedThread=null;
   recordsRevision = undefined; lastRenderedState = undefined; viewRequest++; app.selectedItem = null; app.reviewMode = false; app.viewRefreshing = false;
   app.hideInspector = true; app.returningQuickRead=false;app.quickReadPosition=null; app.recordReadPosition = null; app.recordReadSuspended = false; collapsedRecords.clear();
   capabilitySequence++; capabilityDrafts.clear(); app.capabilityBusy=false; app.libraryView={tab:'skills',search:''};

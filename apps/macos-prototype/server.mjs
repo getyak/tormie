@@ -605,9 +605,16 @@ async function route(method, path, input, query, context) {
     const run = admit(selected, store.require('agents', input.agentId), input, invite[2] === 'again' ? 'again' : 'invite');
     return { runId: run.id, threadId: run.threadId, state: snapshot() };
   }
-  const threadAction=path.match(/^\/api\/threads\/([^/]+)\/(archive|fresh-context)$/);
+  const threadAction=path.match(/^\/api\/threads\/([^/]+)\/(archive|fresh-context|draft)$/);
   if(method==='POST'&&threadAction){
     const thread=store.require('threads',threadAction[1]);
+    if(threadAction[2]==='draft'){
+      if((thread.runtimeGeneration||0)!==input.generation||(thread.replyDraft?.revision||0)!==input.expectedRevision)throw error('This draft changed. Reopen the discussion to review it.',409);
+      if(typeof input.text!=='string'||input.text.length>12000||!Array.isArray(input.envelope?.recipient_agent_ids)||!Array.isArray(input.envelope?.mentions)||!['none','single','separate'].includes(input.envelope.dispatch_mode)||JSON.stringify(input.envelope).length>16000)throw error('This draft exceeds the local reply limit.');
+      const revision=input.expectedRevision+1;
+      thread.replyDraft={revision,text:input.text,envelope:structuredClone(input.envelope)};
+      store.save();return {revision};
+    }
     if(thread.agentId==='tormie'||thread.remoteConversationId)throw error('Open the owned account discussion.',409);
     if(threadAction[2]==='archive'){
       if(typeof input.archived!=='boolean')throw error('Choose archive or restore.');

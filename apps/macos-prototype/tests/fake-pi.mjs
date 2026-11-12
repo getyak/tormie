@@ -21,7 +21,7 @@ process.stdin.on('data', chunk => {
       appendFileSync(join(process.cwd(), '.fixture-prompts.log'), model + '\n');
       appendFileSync(join(process.cwd(), '.fixture-full-prompts.log'), JSON.stringify(command.message) + '\n');
       response(); pending = true; emit({ type: 'agent_start' });
-      if (command.message.includes('HISTORY_STREAM_FIXTURE') || command.message.includes('SNAPSHOT_READ_FIXTURE')) {
+      if (!command.message.includes('FRESH_CONTEXT_QUESTION') && (command.message.includes('HISTORY_STREAM_FIXTURE') || command.message.includes('SNAPSHOT_READ_FIXTURE'))) {
         const runId=command.message.slice(13,49);
         void (async()=>{
           if(command.message.includes('HISTORY_STREAM_FIXTURE')){
