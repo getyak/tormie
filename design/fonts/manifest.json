@@ -1,0 +1,38 @@
+[
+  {
+    "family": "Tormie Book",
+    "postscript": "TormieBook-Regular",
+    "upstream_font": "NotoSerifSC.ttf",
+    "modifications": "Regular 400 instance for Noto; both families renamed for the application bundle. Glyph outlines retained. No user-content subsetting.",
+    "source_sha256": "050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9",
+    "license": "Noto-OFL.txt",
+    "files": {
+      "TormieBook-Regular.ttf": {
+        "bytes": 14854684,
+        "sha256": "b90bdbfaacf841648cabbf5df405ac6ccf4dec69fb6cb020d0500629638e5f45"
+      },
+      "TormieBook-Regular.woff2": {
+        "bytes": 5732716,
+        "sha256": "78c8217c3dee6136e0212dc20a584d26da4f2187214795ab4cd52a308a5fd987"
+      }
+    }
+  },
+  {
+    "family": "Tormie Letter",
+    "postscript": "TormieLetter-Regular",
+    "upstream_font": "LXGWWenKaiLite-Regular.ttf",
+    "modifications": "Regular 400 instance for Noto; both families renamed for the application bundle. Glyph outlines retained. No user-content subsetting.",
+    "source_sha256": "f799a538a3355877e597a0ae04050e897932c9ae7689eb9227c2953c5dd549ea",
+    "license": "WenKai-OFL.txt",
+    "files": {
+      "TormieLetter-Regular.ttf": {
+        "bytes": 13949468,
+        "sha256": "d2b82c3bc0ac5400a34b43b66dc21983726009b53973bd43741798060adce3c2"
+      },
+      "TormieLetter-Regular.woff2": {
+        "bytes": 5305932,
+        "sha256": "cd941b742000e60ed879e5a7c63040f40a9ecc7a6623803bb623268e3d1d0f08"
+      }
+    }
+  }
+]

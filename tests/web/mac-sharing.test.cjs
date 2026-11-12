@@ -61,8 +61,8 @@ test('Mac uses the common studio, exact text, PNG host sharing and explicit save
   });
   const studio = page.locator('.share-studio');
   assert.equal(await studio.locator('pre').textContent(), '  Exact synthetic 👩🏽‍🚀\n\n# words  ');
-  assert.equal(await studio.locator('[data-style]').count(), 6);
-  assert.equal(await studio.getByLabel('Format', { exact: true }).locator('option').count(), 3);
+  assert.equal(await studio.locator('[data-style]').count(), 8);
+  assert.equal(await studio.getByLabel('Format', { exact: true }).locator('option').count(), 4);
   await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
   await studio.locator('[data-share]').click();
   await page.waitForFunction(() => window.hostExports.length === 1 && !document.querySelector('[data-share]').disabled);
@@ -75,7 +75,9 @@ test('Mac uses the common studio, exact text, PNG host sharing and explicit save
   for (const [index, row] of exports.entries()) {
     const bytes = Buffer.from(row.pngBase64, 'base64');
     assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-    assert.equal(bytes.readUInt32BE(16), 1080); assert.equal(bytes.readUInt32BE(20), index ? 1080 : 1350);
+    assert.equal(bytes.readUInt32BE(16), 1080);
+    if (index) assert.equal(bytes.readUInt32BE(20), 1080);
+    else assert.ok(bytes.readUInt32BE(20) >= 720 && bytes.readUInt32BE(20) < 1920);
     assert.equal(row.filename, 'Tormie-001.png');
     assert.ok(!JSON.stringify(row).includes('PRIVATE'));
   }

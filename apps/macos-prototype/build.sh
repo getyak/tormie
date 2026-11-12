@@ -19,6 +19,10 @@ for common_file in record-trash.mjs record-trash.css voice-player.mjs voice-play
 done
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/design"
 cp "$source_root/../../design/workspace-sharing.css" "$bundle_path/Contents/Resources/prototype/web/design/"
+mkdir -p "$bundle_path/Contents/Resources/prototype/web/design/fonts"
+cp "$source_root/../../design/fonts/"*.woff2 "$source_root/../../design/fonts/"*-OFL.txt "$bundle_path/Contents/Resources/prototype/web/design/fonts/"
+mkdir -p "$bundle_path/Contents/Resources/prototype/web/design/assets/tormie"
+cp "$source_root/../../design/assets/tormie/idle.png" "$source_root/../../design/assets/tormie/scan-seal.png" "$bundle_path/Contents/Resources/prototype/web/design/assets/tormie/"
 cp "$source_root/../../design/assets/tormie/macos-icon.png" "$bundle_path/Contents/Resources/TormieIcon.png"
 python3 - "$bundle_path" <<'PYICON'
 from pathlib import Path

@@ -1,23 +1,54 @@
 import Foundation
 
 enum ShareCardStyle: String, CaseIterable, Identifiable, Sendable {
-  case paper, editorial, botanical, midnight, terracotta, postcard
+  case paper, editorial, botanical, midnight, terracotta, postcard, journal, typewriter
   var id: String { rawValue }
-  var title: String { rawValue.capitalized }
-  var serif: Bool { self == .editorial || self == .paper || self == .terracotta }
+  var title: String { switch self { case .editorial: "Book"; case .botanical: "Marker"; case .midnight: "Night"; case .terracotta: "Letter"; case .postcard: "Field notes"; case .journal: "Margin"; default: rawValue.capitalized } }
+  var typography: ShareCardTypography {
+    switch self {
+    case .paper: ShareCardTypography()
+    case .editorial: ShareCardTypography(left: 108, right: 108, top: 108, leading: 1.76, sizes: [68, 58, 50], fonts: ["TormieBook-Regular"])
+    case .botanical: ShareCardTypography(leading: 1.7)
+    case .midnight: ShareCardTypography(left: 108, right: 108, leading: 1.78)
+    case .terracotta: ShareCardTypography(left: 108, right: 108, top: 112, leading: 1.88, sizes: [68, 60, 52], fonts: ["TormieLetter-Regular"])
+    case .postcard: ShareCardTypography(left: 72, right: 72, top: 72, leading: 1.62, photoHeight: 840, photoGap: 36)
+    case .journal: ShareCardTypography(left: 160, leading: 1.85, fonts: ["AvenirNext-Regular"])
+    case .typewriter: ShareCardTypography(left: 104, right: 104, leading: 1.7, sizes: [62, 54, 48], fonts: ["Menlo-Regular"])
+    }
+  }
+  var serif: Bool { self == .editorial || self == .terracotta }
+}
+struct ShareCardTypography: Sendable {
+  var left: Double = 90
+  var right: Double = 90
+  var top: Double = 96
+  var leading: Double = 1.65
+  var sizes: [Double] = [64, 56, 48]
+  var fonts: [String] = []
+  var photoHeight: Double = 580
+  var photoGap: Double = 48
+  var width: Double { 1080 - left - right }
 }
 enum ShareCardFormat: String, CaseIterable, Identifiable, Sendable {
-  case portrait, square, story
+  case auto, portrait, square, story
   var id: String { rawValue }
-  var height: Int { switch self { case .portrait: 1350; case .square: 1080; case .story: 1920 } }
-  var title: String { switch self { case .portrait: "Portrait · 4:5"; case .square: "Square · 1:1"; case .story: "Story · 9:16" } }
+  var height: Int { switch self { case .auto: 12000; case .portrait: 1350; case .square: 1080; case .story: 1920 } }
+  var title: String { switch self { case .auto: "Fit content"; case .portrait: "Portrait · 4:5"; case .square: "Square · 1:1"; case .story: "Story · 9:16" } }
 }
 struct ShareCardOptions: Equatable, Sendable {
   var style: ShareCardStyle = .paper
-  var format: ShareCardFormat = .portrait
-  var textSize: Double = 44
+  var format: ShareCardFormat = .auto
+  var textSize: Double = 0
   var showsDate = false
   var showsSignature = true
+  var showsDownload = true
+  var includesImages = true
+  func resolvedTextSize(for document: ShareCardDocument) -> Double {
+    textSize > 0 ? textSize : style.typography.sizes[document.copyText.count <= 56 ? 0 : document.copyText.count <= 180 ? 1 : 2]
+  }
+  var footerHeight: Double {
+    (showsSignature && showsDownload ? 540 : showsDownload ? 280 : showsSignature ? 210 : 96) + (showsDate ? 48 : 0)
+  }
 }
 struct ShareCardBlock: Sendable {
   let text: String
@@ -28,13 +59,17 @@ struct ShareCardDocument: Identifiable, Sendable {
   var title: String
   var blocks: [ShareCardBlock]
   var date: String?
+  var images: [ServiceAsset] = []
   var copyText: String {
     blocks.map { block in block.author.map { $0 + "\n" + block.text } ?? block.text }.joined(separator: "\n\n")
   }
+  var hasContent: Bool { hasWords || !images.isEmpty }
+  var automaticTextSize: Double { let count = copyText.count; return count <= 56 ? 64 : count <= 180 ? 56 : 48 }
+  static let downloadURL = "https://tormie.com/download/"
   var hasWords: Bool { blocks.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
   static func record(_ record: ServiceRecord) -> Self {
     Self(title: record.bodyIsDerivedTranscript ? "Derived transcript" : "Note",
-      blocks: [ShareCardBlock(text: record.text)], date: record.capturedAt)
+      blocks: [ShareCardBlock(text: record.text)], date: record.capturedAt, images: (record.assets ?? []).filter { $0.mimeType?.hasPrefix("image/") == true })
   }
   static func messages(_ messages: [ServiceMessage], selected: Set<String>) -> Self {
     let chosen = messages.filter { selected.contains($0.id) && ["user", "assistant"].contains($0.role) }

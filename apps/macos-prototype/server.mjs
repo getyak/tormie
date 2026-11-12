@@ -885,6 +885,14 @@ const server = http.createServer(async (req, res) => {
         if(!existsSync(source))throw error('Not found.',404);
         res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'});res.end(readFileSync(source));return;
       }
+      if (['/design/fonts/TormieBook-Regular.woff2', '/design/fonts/TormieLetter-Regular.woff2', '/design/fonts/Noto-OFL.txt', '/design/fonts/WenKai-OFL.txt'].includes(path)) {
+        const packaged = join(here, 'web', path.slice(1)), source = existsSync(packaged) ? packaged : join(here, '../..', path.slice(1));
+        res.writeHead(200, {'Content-Type':path.endsWith('.woff2')?'font/woff2':'text/plain'});res.end(readFileSync(source));return;
+      }
+      if (['/design/assets/tormie/idle.png', '/design/assets/tormie/scan-seal.png'].includes(path)) {
+        const packaged = join(here, 'web', path.slice(1)), source = existsSync(packaged) ? packaged : join(here, '../..', path.slice(1));
+        res.writeHead(200, {'Content-Type':'image/png'});res.end(readFileSync(source));return;
+      }
       if(path==='/design/workspace-sharing.css'){
         const packaged=join(here,'web/design/workspace-sharing.css'),source=existsSync(packaged)?packaged:join(here,'../../design/workspace-sharing.css');
         res.writeHead(200,{'Content-Type':'text/css'});res.end(readFileSync(source));return;

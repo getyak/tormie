@@ -117,7 +117,9 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       else await page.locator('[data-record="'+note.id+'"]').getByRole('button',{name:'Share card',exact:true}).click();
       const studio=page.locator('.share-studio');await studio.waitFor();
       await page.waitForFunction(()=>getComputedStyle(document.querySelector('.share-workspace')).display==='grid');
-      assert.equal(await studio.locator('.share-style').count(),6);assert.equal(await studio.locator('[data-format] option').count(),3);
+      assert.equal(await studio.locator('.share-style').count(),8);assert.equal(await studio.locator('[data-format] option').count(),4);
+      await studio.getByRole('button',{name:'Book style',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+      assert.ok(await page.evaluate(()=>Array.from(document.fonts).some(face=>face.family.includes('Tormie Book')&&face.status==='loaded')));
       assert.ok(await studio.evaluate(node=>node.getBoundingClientRect().width<=1020));
       await studio.getByRole('button',{name:'Close sharing',exact:true}).click();await studio.waitFor({state:'detached'});
     }
