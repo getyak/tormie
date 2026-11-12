@@ -6,7 +6,7 @@ import { Conversation } from './thread';
 import { toThreadMessages } from './runtime';
 import type { Host, Run, SavedMessage, Snapshot, ToolState } from './types';
 import { createCardCitations, citationFromHref } from '../card-citations.mjs';
-import { collectInspectedSources } from '../insight-sources.mjs';
+import { collectMessageCitationSources } from '../insight-sources.mjs';
 
 export function mountAssistantChat({ root, scroller, ...host }: Host & { root: HTMLElement; scroller: HTMLElement }) {
   let snapshot: Snapshot = { messages: [], runs: [], toolState: { busy: new Set(), errors: new Map(), decisions: new Map() }, suppressEmpty: false };
@@ -17,7 +17,7 @@ export function mountAssistantChat({ root, scroller, ...host }: Host & { root: H
       const row = anchor.closest<HTMLElement>('[data-message-id],[data-run-id]');
       const message = snapshot.messages.find(item => item.id === row?.dataset.savedMessageId);
       const run = snapshot.runs.find(item => item.id === row?.dataset.runId);
-      return citationFromHref(anchor.getAttribute('href'), collectInspectedSources(message?.citation_sources ?? message?.sources ?? message?.references ?? [], run?.tool_requests || []));
+      return citationFromHref(anchor.getAttribute('href'), collectMessageCitationSources(message, run?.tool_requests || []));
     }, loadSource: host.loadCitationSource, onOpenSource: host.onCitationSource });
   const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
   const getSnapshot = () => snapshot;

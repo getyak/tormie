@@ -1,3 +1,4 @@
+import {ConversationContexts} from './conversation-contexts.mjs';
 import {randomUUID} from 'node:crypto';
 import {AgentSpaceStore,emptySpace} from './agent-space.mjs';
 import {fail,validateID} from './store.mjs';
@@ -12,6 +13,7 @@ export class AgentModule {
    CREATE TABLE IF NOT EXISTS agent_conversations(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,conversation_id TEXT NOT NULL UNIQUE,PRIMARY KEY(user_id,agent_id,conversation_id));
    CREATE TABLE IF NOT EXISTS shared_agent_conversations(user_id TEXT NOT NULL REFERENCES users(id),conversation_id TEXT PRIMARY KEY REFERENCES conversations(id));
    CREATE TABLE IF NOT EXISTS shared_conversation_agents(user_id TEXT NOT NULL,conversation_id TEXT NOT NULL REFERENCES conversations(id),agent_id TEXT NOT NULL,PRIMARY KEY(user_id,conversation_id,agent_id));`);
+  this.contexts=new ConversationContexts(store,this.spaces);
  }
  resolve(user,id='tormie') {
   const remote=this.store.db.prepare('SELECT id,name FROM remote_agent_contacts WHERE user_id=? AND id=?').get(user,id);
@@ -69,7 +71,7 @@ export class AgentModule {
   }
   // Tormie keeps the existing primary conversation even if a secondary one
   // was explicitly opened first. Custom agents reuse their own first binding.
-  const previous=id==='tormie'?null:this.store.db.prepare('SELECT conversation_id FROM agent_conversations WHERE user_id=? AND agent_id=? ORDER BY rowid LIMIT 1').get(user,id);
+  const previous=id==='tormie'?null:this.store.db.prepare("SELECT conversation_id FROM agent_conversations WHERE user_id=? AND agent_id=? AND NOT EXISTS (SELECT 1 FROM conversation_contexts x WHERE x.conversation_id=agent_conversations.conversation_id AND x.kind IN ('card','feedback','topic')) ORDER BY rowid LIMIT 1").get(user,id);
   if(previous) return this.store.conversation(user,previous.conversation_id);
   let conversation;
   if(id==='tormie') conversation=this.store.primaryConversation(user);
@@ -92,5 +94,5 @@ export class AgentModule {
   this.store.event(user,'conversation',conversation.id,conversation);
   return conversation;
  }
- context(user,input) {this.resolve(user,input.agent_id||'tormie');if(!Number.isInteger(input.space_version))return null;const space=this.spaces.forRun(user,input.space_version,input.agent_id||'tormie');return input.space_sources_authorized===true?space:{...space,memory:space.memory.filter(x=>!x.sources?.length)};}
+ context(user,input) {this.resolve(user,input.agent_id||'tormie');if(!Number.isInteger(input.space_version))return null;const space=this.spaces.forRun(user,input.space_version,input.agent_id||'tormie',input.memory_space_version);return input.space_sources_authorized===true?space:{...space,memory:space.memory.filter(x=>!x.sources?.length)};}
 }

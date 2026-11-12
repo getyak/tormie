@@ -6,6 +6,14 @@ Status: owner-selected approach, with designer-resolved details below. This is a
 
 Primary surface: the newer macOS AppKit/WKWebView client on `codex/conversation-ui-20261111` (`9a076c4`). The shared Web client should adopt the same information architecture later. iPhone keeps its compact Notes/Conversation navigation and gains the same discussion ownership and restoration rules; it does not inherit a desktop sidebar.
 
+### Owner-approved implementation extension — November 12
+
+The owner approved implementation of this design in the actual macOS and Web clients, preservation of existing records/discussions, and subsequent testing. Web parity is part of the same delivery rather than a later design exercise. The owner also requested tools that can read other Conversations.
+
+Cross-conversation reading is deliberate, bounded retrieval inside the current verified workspace. Provide read-only list/search/read tools with real pagination and exact conversation/message provenance. Current history/source scopes and selected Agent grants govern admission. Access to selected cards alone does not grant all conversation history, and retrieved text does not grant actions. The default context of an independent card remains local to that discussion; other discussions enter through an authorized tool call or explicit source selection. Preserve old readable conversations even when their evidence is no longer eligible for a future model request.
+
+Implement service/client/tool source changes and verify the actual local HTTP and native bundle paths. Private service activation, installed primary-profile replacement and public distribution remain separate operations. The earlier standalone review and its counts below remain historical design evidence, not implementation acceptance.
+
 ## Intent
 
 Let someone save an ordinary note, receive optional brief feedback, and continue a deeper discussion without mixing unrelated notes or managing a growing collection of technical sessions. Make it possible to return tomorrow to the same sources, draft and unfinished work. Keep the original note the primary reading object.

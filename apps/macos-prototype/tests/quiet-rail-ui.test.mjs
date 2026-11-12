@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {chromium,webkit} from 'playwright';
+import {fixture} from './helpers/mac-surface.mjs';
+
+for(const engine of [chromium,webkit]) {
+  test(`${engine.name()}: collapsed navigation keeps writing essentials and contains a long account identity`,async t=>{
+    const {page,state,errors}=await fixture(t,engine,{signedIn:true});
+    state.account.email='a-long-synthetic-account-name@example.invalid';
+    state.agents.push(...[3,4,5].map(id=>({id:String(id),name:'Synthetic Agent '+id,kind:'pi',enabled:true,tags:[]})));
+    await page.evaluate(next=>window.emitSyntheticState(next),state);
+    const editor=page.getByRole('textbox',{name:'New record',exact:true});
+    await editor.fill('Synthetic unsent writing draft.');
+    await page.locator('#sidebar-resize').focus();await page.keyboard.press('Home');
+    await page.mouse.move(700,300);await page.locator('#sidebar-resize').blur();
+    await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='rail');
+    assert.equal(await page.locator('.nav > button:visible').count(),2);
+    assert.equal(await page.locator('.agent-group .agent-nav:visible').count(),3);
+    assert.equal(await page.locator('#sidebar-host').isVisible(),false);
+    assert.equal(await page.locator('.account-row-copy').isVisible(),false);
+    assert.equal(await page.locator('#sidebar-more-toggle').isVisible(),true);
+    const geometry=await page.evaluate(()=>{
+      const rail=document.querySelector('.sidebar').getBoundingClientRect();
+      const nodes=[...document.querySelectorAll('.sidebar-bottom,.sidebar-bottom *')].filter(n=>n.getClientRects().length);
+      return {width:rail.width,contained:nodes.every(n=>{const r=n.getBoundingClientRect();return r.left>=rail.left&&r.right<=rail.right&&r.bottom<=rail.bottom;})};
+    });
+    assert.equal(geometry.width,60);assert.equal(geometry.contained,true);
+    await page.locator('#sidebar-more-toggle').focus();await page.keyboard.press('Enter');
+    await page.waitForTimeout(180);
+    assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'rail');
+    assert.equal(await page.locator('#sidebar-more-menu').isVisible(),true);
+    await page.keyboard.press('Escape');
+    assert.equal(await editor.innerText(),'Synthetic unsent writing draft.');
+    await page.locator('#sidebar-toggle').click();
+    assert.equal(await page.locator('.account-row-copy').isVisible(),true);
+    assert.equal(await page.locator('#sidebar-host').isVisible(),true);
+    assert.equal(await page.locator('#sidebar-more-menu').isVisible(),false);
+    assert.equal(await page.locator('.nav > button[data-page="conversation"]').count(),0);
+    assert.equal(await page.locator('.nav > button[data-page="account-agent"]').count(),0);
+    assert.deepEqual(errors,[]);
+  });
+
+  test(`${engine.name()}: More remains reachable by keyboard, closes deliberately and preserves the mounted draft`,async t=>{
+    const {page,state,errors}=await fixture(t,engine,{signedIn:true});
+    const editor=page.getByRole('textbox',{name:'New record',exact:true});
+    await editor.fill('Synthetic draft kept while navigating.');
+    const more=page.getByRole('button',{name:'More',exact:true});
+    await more.focus();await page.keyboard.press('ArrowDown');
+    const menu=page.getByRole('menu',{name:'More workspace options'});
+    await menu.waitFor();assert.equal(await page.locator('#sidebar-more-conversations').evaluate(n=>n===document.activeElement),true);
+    for(const name of ['Conversations','Account Agent','Agents','Library','Activity','Trash','On this Mac','Settings'])assert.equal(await menu.getByRole('menuitem',{name,exact:true}).isVisible(),true);
+    await page.keyboard.press('End');assert.equal(await page.locator('#sidebar-more-settings').evaluate(n=>n===document.activeElement),true);
+    await page.keyboard.press('Escape');assert.equal(await menu.isVisible(),false);assert.equal(await more.evaluate(n=>n===document.activeElement),true);
+    await more.click();await page.setViewportSize({width:780,height:600});await menu.waitFor({state:'hidden'});assert.equal(await menu.isVisible(),false);
+    await more.click();await menu.getByRole('menuitem',{name:'Activity',exact:true}).click();
+    await page.locator('.full-pane h1').filter({hasText:'Activity'}).waitFor();
+    await page.locator('#sidebar-nav-records').click();assert.equal(await editor.innerText(),'Synthetic draft kept while navigating.');
+    await page.setViewportSize({width:380,height:420});
+    await page.locator('#sidebar-toggle').click();await more.click();await menu.waitFor();
+    const bounds=await menu.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=380&&bounds.y>=0&&bounds.y+bounds.height<=420,JSON.stringify(bounds));
+    await page.keyboard.press('Escape');assert.equal(await menu.isVisible(),false);
+    await more.click();
+    await page.evaluate(account=>window.emitSyntheticBoundary({account}),{...state.account,status:'signed_out',workspaceKey:'signed-out',generation:2});
+    assert.equal(await page.locator('#sidebar-more-menu').isVisible(),false);
+    assert.deepEqual(errors,[]);
+  });
+}

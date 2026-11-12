@@ -8,7 +8,7 @@ case "$TORMIE_SIMULATOR_ARCH" in
 esac
 TORMIE_SIMULATOR_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 TORMIE_ASSET_SOURCE="../../design/assets/tormie"
-for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo; do
+for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo scan-seal; do
   if [ ! -f "$TORMIE_ASSET_SOURCE/$TORMIE_ASSET.png" ]; then
     printf 'Missing companion artwork: %s/%s.png\n' "$TORMIE_ASSET_SOURCE" "$TORMIE_ASSET" >&2
     exit 1
@@ -39,9 +39,11 @@ if [ -n "${TORMIE_BUNDLE_IDENTIFIER:-}" ]; then
 fi
 cp Resources/bookshop.png Resources/window.mp4 Resources/photobook-notes.txt build/Tormie.app/
 mkdir -p build/Tormie.app/TormieAssets
-for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo; do
+for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo scan-seal; do
   cp "$TORMIE_ASSET_SOURCE/$TORMIE_ASSET.png" "build/Tormie.app/TormieAssets/$TORMIE_ASSET.png"
 done
+mkdir -p build/Tormie.app/TormieAssets/Fonts
+cp ../../design/fonts/*.ttf ../../design/fonts/*-OFL.txt build/Tormie.app/TormieAssets/Fonts/
 # Derive simulator icon sizes from the approved master, without changing source artwork.
 sips -z 120 120 "$TORMIE_ASSET_SOURCE/app-icon.png" --out build/Tormie.app/AppIcon60x60@2x.png >/dev/null
 sips -z 180 180 "$TORMIE_ASSET_SOURCE/app-icon.png" --out build/Tormie.app/AppIcon60x60@3x.png >/dev/null

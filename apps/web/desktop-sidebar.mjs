@@ -4,8 +4,8 @@ const clamp = value => Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, value));
 
 // Geometry is device-local. Identity is used only to reject retired interactions;
 // neither identity nor authoring content is ever persisted or inspected here.
-export function createSidebarLayout({ getIdentity = () => null } = {}) {
-  let width = DEFAULT_WIDTH, collapsed = false;
+export function createSidebarLayout({ getIdentity = () => null, defaultWidth = DEFAULT_WIDTH } = {}) {
+  let width = defaultWidth, collapsed = false;
   try {
     const value = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (value && !Array.isArray(value) && Object.keys(value).length === 2 &&
@@ -70,8 +70,11 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
     if (mode === 'drawer') { trigger = shell.ownerDocument.activeElement; open = !open; paint(); if (open) sidebar.querySelector('button:not([disabled]),a[href]')?.focus({ preventScroll: true }); }
     else { collapsed = !collapsed; persist(); paint(); }
   }
-  function enter() {
+  const compactControl = target => target?.closest?.('.sidebar-more,.sidebar-bottom');
+  function enter(event) {
     clearTimeout(leaveTimer); leaveTimer = leaveDeadline = undefined;
+    const target=event&&Number.isFinite(event.clientX)?shell.ownerDocument.elementFromPoint(event.clientX,event.clientY):event?.target;
+    if(compactControl(target)){clearTimeout(enterTimer);enterTimer=undefined;return;}
     if (mode !== 'desktop' || !collapsed || drag || peek || enterTimer) return;
     const owner = identity();
     enterTimer = setTimeout(() => { enterTimer = undefined; if (owner === identity() && mode === 'desktop' && collapsed && !drag) { peek = true; paint(); } }, 140);
@@ -86,7 +89,7 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
       if (owner === identity() && !sidebar.matches(':hover') && !sidebar.contains(shell.ownerDocument.activeElement)) { peek = false; paint(); }
     }, delay);
   }
-  function focusIn() { if (mode === 'desktop' && collapsed && !drag) { clearTimers(); peek = true; paint(); } }
+  function focusIn(event) { if(compactControl(event?.target)){clearTimers();return;} if (mode === 'desktop' && collapsed && !drag) { clearTimers(); peek = true; paint(); } }
   function pointerDown(event) {
     if (event.button !== 0 || event.isPrimary === false || mode !== 'desktop' || drag) return;
     // Prevent the separator from stealing the editor's focus or native selection.
@@ -154,6 +157,7 @@ export function createSidebarLayout({ getIdentity = () => null } = {}) {
     on(separator, 'pointerdown', pointerDown); on(separator, 'pointermove', pointerMove); on(separator, 'pointerup', pointerUp);
     on(separator, 'pointercancel', pointerCancel); on(separator, 'lostpointercapture', pointerCancel); on(separator, 'keydown', resizeKey);
     on(sidebar, 'pointerenter', enter); on(sidebar, 'pointerleave', leave); on(sidebar, 'focusin', focusIn); on(sidebar, 'focusout', leave);
+    on(sidebar, 'pointermove', event=>{if(compactControl(event.target)){clearTimeout(enterTimer);enterTimer=undefined;}});
     on(scrim, 'click', dismiss); on(win, 'resize', syncMode); on(win, 'blur', dismiss); on(shell.ownerDocument, 'keydown', escape);
     observer = new MutationObserver(syncMode); observer.observe(shell, { attributes: true, attributeFilter: ['class'] });
     paint();

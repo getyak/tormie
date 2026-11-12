@@ -74,9 +74,11 @@ import Observation
   loading=true
   defer{if current(stamp){loading=false}}
   do {
-   async let spaceRequest=client.agentSpace(agentID:id)
-   async let agentsRequest=client.agents()
-   let (response,list)=try await(spaceRequest,agentsRequest)
+   // Swift 6.3 can corrupt async-let teardown for these large response values
+   // (swiftlang/swift#87481). Keep the settings fetches structured and sequential.
+   let response=try await client.agentSpace(agentID:id)
+   guard current(stamp)else{return}
+   let list=try await client.agents()
    guard current(stamp)else{return}
    let taskList=response.runtime?.location == "mac" ? [] : try await client.agentTasks(agentID:id)
    guard current(stamp)else{return}

@@ -1,4 +1,4 @@
-import { CardTools, CARD_TOOL_NAMES, cardToolDefinitions } from './card-tools.mjs';
+import { CardTools, CARD_TOOL_NAMES, cardToolDefinitions, cardToolBudget } from './card-tools.mjs';
 import { fail, sha, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
 
@@ -85,18 +85,34 @@ export class CardToolRoutes {
     const scope = this.scope(user, rawScope);
     if (!Array.isArray(refs) || refs.length > 100) fail(400, 'invalid_card_reference', 'Validate at most 100 exact card references.');
     for (const ref of refs) {
-      if (!validObject(ref) || !Number.isInteger(ref.version) || ref.version < 1 || Object.keys(ref).some(key => !['record_id', 'version', 'source_hash', 'coordinate'].includes(key)) || (ref.source_hash !== undefined && (typeof ref.source_hash !== 'string' || ref.source_hash.length > 128))) fail(400, 'invalid_card_reference', 'Validate exact saved card versions and optional source hashes.');
+      if (!validObject(ref) || !Number.isInteger(ref.version) || ref.version < 1 || Object.keys(ref).some(key => !['record_id', 'version', 'source_hash', 'coordinate', 'text_hash'].includes(key)) || (ref.source_hash !== undefined && (typeof ref.source_hash !== 'string' || ref.source_hash.length > 128))) fail(400, 'invalid_card_reference', 'Validate exact saved card versions and optional source hashes.');
       if (ref.coordinate !== undefined && !['original_text', 'derived_transcript'].includes(ref.coordinate)) fail(400, 'invalid_source_coordinate', 'Choose original text or a derived transcript.');
       validateID(ref.record_id);
       if (scope.kind === 'selected' && !scope.refs.some(allowed => allowed.record_id === ref.record_id && allowed.version === ref.version)) fail(403, 'card_out_of_scope', 'This exact card version is outside the granted scope.');
       const checked = this.store.validateSources(user, [{ record_id: ref.record_id, version: ref.version, quote: '' }])[0];
-      if (ref.coordinate !== undefined) {
+      if (ref.coordinate !== undefined || ref.text_hash !== undefined) {
         const row = this.store.db.prepare('SELECT snapshot FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, ref.record_id, ref.version);
-        recordTextLayer(JSON.parse(row.snapshot), ref.coordinate);
+        const layer=recordTextLayer(JSON.parse(row.snapshot), ref.coordinate);
+        if(ref.text_hash!==undefined&&sha(layer.text)!==ref.text_hash)fail(409,'source_hash_mismatch','The text layer changed.');
       }
       if (ref.source_hash !== undefined && ref.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The source hash does not match this saved revision.');
     }
     return true;
+  }
+  hasCommittedSave(user,name,key,args) {
+    if(name!==WRITE_TOOL)return false;
+    try{return !!this.store.lookupReceipt(user,'card:collection:save',key,args);}
+    catch(error){if(error.code==='idempotency_mismatch')return false;throw error;}
+  }
+  retainedSources(user,args,result) {
+    const sources=new Map();
+    for(const ref of evidenceRefs([args,result])){
+      const [saved]=this.store.validateSources(user,[{...ref,quote:''}]);
+      if(ref.source_hash&&ref.source_hash!==saved.source_hash)fail(409,'source_hash_mismatch','The cited card changed.');
+      const {record_id,version,source_hash,coordinate}=saved;
+      sources.set(JSON.stringify([record_id,version,coordinate]),{record_id,version,source_hash,coordinate});
+    }
+    return [...sources.values()];
   }
   validateEvidence(user, agent, frozen, result) {
     const current = this.currentPolicy(user, agent, frozen);
@@ -134,7 +150,7 @@ export class CardToolRoutes {
     if (expected_generation !== undefined && expected_generation !== policy.generation || expected_schema_hash !== undefined && expected_schema_hash !== policy.schema_hash) fail(409, 'tool_permission_changed', 'The card tool grant or schema changed.');
     if (name === WRITE_TOOL && approved !== true) fail(403, 'card_approval_required', 'Review this exact collection save before approving it.');
     const authorizedScope = { ...this.narrowedScope(user, policy.scope, scope), agent_id: agent, policy_generation: policy.generation };
-    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: 4000, key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal });
+    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: cardToolBudget(name), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal });
     this.toolPolicy(user, agent, name, frozen);
     return result;
   }
@@ -174,7 +190,7 @@ export class CardToolRoutes {
       // owned source reads; their local allowlist is checked separately.
       if (session.kind !== 'api' && input.scope === undefined) fail(403, 'card_scope_required', 'The host must supply the selected card access scope.');
       const scope = this.scope(user, input.scope ?? { kind: 'library' });
-      result = await this.executor.execute(user, input.name, input.arguments ?? {}, { scope, budget: 4000, key: key(request), allowCollectionSave: saving && input.approved === true });
+      result = await this.executor.execute(user, input.name, input.arguments ?? {}, { scope, budget: cardToolBudget(input.name), key: key(request), allowCollectionSave: saving && input.approved === true });
     } else {
       const frozen = this.snapshot(user, agent);
       result = await this.invokeTool({ user, agent, name: input.name, arguments: input.arguments, frozen, scope: input.scope, key: key(request), approved: saving && input.approved === true });

@@ -159,7 +159,7 @@ test('React replies honor an authoritative citation catalog while retaining thei
   const f = await workspace(t), { page } = f;
   const ref = { record_id: f.records[0].id, version: 1, coordinate: 'original_text', source_hash: 'synthetic-candidate' };
   f.messages.push({ id: randomUUID(), role: 'assistant', text: `[Candidate only](#tormie-source/${ref.record_id}/1/original_text)`, sources: [ref], citation_sources: [] });
-  const run = { id: randomUUID(), status: 'complete', message_id: f.messages[0].id, tool_requests: [{ id: randomUUID(), connection_id: 'tormie-cards', service: 'Tormie cards', tool: 'tormie_notes_search', status: 'complete', arguments: {}, result: { items: [{ ref, preview: 'Synthetic discovered candidate' }] } }] };
+  const run = { id: randomUUID(), status: 'complete', message_id: f.messages[0].id, tool_requests: [{ id: randomUUID(), connection_id: 'tormie_cards', service: 'Tormie cards', tool: 'tormie_notes_read', status: 'complete', arguments: ref, result: { ref, text: 'Inspected but omitted from the authoritative saved catalog.' } }] };
   await page.route('**/api/v1/messages*', route => route.fulfill({ json: { messages: f.messages, runs: [run] } }));
   await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
   await page.locator('.aui-markdown .card-citation-unavailable').getByText('Candidate only', { exact: true }).waitFor();

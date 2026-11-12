@@ -1,5 +1,5 @@
 import { noteDocument, conversationDocument } from './share-core.mjs';
-import { openShareStudio } from './share-studio.mjs';
+import { openShareStudio, readShareImage } from './share-studio.mjs';
 
 // Identity values are snapshotted: hosts may mutate their current state object.
 const identityKey = identity => identity == null ? null : typeof identity === 'string' ? identity : JSON.stringify([
@@ -21,7 +21,7 @@ export function createMacSharing({ getIdentity, nativeRequest }) {
     const isCurrent = () => generation === expected && owner !== null && identityKey(getIdentity()) === owner;
     const retire = () => { if (generation === expected) dispose(); };
     if (!isCurrent()) return;
-    studio = openShareStudio({ document, isCurrent, onClose: () => {
+    studio = openShareStudio({ document, isCurrent, loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
       if (generation !== expected) return;
       clearInterval(monitor); monitor = null; studio = null;
     }, ...(nativeRequest ? { exportFile: async ({ blob, filename, share, isCurrent: currentExport }) => {
@@ -60,7 +60,7 @@ export function createMacSharing({ getIdentity, nativeRequest }) {
       const derived = meta.text_layer != null ? meta.text_layer === 'derived_transcript'
         : meta.source === 'ios' && record.kind === 'audio' && meta.transcript?.derived === true;
       return open(noteDocument(String(record.text ?? record.body ?? ''), {
-        derived, date: record.captured_at ?? record.capturedAt ?? record.created_at ?? record.createdAt,
+        assets: record.assets, derived, date: record.captured_at ?? record.capturedAt ?? record.created_at ?? record.createdAt,
       }));
     },
     shareMessages(messages, selected) { return open(conversationDocument(messages, selected)); },

@@ -59,3 +59,17 @@ test('pending, failed, uncertain or unbound tool events cannot bypass missing no
  for(const value of variants){const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,sources:[],tool_state:{requests:[value]}},text:'You always work best late at night.'});assert.equal(answer.text.includes('always work best'),false);assert.notEqual(answer.receipt.response_basis,'tool_outcome');}
  const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:false,tool_state:{requests:[{...request,status:'complete'}]}},text:'An unsupported outcome.'});assert.notEqual(answer.receipt.response_basis,'tool_outcome');
 });
+
+test('validated conversation-derived record dependencies support the shared answer without expanding their excerpts',t=>{
+ const f=fixture(t),note=f.store.createRecord(f.user,{text:'Synthetic source. Unshared tail.'},'conversation-source');
+ const ref=f.store.validateSources(f.user,[{record_id:note.id,version:1,quote:''}])[0];
+ const answer=prepareGroundedReply({...f,input:{note_grounding:true,sources:[],conversation_record_sources:[ref]},text:'A sourced conversation continuation.'});
+ assert.equal(answer.receipt.state,'verified_sources');assert.equal(answer.text,'A sourced conversation continuation.');
+ assert.equal(answer.sources[0].record_id,note.id);assert.equal(answer.sources[0].quote,'');
+ assert.equal(JSON.stringify(answer.sources).includes('Unshared tail'),false);
+});
+test('metadata-only conversation retrieval cannot claim the external-operation grounding exception',t=>{
+ const f=fixture(t),request={id:'history-request',call_id:'history-call',connection_id:'tormie_conversations',tool:'tormie_conversations_list',status:'complete',result:{conversations:[]}};
+ const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,sources:[],tool_state:{requests:[request]}},text:'An unsupported personal-history conclusion.'});
+ assert.notEqual(answer.receipt.response_basis,'tool_outcome');assert.equal(answer.text.includes('unsupported personal-history'),false);
+});

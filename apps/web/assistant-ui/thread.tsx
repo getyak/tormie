@@ -5,13 +5,13 @@ import { ArrowDown, Check, ChevronDown, Copy, FileText, MessageSquareQuote, Shar
 import { ConversationContext, ToolCard } from './tool-card';
 import type { Run, SavedMessage } from './types';
 import { citationAttributes } from '../card-citations.mjs';
-import { collectInspectedSources } from '../insight-sources.mjs';
+import { collectMessageCitationSources } from '../insight-sources.mjs';
 
 function Markdown() {
   const message = useAuiState(s => s.message);
   const original = message.metadata.custom?.original as SavedMessage | undefined;
   const run = message.metadata.custom?.run as Run | undefined;
-  const sources = collectInspectedSources(original?.citation_sources ?? original?.sources ?? original?.references ?? [], run?.tool_requests || []);
+  const sources = collectMessageCitationSources(original, run?.tool_requests || []);
   return <MarkdownTextPrimitive className="message-body aui-markdown" smooth={false} defer skipHtml
     components={{ a: ({ node, ...props }) => {
       if (props.href?.startsWith('#tormie-source/')) {

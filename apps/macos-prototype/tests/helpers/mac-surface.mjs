@@ -5,6 +5,7 @@ import {chromium} from 'playwright';
 export async function fixture(t, engine = chromium, options = {}) {
   const browser=await engine.launch({headless:true});t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1200,height:820}}),errors=[],mutations=[];
+  page.setDefaultNavigationTimeout(30000);
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(options.timeout||6000);
   const account=options.signedIn?{status:'signed_in',workspaceKey:'synthetic:work',generation:1,userId:'11111111-1111-4111-8111-111111111111',origin:'https://synthetic.example.invalid',email:'qa@example.invalid',syncStatus:'synced'}:{status:'demo',workspaceKey:'synthetic:work',generation:1};
   const drafts=new Map(),writes=[];

@@ -8,7 +8,6 @@ const { pathToFileURL } = require('node:url');
 const { createServer } = require('node:http');
 const { randomUUID, createHash } = require('node:crypto');
 const { chromium, webkit } = require('playwright');
-const { refreshRecords, openOriginal } = require('./helpers/ui.cjs');
 
 const ownerA = '11111111-1111-4111-8111-111111111111';
 const ownerB = '22222222-2222-4222-8222-222222222222';
@@ -154,7 +153,7 @@ test('a delayed 401 from an earlier account cannot clear a newer signed-in works
     started(); await gate;
     await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { code: 'session_expired', message: 'Synthetic expired session.' } }) }).catch(() => {});
   });
-  await refreshRecords(f.page); await waiting;
+  await f.page.locator('#searchRecordsButton').click(); await f.page.locator('#queryInput').fill('Synthetic'); await waiting;
   await f.page.locator('#accountButton').click();
   await f.page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await f.page.locator('#authForm').waitFor(); await signIn(f.page, f.b);
@@ -166,7 +165,7 @@ test('a delayed 401 from an earlier account cannot clear a newer signed-in works
 for (const code of ['user_context_required', 'user_context_mismatch']) test(code + ' clears the current private workspace', { timeout: 20000 }, async t => {
   const f = await fixture(t);
   await f.context.route('**/api/v1/records?*', route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code, message: 'Synthetic account context changed.' } }) }));
-  await refreshRecords(f.page);
+  await f.page.locator('#searchRecordsButton').click(); await f.page.locator('#queryInput').fill('Synthetic');
   await f.page.locator('#authForm').waitFor();
   assert.equal(await f.page.locator('[data-record]').count(), 0);
   assert.equal(await f.page.getByText('Synthetic account A original.', { exact: true }).count(), 0);

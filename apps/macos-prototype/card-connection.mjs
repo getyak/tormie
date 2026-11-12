@@ -55,7 +55,7 @@ export class CardConnection {
    this.assert(store,epoch,{isCurrent});if(result?.valid!==true)throw failure('A delegated source could not be revalidated.');return result;
   }
   const frozen=run.profile?.capabilitySnapshot?.connections.find(item=>item.id==='tormie-cards');
-  const previous=(store.data.runs||[]).filter(item=>item.threadId===run.threadId).flatMap(item=>(item.toolRequests||[]).filter(request=>request.connectionId==='tormie-cards'));
+  const previous=(store.data.runs||[]).filter(item=>item.threadId===run.threadId&&(item.runtimeGeneration||0)===(run.runtimeGeneration||0)).flatMap(item=>(item.toolRequests||[]).filter(request=>request.connectionId==='tormie-cards'));
   if(!frozen?.tools?.length&&!previous.length)return {valid:true};
   const input={isCurrent};this.assert(store,epoch,input);
   const live=store.data.agents.find(item=>item.id===run.agentId)?.capabilities?.connections.find(item=>item.id==='tormie-cards');

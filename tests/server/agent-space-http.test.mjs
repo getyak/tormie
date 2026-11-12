@@ -108,9 +108,8 @@ test('assistant and sync Memory provenance require explicit space and original-s
  app.runs.context(row,input);app.runs.complete(row,input,'Synthetic answer.',{});
  for(const scopes of [['messages:read'],['messages:read','space:read'],['messages:read','records:read']]){
   const result=await request('/messages',scopes);
-  const assistant=result.body.messages.find(value=>value.role==='assistant');
-  assert.equal(result.status,200);assert.deepEqual(assistant.memory_sources,[]);assert.equal(assistant.memory_sources_redacted,true);
-  assert.doesNotMatch(JSON.stringify(result.body),/SYNTHETIC_FROZEN_MEMORY_SOURCE/);
+  assert.equal(result.status,403);
+  assert.doesNotMatch(JSON.stringify(result.body),/SYNTHETIC_FROZEN_MEMORY_SOURCE|Synthetic answer/);
  }
  const full=await request('/messages',['messages:read','records:read','space:read']);
  const assistant=full.body.messages.find(value=>value.role==='assistant');

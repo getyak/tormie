@@ -23,3 +23,7 @@ All seven sprites are 1254 × 1254 RGBA PNGs with verified transparent pixels an
 ## macOS Dock refinement
 
 `macos-icon.png` is the separate November 9 macOS icon with alpha corners. See [its prompt and packaging record](macos-icon.md). The earlier `app-icon.png` remains the iOS/reference asset.
+
+## Sharing scan seal
+
+`scan-seal.png` is the November 12 sharing-only variant generated with the built-in image tool from `idle.png`. It keeps the folded corner and large eyes and creates a blank body for the actual download QR. The renderer fills that reserved region and draws unchanged QR modules with their quiet zone. This asset contains no QR data, user content or private URL, and does not replace the app icon or companion states. The prompt is in [scan-seal-prompt.md](scan-seal-prompt.md).

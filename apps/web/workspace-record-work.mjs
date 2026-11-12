@@ -1,7 +1,7 @@
 import { escapeHTML as esc, plainOriginal } from './api.mjs';
 import { markdown } from './workspace-markdown.mjs';
 import { createCardCitations, citationFromHref } from './card-citations.mjs';
-import { collectInspectedSources } from './insight-sources.mjs';
+import { collectInspectedSources, collectMessageCitationSources } from './insight-sources.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 
 const active = status => ['pending', 'running', 'awaiting_approval'].includes(status);
@@ -36,7 +36,7 @@ export function mountRecordWork({ root, getState, request, isCurrent, onSource, 
   picker.className = 'record-review-dialog'; picker.setAttribute('aria-labelledby', 'recordReviewTitle');
   doc.body.append(reader, picker);
 
-  const sourcesFor = entry => collectInspectedSources(entry?.message?.citation_sources ?? entry?.message?.sources ?? entry?.message?.references ?? entry?.sources ?? [], entry?.run?.tool_requests || []);
+  const sourcesFor = entry => entry?.message ? collectMessageCitationSources(entry.message, entry?.run?.tool_requests || []) : collectInspectedSources(entry?.sources || [], entry?.run?.tool_requests || []);
   const citationOwner = () => {
     const state = getState();
     return !disposed && isCurrent() && state.user ? JSON.stringify([state.user.id, state.epoch]) : null;

@@ -15,7 +15,7 @@ const receipt = (tool, result, extra = {}) => ({ connection_id:'tormie-cards',to
 
 test('citation projection admits explicit snapshots and actual reads/context evidence without new bodies',()=>{
  const sources=Array.from({length:8},(_,index)=>({...ref(index+1),quote:'Saved synthetic excerpt '+(index+1)}));
- const input={note_grounding:true,sources:[ref(1)],context_sources:[ref(2)],tool_state:{requests:[
+ const input={note_grounding:true,sources:[ref(1)],context_sources:[ref(2),ref(5)],citation_context_sources:[ref(2)],tool_state:{requests:[
   receipt('tormie_notes_read',{ref:ref(3),text:'A separately returned body must not replace the saved excerpt.'}),
   receipt('tormie_context_build',{evidence:[{ref:ref(4),preview:'Inspected synthetic excerpt.'}],groups:[{members:[ref(5)]}]}),
   receipt('tormie_notes_search',{items:[{ref:ref(5),preview:'Candidate only.'}]}),
@@ -27,6 +27,37 @@ test('citation projection admits explicit snapshots and actual reads/context evi
  const before=structuredClone({sources,input}),actual=projectCitationSources({sources,input});
  assert.deepEqual(actual,sources.slice(0,4));assert.equal(actual[2].quote,sources[2].quote);
  assert.deepEqual({sources,input},before);
+});
+
+test('real retained cloud and remote history keep candidate dependencies separate from inspected citation proof',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'tormie-retained-citations-'));
+ const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'})});
+ t.after(async()=>{await app.close();rmSync(directory,{recursive:true,force:true});});
+ for(const tool of ['tormie_notes_search','tormie_notes_read']){
+  const user=app.store.createUser(tool+'@synthetic.invalid','synthetic-password').id;
+  const record=app.store.createRecord(user,{text:'Synthetic retained source for '+tool},'source');
+  const sources=app.store.validateSources(user,[{record_id:record.id,version:1,quote:record.text}]);
+  const conversation=app.agents.sharedConversation(user);
+  const first=app.store.insertMessage(user,{conversation_id:conversation.id,text:'Find a source.'},'user');
+  const reply=app.store.insertMessage(user,{conversation_id:first.conversation_id,text:'Synthetic prior reply.',sources},'assistant');
+  const firstID=randomUUID(),stamp=new Date().toISOString(),sequence=Number(app.store.db.prepare('SELECT rowid AS seq FROM messages WHERE id=?').get(first.id).seq);
+  const input={agent_id:'tormie',message_sequence:sequence,sources:[],context_sources:[],memory_manifest:[],card_record_sources:sources,note_grounding:true,tool_state:{requests:[receipt(tool,tool==='tormie_notes_read'?{ref:sources[0],text:record.text}:{items:[{ref:sources[0],preview:record.text}]},{connection_id:'tormie_cards'})]}};
+  app.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'conversation',?,'complete',?,?,?)").run(firstID,user,first.conversation_id,JSON.stringify(input),reply.id,stamp,stamp);
+  const next=app.store.insertMessage(user,{conversation_id:first.conversation_id,text:'Continue that thought.'},'user');
+  const created=app.runs.insert(user,{kind:'conversation',conversation_id:first.conversation_id,message_id:next.id});
+  app.store.db.prepare("UPDATE runs SET status='running',lease='citation-regression' WHERE id=?").run(created.id);
+  const row=app.runs.owned(user,created.id),frozen=JSON.parse(row.input),compiled=app.runs.context(row,frozen);
+  assert.equal(frozen.context_sources.some(ref=>ref.record_id===record.id),true,'the unchanged permission dependency must remain protected');
+  const expected=tool==='tormie_notes_read'?sources.map(ref=>ref.record_id):[];
+  assert.deepEqual(compiled.historical_citation_sources.map(ref=>ref.record_id),expected);
+  assert.deepEqual(frozen.citation_context_sources.map(ref=>ref.record_id),expected);
+  assert.deepEqual(projectCitationSources({sources,input:frozen}).map(ref=>ref.record_id),expected);
+  const admission={...app.agents.contexts.state(user,first.conversation_id),agent_id:'tormie'};
+  const history=app.remoteChat.history(user,first.conversation_id,null,admission);
+  assert.deepEqual(history.find(message=>message.role==='assistant').citation_sources.map(ref=>ref.record_id),expected);
+  assert.deepEqual(admission.citation_context_sources.map(ref=>ref.record_id),expected);
+  assert.deepEqual(projectCitationSources({sources,input:{remote_chat:true},remotePayload:{history}}).map(ref=>ref.record_id),expected);
+ }
 });
 
 test('only exact version/layer/hash matches and successful first-party evidence can activate citations',()=>{
@@ -49,6 +80,16 @@ test('known grounded runs return an explicit empty allowlist; legacy unknown run
  assert.deepEqual(projectCitationSources({sources,input:{remote_chat:true}}),[]);
  for(const input of [undefined,{}, {note_grounding:false,sources:[]}])assert.equal(projectCitationSources({sources,input}),undefined);
  assert.deepEqual(projectCitationSources({sources,input:{sources:[ref(1)]}}),sources);
+});
+
+test('canonical cloud receipts and rich read batches project only text actually returned',()=>{
+ const sources=Array.from({length:6},(_,index)=>ref(index+1));
+ const input={note_grounding:true,tool_state:{requests:[
+  receipt('tormie_notes_read',{structuredContent:{data:{ref:ref(1),text:'Cloud inspected original.'}}},{connection_id:'tormie_cards'}),
+  receipt('tormie_notes_read',{items:[{ref:ref(2),text:'Inspected batch member.'},{ref:ref(3),metadata:{}},{ref:ref(4),text:'Failed member.',error:'unavailable'},{ref:ref(5),coordinate:'derived_transcript',text:'Conflicting layer.'}],next_requests:[ref(6)]},{connection_id:'tormie_cards'})
+ ]}};
+ assert.deepEqual(projectCitationSources({sources,input}),sources.slice(0,2));
+ assert.deepEqual(projectCitationSources({sources,input:{remote_chat:true},remoteCalls:[{name:'tormie_notes_read',status:'complete',result:{items:[{ref:ref(2),text:'Remote inspected batch.'}],next_requests:[ref(3)]}}]}),[sources[1]]);
 });
 
 test('remote projection admits owned supplied/history excerpts and read/context calls while excluding candidates',()=>{
@@ -118,7 +159,7 @@ test('a run owned by another account cannot add citation metadata to a saved rep
  assert.equal(Object.hasOwn(f.saved(),'citation_sources'),false);
 });
 
-test('HTTP citation metadata requires source-read scope and sync preserves its existing scope gate',async t=>{
+test('HTTP citation metadata preserves source-bound conversation and sync scope gates',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-citation-provenance-http-'));
  const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory})}),server=createServer(app.handle);
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -132,9 +173,8 @@ test('HTTP citation metadata requires source-read scope and sync preserves its e
  app.store.event(user,'message',message.id,app.store.message(app.store.db.prepare('SELECT * FROM messages WHERE id=?').get(message.id)));
  const request=async(path,scopes)=>{const token=app.store.issueSession(user,{kind:'api',scopes}).token;const response=await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`,{headers:{Authorization:'Bearer '+token}});return {status:response.status,body:await response.json()};};
  for(const scopes of [['messages:read'],['messages:read','space:read']]){
-  const result=await request('/messages',scopes);assert.equal(result.status,200);
-  assert.deepEqual(result.body.messages[0].citation_sources,[]);
-  assert.equal(result.body.messages[0].citation_sources_redacted,true);
+  const result=await request('/messages',scopes);assert.equal(result.status,403);
+  assert.equal(JSON.stringify(result.body).includes(original.text),false,'a source-bound conversation cannot disclose citation bodies without records:read');
  }
  const full=await request('/messages',['messages:read','records:read']);
  assert.deepEqual(full.body.messages[0].citation_sources,sources);

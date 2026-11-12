@@ -23,7 +23,7 @@ export function selectedSkillInstructions(profile) {
 }
 
 export function cardRunPrompt(run,thread,snapshotPath) {
- const prior=thread.messages.some(message=>message.role==='assistant'&&message.runId!==run.id&&message.text?.trim());
+ const prior=thread.messages.slice(thread.runtimeMessageStart||0).some(message=>message.role==='assistant'&&message.runId!==run.id&&message.text?.trim());
  const language=replyLanguageInstruction(run.replyLanguage,{generated:!run.followup&&!run.remoteChat});
  const header='[Tormie run: '+run.id+']\n'+(language?'Reply language preference: '+language+'\n\n':'')+sourceCitationInstructions+'\n\n';
  const sourceReference={record_id:thread.recordId,version:thread.recordVersion,...(['original_text','derived_transcript'].includes(thread.sourceLayer)?{coordinate:thread.sourceLayer}:{})};

@@ -37,12 +37,18 @@ export function collectInspectedSources(sources = [], receipts = []) {
   };
   for (const item of Array.isArray(sources) ? sources : []) admit(item, item);
   for (const receipt of Array.isArray(receipts) ? receipts : []) {
-    if (!object(receipt) || !['completed', 'complete'].includes(receipt.status) || (receipt.connectionId ?? receipt.connection_id) !== 'tormie-cards') continue;
+    if (!object(receipt) || !['completed', 'complete'].includes(receipt.status) || !['tormie-cards', 'tormie_cards'].includes(receipt.connectionId ?? receipt.connection_id)) continue;
     const name = receipt.name ?? receipt.tool;
     if (!['tormie_notes_read', 'tormie_context_build'].includes(name)) continue;
     const result = toolData(receipt.result);
     if (!result) continue;
-    if (name === 'tormie_notes_read' && typeof result.text === 'string' && !(result.ref?.coordinate && result.coordinate && result.ref.coordinate !== result.coordinate)) admit({ ...result.ref, coordinate: result.ref?.coordinate ?? result.coordinate }, result);
+    if (name === 'tormie_notes_read') {
+      // Rich reads return only inspected members in items; metadata and
+      // continuation references do not prove that their text was supplied.
+      for (const item of Array.isArray(result.items) ? result.items : [result]) {
+        if (object(item) && !item.error && item.isError !== true && typeof item.text === 'string' && !(item.ref?.coordinate && item.coordinate && item.ref.coordinate !== item.coordinate)) admit({ ...item.ref, coordinate: item.ref?.coordinate ?? item.coordinate }, item);
+      }
+    }
     if (name === 'tormie_context_build' && Array.isArray(result.evidence)) {
       for (const item of result.evidence) {
         if (object(item) && typeof (item.text ?? item.preview) === 'string' && !(item.ref?.coordinate && item.coordinate && item.ref.coordinate !== item.coordinate)) admit({ ...item.ref, coordinate: item.ref?.coordinate ?? item.coordinate }, item);
@@ -50,6 +56,13 @@ export function collectInspectedSources(sources = [], receipts = []) {
     }
   }
   return [...admitted.values()];
+}
+
+/** A completed reply's service-owned catalog is authoritative, including an
+ * empty/redacted catalog. Receipts supplement streaming and legacy replies. */
+export function collectMessageCitationSources(message, receipts = []) {
+  if (object(message) && Object.hasOwn(message, 'citation_sources')) return collectInspectedSources(message.citation_sources, []);
+  return collectInspectedSources(message?.sources ?? message?.references ?? [], receipts);
 }
 
 /** Mac conversations retain successful reads from earlier turns of this exact
@@ -60,8 +73,8 @@ export function collectInsightSources({ thread, run, runs = [] } = {}) {
     ? [{ record_id: thread.recordId, version: thread.recordVersion, coordinate: thread.sourceLayer, quote: thread.originalText, ...(thread.sourceHash ? { source_hash: thread.sourceHash } : {}), ...(thread.capturedAt ? { captured_at: thread.capturedAt } : {}) }]
     : [];
   const index = runs.findIndex(item => item.id === run.id);
-  const history = index < 0 ? [run] : runs.slice(0, index + 1).filter(item => item.threadId === thread.id);
-  const supplied=history.flatMap(item=>[...(item.delegation?.sources||[]),...(item.remoteChat?.sources||[]),...(item.memorySources||[])])
+  const history = (index < 0 ? [run] : runs.slice(0, index + 1)).filter(item => item.threadId === thread.id && (item.runtimeGeneration || 0) === (run.runtimeGeneration || 0));
+  const supplied=history.flatMap(item=>[...(item.delegation?.sources||[]),...(item.remoteChat?.sources||[]),...(item.remoteChat?.history||[]).flatMap(message=>message.citation_sources??message.sources??[]),...(item.memorySources||[])])
     .filter(item=>typeof item?.quote==='string'&&['original_text','derived_transcript'].includes(item.coordinate))
     .map(item=>({...item,quote_truncated:true}));
   return collectInspectedSources([...frozen,...supplied], history.flatMap(item => item.toolRequests || []));

@@ -1,5 +1,6 @@
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const array = value => Array.isArray(value) ? value : [];
+export const messageCitationSources = message => object(message) && Object.hasOwn(message,'citation_sources') ? array(message.citation_sources) : array(message?.sources);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function reference(value) {
   if (!object(value) || !uuid.test(value.record_id || '') || !Number.isSafeInteger(value.version) || value.version < 1) return null;
@@ -22,8 +23,10 @@ function resultData(value) {
 function inspectedReferences(name, result) {
   const data=resultData(result);
   if (!data) return [];
-  const exact = item => reference({...item.ref,coordinate:item.ref?.coordinate ?? item.coordinate});
-  if (name === 'tormie_notes_read' && typeof data.text === 'string') return [exact(data)].filter(Boolean);
+  const exact = item => object(item) && !item.error && item.isError !== true && !(item.ref?.coordinate && item.coordinate && item.ref.coordinate !== item.coordinate)
+    ? reference({...item.ref,coordinate:item.ref?.coordinate ?? item.coordinate}) : null;
+  if (name === 'tormie_notes_read') return (Array.isArray(data.items) ? data.items : [data])
+    .filter(item=>object(item) && typeof item.text === 'string').map(exact).filter(Boolean);
   if (name === 'tormie_context_build') return array(data.evidence)
     .filter(item=>object(item) && typeof (item.text ?? item.preview) === 'string').map(exact).filter(Boolean);
   return [];
@@ -35,17 +38,19 @@ function inspectedReferences(name, result) {
  * Undefined preserves fallback for legacy replies without known provenance. */
 export function projectCitationSources({sources = [],input,remotePayload,remoteCalls = []} = {}) {
   if (!object(input)) return undefined;
-  const explicit=[...array(input.sources),...array(input.context_sources)].map(reference).filter(Boolean);
-  const known=input.note_grounding === true || input.remote_chat === true || explicit.length > 0;
+  // context_sources is a permission/dependency manifest, which also contains
+  // search candidates. Only the separate inspected history manifest is proof.
+  const explicit=[...array(input.sources),...array(input.citation_context_sources)].map(reference).filter(Boolean);
+  const known=input.note_grounding === true || input.remote_chat === true || Array.isArray(input.citation_context_sources) || explicit.length > 0;
   if (!known) return undefined;
   const inspected=[...explicit];
   for (const request of array(input.tool_state?.requests)) {
-    if (!object(request) || request.connection_id !== 'tormie-cards' || request.status !== 'complete') continue;
+    if (!object(request) || !['tormie-cards','tormie_cards'].includes(request.connection_id) || request.status !== 'complete') continue;
     inspected.push(...inspectedReferences(request.tool,request.result));
   }
   if (input.remote_chat === true) {
     // The caller loads this payload and these receipts by the same owner/run.
-    inspected.push(...[...array(remotePayload?.sources),...array(remotePayload?.history).flatMap(message=>array(message?.sources))].map(reference).filter(Boolean));
+    inspected.push(...[...array(remotePayload?.sources),...array(remotePayload?.history).flatMap(messageCitationSources)].map(reference).filter(Boolean));
     for (const call of array(remoteCalls)) {
       if (object(call) && call.status === 'complete') inspected.push(...inspectedReferences(call.name,call.result));
     }

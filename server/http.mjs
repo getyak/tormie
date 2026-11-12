@@ -1,4 +1,5 @@
 import {RemoteAgentTools} from './remote-agent-tools.mjs';
+import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import { NativeLinkTickets } from './native-link.mjs';
 import { FeedbackService } from './feedback/service.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -11,6 +12,7 @@ import { OAuthBroker } from './oauth.mjs';
 import { RunService } from './runs.mjs';
 import { recordActivity } from './record-activity.mjs';
 import { AgentTaskService } from './agent-tasks.mjs';
+import {configurationHash} from './agent-space.mjs';
 import { AgentModule } from './agents.mjs';
 import { personalityVersion } from './personality.mjs';
 import { transcribeAudio } from './voice.mjs';
@@ -22,6 +24,7 @@ import { acquireInstance } from './instance.mjs';
 import { sharedSignIn } from './shared-sign-in.mjs';
 import { OnboardingStore } from './onboarding.mjs';
 import { createConnectionRoutes } from './connections.mjs';
+import { ConversationTools } from './conversation-tools.mjs';
 import { CardToolRoutes } from './card-tool-routes.mjs';
 import {AgentCollaboration} from './agent-collaboration.mjs';
 import {WebSearchTools} from './web-search.mjs';
@@ -57,20 +60,21 @@ const key = request => request.headers['idempotency-key'] || null;
 
 export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
   const releaseInstance = acquireInstance(config.directory);
-  try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
+  let agents;
+  try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); agents=new AgentModule(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
   const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
   oauth ||= new OAuthBroker({ store, config, fetchImpl });
   const nativeLinks = new NativeLinkTickets({ store, oauth });
-  const agents = new AgentModule(store);
   const onboarding = new OnboardingStore(store);
   const connections = createConnectionRoutes({store,agents,config,fetchImpl});
   const cardTools = new CardToolRoutes({ store, agents });
+  const conversationTools=new ConversationTools(store,agents);
   const agentTools = new AgentCollaboration({store,agents,config});
   const remoteSettings = new RemoteAgentSettings({store,agents,hosts:agentTools});
   agentTools.remoteSettings=remoteSettings;
   const webTools = new WebSearchTools({config,fetchImpl});
   const spaces = agents.spaces;
-  runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, agentTools, webTools });
+  runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, conversationTools, agentTools, webTools });
   agentTools.setRuns(runs);
   const remoteChat=new RemoteAgentChat({store,agents,hosts:agentTools,runs});
   agentTools.remoteChat=remoteChat;
@@ -133,11 +137,21 @@ export function createApplication({ config = configuration(), store = null, fetc
     },
   });
   const provenanceView=(session,value)=>{
-    if(session.kind!=='api')return value;
-    let result=value;
-    if(Array.isArray(value?.citation_sources)&&!session.scopes.includes('records:read'))result={...result,citation_sources:[],citation_sources_redacted:true};
-    if(value?.memory_sources?.length&&!(session.scopes.includes('space:read')&&session.scopes.includes('records:read')))result={...result,memory_sources:[],memory_sources_redacted:true};
-    return result;
+    if(value?.reply_to_message_id && session.kind==='session'){
+      const quoted=store.db.prepare('SELECT role,text FROM messages WHERE user_id=? AND conversation_id=? AND id=?')
+        .get(session.user_id,value.conversation_id,value.reply_to_message_id);
+      if(quoted)return {...value,reply_to:{message_id:value.reply_to_message_id,role:quoted.role,quote:replyExcerpt(quoted.text)}};
+    }
+    if(session.kind!=='api'||!value)return value;
+    const view={...value};
+    if(!session.scopes.includes('space:read')){
+      if(value.memory_manifest?.length)view.memory_manifest=[];
+      if(value.memory_space_version!=null)view.memory_space_version=null;
+    }
+    if(value.history_sources?.length&&(!session.scopes.includes('records:read')||((value.context_requires_space||value.memory_manifest?.length)&&!session.scopes.includes('space:read'))))Object.assign(view,{history_sources:[],history_sources_redacted:true});
+    if(value.memory_sources?.length&&(!session.scopes.includes('space:read')||!session.scopes.includes('records:read')))Object.assign(view,{memory_sources:[],memory_sources_redacted:true});
+    if(Array.isArray(value.citation_sources)&&!session.scopes.includes('records:read'))Object.assign(view,{citation_sources:[],citation_sources_redacted:true});
+    return view;
   };
   const taskView=(session,task)=>{
     if(session.kind!=='api'||(session.scopes.includes('messages:read')&&session.scopes.includes('records:read')))return task;
@@ -186,7 +200,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -256,6 +270,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     renew();
     const user = session.user_id;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
+    if(await conversationTools.handle(request,response,{path,method,session,json,data,key,cardTools,reauth:()=>store.authenticate(supplied)}))return;
     if(await cardTools.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if(await connections.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if (path === '/auth/link/native/complete' && method === 'POST') { sessionOnly(session); return json(response, 200, nativeLinks.complete(session, await data(request), origin)); }
@@ -384,10 +399,14 @@ export function createApplication({ config = configuration(), store = null, fetc
         if (expected && (!Number.isSafeInteger(input.expected_version) || input.expected_version < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
         if (Object.hasOwn(input, 'include_transcript') && typeof input.include_transcript !== 'boolean') fail(400, 'invalid_feedback_sources', 'Choose whether to include the derived transcript.');
         if (input.include_transcript === true && !expected) fail(400, 'source_version_required', 'Choose the saved transcript version before requesting feedback.');
-        const payload = { record_id: id, ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
-        const run = store.receipt(user, 'feedback:' + id, key(request), payload, () => {
+        const retryID=Object.hasOwn(input,'retry_run_id')?validateID(input.retry_run_id):null;
+        if(retryID&&(!expected||Object.hasOwn(input,'include_transcript')))fail(400,'invalid_feedback_retry','Retry the selected attempt and saved version.');
+        const payload = { record_id: id,...(retryID?{retry_run_id:retryID}:{}), ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
+        const receiptKey=key(request);
+        if(retryID&&(!receiptKey||receiptKey.length>200))fail(400,'idempotency_required','A bounded Idempotency-Key is required.');
+        const run = store.receipt(user, retryID?'feedback-retry:'+retryID:'feedback:'+id, retryID?'retry':receiptKey, payload, () => {
           if (expected && store.getRecord(user, id).record.version !== input.expected_version) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
-          return runs.insert(user, { kind: 'feedback', record_id: id, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
+          return runs.insert(user, { kind: 'feedback', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
         });
         runs.wake(); return json(response, 202, { run });
       }
@@ -422,8 +441,66 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'records:read');
       return await sendAsset(request, response, store.asset(user, validateID(path.split('/')[2])));
     }
-    if (path === '/conversations' && method === 'GET') { scope(session, 'messages:read'); store.transaction(() => store.primaryConversation(user)); return json(response, 200, { conversations: store.db.prepare('SELECT * FROM conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC').all(user) }); }
-    if (path === '/conversations' && method === 'POST') { scope(session, 'messages:write'); const input = await data(request); const conversation = store.receipt(user, 'conversations:create', key(request), input, () => { const value = { id: randomUUID(), user_id: user, title: String(input.title || 'With Tormie').slice(0, 200), updated_at: date(), is_primary: 0 }; store.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,0)').run(value.id, user, value.title, value.updated_at); store.event(user, 'conversation', value.id, value); return value; }); return json(response, 201, { conversation }); }
+    const contexts=agents.contexts;
+    const previewScopes=session.kind==='api'?session.scopes:null;
+    if(path==='/record-work' && method==='GET') {
+      scope(session,'messages:read');scope(session,'records:read');
+      return json(response,200,{work:contexts.work(user,{recordIDs:(url.searchParams.get('record_ids')||'').split(',')},previewScopes)});
+    }
+    if(path==='/conversations/card-context' && method==='GET'){
+      scope(session,'messages:read');scope(session,'records:read');scope(session,'space:read');
+      const query=Object.fromEntries(url.searchParams),agent=query.agent_id??'tormie';
+      // The built-in identity needs no materialized agent row on a passive read.
+      if(agent!=='tormie')agents.resolve(user,agent);
+      const integer=value=>typeof value==='string'&&/^\d+$/.test(value)?Number(value):NaN;
+      const ref={record_id:query.record_id,version:integer(query.version),coordinate:query.coordinate,
+        ...(Object.hasOwn(query,'space_version')?{space_version:integer(query.space_version)}:{})};
+      const {conversation,space,anchor}=contexts.lookupCard(user,agent,ref);
+      return json(response,200,{anchor,conversation,context:conversation?contexts.settings(user,conversation):null,latest_space_version:space.version,latest_configuration_key:configurationHash(space)});
+    }
+    const contextRoute=path.match(/^\/conversations\/([^/]+)\/context$/);
+    if(contextRoute && ['GET','PATCH'].includes(method)){
+      if(method==='PATCH')sessionOnly(session);
+      scope(session,'messages:read');scope(session,'space:read');
+      const id=validateID(contextRoute[1]),conversation=contexts.get(user,id);
+      const context=contexts.settings(user,conversation);
+      if(context.anchor||context.sources.length||context.excluded_sources.length)scope(session,'records:read');
+      if(method==='GET')return json(response,200,{context});
+      const input=await data(request),current=store.authenticate(supplied);
+      sessionOnly(current);
+      if(current.user_id!==user)fail(403,'user_context_mismatch','Your account changed.');
+      return json(response,200,{context:store.receipt(user,'conversations:context:'+id,key(request),input,()=>contexts.replace(user,conversation,input))});
+    }
+    if (path === '/conversations' && method === 'GET') {
+      scope(session,'messages:read');
+      if(url.searchParams.get('view')==='workspace'){
+        scope(session,'records:read');
+        return json(response,200,contexts.workspace(user,Object.fromEntries(url.searchParams),previewScopes));
+      }
+      store.transaction(() => store.primaryConversation(user));
+      const narrow=session.kind==='api'&&!session.scopes.includes('records:read');
+      const conversations=store.db.prepare(`SELECT c.*,x.kind AS context_kind FROM conversations c LEFT JOIN conversation_contexts x
+        ON x.user_id=c.user_id AND x.conversation_id=c.id WHERE c.user_id=? ORDER BY c.updated_at DESC,c.id DESC`).all(user);
+      return json(response,200,{conversations:conversations.map(({context_kind,...row})=>
+        narrow && context_kind==='card'?{...row,title:'Card discussion'}:row)});
+    }
+    if (path === '/conversations' && method === 'POST') {
+      scope(session,'messages:write');const input=await data(request);
+      if(input.sources?.length)scope(session,'records:read');
+      if(Object.hasOwn(input,'space_version'))scope(session,'space:read');
+      const conversation=store.receipt(user,'conversations:create',key(request),input,()=>{
+        const agent=agents.resolve(user,input.agent_id||'tormie');
+        return contexts.topic(user,agent.id,input);
+      });
+      return json(response,201,{conversation});
+    }
+    if(/^\/conversations\/[^/]+$/.test(path) && method==='PATCH'){
+      scope(session,'messages:write');const input=await data(request),id=validateID(path.split('/')[2]);
+      scope(session,'messages:read');
+      const conversation=contexts.get(user,id);
+      if(conversation.anchor || conversation.sources?.length)scope(session,'records:read');
+      return json(response,200,{conversation:store.receipt(user,'conversations:patch:'+id,key(request),input,()=>contexts.patch(user,id,input))});
+    }
     if (/^\/messages\/[^/]+\/reaction$/.test(path) && method === 'PUT') {
       scope(session, 'messages:read'); scope(session, 'messages:write');
       const actor = session.kind === 'session' ? 'user' : 'assistant';
@@ -435,18 +512,55 @@ export function createApplication({ config = configuration(), store = null, fetc
       const message = store.message(store.db.prepare('SELECT * FROM messages WHERE id=? AND user_id=?').get(id,user));
       return json(response,200,{...result,message:provenanceView(session,message)});
     }
+    const inspection=path.match(/^\/messages\/([0-9a-f-]+)\/(memory|inspection)$/i);
+    if(inspection && method==='GET'){
+      scope(session,'messages:read');
+      const id=validateID(inspection[1]);
+      const message=store.message(store.db.prepare('SELECT * FROM messages WHERE user_id=? AND id=?').get(user,id));
+      if(!message)fail(404,'not_found','Message not found.');
+      const refs=contexts.messageEvidence(user,id),conversation=contexts.get(user,message.conversation_id);
+      if(conversation.anchor || conversation.sources?.length || Object.values(refs).some(items=>items.length))scope(session,'records:read');
+      if(inspection[2]==='memory' || message.memory_manifest?.length || message.context_requires_space || refs.memory_sources.length || refs.space_references.length)scope(session,'space:read');
+      if(inspection[2]==='memory'){
+        const items=spaces.historicalMemory(user,message);
+        if(items.some(item=>item.sources?.length))scope(session,'records:read');
+        return json(response,200,{items});
+      }
+      return json(response,200,{message:provenanceView(session,message)});
+    }
     if (path === '/messages' && method === 'GET') {
-      scope(session, 'messages:read');
+      const ceiling=url.searchParams.get('scope_ceiling')?.split(',');
+      const historySession=session.kind==='api'&&ceiling?{...session,scopes:session.scopes.filter(s=>ceiling.includes(s))}:session;
+      scope(historySession, 'messages:read');
       const result=store.listMessages(user,Object.fromEntries(url.searchParams));
-      result.messages=result.messages.map(message=>provenanceView(session,message));
+      result.conversation=contexts.get(user,result.conversation_id);
+      if(session.kind==='api'){
+        if(result.conversation.anchor || result.conversation.sources?.length)scope(historySession,'records:read');
+        for(const message of result.messages){
+          const evidence=contexts.messageEvidence(user,message.id);
+          if(Object.values(evidence).some(refs=>refs.length))scope(historySession,'records:read');
+          if(message.memory_manifest?.length || message.context_requires_space || evidence.memory_sources.length || evidence.space_references.length)scope(historySession,'space:read');
+        }
+      }
+      if(url.searchParams.get('view')==='model_evidence'){
+        const archived=result.messages.map(message=>{
+          const {state}=conversationTools.evidence.inspect(user,message,historySession.kind==='api'?historySession.scopes:undefined);
+          if(state==='eligible')return {...provenanceView(historySession,message),evidence_state:state};
+          const {id,conversation_id,role,created_at,status}=message;
+          return {id,conversation_id,role,created_at,status,text:'',sources:[],evidence_state:state};
+        });
+        return json(response,200,{messages:archived,conversation_id:result.conversation_id,next_cursor:result.next_cursor});
+      }
+      result.work=historySession.kind==='session'||historySession.scopes.includes('records:read')?contexts.work(user,{conversationID:result.conversation_id},historySession.kind==='api'?historySession.scopes:null):[];
+      result.messages=result.messages.map(message=>provenanceView(historySession,message));
       if(session.kind==='session') {
-        const conversation=store.conversation(user,result.conversation_id);
+        const conversation=result.conversation;
         // Active approvals remain reachable even after later queue-full failures.
         // Only completed activity has a recent-history limit; both sets stay owned.
         result.runs=store.db.prepare(`SELECT id FROM runs
-          WHERE user_id=? AND conversation_id=? AND (json_extract(input,'$.tools_authorized')=1 OR json_extract(input,'$.remote_chat')=1)
+          WHERE user_id=? AND conversation_id=?
             AND (status IN ('pending','running','awaiting_approval','waiting_for_agent') OR id IN (
-              SELECT id FROM runs WHERE user_id=? AND conversation_id=? AND (json_extract(input,'$.tools_authorized')=1 OR json_extract(input,'$.remote_chat')=1)
+              SELECT id FROM runs WHERE user_id=? AND conversation_id=?
                 AND status NOT IN ('pending','running','awaiting_approval','waiting_for_agent') ORDER BY created_at DESC,rowid DESC LIMIT 20
             )) ORDER BY created_at DESC,rowid DESC`).all(user,conversation.id,user,conversation.id).map(row=>runs.get(user,row.id));
       }
@@ -454,14 +568,47 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (['/messages', '/agent/run'].includes(path) && method === 'POST') {
       scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false;
-      if (input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
+      if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
+      if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
+      const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
+      if (input.card_context || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
+      if(Object.hasOwn(input,'reply_to_message_id')){scope(session,'messages:read');validateID(input.reply_to_message_id);}
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
         remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input));
         return json(response,201,result);
       }
-      const result = store.receipt(user, 'messages:withrun', key(request), input, () => { const conversation=agents.conversation(user,input.agent_id||'tormie',input.conversation_id); const message = store.insertMessage(user, {...input,conversation_id:conversation.id}); const run = useAI ? runs.insert(user, { kind: 'conversation', agent_id:input.agent_id||'tormie', conversation_id: message.conversation_id, message_id: message.id, sources: message.sources, analyze_images: input.analyze_images === true, allow_reaction: input.allow_reaction === true, tools_authorized: session.kind === 'session' && request.headers['x-tormie-chat-tools'] === '1', builtin_tools_only: input.builtin_tools_only === true, tool_session_hash: session.kind === 'session' ? session.hash : null, tool_origin: origin, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') }) : { id: null, status: 'not_requested' }; return { message, run }; });
+      const result = store.receipt(user, 'messages:withrun', key(request), input, () => {
+        if(!(typeof input.text==='string' && input.text.trim()) && !input.sources?.length) fail(400,'invalid_message','Add a message or choose a source to send.');
+        const agent=agents.resolve(user,input.agent_id||requested?.agent_id||'tormie');
+        let conversation;
+        if(Object.hasOwn(input,'card_context')){
+          const title=String(input.text||'').trim().split(/\n/)[0].slice(0,80)||'Card discussion';
+          conversation=contexts.card(user,agent.id,input.card_context,'card',title,input.sources);
+        } else {
+          conversation=contexts.get(user,agents.conversation(user,agent.id,input.conversation_id).id);
+        }
+        if(Object.hasOwn(input,'context_revision'))contexts.checkRevision(input.context_revision,contexts.state(user,conversation.id).revision);
+        if(conversation.anchor||conversation.sources?.length)scope(session,'records:read');
+        const sources=contexts.sendSources(user,conversation,input.sources);
+        const reply=input.reply_to_message_id?conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,session.kind==='api'?session.scopes:undefined,contexts.state(user,conversation.id)):null;
+        const message=store.insertMessage(user,{...input,sources,conversation_id:conversation.id},'user',reply);
+        const signedIn=session.kind==='session';
+        const canReadSources=signedIn||session.scopes.includes('records:read');
+        const run=useAI?runs.insert(user,{
+          kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,
+          sources:message.sources,reply_to_message_id:input.reply_to_message_id,
+          analyze_images:input.analyze_images===true,allow_reaction:input.allow_reaction===true,
+          tools_authorized:signedIn && request.headers['x-tormie-chat-tools']==='1',builtin_tools_only:input.builtin_tools_only===true,
+          tool_session_hash:signedIn?session.hash:null,tool_origin:origin,include_onboarding:signedIn,
+          include_space:signedIn||session.scopes.includes('space:read'),
+          history_space_authorized:signedIn||session.scopes.includes('space:read'),history_sources_authorized:canReadSources,space_sources_authorized:canReadSources
+        }):{id:null,status:'not_requested'};
+        return {conversation:contexts.get(user,conversation.id),message,run};
+      });
+      if(result.message?.sources?.length||result.conversation?.anchor||result.conversation?.sources?.length)scope(session,'records:read');
+      if(result.run?.space_version!=null)scope(session,'space:read');
       runs.wake(); return json(response, 201, result);
     }
     const toolDecision=path.match(/^\/runs\/([0-9a-f-]+)\/tools\/([0-9a-f-]+)\/decision$/i);
@@ -479,8 +626,8 @@ export function createApplication({ config = configuration(), store = null, fetc
       // Every response includes generated message text, including cancellation.
       // Revision zero is still an explicitly included Agent space snapshot.
       scope(session, 'messages:read');
-      if (Number.isInteger(runInput.space_version)) scope(session, 'space:read');
-      if (row.kind === 'scheduled' || runInput.sources?.length || runInput.context_sources?.length || runInput.space_references?.length) scope(session, 'records:read');
+      if (Number.isInteger(runInput.space_version)||runInput.context_requires_space||runInput.memory_manifest?.length) scope(session, 'space:read');
+      if (row.kind === 'scheduled' || runInput.sources?.length || runInput.context_sources?.length || runInput.conversation_record_sources?.length || runInput.space_references?.length) scope(session, 'records:read');
       if (method === 'GET') return json(response, 200, { run: runs.get(user, id) });
       if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: runs.cancel(user, id) });
     }
@@ -509,13 +656,17 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (path === '/sync' && method === 'GET') {
       scope(session, 'records:read');scope(session, 'messages:read');
       const result=store.sync(user,url.searchParams.get('cursor')||'0',url.searchParams.get('limit'));
-      result.changes=result.changes.map(change=>['message','run'].includes(change.entity)?{...change,data:provenanceView(session,change.data)}:change);
       if(session.kind==='api')result.changes=result.changes.map(change=>{
+        if(change.entity==='message')return {...change,data:provenanceView(session,change.data)};
         if(change.entity!=='run')return change;
         const row=store.db.prepare('SELECT input FROM runs WHERE id=? AND user_id=?').get(change.id,user);
-        if(!(row&&JSON.parse(row.input).tools_authorized)&&!change.data?.tool_requests?.length)return change;
+        const input=row?JSON.parse(row.input):null;
         const data=change.data||{};
-        return {...change,data:{id:change.id,agent_id:data.agent_id,conversation_id:data.conversation_id,status:data.status,tool_activity_redacted:true}};
+        if(input?.tools_authorized||data.tool_requests?.length)
+          return {...change,data:{id:change.id,agent_id:data.agent_id,conversation_id:data.conversation_id,status:data.status,tool_activity_redacted:true}};
+        // Previously stored run changes can predate the provenance flag.
+        const projected=input?.context_requires_space?{...data,context_requires_space:true}:data;
+        return {...change,data:provenanceView(session,projected)};
       });
       // Redaction never changes the page cursor or hides sequence advancement.
       return json(response,200,result);
@@ -538,7 +689,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
   };
   let closed = false;
-  return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, cardTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,trashCleanup,
+  return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,trashCleanup,
     async close() {
       if (closed) return; closed = true; trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
       try { await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
