@@ -94,7 +94,8 @@ test('real Vditor authors explicit mentions with exact ranges and deliberate ind
   const tormie=page.locator('.mention-option[data-id="tormie"]');await tormie.waitFor();await tormie.click();
   await editor.pressSequentially('Read this synthetic note.');
   assert.equal(requests.length,0);
-  await page.locator('[data-action="save-record"]').click();await page.waitForFunction(()=>document.querySelector('[data-action="save-record"]')?.disabled);
+  // Pending is disabled too; wait until the completed empty composer is idle.
+  await page.locator('[data-action="save-record"]').click();await page.waitForFunction(()=>{const button=document.querySelector('[data-action="save-record"]');return button?.disabled&&button.getAttribute('aria-busy')!=='true';});
   assert.equal(requests.length,1);assert.equal(requests[0].recipient_agent_ids[0],'tormie',JSON.stringify(requests));assert.deepEqual(requests[0].mentions[0].range_utf16,[0,7]);assert.match(requests[0].text,/^@Tormie Read this synthetic note\./);
   // A saved recipient remains visible, while selecting a new first mention
   // deliberately replaces that persisted recipient.
@@ -102,7 +103,7 @@ test('real Vditor authors explicit mentions with exact ranges and deliberate ind
   await editor.pressSequentially('Compare ');await editor.pressSequentially('@Tor');await page.locator('.mention-option[data-id="tormie"]').click();
   await page.locator('[data-action="save-record"]').click();assert.equal(requests.length,1);
   await page.locator('[data-action="ask-separately"]').click();await page.locator('[data-action="save-record"]').click();
-  await page.waitForFunction(()=>document.querySelector('[data-action="save-record"]')?.disabled);
+  await page.waitForFunction(()=>{const button=document.querySelector('[data-action="save-record"]');return button?.disabled&&button.getAttribute('aria-busy')!=='true';});
   assert.equal(requests.length,2);assert.equal(requests[1].dispatch_mode,'separate');assert.deepEqual(requests[1].recipient_agent_ids,['pi-reading','tormie']);
   assert.deepEqual(errors,[]);
  } finally {await browser.close();}
@@ -148,7 +149,7 @@ test('source-mode switching preserves exact spacing and every owned contact rema
   await page.locator('.mention-option[data-id="tormie"]').click();
   const start=original.indexOf('@Pi'),expected=original.slice(0,start)+'@Tormie'+original.slice(start+3);
   assert.equal(await source.inputValue(),expected);
-  await page.locator('[data-action="save-record"]').click();await page.waitForFunction(()=>document.querySelector('[data-action="save-record"]')?.disabled);
+  await page.locator('[data-action="save-record"]').click();await page.waitForFunction(()=>{const button=document.querySelector('[data-action="save-record"]');return button?.disabled&&button.getAttribute('aria-busy')!=='true';});
   assert.equal(requests[0].text,expected);assert.deepEqual(requests[0].mentions[0].range_utf16,[start,start+7]);
   await page.locator('[data-action="toggle-quick"]').click();
   for(const [width,height] of [[420,340],[380,280]]) {
@@ -183,14 +184,14 @@ test('recipient pills switch exact rich Markdown without touching repeated liter
   assert.equal(await pill.getAttribute('data-id'),'tormie');
   // Undo is still an editor action; body formatting and original whitespace are
   // not reconstructed through setValue when the selected token changes.
-  await page.locator('[data-action="save-record"]').click();await page.waitForFunction(()=>document.querySelector('[data-action="save-record"]')?.disabled);
+  await page.locator('[data-action="save-record"]').click();await page.waitForFunction(()=>{const button=document.querySelector('[data-action="save-record"]');return button?.disabled&&button.getAttribute('aria-busy')!=='true';});
   assert.equal(requests.length,1);assert.match(requests[0].text,/Literal @Pi stays/);assert.deepEqual(requests[0].recipient_agent_ids,['tormie']);
   assert.deepEqual(requests[0].mentions[0].range_utf16,[14,21]);
   // Persisted recipient has no authored token: switching leaves the draft intact.
   await editor.pressSequentially('**A small next step.**');
   await pill.click();await editor.press('ArrowDown');await editor.press('Enter');
   assert.equal(await page.locator('#capture-routing .mention-recipient-name').innerText(),'Pi');
-  await page.locator('[data-action="save-record"]').click();await page.waitForFunction(()=>document.querySelector('[data-action="save-record"]')?.disabled);
+  await page.locator('[data-action="save-record"]').click();await page.waitForFunction(()=>{const button=document.querySelector('[data-action="save-record"]');return button?.disabled&&button.getAttribute('aria-busy')!=='true';});
   assert.equal(requests.length,2);assert.equal(requests[1].text.trim(),'**A small next step.**');assert.deepEqual(requests[1].mentions,[]);
   await page.locator('[data-action="show-discussion"]').click();
   const reply=page.locator('#reply');await reply.fill('What is one useful next step?');
