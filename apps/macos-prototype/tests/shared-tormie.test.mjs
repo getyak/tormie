@@ -25,7 +25,7 @@ function fixture() {
 function runFixture(f) {
  const record={id:randomUUID(),version:2,text:'Synthetic original. Keep it exact.',cloud:true,syncState:'synced'};f.store.data.records.push(record);
  const thread={id:randomUUID(),recordId:record.id,recordVersion:2,originalText:record.text,messages:[]};f.store.data.threads.push(thread);
- const run={id:randomUUID(),recordId:record.id,recordVersion:2,threadId:thread.id,profile:{id:'tormie',kind:'tormie'},status:'queued',activity:[],artifacts:[],text:'',followup:null,requestText:'Help me think about this note.'};
+ const run={id:randomUUID(),recordId:record.id,recordVersion:2,threadId:thread.id,profile:{id:'tormie',kind:'tormie'},status:'queued',activity:[],artifacts:[],text:'',followup:null,intent:'human',requestText:'Help me think about this note.'};
  thread.messages.push({role:'assistant',runId:run.id,text:''});f.store.data.runs.push(run);return {run,thread,record};
 }
 test('account discovery adds one built-in contact without importing private settings or changing Pi',async()=>{

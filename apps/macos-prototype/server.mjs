@@ -168,7 +168,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
   if (!agent.enabled) throw error('This Agent is paused.');
   const thread = targetThread || findThread(record, agent);
   const replyLanguage=readPreferences(store.data.preferences).replyLanguage;
-  if (mode === 'invite') {
+  if (mode === 'invite' && !input.text) {
     const old = store.data.runs.findLast(run => run.threadId === thread.id);
     if (old && (old.status!=='completed'||(old.replyLanguage||'auto')===replyLanguage)) return old;
     if(old)mode='again';
@@ -183,7 +183,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
   const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id, agentRevision: thread.agentRevision,
     runtimeGeneration: thread.runtimeGeneration||0, kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [], replyLanguage,
     profile: structuredClone(thread.profile || agent), followup, ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {intent: input.text ? 'human' : 'feedback', requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
-  if (agent.kind === 'tormie' && !followup && input.text) thread.messages.push({ id: randomUUID(), role: 'user', text: run.requestText, runId: run.id, at: run.createdAt });
+  if (!followup && input.text) thread.messages.push({ id: randomUUID(), role: 'user', text: run.requestText||input.text, runId: run.id, at: run.createdAt });
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
   thread.messages.push({ id: randomUUID(), role: 'assistant', text: '', runId: run.id, at: run.createdAt });
   store.data.runs.push(run); store.data.receipts[receipt] = run.id; queue.push({ id: run.id, store }); publish();
@@ -513,7 +513,7 @@ async function route(method, path, input, query, context) {
     const authored = Object.hasOwn(input,'recipient_agent_ids') ? authoredRecipients(input.text,input,store.data.agents,{piConnected:host.connected,accountConnected:account.status==='signed_in'}) : null;
     const receipt = String(input.receipt || randomUUID());
     if(!receipt||receipt.length>150)throw error('Use a stable capture identity.');
-    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:existing.text!==input.text)throw error('This send identity was used for another draft.',409); return { recordId: existing.id, state: snapshot() }; }
     const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false };
     store.data.records.unshift(record); if (account.status === 'signed_in') account.queueCapture(record); publish();
@@ -522,7 +522,7 @@ async function route(method, path, input, query, context) {
     for (const agent of store.data.agents.filter(agent => !authored && agent.enabled && input.reception !== 'none' && input.reception !== 'manual')) {
       if (agent.routing === 'all' || (agent.routing === 'tags' && agent.tags.some(tag => recordTags(record.text).has(tag)))) recipients.add(agent.id);
     }
-    for (const id of recipients) { try { admit(record, store.require('agents', id), { receipt: receipt + ':' + id, ...(authored ? {authoredEnvelope:authored.envelope,text:record.text} : {}) }); } catch (failure) { record.receptionIssues ||= []; record.receptionIssues.push({ agentId: id, message: failure.message }); } }
+    for (const id of recipients) { try { admit(record, store.require('agents', id), { receipt: receipt + ':' + id, ...(authored ? {authoredEnvelope:authored.envelope,...(input.capture_intent==='feedback'?{}:{text:record.text})} : {}) }); } catch (failure) { record.receptionIssues ||= []; record.receptionIssues.push({ agentId: id, message: failure.message }); } }
     publish();
     return { recordId: record.id, state: snapshot() };
   }
@@ -635,6 +635,13 @@ async function route(method, path, input, query, context) {
     const ids=authored?.envelope.recipient_agent_ids.length ? authored.envelope.recipient_agent_ids : [thread.agentId];
     const results=ids.map(id=>{const target=id===thread.agentId?thread:findThread(frozen,store.require('agents',id));return admit(frozen,store.require('agents',id),{...input,receipt:input.receipt?input.receipt+':'+id:undefined,...(authored?{authoredEnvelope:authored.envelope}:{})},'followup',target);});
     return { runId: results[0].id, threadId:results[0].threadId, runIds:results.map(x=>x.id), threadIds:results.map(x=>x.threadId), state: snapshot() };
+  }
+  const reconcile=path.match(/^\/api\/runs\/([^/]+)\/reconcile$/);
+  if(method==='POST'&&reconcile){
+    const run=store.require('runs',reconcile[1]);
+    if(run.profile?.kind!=='tormie'||run.status!=='interrupted'||!run.remoteRequest||account.status!=='signed_in'||account.store!==store)throw error('This account request cannot be reconciled.',409);
+    if(store.data.runs.some(r=>r.threadId===run.threadId&&activeStates.has(r.status)))throw error('A request is still in progress.',409);
+    run.status='queued';run.error=null;queue.push({id:run.id,store});publish();void drain();return snapshot();
   }
   const stop = path.match(/^\/api\/runs\/([^/]+)\/cancel$/);
   if (method === 'POST' && stop) { await cancel(store.require('runs', stop[1])); return snapshot(); }

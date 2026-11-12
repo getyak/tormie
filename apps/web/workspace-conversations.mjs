@@ -305,5 +305,5 @@ export function createConversationWorkspace(options) {
     await chat.open({agentID:conversation?.agent_id||agentID});
     assertLive(token);if(value.work)await workView(value.work);
   }
-  return {open,prepareClose:()=>chat?.prepareClose?.(),reference:(...args)=>chat?.reference(...args),refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;chat?.dispose();root.replaceChildren();}};
+  return {open,newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),reference:(...args)=>chat?.reference(...args),refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;chat?.dispose();root.replaceChildren();}};
 }

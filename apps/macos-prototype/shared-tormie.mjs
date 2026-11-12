@@ -82,7 +82,8 @@ export class SharedTormie {
   while(store.data.records.find(item=>item.id===run.recordId)?.syncState!=='synced') {this.assert(store,epoch);if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}const current=store.data.records.find(item=>item.id===run.recordId);if(!current||current.syncState==='conflict'||Date.now()-began>12000)throw fail('Your note is saved on this Mac. Finish syncing it before asking Tormie.');await this.wait();}
   if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}
   // Existing frozen requests predate the intent field and must keep their exact endpoint and payload.
-  const feedback=run.remoteEndpoint ? run.remoteEndpoint.endsWith('/feedback') : !run.remoteRequest && run.intent==='feedback';
+  const human=run.intent ? run.intent==='human' : thread.messages.some(m=>m.runId===run.id&&m.role==='user');
+  const feedback=run.remoteEndpoint ? run.remoteEndpoint.endsWith('/feedback') : !run.remoteRequest && !human;
   if(!run.remoteRequest){
    if(feedback){
     run.remoteEndpoint='records/'+thread.recordId+'/feedback';

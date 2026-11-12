@@ -151,6 +151,7 @@ function updateComposerText(composer,text) {
 function composerRecipients(composer) {return app[composer+'Envelope'].recipient_agent_ids.map(id=>{const item=agent(id);return {id,...item,name:item?.name||app[composer+'Envelope'].mentions.find(value=>value.agent_id===id)?.display||'Unavailable Agent',unavailable:!item||!item.enabled||(item.kind==='tormie'?item.accountSetup?.status!=='ready':!app.state.host.connected)};});}
 function captureSaveLabel() {
   const recipients=composerRecipients('capture');
+  if(agent(app.recipient))return 'Save with brief reply from '+agent(app.recipient).name;
   return recipients.length>1?'Save & ask separately':recipients.length?'Save & ask '+recipients[0].name:app.recipient==='rules'?'Save with rules':'Save only';
 }
 function captureSaveText() {
@@ -271,9 +272,12 @@ function conversationsPage(){
  const row=(location,id,title,caption)=>button('open-directory-row',esc(title)+'<small>'+esc(caption)+'</small>','directory-row','data-key="'+esc(rowKey(app.state,location,id))+'" data-location="'+location+'" data-id="'+esc(id)+'"');
  const local=localRows(app.state,d.filter,d.query).map(r=>row('local',r.id,r.title,'On this Mac'+(r.work?' · '+label(r.work):''))).join('');
  const shared=d.rows.filter(r=>!r.is_primary||d.query||d.filter!=='All').map(r=>row('account',r.id,r.title||'With Tormie','In your account')).join('');
+ const pendingMirrors=app.state.runs.filter(r=>app.state.threads.some(t=>t.id===r.threadId&&t.agentId==='tormie')&&(d.filter==='Needs attention'?['interrupted','failed','awaiting_approval'].includes(r.status):d.filter==='Active'&&active(r))).filter(r=>!d.work.some(w=>w.run_id===r.remoteRunId)&&!d.rows.some(row=>row.id===r.remoteConversationId)).map(r=>row('receipt',r.id,r.followup||'Note work',label(r.status))).join('');
  const work=d.work.filter(w=>d.filter==='Needs attention'?['failed','awaiting_approval'].includes(w.status):d.filter==='Active'&&['running','pending','awaiting_approval'].includes(w.status)).map(w=>row('work',w.run_id,w.text||'Note feedback',label(w.status))).join('');
- const daily=app.state.account.status==='signed_in'&&!d.query&&d.filter==='All'?button('daily-discussion','With Tormie','directory-row'):'';
- return '<section class="full-pane"><h1>Conversations</h1><div class="directory-controls"><input type="search" id="directory-query" aria-label="Search conversations" placeholder="Search conversations" value="'+esc(d.query)+'">'+button('directory-search','Search','subtle')+'<select id="directory-filter" aria-label="Conversation filter">'+['All','Active','Needs attention','Archived'].map(f=>'<option '+(f===d.filter?'selected':'')+'>'+f+'</option>').join('')+'</select></div>'+daily+shared+local+work+(d.cursor?button('directory-more','More conversations'):'')+(d.error?'<p role="alert">'+esc(d.error)+'</p>'+button('directory-search','Try again'):'')+'</section>';
+ const accountPage=app.state.account.status==='signed_in';
+ const topic=accountPage&&app.state.account.capabilities?.conversation_context_management?button('new-topic','New conversation','subtle'):'';
+ const daily=accountPage&&!d.query&&d.filter==='All'?button('daily-discussion','With Tormie','directory-row'):'';
+ return '<section class="full-pane"><h1>Conversations</h1><div class="directory-controls"><input type="search" id="directory-query" aria-label="Search conversations" placeholder="Search conversations" value="'+esc(d.query)+'">'+button('directory-search','Search','subtle')+'<select id="directory-filter" aria-label="Conversation filter">'+['All','Active','Needs attention','Archived'].map(f=>'<option '+(f===d.filter?'selected':'')+'>'+f+'</option>').join('')+'</select>'+topic+'</div>'+daily+shared+local+work+pendingMirrors+(d.cursor?button('directory-more','More conversations'):'')+(d.error?'<p role="alert">'+esc(d.error)+'</p>'+button('directory-search','Try again'):'')+'</section>';
 }
 function assistantSettings(){
  const nav=(page,title)=>button('nav',title,'directory-row','data-page="'+page+'"');
@@ -397,7 +401,7 @@ function restoreRecordScroll() {
 
 function captureMarkup(){
   const formats=[['heading','Heading'],['bold','Bold'],['list','List'],['task','To-do'],['quote','Quote'],['code','Code'],['table','Table']];
-  return `<div class="capture"><div id="capture-slot"></div><div class="capture-footer"><div class="format-menu" ${app.formatting?'':'hidden'}>${formats.map(([kind,name])=>`<button data-action="format-note" data-format="${kind}">${name}</button>`).join('')}</div><div class="capture-tools" role="toolbar" aria-label="Note tools">${iconButton('insert-tag','hash','Add a tag')}${app.state.account.status==='signed_in'?iconButton('shared-capture','image','Photos, voice and full note'):''}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">${icon('code',18)}</button><button class="icon-button" data-action="insert-mention" aria-label="Choose an Agent with @" title="Choose an Agent with @"><span aria-hidden="true">@</span></button></div>${captureSearchMarkup()}<div id="capture-routing">${routingMarkup('capture')}</div><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ${app.recipient==='rules'?'selected':''}>Use my rules</option><option value="none" ${app.recipient==='none'?'selected':''}>Save only</option>${app.recipient==='mentions'?'<option value="mentions" selected>Selected Agents</option>':''}${app.state.agents.map(item=>`<option value="${esc(item.id)}" ${app.recipient===item.id?'selected':''}>Ask ${esc(item.name)}</option>`).join('')}</select><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${captureSaveMarkup()}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div>`;
+  return `<div class="capture"><div id="capture-slot"></div><div class="capture-footer"><div class="format-menu" ${app.formatting?'':'hidden'}>${formats.map(([kind,name])=>`<button data-action="format-note" data-format="${kind}">${name}</button>`).join('')}</div><div class="capture-tools" role="toolbar" aria-label="Note tools">${iconButton('insert-tag','hash','Add a tag')}${app.state.account.status==='signed_in'?iconButton('shared-capture','image','Photos, voice and full note'):''}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">${icon('code',18)}</button><button class="icon-button" data-action="insert-mention" aria-label="Choose an Agent with @" title="Choose an Agent with @"><span aria-hidden="true">@</span></button></div>${captureSearchMarkup()}<div id="capture-routing">${routingMarkup('capture')}</div><select id="capture-recipient" aria-label="Agent for new record"><option value="rules" ${app.recipient==='rules'?'selected':''}>Use my rules</option><option value="none" ${app.recipient==='none'?'selected':''}>Save only</option>${app.recipient==='mentions'?'<option value="mentions" selected>Selected Agents</option>':''}${app.state.agents.map(item=>`<option value="${esc(item.id)}" ${app.recipient===item.id?'selected':''}>Brief reply · ${esc(item.name)}</option>`).join('')}</select><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${captureSaveMarkup()}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div>`;
 }
 function captureSearchMarkup(){return `<div class="search" role="search">${icon('search',15)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:'<kbd aria-hidden="true">⌘ K</kbd>'}</div>`;}
 function displayedRecords(){
@@ -428,7 +432,7 @@ function messageMarkup(message, thread) {
   const approvalMarkup = approval ? '<div class="cap-pending-call"><p><strong>' + esc(approval.connectionName) + '</strong> · ' + esc(approval.name) + '</p><button class="button primary" data-cap-action="review-tool" data-run-id="' + run.id + '" data-request-id="' + approval.id + '">Review tool call</button><p class="small muted">Waiting for your decision. This tool call has not been sent.</p></div>' : '';
   const memory = run?.memorySources?.length ? '<button class="text-button" data-action="account-memory-sources" data-run-id="'+run.id+'">Account Memory · '+run.memorySources.length+' sources</button>' : run?.memorySourcesRedacted ? '<p class="small muted">Account Memory sources are unavailable in this session.</p>' : '';
   const details = run ? '<details class="message-details" data-keep="message-details-'+esc(run.id)+'"><summary id="discussion-details-'+esc(run.id)+'">Details'+icon('right',12)+'</summary><div>'+accountVersion+memory+serviceReceipts(run)+activityMarkup(run)+'</div></details>' : '';
-  return '<article class="message" aria-label="Reply from '+esc(author?.name||'Agent')+'" data-reply-run="'+esc(message.runId||'')+'"><div class="message-head"><time>'+esc(label(run?.status)||'Reply')+' · '+time(message.at)+'</time></div>'+status+approvalMarkup+'<div class="markdown">'+(message.text?markdown(message.text):active(run)?'<p class="muted small">'+esc(author?.name||'The Agent')+' has this record. Its reply will appear here.</p>':'')+'</div>'+(run?.error?'<div class="notice error">'+esc(run.error)+'</div>':'')+(run?.status==='cancelled'?'<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>':'')+(run?.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+file.id+'"><span class="file-icon">'+icon('file',24)+'</span><div><strong>'+esc(file.name)+'</strong><span>Saved in '+esc(file.workspaceLabel)+'</span></div><span class="arrow">'+icon('open',17)+'</span></button>').join('')+details+'</article>';
+  return '<article class="message" aria-label="Reply from '+esc(author?.name||'Agent')+'" data-reply-run="'+esc(message.runId||'')+'"><div class="message-head"><time>'+esc(label(run?.status)||'Reply')+' · '+time(message.at)+'</time></div>'+status+approvalMarkup+'<div class="markdown">'+(message.text?markdown(message.text):active(run)?'<p class="muted small">'+esc(author?.name||'The Agent')+' has this record. Its reply will appear here.</p>':'')+'</div>'+(run?.error?'<div class="notice error">'+esc(run.error)+(author?.kind==='tormie'&&run.status==='interrupted'&&run.remoteRequest?button('reconcile-account','Check original request','subtle','data-id="'+esc(run.id)+'"'):'')+'</div>':'')+(run?.status==='cancelled'?'<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>':'')+(run?.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+file.id+'"><span class="file-icon">'+icon('file',24)+'</span><div><strong>'+esc(file.name)+'</strong><span>Saved in '+esc(file.workspaceLabel)+'</span></div><span class="arrow">'+icon('open',17)+'</span></button>').join('')+details+'</article>';
 }
 
 function serviceReceipts(run) {
@@ -880,6 +884,7 @@ document.addEventListener('input', event => {
   if (input.dataset.setup) { app.setup[input.dataset.setup] = input.value; if (input.dataset.setup === 'name') { $('#preview-name').textContent = input.value || 'Pi'; $('#agent-form [type=submit]').textContent = app.setup.agentId ? 'Save setup' : 'Create ' + (input.value || 'Pi'); $('#agent-form [type=submit]').disabled = !input.value.trim(); } }
 });
 document.addEventListener('change', event => {
+  if(event.target.id==='directory-filter'){directory.filter=event.target.value;void loadDirectory();return;}
   const input = event.target;
   if(input.id==='reply-language'){void saveReplyLanguage(input.value);return;}
   if (input.closest?.('#cap-abilities-form')) { rememberAbilities(); render(); return; }
@@ -953,14 +958,16 @@ document.addEventListener('click', async event => {
     if(action==='nav'&&control.dataset.page==='conversations'){app.page='conversations';await loadDirectory();return;}
     if(action==='directory-search'){directory.query=$('#directory-query').value;await loadDirectory();return;}
     if(action==='directory-more'){await loadDirectory(true);return;}
+    if(action==='new-topic'){const workspace=await openAccountWorkspace('conversation',{daily:true});await workspace?.newTopic();return;}
     if(action==='daily-discussion'){await openAccountWorkspace('conversation',{daily:true});return;}
     if(action==='discuss-card'){const item=findRecord(control.dataset.id);if(item)await accountWorkspace().reference(cardSource(item));return;}
     if(action==='open-directory-row'){
      const {id,location,key}=control.dataset;if(key!==rowKey(app.state,location,id))return;
      if(location==='account'){await openAccountWorkspace('conversation',{conversationID:id});return;}
      if(location==='work'){const work=directory.work.find(w=>w.run_id===id);if(work)await openAccountWorkspace('conversation',{card:{record_id:work.record_id,version:work.version},agentID:work.agent_id,work});return;}
-     const thread=app.state.threads.find(t=>t.id===id);if(!thread)return;
-     app.selectedRecord=thread.recordId;app.selectedThread=id;app.selectedItem=findRecord(thread.recordId)||null;
+     const threadID=location==='receipt'?app.state.runs.find(r=>r.id===id)?.threadId:id;
+     const thread=app.state.threads.find(t=>t.id===threadID);if(!thread)return;
+     app.selectedRecord=thread.recordId;app.selectedThread=thread.id;app.selectedItem=findRecord(thread.recordId)||null;
      if(!app.selectedItem){try{app.selectedItem=(await api('records/'+thread.recordId+'/card?version='+thread.recordVersion)).record;}catch{if(key!==rowKey(app.state,location,id))return;}}
      app.page='records';app.hideInspector=false;render();return;
     }
@@ -1020,6 +1027,7 @@ document.addEventListener('click', async event => {
     if (action === 'refresh-tormie') { app.state=await api('agents/tormie/refresh',{}); render(); }
     if (action === 'ask-again') await inviteAgent(currentThread().agentId, true);
     if (action === 'stop') { app.state = await api('runs/' + control.dataset.id + '/cancel', {}); render(); }
+    if(action==='reconcile-account'){app.state=await api('runs/'+control.dataset.id+'/reconcile',{});render();return;}
     if(action==='archive-local'){const t=currentThread();app.state=await api('threads/'+t.id+'/archive',{archived:!t.archived});render();return;}
     if(action==='fresh-context'){
       const t=currentThread(),a=agent(t.agentId);
@@ -1037,7 +1045,7 @@ document.addEventListener('click', async event => {
       const key=JSON.stringify([app.state.workspaceKey,submitted,envelope,reception]);
       if(app.captureSend?.key!==key)app.captureSend={key,receipt:crypto.randomUUID()};
       app.busy=true;
-      try { const result = await api('records', {text:submitted,receipt:app.captureSend.receipt,idempotency_key:app.captureSend.receipt,reception,agentIds:envelope.recipient_agent_ids,...(reception==='rules'?{}:envelope)}); app.state=result.state;app.selectedRecord=result.recordId;app.selectedThread=null;const latestDraft=captureEditor.read()??app.capture;if(latestDraft===submitted&&JSON.stringify(app.captureEnvelope)===signature){captureEditor.clear();app.capture='';app.captureEnvelope={...envelope,mentions:[]};app.captureSend=null;}else updateComposerText('capture',latestDraft);app.mentionQuery=null;app.hideInspector=true;void refreshView();if(latestDraft===submitted)toast(app.state.account.status==='signed_in'?'Original saved. Syncing with your account.':'Original saved on this Mac.'); } finally {app.busy=false;render();}
+      try { const result = await api('records', {text:submitted,receipt:app.captureSend.receipt,idempotency_key:app.captureSend.receipt,reception,...(agent(app.recipient)?{capture_intent:'feedback'}:{}),agentIds:envelope.recipient_agent_ids,...(reception==='rules'?{}:envelope)}); app.state=result.state;app.selectedRecord=result.recordId;app.selectedThread=null;const latestDraft=captureEditor.read()??app.capture;if(latestDraft===submitted&&JSON.stringify(app.captureEnvelope)===signature){captureEditor.clear();app.capture='';app.captureEnvelope={...envelope,mentions:[]};app.captureSend=null;}else updateComposerText('capture',latestDraft);app.mentionQuery=null;app.hideInspector=true;void refreshView();if(latestDraft===submitted)toast(app.state.account.status==='signed_in'?'Original saved. Syncing with your account.':'Original saved on this Mac.'); } finally {app.busy=false;render();}
     }
     if (action === 'send-reply') {
       const thread=currentThread();if(!thread||thread.requiresNewConversation||!app.reply.trim()||app.busy||active(runForThread(thread.id)))return;
@@ -1259,5 +1267,3 @@ try { const bootstrap = await api('account/status'); await adoptWorkspace(bootst
 catch (failure) { $('#app').innerHTML = '<div class="loading">' + esc(failure.message) + '</div>'; }
 
 window.addEventListener('tormie-reminder-open',event=>{if(app.state?.account?.status==='signed_in')void openAccountWorkspace('records',{source:event.detail});});
-
-document.addEventListener('change',event=>{if(event.target.id==='directory-filter'){directory.filter=event.target.value;void loadDirectory();}});
