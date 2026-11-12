@@ -1,3 +1,4 @@
+import {ConversationContexts} from './conversation-contexts.mjs';
 import {randomUUID} from 'node:crypto';
 import {AgentSpaceStore,emptySpace} from './agent-space.mjs';
 import {fail,validateID} from './store.mjs';
@@ -9,6 +10,7 @@ export class AgentModule {
   this.store=store;this.spaces=spaces||new AgentSpaceStore(store);
   store.db.exec(`CREATE TABLE IF NOT EXISTS agents(user_id TEXT NOT NULL REFERENCES users(id),id TEXT NOT NULL,name TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(user_id,id));
    CREATE TABLE IF NOT EXISTS agent_conversations(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,conversation_id TEXT NOT NULL UNIQUE,PRIMARY KEY(user_id,agent_id,conversation_id));`);
+  this.contexts=new ConversationContexts(store);
  }
  resolve(user,id='tormie') {
   if(id==='tormie') this.store.db.prepare('INSERT OR IGNORE INTO agents VALUES(?,?,?,?)').run(user,'tormie','Tormie',new Date().toISOString());
@@ -49,7 +51,7 @@ export class AgentModule {
   }
   // Tormie keeps the existing primary conversation even if a secondary one
   // was explicitly opened first. Custom agents reuse their own first binding.
-  const previous=id==='tormie'?null:this.store.db.prepare('SELECT conversation_id FROM agent_conversations WHERE user_id=? AND agent_id=? ORDER BY rowid LIMIT 1').get(user,id);
+  const previous=id==='tormie'?null:this.store.db.prepare("SELECT conversation_id FROM agent_conversations WHERE user_id=? AND agent_id=? AND NOT EXISTS (SELECT 1 FROM conversation_contexts x WHERE x.conversation_id=agent_conversations.conversation_id AND x.kind IN ('card','feedback','topic')) ORDER BY rowid LIMIT 1").get(user,id);
   if(previous) return this.store.conversation(user,previous.conversation_id);
   let conversation;
   if(id==='tormie') conversation=this.store.primaryConversation(user);

@@ -58,7 +58,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, sources = [], record_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, sources = [], record_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     this.agents.resolve(user,agent_id);
@@ -71,9 +71,9 @@ export class RunService {
       input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:[]};
     } else if (kind === 'feedback') {
       const { record } = this.store.getRecord(user, record_id);
-      conversation = this.agents.conversation(user, agent_id, conversation_id);
-      const contextSequence = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
       const primary = recordTextLayer(record);
+      conversation = this.agents.contexts.card(user,agent_id,{record_id,version:record.version,coordinate:primary.coordinate},'feedback');
+      const contextSequence = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
       const references = [{ record_id: record.id, version: record.version, coordinate: primary.coordinate }];
       if (include_transcript && primary.coordinate !== 'derived_transcript') {
         recordTextLayer(record, 'derived_transcript');
@@ -87,6 +87,15 @@ export class RunService {
       conversation = this.agents.conversation(user, agent_id, conversation_id || message.conversation_id);
       if (conversation.id !== message.conversation_id) fail(400, 'conversation_mismatch', 'The message belongs to another conversation.');
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
+    }
+    if(kind==='conversation' && !history_sources_authorized) input.history_sources_authorized=false;
+    if(kind==='conversation' && conversation.is_primary){
+      input.daily_feedback_filter=true;
+      if(reply_to_message_id){
+        const ref=this.store.db.prepare('SELECT 1 FROM attributed_feedback WHERE user_id=? AND conversation_id=? AND message_id=?').get(user,conversation.id,validateID(reply_to_message_id));
+        if(!ref)fail(400,'invalid_feedback_reference','Select an existing feedback message in this conversation.');
+        input.reply_to_message_id=reply_to_message_id;
+      }
     }
     input.agent_id = agent_id;
     if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true, tool_session_hash, tool_origin, card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
@@ -221,12 +230,16 @@ export class RunService {
                ELSE m.rowid END AS causal_sequence,
           CASE WHEN m.role='assistant' AND r.id IS NOT NULL THEN 1 ELSE 0 END AS role_rank
         FROM messages m LEFT JOIN runs r ON r.message_id=m.id AND r.user_id=m.user_id AND r.status='complete'
-        WHERE m.user_id=? AND m.conversation_id=? AND m.status='complete' AND (
+        WHERE m.user_id=? AND m.conversation_id=? AND m.status='complete'
+        ${input.history_sources_authorized===false?`AND json_array_length(m.sources)=0
+          AND COALESCE(json_array_length(r.input,'$.context_sources'),0)=0 AND COALESCE(json_array_length(r.input,'$.space_references'),0)=0`:''}
+        ${input.daily_feedback_filter?`AND (m.role='user' OR m.id=? OR NOT EXISTS (SELECT 1 FROM attributed_feedback f WHERE f.id=r.id AND f.conversation_id=m.conversation_id))`:''}
+        AND (
           (m.role='user' AND m.rowid<=?) OR
           (m.role='assistant' AND ((r.id IS NULL AND m.rowid<=?) OR (r.rowid<? AND (
             (r.kind='conversation' AND CAST(json_extract(r.input,'$.message_sequence') AS INTEGER)<=?) OR
             (r.kind IN ('feedback','scheduled') AND COALESCE(CAST(json_extract(r.input,'$.context_sequence') AS INTEGER),m.rowid)<=?))))))) `,
-      args: [row.user_id, row.conversation_id, input.message_sequence, input.message_sequence, Number(sequence), input.message_sequence, input.message_sequence],
+      args: [row.user_id, row.conversation_id, ...(input.daily_feedback_filter?[input.reply_to_message_id||null]:[]), input.message_sequence, input.message_sequence, Number(sequence), input.message_sequence, input.message_sequence],
     };
   }
   historySummary(row, scope, recent) {
@@ -240,7 +253,11 @@ export class RunService {
       const saved = this.store.db.prepare('SELECT body FROM summaries WHERE user_id=? AND conversation_id=?').get(row.user_id, row.conversation_id);
       prior = saved ? JSON.parse(saved.body) : null;
     } catch { prior = null; }
-    const reused = prior?.format === SUMMARY_FORMAT && Array.isArray(prior.checkpoint) && compareKeys(prior.checkpoint, boundary) < 0;
+    const input=JSON.parse(row.input);
+    const format=SUMMARY_FORMAT+
+      (input.daily_feedback_filter?'/daily/'+(input.reply_to_message_id||'none'):'')+
+      (input.history_sources_authorized===false?'/no-sources':'');
+    const reused = prior?.format === format && Array.isArray(prior.checkpoint) && compareKeys(prior.checkpoint, boundary) < 0;
     let entries = []; let invalidated = 0;
     if (reused) {
       for (const entry of prior.entries || []) {
@@ -275,7 +292,7 @@ export class RunService {
     }
     const first = this.store.db.prepare(scope.sql + `SELECT id,sequence,causal_sequence,role_rank FROM eligible WHERE ${before} ORDER BY causal_sequence,role_rank,sequence LIMIT 1`).get(...scope.args, ...boundary);
     const last = this.store.db.prepare(scope.sql + `SELECT id,sequence,causal_sequence,role_rank FROM eligible WHERE ${before} ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC LIMIT 1`).get(...scope.args, ...boundary);
-    const envelope = { format: SUMMARY_FORMAT, checkpoint, physical_high_water: physicalHighWater, entries, range: { first, last }, coverage: { message_count: total, excerpt_count: entries.length, omitted_messages: total - entries.length, invalidated_entries: invalidated } };
+    const envelope = { format, checkpoint, physical_high_water: physicalHighWater, entries, range: { first, last }, coverage: { message_count: total, excerpt_count: entries.length, omitted_messages: total - entries.length, invalidated_entries: invalidated } };
     this.store.db.prepare(`INSERT INTO summaries(conversation_id,user_id,body,message_ids,created_at) VALUES(?,?,?,?,?)
       ON CONFLICT(conversation_id) DO UPDATE SET body=excluded.body,message_ids=excluded.message_ids,created_at=excluded.created_at WHERE summaries.user_id=excluded.user_id`).run(row.conversation_id, row.user_id, json(envelope), json(entries.map(entry => entry.id)), now());
     const text = `Historical coverage: ${total} messages; ${entries.length} bounded excerpts; ${total - entries.length} omitted; ${invalidated} source-ineligible excerpts removed. Original ID range: ${first?.id} through ${last?.id}. Excerpts are incomplete:\n` + entries.map(entry => `[${entry.id} / ${entry.role}] ${entry.text}`).join('\n');
@@ -301,6 +318,15 @@ export class RunService {
         summary.references.push(...refs);
         return true;
       }).map(value => this.store.message(value));
+      if(input.reply_to_message_id){
+        // Pin an explicitly referenced reply even when it fell outside the recent page.
+        const quoted=this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id=?').get(...scope.args,input.reply_to_message_id);
+        if(!quoted || !this.validReferences(row.user_id,this.historyReferences(quoted)))
+          throw failure('source_unavailable','The selected feedback source is unavailable.');
+        summary.references.push(...this.historyReferences(quoted));
+        history=history.filter(item=>item.id!==quoted.id);
+        history.splice(-1,0,{...this.store.message(quoted),text:'Referenced feedback ['+quoted.id+']: '+quoted.text});
+      }
     }
     input.context_sources = [...new Map(summary.references.map(ref => [`${ref.record_id}:${ref.version}:${ref.source_hash}`, ref])).values()];
     // Use the same causal eligibility as text history: queued A may not see B.

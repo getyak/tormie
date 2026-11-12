@@ -158,7 +158,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, chat_tools: true, card_tools: true, onboarding: true, mcp_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { conversation_contexts: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, chat_tools: true, card_tools: true, onboarding: true, mcp_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -358,8 +358,34 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'records:read');
       return await sendAsset(request, response, store.asset(user, validateID(path.split('/')[2])));
     }
-    if (path === '/conversations' && method === 'GET') { scope(session, 'messages:read'); store.transaction(() => store.primaryConversation(user)); return json(response, 200, { conversations: store.db.prepare('SELECT * FROM conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC').all(user) }); }
-    if (path === '/conversations' && method === 'POST') { scope(session, 'messages:write'); const input = await data(request); const conversation = store.receipt(user, 'conversations:create', key(request), input, () => { const value = { id: randomUUID(), user_id: user, title: String(input.title || 'With Tormie').slice(0, 200), updated_at: date(), is_primary: 0 }; store.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,0)').run(value.id, user, value.title, value.updated_at); store.event(user, 'conversation', value.id, value); return value; }); return json(response, 201, { conversation }); }
+    const contexts=agents.contexts;
+    if(path==='/record-work' && method==='GET') {
+      scope(session,'messages:read');scope(session,'records:read');
+      return json(response,200,{work:contexts.work(user,{recordIDs:(url.searchParams.get('record_ids')||'').split(',')})});
+    }
+    if (path === '/conversations' && method === 'GET') {
+      scope(session,'messages:read');
+      if(url.searchParams.get('view')==='workspace'){
+        scope(session,'records:read');
+        return json(response,200,contexts.workspace(user,Object.fromEntries(url.searchParams)));
+      }
+      store.transaction(() => store.primaryConversation(user));
+      return json(response,200,{conversations:store.db.prepare('SELECT * FROM conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC').all(user)});
+    }
+    if (path === '/conversations' && method === 'POST') {
+      scope(session,'messages:write');const input=await data(request);
+      if(input.sources?.length)scope(session,'records:read');
+      const conversation=store.receipt(user,'conversations:create',key(request),input,()=>{
+        const agent=agents.resolve(user,input.agent_id||'tormie');
+        return contexts.topic(user,agent.id,input);
+      });
+      return json(response,201,{conversation});
+    }
+    if(/^\/conversations\/[^/]+$/.test(path) && method==='PATCH'){
+      scope(session,'messages:write');const input=await data(request),id=validateID(path.split('/')[2]);
+      if(contexts.get(user,id).sources?.length)scope(session,'records:read');
+      return json(response,200,{conversation:store.receipt(user,'conversations:patch:'+id,key(request),input,()=>contexts.patch(user,id,input))});
+    }
     if (/^\/messages\/[^/]+\/reaction$/.test(path) && method === 'PUT') {
       scope(session, 'messages:read'); scope(session, 'messages:write');
       const actor = session.kind === 'session' ? 'user' : 'assistant';
@@ -374,15 +400,18 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (path === '/messages' && method === 'GET') {
       scope(session, 'messages:read');
       const result=store.listMessages(user,Object.fromEntries(url.searchParams));
+      result.conversation=contexts.get(user,result.conversation_id);
+      if(result.conversation.anchor || result.conversation.sources?.length || result.messages.some(m=>m.sources?.length))scope(session,'records:read');
+      result.work=session.kind==='session'||session.scopes.includes('records:read')?contexts.work(user,{conversationID:result.conversation_id}):[];
       result.messages=result.messages.map(message=>provenanceView(session,message));
       if(session.kind==='session') {
-        const conversation=store.conversation(user,result.conversation_id);
+        const conversation=result.conversation;
         // Active approvals remain reachable even after later queue-full failures.
         // Only completed activity has a recent-history limit; both sets stay owned.
         result.runs=store.db.prepare(`SELECT id FROM runs
-          WHERE user_id=? AND conversation_id=? AND json_extract(input,'$.tools_authorized')=1
+          WHERE user_id=? AND conversation_id=?
             AND (status IN ('pending','running','awaiting_approval') OR id IN (
-              SELECT id FROM runs WHERE user_id=? AND conversation_id=? AND json_extract(input,'$.tools_authorized')=1
+              SELECT id FROM runs WHERE user_id=? AND conversation_id=?
                 AND status NOT IN ('pending','running','awaiting_approval') ORDER BY created_at DESC,rowid DESC LIMIT 20
             )) ORDER BY created_at DESC,rowid DESC`).all(user,conversation.id,user,conversation.id).map(row=>runs.get(user,row.id));
       }
@@ -390,9 +419,35 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if (['/messages', '/agent/run'].includes(path) && method === 'POST') {
       scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false;
-      if (input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
+      if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
+      const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
+      if (input.card_context || input.reply_to_message_id || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
-      const result = store.receipt(user, 'messages:withrun', key(request), input, () => { const conversation=agents.conversation(user,input.agent_id||'tormie',input.conversation_id); const message = store.insertMessage(user, {...input,conversation_id:conversation.id}); const run = useAI ? runs.insert(user, { kind: 'conversation', agent_id:input.agent_id||'tormie', conversation_id: message.conversation_id, message_id: message.id, sources: message.sources, analyze_images: input.analyze_images === true, allow_reaction: input.allow_reaction === true, tools_authorized: session.kind === 'session' && request.headers['x-tormie-chat-tools'] === '1', tool_session_hash: session.kind === 'session' ? session.hash : null, tool_origin: origin, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') }) : { id: null, status: 'not_requested' }; return { message, run }; });
+      const result = store.receipt(user, 'messages:withrun', key(request), input, () => {
+        if(!(typeof input.text==='string' && input.text.trim()) && !input.sources?.length) fail(400,'invalid_message','Add a message or choose a source to send.');
+        const agent=agents.resolve(user,input.agent_id||requested?.agent_id||'tormie');
+        let conversation;
+        if(Object.hasOwn(input,'card_context')){
+          const title=String(input.text||'').trim().split(/\n/)[0].slice(0,80)||'Card discussion';
+          conversation=contexts.card(user,agent.id,input.card_context,'card',title);
+        } else {
+          conversation=contexts.get(user,agents.conversation(user,agent.id,input.conversation_id).id);
+        }
+        const sources=contexts.sendSources(user,conversation,input.sources);
+        const message=store.insertMessage(user,{...input,sources,conversation_id:conversation.id});
+        const signedIn=session.kind==='session';
+        const canReadSources=signedIn||session.scopes.includes('records:read');
+        const run=useAI?runs.insert(user,{
+          kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,
+          sources:message.sources,reply_to_message_id:input.reply_to_message_id,
+          analyze_images:input.analyze_images===true,allow_reaction:input.allow_reaction===true,
+          tools_authorized:signedIn && request.headers['x-tormie-chat-tools']==='1',
+          tool_session_hash:signedIn?session.hash:null,tool_origin:origin,include_onboarding:signedIn,
+          include_space:signedIn||session.scopes.includes('space:read'),
+          history_sources_authorized:canReadSources,space_sources_authorized:canReadSources
+        }):{id:null,status:'not_requested'};
+        return {conversation:contexts.get(user,conversation.id),message,run};
+      });
       runs.wake(); return json(response, 201, result);
     }
     const toolDecision=path.match(/^\/runs\/([0-9a-f-]+)\/tools\/([0-9a-f-]+)\/decision$/i);
