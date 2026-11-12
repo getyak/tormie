@@ -132,7 +132,7 @@ test('React rich replies render many trusted inline cards and lazily preview the
   await page.locator('#chatInput').fill('Synthetic next draft'); await links.first().focus();
   const preview = page.getByRole('dialog', { name: 'Cited card', exact: true });
   await preview.getByText('Synthetic immutable saved text.', { exact: true }).waitFor();
-  assert.deepEqual(reads, [{ name: 'tormie_notes_read', arguments: { ...ref, offset: 0, length: 3000 }, scope: { kind: 'selected', refs: [ref] } }]);
+  assert.deepEqual(reads, [{ name: 'tormie_notes_read', arguments: { ...ref, offset: 0, length: 3000 }, scope: { kind: 'selected', refs: [{ record_id: ref.record_id, version: ref.version }] } }]);
   if (process.env.TORMIE_UI_EVIDENCE_DIR) await page.screenshot({ path: require('node:path').join(process.env.TORMIE_UI_EVIDENCE_DIR, 'web-inline-card-citation.png'), animations: 'disabled' });
   await preview.getByRole('button', { name: 'Open cited version', exact: true }).click();
   await page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();

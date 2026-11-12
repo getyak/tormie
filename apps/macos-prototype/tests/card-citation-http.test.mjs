@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync, copyFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { CardToolRoutes } from '../../../server/card-tool-routes.mjs';
 
 test('Mac exact-source route preserves layers, hashes and real tool length, rejecting stale-account results',{timeout:20000},async t=>{
   const directory=mkdtempSync(join(tmpdir(),'tormie-citation-http-'));
@@ -23,6 +24,8 @@ test('Mac exact-source route preserves layers, hashes and real tool length, reje
     else if(path.endsWith('/records'))result={records:[],total:0};
     else if(path.endsWith('/sync'))result={changes:[],cursor:'0',has_more:false};
     else if(path.endsWith('/card-tools/call')){
+      try { CardToolRoutes.prototype.scope.call({store:{validateSources:()=>[]}},user.id,input.scope); }
+      catch(error) { res.writeHead(error.status||400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:error.message,code:error.code}));return; }
       calls.push(input);if(hold){waitForRead();await waiting;}
       result={result:{ref,coordinate:ref.coordinate,text:'SYNTHETIC_SOURCE_EXCERPT',range_codepoints:[3,27],total_codepoints:27,next_offset:null}};
     }else{res.writeHead(404);res.end('{}');return;}
@@ -44,7 +47,7 @@ test('Mac exact-source route preserves layers, hashes and real tool length, reje
   const login=await request('account/login',{email:user.email,password:'synthetic-password'});assert.equal(login.status,200);
   const owner=await account();assert.equal(owner.status,'signed_in');
   const read=await request('research/read',{...ref,offset:3,length:1600},owner);assert.equal(read.status,200);
-  assert.deepEqual(calls[0],{name:'tormie_notes_read',arguments:{...ref,offset:3,length:1600},scope:{kind:'selected',refs:[ref]}});
+  assert.deepEqual(calls[0],{name:'tormie_notes_read',arguments:{...ref,offset:3,length:1600},scope:{kind:'selected',refs:[{record_id:ref.record_id,version:ref.version}]}});
   assert.equal(Object.hasOwn(calls[0].arguments,'max_chars'),false);
   for(const invalid of [{...ref,length:2001},{...ref,coordinate:'unknown'},{...ref,version:0},{...ref,offset:-1}])assert.equal((await request('research/read',invalid,owner)).status,400);
   assert.equal(calls.length,1);

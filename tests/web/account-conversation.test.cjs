@@ -143,7 +143,7 @@ test('inline card citations stay lazy across many links and open the exact sourc
  await preview.getByText('Derived transcript · v2',{exact:true}).waitFor();
  const read=await page.evaluate(()=>calls.find(c=>c.path==='/card-tools/call'));
  const ref={record_id:'40000000-0000-4000-8000-000000000001',version:2,coordinate:'derived_transcript',source_hash:'synthetic-v2-hash'};
- assert.deepEqual(read.body,{name:'tormie_notes_read',arguments:{...ref,offset:0,length:3000},scope:{kind:'selected',refs:[ref]}});
+ assert.deepEqual(read.body,{name:'tormie_notes_read',arguments:{...ref,offset:0,length:3000},scope:{kind:'selected',refs:[{record_id:ref.record_id,version:ref.version}]}});
  assert.equal(read.owner,'10000000-0000-4000-8000-000000000001');assert.equal(read.generation,1);
  await preview.getByRole('button',{name:'Open cited version',exact:true}).click();
  const original=await page.evaluate(()=>originals[0][0]);assert.equal(original.version,2);assert.equal(original.coordinate,'derived_transcript');assert.equal(original.source_hash,'synthetic-v2-hash');

@@ -443,7 +443,7 @@ async function route(method, path, input, query, context) {
     if(input.source_hash!==undefined&&(typeof input.source_hash!=='string'||input.source_hash.length>128))throw error('The source hash is invalid.');
     const ref={record_id:input.record_id,version:input.version,...(input.coordinate!==undefined?{coordinate:input.coordinate}:{}),...(input.source_hash!==undefined?{source_hash:input.source_hash}:{})};
     const args={...ref,offset,length};
-    const result=await account.signedInRequest('card-tools/call',{method:'POST',body:{name:'tormie_notes_read',arguments:args,scope:{kind:'selected',refs:[ref]}},receipt:'source-read-'+randomUUID()},context.epoch);
+    const result=await account.signedInRequest('card-tools/call',{method:'POST',body:{name:'tormie_notes_read',arguments:args,scope:{kind:'selected',refs:[{record_id:ref.record_id,version:ref.version}]}},receipt:'source-read-'+randomUUID()},context.epoch);
     if(!current())throw error('The workspace changed.',409);return result;
   }
   if (method === 'POST' && path === '/api/research/save') {
