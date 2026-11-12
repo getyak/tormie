@@ -28,16 +28,17 @@ export class RemoteAgentChat {
   }
   return this.store.db.prepare('SELECT * FROM remote_agent_contacts WHERE user_id=? ORDER BY rowid').all(user).map(binding=>{
    const contact=contacts.find(item=>item.host_id===binding.host_id&&item.agent_id===binding.local_agent_id);
-   const busy=this.hasHostWork(user,binding.host_id);
-   return {id:binding.id,name:contact?.name||binding.name,location:'mac',host_name:contact?.host_name||'Mac',status:contact?.status==='online'&&busy?'busy':contact?.status||'offline',last_seen_at:contact?.last_seen_at||null};
+   const busy=this.hasHostWork(user,binding.host_id),status=contact?.chat_status||contact?.status||'offline';
+   return {id:binding.id,name:contact?.name||binding.name,location:'mac',host_name:contact?.host_name||'Mac',status:status==='online'&&busy?'busy':status,last_seen_at:contact?.last_seen_at||null,...(contact?{chat_ready:contact.chat_ready,capabilities:contact.capabilities}:{})};
   });
  }
  hasHostWork(user,host){return !!this.store.db.prepare("SELECT 1 FROM remote_chat_tasks t JOIN collaboration_hosts h ON h.id=t.host_id WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('queued','running') OR t.stop_requested=1)").get(user,this.hosts.installation(user,host));}
- contact(user,binding){return this.hosts.list(user).find(item=>item.location==='mac'&&item.host_id===binding.host_id&&item.agent_id===binding.local_agent_id);}
+ contact(user,binding){const contact=this.hosts.list(user).find(item=>item.location==='mac'&&item.host_id===binding.host_id&&item.agent_id===binding.local_agent_id);return contact?{...contact,status:contact.chat_status||contact.status}:undefined;}
  send(user,session,input){
   this.hosts.session(user,session);
   const binding=this.binding(user,input.agent_id);if(!binding)fail(404,'not_found','Agent not found.');
   const contact=this.contact(user,binding);
+  if(contact?.status==='unavailable'&&contact.chat_ready===false)fail(409,'remote_chat_unavailable','This Mac Agent is unavailable for phone conversations with its current setup. Review it on the Mac.');
   if(!contact||contact.status!=='online')fail(409,contact?.status==='busy'?'host_busy':'host_offline',contact?.status==='busy'?'This Mac Agent is busy. Try again when it finishes.':'Open Tormie on your Mac to send this message.');
   if(this.hasHostWork(user,binding.host_id)||this.hosts.hostWork(user,binding.host_id)||this.hosts.remoteSettings?.hasHostWork(user,binding.host_id))fail(409,'host_busy','This Mac is finishing another request.');
   if(input.analyze_images===true)fail(400,'remote_text_only','Mac conversations currently accept text and quoted references.');

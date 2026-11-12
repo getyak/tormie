@@ -9,14 +9,14 @@ const settingsFor=agent=>({schema_version:1,prompt:boundedText(safeSettingsText(
 
 /** Outbound, account-bound adapter. Its native credential never enters Pi. */
 export class AgentHost {
-  constructor({account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,now=()=>Date.now(),pollMs=2000}) {
-    Object.assign(this,{account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,now,pollMs});
+  constructor({account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,now=()=>Date.now(),pollMs=2000}) {
+    Object.assign(this,{account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,now,pollMs});
     this.registered=null;this.lastHeartbeat=0;this.fingerprint='';this.busy=false;this.closed=false;
   }
   current(store,epoch){return !this.closed&&this.account.status==='signed_in'&&this.account.store===store&&this.account.current(epoch,store);}
   ready(kind){const harness=this.getHarnesses?.().find(item=>item.kind===kind);return harness?harness.connected===true:kind==='pi'&&this.getHost().connected===true;}
   metadata(store){
-    return store.data.agents.filter(x=>['pi','codex','claude'].includes(x.kind)).map(agent=>({id:agent.id,name:boundedText(safeSettingsText(agent.name),120),kind:agent.kind,revision:agent.revision,enabled:agent.enabled===true,ready:this.ready(agent.kind),busy:store.data.runs.some(run=>run.agentId===agent.id&&active.has(run.status)),settings:settingsFor(agent)}));
+    return store.data.agents.filter(x=>['pi','codex','claude'].includes(x.kind)).map(agent=>({id:agent.id,name:boundedText(safeSettingsText(agent.name),120),kind:agent.kind,revision:agent.revision,enabled:agent.enabled===true,ready:this.ready(agent.kind),chat_ready:this.ready(agent.kind)&&this.remoteReady?.(agent)!==false,busy:store.data.runs.some(run=>run.agentId===agent.id&&active.has(run.status)),settings:settingsFor(agent)}));
   }
   async settings(store,epoch,hostID,request){
     const owner=JSON.stringify(store.data.owner??null),installation=store.data.agentInstallationID;
@@ -108,7 +108,7 @@ export class AgentHost {
       let task,transport='delegation';
       if(agents.some(agent=>agent.kind==='pi'&&agent.enabled&&agent.ready))({task}=await request('/'+hostID+'/claim'));
       if(!this.current(store,epoch))return;
-      if(!task&&this.admitChat){transport='chat';({task}=await request('/'+hostID+'/chats/claim'));}
+      if(!task&&this.admitChat&&agents.some(agent=>agent.enabled&&agent.chat_ready)){transport='chat';({task}=await request('/'+hostID+'/chats/claim'));}
       if(!task||!this.current(store,epoch))return;
       if(store.data.agentTaskReceipts[task.id])return;
       const receipt={lease_id:task.lease_id,transport,runId:null,acknowledged:false};
@@ -116,6 +116,7 @@ export class AgentHost {
       try{
         const agent=store.data.agents.find(x=>x.id===task.local_agent_id);
         if(!agent?.enabled||!this.ready(agent.kind)||agent.revision!==task.agent_revision||(transport==='delegation'?agent.kind!=='pi':task.transport!=='chat'||!['pi','codex','claude'].includes(agent.kind)))throw Error('Agent setup changed.');
+        if(transport==='chat'&&this.remoteReady?.(agent)===false)throw Error('This Agent setup is unavailable for phone conversations.');
         const run=(transport==='chat'?this.admitChat:this.admit)(task,agent,store,epoch);receipt.runId=run.id;store.save();
       }catch{
         // Admission may have crossed a local persistence boundary. Preserve the
