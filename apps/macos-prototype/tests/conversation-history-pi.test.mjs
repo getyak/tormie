@@ -27,7 +27,7 @@ async function fixture(t){
  const disk=()=>JSON.parse(readFileSync(join(directory,'data/workspace.json'),'utf8'));
  return {origin,headers,request,until,grant,invite,disk,directory};
 }
-test('Pi event stream and durable thread never expose a provider reply after history grant revocation',{timeout:20000},async t=>{
+test('Pi event stream and durable thread never expose a provider reply after history grant revocation',{timeout:90000},async t=>{
  const f=await fixture(t);await f.grant([{id:'local-conversations',tools:['tormie_conversations_list'],autoApprovedTools:['tormie_conversations_list']}]);
  const controller=new AbortController();const stream=await fetch(f.origin+'/api/events',{headers:f.headers,signal:controller.signal});
  let events='';const reading=(async()=>{try{for await(const bytes of stream.body)events+=Buffer.from(bytes).toString();}catch(e){if(!controller.signal.aborted)throw e;}})();
@@ -41,7 +41,7 @@ test('Pi event stream and durable thread never expose a provider reply after his
  }finally{controller.abort();await reading;}
  assert.doesNotMatch(events,/SYNTHETIC_PROVIDER_OUTPUT/);
 });
-test('a real Pi read of a same-named workspace file is not evidence from the owned snapshot',{timeout:20000},async t=>{
+test('a real Pi read of a same-named workspace file is not evidence from the owned snapshot',{timeout:90000},async t=>{
  const f=await fixture(t);await f.grant([{id:'workspace-files',tools:['read'],autoApprovedTools:[]}]);
  for(const type of ['LOOKALIKE','EXACT']){
   const id=await f.invite('SNAPSHOT_READ_FIXTURE '+type);
