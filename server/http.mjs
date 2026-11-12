@@ -114,8 +114,11 @@ export function createApplication({ config = configuration(), store = null, fetc
     },
   });
   const provenanceView=(session,value)=>{
-    if(session.kind!=='api'||!value?.memory_sources?.length||(session.scopes.includes('space:read')&&session.scopes.includes('records:read')))return value;
-    return {...value,memory_sources:[],memory_sources_redacted:true};
+    if(session.kind!=='api'||!value)return value;
+    const view={...value};
+    if(!session.scopes.includes('space:read')&&value.memory_manifest?.length)view.memory_manifest=[];
+    if(value.memory_sources?.length&&(!session.scopes.includes('space:read')||!session.scopes.includes('records:read')))Object.assign(view,{memory_sources:[],memory_sources_redacted:true});
+    return view;
   };
   const taskView=(session,task)=>{
     if(session.kind!=='api'||(session.scopes.includes('messages:read')&&session.scopes.includes('records:read')))return task;
@@ -404,19 +407,21 @@ export function createApplication({ config = configuration(), store = null, fetc
       return json(response,200,{...result,message:provenanceView(session,message)});
     }
     if (path === '/messages' && method === 'GET') {
-      scope(session, 'messages:read');
+      const ceiling=url.searchParams.get('scope_ceiling')?.split(',');
+      const historySession=session.kind==='api'&&ceiling?{...session,scopes:session.scopes.filter(s=>ceiling.includes(s))}:session;
+      scope(historySession, 'messages:read');
       const result=store.listMessages(user,Object.fromEntries(url.searchParams));
       result.conversation=contexts.get(user,result.conversation_id);
       if(session.kind==='api'){
-        if(result.conversation.anchor || result.conversation.sources?.length)scope(session,'records:read');
+        if(result.conversation.anchor || result.conversation.sources?.length)scope(historySession,'records:read');
         for(const message of result.messages){
           const evidence=contexts.messageEvidence(user,message.id);
-          if(Object.values(evidence).some(refs=>refs.length))scope(session,'records:read');
-          if(evidence.memory_sources.length || evidence.space_references.length)scope(session,'space:read');
+          if(Object.values(evidence).some(refs=>refs.length))scope(historySession,'records:read');
+          if(message.memory_manifest?.length || message.context_requires_space || evidence.memory_sources.length || evidence.space_references.length)scope(historySession,'space:read');
         }
       }
-      result.work=session.kind==='session'||session.scopes.includes('records:read')?contexts.work(user,{conversationID:result.conversation_id},previewScopes):[];
-      result.messages=result.messages.map(message=>provenanceView(session,message));
+      result.work=historySession.kind==='session'||historySession.scopes.includes('records:read')?contexts.work(user,{conversationID:result.conversation_id},historySession.kind==='api'?historySession.scopes:null):[];
+      result.messages=result.messages.map(message=>provenanceView(historySession,message));
       if(session.kind==='session') {
         const conversation=result.conversation;
         // Active approvals remain reachable even after later queue-full failures.
@@ -478,8 +483,8 @@ export function createApplication({ config = configuration(), store = null, fetc
       // Every response includes generated message text, including cancellation.
       // Revision zero is still an explicitly included Agent space snapshot.
       scope(session, 'messages:read');
-      if (Number.isInteger(runInput.space_version)) scope(session, 'space:read');
-      if (row.kind === 'scheduled' || runInput.sources?.length || runInput.context_sources?.length || runInput.space_references?.length) scope(session, 'records:read');
+      if (Number.isInteger(runInput.space_version)||runInput.context_requires_space||runInput.memory_manifest?.length) scope(session, 'space:read');
+      if (row.kind === 'scheduled' || runInput.sources?.length || runInput.context_sources?.length || runInput.conversation_record_sources?.length || runInput.space_references?.length) scope(session, 'records:read');
       if (method === 'GET') return json(response, 200, { run: runs.get(user, id) });
       if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: runs.cancel(user, id) });
     }

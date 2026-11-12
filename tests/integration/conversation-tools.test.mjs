@@ -6,11 +6,11 @@ import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {fileURLToPath} from 'node:url';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
 import {TormieClient} from '../../packages/cli/client.mjs';
-import {createTormieMcp} from '../../packages/mcp/index.mjs';
 import {runCli} from '../../packages/cli/index.mjs';
 import {sha} from '../../server/store.mjs';
 
@@ -30,14 +30,17 @@ test('MCP transport and CLI use one account reader and intersect token and local
  const server=createServer(app.handle);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const client=new TormieClient({baseUrl:'http://127.0.0.1:'+server.address().port,token:app.store.issueSession(owner,{kind:'api',scopes:['records:read','messages:read']}).token});
- const mcp=await createTormieMcp({client,requestedScopes:['messages:read']});
- const sdk=new Client({name:'history-fixture',version:'1'});const [a,b]=InMemoryTransport.createLinkedPair();
- await Promise.all([sdk.connect(a),mcp.connect(b)]);t.after(async()=>{await sdk.close();await mcp.close();});
+ const sdk=new Client({name:'history-fixture',version:'1'});
+ const transport=new StdioClientTransport({command:process.execPath,args:[fileURLToPath(new URL('../../packages/mcp/index.mjs',import.meta.url))],
+  env:{TORMIE_API_URL:client.origin,TORMIE_TOKEN:client.token,TORMIE_MCP_SCOPES:'messages:read'},stderr:'pipe'});
+ await sdk.connect(transport);t.after(()=>sdk.close());
  const names=(await sdk.listTools()).tools.map(tool=>tool.name);
  assert.equal(names.filter(name=>name==='tormie_conversations_list').length,1);assert.ok(names.includes('tormie_messages_list'));
  assert.ok(names.includes('tormie_conversations_search'));
  const matches=await sdk.callTool({name:'tormie_conversations_search',arguments:{query:'discussion'}});
  assert.match(JSON.stringify(matches),/Synthetic open discussion/);assert.doesNotMatch(JSON.stringify(matches),/Synthetic protected discussion/);
+ const legacy=await sdk.callTool({name:'tormie_messages_list',arguments:{conversation_id:other.id}});
+ assert.equal(legacy.isError,true);assert.doesNotMatch(JSON.stringify(legacy),/Synthetic protected discussion/);
  const exact=await runCli(['conversations','read','--conversation-id',other.id,'--message-id',msg.id],{client});
  assert.equal(exact.messages[0].text,'Synthetic protected discussion');
  const denied=new TormieClient({baseUrl:client.origin,token:app.store.issueSession(owner,{kind:'api',scopes:['records:read']}).token});
@@ -66,4 +69,40 @@ test('granted deterministic model loop fences queued messages and publishes insp
  assert.ok(completed.conversation_sources.some(ref=>ref.message_id===target.id&&ref.message_hash===sha(target.text)));
  const answer=app.store.listMessages(owner,{conversation_id:current.id}).messages.find(m=>m.id===completed.message_id);
  assert.deepEqual(answer.conversation_sources,completed.conversation_sources);
+});
+test('an awaited canonical history read cannot publish a result after the grant is revoked',async t=>{
+ const {app,owner,other,send}=setup(t);
+ const {runs,conversationTools:tools}=app;const tool='tormie_conversations_read';
+ const saved=tools.save(owner,'tormie',{enabled:true,expected_generation:0,tools:[tool],auto_approved_tools:[tool]},'grant');
+ const session=app.store.issueSession(owner);
+ const msg=send('Read once.',app.store.primaryConversation(owner).id);send('SYNTHETIC_REVOKED_RESULT');
+ const run=runs.insert(owner,{kind:'conversation',message_id:msg.id,tools_authorized:true,tool_session_hash:sha(session.token)});
+ let reads=0;const execute=tools.execute.bind(tools);
+ tools.execute=async(...args)=>{const result=execute(...args);await Promise.resolve();tools.save(owner,'tormie',{enabled:false,expected_generation:saved.generation,tools:[]},'revoke');return result;};
+ runs.fetch=async()=>{reads++;const name=reads===1?'search_tools':tool;return Response.json({choices:[{finish_reason:'tool_calls',message:{role:'assistant',tool_calls:[{id:randomUUID(),type:'function',function:{name,arguments:JSON.stringify(reads===1?{query:tool}:{conversation_id:other.id})}}]}}]});};
+ Object.assign(runs.config.ai,{model:'synthetic',base_url:'http://127.0.0.1',key:'synthetic'});
+ app.store.db.prepare("UPDATE runs SET status='running',lease='fixture' WHERE id=?").run(run.id);
+ await runs.execute(runs.owned(owner,run.id),new AbortController());
+ const failed=runs.get(owner,run.id);
+ assert.equal(failed.status,'failed');assert.equal(reads,2);assert.equal(failed.message_id,null);
+ assert.doesNotMatch(JSON.stringify(failed),/SYNTHETIC_REVOKED_RESULT/);
+});
+test('a Memory correction while the provider is suspended suppresses final output and further dispatch',async t=>{
+ const {app,owner,send}=setup(t),{runs}=app;
+ const item={id:randomUUID(),title:'Fixture',text:'Old synthetic preference',enabled:true,sources:[]};
+ const save=(version,text)=>runs.spaces.save(owner,{expected_version:version,profile:{name:'Synthetic'},memory:[{...item,text}]},randomUUID());
+ save(0,item.text);
+ const m=send('Use my synthetic preference.');
+ Object.assign(runs.config.ai,{enabled:true,model:'synthetic',base_url:'http://127.0.0.1',key:'synthetic'});
+ const run=runs.insert(owner,{kind:'conversation',message_id:m.id,include_space:true});
+ app.store.db.prepare("UPDATE runs SET status='running',lease='fixture' WHERE id=?").run(run.id);
+ let calls=0;
+ runs.fetch=async(_,init)=>{
+  calls++;assert.match(init.body,/Old synthetic preference/);await Promise.resolve();save(1,'Corrected fixture');
+  return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'SYNTHETIC_STALE_OUTPUT'}}]});
+ };
+ await runs.execute(runs.owned(owner,run.id),new AbortController());
+ const finished=runs.get(owner,run.id);assert.equal(finished.status,'failed');assert.equal(finished.error.retryable,false);
+ assert.equal(finished.message_id,null);assert.equal(calls,1);
+ assert.doesNotMatch(JSON.stringify(finished),/SYNTHETIC_STALE_OUTPUT/);
 });

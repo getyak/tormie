@@ -20,7 +20,7 @@ export function validateArguments(name,args){
  for(const k of schema.required)if(!Object.hasOwn(args,k))throw fault(400,'invalid_history_arguments','Provide the required conversation tool fields.');
  for(const [key,value] of Object.entries(args)){
   const field=schema.properties[key];
-  if(!field||(field.type==='string'?typeof value!=='string'||!value.trim()||value.length>field.maxLength:!Number.isSafeInteger(value)||value<field.minimum||value>field.maximum))
+  if(!Object.hasOwn(schema.properties,key)||(field.type==='string'?typeof value!=='string'||!value.trim()||value.length>field.maxLength:!Number.isSafeInteger(value)||value<field.minimum||value>field.maximum))
    throw fault(400,'invalid_history_arguments','Use bounded conversation tool arguments.');
  }
  if(args.offset!==undefined&&!args.message_id)throw fault(400,'invalid_history_arguments','A text offset requires one exact message.');
@@ -40,7 +40,7 @@ export function pageContext(owner,name,args,location,scope=''){
  const binding=digest(JSON.stringify([owner,location,name,args.query||'',args.conversation_id||'',args.message_id||'',args.offset||0,scope]));
  let after=null;
  if(args.cursor){
-  try{const parsed=JSON.parse(Buffer.from(args.cursor,'base64url'));if(parsed.binding!==binding||!Array.isArray(parsed.after)||parsed.after.length!==2||!parsed.after.every(Number.isSafeInteger))throw Error();after=parsed.after;}
+  try{const parsed=JSON.parse(Buffer.from(args.cursor,'base64url'));if(parsed.binding!==binding||!Array.isArray(parsed.after)||parsed.after.length!==2||!parsed.after.every(key=>location==='local'?typeof key==='string'&&key.length<=256:Number.isSafeInteger(key)))throw Error();after=parsed.after;}
   catch{throw fault(400,'invalid_history_cursor','Use a continuation from this search and workspace.');}
  }
  const field={list:'conversations',search:'matches',read:'messages'}[op];

@@ -85,18 +85,29 @@ export class CardToolRoutes {
     const scope = this.scope(user, rawScope);
     if (!Array.isArray(refs) || refs.length > 100) fail(400, 'invalid_card_reference', 'Validate at most 100 exact card references.');
     for (const ref of refs) {
-      if (!validObject(ref) || !Number.isInteger(ref.version) || ref.version < 1 || Object.keys(ref).some(key => !['record_id', 'version', 'source_hash', 'coordinate'].includes(key)) || (ref.source_hash !== undefined && (typeof ref.source_hash !== 'string' || ref.source_hash.length > 128))) fail(400, 'invalid_card_reference', 'Validate exact saved card versions and optional source hashes.');
+      if (!validObject(ref) || !Number.isInteger(ref.version) || ref.version < 1 || Object.keys(ref).some(key => !['record_id', 'version', 'source_hash', 'coordinate', 'text_hash'].includes(key)) || (ref.source_hash !== undefined && (typeof ref.source_hash !== 'string' || ref.source_hash.length > 128))) fail(400, 'invalid_card_reference', 'Validate exact saved card versions and optional source hashes.');
       if (ref.coordinate !== undefined && !['original_text', 'derived_transcript'].includes(ref.coordinate)) fail(400, 'invalid_source_coordinate', 'Choose original text or a derived transcript.');
       validateID(ref.record_id);
       if (scope.kind === 'selected' && !scope.refs.some(allowed => allowed.record_id === ref.record_id && allowed.version === ref.version)) fail(403, 'card_out_of_scope', 'This exact card version is outside the granted scope.');
       const checked = this.store.validateSources(user, [{ record_id: ref.record_id, version: ref.version, quote: '' }])[0];
-      if (ref.coordinate !== undefined) {
+      if (ref.coordinate !== undefined || ref.text_hash !== undefined) {
         const row = this.store.db.prepare('SELECT snapshot FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, ref.record_id, ref.version);
-        recordTextLayer(JSON.parse(row.snapshot), ref.coordinate);
+        const layer=recordTextLayer(JSON.parse(row.snapshot), ref.coordinate);
+        if(ref.text_hash!==undefined&&sha(layer.text)!==ref.text_hash)fail(409,'source_hash_mismatch','The text layer changed.');
       }
       if (ref.source_hash !== undefined && ref.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The source hash does not match this saved revision.');
     }
     return true;
+  }
+  retainedSources(user,args,result) {
+    const sources=new Map();
+    for(const ref of evidenceRefs([args,result])){
+      const [saved]=this.store.validateSources(user,[{...ref,quote:''}]);
+      if(ref.source_hash&&ref.source_hash!==saved.source_hash)fail(409,'source_hash_mismatch','The cited card changed.');
+      const {record_id,version,source_hash,coordinate}=saved;
+      sources.set(JSON.stringify([record_id,version,coordinate]),{record_id,version,source_hash,coordinate});
+    }
+    return [...sources.values()];
   }
   validateEvidence(user, agent, frozen, result) {
     const current = this.currentPolicy(user, agent, frozen);

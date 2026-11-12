@@ -78,7 +78,11 @@ export async function runCli(args, { client, stdin = process.stdin } = {}) {
     const args={cursor:flags.cursor,limit:integer(flags.limit,10)};
     if(command==='search')args.query=required(flags,'q');
     if(command==='read')Object.assign(args,{conversation_id:required(flags,'conversation-id'),message_id:flags['message-id'],offset:flags.offset===undefined?undefined:Number(flags.offset)});
-    return (await client.callConversationTool('tormie_conversations_'+command,args)).result;
+    try{return (await client.callConversationTool('tormie_conversations_'+command,args)).result;}
+    catch(error){
+      if(error.status===404&&command==='list'&&flags.cursor===undefined&&flags.limit===undefined)return client.conversations();
+      throw error;
+    }
   }
   if (group === 'conversations' && command === 'create') return client.createConversation(flags.title, key);
   if (group === 'messages' && command === 'list') return client.messages({ conversation_id: required(flags, 'conversation-id'), cursor: flags.cursor, limit: integer(flags.limit, 60) });

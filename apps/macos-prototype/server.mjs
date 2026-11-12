@@ -2,6 +2,7 @@ import {proxyAccountAsset} from './asset-proxy.mjs';
 import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, cardState, commonEditDraftRecordID } from './card-state.mjs';
 import { normalizeRecord, mergeRemoteRecord } from './account-sync.mjs';
 import { installCaptionProxy } from './caption-proxy.mjs';
+import { ConversationConnection,installConversationConnections } from './conversation-connection.mjs';
 import { CardConnection, installCardConnection, loadCardCatalog } from './card-connection.mjs';
 import { authoredRecipients } from './authored-recipients.mjs';
 import { editorAssetFiles, editorAssetRoot, markdownAssetFiles, markdownAssetRoot } from './editor-assets.mjs';
@@ -54,12 +55,13 @@ function serviceClient(ownerStore) {
   return capabilityClients.get(ownerStore);
 }
 const cards = new CardConnection({account,definitions:cardDefinitions});
-const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) => store === ownerStore && account.epoch === epoch && ['demo','signed_in'].includes(account.status), publish, validate:(ownerStore,context)=>cards.validateTurn(ownerStore,context), call: (connection, input, ownerStore, context) => connection.kind === 'cards' ? cards.call(connection,input,ownerStore,context) : serviceClient(ownerStore).call(connection, input) });
+const historyConnection=new ConversationConnection(account);
+const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) => store === ownerStore && account.epoch === epoch && ['demo','signed_in'].includes(account.status), publish, validate:async(ownerStore,context)=>{await cards.validateTurn(ownerStore,context);await historyConnection.validateTurn(ownerStore,context);}, call: (connection, input, ownerStore, context) => connection.kind === 'cards' ? cards.call(connection,input,ownerStore,context) : connection.kind==='history'?historyConnection.call(connection,input,ownerStore,context):serviceClient(ownerStore).call(connection, input) });
 
 const sharedTormie = new SharedTormie({account,publish});
 
 function snapshot() {
-  initializeCapabilities(store); installCardConnection(store,cardDefinitions);
+  initializeCapabilities(store); installCardConnection(store,cardDefinitions); installConversationConnections(store,{accountAvailable:account.status==='signed_in'&&account.configuration?.capabilities?.conversation_tools===true});
   const visible = account.status === 'demo' || (account.status === 'signed_in' && account.store === store);
   const base = visible ? store.snapshot(host) : { localPrototype: false, host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
   return { ...base, harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt }) => ({ id, kind, displayName, installed, version, status, checkedAt })), account: account.public(), workspaceKey: account.workspaceKey };
@@ -216,6 +218,7 @@ async function execute(run, ownerStore) {
   const agent = run.profile; const thread = ownerStore.require('threads', run.threadId);
   validateFrozenCapabilities(ownerStore, agent, ownerStore.require('agents', agent.id));
   run.status = 'starting'; await cards.waitForSource(ownerStore,{run,epoch:account.epoch}); capabilityRuntime.begin(run, ownerStore, account.epoch); publish(ownerStore);
+  const historyEpoch=account.epoch;
   const rpc = await sessionFor(thread, agent, ownerStore);
   if (run.status !== 'starting') {
     if (run.status === 'cancel_requested') run.status = 'cancelled'; run.finishedAt = new Date().toISOString();
@@ -293,6 +296,7 @@ async function execute(run, ownerStore) {
   }
   if (executionFailure) throw executionFailure;
   const stopped = run.status === 'cancelled';
+  if(!stopped)await historyConnection.validateTurn(ownerStore,{run,epoch:historyEpoch,isCurrent:()=>store===ownerStore&&run.status!=='interrupted'&&run.status!=='cancel_requested'});
   run.status = stopped ? 'cancelled' : 'completed'; run.finishedAt = new Date().toISOString(); addActivity(run, stopped ? 'Stopped' : 'Finished', stopped ? 'Cancellation confirmed by Pi' : 'Reply confirmed by Pi'); publish(ownerStore);
 }
 

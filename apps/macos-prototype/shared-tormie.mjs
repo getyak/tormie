@@ -24,6 +24,7 @@ export class SharedTormie {
    agent.name=String(space.profile?.name||'Tormie').slice(0,80);agent.instructions=String(space.profile?.tagline||'Your account’s thinking companion.').slice(0,600);agent.workspaceLabel='Your Tormie account';agent.provider=runtime?.provider||'Tormie';agent.model=runtime?.model||'Account model';
    agent.accountSetup={version:space.version,skills:space.skills.map(({id,name,enabled})=>({id,name,enabled})),memoryCount:space.memory.filter(x=>x.enabled).length,sourceMemoryCount:space.memory.filter(x=>x.enabled&&x.sources?.length).length,configured:runtime?.configured===true,checkedAt:new Date().toISOString(),status:runtime?.configured?'ready':'unavailable'};
    await this.refreshCardGrant(store,epoch,agent);
+   await this.refreshHistoryGrant(store,epoch,agent);
    this.publish(store);
   }catch(error){if(this.current(store,epoch)){const agent=store.data.agents.find(x=>x.id==='tormie');if(agent){agent.accountSetup={...agent.accountSetup,status:'unavailable'};this.publish(store);}}}finally{state.pending=null;}})();return state.pending;
  }
@@ -33,14 +34,34 @@ export class SharedTormie {
    if(!grant||!Number.isSafeInteger(grant.generation)||!Array.isArray(grant.tools)||!['selected','library'].includes(grant.scope?.kind))throw fail('Card tool setup could not be verified.');
    if(agent.accountCardGrant&&agent.accountCardGrant.generation!==grant.generation)agent.revision++;
    agent.accountCardGrant=grant;agent.cardToolsAvailable=true;
-   agent.capabilities={skills:[],connections:[{id:'tormie-cards',tools:grant.enabled?grant.tools:[],autoApprovedTools:grant.enabled?grant.tools.filter(x=>x!=='tormie_collection_save'):[],scope:grant.scope.kind,allowCollectionSave:grant.allow_collection_save===true}]};
+   agent.capabilities={skills:[],connections:[...(agent.capabilities?.connections||[]).filter(c=>c.id!=='tormie-cards'),{id:'tormie-cards',tools:grant.enabled?grant.tools:[],autoApprovedTools:grant.enabled?grant.tools.filter(x=>x!=='tormie_collection_save'):[],scope:grant.scope.kind,allowCollectionSave:grant.allow_collection_save===true}]};
   } catch(error){this.assert(store,epoch);agent.cardToolsAvailable=false;}
+ }
+ async refreshHistoryGrant(store,epoch,agent) {
+  try{
+   const {grant}=await this.account.signedInRequest('agents/tormie/conversation-tools',{},epoch);this.assert(store,epoch);
+   if(!Number.isSafeInteger(grant?.generation)||!Array.isArray(grant.tools)||!Array.isArray(grant.auto_approved_tools))throw fail('History access could not be verified.');
+   if(agent.accountHistoryGrant&&agent.accountHistoryGrant.generation!==grant.generation)agent.revision++;
+   agent.accountHistoryGrant=grant;agent.historyToolsAvailable=true;
+   const existing=agent.capabilities?.connections||[];
+   agent.capabilities={skills:[],connections:[...existing.filter(c=>c.id!=='account-conversations'),{id:'account-conversations',tools:grant.enabled?grant.tools:[],autoApprovedTools:grant.enabled?grant.auto_approved_tools:[]}]};
+  }catch{this.assert(store,epoch);agent.historyToolsAvailable=false;}
  }
  async saveCardGrant(store,epoch,input) {
   this.assert(store,epoch);const agent=store.data.agents.find(x=>x.id==='tormie');
   if(!agent||input.expectedRevision!==agent.revision)throw fail('Tormie setup changed. Reopen abilities before saving.');
-  if(input.skills?.length||input.connections?.some(x=>x.id!=='tormie-cards'))throw fail('Local Skills and services belong to a personal Agent.');
+  if(input.skills?.length||input.connections?.some(x=>!['tormie-cards','account-conversations'].includes(x.id)))throw fail('Local Skills and services belong to a personal Agent.');
   const binding=input.connections?.find(x=>x.id==='tormie-cards');
+  const history=input.connections?.find(c=>c.id==='account-conversations');
+  const historyTools=history?.tools||[],auto=history?.autoApprovedTools||[];
+  const current=agent.accountHistoryGrant;
+  if(agent.historyToolsAvailable&&(JSON.stringify(historyTools)!==JSON.stringify(current.enabled?current.tools:[])||JSON.stringify(auto)!==JSON.stringify(current.enabled?current.auto_approved_tools:[]))){
+   await this.account.signedInRequest('agents/tormie/conversation-tools',{method:'PATCH',receipt:'mac-history-grant-'+randomUUID(),body:{enabled:!!historyTools.length,tools:historyTools,auto_approved_tools:auto,expected_generation:current.generation}},epoch);
+   this.assert(store,epoch);await this.refreshHistoryGrant(store,epoch,agent);this.publish(store);
+  }
+  if(!agent.cardToolsAvailable)return;
+  const original=agent.accountCardGrant;
+  if(JSON.stringify(binding?.tools||[])===JSON.stringify(original.enabled?original.tools:[])&&(binding?.scope||'selected')===original.scope.kind&&!!binding?.allowCollectionSave===!!original.allow_collection_save)return;
   const {grant}=await this.account.signedInRequest('agents/tormie/card-tools',{method:'PATCH',receipt:'mac-card-grant-'+randomUUID(),body:{expected_generation:agent.accountCardGrant?.generation??0,enabled:!!binding?.tools.length,tools:binding?.tools||[],scope:{kind:binding?.scope==='library'?'library':'selected',...(binding?.scope==='library'?{}:{refs:[]})},allow_collection_save:binding?.allowCollectionSave===true}},epoch);
   this.assert(store,epoch);agent.accountCardGrant=grant;await this.refreshCardGrant(store,epoch,agent);agent.revision++;this.publish(store);
  }
@@ -69,7 +90,7 @@ export class SharedTormie {
   run.remoteRequest ||= {id:randomUUID(),agent_id:'tormie',conversation_id:thread.remoteConversationId,text:(run.followup||run.requestText||defaultCardRequest)+(language?'\n\nReply language preference: '+language:''),sources:[{record_id:thread.recordId,version:thread.recordVersion,quote:thread.originalText,purpose:'reference'}],request_ai:true};
   this.activity(run,'Shared with Tormie','Original · version '+thread.recordVersion+' · account setup selected by the service');this.publish(store);
   let admitted;
-  try {admitted=await this.account.signedInRequest('messages',{method:'POST',body:run.remoteRequest,receipt:'mac-tormie-message-'+run.id,chatTools:agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true},epoch);}
+  try {admitted=await this.account.signedInRequest('messages',{method:'POST',body:run.remoteRequest,receipt:'mac-tormie-message-'+run.id,chatTools:agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true||agent.historyToolsAvailable===true&&agent.accountHistoryGrant?.enabled===true},epoch);}
   catch(error){if(!this.current(store,epoch)){run.status='interrupted';throw fail('The account changed. The account request may still finish remotely.');}run.status='interrupted';throw fail('The request was not confirmed. Check the account conversation before asking again; it has not been retried.');}
   this.assert(store,epoch);this.verify(admitted.run,run);run.remoteRunId=admitted.run.id;this.publish(store);
   if(run.status==='cancel_requested'||!store.data.agents.find(x=>x.id==='tormie')?.enabled){await this.cancel(run,store,epoch);return;}
@@ -90,6 +111,8 @@ export class SharedTormie {
  }
  applyReply(remote,run,store){
   run.toolRequests=(Array.isArray(remote.tool_requests)?remote.tool_requests:[]).map(item=>({id:item.id,connectionId:item.connection_id,connectionName:item.service,name:item.tool,arguments:item.arguments,status:item.status==='complete'?'completed':item.status,result:item.result,error:item.error,remote:true}));
+  run.conversationSources=Array.isArray(remote.conversation_sources)?remote.conversation_sources:[];
+  run.memoryManifest=Array.isArray(remote.memory_manifest)?remote.memory_manifest:[];
   run.accountSpaceVersion=Number.isSafeInteger(remote.space_version)?remote.space_version:null;
   run.memorySources=(Array.isArray(remote.memory_sources)?remote.memory_sources:[]).slice(0,128).filter(ref=>uuid(ref.record_id)&&Number.isSafeInteger(ref.version)&&ref.version>0&&typeof ref.quote==='string').map(({record_id,version,quote,source_hash,coordinate,kind})=>({record_id,version,quote:quote.slice(0,16000),...(source_hash?{source_hash}:{}),...(coordinate?{coordinate}:{}),...(kind?{kind}:{})}));
   run.memorySourcesRedacted=remote.memory_sources_redacted===true;

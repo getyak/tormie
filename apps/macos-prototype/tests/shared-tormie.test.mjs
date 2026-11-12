@@ -90,3 +90,22 @@ test('account card grants remain separate and a tool approval is forwarded with 
  run.status='awaiting_approval';await f.bridge.decide(run,f.store,1,toolRequest.id,true);
  assert.equal(f.calls.at(-1).path,'runs/'+f.remoteID+'/tools/'+toolRequest.id+'/decision');assert.deepEqual(f.calls.at(-1).body,{approved:true});
 });
+test('shared Tormie can select account history independently and cannot select a Mac-local history connection',async()=>{
+ const f=fixture();const original=f.account.signedInRequest.bind(f.account);
+ let policy={generation:0,enabled:false,tools:[],auto_approved_tools:[]};
+ f.account.signedInRequest=async(path,input={},epoch)=>{
+  if(path==='agents/tormie/conversation-tools'){
+   if(input.method==='PATCH')policy={...input.body,generation:policy.generation+1};
+   return {grant:policy};
+  }
+  return original(path,input,epoch);
+ };
+ await f.bridge.refresh(f.store,1);const agent=f.store.data.agents.find(a=>a.id==='tormie');
+ assert.ok(agent.historyToolsAvailable);assert.equal(agent.cardToolsAvailable,false);
+ const tool='tormie_conversations_read';
+ await f.bridge.saveCardGrant(f.store,1,{expectedRevision:agent.revision,connections:[{id:'account-conversations',tools:[tool],autoApprovedTools:[tool]}]});
+ assert.ok(policy.enabled);assert.deepEqual(policy.tools,[tool]);
+ const {run}=runFixture(f);await f.bridge.execute(run,f.store,1);
+ assert.ok(f.calls.find(c=>c.path==='messages').chatTools);
+ await assert.rejects(()=>f.bridge.saveCardGrant(f.store,1,{expectedRevision:agent.revision,connections:[{id:'local-conversations',tools:[tool]}]}));
+});

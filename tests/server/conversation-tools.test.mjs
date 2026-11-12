@@ -66,3 +66,37 @@ test('admitted Memory revisions invalidate retrieved, recent and summarized answ
  const raw=store.listMessages(owner,{conversation_id:topic.id,limit:100});
  assert.ok(raw.messages.some(m=>m.text==='Synthetic former answer'));
 });
+test('a title citation of a card loses eligibility when its exact original is removed',t=>{
+ const {store,owner,service,call}=fixture(t);
+ const record=store.createRecord(owner,{text:'Synthetic title origin'},'title-source');
+ service.agents.contexts.card(owner,'tormie',{record_id:record.id,version:1,coordinate:'original_text'},'card','Synthetic bounded card title');
+ const matched=call('search',{query:'bounded card title'}).matches[0];
+ const ref={location:'account',conversation_id:matched.conversation_id,title_hash:matched.title_hash};
+ assert.doesNotThrow(()=>service.conversationTools.evidence.validate(owner,[ref]));
+ store.deleteRecord(owner,record.id,{},'remove-title');
+ assert.throws(()=>service.conversationTools.evidence.validate(owner,[ref]),e=>e.code==='conversation_evidence_changed');
+});
+test('pre-manifest Memory and a later legacy continuation stay visible but are ineligible for new retrieval',t=>{
+ const {owner,store,service,topic,call}=fixture(t);
+ const item={id:randomUUID(),title:'Old',text:'Legacy synthetic Memory',enabled:true,sources:[]};
+ service.spaces.save(owner,{expected_version:0,profile:{name:'Agent'},memory:[item]},'legacy-space');
+ function legacy(text,input){
+  const m=store.insertMessage(owner,{text,conversation_id:topic.id},'assistant');
+  store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'conversation',?,'complete',?,?,?)")
+   .run(randomUUID(),owner,topic.id,JSON.stringify(input),m.id,m.created_at,m.created_at);
+  return m;
+ }
+ const original=legacy('A synthetic pre-manifest answer',{space_version:1});
+ const follow=legacy('A synthetic pre-manifest continuation',{});
+ for(const m of [original,follow])assert.equal(call('read',{conversation_id:topic.id,message_id:m.id}).messages[0].evidence_state,'ineligible');
+ assert.equal(store.listMessages(owner,{conversation_id:topic.id}).messages.length,2);
+});
+test('metadata-only list follows a real bound cursor without creating a primary or returning record text',t=>{
+ const {owner,service,call,topic}=fixture(t);
+ const second=service.agents.contexts.topic(owner,'tormie',{title:'书'.repeat(140)});
+ const first=call('list',{limit:1},['messages:read']);
+ assert.equal(first.conversations[0].conversation_id,second.id);assert.equal(first.conversations[0].title_truncated,true);
+ const next=call('list',{limit:1,cursor:first.next_cursor},['messages:read']);
+ assert.equal(next.conversations[0].id,topic.id);assert.equal(next.next_cursor,null);
+ assert.throws(()=>call('search',{query:'Fixture',cursor:first.next_cursor}),e=>e.code==='invalid_history_cursor');
+});

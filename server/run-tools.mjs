@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Fault, fail } from './store.mjs';
+import { unique } from '../packages/conversation-tools/contract.mjs';
 import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 
@@ -191,7 +192,11 @@ export class RunTools {
       if (signal.aborted || !this.service.current(this.row)) return;
       this.authorize(); this.policy(request);
       if (firstParty && bytes(result) > 4000) fail(502, 'card_output_budget', 'The card tool exceeded its structural output budget.');
-      if(history)this.service.admitConversationResult(this.row,this.input,result);
+      if(history)this.service.admitConversationResult(this.row,this.input,result,request.tool);
+      if(request.connection_id===CARD_CONNECTION_ID&&result?.isError!==true){
+        const sources=this.service.cardTools.retainedSources(this.row.user_id,request.arguments,result);
+        this.input.card_record_sources=unique([...(this.input.card_record_sources||[]),...sources]);
+      }
       request.result = firstParty ? result : boundedResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
       if(result?.isError === true)request.error = 'The service reported that this tool operation failed.';
       this.state.turns.push(quotedResult(request)); this.persist();

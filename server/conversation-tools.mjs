@@ -58,13 +58,16 @@ export class ConversationTools {
   if(op!=='search'&&args.conversation_id)this.agents.contexts.get(user,validateID(args.conversation_id));
   if(args.message_id)validateID(args.message_id);
   if(op!=='read'&&(!after||after[0]===0)){
-   const titles=this.db.prepare(`SELECT c.rowid AS seq,c.id,c.title,x.kind,x.record_id,x.version FROM conversations c LEFT JOIN conversation_contexts x ON x.conversation_id=c.id AND x.user_id=c.user_id
+   const titles=this.db.prepare(`SELECT c.rowid AS seq,c.id,c.title,c.updated_at,x.kind,x.record_id,x.version FROM conversations c LEFT JOIN conversation_contexts x ON x.conversation_id=c.id AND x.user_id=c.user_id
     WHERE c.user_id=? AND c.rowid<? AND ${titleWhere} AND (? IS NULL OR instr(lower(c.title),lower(?))>0) ORDER BY c.rowid DESC`);
    for(const row of titles.iterate(user,after?.[1]||Number.MAX_SAFE_INTEGER,args.query||null,args.query||null)){
-    const protectedTitle=row.kind==='card'&&(!scopes.includes('records:read')||!this.db.prepare('SELECT 1 FROM records WHERE id=? AND user_id=? AND deleted_at IS NULL').get(row.record_id,user));
+    let protectedTitle=false,sources=[];
+    if(row.kind==='card'){
+     try{if(scopes.includes('records:read'))sources=this.evidence.titleSources(user,row.id);else protectedTitle=true;}catch{protectedTitle=true;}
+    }
     if(protectedTitle&&op==='search')continue;
     const title=preview(protectedTitle?'Card discussion':row.title,120);
-    if(!append([0,row.seq],{id:row.id,conversation_id:row.id,title:title.text,title_truncated:title.truncated,...(!protectedTitle?{title_hash:digest(row.title)}:{})}))return result;
+    if(!append([0,row.seq],{id:row.id,conversation_id:row.id,updated_at:row.updated_at,title:title.text,title_truncated:title.truncated,...(!protectedTitle?{title_hash:digest(row.title),sources}:{})}))return result;
    }
   }
   if(op==='list')return result;
@@ -73,11 +76,12 @@ export class ConversationTools {
   if(args.message_id){where.push('m.id=?');params.push(args.message_id);}
   if(args.query){where.push("m.status='complete' AND instr(lower(m.text),lower(?))>0",titleWhere);params.push(args.query);}
   if(fence){where.push('(m.conversation_id!=? OR m.rowid<=?)');params.push(fence.conversation_id,fence.sequence);}
-  const rows=this.db.prepare(`SELECT m.*,m.rowid seq FROM messages m LEFT JOIN conversation_contexts x ON x.conversation_id=m.conversation_id AND x.user_id=m.user_id WHERE ${where.join(' AND ')} ORDER BY m.rowid DESC`);
-  for(const row of rows.iterate(...params)){
+  const rows=this.db.prepare(`SELECT m.*,m.rowid seq,instr(lower(m.text),lower(?)) AS match_position FROM messages m LEFT JOIN conversation_contexts x ON x.conversation_id=m.conversation_id AND x.user_id=m.user_id WHERE ${where.join(' AND ')} ORDER BY m.rowid DESC`);
+  for(const row of rows.iterate(args.query||'',...params)){
    const evidence=this.evidence.inspect(user,row,scopes);
    if(op==='search'&&evidence.state!=='eligible')continue;
-   const value=evidence.state==='eligible'?messagePreview({...messageReference(row),role:row.role},row.text,evidence.sources,args.offset||0):
+   const value=evidence.state==='eligible'?messagePreview({...messageReference(row),role:row.role,created_at:row.created_at,
+    ...(evidence.memory.length?{memory_manifest:evidence.memory}:{}),...(evidence.history.length?{conversation_sources:evidence.history}:{})},row.text,evidence.sources,args.query?Math.max(0,row.match_position-65):args.offset||0):
     {conversation_id:row.conversation_id,message_id:row.id,evidence_state:evidence.state};
    if(op==='search'&&value.evidence_state!=='eligible')continue;
    if(!append([1,row.seq],value))break;

@@ -54,12 +54,14 @@ export class ConversationContexts {
  messageEvidence(user,messageID) {
   const row=this.db.prepare(`SELECT m.sources, json_extract(r.input,'$.sources') run_sources,
      json_extract(r.input,'$.context_sources') context_sources,json_extract(r.input,'$.memory_sources') memory_sources,
-     json_extract(r.input,'$.space_references') space_references
+     json_extract(r.input,'$.space_references') space_references, json_extract(r.input,'$.conversation_record_sources') conversation_record_sources, json_extract(r.input,'$.card_record_sources') card_record_sources
     FROM messages m LEFT JOIN runs r ON m.role='assistant' AND r.status='complete' AND r.message_id=m.id
       AND r.user_id=m.user_id AND r.conversation_id=m.conversation_id
     WHERE m.user_id=? AND m.id=? ORDER BY r.rowid DESC LIMIT 1`).get(user,messageID);
   if(!row)fail(404,'not_found','Message not found.');
-  return Object.fromEntries(Object.entries(row).map(([field,value])=>[field,JSON.parse(value||'[]')]));
+  const fields=Object.fromEntries(Object.entries(row).map(([field,value])=>[field,JSON.parse(value||'[]')]));
+  fields.context_sources.push(...fields.conversation_record_sources,...fields.card_record_sources);
+  delete fields.conversation_record_sources;delete fields.card_record_sources;return fields;
  }
  source(user,ref) {
   if(!ref || !Number.isSafeInteger(ref.version) || ref.version<1 || (ref.coordinate!=null && !['original_text','derived_transcript'].includes(ref.coordinate)))
@@ -151,7 +153,7 @@ export class ConversationContexts {
     SELECT rec.id record_id,COALESCE(f.version,x.version) version,COALESCE(json_extract(r.input,'$.agent_id'),'tormie') agent_id,
       r.kind,r.status,r.id run_id,r.conversation_id,r.message_id,r.updated_at,r.rowid sequence,
       (json_type(r.input,'$.space_version')='integer' OR json_array_length(r.input,'$.memory_sources')>0
-       OR json_array_length(r.input,'$.space_references')>0) requires_space,
+       OR json_array_length(r.input,'$.space_references')>0 OR json_array_length(r.input,'$.memory_manifest')>0 OR json_extract(r.input,'$.context_requires_space')=1) requires_space,
       json_extract(r.input,'$.tools_authorized') tool_enabled,
       (r.status='complete' AND m.role='assistant' AND m.text IS NOT NULL) published,
       substr(COALESCE(m.text,NULLIF(r.partial_text,''),json_extract(r.error,'$.message'),''),1,240) text,
