@@ -21,7 +21,7 @@ function surface(search = '') {
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
     querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:elements.find(element=>'#'+element.id===selector)||save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
-  const context = vm.createContext({...desktopView,createRecordTrash:()=>({reset(){}}),voiceRecordMarkup,document,window,createTagNavigation,createCaptureEditor,createInlineCardEditor:()=>({attach(){},beforeRender(){},reset(){},isEditing(){return false;},orphan(){return null;}}),createDiscussionLayout:()=>({attach(){},reset(){}}),createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,workCard,workIdentity,sourceSnapshot,workSources,localConnection,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,cancelAnimationFrame(){},requestAnimationFrame:fn=>frames.push(fn)});
+  const context = vm.createContext({...desktopView,createRecordTrash:()=>({reset(){}}),voiceRecordMarkup,document,window,createTagNavigation,createCaptureEditor,createInlineCardEditor:()=>({attach(){},beforeRender(){},reset(){},isEditing(){return false;},orphan(){return null;}}),createDiscussionLayout:()=>({attach(){},reset(){}}),createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,workCard,workIdentity,sourceSnapshot,workSources,localConnection,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,cancelAnimationFrame:id=>{if(id>0&&id<=frames.length)frames[id-1]=()=>{};},requestAnimationFrame:fn=>frames.push(fn)});
   let source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8').replace(/^import .+;\n/gm,'');
   source=source.slice(0,source.lastIndexOf('\nrender();\ntry { const bootstrap'));
   vm.runInContext(source,context);
@@ -208,9 +208,9 @@ test('unavailable recipients retain draft and a separate mode is deliberate befo
  f.app.state.host.connected=true;await click(f,'save-record');assert.equal(count,1);assert.equal(payload.dispatch_mode,'separate');assert.deepEqual(payload.recipient_agent_ids,['tormie','pi-reading']);
 });
 test('followup recipients use the current exact card revision and keep send failures',async()=>{
- const f=mentionSurface();f.app.state.records=[{id:'card',version:2,text:'Current text'}];f.app.state.threads=[{id:'tormie-thread',recordId:'card',recordVersion:1,agentId:'tormie'}];f.app.selectedRecord='card';f.app.reply='@Pi Read this version';f.app.replyEnvelope={recipient_agent_ids:['pi-reading'],mentions:[{agent_id:'pi-reading',display:'Pi',range_utf16:[0,3]}],dispatch_mode:'single'};
+ const f=mentionSurface();f.app.state.records=[{id:'card',version:2,text:'Current text'}];f.app.state.threads=[{id:'tormie-thread',recordId:'card',recordVersion:1,agentId:'tormie'}];f.app.selectedRecord='card';f.app.renderedThread='tormie-thread';f.app.renderedGeneration=0;f.app.reply='@Pi Read this version';f.app.replyEnvelope={recipient_agent_ids:['pi-reading'],mentions:[{agent_id:'pi-reading',display:'Pi',range_utf16:[0,3]}],dispatch_mode:'single'};
  let payload,receipt;f.get('globalThis').dispatch=input=>{payload=input;throw new Error('Synthetic offline');};f.get('api=(path,input)=>dispatch(input)');
- await click(f,'send-reply');assert.equal(payload.record_version,1);assert.equal(payload.recipient_agent_ids[0],'pi-reading');assert.equal(f.app.reply,'@Pi Read this version');receipt=payload.receipt;
+ await click(f,'send-reply');assert.equal(payload.record_version,1);assert.equal(payload.runtime_generation,0);assert.equal(payload.recipient_agent_ids[0],'pi-reading');assert.equal(f.app.reply,'@Pi Read this version');receipt=payload.receipt;
  await click(f,'send-reply');assert.equal(payload.receipt,receipt);
 });
 test('tool results show exact sources and distinguish inferred groups and literal coverage',()=>{
@@ -243,4 +243,31 @@ test('reply language settings save independently of runs and ignore a result fro
  finish({...f.app.state,preferences:{replyLanguage:'zh-Hans'}});await pending;assert.equal(f.app.state.preferences.replyLanguage,'zh-Hans');assert.equal(f.app.modal.preferenceSaved,true);
  const second=f.get('saveReplyLanguage')('en');f.get('resetWorkspace')(owner('account:b',2).account);const expected=f.app.state;
  finish({...expected,workspaceKey:'account:a',preferences:{replyLanguage:'en'}});await second;assert.equal(f.app.state.workspaceKey,'account:b');assert.equal(f.app.state.preferences?.replyLanguage,undefined);
+});
+
+test('an uncertain note save retries the same intent with its original receipt and separates an authored request',async()=>{
+ const f=mentionSurface(),sent=[];
+ f.app.capture='A synthetic request';f.app.recipient='tormie';
+ f.app.captureEnvelope={recipient_agent_ids:['tormie'],mentions:[],dispatch_mode:'single'};
+ f.get('globalThis').uncertain=input=>{sent.push(structuredClone(input));throw Error('Unconfirmed fixture');};
+ f.get('api=(path,input)=>uncertain(input)');
+ await click(f,'save-record');await click(f,'save-record');
+ f.app.recipient='mentions';await click(f,'save-record');
+ assert.equal(sent.length,3);
+ assert.equal(sent[0].receipt,sent[1].receipt);assert.notEqual(sent[1].receipt,sent[2].receipt);
+ assert.equal(sent[0].capture_intent,'feedback');assert.equal(sent[2].capture_intent,undefined);
+ assert.deepEqual(sent[0].recipient_agent_ids,sent[2].recipient_agent_ids);assert.equal(sent[0].text,sent[2].text);
+});
+
+test('the next visible-note refresh can recover record work after an outage without a sync revision change',async()=>{
+ const f=mentionSurface();
+ f.app.state.account.capabilities={conversation_context_management:true};f.app.state.records=[{id:'visible',cloud:true}];f.app.page='records';
+ const bounds=()=>({top:10,bottom:100}),card={dataset:{record:'visible'},getBoundingClientRect:bounds};
+ f.get('globalThis').viewport={clientHeight:200,getBoundingClientRect:bounds,querySelectorAll:()=>[card]};
+ let calls=0;const work=[{record_id:'visible',run_id:'work',status:'pending'}];
+ f.get('globalThis').readVisible=async ids=>{assert.deepEqual(Array.from(ids),['visible']);if(++calls===1)throw Error('Temporary failure');return {work};};
+ f.get('recordViewport=()=>viewport;accountWorkspace=()=>({recordWork:readVisible})');
+ async function refresh(){f.get('scheduleAccountWork')();await f.frames.shift()();}
+ await refresh();await refresh();await refresh();
+ assert.equal(calls,2);assert.deepEqual(f.get("accountWork.rows.get('visible')"),work);
 });

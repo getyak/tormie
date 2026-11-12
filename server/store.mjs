@@ -51,6 +51,7 @@ export class Store {
       CREATE UNIQUE INDEX IF NOT EXISTS primary_conversation ON conversations(user_id) WHERE is_primary=1;
       CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT NOT NULL REFERENCES conversations(id),role TEXT NOT NULL,text TEXT NOT NULL,sources TEXT NOT NULL,created_at TEXT NOT NULL,status TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS message_agent_authors(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,user_id TEXT NOT NULL,agent_id TEXT NOT NULL,name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS message_replies(message_id TEXT PRIMARY KEY REFERENCES messages(id),user_id TEXT NOT NULL, target_id TEXT NOT NULL REFERENCES messages(id), evidence TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS message_reactions(message_id TEXT NOT NULL REFERENCES messages(id),user_id TEXT NOT NULL,actor TEXT NOT NULL,emoji TEXT,updated_at TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(message_id,actor));
       CREATE INDEX IF NOT EXISTS message_owner_time ON messages(user_id,conversation_id,created_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,entity TEXT NOT NULL,id TEXT NOT NULL,operation TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
@@ -425,13 +426,17 @@ export class Store {
       .map(action => ({...action, type:action.emoji === null ? 'message.reaction.remove' : 'message.reaction.set', message_id:row.id}));
     const message = { ...row, sources: typeof row.sources === 'string' ? parsed(row.sources) : row.sources,
       reaction_version:Math.max(0,...actions.map(action=>action.revision)), reactions:actions.filter(action=>action.emoji !== null), reaction_actions:actions };
-    if (row.role !== 'assistant') return message;
+    if (row.role !== 'assistant') {
+      const reply=this.db.prepare("SELECT target_id,json_extract(evidence,'$.requiresSpace') requires_space FROM message_replies WHERE user_id=? AND message_id=?").get(row.user_id,row.id);
+      if(reply){message.reply_to_message_id=reply.target_id;if(reply.requires_space)message.context_requires_space=true;}
+      return message;
+    }
     const author=this.db.prepare('SELECT agent_id,name FROM message_agent_authors WHERE message_id=? AND user_id=?').get(row.id,row.user_id);
     const authored=author?{...message,agent_id:author.agent_id,agent_name:author.name}:message;
     const run = this.db.prepare("SELECT input FROM runs WHERE user_id=? AND message_id=? AND status='complete' ORDER BY rowid DESC LIMIT 1").get(row.user_id,row.id);
     if (!run) return authored;
     const input = parsed(run.input);
-    return {...authored,agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+    return {...authored,context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
   }
   setMessageReaction(user, id, emoji, actor = 'user') {
     validateID(id); emoji = reactionEmoji(emoji);
@@ -446,7 +451,7 @@ export class Store {
     this.event(user,'message',id,message);
     return {message,action:{type:emoji === null ? 'message.reaction.remove':'message.reaction.set',message_id:id,actor,emoji,updated_at:date}};
   }
-  insertMessage(user, input, role = 'user') {
+  insertMessage(user, input, role = 'user', reply = null) {
     const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
     const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources);
     const id = input.id ? validateID(input.id) : randomUUID(); const created_at = now();
@@ -455,6 +460,7 @@ export class Store {
       if(input.agent_id!=='tormie')validateID(input.agent_id);
       this.db.prepare('INSERT INTO message_agent_authors(message_id,user_id,agent_id,name) VALUES(?,?,?,?)').run(id,user,input.agent_id,input.agent_name);
     }
+    if(reply)this.db.prepare('INSERT INTO message_replies(message_id,user_id,target_id,evidence) VALUES(?,?,?,?)').run(id,user,reply.target_id,json(reply.evidence));
     this.db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(created_at, conversation.id);
     const message = this.message(this.db.prepare('SELECT * FROM messages WHERE id=?').get(id)); this.event(user, 'message', id, message); return message;
   }

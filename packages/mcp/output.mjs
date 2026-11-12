@@ -83,15 +83,21 @@ function sourcePreview(source) {
   const quote = clip(source.quote, 240);
   return { record_id: field(source.record_id, 80), version: source.version, source_hash: field(source.source_hash, 80), quote: quote.text, quote_truncated: quote.truncated, coordinate: field(source.coordinate, 40) };
 }
-export function messageSummary(message) {
+export function messageSummary(message, textLimit=1000) {
   if (!message) return message;
-  const text = clip(message.text, 1000);
+  const text = clip(message.text, textLimit);
   const sources = Array.isArray(message.sources) ? message.sources : [];
-  return { id: field(message.id, 80), conversation_id: field(message.conversation_id, 80), role: field(message.role, 24), text: text.text, text_truncated: text.truncated, created_at: field(message.created_at, 64), status: field(message.status, 32), reaction_version:message.reaction_version ?? 0, reactions:(message.reactions || []).slice(0,2).map(x=>({actor:field(x.actor,24),emoji:field(x.emoji,64),updated_at:field(x.updated_at,64)})), reaction_actions:(message.reaction_actions || []).slice(0,2).map(x=>({type:field(x.type,40),actor:field(x.actor,24),emoji:x.emoji === null ? null:field(x.emoji,64),updated_at:field(x.updated_at,64)})), sources: sources.slice(0, 8).map(sourcePreview), source_count: sources.length, sources_truncated: sources.length > 8 };
+  return { id: field(message.id, 80), conversation_id: field(message.conversation_id, 80), role: field(message.role, 24), ...(message.evidence_state?{evidence_state:message.evidence_state}:{}), text: text.text, text_truncated: text.truncated, created_at: field(message.created_at, 64), status: field(message.status, 32), reaction_version:message.reaction_version ?? 0, reactions:(message.reactions || []).slice(0,2).map(x=>({actor:field(x.actor,24),emoji:field(x.emoji,64),updated_at:field(x.updated_at,64)})), reaction_actions:(message.reaction_actions || []).slice(0,2).map(x=>({type:field(x.type,40),actor:field(x.actor,24),emoji:x.emoji === null ? null:field(x.emoji,64),updated_at:field(x.updated_at,64)})), sources: sources.slice(0, 8).map(sourcePreview), source_count: sources.length, sources_truncated: sources.length > 8 };
 }
-export function messagesPage(page, limit) {
+export function messagesPage(page, limit, supportsEvidence) {
   if (!Array.isArray(page.messages) || page.messages.length > limit) throw new OutputBudgetError();
-  return { messages: page.messages.map(messageSummary), next_cursor: page.next_cursor ?? null, effective_limit: limit };
+  return { messages: page.messages.map(message=>{
+    // Leave room in both MCP envelopes for the evidence-state field.
+    if(supportsEvidence && message.evidence_state==='eligible')return messageSummary(message,960);
+    const {id,conversation_id,role,status,created_at}=message;
+    const state=['ineligible','scope_required','unavailable'].includes(message.evidence_state)?message.evidence_state:'unavailable';
+    return messageSummary({id,conversation_id,role,status,created_at,evidence_state:state,text:'',sources:[]});
+  }), next_cursor: page.next_cursor ?? null, effective_limit: limit };
 }
 export function runSummary(run) {
   if (!run) return run;

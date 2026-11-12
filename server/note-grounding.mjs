@@ -20,7 +20,7 @@ function prefix(value,budget){let result='',used=0;for(const char of value){cons
 export function prepareGroundedReply({store,user,input,text,cardTools}){
  if(!input.note_grounding)return {text,sources:input.sources||[],receipt:{state:'not_required'}};
  const refs=quotedRefs(input.sources||[]);
- refs.push(...quotedRefs(input.context_sources||[]));
+ refs.push(...quotedRefs(input.context_sources||[]),...quotedRefs(input.history_sources||[]),...quotedRefs(input.conversation_record_sources||[]));
  let retrieved=false;
  for(const request of input.tool_state?.requests||[]){
   if(request.connection_id!==CARD_CONNECTION_ID||request.status!=='complete'||!reading.has(request.tool))continue;
@@ -44,7 +44,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools}){
  // A confirmed external result or refusal is usable evidence of that operation,
  // while the note evidence still remains empty/unavailable.
  const outcomes=input.tools_authorized===true?(input.tool_state?.requests||[]).filter(request=>
-  request.id&&request.call_id&&request.connection_id&&request.tool&&request.connection_id!==CARD_CONNECTION_ID&&
+  request.id&&request.call_id&&request.connection_id&&request.tool&&request.connection_id!==CARD_CONNECTION_ID&&request.connection_id!=='tormie_conversations'&&
   (request.status==='denied'||(request.status==='complete'&&request.result!==undefined&&request.result?.isError!==true))
  ).map(request=>({request_id:request.id,connection_id:request.connection_id,tool:request.tool,status:request.status})):[];
  if(!sources.length&&outcomes.length)return {text,sources,receipt:{...receipt,response_basis:'tool_outcome',tool_outcomes:outcomes}};

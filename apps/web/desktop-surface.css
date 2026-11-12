@@ -132,3 +132,21 @@
 @media (pointer: coarse) {
   #application.desktop-surface #captureInput { font-size: 16px; }
 }
+#application.desktop-surface #searchRecordsButton{display:inline-flex;align-items:center;gap:6px}
+#application.desktop-surface #searchRecordsButton .search-label{display:inline}
+#application.desktop-surface #searchRecordsButton::after{content:'⌘ K';font-size:11px;color:#74806d}
+#application.desktop-surface .desktop-brand{background:transparent;border:0;color:inherit;cursor:pointer}
+#application.desktop-surface .record-work{padding:6px 12px;margin-top:10px;border-left:2px solid #dce4d8;color:#61715c;font-size:13px}
+#application.desktop-surface .record-work p{margin:4px 0}
+#application.desktop-surface .record-work button{padding:3px 8px 3px 0;border:0;background:transparent;color:#455e40;font-size:12px;cursor:pointer}
+@media(min-width:1120px){body:has(.card-discussion-pane[open]) #application.desktop-surface{margin-right:clamp(360px,34vw,440px);width:auto} }
+#application[data-shared-navigation=true] :is(#workspaceOptions,#conversationButton,.sidebar-title,[data-desktop-search]){display:none}
+#application[data-shared-navigation=true]:not([data-notes-search-open=true]) #recordSearch{display:none}
+#application[data-shared-navigation=true] #recordSearch{margin:0 0 10px}
+#application[data-shared-navigation=true] .capture-footer [data-desktop-feedback]{margin-left:auto}
+#application[data-shared-navigation=true] .composer-preference-note[data-available=true][data-has-original=false]{display:none}
+#application[data-shared-navigation=true] #saveCapture{font:600 13px/1 system-ui;width:auto;padding:0 14px}
+#application[data-shared-navigation=true] #saveCapture svg,#application:not([data-shared-navigation=true]) #saveCapture span{display:none}
+#application[data-shared-navigation=true] input[type=checkbox]{accent-color:#51684c}
+#application[data-shared-navigation=true] .capture:focus-within{border-color:#83977a;box-shadow:0 0 0 1px #83977a}
+#application[data-shared-navigation=true] #captureInput:focus-visible{outline:none!important;box-shadow:none}
