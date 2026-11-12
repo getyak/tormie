@@ -47,11 +47,11 @@ for(const engine of [chromium,webkit]) {
     const more=page.getByRole('button',{name:'More',exact:true});
     await more.focus();await page.keyboard.press('ArrowDown');
     const menu=page.getByRole('menu',{name:'More workspace options'});
-    await menu.waitFor();assert.equal(await page.locator('#sidebar-more-conversation').evaluate(n=>n===document.activeElement),true);
-    for(const name of ['Conversation','Account Agent','Agents','Library','Activity','Trash','On this Mac','Settings'])assert.equal(await menu.getByRole('menuitem',{name,exact:true}).isVisible(),true);
+    await menu.waitFor();assert.equal(await page.locator('#sidebar-more-conversations').evaluate(n=>n===document.activeElement),true);
+    for(const name of ['Conversations','Account Agent','Agents','Library','Activity','Trash','On this Mac','Settings'])assert.equal(await menu.getByRole('menuitem',{name,exact:true}).isVisible(),true);
     await page.keyboard.press('End');assert.equal(await page.locator('#sidebar-more-settings').evaluate(n=>n===document.activeElement),true);
     await page.keyboard.press('Escape');assert.equal(await menu.isVisible(),false);assert.equal(await more.evaluate(n=>n===document.activeElement),true);
-    await more.click();await page.setViewportSize({width:780,height:600});assert.equal(await menu.isVisible(),false);
+    await more.click();await page.setViewportSize({width:780,height:600});await menu.waitFor({state:'hidden'});assert.equal(await menu.isVisible(),false);
     await more.click();await menu.getByRole('menuitem',{name:'Activity',exact:true}).click();
     await page.locator('.full-pane h1').filter({hasText:'Activity'}).waitFor();
     await page.locator('#sidebar-nav-records').click();assert.equal(await editor.innerText(),'Synthetic draft kept while navigating.');

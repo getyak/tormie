@@ -8,11 +8,11 @@ test('Trash navigates in the workspace and keeps its search through background u
   const {page,state,errors,mutations}=await fixture(t,engine,{timeout:20000});
   await page.route('**/api/records/trash?**',route=>route.fulfill({json:{records:[],total:0,next_cursor:null}}));
   await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic unsent draft');
-  await page.locator('#sidebar-nav-agents').click();
-  await page.locator('#sidebar-nav-trash').click();
+  await page.getByRole('button',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Agents',exact:true}).click();
+  await page.getByRole('button',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Trash',exact:true}).click();
   await page.getByRole('heading',{name:'Trash',exact:true}).waitFor();
   assert.equal(await page.getByRole('dialog').count(),0);
-  assert.equal(await page.locator('#sidebar-nav-trash').getAttribute('aria-current'),'page');
+  assert.equal(await page.locator('.record-trash-page').isVisible(),true);
   const search=page.getByRole('searchbox',{name:'Search deleted notes'});
   await search.fill('Synthetic search');
   await page.evaluate(next=>window.emitSyntheticState(next),state);
@@ -39,7 +39,7 @@ test('Trash shows filtered original notes and restores the exact deletion from i
     const id=new URL(route.request().url()).pathname.split('/').at(-2);restored={id,...route.request().postDataJSON()};
     const item=rows.find(row=>row.id===id);rows=rows.filter(row=>row.id!==id);return route.fulfill({json:{restored:true,record:item,state}});
   });
-  await page.locator('#sidebar-nav-trash').click();
+  await page.getByRole('button',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Trash',exact:true}).click();
   const surface=page.locator('.record-trash-page');await surface.locator('[data-restore]').nth(2).waitFor();
   if(process.env.TORMIE_TRASH_PAGE_SCREENSHOT)await page.screenshot({path:process.env.TORMIE_TRASH_PAGE_SCREENSHOT});
   await surface.getByRole('button',{name:'Voice',exact:true}).click();
@@ -48,6 +48,6 @@ test('Trash shows filtered original notes and restores the exact deletion from i
   await surface.getByRole('button',{name:'Restore',exact:true}).click();
   await surface.getByText('No notes match these filters.',{exact:true}).waitFor();
   assert.equal(restored.id,'synthetic-voice');assert.equal(restored.expected_deleted_at,deleted_at);
-  assert.equal(await page.locator('#sidebar-nav-trash').getAttribute('aria-current'),'page');
+  assert.equal(await page.locator('.record-trash-page').isVisible(),true);
   assert.deepEqual(errors,[]);
 });
