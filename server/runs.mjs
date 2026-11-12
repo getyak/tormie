@@ -420,7 +420,7 @@ export class RunService {
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const agentSpace = this.agents.context(row.user_id,input);
     if(agentSpace)agentSpace.memory=agentSpace.memory.filter(item=>contextAllows(input,item.sources));
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget: (this.config.ai.input_budget || 36000)-reservedInput, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget: (this.config.ai.input_budget || 36000)-reservedInput, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', noteGrounded:input.note_grounding === true, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
     if(input.note_grounding)compiled.messages[0].content+='\nThis conversation requires note-grounded answers. Read relevant permitted notes with the supplied tools, or use the exact selected and historical source versions already admitted here, before making personal-history claims. Cite the inspected sources. If searches return no support or note access is absent, say that plainly. Do not claim a page or selected batch covers the whole library. You may explain a connected tool result confirmed in this run, or the owner\'s recorded refusal, without inventing note citations. Identify it as a tool outcome; it supplies no evidence about personal history. Never describe pending, failed or uncertain work as successful.';
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));
@@ -433,7 +433,7 @@ export class RunService {
     // Permission dependencies include search candidates. Carry inspection proof
     // separately, and only from history actually admitted by this compilation.
     const citationIDs=new Set([...compiled.admitted_history_ids,...compiled.reaction_message_ids,...(input.reply_to_message_id?[input.reply_to_message_id]:[])]);
-    const citationSources=[...citationIDs].flatMap(id=>{
+    const citationSources=[...citationIDs].filter(id=>typeof id==='string').flatMap(id=>{
       const message=this.store.db.prepare('SELECT * FROM messages WHERE user_id=? AND id=?').get(row.user_id,id);
       return message ? messageCitationSources(this.store.message(message)) : [];
     });

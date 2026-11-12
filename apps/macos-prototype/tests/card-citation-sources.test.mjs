@@ -58,9 +58,9 @@ test('many exact sources and separate original/transcript layers remain availabl
 
 test('delegated and phone chat excerpts admit only the explicitly known layer and keep excerpt boundaries',()=>{
   const thread={id:'remote',direct:true};
-  const run={id:'current',threadId:thread.id,remoteChat:{sources:[{...ref(1),quote:'Explicit phone quote.'},{...ref(2),coordinate:undefined,quote:'Unknown historical layer.'}]},delegation:{sources:[{...ref(3,'derived_transcript'),quote:'Explicit delegated words.'}]},memorySources:[{...ref(4),quote:'Explicit saved Memory evidence.'}]};
+  const run={id:'current',threadId:thread.id,remoteChat:{sources:[{...ref(1),quote:'Explicit phone quote.'},{...ref(2),coordinate:undefined,quote:'Unknown historical layer.'}],history:[{sources:[{...ref(5),quote:'A historical candidate.'}],citation_sources:[]},{sources:[{...ref(6),quote:'A previously inspected quote.'}],citation_sources:[{...ref(6),quote:'A previously inspected quote.'}]}]},delegation:{sources:[{...ref(3,'derived_transcript'),quote:'Explicit delegated words.'}]},memorySources:[{...ref(4),quote:'Explicit saved Memory evidence.'}]};
   const actual=collectInsightSources({thread,run,runs:[run]});
-  assert.deepEqual(actual.map(item=>item.record_id),[id(3),id(1),id(4)]);
+  assert.deepEqual(actual.map(item=>item.record_id),[id(3),id(1),id(6),id(4)]);
   assert.equal(actual[0].coordinate,'derived_transcript');assert.equal(actual[0].quote_truncated,true);
   const frozen={id:'frozen',recordId:id(1),recordVersion:2,sourceLayer:'original_text',originalText:'The complete synthetic frozen source.'};
   const duplicate={id:'read',threadId:'frozen',toolRequests:[receipt('tormie_context_build',{evidence:[{ref:ref(1),preview:'The complete',text_truncated:true}]})]};

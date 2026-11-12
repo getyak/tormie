@@ -93,7 +93,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource, 
     if (current?.anchor === anchor && valid()) { clearTimeout(closeTimer); return; }
     close(); const token = ++sequence;
     const panel = part('section', 'card-citation-preview');
-    panel.id = `card-citation-preview-${++createCardCitations.counter}`;
+    do { panel.id = `card-citation-preview-${++createCardCitations.counter}`; } while (doc.getElementById(panel.id));
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Cited card');
     const header = part('header', 'card-citation-preview-heading');
     const ref = normalizeCitation(source);

@@ -87,3 +87,19 @@ test('shared Agent prompts teach nearby exact source links at normal and minimum
  assert.ok(compact.input_bytes<=2000);
  assert.equal(source.quote,'  Synthetic recognized words.  ');
 });
+
+test('detailed citation rules are scoped to source work while ordinary tools and capture retain compact guidance',()=>{
+ const request={budget:16000,messages:[{role:'user',text:'Add two to the connected counter.'}],toolsAvailable:true};
+ const generic=compileContext(request).messages[0].content;
+ assert.match(generic,/#tormie-source\/record_id\/version\/coordinate/);
+ assert.doesNotMatch(generic,/Replace UUID|UUID walls|citation count or quota/);
+ const grounded=compileContext({...request,noteGrounded:true}).messages[0].content;
+ assert.match(grounded,/\[short label\]\(#tormie-source\/UUID\/VERSION\/COORDINATE\)/);
+ assert.match(grounded,/Search and group candidates are not inspected evidence/);
+ const source={record_id:'176f044b-0604-471e-85da-231ab429ea8a',version:3,coordinate:'original_text',quote:'Synthetic selected words.'};
+ const historical=compileContext({...request,messages:[{role:'user',text:'Earlier source.',sources:[source]},{role:'user',text:'Compare it.'}]}).messages[0].content;
+ assert.match(historical,/Replace UUID/);
+ const capture=compileContext({...request,sources:[source],brief:true}).messages[0].content;
+ assert.doesNotMatch(capture,/Replace UUID|UUID walls|citation count or quota/);
+ assert.match(capture,/at most two short sentences/);
+});

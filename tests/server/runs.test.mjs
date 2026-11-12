@@ -297,6 +297,17 @@ test('feedback on older messages reaches the next run with bounded target contex
   assert.doesNotMatch(JSON.stringify(compiled.messages),/👍/);
 });
 
+test('an initial note-grounded run receives exact citation rules before any source retrieval',t=>{
+  const f=fixture(t,async()=>{throw new Error('No provider dispatch expected');});
+  const run=f.enqueue('Compare the permitted notes.'),row=f.service.owned(f.user.id,run.id),input=JSON.parse(row.input);
+  input.note_grounding=true;
+  assert.deepEqual(input.sources,[]);
+  const compiled=f.service.context(row,input),rules=compiled.messages[0].content;
+  assert.match(rules,/\[short label\]\(#tormie-source\/UUID\/VERSION\/COORDINATE\)/);
+  assert.match(rules,/Search and group candidates are not inspected evidence/);
+  assert.match(rules,/requires note-grounded answers/);
+});
+
 test('reaction context obeys causal ordering and binds inherited source deletion checks',t=>{
   const f=fixture(t,async()=>{throw new Error('No dispatch');});
   const source=f.store.createRecord(f.user.id,{text:'SYNTHETIC REACTION SOURCE'},'reaction-source');
