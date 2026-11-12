@@ -73,6 +73,52 @@ async function fixture(t, { quotaFailure = false, serviceWorkers = 'allow' } = {
 
 // Keep gated requests outside the shell worker so WebKit also reaches the
 // Playwright response gates. Offline acceptance below keeps the real worker.
+test('an outbox opened offline restores Sync now on reconnect without closing the original', async t => {
+  const { page, context, app, a, writes } = await fixture(t, { serviceWorkers: 'block' });
+  await context.setOffline(true);
+  await page.getByLabel('Record text', { exact: true }).fill('Synthetic reconnect with the outbox still open.');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#captureInput').value === '');
+  await page.locator('#outboxButton').click();
+  await page.getByRole('dialog').getByText('Synthetic reconnect with the outbox still open.', { exact: true }).waitFor();
+  assert.equal(await page.locator('#syncOutbox').isDisabled(), true);
+  await context.setOffline(false);
+  await page.waitForFunction(() => navigator.onLine && !document.querySelector('#syncOutbox').disabled, null, { timeout: 2000 });
+  await page.locator('#syncOutbox').click();
+  await page.getByRole('dialog').getByText('No queued items for this account.', { exact: true }).waitFor();
+  assert.deepEqual(app.store.listRecords(a.id).records.map(record => record.text), ['Synthetic reconnect with the outbox still open.']);
+  assert.equal(writes.length, 1);
+});
+
+test('an old account finishing a delayed queue read restores the current account’s sync control', async t => {
+  const { page, b, signOut, signIn } = await fixture(t, { serviceWorkers: 'block' });
+  await page.getByRole('button', { name: 'Open account', exact: true }).click();
+  await page.locator('#accountOutbox').click();
+  await page.locator('#syncOutbox').waitFor();
+  await page.evaluate(async () => {
+    const { Outbox } = await import('/outbox.mjs');
+    const list = Outbox.prototype.list;
+    let hold = true;
+    const waiting = new Promise(resolve => { window.releaseSyntheticQueueRead = resolve; });
+    Outbox.prototype.list = async function (...args) {
+      const value = await list.apply(this, args);
+      if (hold) { hold = false; window.syntheticQueueReadHeld = true; await waiting; }
+      return value;
+    };
+  });
+  await page.locator('#syncOutbox').click();
+  await page.waitForFunction(() => window.syntheticQueueReadHeld);
+  try {
+    await page.locator('#closeDialog').click();
+    await signOut(); await signIn(b);
+    await page.getByRole('button', { name: 'Open account', exact: true }).click();
+    await page.locator('#accountOutbox').click();
+    await page.locator('#syncOutbox').waitFor();
+  } finally { await page.evaluate(() => window.releaseSyntheticQueueRead()); }
+  await page.waitForFunction(() => !document.querySelector('#syncOutbox').disabled, null, { timeout: 2000 });
+  assert.match(await page.getByRole('dialog').innerText(), /No queued items for this account/);
+});
+
 test('a slow account acknowledgement does not lock the next locally saved capture', async t => {
   const { page, context, app, a, writes } = await fixture(t, { serviceWorkers: 'block' });
   let release;

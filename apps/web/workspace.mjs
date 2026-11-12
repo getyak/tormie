@@ -1275,6 +1275,7 @@ async function flushOutbox() {
   const owner = state.user.id, epoch = state.epoch;
   const flight = { owner, epoch, controller: new AbortController() };
   state.outboxFlushing = flight;
+  updateOutboxConnectivity();
   let recordsChanged = false, messagesChanged = false;
   try {
     const items = await outbox.list(owner);
@@ -1352,12 +1353,17 @@ async function flushOutbox() {
   } catch { /* A failed read never removes or publishes a queued original. */ }
   finally {
     if (state.outboxFlushing === flight) state.outboxFlushing = null;
+    updateOutboxConnectivity();
     if (state.user && state.epoch === epoch) {
       await refreshOutbox();
       if (recordsChanged) await loadRecords(state.cursor, { silent: true });
       if (messagesChanged) await loadMessages();
     }
   }
+}
+function updateOutboxConnectivity() {
+  const control = $('#syncOutbox');
+  if (control) control.disabled = !navigator.onLine || !!state.outboxFlushing;
 }
 async function showOutbox() {
   if (!state.user) return;
@@ -1366,6 +1372,7 @@ async function showOutbox() {
     const items = await outbox.list(owner);
     if (!state.user || state.epoch !== epoch) return;
     dialog('On this device', `<p class="dialog-note">Only this account’s queued notes and messages appear here. “Queued for sync” means the device confirmed storage; it does not mean the service has saved it. Signing out keeps these obligations on this device. Download binary originals separately; the JSON export contains text and metadata.</p>${items.map(item => `<article class="queued-item" data-queued-id="${token(item.id)}"><strong>${item.kind === 'record' ? 'Record' : 'Message'} · ${item.stage==='transcription_review'?'Original saved to account · brief response needs review':item.stage==='transcription_wait'?'Original saved to account · waiting for transcription':item.stage==='transcription'?'Original saved to account · transcription admission waiting':item.stage === 'feedback' ? 'Original saved to account · brief response waiting' : item.status === 'blocked' ? 'Sync blocked' : 'Queued for sync'}</strong><pre class="original-content">${esc(item.body.text || 'Original media reference')}</pre>${item.kind === 'record' ? `<label class="ask-option"><input type="checkbox" data-queued-feedback="${token(item.id)}" ${item.askFeedback ? 'checked' : ''} ${item.stage !== 'pending' ? 'disabled' : ''}> Brief response after saving</label>` : (item.body.sources || []).map(source => `<p class="muted">${sourceTextLabel(source)} · version ${token(source.version)}<br>${esc(source.quote || '')}</p>`).join('')}${item.error ? `<p class="inline-error">${esc(item.error.message)}</p>${item.stage==='transcription_review'?`<button data-review-followup="${token(item.id)}" class="quiet-button">Review saved record</button><button data-cancel-followup="${token(item.id)}" class="quiet-button">Cancel brief response</button>`:`<button data-retry-queued="${token(item.id)}" class="quiet-button">Retry this item</button>`}` : ''}</article>`).join('') || '<p>No queued items for this account.</p>'}<div class="dialog-actions"><button id="exportOutbox" class="quiet-button" ${items.length ? '' : 'disabled'}>Export text and metadata</button><button id="syncOutbox" class="solid-button" ${navigator.onLine ? '' : 'disabled'}>Sync now</button></div>`);
+    updateOutboxConnectivity();
     for (const item of items) for (const media of item.media || []) {
       if (!(media.blob instanceof Blob)) continue;
       const row = document.querySelector(`[data-queued-id="${CSS.escape(item.id)}"]`);
@@ -1538,8 +1545,8 @@ function diagnostics() {
   const timings = api.timings.slice(-8);
   dialog('Connection details', `<div class="dialog-row"><span>Storage</span><span class="muted">Tormie account service</span></div><div class="dialog-row"><span>Account record cache</span><span class="muted">Not used</span></div><div class="dialog-row"><span>Explicitly saved offline notes, messages and media</span><span class="muted">Device outbox · pending account sync</span></div><div class="dialog-row"><span>Unsaved drafts and unqueued originals</span><span class="muted">Open tab only</span></div><p class="dialog-note">An account save is confirmed only after the service acknowledges it. Queued items use separate device storage until then. Cross-device updates need a connection. Timing measurements contain operation names and durations only.</p>${timings.map(item => `<div class="dialog-row"><span>${esc(item.operation)}</span><span class="muted">${item.durationMs} ms</span></div>`).join('')}`);
 }
-window.addEventListener('offline', () => { startPolling(); setStatus(); });
-window.addEventListener('online', () => { if (bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } retryWorkspaceConfiguration(); startPolling(); setStatus(); refresh({ silent: true }); });
+window.addEventListener('offline', () => { updateOutboxConnectivity(); startPolling(); setStatus(); });
+window.addEventListener('online', () => { updateOutboxConnectivity(); if (bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } retryWorkspaceConfiguration(); startPolling(); setStatus(); refresh({ silent: true }); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } startPolling(); if (document.visibilityState === 'visible') refresh({ silent: true }); });
 window.addEventListener('beforeunload', event => {
   if ($('#captureInput')?.value || $('#chatInput')?.value || selectedMedia.length || voiceBlob || mediaRecorder?.state === 'recording' || state.saving || state.sending) { event.preventDefault(); event.returnValue = ''; }
