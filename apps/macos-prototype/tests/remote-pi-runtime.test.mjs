@@ -65,6 +65,12 @@ test('installed Pi SDK sees no global or project context/settings and resolves t
  const dist=dirname(dirname(realpathSync(pi))),loaderPath=join(dist,'core/resource-loader.js');if(!existsSync(loaderPath)){t.skip('Installed Pi SDK layout is unavailable.');return;}
  const {DefaultResourceLoader}=await import(pathToFileURL(loaderPath).href),{SettingsManager}=await import(pathToFileURL(join(dist,'core/settings-manager.js')).href),{resolveConfigValue}=await import(pathToFileURL(join(dist,'core/resolve-config-value.js')).href);
  const runtime=f.create();t.after(()=>runtime.cleanup());const manager=SettingsManager.create(runtime.cwd,runtime.agentDir),loader=new DefaultResourceLoader({cwd:runtime.cwd,agentDir:runtime.agentDir,settingsManager:manager,noContextFiles:true,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,systemPrompt:'Synthetic controlled base',appendSystemPrompt:['Synthetic controlled append']});await loader.reload();
- assert.equal(loader.getSystemPrompt(),'Synthetic controlled base');assert.deepEqual(loader.getAgentsFiles().agentsFiles,[]);assert.equal(manager.getCacheWarmingMode(),'off');assert.equal(manager.getCompactionEnabled(),false);assert.deepEqual(manager.getPackages(),[]);
+ assert.equal(loader.getSystemPrompt(),'Synthetic controlled base');assert.deepEqual(loader.getAgentsFiles().agentsFiles,[]);
+ if(typeof manager.getCacheWarmingMode==='function')assert.equal(manager.getCacheWarmingMode(),'off');
+ else{
+  assert.equal(manager.getGlobalSettings().cacheWarming,'off');
+  assert.equal(readFileSync(join(dist,'core/settings-manager.js'),'utf8').includes('cacheWarming'),false,'Older SDKs without cache warming must not inherit a hidden warming setting');
+ }
+ assert.equal(manager.getCompactionEnabled(),false);assert.deepEqual(manager.getPackages(),[]);
  const config=JSON.parse(readFileSync(join(runtime.agentDir,'models.json'),'utf8'));assert.equal(resolveConfigValue(config.providers.synthetic.apiKey,runtime.env),'SYNTHETIC_IN_MEMORY_KEY');
 });
