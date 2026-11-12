@@ -1,3 +1,5 @@
+import {configurationHash} from './agent-space.mjs';
+import {installContextSchema} from './conversation-context-schema.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,validateID} from './store.mjs';
 
@@ -9,7 +11,7 @@ const joins = `FROM conversations c
  LEFT JOIN conversation_contexts x ON x.user_id=c.user_id AND x.conversation_id=c.id
  LEFT JOIN agent_conversations a ON a.user_id=c.user_id AND a.conversation_id=c.id`;
 const fields = `c.*,COALESCE(x.kind,CASE WHEN c.is_primary=1 THEN 'daily' ELSE 'legacy' END) kind,
- COALESCE(a.agent_id,'tormie') agent_id,x.record_id,x.version,x.coordinate,x.sources,x.archived_at`;
+ COALESCE(a.agent_id,'tormie') agent_id,COALESCE(x.revision,1) context_revision,x.record_id,x.version,x.coordinate,x.sources,x.archived_at`;
 function metadata(row) {
  const {record_id,version,coordinate,sources,...value}=row;
  return {...value,...(record_id?{anchor:{record_id,version,coordinate}}:{}),...(sources?{sources:JSON.parse(sources).map(anchorOf)}:{})};
@@ -26,13 +28,10 @@ function workPreview(row,scopes) {
 }
 
 export class ConversationContexts {
- constructor(store) {
-  this.store=store;this.db=store.db;
-  this.db.exec(`CREATE TABLE IF NOT EXISTS conversation_contexts(
-   conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),user_id TEXT NOT NULL,agent_id TEXT NOT NULL,
-   kind TEXT NOT NULL,record_id TEXT,version INTEGER,coordinate TEXT,sources TEXT,archived_at TEXT,
-   UNIQUE(user_id,agent_id,kind,record_id,version,coordinate));
-   CREATE INDEX IF NOT EXISTS context_runs_by_owner ON runs(user_id,conversation_id,status);
+ constructor(store,spaces) {
+  this.store=store;this.db=store.db;this.spaces=spaces;
+  installContextSchema(store);
+  this.db.exec(`CREATE INDEX IF NOT EXISTS context_runs_by_owner ON runs(user_id,conversation_id,status);
    CREATE INDEX IF NOT EXISTS feedback_by_record ON runs(user_id,json_extract(input,'$.record_id')) WHERE kind='feedback';
    CREATE INDEX IF NOT EXISTS completed_run_message ON runs(user_id,message_id) WHERE status='complete';
    CREATE VIEW IF NOT EXISTS attributed_feedback AS
@@ -69,35 +68,125 @@ export class ConversationContexts {
   validateID(ref.record_id);
   const [source]=this.store.validateSources(user,[ref]);
   if(ref.coordinate && ref.coordinate!==source.coordinate) fail(400,'invalid_card_context','The selected source coordinate is unavailable.');
+  if(ref.source_hash!=null&&ref.source_hash!==source.source_hash)fail(409,'source_version_conflict','The saved source hash differs. Review its exact version.');
   return source;
  }
- create(user,agent,kind,title,anchor=null,sources=null) {
+ create(user,agent,kind,title,anchor=null,sources=null,space=null) {
   const id=randomUUID();
   this.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,0)').run(id,user,title,now());
   this.db.prepare('INSERT INTO agent_conversations VALUES(?,?,?)').run(user,agent,id);
-  this.db.prepare('INSERT INTO conversation_contexts VALUES(?,?,?,?,?,?,?,?,NULL)').run(id,user,agent,kind,anchor?.record_id??null,anchor?.version??null,anchor?.coordinate??null,sources?JSON.stringify(sources):null);
+  this.db.prepare('INSERT INTO conversation_contexts(conversation_id,user_id,agent_id,kind,record_id,version,coordinate,sources,space_version,configuration_hash) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,user,agent,kind,anchor?.record_id??null,anchor?.version??null,anchor?.coordinate??null,sources?JSON.stringify(sources):null,space?.version??null,space?configurationHash(space):null);
   const result=this.get(user,id);this.store.event(user,'conversation',id,result);return result;
  }
- card(user,agent,ref,kind='card',title='Card discussion') {
+ // Callers that create or change a binding run inside the human Send receipt.
+ lookupCard(user,agent,ref,kind='card') {
   const anchor=anchorOf(this.source(user,anchorOf(ref||{})));
-  const existing=this.db.prepare('SELECT conversation_id FROM conversation_contexts WHERE user_id=? AND agent_id=? AND kind=? AND record_id=? AND version=? AND coordinate=?')
-   .get(user,agent,kind,anchor.record_id,anchor.version,anchor.coordinate);
-  return existing?this.get(user,existing.conversation_id):this.create(user,agent,kind,kind==='feedback'?'Note feedback':title,anchor);
+  const space=this.spaces.get(user,agent);
+  const explicit=this.checkSpaceChoice(user,agent,ref,space);
+  const key=[user,agent,kind,anchor.record_id,anchor.version,anchor.coordinate];
+  const where='user_id=? AND agent_id=? AND kind=? AND record_id=? AND version=? AND coordinate=?';
+  const id=this.db.prepare('SELECT conversation_id FROM conversation_contexts WHERE '+where+
+   (explicit?' AND configuration_hash=?':' AND is_default=1')).get(...key,...(explicit?[configurationHash(space)]:[]))?.conversation_id;
+  return {anchor,space,conversation:id?this.get(user,id):null};
+ }
+ card(user,agent,ref,kind='card',title='Card discussion',sources=[]) {
+  const {anchor,space,conversation}=this.lookupCard(user,agent,ref,kind);
+  if(Object.hasOwn(ref,'space_version')){
+   this.db.prepare("UPDATE conversation_contexts SET is_default=0 WHERE user_id=? AND agent_id=? AND kind=? AND record_id=? AND version=? AND coordinate=? AND is_default=1")
+    .run(user,agent,kind,anchor.record_id,anchor.version,anchor.coordinate);
+   if(conversation)this.db.prepare('UPDATE conversation_contexts SET is_default=1 WHERE user_id=? AND conversation_id=?').run(user,conversation.id);
+  }
+  if(conversation)return conversation;
+  const selected=kind==='card'?this.selected(user,sources,anchor,true):null;
+  return this.create(user,agent,kind,kind==='feedback'?'Note feedback':title,anchor,selected,kind==='card'?space:null);
+ }
+ selected(user,refs,anchor,firstSend=false) {
+  if(!Array.isArray(refs)||refs.length>20)fail(400,'invalid_sources','Choose at most twenty source versions.');
+  const selected=[];
+  for(const ref of refs){
+   // Older message clients could omit a source version. Resolve it once at admission.
+   const source=firstSend && ref && ref.version===undefined?this.store.validateSources(user,[ref])[0]:this.source(user,ref);
+   if(anchor&&sameSource(anchor,source)){
+    if(firstSend)continue;
+    fail(400,'immutable_anchor','The card anchor is separate from additional sources.');
+   }
+   selected.push({...anchorOf(source),...(ref.quote!=null?{quote:source.quote}:{}),purpose:source.purpose});
+  }
+  if(selected.length>(anchor?19:20))fail(400,'invalid_sources','The anchor and additional sources must fit within twenty selections.');
+  return selected;
+ }
+ checkSpaceChoice(user,agent,input,space) {
+  if(!Object.hasOwn(input,'space_version'))return false;
+  if(!Number.isSafeInteger(input.space_version)||input.space_version<0)
+   fail(400,'invalid_space_version','Choose a saved instruction version.');
+  if(input.space_version===space.version)return true;
+  if(input.space_version<space.version){
+   try {
+    const prepared=this.spaces.version(user,input.space_version,agent);
+    if(configurationHash(prepared)===configurationHash(space))return true;
+   } catch(error){if(error.code!=='not_found')throw error;}
+  }
+  fail(409,'space_version_conflict','Instruction settings changed. Review the latest version.');
  }
  topic(user,agent,input) {
   if(input.kind && input.kind!=='topic') fail(400,'invalid_kind','Choose a topic conversation.');
-  if(input.sources!==undefined && (!Array.isArray(input.sources)||input.sources.length>20)) fail(400,'invalid_sources','Choose up to twenty source versions.');
-  const sources=(input.sources||[]).map(ref=>{
-   const source=this.source(user,ref);
-   return {...anchorOf(source),...(ref.quote!=null?{quote:source.quote}:{}),purpose:source.purpose};
-  });
-  return this.create(user,agent,'topic',String(input.title||'With Tormie').slice(0,200),null,sources);
+  const space=this.spaces.get(user,agent);
+  this.checkSpaceChoice(user,agent,input,space);
+  return this.create(user,agent,'topic',String(input.title||'With Tormie').slice(0,200),null,this.selected(user,input.sources??[],null),space);
+ }
+ state(user,id) {
+  const conversation=this.get(user,id);
+  const row=this.db.prepare('SELECT * FROM conversation_contexts WHERE user_id=? AND conversation_id=?').get(user,id);
+  return {revision:row?.revision??1,anchor:conversation.anchor??null,sources:JSON.parse(row?.sources||'[]'),
+   excluded_sources:JSON.parse(row?.excluded_sources||'[]'),excluded_conversations:JSON.parse(row?.excluded_conversations||'[]'),
+   space_version:row?.space_version??null};
+ }
+ settings(user,conversation) {
+  const state=this.state(user,conversation.id),space=this.spaces.get(user,conversation.agent_id);
+  const changed=state.space_version!==null && state.space_version!==space.version &&
+   configurationHash(this.spaces.version(user,state.space_version,conversation.agent_id))!==configurationHash(space);
+  return {...state,latest_space_version:space.version,configuration_changed:changed};
+ }
+ checkRevision(expected,actual) {
+  if(!Number.isSafeInteger(expected)||expected<1)fail(400,'invalid_context_revision','Choose a positive context revision.');
+  if(expected!==actual)fail(409,'context_revision_conflict','The conversation context changed. Review it before sending or saving.');
+ }
+ replace(user,conversation,input) {
+  if(conversation.kind==='feedback')fail(400,'feedback_context','Open a discussion to edit context.');
+  if(!input||Object.keys(input).some(key=>!['expected_revision','sources','excluded_conversations'].includes(key)))
+   fail(400,'invalid_context','Only additional sources and conversation exclusions can be changed.');
+  const state=this.state(user,conversation.id);
+  this.checkRevision(input.expected_revision,state.revision);
+  const selected=this.selected(user,input.sources,state.anchor);
+  const exclusions=[];
+  for(const ref of [...state.excluded_sources,...state.sources]){
+   if(!selected.some(s=>sameSource(s,ref))&&!exclusions.some(s=>sameSource(s,ref)))exclusions.push(anchorOf(ref));
+  }
+  if(exclusions.length>100)fail(413,'context_exclusion_limit','Review the context: at most one hundred removed source versions can be retained.');
+  let omitted=state.excluded_conversations;
+  if(Object.hasOwn(input,'excluded_conversations')){
+   if(!Array.isArray(input.excluded_conversations)||input.excluded_conversations.length>40)
+    fail(400,'invalid_excluded_conversations','Choose at most forty conversations.');
+   omitted=[...new Set(input.excluded_conversations)];
+   for(const id of omitted){
+    this.get(user,validateID(id));
+    if(id===conversation.id)fail(400,'invalid_excluded_conversations','Choose other conversations to exclude.');
+   }
+  }
+  this.db.prepare('INSERT OR IGNORE INTO conversation_contexts(conversation_id,user_id,agent_id,kind) VALUES(?,?,?,?)')
+   .run(conversation.id,user,conversation.agent_id,conversation.kind);
+  this.db.prepare('UPDATE conversation_contexts SET revision=revision+1,sources=?,excluded_sources=?,excluded_conversations=? WHERE user_id=? AND conversation_id=?')
+   .run(JSON.stringify(selected),JSON.stringify(exclusions),JSON.stringify(omitted),user,conversation.id);
+  this.store.event(user,'conversation',conversation.id,this.get(user,conversation.id));
+  return this.settings(user,conversation);
  }
  sendSources(user,conversation,sources=[]) {
   if(conversation.kind==='feedback') fail(400,'feedback_context','Open a card discussion to send a message.');
   const explicit=this.store.validateSources(user,sources);
-  const saved=conversation.sources?.length && this.db.prepare('SELECT sources FROM conversation_contexts WHERE user_id=? AND conversation_id=?').get(user,conversation.id);
-  const required=conversation.anchor?[conversation.anchor]:saved?JSON.parse(saved.sources):[];
+  const state=this.state(user,conversation.id);
+  if(explicit.some(source=>state.excluded_sources.some(ref=>sameSource(source,ref))))
+   fail(409,'source_excluded','Add the removed source back to the context before sending.');
+  const required=[...(state.anchor?[state.anchor]:[]),...state.sources];
   return [...required,...explicit.filter(source=>!required.some(item=>sameSource(item,source) && (item.purpose||'reference')===source.purpose && (item.quote===undefined || item.quote===source.quote)))];
  }
  patch(user,id,input) {

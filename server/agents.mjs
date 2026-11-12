@@ -10,7 +10,7 @@ export class AgentModule {
   this.store=store;this.spaces=spaces||new AgentSpaceStore(store);
   store.db.exec(`CREATE TABLE IF NOT EXISTS agents(user_id TEXT NOT NULL REFERENCES users(id),id TEXT NOT NULL,name TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(user_id,id));
    CREATE TABLE IF NOT EXISTS agent_conversations(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,conversation_id TEXT NOT NULL UNIQUE,PRIMARY KEY(user_id,agent_id,conversation_id));`);
-  this.contexts=new ConversationContexts(store);
+  this.contexts=new ConversationContexts(store,this.spaces);
  }
  resolve(user,id='tormie') {
   if(id==='tormie') this.store.db.prepare('INSERT OR IGNORE INTO agents VALUES(?,?,?,?)').run(user,'tormie','Tormie',new Date().toISOString());
@@ -65,5 +65,5 @@ export class AgentModule {
   return conversation;
  }
  snapshot(user,id='tormie') {this.resolve(user,id);return {agent_id:id,space_version:this.spaces.get(user,id).version};}
- context(user,input) {this.resolve(user,input.agent_id||'tormie');if(!Number.isInteger(input.space_version))return null;const space=this.spaces.forRun(user,input.space_version,input.agent_id||'tormie');return input.space_sources_authorized===true?space:{...space,memory:space.memory.filter(x=>!x.sources?.length)};}
+ context(user,input) {this.resolve(user,input.agent_id||'tormie');if(!Number.isInteger(input.space_version))return null;const space=this.spaces.forRun(user,input.space_version,input.agent_id||'tormie',input.memory_space_version);return input.space_sources_authorized===true?space:{...space,memory:space.memory.filter(x=>!x.sources?.length)};}
 }

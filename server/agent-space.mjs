@@ -1,10 +1,15 @@
 import { memoryRevision } from './conversation-evidence.mjs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fail, validateID } from './store.mjs';
 
 export const emptySpace = () => ({ schema_version:1, version:0, updated_at:null,
   profile:{name:'Tormie',tagline:'A little space for what stays with you.',role:'',pose:'idle'},
   soul:'',prompt:'',memory:[],skills:[],links:[] });
+// Match the owner settings actually compiled as instructions.
+export function configurationHash(space) {
+  const skills=space.skills.filter(skill=>skill.enabled).map(({name,instructions})=>[name,instructions]);
+  return createHash('sha256').update(JSON.stringify([space.profile.name,space.profile.role,space.soul,space.prompt,skills])).digest('hex');
+}
 const text = (value, max, name) => {
   if (typeof value !== 'string' || Buffer.byteLength(value)>max) fail(400,'space_limit',`${name} exceeds its supported length.`);
   return value;
@@ -38,10 +43,11 @@ export class AgentSpaceStore {
   sourcesAvailable(user,item) {
     try { this.store.validateSources(user,item.sources||[]); return true; } catch { return false; }
   }
-  forRun(user,version,agentID='tormie') {
+  forRun(user,version,agentID='tormie',memoryVersion=version) {
     const space=this.version(user,version,agentID);
+    const admittedMemory=memoryVersion===version?space.memory:this.version(user,memoryVersion,agentID).memory;
     const live=this.get(user,agentID).memory;
-    return {...space,agent_id:agentID,memory:space.memory.filter(item=>item.enabled&&live.some(current=>current.enabled&&current.id===item.id&&memoryRevision(current)===memoryRevision(item))&&this.sourcesAvailable(user,item))};
+    return {...space,agent_id:agentID,memory:admittedMemory.filter(item=>item.enabled&&live.some(current=>current.enabled&&current.id===item.id&&memoryRevision(current)===memoryRevision(item))&&this.sourcesAvailable(user,item))};
   }
   save(user,input,key,agentID='tormie') {
     if(Buffer.byteLength(JSON.stringify(input))>120000) fail(413,'space_limit','This space is too large.');

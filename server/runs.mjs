@@ -1,6 +1,6 @@
 import { reactionTool, ReactionToolTurn, ReactionToolError, reactionToolInstruction, modelInputCost, reactionToolReserve } from './reaction-tool.mjs';
 import { ConversationTools, resultReferences } from './conversation-tools.mjs';
-import { memoryAvailable,compactSources,historyScopes } from './conversation-evidence.mjs';
+import { memoryAvailable,compactSources,historyScopes,contextAllows } from './conversation-evidence.mjs';
 import { unique } from '../packages/conversation-tools/contract.mjs';
 import { AgentModule } from './agents.mjs';
 import {selectedImageParts} from './vision.mjs';
@@ -15,7 +15,7 @@ const json = JSON.stringify;
 const MAX_ATTEMPTS = 2;
 const MAX_WIRE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 256000;
-const SUMMARY_FORMAT = 'tormie-context-summary-v4';
+const SUMMARY_FORMAT = 'tormie-context-summary-v5';
 const messageKey = row => [Number(row.causal_sequence), Number(row.role_rank), Number(row.sequence)];
 const compareKeys = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const excerpt = value => { let text = String(value); while (Buffer.byteLength(text) > 240) text = text.slice(0, Math.floor(text.length * 0.85)); return text; };
@@ -25,7 +25,7 @@ class RunFailure extends Error {
 const failure = (code, message, retryable = false) => new RunFailure(code, message, retryable);
 function publicRun(row) {
   const input=JSON.parse(row.input);
-  return { conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  return { context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 function abortable(promise, signal) {
   if (signal.aborted) return Promise.reject(failure('aborted', 'The run was interrupted.'));
@@ -109,7 +109,15 @@ export class RunService {
       const progress=this.onboarding?.snapshot(user);
       if(progress)input.onboarding_context=progress;
     }
-    if (include_space) Object.assign(input,this.agents.snapshot(user,agent_id));
+    const state=this.agents.contexts.state(user,conversation.id);
+    Object.assign(input,{context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,
+      excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations});
+    this.requireAllowed(input,input.sources);
+    if (include_space) {
+      const snapshot=this.agents.snapshot(user,agent_id);
+      input.space_version=state.space_version??snapshot.space_version;
+      input.memory_space_version=snapshot.space_version;
+    }
     const id = randomUUID(); const date = now();
     const configured = Boolean(this.config.ai?.enabled && this.config.ai?.key && this.config.ai?.base_url && this.config.ai?.model);
     const pending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval')").get(user).n;
@@ -191,19 +199,25 @@ export class RunService {
     if (this.closed) return false;
     return !!this.store.db.prepare("SELECT id FROM runs WHERE id=? AND user_id=? AND status='running' AND lease=?").get(row.id, row.user_id, row.lease);
   }
+  requireAllowed(input,sources,history=[]) {
+    if(!contextAllows(input,sources,history))throw failure('context_evidence_excluded','This evidence was removed from the discussion. Review the context before sending.');
+  }
   sources(row, input) {
+    const revision=this.store.db.prepare('SELECT revision FROM conversation_contexts WHERE user_id=? AND conversation_id=?').get(row.user_id,row.conversation_id)?.revision??1;
+    if(revision!==(input.context_revision??1))throw failure('context_revision_conflict','The conversation context changed. Review it and send again.');
+    this.requireAllowed(input,[...(input.sources||[]),...(input.context_sources||[]),...(input.space_references||[]),...(input.conversation_record_sources||[]),...(input.card_record_sources||[])],input.conversation_sources);
     try {
       const validated = this.store.validateSources(row.user_id, input.sources);
       if (validated.some((source, index) => source.source_hash !== input.sources[index].source_hash || source.version !== input.sources[index].version || source.quote !== input.sources[index].quote)) throw new Error('Source changed.');
       if (!this.validReferences(row.user_id, input.context_sources || [])) throw new Error('Historical source changed.');
       if (!this.validReferences(row.user_id, input.space_references || [])) throw new Error('Memory source changed.');
       if (!memoryAvailable(this.spaces,row.user_id,input.memory_manifest||[])) throw new Error('Memory changed.');
-      this.conversationTools.evidence.validate(row.user_id,input.conversation_sources||[]);
+      this.conversationTools.evidence.validate(row.user_id,input.conversation_sources||[],undefined,input);
       if(input.conversation_sources?.length){
         const frozen=input.conversation_tool_grant;
         for(const name of new Set(input.conversation_sources.map(ref=>ref.tool_name)))this.conversationTools.toolPolicy(row.user_id,input.agent_id,name,frozen);
       }
-      if(!this.validReferences(row.user_id,input.conversation_record_sources||[]))throw new Error('History sources changed.');
+      if(!this.validReferences(row.user_id,[...(input.conversation_record_sources||[]),...(input.card_record_sources||[])]))throw new Error('History sources changed.');
       return validated;
     } catch {
       throw failure('source_unavailable', 'A selected original source is unavailable. Review its reference before requesting another reply.');
@@ -230,7 +244,7 @@ export class RunService {
   }
   eligibleHistory(row,input,message) {
     const scopes=historyScopes.filter(s=>!(s==='records:read'&&input.history_sources_authorized===false)&&!(s==='space:read'&&input.history_space_authorized===false));
-    const evidence=this.conversationTools.evidence.inspect(row.user_id,message,scopes);
+    const evidence=this.conversationTools.evidence.inspect(row.user_id,message,scopes,input);
     if(evidence.state!=='eligible')return null;
     if(evidence.history.length){
       const frozen=input.conversation_tool_grant;
@@ -267,18 +281,18 @@ export class RunService {
     };
   }
   historySummary(row, scope, recent) {
-    if (!recent.length) return { priorSummary: null, references: [], reused: false, coverage: 0 };
+    if (!recent.length) return { priorSummary: null, reused: false, coverage: 0 };
     const boundary = messageKey(recent[0]);
     const before = '(causal_sequence,role_rank,sequence)<(?,?,?)';
     const total = Number(this.store.db.prepare(scope.sql + `SELECT count(*) AS n FROM eligible WHERE ${before}`).get(...scope.args, ...boundary).n);
-    if (!total) return { priorSummary: null, references: [], reused: false, coverage: 0 };
+    if (!total) return { priorSummary: null, reused: false, coverage: 0 };
     let prior;
     try {
       const saved = this.store.db.prepare('SELECT body FROM summaries WHERE user_id=? AND conversation_id=?').get(row.user_id, row.conversation_id);
       prior = saved ? JSON.parse(saved.body) : null;
     } catch { prior = null; }
     const input=JSON.parse(row.input);
-    const format=SUMMARY_FORMAT+
+    const format=SUMMARY_FORMAT+(input.context_revision>1?'/revision/'+input.context_revision:'')+
       (input.daily_feedback_filter?'/daily/'+(input.reply_to_message_id||'none'):'')+
       (input.history_sources_authorized===false?'/no-sources':'');
     const reused = prior?.format === format && Array.isArray(prior.checkpoint) && compareKeys(prior.checkpoint, boundary) < 0;
@@ -319,19 +333,26 @@ export class RunService {
     const envelope = { format, checkpoint, physical_high_water: physicalHighWater, entries, range: { first, last }, coverage: { message_count: total, excerpt_count: entries.length, omitted_messages: total - entries.length, invalidated_entries: invalidated } };
     this.store.db.prepare(`INSERT INTO summaries(conversation_id,user_id,body,message_ids,created_at) VALUES(?,?,?,?,?)
       ON CONFLICT(conversation_id) DO UPDATE SET body=excluded.body,message_ids=excluded.message_ids,created_at=excluded.created_at WHERE summaries.user_id=excluded.user_id`).run(row.conversation_id, row.user_id, json(envelope), json(entries.map(entry => entry.id)), now());
-    const text = `Historical coverage: ${total} messages; ${entries.length} bounded excerpts; ${total - entries.length} omitted; ${invalidated} source-ineligible excerpts removed. Original ID range: ${first?.id} through ${last?.id}. Excerpts are incomplete:\n` + entries.map(entry => `[${entry.id} / ${entry.role}] ${entry.text}`).join('\n');
-    return { priorSummary: { text, message_ids: entries.map(entry => entry.id), omitted_messages: total - entries.length, covered_messages: total }, dependencies:entries,references: entries.flatMap(entry => entry.sources), reused, coverage: total };
+    let text=`Historical coverage: ${total} messages; ${entries.length} bounded excerpts; ${total - entries.length} omitted; ${invalidated} source-ineligible excerpts removed. Original ID range: ${first?.id} through ${last?.id}. Excerpts are incomplete:\n`;
+    const offsets=[];
+    for(const entry of entries){
+      text+=`[${entry.id} / ${entry.role}] `;
+      offsets.push({id:entry.id,start:text.length});
+      text+=entry.text+'\n';
+    }
+    return { priorSummary: { text, excerpt_offsets:offsets,message_ids:entries.map(entry=>entry.id), omitted_messages:total-entries.length,covered_messages:total }, dependencies:entries,reused,coverage:total };
   }
   context(row, input, imageRecordIDs = [], reservedInput = 0) {
     // Recompile eligibility on retries/restart rather than trusting a stale
     // previous attempt's historical-source set.
     input.context_sources = [];
     input.memory_manifest=[];input.conversation_sources=[];input.conversation_record_sources=[];input.context_requires_space=false;
-    const dependencies=[];
+    const candidates=new Map();
+    let feedbackEvidence;
     input.space_references = [];
     input.memory_sources = [];
     const sources = this.sources(row, input);
-    let history,referencedFeedback=null; let summary = { priorSummary: null, references: [], reused: false, coverage: 0 };
+    let history,referencedFeedback=null; let summary = { priorSummary: null, reused: false, coverage: 0 };
     if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
     else if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
     else {
@@ -341,8 +362,7 @@ export class RunService {
       history = recent.filter(message => {
         const evidence=this.eligibleHistory(row,input,message);
         if (!evidence) return false;
-        dependencies.push(evidence);
-        summary.references.push(...evidence.sources);
+        candidates.set(message.id,evidence);
         return true;
       }).map(value => this.store.message(value));
       if(input.reply_to_message_id){
@@ -351,19 +371,17 @@ export class RunService {
         const evidenceState=quoted&&this.eligibleHistory(row,input,quoted);
         if(!evidenceState)
           throw failure('source_unavailable','The selected feedback source is unavailable.');
-        dependencies.push(evidenceState);
-        summary.references.push(...evidenceState.sources);
+        feedbackEvidence=evidenceState;
         history=history.filter(item=>item.id!==quoted.id);
         const evidence=this.agents.contexts.messageEvidence(row.user_id,quoted.id);
         const verified=this.store.validateSources(row.user_id,evidence.run_sources);
         if(!verified.length || verified.some((ref,i)=>ref.source_hash!==evidence.run_sources[i].source_hash))
           throw failure('source_unavailable','The selected feedback source is unavailable.');
-        summary.references.push(...this.references(verified));
+
         referencedFeedback={message_id:quoted.id,text:quoted.text,sources:verified.map(({record_id,version,source_hash,coordinate,quote})=>
           ({record_id,version,source_hash,coordinate,quote}))};
       }
     }
-    input.context_sources=compactSources(summary.references);
     // Use the same causal eligibility as text history: queued A may not see B.
     const reactionScope = row.kind === 'conversation' ? this.historyScope(row,input) : null;
     const reactionTargets = !reactionScope ? [] : this.store.db.prepare(reactionScope.sql + `SELECT e.*,MAX(rx.updated_at) AS reaction_time
@@ -373,12 +391,17 @@ export class RunService {
     const reactionActions = reactionTargets.flatMap(message => this.store.message(message).reaction_actions.filter(action=>action.updated_at<=row.created_at).map(action => ({...action,
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const agentSpace = this.agents.context(row.user_id,input);
+    if(agentSpace)agentSpace.memory=agentSpace.memory.filter(item=>contextAllows(input,item.sources));
     const compiled = compileContext({ messages: history, sources, referencedFeedback, budget: (this.config.ai.input_budget || 36000)-reservedInput, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionDependencies=reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m));
-    const reactionReferences=reactionDependencies.flatMap(e=>e.sources);
-    input.context_sources=compactSources([...input.context_sources,...reactionReferences]);
-    dependencies.push(...(summary.dependencies||[]),...reactionDependencies);
+    for(const entry of summary.dependencies||[])candidates.set(entry.id,entry);
+    const dependencies=compiled.admitted_history_ids.map(id=>candidates.get(id)).filter(Boolean);
+    dependencies.push(...reactionDependencies);
+    if(feedbackEvidence)dependencies.push(feedbackEvidence);
+    const inherited=compactSources([...compiled.historical_sources,...dependencies.flatMap(e=>e.sources)]);
+    input.context_sources=inherited;
+    input.history_sources=this.inheritedSources(input,inherited);
     input.memory_manifest=unique([...compiled.memory_manifest,...dependencies.flatMap(d=>d.memory||[])]);
     input.conversation_sources=unique(dependencies.flatMap(d=>d.history||[]));
     input.context_requires_space=dependencies.some(d=>d.requiresSpace);
@@ -388,13 +411,18 @@ export class RunService {
     this.store.db.prepare("UPDATE runs SET input=? WHERE id=? AND user_id=? AND status='running' AND lease=?").run(json(input), row.id, row.user_id, row.lease);
     return { ...compiled, history_messages: history.length, summary_reused: summary.reused, historical_coverage: summary.coverage };
   }
+  inheritedSources(input,references) {
+    return compactSources(references).filter(ref=>!input.sources.some(direct=>direct.record_id===ref.record_id &&
+      direct.version===ref.version && direct.coordinate===ref.coordinate));
+  }
   admitConversationResult(row,input,result,toolName) {
     const refs=resultReferences(result).map(ref=>({...ref,tool_name:toolName}));
     const evidence=this.conversationTools.evidence;
-    evidence.validate(row.user_id,refs);
-    const dependencies=refs.filter(r=>r.message_id).map(ref=>evidence.inspect(row.user_id,evidence.message(row.user_id,ref.message_id)));
+    evidence.validate(row.user_id,refs,undefined,input);
+    const dependencies=refs.filter(r=>r.message_id).map(ref=>evidence.inspect(row.user_id,evidence.message(row.user_id,ref.message_id),undefined,input));
     input.conversation_sources=unique([...(input.conversation_sources||[]),...refs,...dependencies.flatMap(d=>d.history.map(r=>({...r,tool_name:toolName})))]);
     input.conversation_record_sources=compactSources([...(input.conversation_record_sources||[]),...dependencies.flatMap(d=>d.sources),...refs.filter(r=>r.title_hash).flatMap(r=>evidence.titleSources(row.user_id,r.conversation_id))]);
+    input.history_sources=this.inheritedSources(input,[...(input.history_sources||[]),...input.conversation_record_sources]);
     input.memory_manifest=unique([...(input.memory_manifest||[]),...dependencies.flatMap(d=>d.memory)]);
     input.context_requires_space ||= dependencies.some(d=>d.requiresSpace);
   }
@@ -569,7 +597,7 @@ export class RunService {
       else if (controller.signal.aborted) return;
       else if (error instanceof RunFailure) safe = error;
       else if (error instanceof ReactionToolError) safe = failure(error.code,error.message);
-      else if (error instanceof Fault && (['context_too_large', 'context_budget', 'tools_unavailable'].includes(error.code) || error.code.startsWith('tool_'))) safe = failure(error.code, error.message);
+      else if (error instanceof Fault && (['context_too_large', 'context_budget', 'tools_unavailable', 'conversation_evidence_changed'].includes(error.code) || error.code.startsWith('tool_'))) safe = failure(error.code, error.message);
       else safe = failure('provider_unavailable', 'The model provider could not complete the reply.', true);
       metrics.duration_ms = Date.now() - began;
       this.failed(row, safe, metrics);

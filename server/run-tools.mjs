@@ -89,7 +89,7 @@ export class RunTools {
     for(const item of this.state.tools.filter(tool=>tool.connection_id===CONVERSATION_CONNECTION_ID))this.policy({...item,tool:item.name});
     for(const request of this.state.requests.filter(request=>request.connection_id===CONVERSATION_CONNECTION_ID)){
       this.policy(request);
-      if(request.status==='complete')this.service.conversationTools.evidence.validate(this.row.user_id,resultReferences(request.result));
+      if(request.status==='complete')this.service.conversationTools.evidence.validate(this.row.user_id,resultReferences(request.result),undefined,this.input);
     }
     const cards = this.state.tools.filter(tool => tool.connection_id === CARD_CONNECTION_ID);
     const requests = this.state.requests.filter(request => request.connection_id === CARD_CONNECTION_ID);
@@ -185,7 +185,7 @@ export class RunTools {
       const firstParty = history||request.connection_id === CARD_CONNECTION_ID;
       const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true };
       const result = await interruptible(history
-        ? this.service.conversationTools.execute(this.row.user_id,request.tool,invocation.arguments,{generation:request.generation,fence:{conversation_id:this.row.conversation_id,sequence:this.input.message_sequence}})
+        ? this.service.conversationTools.execute(this.row.user_id,request.tool,invocation.arguments,{generation:request.generation,context:this.input,fence:{conversation_id:this.row.conversation_id,sequence:this.input.message_sequence}})
         : firstParty
         ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, approved: request.status === 'dispatching' && request.automatic !== true })
         : this.service.connections.invokeTool(invocation),signal);
@@ -195,6 +195,7 @@ export class RunTools {
       if(history)this.service.admitConversationResult(this.row,this.input,result,request.tool);
       if(request.connection_id===CARD_CONNECTION_ID&&result?.isError!==true){
         const sources=this.service.cardTools.retainedSources(this.row.user_id,request.arguments,result);
+        this.service.requireAllowed(this.input,sources);
         this.input.card_record_sources=unique([...(this.input.card_record_sources||[]),...sources]);
       }
       request.result = firstParty ? result : boundedResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
@@ -202,6 +203,10 @@ export class RunTools {
       this.state.turns.push(quotedResult(request)); this.persist();
     } catch (error) {
       if (!this.service.current(this.row)) return;
+      if([CONVERSATION_CONNECTION_ID,CARD_CONNECTION_ID].includes(request.connection_id) &&
+        ['context_revision_conflict','context_evidence_excluded','source_unavailable'].includes(error.code)){
+        request.status='failed';request.error=error.message;this.persist();throw error;
+      }
       if(request.connection_id===CONVERSATION_CONNECTION_ID&&error instanceof Fault){
         request.status='failed';request.error='Conversation evidence could not be read with the current access.';
         this.state.turns.push(quotedResult(request));this.persist();

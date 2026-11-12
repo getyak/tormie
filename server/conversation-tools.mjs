@@ -1,5 +1,5 @@
 import {conversationDefinitions,digest,messagePreview,pageContext,preview} from '../packages/conversation-tools/contract.mjs';
-import {ConversationEvidence,historyScopes,messageReference} from './conversation-evidence.mjs';
+import {ConversationEvidence,historyScopes,messageReference,contextAllows} from './conversation-evidence.mjs';
 import {fail,validateID} from './store.mjs';
 
 export {conversationDefinitions};
@@ -48,10 +48,10 @@ export class ConversationTools {
    .map(d=>({d,score:words.reduce((s,w)=>s+(d.name.includes(w)?3:d.description.toLowerCase().includes(w)||'conversation history chat'.includes(w)?1:0),0)}))
    .filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,limit).map(({d})=>({...d,...this.toolPolicy(user,agent,d.name,frozen),function_name:d.name,connection_id:CONVERSATION_CONNECTION_ID,service:'Account conversations'}));
  }
- execute(user,name,args={}, {scopes=historyScopes,fence,generation=0}={}){
+ execute(user,name,args={}, {scopes=historyScopes,fence,generation=0,context}={}){
   if(!scopes.includes('messages:read'))fail(403,'scope_denied','Reading conversations requires history access.');
   let page;
-  try{page=pageContext(user,name,args,'account',[...scopes].sort().join(',')+JSON.stringify([fence,generation]));}
+  try{page=pageContext(user,name,args,'account',[...scopes].sort().join(',')+JSON.stringify([fence,generation,context?.context_revision]));}
   catch(e){fail(e.status,e.code,e.message);}
   const {op,result,append,after}=page;
   const titleWhere="COALESCE(x.kind,'legacy')!='feedback'";
@@ -61,11 +61,12 @@ export class ConversationTools {
    const titles=this.db.prepare(`SELECT c.rowid AS seq,c.id,c.title,c.updated_at,x.kind,x.record_id,x.version FROM conversations c LEFT JOIN conversation_contexts x ON x.conversation_id=c.id AND x.user_id=c.user_id
     WHERE c.user_id=? AND c.rowid<? AND ${titleWhere} AND (? IS NULL OR instr(lower(c.title),lower(?))>0) ORDER BY c.rowid DESC`);
    for(const row of titles.iterate(user,after?.[1]||Number.MAX_SAFE_INTEGER,args.query||null,args.query||null)){
+    if(context?.excluded_conversations?.includes(row.id))continue;
     let protectedTitle=false,sources=[];
     if(row.kind==='card'){
      try{if(scopes.includes('records:read'))sources=this.evidence.titleSources(user,row.id);else protectedTitle=true;}catch{protectedTitle=true;}
     }
-    if(protectedTitle&&op==='search')continue;
+    if(!contextAllows(context,sources)||protectedTitle&&op==='search')continue;
     const title=preview(protectedTitle?'Card discussion':row.title,120);
     if(!append([0,row.seq],{id:row.id,conversation_id:row.id,updated_at:row.updated_at,title:title.text,title_truncated:title.truncated,...(!protectedTitle?{title_hash:digest(row.title),sources}:{})}))return result;
    }
@@ -78,7 +79,8 @@ export class ConversationTools {
   if(fence){where.push('(m.conversation_id!=? OR m.rowid<=?)');params.push(fence.conversation_id,fence.sequence);}
   const rows=this.db.prepare(`SELECT m.*,m.rowid seq,instr(lower(m.text),lower(?)) AS match_position FROM messages m LEFT JOIN conversation_contexts x ON x.conversation_id=m.conversation_id AND x.user_id=m.user_id WHERE ${where.join(' AND ')} ORDER BY m.rowid DESC`);
   for(const row of rows.iterate(args.query||'',...params)){
-   const evidence=this.evidence.inspect(user,row,scopes);
+   if(context?.excluded_conversations?.includes(row.conversation_id))continue;
+   const evidence=this.evidence.inspect(user,row,scopes,context);
    if(op==='search'&&evidence.state!=='eligible')continue;
    let value;
    try{value=evidence.state==='eligible'?messagePreview({...messageReference(row),role:row.role,created_at:row.created_at,
