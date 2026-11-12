@@ -1161,13 +1161,87 @@ struct LiveConversation: View {
     source = nil; quotedExcerpt = nil; preparedOwner = nil; following = true
     tracker = ConversationScrollTracker(); latest = LatestScrollState(); groupCache = ChatTimeGroupCache()
   }
-  private func conversationContent(_ proxy: ScrollViewProxy, showsLatest: Bool) -> some View {
-    let displayRows = rows
-    let replyOwner = store.identity
-    var localCalendar = calendar
-    localCalendar.timeZone = timeZone
-    let timeGroups = groupCache.groups(displayRows, calendar: localCalendar)
-    return List {
+  @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, timeGroup: Date?, replyOwner: WorkspaceIdentity?, proxy: ScrollViewProxy) -> some View {
+    let onQuote: (() -> Void)? = row.message.flatMap { message in
+      guard message.canPrepareReply, let owner = replyOwner else { return nil }
+      let messageID = message.id
+      return {
+        guard tracker.active else { return }
+        store.prepareReply(messageID: messageID, owner: owner)
+      }
+    }
+    VStack(spacing: 12) {
+    if let date = timeGroup {
+      Text(date, format: .dateTime.year().month().day().hour().minute())
+        .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        .padding(.vertical, 6).accessibilityIdentifier("chat-time-group-" + row.id)
+    }
+    ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: (row.fromUser ? "You. " : store.selectedConversationAgentName + ". ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)), toggle: {
+      guard let message = row.message else { return }
+      if !selectedMessages.insert(message.id).inserted { selectedMessages.remove(message.id) }
+    }) {
+    ChatTimestampReveal(timestamp: row.timestamp, active: isActive && !selecting,
+      context: (replyOwner?.storageKey ?? "") + "|" + (row.message?.id ?? row.id), onReply: onQuote) {
+    Group {
+    if !row.fromUser {
+      LiveAssistantBubble(store: store, message: row.message, partialText: row.partialText, failure: row.failure,
+        runID: String(row.id.dropFirst(row.id.hasPrefix("run:") ? 4 : 0)),
+        onSource: { reference in
+          beforeOriginalPresentation()
+          source = SourcePresentation(reference: reference,
+            originID: "message:" + (row.message?.id ?? row.id) + ":" + reference.contextKey)
+        }, onQuote: onQuote, onSelect: { beginSelection(row.message) }, onReact: { beforeOriginalPresentation(); reacting = row.message })
+    } else {
+    switch row.content {
+    case .message(let message):
+    LiveMessageBubble(store: store, message: message, sourceZoom: sourceZoom,
+      onSource: { reference in
+        beforeOriginalPresentation()
+        source = SourcePresentation(reference: reference,
+          originID: "message:" + message.id + ":" + reference.contextKey)
+      }, onQuote: onQuote, onOpenQuote: { openQuote($0, proxy: proxy) },
+      onSelect: { beginSelection(message) }, onReact: { beforeOriginalPresentation(); reacting = message })
+    case .pending(let message):
+    ChatMessageSurface(fromUser: true) {
+      ChatSentText(text: message.text, onOpenQuote: { openQuote($0, proxy: proxy) })
+      ForEach(message.attachments ?? []) { media in
+        HStack(spacing: 10) {
+          if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
+          else if media.kind == "audio" { LocalVoicePlayer(store: store, media: media) }
+          else { Label(media.kind == "audio" ? "Voice message" : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
+          Image(systemName: media.source != nil ? "checkmark.circle" : "clock").foregroundStyle(.secondary)
+        }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
+      }
+      ForEach(message.sources) { ref in
+        Button {
+          beforeOriginalPresentation()
+          source = SourcePresentation(reference: ref,
+            originID: "pending:" + message.id.uuidString + ":" + ref.contextKey)
+        } label: {
+          ReferencePreviewContent(store: store, reference: ref)
+            .padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 13))
+        }.buttonStyle(TormiePressStyle())
+          .matchedTransitionSource(
+            id: "pending:" + message.id.uuidString + ":" + ref.contextKey, in: sourceZoom)
+          .accessibilityLabel("Open pending message source, version \(ref.version). " + ref.quote)
+      }
+      Text(store.savingMessage && store.conversationPendingMessages.last?.id == message.id
+        ? "Saving on this device…" : store.deliveryStatus(message.id))
+        .font(.caption).foregroundStyle(.secondary)
+      if store.error != nil {
+        Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)
+      }
+    }
+    case .replying: EmptyView()
+    }
+    }
+    }
+    }
+    }
+    }.id(row.id)
+  }
+  private func conversationList(_ proxy: ScrollViewProxy, displayRows: [ChatTimelineRow], replyOwner: WorkspaceIdentity?, timeGroups: [String: Date]) -> some View {
+    List {
       Group {
         WorkspaceStatus(store: store, showError: !store.messages.isEmpty || !store.conversationPendingMessages.isEmpty)
         if store.nextMessageCursor != nil {
@@ -1188,83 +1262,7 @@ struct LiveConversation: View {
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
         ForEach(displayRows) { row in
-          let onQuote: (() -> Void)? = row.message.flatMap { message in
-            guard message.canPrepareReply, let owner = replyOwner else { return nil }
-            let messageID = message.id
-            return {
-              guard tracker.active else { return }
-              store.prepareReply(messageID: messageID, owner: owner)
-            }
-          }
-          VStack(spacing: 12) {
-          if let date = timeGroups[row.id] {
-            Text(date, format: .dateTime.year().month().day().hour().minute())
-              .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-              .padding(.vertical, 6).accessibilityIdentifier("chat-time-group-" + row.id)
-          }
-          ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: (row.fromUser ? "You. " : store.selectedConversationAgentName + ". ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)), toggle: {
-            guard let message = row.message else { return }
-            if !selectedMessages.insert(message.id).inserted { selectedMessages.remove(message.id) }
-          }) {
-          ChatTimestampReveal(timestamp: row.timestamp, active: isActive && !selecting,
-            context: (replyOwner?.storageKey ?? "") + "|" + (row.message?.id ?? row.id), onReply: onQuote) {
-          Group {
-          if !row.fromUser {
-            LiveAssistantBubble(store: store, message: row.message, partialText: row.partialText, failure: row.failure,
-              runID: String(row.id.dropFirst(row.id.hasPrefix("run:") ? 4 : 0)),
-              onSource: { reference in
-                beforeOriginalPresentation()
-                source = SourcePresentation(reference: reference,
-                  originID: "message:" + (row.message?.id ?? row.id) + ":" + reference.contextKey)
-              }, onQuote: onQuote, onSelect: { beginSelection(row.message) }, onReact: { beforeOriginalPresentation(); reacting = row.message })
-          } else {
-          switch row.content {
-          case .message(let message):
-          LiveMessageBubble(store: store, message: message, sourceZoom: sourceZoom,
-            onSource: { reference in
-              beforeOriginalPresentation()
-              source = SourcePresentation(reference: reference,
-                originID: "message:" + message.id + ":" + reference.contextKey)
-            }, onQuote: onQuote, onOpenQuote: { openQuote($0, proxy: proxy) },
-            onSelect: { beginSelection(message) }, onReact: { beforeOriginalPresentation(); reacting = message })
-          case .pending(let message):
-          ChatMessageSurface(fromUser: true) {
-            ChatSentText(text: message.text, onOpenQuote: { openQuote($0, proxy: proxy) })
-            ForEach(message.attachments ?? []) { media in
-              HStack(spacing: 10) {
-                if media.kind == "image" { ChatLocalImage(store: store, media: media).frame(width: 92) }
-                else if media.kind == "audio" { LocalVoicePlayer(store: store, media: media) }
-                else { Label(media.kind == "audio" ? "Voice message" : media.filename, systemImage: media.kind == "audio" ? "waveform" : "doc") }
-                Image(systemName: media.source != nil ? "checkmark.circle" : "clock").foregroundStyle(.secondary)
-              }.padding(10).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
-            }
-            ForEach(message.sources) { ref in
-              Button {
-                beforeOriginalPresentation()
-                source = SourcePresentation(reference: ref,
-                  originID: "pending:" + message.id.uuidString + ":" + ref.contextKey)
-              } label: {
-                ReferencePreviewContent(store: store, reference: ref)
-                  .padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 13))
-              }.buttonStyle(TormiePressStyle())
-                .matchedTransitionSource(
-                  id: "pending:" + message.id.uuidString + ":" + ref.contextKey, in: sourceZoom)
-                .accessibilityLabel("Open pending message source, version \(ref.version). " + ref.quote)
-            }
-            Text(store.savingMessage && store.conversationPendingMessages.last?.id == message.id
-              ? "Saving on this device…" : store.deliveryStatus(message.id))
-              .font(.caption).foregroundStyle(.secondary)
-            if store.error != nil {
-              Button("Retry sending") { Task { await store.flush() } }.font(.footnote).frame(minHeight: 44).disabled(store.syncing)
-            }
-          }
-          case .replying: EmptyView()
-          }
-          }
-          }
-          }
-          }
-          }.id(row.id)
+          conversationRow(row, timeGroup: timeGroups[row.id], replyOwner: replyOwner, proxy: proxy)
         }
         ForEach(store.conversationToolRuns.keys.sorted(), id: \.self) { runID in
           ForEach(store.conversationToolRuns[runID]?.toolRequests ?? []) { request in
@@ -1296,6 +1294,14 @@ struct LiveConversation: View {
           }).frame(width: 0, height: 0))
         .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
+  }
+  private func conversationContent(_ proxy: ScrollViewProxy, showsLatest: Bool) -> some View {
+    let displayRows = rows
+    let replyOwner = store.identity
+    var localCalendar = calendar
+    localCalendar.timeZone = timeZone
+    let timeGroups = groupCache.groups(displayRows, calendar: localCalendar)
+    return conversationList(proxy, displayRows: displayRows, replyOwner: replyOwner, timeGroups: timeGroups)
     .listStyle(.plain).listRowSpacing(0).buttonStyle(.plain)
     .environment(\.defaultMinListRowHeight, 0)
     .scrollContentBackground(.hidden)
