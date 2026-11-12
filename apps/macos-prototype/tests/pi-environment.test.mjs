@@ -41,3 +41,13 @@ test('the app-local Pi model default resolves only an available model and preser
  const host={provider:'old',model:'invalid-key-model',models:[{provider:'working',id:'flash',name:'Working Flash'}]};const preferred=withPreferredPiModel(host,'working/flash');assert.equal(preferred.model,'flash');assert.equal(preferred.provider,'working');assert.equal(host.model,'invalid-key-model');assert.equal(withPreferredPiModel(host,'missing'),host);
  assert.match(localModelFailure('Pi','401 invalid_key'),/Edit setup/);assert.match(localModelFailure('Pi','429 quota'),/usage limit/);assert.doesNotMatch(localModelFailure('Pi','private diagnostic secret'),/private diagnostic/);
 });
+
+test('new Pi defaults reuse this workspace’s last successful available model, preserving explicit choices and other workspaces',()=>{
+ const host={provider:'old',model:'old-model',models:[{provider:'old',id:'old-model',name:'Old model'},{provider:'working',id:'flash',name:'Working Flash'}]};
+ const success={status:'completed',profile:{kind:'pi',provider:'working',model:'flash'}};
+ const ignored=[{status:'failed',profile:{kind:'pi',provider:'old',model:'old-model'}},{status:'completed',profile:{kind:'codex',provider:'old',model:'old-model'}},{status:'completed',profile:{kind:'pi',provider:'removed',model:'gone'}}];
+ assert.equal(withPreferredPiModel(host,undefined,[success,...ignored]).model,'flash');
+ assert.equal(withPreferredPiModel(host,'old/old-model',[success]).model,'old-model');
+ assert.equal(withPreferredPiModel(host,undefined,[]),host);
+ assert.equal(host.model,'old-model');assert.equal(success.profile.model,'flash');
+});

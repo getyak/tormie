@@ -23,7 +23,11 @@ export function cardRunPrompt(run,thread,snapshotPath) {
 }
 
 // An app-local default never writes Pi's own configuration.
-export function withPreferredPiModel(host,key) {
+export function withPreferredPiModel(host,key,runs=[]) {
+ if(!key){
+  const successful=runs.findLast(run=>run.status==='completed'&&run.profile?.kind==='pi'&&host.models?.some(model=>model.provider===run.profile.provider&&model.id===run.profile.model));
+  if(successful)key=successful.profile.provider+'/'+successful.profile.model;
+ }
  const model=host.models?.find(item=>item.provider+'/'+item.id===key);
  return model?{...host,provider:model.provider,model:model.id,modelName:model.name,modelDefault:'Tormie default'}:host;
 }

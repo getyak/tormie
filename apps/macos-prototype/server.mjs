@@ -67,7 +67,7 @@ const agentHost = new AgentHost({account,getStore:()=>store,getHost:()=>host,adm
 function snapshot() {
   initializeCapabilities(store); installCardConnection(store,cardDefinitions);
   const visible = account.status === 'demo' || (account.status === 'signed_in' && account.store === store);
-  const base = visible ? store.snapshot(host) : { localPrototype: false, host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
+  const base = visible ? store.snapshot(withPreferredPiModel(host,process.env.TORMIE_PI_MODEL_KEY,store.data.runs)) : { localPrototype: false, host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
   return { ...base, harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError }) => ({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError })), account: account.public(), workspaceKey: account.workspaceKey };
 }
 function publish(targetStore = store, { persist = true } = {}) {
@@ -144,6 +144,7 @@ function createAgent(input) {
   if (workspaceError) throw error(workspaceError);
   const tools = kind!=='pi'?[]:Array.isArray(input.tools) ? [...new Set(input.tools)].filter(t => ['read', 'write', 'edit'].includes(t)) : ['read', 'write'];
   const selectedModel = kind==='pi' && input.modelKey ? host.models?.find(model => model.provider + '/' + model.id === input.modelKey) : null;
+  const defaultHost = withPreferredPiModel(host,process.env.TORMIE_PI_MODEL_KEY,store.data.runs);
   if (kind==='pi' && input.modelKey && !selectedModel) throw error('Choose a model available in Pi.');
   const skillPaths = [];
   if (input.skillPath) {
@@ -156,7 +157,7 @@ function createAgent(input) {
     instructions: typeof input.instructions === 'string' ? input.instructions.slice(0, 12000) : '',
     routing: ['manual', 'all', 'tags'].includes(input.routing) ? input.routing : 'manual',
     tags: String(input.tags || '').split(/[ ,]+/).map(tag => tag.replace(/^#/, '').toLowerCase()).filter(Boolean).slice(0, 12),
-    enabled: true, createdAt: new Date().toISOString(), revision: 1, model: kind==='pi'?(selectedModel?.id || host.model):'Local default', provider:kind==='pi'?(selectedModel?.provider || host.provider):harnessName(kind) };
+    enabled: true, createdAt: new Date().toISOString(), revision: 1, model: kind==='pi'?(selectedModel?.id || defaultHost.model):'Local default', provider:kind==='pi'?(selectedModel?.provider || defaultHost.provider):harnessName(kind) };
   if (agent.routing === 'tags' && !agent.tags.length) throw error('Add at least one tag for automatic reception.');
   store.data.agents.push(agent); initializeCapabilities(store); if (input.quietPlanning !== false) agent.capabilities.skills.unshift({id:'quiet-planning',version:1,enabled:true}); publish(); return agent;
 }

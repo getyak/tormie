@@ -828,10 +828,8 @@ async function handleCapabilityAction(control) {
 }
 
 function startSetup(existing,kind='pi') {
-  const lastWorkingModel = [...app.state.runs].reverse().find(run => run.status === 'completed' && run.model && app.state.host.models?.some(model=>model.provider===run.model.provider&&model.id===run.model.id))?.model;
   app.setup = existing ? { kind:existing.kind,agentId: existing.id, name: existing.name, workspace: existing.workspace, workspaceLabel: existing.workspaceLabel, routing: existing.routing, tags: existing.tags.join(' '), instructions: existing.instructions, tools: existing.tools, modelKey: existing.provider + '/' + existing.model, quietPlanning: existing.skills.includes('Quiet planning') } : { name: 'Pi', workspace: '', workspaceLabel: '', routing: 'manual', tags: '', instructions: 'Help me turn thoughts into useful next steps. Use your tools when they help.', tools: ['read', 'write'], quietPlanning: true };
   if(!existing){app.setup.kind=kind;if(kind!=='pi'){app.setup.name=kind==='codex'?'Codex':'Claude Code';app.setup.tools=[];app.setup.quietPlanning=false;}}
-  if (!existing && kind==='pi' && lastWorkingModel) app.setup.modelKey = lastWorkingModel.provider + '/' + lastWorkingModel.id;
   app.page = 'setup'; app.modal = null; render();
 }
 async function inviteAgent(id, again = false, requestText = undefined) {

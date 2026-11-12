@@ -33,3 +33,20 @@ test('Codex and Claude setup names update validity without requiring the Pi prev
   await page.getByRole('button',{name:'Cancel',exact:true}).click();
  }
 });
+
+test('new Pi setup keeps the advertised default instead of silently overriding an explicit app preference',async t=>{
+ const {page,state,errors}=await fixture(t);
+ state.host={connected:true,provider:'preferred',model:'chosen',modelName:'Chosen model',models:[{provider:'preferred',id:'chosen',name:'Chosen model'},{provider:'working',id:'flash',name:'Working Flash'}]};
+ state.harnesses=[{kind:'pi',displayName:'Pi',installed:true,status:'detected',connected:true}];
+ state.runs[0].model={provider:'working',id:'flash'};
+ await page.evaluate(state=>window.emitSyntheticState(state),state);
+ await page.locator('#sidebar-add-agent').click();
+ await page.getByRole('button',{name:'Continue with Pi',exact:true}).click();
+ await page.getByRole('heading',{name:'Set up Pi',exact:true}).waitFor();
+ assert.equal(await page.locator('#model-select').inputValue(),'');
+ assert.match(await page.locator('#model-select option:checked').textContent(),/Use Tormie default · Chosen model/);
+ await page.locator('details.environment summary').click();
+ await page.locator('#model-select').selectOption('working/flash');
+ assert.equal(await page.locator('#model-select').inputValue(),'working/flash');
+ assert.deepEqual(errors,[]);
+});
