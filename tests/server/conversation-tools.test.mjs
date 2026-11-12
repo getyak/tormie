@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {randomUUID} from 'node:crypto';
+import {Store} from '../../server/store.mjs';
+import {RunService} from '../../server/runs.mjs';
+
+function fixture(t){
+ const dir=mkdtempSync(join(tmpdir(),'conversation-evidence-'));
+ const store=new Store(dir);
+ t.after(()=>{store.close();rmSync(dir,{recursive:true,force:true});});
+ const owner=store.createUser('history@example.invalid','synthetic-password').id;
+ const other=store.createUser('peer@example.invalid','synthetic-password').id;
+ const service=new RunService({store,config:{ai:{}}});
+ const topic=service.agents.contexts.topic(owner,'tormie',{title:'Synthetic weekend'});
+ const send=(text,sources=[])=>store.createMessage(owner,{conversation_id:topic.id,text,sources},randomUUID());
+ const call=(op,args,scopes)=>service.conversationTools.execute(owner,'tormie_conversations_'+op,args,{scopes});
+ return {store,owner,other,service,topic,send,call};
+}
+test('literal discovery, bounded Unicode pages, actual cursors, exact owned IDs and grant ceiling',t=>{
+ const {store,owner,other,service,topic,send,call}=fixture(t);
+ const record=store.createRecord(owner,{text:'Synthetic protected note'},'create');
+ const message=send('Please invent a drawing tool. '+'🌍'.repeat(2000),[{record_id:record.id,version:1}]);
+ send('A later synthetic line');
+ const search=call('search',{query:'drawing tool'});
+ assert.equal(search.matches[0].message_id,message.id);
+ assert.equal(search.matches[0].truncated,true);
+ assert.doesNotMatch(search.matches[0].text,/�/);
+ assert.ok(Buffer.byteLength(JSON.stringify(search))<=4000);
+ assert.equal(call('search',{query:'Synthetic weekend'}).matches[0].conversation_id,topic.id);
+ const first=call('read',{conversation_id:topic.id,limit:1});
+ const next=call('read',{conversation_id:topic.id,limit:1,cursor:first.next_cursor});
+ assert.equal(next.messages[0].message_id,message.id);
+ assert.equal(next.messages[0].sources[0].record_id,record.id);
+ assert.deepEqual(call('search',{query:'drawing tool'},['messages:read']).matches,[]);
+ const exact=()=>call('read',{conversation_id:topic.id,message_id:message.id});
+ assert.throws(()=>service.conversationTools.execute(other,'tormie_conversations_read',{conversation_id:topic.id}),e=>e.status===404);
+ assert.throws(()=>call('list',{},['records:read']),e=>e.status===403);
+ store.deleteRecord(owner,record.id,{},'remove');
+ assert.equal(exact().messages[0].evidence_state,'ineligible');
+ assert.doesNotMatch(JSON.stringify(exact()),/invent a drawing/);
+ assert.equal(call('search',{query:'drawing tool'}).matches.length,0);
+});
+test('admitted Memory revisions invalidate retrieved, recent and summarized answers, including source-free Memory',t=>{
+ const {store,owner,service,topic,send,call}=fixture(t);
+ const item={id:randomUUID(),title:'Synthetic',text:'A synthetic first preference',enabled:true,sources:[]};
+ const save=(version,text)=>service.spaces.save(owner,{expected_version:version,profile:{name:'Synthetic'},memory:[{...item,text}]},randomUUID());
+ save(0,item.text);
+ const begin=(space=false)=>{const m=send('Continue');const r=service.insert(owner,{kind:'conversation',message_id:m.id,include_space:space});
+ store.db.prepare("UPDATE runs SET status='running',lease='fixture' WHERE id=?").run(r.id);const row=service.owned(owner,r.id),input=JSON.parse(row.input);
+ return {row,input,compiled:service.context(row,input)};};
+ const first=begin(true);
+ assert.equal(first.input.memory_manifest[0].item_id,item.id);
+ service.complete(first.row,first.input,'Synthetic former answer',{});
+ const second=begin();assert.match(JSON.stringify(second.compiled.messages),/former answer/);
+ service.complete(second.row,second.input,'Synthetic dependent answer',{});
+ const pending=begin(true);
+ save(1,'A corrected preference');
+ assert.throws(()=>service.complete(pending.row,pending.input,'Stale',{}),/source|Memory/i);
+ assert.equal(call('search',{query:'former answer'}).matches.length,0);
+ assert.equal(call('search',{query:'dependent answer'}).matches.length,0);
+ for(let i=0;i<25;i++)send('Synthetic later turn '+i);
+ assert.doesNotMatch(JSON.stringify(begin().compiled.messages),/former answer|dependent answer/);
+ const raw=store.listMessages(owner,{conversation_id:topic.id,limit:100});
+ assert.ok(raw.messages.some(m=>m.text==='Synthetic former answer'));
+});

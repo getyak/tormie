@@ -1,4 +1,7 @@
 import { reactionTool, ReactionToolTurn, ReactionToolError, reactionToolInstruction, modelInputCost, reactionToolReserve } from './reaction-tool.mjs';
+import { ConversationTools, resultReferences } from './conversation-tools.mjs';
+import { memoryAvailable,compactSources,historyScopes } from './conversation-evidence.mjs';
+import { unique } from '../packages/conversation-tools/contract.mjs';
 import { AgentModule } from './agents.mjs';
 import {selectedImageParts} from './vision.mjs';
 import { randomUUID } from 'node:crypto';
@@ -12,7 +15,7 @@ const json = JSON.stringify;
 const MAX_ATTEMPTS = 2;
 const MAX_WIRE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 256000;
-const SUMMARY_FORMAT = 'tormie-context-summary-v3';
+const SUMMARY_FORMAT = 'tormie-context-summary-v4';
 const messageKey = row => [Number(row.causal_sequence), Number(row.role_rank), Number(row.sequence)];
 const compareKeys = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const excerpt = value => { let text = String(value); while (Buffer.byteLength(text) > 240) text = text.slice(0, Math.floor(text.length * 0.85)); return text; };
@@ -22,7 +25,7 @@ class RunFailure extends Error {
 const failure = (code, message, retryable = false) => new RunFailure(code, message, retryable);
 function publicRun(row) {
   const input=JSON.parse(row.input);
-  return { memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  return { conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 function abortable(promise, signal) {
   if (signal.aborted) return Promise.reject(failure('aborted', 'The run was interrupted.'));
@@ -34,7 +37,7 @@ function abortable(promise, signal) {
 }
 
 export class RunService {
-  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null }) {
+  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null,conversationTools = null }) {
     this.store = store;
     this.agents = agents || new AgentModule(store,spaces);
     this.spaces = this.agents.spaces;
@@ -42,6 +45,7 @@ export class RunService {
     this.onboarding = onboarding;
     this.connections = connections;
     this.cardTools = cardTools;
+    this.conversationTools=conversationTools||new ConversationTools(store,this.agents);
     this.fetch = fetchImpl;
     this.active = new Map();
     this.closed = false;
@@ -58,7 +62,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, sources = [], record_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     this.agents.resolve(user,agent_id);
@@ -88,6 +92,7 @@ export class RunService {
       if (conversation.id !== message.conversation_id) fail(400, 'conversation_mismatch', 'The message belongs to another conversation.');
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
     }
+    if(!history_space_authorized)input.history_space_authorized=false;
     if(kind==='conversation' && !history_sources_authorized) input.history_sources_authorized=false;
     if(kind==='conversation' && conversation.is_primary){
       input.daily_feedback_filter=true;
@@ -98,7 +103,7 @@ export class RunService {
       }
     }
     input.agent_id = agent_id;
-    if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true, tool_session_hash, tool_origin, card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
+    if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true, tool_session_hash, tool_origin, conversation_tool_grant:this.conversationTools.snapshot(user,agent_id), card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
     input.space_sources_authorized = space_sources_authorized === true;
     if(kind==='conversation'&&agent_id==='tormie'&&include_onboarding) {
       const progress=this.onboarding?.snapshot(user);
@@ -192,6 +197,9 @@ export class RunService {
       if (validated.some((source, index) => source.source_hash !== input.sources[index].source_hash || source.version !== input.sources[index].version || source.quote !== input.sources[index].quote)) throw new Error('Source changed.');
       if (!this.validReferences(row.user_id, input.context_sources || [])) throw new Error('Historical source changed.');
       if (!this.validReferences(row.user_id, input.space_references || [])) throw new Error('Memory source changed.');
+      if (!memoryAvailable(this.spaces,row.user_id,input.memory_manifest||[])) throw new Error('Memory changed.');
+      this.conversationTools.evidence.validate(row.user_id,input.conversation_sources||[]);
+      if(!this.validReferences(row.user_id,input.conversation_record_sources||[]))throw new Error('History sources changed.');
       return validated;
     } catch {
       throw failure('source_unavailable', 'A selected original source is unavailable. Review its reference before requesting another reply.');
@@ -215,6 +223,18 @@ export class RunService {
       ...(message.space_references ? JSON.parse(message.space_references) : [])];
     const refs = this.references([...JSON.parse(message.sources), ...inherited]);
     return [...new Map(refs.map(ref => [`${ref.record_id}:${ref.version}:${ref.source_hash}`, ref])).values()];
+  }
+  eligibleHistory(row,input,message) {
+    const scopes=historyScopes.filter(s=>!(s==='records:read'&&input.history_sources_authorized===false)&&!(s==='space:read'&&input.history_space_authorized===false));
+    const evidence=this.conversationTools.evidence.inspect(row.user_id,message,scopes);
+    if(evidence.state!=='eligible')return null;
+    if(evidence.history.length){
+      const frozen=input.conversation_tool_grant;
+      if(!frozen?.enabled||!frozen.tools?.length)return null;
+      const current=this.conversationTools.snapshot(row.user_id,input.agent_id);
+      if(!current.enabled||current.generation!==frozen.generation)return null;
+    }
+    return evidence;
   }
   historyScope(row, input) {
     const sequence = this.store.db.prepare('SELECT rowid AS sequence FROM runs WHERE id=?').get(row.id).sequence;
@@ -261,8 +281,8 @@ export class RunService {
     let entries = []; let invalidated = 0;
     if (reused) {
       for (const entry of prior.entries || []) {
-        const eligible = this.store.db.prepare(scope.sql + `SELECT id FROM eligible WHERE id=? AND ${before}`).get(...scope.args, entry.id, ...boundary);
-        if (eligible && this.validReferences(row.user_id, entry.sources || [])) entries.push(entry);
+        const eligible = this.store.db.prepare(scope.sql + `SELECT * FROM eligible WHERE id=? AND ${before}`).get(...scope.args, entry.id, ...boundary);
+        if (eligible && this.eligibleHistory(row,input,eligible)) entries.push(entry);
         else invalidated++;
       }
     }
@@ -280,8 +300,9 @@ export class RunService {
       if (!page.length) break;
       for (const message of page) {
         const refs = this.historyReferences(message);
-        if (this.validReferences(row.user_id, refs)) {
-          if (!entries.some(entry => entry.id === message.id)) entries.push({ id: message.id, sequence: Number(message.sequence), causal_sequence: Number(message.causal_sequence), role_rank: Number(message.role_rank), role: message.role, text: excerpt(message.text), sources: refs });
+        const evidence=this.eligibleHistory(row,input,message);
+        if (evidence) {
+          if (!entries.some(entry => entry.id === message.id)) entries.push({ id: message.id, sequence: Number(message.sequence), causal_sequence: Number(message.causal_sequence), role_rank: Number(message.role_rank), role: message.role, text: excerpt(message.text), sources: evidence.sources,memory:evidence.memory,history:evidence.history,requiresSpace:evidence.requiresSpace });
         } else invalidated++;
         physicalHighWater = Math.max(physicalHighWater, Number(message.sequence));
         if (compareKeys(messageKey(message), checkpoint) > 0) checkpoint = messageKey(message);
@@ -296,12 +317,14 @@ export class RunService {
     this.store.db.prepare(`INSERT INTO summaries(conversation_id,user_id,body,message_ids,created_at) VALUES(?,?,?,?,?)
       ON CONFLICT(conversation_id) DO UPDATE SET body=excluded.body,message_ids=excluded.message_ids,created_at=excluded.created_at WHERE summaries.user_id=excluded.user_id`).run(row.conversation_id, row.user_id, json(envelope), json(entries.map(entry => entry.id)), now());
     const text = `Historical coverage: ${total} messages; ${entries.length} bounded excerpts; ${total - entries.length} omitted; ${invalidated} source-ineligible excerpts removed. Original ID range: ${first?.id} through ${last?.id}. Excerpts are incomplete:\n` + entries.map(entry => `[${entry.id} / ${entry.role}] ${entry.text}`).join('\n');
-    return { priorSummary: { text, message_ids: entries.map(entry => entry.id), omitted_messages: total - entries.length, covered_messages: total }, references: entries.flatMap(entry => entry.sources), reused, coverage: total };
+    return { priorSummary: { text, message_ids: entries.map(entry => entry.id), omitted_messages: total - entries.length, covered_messages: total }, dependencies:entries,references: entries.flatMap(entry => entry.sources), reused, coverage: total };
   }
   context(row, input, imageRecordIDs = [], reservedInput = 0) {
     // Recompile eligibility on retries/restart rather than trusting a stale
     // previous attempt's historical-source set.
     input.context_sources = [];
+    input.memory_manifest=[];input.conversation_sources=[];input.conversation_record_sources=[];input.context_requires_space=false;
+    const dependencies=[];
     input.space_references = [];
     input.memory_sources = [];
     const sources = this.sources(row, input);
@@ -313,17 +336,20 @@ export class RunService {
       const recent = this.store.db.prepare(scope.sql + 'SELECT * FROM eligible ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC LIMIT 20').all(...scope.args).reverse();
       summary = this.historySummary(row, scope, recent);
       history = recent.filter(message => {
-        const refs = this.historyReferences(message);
-        if (!this.validReferences(row.user_id, refs)) return false;
-        summary.references.push(...refs);
+        const evidence=this.eligibleHistory(row,input,message);
+        if (!evidence) return false;
+        dependencies.push(evidence);
+        summary.references.push(...evidence.sources);
         return true;
       }).map(value => this.store.message(value));
       if(input.reply_to_message_id){
         // Pin an explicitly referenced reply even when it fell outside the recent page.
         const quoted=this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id=?').get(...scope.args,input.reply_to_message_id);
-        if(!quoted || !this.validReferences(row.user_id,this.historyReferences(quoted)))
+        const evidenceState=quoted&&this.eligibleHistory(row,input,quoted);
+        if(!evidenceState)
           throw failure('source_unavailable','The selected feedback source is unavailable.');
-        summary.references.push(...this.historyReferences(quoted));
+        dependencies.push(evidenceState);
+        summary.references.push(...evidenceState.sources);
         history=history.filter(item=>item.id!==quoted.id);
         const evidence=this.agents.contexts.messageEvidence(row.user_id,quoted.id);
         const verified=this.store.validateSources(row.user_id,evidence.run_sources);
@@ -340,7 +366,7 @@ export class RunService {
     const reactionTargets = !reactionScope ? [] : this.store.db.prepare(reactionScope.sql + `SELECT e.*,MAX(rx.updated_at) AS reaction_time
       FROM eligible e JOIN message_reactions rx ON rx.message_id=e.id AND rx.user_id=e.user_id
       WHERE rx.updated_at<=? GROUP BY e.id ORDER BY reaction_time DESC LIMIT 4`).all(...reactionScope.args,row.created_at)
-      .filter(message => this.validReferences(row.user_id,this.historyReferences(message))).reverse();
+      .filter(message => this.eligibleHistory(row,input,message)).reverse();
     const reactionActions = reactionTargets.flatMap(message => this.store.message(message).reaction_actions.filter(action=>action.updated_at<=row.created_at).map(action => ({...action,
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const agentSpace = this.agents.context(row.user_id,input);
@@ -348,10 +374,25 @@ export class RunService {
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionReferences = reactionTargets.filter(message=>admittedReactions.has(message.id)).flatMap(message=>this.historyReferences(message));
     input.context_sources = [...new Map([...input.context_sources,...reactionReferences].map(ref=>[`${ref.record_id}:${ref.version}:${ref.source_hash}`,ref])).values()];
+    dependencies.push(...(summary.dependencies||[]),...reactionTargets.filter(m=>admittedReactions.has(m.id)).map(m=>this.eligibleHistory(row,input,m)));
+    input.memory_manifest=unique([...compiled.memory_manifest,...dependencies.flatMap(d=>d.memory||[])]);
+    input.conversation_sources=unique(dependencies.flatMap(d=>d.history||[]));
+    input.context_requires_space=dependencies.some(d=>d.requiresSpace);
     input.memory_sources = compiled.memory_sources;
     input.space_references = this.references(input.memory_sources);
+    for(const request of input.tool_state?.requests||[])if(request.connection_id==='tormie_conversations'&&request.status==='complete')this.admitConversationResult(row,input,request.result);
     this.store.db.prepare("UPDATE runs SET input=? WHERE id=? AND user_id=? AND status='running' AND lease=?").run(json(input), row.id, row.user_id, row.lease);
     return { ...compiled, history_messages: history.length, summary_reused: summary.reused, historical_coverage: summary.coverage };
+  }
+  admitConversationResult(row,input,result) {
+    const refs=resultReferences(result);
+    const evidence=this.conversationTools.evidence;
+    evidence.validate(row.user_id,refs);
+    const dependencies=refs.filter(r=>r.message_id).map(ref=>evidence.inspect(row.user_id,evidence.message(row.user_id,ref.message_id)));
+    input.conversation_sources=unique([...(input.conversation_sources||[]),...refs,...dependencies.flatMap(d=>d.history)]);
+    input.conversation_record_sources=compactSources([...(input.conversation_record_sources||[]),...dependencies.flatMap(d=>d.sources)]);
+    input.memory_manifest=unique([...(input.memory_manifest||[]),...dependencies.flatMap(d=>d.memory)]);
+    input.context_requires_space ||= dependencies.some(d=>d.requiresSpace);
   }
   progress(row, input, text, metrics) {
     this.store.transaction(() => {

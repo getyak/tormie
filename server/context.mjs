@@ -72,5 +72,5 @@ export function compileContext({ messages = [], sources = [], budget = 36000, br
 
   }
   if (size(result) > budget) fail(413, 'context_too_large', 'Selected sources or the newest message exceed the context budget. Shorten the request or select fewer sources.');
-  return { reaction_message_ids:[...new Set(reactions.map(action=>action.message_id))], memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: result.filter(x => x.role !== 'system').length };
+  return { reaction_message_ids:[...new Set(reactions.map(action=>action.message_id))], memory_manifest:space?.memory_manifest || [], memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: result.filter(x => x.role !== 'system').length };
 }

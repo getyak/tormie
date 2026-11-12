@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Fault, fail } from './store.mjs';
+import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 
 const stamp = () => new Date().toISOString();
@@ -57,6 +58,11 @@ export class RunTools {
     s.sources(row, input);
   }
   policy(request) {
+    if(request.connection_id===CONVERSATION_CONNECTION_ID){
+      const policy=this.service.conversationTools.toolPolicy(this.row.user_id,this.input.agent_id,request.tool,this.input.conversation_tool_grant);
+      if(request.generation!==policy.generation||request.schema_hash!==policy.schema_hash)fail(409,'tool_permission_changed','Conversation access changed.');
+      return policy;
+    }
     if (request.connection_id === CARD_CONNECTION_ID) {
       if (!this.service.cardTools) fail(403, 'card_tools_unavailable', 'Card tools are unavailable for this request.');
       const policy = this.service.cardTools.toolPolicy(this.row.user_id, this.input.agent_id || 'tormie', request.tool, this.input.card_tool_grant);
@@ -79,6 +85,11 @@ export class RunTools {
     return [searchTool, ...this.state.tools.map(tool => ({ type: 'function', function: { name: tool.function_name, description: tool.description, parameters: tool.inputSchema } }))];
   }
   validateEvidence() {
+    for(const item of this.state.tools.filter(tool=>tool.connection_id===CONVERSATION_CONNECTION_ID))this.policy({...item,tool:item.name});
+    for(const request of this.state.requests.filter(request=>request.connection_id===CONVERSATION_CONNECTION_ID)){
+      this.policy(request);
+      if(request.status==='complete')this.service.conversationTools.evidence.validate(this.row.user_id,resultReferences(request.result));
+    }
     const cards = this.state.tools.filter(tool => tool.connection_id === CARD_CONNECTION_ID);
     const requests = this.state.requests.filter(request => request.connection_id === CARD_CONNECTION_ID);
     if (!cards.length && !requests.length) return;
@@ -125,7 +136,8 @@ export class RunTools {
         Promise.resolve(this.service.cardTools?.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, limit, this.input.card_tool_grant) || []),
         this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', args.query, limit),
       ]),signal);
-      const found = [...cards, ...(Array.isArray(connected) ? connected : [])];
+      const history=this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,args.query,limit,this.input.conversation_tool_grant);
+      const found = [...history,...cards, ...(Array.isArray(connected) ? connected : [])];
       if (signal.aborted || !this.service.current(this.row)) return false;
       this.authorize();
       const selected = [];
@@ -168,19 +180,29 @@ export class RunTools {
     if (signal.aborted || !this.service.current(this.row)) return;
     request.status = 'dispatching'; this.persist();
     try {
-      const firstParty = request.connection_id === CARD_CONNECTION_ID;
+      const history=request.connection_id===CONVERSATION_CONNECTION_ID;
+      const firstParty = history||request.connection_id === CARD_CONNECTION_ID;
       const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true };
-      const result = await interruptible(firstParty
+      const result = await interruptible(history
+        ? this.service.conversationTools.execute(this.row.user_id,request.tool,invocation.arguments,{generation:request.generation,fence:{conversation_id:this.row.conversation_id,sequence:this.input.message_sequence}})
+        : firstParty
         ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, approved: request.status === 'dispatching' && request.automatic !== true })
         : this.service.connections.invokeTool(invocation),signal);
       if (signal.aborted || !this.service.current(this.row)) return;
       this.authorize(); this.policy(request);
       if (firstParty && bytes(result) > 4000) fail(502, 'card_output_budget', 'The card tool exceeded its structural output budget.');
+      if(history)this.service.admitConversationResult(this.row,this.input,result);
       request.result = firstParty ? result : boundedResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
       if(result?.isError === true)request.error = 'The service reported that this tool operation failed.';
       this.state.turns.push(quotedResult(request)); this.persist();
     } catch (error) {
       if (!this.service.current(this.row)) return;
+      if(request.connection_id===CONVERSATION_CONNECTION_ID&&error instanceof Fault){
+        request.status='failed';request.error='Conversation evidence could not be read with the current access.';
+        this.state.turns.push(quotedResult(request));this.persist();
+        if([401,403,409].includes(error.status))throw error;
+        return;
+      }
       if (request.connection_id === CARD_CONNECTION_ID && error instanceof Fault) {
         request.status = 'failed'; request.error = 'The card tool could not complete under its current source and access limits.';
         request.result = { error: { code: error.code, message: request.error } };
