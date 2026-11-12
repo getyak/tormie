@@ -11,7 +11,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
  test(name+' opens exact card drafts without dispatch, keeps capture and sends to a separate conversation',async t=>{
   const [{createPreviewServer},{createApplication},{configuration}]=await Promise.all([import('../../scripts/serve.mjs'),import('../../server/http.mjs'),import('../../server/config.mjs')]);
   const directory=await mkdtemp(join(tmpdir(),'card-workspace-'));
-  let providerCalls=0,failNext=false,holdResponse=null,started=null;
+  let providerCalls=0,failNext=false,holdResponse=null,releaseHeld=null,started=null;
   const config=configuration({TORMIE_DATA_DIR:directory});
   const app=createApplication({config:{...config,ai:{enabled:true,key:'synthetic',model:'synthetic',base_url:'https://provider.invalid',timeout_ms:1000,input_budget:24000}},fetchImpl:async()=>{
    providerCalls++;if(holdResponse){started();await holdResponse;}
@@ -22,7 +22,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+server.address().port;
   let browser;
-  t.after(async()=>{await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();await rm(directory,{recursive:true,force:true});});
+  t.after(async()=>{releaseHeld?.();await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();await rm(directory,{recursive:true,force:true});});
   const owner=app.store.createUser('card@example.invalid','synthetic-password').id;
   for(let i=0;i<18;i++)app.store.createRecord(owner,{text:'Synthetic archive '+i+' · '+('Reading note. '.repeat(20))},randomUUID());
   const record=app.store.createRecord(owner,{text:'Synthetic field observation'},randomUUID());
@@ -109,8 +109,8 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   if(process.env.TORMIE_CARD_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,'discussion-'+name+'.png')});
   await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();assert.equal(await message.inputValue(),'');
   await notes();
-  let release;const requested=new Promise(resolve=>started=resolve);holdResponse=new Promise(resolve=>release=resolve);failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
-  await requested;await capture.fill('New words during feedback');release();holdResponse=null;
+  const requested=new Promise(resolve=>started=resolve);holdResponse=new Promise(resolve=>releaseHeld=resolve);failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
+  await requested;await capture.fill('New words during feedback');releaseHeld();holdResponse=null;
   await page.locator('.record-work').filter({hasText:'failed'}).first().waitFor();
   assert.equal(await page.locator('#captureStatus').innerText(),'');assert.equal(await capture.inputValue(),'New words during feedback');
   await globalChat();await showList();await page.getByLabel('Conversation filter').selectOption('Needs attention');await page.getByRole('heading',{name:'Note work'}).waitFor();
