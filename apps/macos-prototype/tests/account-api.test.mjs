@@ -55,3 +55,13 @@ test('shared voice job admission and waveform views stay JSON and owner pinned',
  assert.equal(f.calls[0].options.receipt,'stable-job');assert.equal(f.calls[2].options.binary,undefined);
  for(const query of ['start=-1&end=20','start=20&end=10','start=0&end=Infinity'])await assert.rejects(handleAccountAPI({...f,path:'/assets/'+id+'/waveform?'+query,method:'GET'}));
 });
+test('native conversation workspace can inspect exact card context, archive and recover account work', async()=>{
+ const f=fixture();
+ for(const [path,method] of [
+  ['/conversations?view=workspace&activity=attention&archived=false','GET'],
+  ['/conversations/card-context?record_id='+id+'&version=1&coordinate=original_text&space_version=0','GET'],
+  ['/conversations/'+id,'GET'],['/conversations/'+id,'PATCH'],['/conversations/'+id+'/context','PATCH'],
+  ['/messages/'+id+'/inspection','GET'],['/messages/'+id+'/memory','GET']
+ ])await handleAccountAPI({...f,path,method});
+ assert.equal(f.calls.length,7);
+});

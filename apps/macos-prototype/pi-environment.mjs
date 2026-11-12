@@ -14,7 +14,7 @@ export function selectedSkillInstructions(profile) {
 }
 
 export function cardRunPrompt(run,thread,snapshotPath) {
- const prior=thread.messages.some(message=>message.role==='assistant'&&message.runId!==run.id&&message.text?.trim());
+ const prior=thread.messages.slice(thread.runtimeMessageStart||0).some(message=>message.role==='assistant'&&message.runId!==run.id&&message.text?.trim());
  const language=replyLanguageInstruction(run.replyLanguage,{generated:!run.followup});
  const header='[Tormie run: '+run.id+']\n'+(language?'Reply language preference: '+language+'\n\n':'');
  if(run.followup&&prior)return header+run.followup;

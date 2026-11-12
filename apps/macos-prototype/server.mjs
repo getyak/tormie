@@ -181,7 +181,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
   if (store.data.runs.some(run => run.threadId === thread.id && activeStates.has(run.status))) throw error('This Agent is already working on this record.', 409);
   const followup = mode === 'followup' ? validText(input.text, 'Follow-up', 12000) : null;
   const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id, agentRevision: thread.agentRevision,
-    kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [], replyLanguage,
+    runtimeGeneration: thread.runtimeGeneration||0, kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [], replyLanguage,
     profile: structuredClone(thread.profile || agent), followup, ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {intent: input.text ? 'human' : 'feedback', requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
   if (agent.kind === 'tormie' && !followup && input.text) thread.messages.push({ id: randomUUID(), role: 'user', text: run.requestText, runId: run.id, at: run.createdAt });
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
@@ -193,7 +193,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
 async function sessionFor(thread, agent, ownerStore) {
   if (sessions.get(thread.id)?.initialized && !sessions.get(thread.id).closed) return sessions.get(thread.id);
   if (!host.connected || !host.executable) throw error('Pi is not connected. Check its connection, then ask again.');
-  const sessionDir = join(ownerStore.directory, 'sessions', thread.id); mkdirSync(sessionDir, { recursive: true });
+  const sessionDir = join(ownerStore.directory, 'sessions', thread.id, ...(thread.runtimeGeneration?['runtime-'+thread.runtimeGeneration]:[])); mkdirSync(sessionDir, { recursive: true });
   const args = ['--mode', 'rpc', '--session-dir', sessionDir, ...isolatedArgs, ...(selectedPiTools(agent).length ? ['--tools', selectedPiTools(agent).join(',')] : ['--no-tools']), '--extension', join(here, 'pi-guard.ts')];
   const brokerToken = capabilityRuntime.register(thread.id, { profile: agent, store: ownerStore, epoch: account.epoch });
   const services = (agent.capabilitySnapshot?.connections || []).filter(item => item.id !== 'workspace-files' && item.tools.length);
@@ -237,7 +237,7 @@ async function execute(run, ownerStore) {
   else { const saved = JSON.parse(readFileSync(snapshotPath, 'utf8')); if (saved.id !== thread.recordId || saved.version !== thread.recordVersion || saved.text !== thread.originalText) throw error('The original input snapshot has changed. Choose a fresh workspace before trying again.'); }
   const historyIDs=[localHistory,accountHistory];
   const stageReply=agent.capabilitySnapshot?.connections.some(c=>historyIDs.includes(c.id)&&c.tools.length) ||
-    ownerStore.data.runs.some(r=>r.threadId===run.threadId&&r.toolRequests?.some(req=>historyIDs.includes(req.connectionId)&&req.status==='completed'));
+    ownerStore.data.runs.some(r=>r.threadId===run.threadId&&(r.runtimeGeneration||0)===(run.runtimeGeneration||0)&&r.toolRequests?.some(req=>historyIDs.includes(req.connectionId)&&req.status==='completed'));
   let stagedText='';
   const writes = new Set(); let lastMessage; let accepted = false; let settled = false;
   addActivity(run, 'Received this record', 'Original · version ' + thread.recordVersion);
@@ -605,9 +605,30 @@ async function route(method, path, input, query, context) {
     const run = admit(selected, store.require('agents', input.agentId), input, invite[2] === 'again' ? 'again' : 'invite');
     return { runId: run.id, threadId: run.threadId, state: snapshot() };
   }
+  const threadAction=path.match(/^\/api\/threads\/([^/]+)\/(archive|fresh-context)$/);
+  if(method==='POST'&&threadAction){
+    const thread=store.require('threads',threadAction[1]);
+    if(thread.agentId==='tormie'||thread.remoteConversationId)throw error('Open the owned account discussion.',409);
+    if(threadAction[2]==='archive'){
+      if(typeof input.archived!=='boolean')throw error('Choose archive or restore.');
+      thread.archived=input.archived;
+    }else{
+      const agent=store.require('agents',thread.agentId);
+      const record=store.require('records',thread.recordId);
+      if(record.remoteDeleted||record.version!==thread.recordVersion)throw error('Review the current source version before starting a fresh context.',409);
+      if((thread.runtimeGeneration||0)!==input.expectedGeneration||agent.revision!==input.expectedRevision||store.data.runs.some(r=>r.threadId===thread.id&&activeStates.has(r.status)))throw error('The run or setup changed. Review the current settings.',409);
+      const profile=freezeCapabilities(store,agent);
+      (thread.previousSessions||=[]).push({generation:thread.runtimeGeneration||0,sessionFile:thread.sessionFile,sessionId:thread.sessionId,profile:thread.profile});
+      sessions.get(thread.id)?.close();sessions.delete(thread.id);
+      thread.runtimeGeneration=(thread.runtimeGeneration||0)+1;thread.sessionFile=null;thread.sessionId=null;
+      thread.runtimeMessageStart=thread.messages.length;thread.profile=profile;thread.agentRevision=agent.revision;
+    }
+    publish();return snapshot();
+  }
   const reply = path.match(/^\/api\/threads\/([^/]+)\/messages$/);
   if (method === 'POST' && reply) {
     const thread = store.require('threads', reply[1]); const record = store.require('records', thread.recordId);
+    if(record.remoteDeleted)throw error('The original is unavailable.',409);
     if(input.record_version!==undefined&&input.record_version!==thread.recordVersion)throw error('This discussion uses another card version.',409);
     const frozen = { ...record, version: thread.recordVersion, text: thread.originalText, sourceLayer: thread.sourceLayer, derivedTranscript: thread.sourceLayer === 'derived_transcript' };
     const authored = Object.hasOwn(input,'recipient_agent_ids') ? authoredRecipients(input.text,input,store.data.agents,{piConnected:host.connected,accountConnected:account.status==='signed_in'}) : null;
@@ -747,7 +768,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
+      const files = { '/': 'index.html', '/app.mjs': 'app.mjs', '/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);

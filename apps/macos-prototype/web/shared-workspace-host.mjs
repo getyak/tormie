@@ -61,7 +61,8 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
   return {
     cardEdits,voiceDrafts:drafts,voiceRequest:request,
     open:(kind,detail)=>desktop.open(kind,detail),
-    async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;const conversation=await desktop.open('conversation');if(stamp(identity)===stamp(getIdentity()))await conversation?.reference(source,{identity});},
+    reference:source=>desktop.reference(source),
+    listConversations:params=>request('/conversations?'+new URLSearchParams(params),{identity:getIdentity()}),
     exportFile:options=>sharing.exportFile(options),
     shareNote:record=>sharing.shareNote(record),shareMessages:(messages,selected)=>sharing.shareMessages(messages,selected),
     keepWritingDraft,

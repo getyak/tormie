@@ -18,27 +18,28 @@ for(const engine of [chromium,webkit]) {
     await page.reload();await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
     await page.setViewportSize({width:640,height:600});
     await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
-    await page.locator('.sidebar [data-action="profile"][data-id="one"]').focus();
+    await page.locator('#sidebar-assistant').focus();
     state.account.generation++;
     await page.evaluate(next=>window.emitSyntheticBoundary(next),state);
     assert.equal(await page.locator('.shell').count(),0);
     await page.getByRole('button',{name:'Continue',exact:true}).click();
     await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
     assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'closed');
-    assert.equal(await page.locator('.sidebar [data-action="profile"][data-id="one"]').evaluate(node=>node===document.activeElement),false);
+    assert.equal(await page.locator('#sidebar-assistant').evaluate(node=>node===document.activeElement),false);
     await page.keyboard.press('Escape');
     assert.equal(await page.getByRole('button',{name:'Toggle sidebar',exact:true}).evaluate(node=>node===document.activeElement),false);
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
   });
 
-  test(`${engine.name()}: resting rail distinguishes formerly colliding Agent drawings and retains them after rename and reorder`,async t=>{
+  test(`${engine.name()}: assistant settings distinguish formerly colliding Agent drawings and retains them after rename and reorder`,async t=>{
     const {page,state,errors,mutations}=await fixture(t,engine);
     const people=[1,2,3,5].map(index=>({id:`synthetic-agent-${index}`,name:`Synthetic ${index}`,kind:'pi',enabled:true,tags:[]}));
     state.agents=people;state.runs=[];state.threads=[];
     await page.evaluate(next=>window.emitSyntheticState(next),state);
     await page.getByRole('separator',{name:'Resize sidebar',exact:true}).focus();await page.keyboard.press('Home');
     await page.mouse.move(700,300);await page.emulateMedia({reducedMotion:'reduce'});
-    const avatars=people.map(person=>page.locator(`.sidebar [data-id="${person.id}"] .agent-nav-avatar`));
+    await page.locator('#sidebar-assistant').click();await page.getByRole('button',{name:'Manage agents'}).click();
+    const avatars=people.map(person=>page.locator(`.agent-contact[data-id="${person.id}"] .agent-avatar`));
     const signatures=await Promise.all(avatars.map(avatar=>avatar.evaluate(n=>[n.innerHTML,getComputedStyle(n).backgroundColor,getComputedStyle(n).color])));
     const pictures=await Promise.all(avatars.map(avatar=>avatar.screenshot()));
     assert.notDeepEqual(pictures[0],pictures[3],'the known colliding pair must differ in visible rail pixels');
@@ -64,7 +65,7 @@ for(const engine of [chromium,webkit]) {
     const {page,errors,mutations}=await fixture(t,engine);
     await page.setViewportSize({width:640,height:600});
     await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
-    await page.getByRole('button',{name:'Add an Agent',exact:true}).click();
+    await page.locator('#sidebar-assistant').click();
     assert.equal(await page.getByRole('dialog').count(),1);
     await page.keyboard.press('Escape');
     assert.equal(await page.getByRole('dialog').count(),0);
@@ -86,12 +87,12 @@ for(const engine of [chromium,webkit]) {
     const navigation=page.locator('.nav [data-page="records"]');await navigation.focus();
     await sync('Synthetic navigation refresh.');
     assert.equal(await navigation.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
-    const contact=page.locator('.sidebar [data-action="profile"][data-id="one"]');await contact.focus();
+    const contact=page.locator('#sidebar-assistant');await contact.focus();
     state.agents[0].name='Renamed synthetic Pi';state.agents.reverse();await sync('Synthetic renamed and reordered Agent refresh.');
     assert.equal(await contact.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     await page.waitForTimeout(300);assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'peek');
     const remainingFocus=[];
-    for(const action of ['add-agent','account','host']) {
+    for(const action of ['search-notes','account','assistant-settings']) {
       const control=page.locator(`.sidebar [data-action="${action}"]`);
       await control.focus();await sync(`Synthetic ${action} refresh.`);await page.waitForTimeout(300);
       remainingFocus.push([action,await control.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),await page.locator('.shell').getAttribute('data-sidebar-state')]);
@@ -108,7 +109,7 @@ for(const engine of [chromium,webkit]) {
     const scrim=page.getByRole('button',{name:'Close sidebar',exact:true});
     await scrim.focus();await sync('Synthetic focused drawer scrim refresh.');
     remainingFocus.push(['scrim',await scrim.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),await page.locator('.shell').getAttribute('data-sidebar-state')]);
-    assert.deepEqual(remainingFocus,[['add-agent',true,'peek'],['account',true,'peek'],['host',true,'peek'],['scrim',true,'open']]);
+    assert.deepEqual(remainingFocus,[['search-notes',true,'peek'],['account',true,'peek'],['assistant-settings',true,'peek'],['scrim',true,'open']]);
     await page.keyboard.press('Escape');assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'closed');
     assert.equal(await opener.evaluate(node=>node.id?node.id===document.activeElement?.id:node===document.activeElement),true);
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);

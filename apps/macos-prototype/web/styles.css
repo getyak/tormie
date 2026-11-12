@@ -104,3 +104,8 @@ h2{font-size:21px;letter-spacing:-.4px}
 .search-clear{display:flex;align-items:center;justify-content:center;flex:0 0 20px;width:20px;height:20px;border-radius:50%;color:#85857d}.search-clear:hover{background:#e3e3df;color:#43433e}.search-clear:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 .tormie-contact-avatar{width:46px;height:46px;object-fit:contain;display:block}.tormie-account-content{max-width:760px}.tormie-account-activity{display:grid;gap:8px}.tormie-account-activity .agent-row{display:flex;justify-content:space-between;text-align:left;border-bottom:1px solid var(--hairline);padding:16px 0}
+.sidebar-utilities,.directory-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.directory-controls{margin:18px 0}
+.directory-row{display:flex;width:100%;justify-content:space-between;text-align:left;gap:12px;margin:4px 0;padding:12px;height:auto}
+.directory-row small{white-space:nowrap;color:var(--muted)}
+@media(min-width:1120px){body:has(.card-discussion-pane[open]) main.shell{margin-right:clamp(360px,34vw,440px);width:auto}}

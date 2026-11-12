@@ -55,3 +55,22 @@ test('a real Pi read of a same-named workspace file is not evidence from the own
   }
  }
 });
+test('explicit fresh context keeps old session evidence and prepares the original for the next human Send', {timeout:90000},async t=>{
+ const f=await fixture(t);
+ const id=await f.invite('SNAPSHOT_READ_FIXTURE EXACT');
+ await f.until(s=>s.runs.find(r=>r.id===id)?.status==='completed');
+ const before=f.disk(),old=before.threads.find(th=>th.id===before.runs.find(r=>r.id===id).threadId);
+ const revision=before.agents.find(a=>a.id===old.agentId).revision;
+ await f.request('threads/'+old.id+'/fresh-context',{expectedGeneration:0,expectedRevision:revision});
+ const after=f.disk(),thread=after.threads.find(th=>th.id===old.id);
+ assert.deepEqual(thread.messages,old.messages);assert.deepEqual(after.runs,before.runs);
+ assert.equal(thread.runtimeGeneration,1);assert.equal(thread.sessionFile,null);
+ assert.equal(thread.previousSessions[0].sessionFile,old.sessionFile);
+ assert.equal(thread.previousSessions[0].sessionId,old.sessionId);
+ const next=await f.request('threads/'+thread.id+'/messages',{text:'Review only the owned source.',receipt:crypto.randomUUID()});
+ await f.until(s=>s.runs.find(r=>r.id===next.runId)?.status==='completed');
+ const prompt=JSON.parse(readFileSync(join(thread.profile.workspace,'.fixture-full-prompts.log'),'utf8').trim().split('\n').at(-1));
+ assert.ok(prompt.includes(thread.originalText));assert.ok(prompt.includes('Review only the owned source.'));
+ assert.ok(!prompt.includes(old.messages.at(-1).text));
+
+});

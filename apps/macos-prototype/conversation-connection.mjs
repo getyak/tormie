@@ -86,7 +86,7 @@ export class ConversationConnection {
   return {content:[{type:'text',text:JSON.stringify({quoted_data:true,...result})}],structuredContent:{data:result}};
  }
  async validateTurn(store,context,onValid){
-  const receipts=(store.data.runs||[]).filter(r=>r.threadId===context.run.threadId).flatMap(r=>r.toolRequests||[])
+  const receipts=(store.data.runs||[]).filter(r=>r.threadId===context.run.threadId&&(r.runtimeGeneration||0)===(context.run.runtimeGeneration||0)).flatMap(r=>r.toolRequests||[])
    .filter(r=>[localHistory,accountHistory].includes(r.connectionId)&&r.status==='completed');
   const local=[],account=[];
   for(const req of receipts){
