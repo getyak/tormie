@@ -12,7 +12,9 @@ function fixture() {
   if(path==='agents/tormie')return {agent:{id:'tormie',name:'Tormie'}};
   if(path==='agents/tormie/conversation')return {conversation:{id:conversation}};
   if(path==='conversations')return {conversation:{id:conversation}};
-  if(path==='messages')return {message:{id:input.body.id,conversation_id:input.body.conversation_id,sources:input.body.sources},run:{id:remoteID,agent_id:'tormie',conversation_id:conversation,status:'pending',space_version:4}};
+  if(path.startsWith('conversations/card-context?'))return {latest_space_version:4,context:null,conversation:null};
+  if(path==='conversations/'+conversation+'/context')return {context:{revision:2}};
+  if(path==='messages')return {conversation:{id:conversation},message:{id:input.body.id,conversation_id:conversation,sources:input.body.sources},run:{id:remoteID,agent_id:'tormie',conversation_id:conversation,status:'pending',space_version:4}};
   if(path==='runs/'+remoteID+'/cancel')return {run:{id:remoteID,agent_id:'tormie',conversation_id:conversation,status:'cancelled',partial_text:''}};
   if(path==='runs/'+remoteID)return {run:{id:remoteID,agent_id:'tormie',conversation_id:conversation,status:'complete',partial_text:'A synthetic reply.',space_version:4}};
   throw new Error('Unexpected fixture route '+path);
@@ -38,7 +40,7 @@ test('an explicit cloud request keeps exact source/version and stable payload wh
  const message=f.calls.find(x=>x.path==='messages');assert.equal(message.body.text,'Help me think about this note.');assert.deepEqual(message.body.sources,[{record_id:record.id,version:2,quote:record.text,purpose:'reference'}]);assert.equal(message.body.agent_id,'tormie');assert.equal(message.receipt,'mac-tormie-message-'+run.id);
  assert.equal(run.status,'completed');assert.equal(run.text,'A synthetic reply.');assert.equal(run.accountSpaceVersion,4);assert.equal(thread.messages[0].text,run.text);assert.equal(record.text,'Synthetic original. Keep it exact.');
  const second={...run,id:randomUUID(),status:'queued',remoteRunId:null,remoteRequest:null,followup:'A smaller first step?',activity:[],text:''};thread.messages.push({role:'assistant',runId:second.id,text:''});await f.bridge.execute(second,f.store,1);
- assert.equal(f.calls.filter(x=>x.path==='agents/tormie/conversation').length,1);assert.equal(f.calls.filter(x=>x.path==='messages').at(-1).body.conversation_id,f.conversation);
+ assert.equal(f.calls.filter(x=>x.path==='agents/tormie/conversation').length,0);assert.equal(f.calls.filter(x=>x.path==='messages').at(-1).body.conversation_id,f.conversation);
 });
 test('a late discovery cannot add a contact to a departed account',async()=>{
  const f=fixture();let finish;f.account.signedInRequest=()=>new Promise(resolve=>{finish=resolve;});const pending=f.bridge.refresh(f.store,1);f.leave();finish({agent:{id:'tormie'}});await pending;assert.equal(f.store.data.agents.length,1);
@@ -108,4 +110,36 @@ test('shared Tormie can select account history independently and cannot select a
  const {run}=runFixture(f);await f.bridge.execute(run,f.store,1);
  assert.ok(f.calls.find(c=>c.path==='messages').chatTools);
  await assert.rejects(()=>f.bridge.saveCardGrant(f.store,1,{expectedRevision:agent.revision,connections:[{id:'local-conversations',tools:[tool]}]}));
+});
+
+test('brief feedback stays on its run; first human Send freezes an owned card guard and adopts its CID',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);
+ const {run,thread,record}=runFixture(f);record.synthetic=true;
+ const base=f.account.signedInRequest.bind(f.account),hidden=randomUUID();
+ f.account.signedInRequest=async(path,input={},epoch)=>{
+  if(path==='records/'+record.id+'/feedback'){
+   f.calls.push({path,...structuredClone(input)});
+   return {run:{id:randomUUID(),agent_id:'tormie',conversation_id:hidden,status:'complete',partial_text:'A brief reply.'}};
+  }
+  return base(path,input,epoch);
+ };
+ run.intent='feedback';await f.bridge.execute(run,f.store,1);
+ assert.equal(thread.remoteConversationId,undefined);assert.equal(run.remoteConversationId,hidden);
+ const feedback=f.calls.find(c=>c.path.endsWith('/feedback'));
+ assert.deepEqual(feedback.body,{expected_version:2});assert.equal(feedback.receipt,'mac-tormie-feedback-'+run.id);
+ assert.equal(f.calls.filter(c=>c.path==='messages'||c.path==='conversations'||c.path==='records').length,0);
+ const human={...runFixture(f).run,threadId:thread.id,recordId:record.id,intent:'human'};
+ await f.bridge.execute(human,f.store,1);
+ const sent=f.calls.find(c=>c.path==='messages');
+ assert.deepEqual(sent.body.card_context,{record_id:record.id,version:2,space_version:4,match_initial_sources:true});
+ assert.equal(sent.body.conversation_id,undefined);assert.equal(thread.remoteConversationId,f.conversation);
+ assert.equal(run.remoteConversationId,hidden);
+});
+test('frozen legacy receipt keeps its primary CID and body without passive re-resolution',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run,thread}=runFixture(f);
+ thread.remoteConversationId=run.remoteConversationId=f.conversation;
+ const body={id:randomUUID(),conversation_id:f.conversation,text:'Old default body',request_ai:true};
+ run.remoteRequest=structuredClone(body);await f.bridge.execute(run,f.store,1);
+ assert.deepEqual(f.calls.find(c=>c.path==='messages').body,body);
+ assert.equal(f.calls.filter(c=>c.path.startsWith('conversations/card-context')).length,0);
 });

@@ -74,25 +74,47 @@ export class SharedTormie {
  async execute(run,store,epoch) {
   this.assert(store,epoch);const thread=store.data.threads.find(x=>x.id===run.threadId),record=store.data.records.find(x=>x.id===run.recordId);
   if(!thread||!record)throw fail('This original is no longer available.');
-  if(record.synthetic)await this.refresh(store,epoch,{force:true});this.assert(store,epoch);
+  if(record.synthetic&&!record.cloud)await this.refresh(store,epoch,{force:true});this.assert(store,epoch);
   const agent=store.data.agents.find(x=>x.id==='tormie');if(!agent?.enabled||agent.accountSetup?.status!=='ready')throw fail('Check Tormie’s account connection before asking for a reply.');
-  if(record.synthetic&&agent.accountSetup.memoryCount)throw fail('Use a test account without saved Memory for the isolated example.');
+  if(record.synthetic&&!record.cloud&&agent.accountSetup.memoryCount)throw fail('Use a test account without saved Memory for the isolated example.');
   run.status='starting';this.publish(store);
   const began=Date.now();
   while(store.data.records.find(item=>item.id===run.recordId)?.syncState!=='synced') {this.assert(store,epoch);if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}const current=store.data.records.find(item=>item.id===run.recordId);if(!current||current.syncState==='conflict'||Date.now()-began>12000)throw fail('Your note is saved on this Mac. Finish syncing it before asking Tormie.');await this.wait();}
-  if(!thread.remoteConversationId){
-   const response=record.synthetic?await this.account.signedInRequest('conversations',{method:'POST',body:{title:'Tormie · synthetic Mac acceptance'},receipt:'mac-tormie-conversation-'+thread.id},epoch):await this.account.signedInRequest('agents/tormie/conversation',{},epoch);
-   this.assert(store,epoch);if(!uuid(response.conversation?.id))throw fail('The account conversation could not be verified.');thread.remoteConversationId=response.conversation.id;this.publish(store);
-  }
   if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}
-  run.remoteConversationId=thread.remoteConversationId;
-  const language=replyLanguageInstruction(run.replyLanguage,{generated:!run.followup&&(!run.requestText||run.requestText===defaultCardRequest)});
-  run.remoteRequest ||= {id:randomUUID(),agent_id:'tormie',conversation_id:thread.remoteConversationId,text:(run.followup||run.requestText||defaultCardRequest)+(language?'\n\nReply language preference: '+language:''),sources:[{record_id:thread.recordId,version:thread.recordVersion,quote:thread.originalText,purpose:'reference'}],request_ai:true};
+  // Existing frozen requests predate the intent field and must keep their exact endpoint and payload.
+  const feedback=run.remoteEndpoint ? run.remoteEndpoint.endsWith('/feedback') : !run.remoteRequest && run.intent==='feedback';
+  if(!run.remoteRequest){
+   if(feedback){
+    run.remoteEndpoint='records/'+thread.recordId+'/feedback';
+    run.remoteRequest={expected_version:thread.recordVersion,...(thread.sourceLayer==='derived_transcript'?{include_transcript:true}:{})};
+   }else{
+    const anchor={record_id:thread.recordId,version:thread.recordVersion,...(thread.sourceLayer?{coordinate:thread.sourceLayer}:{})};
+    let target;
+    if(thread.remoteConversationId){
+     const {context}=await this.account.signedInRequest('conversations/'+thread.remoteConversationId+'/context',{},epoch);
+     target={conversation_id:thread.remoteConversationId,context_revision:context.revision};
+    }else{
+     const lookup=await this.account.signedInRequest('conversations/card-context?'+new URLSearchParams(anchor),{},epoch);
+     if(!Number.isSafeInteger(lookup.latest_space_version))throw fail('Review the account settings before sending.');
+     target=lookup.conversation?{conversation_id:lookup.conversation.id,context_revision:lookup.context.revision}:{card_context:{...anchor,space_version:lookup.latest_space_version,match_initial_sources:true}};
+    }
+    this.assert(store,epoch);
+    const language=replyLanguageInstruction(run.replyLanguage,{generated:false});
+    run.remoteRequest={id:randomUUID(),agent_id:'tormie',...target,text:(run.followup||run.requestText)+(language?'\n\nReply language preference: '+language:''),sources:[{...anchor,quote:thread.originalText,purpose:'reference'}],request_ai:true};
+   }
+  }
+  this.assert(store,epoch);
+  if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}
   this.activity(run,'Shared with Tormie','Original · version '+thread.recordVersion+' · account setup selected by the service');this.publish(store);
   let admitted;
-  try {admitted=await this.account.signedInRequest('messages',{method:'POST',body:run.remoteRequest,receipt:'mac-tormie-message-'+run.id,chatTools:agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true||agent.historyToolsAvailable===true&&agent.accountHistoryGrant?.enabled===true},epoch);}
-  catch(error){if(!this.current(store,epoch)){run.status='interrupted';throw fail('The account changed. The account request may still finish remotely.');}run.status='interrupted';throw fail('The request was not confirmed. Check the account conversation before asking again; it has not been retried.');}
-  this.assert(store,epoch);this.verify(admitted.run,run);run.remoteRunId=admitted.run.id;this.publish(store);
+  try {admitted=await this.account.signedInRequest(run.remoteEndpoint||'messages',{method:'POST',body:run.remoteRequest,receipt:(feedback?'mac-tormie-feedback-':'mac-tormie-message-')+run.id,chatTools:!feedback&&(agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true||agent.historyToolsAvailable===true&&agent.accountHistoryGrant?.enabled===true)},epoch);}
+  catch(error){if(!this.current(store,epoch)){run.status='interrupted';throw fail('The account changed. The account request may still finish remotely.');}if(error.status===409)throw fail('The reviewed context changed. Review this note before sending again.');run.status='interrupted';throw fail('The request was not confirmed. Check the account conversation before asking again; it has not been retried.');}
+  this.assert(store,epoch);
+  const cid=run.remoteConversationId||run.remoteRequest.conversation_id||(feedback?admitted.run?.conversation_id:admitted.conversation?.id);
+  if(!uuid(cid))throw fail('The account conversation could not be verified.');
+  this.verify(admitted.run,{...run,remoteConversationId:cid});
+  if(!feedback && !thread.remoteConversationId)thread.remoteConversationId=cid;
+  run.remoteConversationId=cid;run.remoteRunId=admitted.run.id;this.publish(store);
   if(run.status==='cancel_requested'||!store.data.agents.find(x=>x.id==='tormie')?.enabled){await this.cancel(run,store,epoch);return;}
   let remote=admitted.run;
   while(true){

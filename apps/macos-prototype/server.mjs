@@ -155,7 +155,7 @@ function createAgent(input) {
 }
 
 function findThread(record, agent) {
-  let thread = store.data.threads.find(t => t.recordId === record.id && t.recordVersion === record.version && t.agentId === agent.id && t.agentRevision === agent.revision && (!t.profile?.skillPaths?.length || t.profile.capabilitySnapshot));
+  let thread = store.data.threads.find(t => t.recordId === record.id && t.recordVersion === record.version && t.agentId === agent.id && (agent.kind === 'tormie' || t.agentRevision === agent.revision) && (!t.profile?.skillPaths?.length || t.profile.capabilitySnapshot));
   if (!thread) {
     thread = { id: randomUUID(), recordId: record.id, recordVersion: record.version, originalText: record.text, sourceLayer: record.sourceLayer || (record.derivedTranscript ? 'derived_transcript' : record.cloud ? undefined : 'original_text'), synthetic: record.synthetic === true, agentId: agent.id, agentRevision: agent.revision, profile: agent.kind === 'tormie' ? structuredClone(agent) : freezeCapabilities(store, agent), messages: [], sessionFile: null };
     store.data.threads.push(thread);
@@ -182,7 +182,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null) 
   const followup = mode === 'followup' ? validText(input.text, 'Follow-up', 12000) : null;
   const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id, agentRevision: thread.agentRevision,
     kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [], replyLanguage,
-    profile: structuredClone(thread.profile || agent), followup, ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
+    profile: structuredClone(thread.profile || agent), followup, ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {intent: input.text ? 'human' : 'feedback', requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
   if (agent.kind === 'tormie' && !followup && input.text) thread.messages.push({ id: randomUUID(), role: 'user', text: run.requestText, runId: run.id, at: run.createdAt });
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
   thread.messages.push({ id: randomUUID(), role: 'assistant', text: '', runId: run.id, at: run.createdAt });
