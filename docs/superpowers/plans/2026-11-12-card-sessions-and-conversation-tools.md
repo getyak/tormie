@@ -69,7 +69,7 @@
 
 **Files:** create `apps/web/workspace-conversations.mjs` and focused conversation CSS/module(s); modify `apps/web/workspace.mjs`, `workspace-cards.mjs`, composer/outbox and shared desktop sidebar components only as necessary. Add rendered tests in `tests/web/card-conversations.test.cjs` and update only obsolete expected navigation assertions in existing tests.
 
-**Interfaces:** consume Task 1 API/capability contract and Task 2 read capability. Keep older-service fallback explicit and never send card work to primary merely because new capability is unavailable.
+**Interfaces:** consume Task 1 API/capability contract, Task 2 read capability and Task 6 context-management contract. Execute Task 6 before Task 3. Keep older-service fallback explicit and never send card work to primary merely because new capability is unavailable.
 
 - [ ] Write failing rendered tests for two destinations with reachable settings/tags, ordinary capture and brief feedback without conversation rows, per-card drafts, explicit first Send/reopen, daily chat restoration, source/version inspection, multi-card topic sources, archive and feedback-only attention recovery.
 - [ ] Implement the actual Notes/Conversations shell. Tormie identity opens assistant settings; Tags lives in Notes Filter, not global navigation. Preserve app/account controls, connected services, approvals and data recovery entrances.
@@ -98,6 +98,27 @@
 - [ ] Run `npm run check`, `npm test`, complete Mac tests/build and rendered/native-window checks. Fix meaningful failures; do not weaken assertions or present focused reruns as a green complete suite.
 - [ ] Perform an independent whole-branch code review; resolve material correctness, source, permission and preservation findings, then rerun only affected checks plus final required suites.
 - [ ] Commit the verified implementation and concise delivery evidence. Preserve unrelated work and do not push, merge, deploy, overwrite an installed private app/profile or publish distribution as a side effect.
+
+
+## Task 6: Complete context editing and saved-instruction semantics before UI integration
+
+This backend task executes after Task 2 and before Tasks 3/4. Source inspection found two approved interactions not covered by Task 1's deliberately narrow API: removing sources from future context and choosing updated settings without rewriting an old discussion. Implement those semantics before displaying the controls.
+
+**Files:** existing conversation-context/AgentSpace/context/run/tool eligibility modules and HTTP routes; focused `tests/server/conversation-context-editing.test.mjs` and HTTP/integration tests. Reuse Task 2's Memory manifest and message/conversation evidence helpers.
+
+**Interfaces:**
+- Advertise `capabilities.conversation_context_management:true` only when ready.
+- `GET /conversations/:id/context` returns owned `revision`, immutable `anchor`, selected additional `sources`, `excluded_sources`, `excluded_conversations`, `space_version` (saved instructions or null for legacy/daily), `latest_space_version` and `configuration_changed`. Require the applicable history/source grants; mutation is interactive-session only.
+- `PATCH /conversations/:id/context` takes `expected_revision`, exact `sources` (at most 19 additional for a card with its mandatory anchor, otherwise at most 20 total) and optional bounded `excluded_conversations` (at most 40 owned IDs). Source replacement records removed exact versions as exclusions, bounded to 100 per context; exceeding that bound returns a reviewable size error rather than forgetting exclusions. Validate all selected references, preserve the card anchor separately, bind a stable request receipt, reject stale revisions, and never dispatch a model. Re-adding an explicitly selected source removes its exclusion. Removing an anchor requires a separately created topic; PATCH never removes it.
+- New card first sends preserve explicitly selected additional sources from the frozen message payload. New clients send top-level `context_revision` on continuing sends so another device's edits cannot silently change the intended context. Existing clients may omit it; admission still freezes the actual context revision.
+- Every run snapshots selected sources, exclusions and the context revision at admission. Subsequent compilation filters dependent history, summaries, curated Memory and conversation-tool evidence. A removed source/conversation cannot be reintroduced through an old assistant message or tool call. Changed context before publication requires a visible retry rather than an automatic reprompt. Original messages remain readable and unchanged. Surface actual inherited record evidence as permission-checked `history_sources` on completed messages/runs, separate from direct sources, curated Memory and Task 2 conversation_sources, so the client can inspect the basis of an indirect answer.
+- New card contexts pin their instruction settings snapshot. Optional `card_context.space_version` explicitly chooses the latest allowed settings and can create a separate configuration-bound card discussion. An omitted value reuses the existing default discussion; an explicit updated context becomes the default only through a successful human Send. Preserve old contexts/IDs. Keep primary daily conversation identity stable and its existing current-settings behavior; legacy contexts with no reliable snapshot retain that explicit legacy behavior.
+- Compare saved/current instruction configuration excluding curated Memory, so Memory-only corrections do not demand a new conversation. A pinned-instruction card still uses currently eligible curated Memory for each newly admitted run, records the actual Memory revision/manifest separately, and honors correction/revocation before dispatch/publication. It cannot revive corrected old Memory. Tools/grants are always current, never frozen permissions.
+
+- [ ] Write failing tests for context revision conflicts, source add/remove/re-add and mandatory anchor, frozen pending sends, same-card saved/updated configuration reuse, Memory-only changes, owner/scope denial and passive old-database preservation.
+- [ ] Implement the smallest additive metadata/state and eligibility integration. Do not create another message store or rewrite legacy histories. Any new index/key must preserve old associations and idempotent first-send/receipt behavior.
+- [ ] Verify actual compiled provider context excludes removed direct/history/Memory/tool evidence, current Memory is correct with pinned instructions, and in-flight edits/corrections prevent stale publication without a hidden provider call. Test raw old history remains readable with its original IDs/text.
+- [ ] Run focused context/conversation/AgentSpace/tool regressions, self-review and commit. Report exact JSON/field defaults and helper changes for Web/Mac. Independent review follows before client implementation.
 
 ## Execution rulings
 
