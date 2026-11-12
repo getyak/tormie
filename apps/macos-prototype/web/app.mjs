@@ -29,21 +29,50 @@ app.replyEnvelope = {recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
 app.mentionQuery = null; app.mentionIndex = 0;
 const replyDrafts = new Map();
 const replyDraftWrites=new Map();
-function retainReply(thread,text,envelope){
+const draftKey=(id,generation=0)=>JSON.stringify([id,generation]);
+const writerKey=(id,generation)=>JSON.stringify([cardOwner(),id,generation]);
+function retainReply(thread,text,envelope,generation){
  if(!thread||!native)return;
- const owner=cardOwner(),generation=thread.runtimeGeneration||0,key=JSON.stringify([owner,thread.id,generation]);
+ if(generation===undefined){
+  if(thread.id!==app.renderedThread)return;
+  generation=app.renderedGeneration||0;
+ }
+ const owner=cardOwner(),key=writerKey(thread.id,generation);
  let entry=replyDraftWrites.get(key);
- if(!entry){entry={revision:thread.replyDraft?.revision||0,pending:null,writing:false};replyDraftWrites.set(key,entry);}
+ if(!entry){entry={revision:thread.replyDraft?.revision||0,pending:null,writing:false,conflict:false};replyDraftWrites.set(key,entry);}
  entry.pending={text,envelope:structuredClone(envelope)};
- if(entry.writing)return;
+ if(entry.writing||entry.conflict)return;
  entry.writing=true;
  void (async()=>{
   try{while(entry.pending&&owner===cardOwner()){
-   const value=entry.pending;entry.pending=null;
+   const value=entry.pending;
    const result=await api('threads/'+thread.id+'/draft',{...value,generation,expectedRevision:entry.revision});
-   entry.revision=result.revision;
-  }}catch(error){if(owner===cardOwner())toast(error.message);}finally{entry.writing=false;}
+   entry.revision=result.revision;if(entry.pending===value)entry.pending=null;
+  }}catch(error){if(owner===cardOwner()){entry.conflict=true;toast(error.message);render();}}finally{entry.writing=false;}
  })();
+}
+function previousReplyDraft(thread){
+ if(!thread?.runtimeGeneration)return null;
+ const previous=replyDrafts.get(draftKey(thread.id,thread.runtimeGeneration-1));
+ return previous?.text?previous:thread.earlierReplyDraft;
+}
+async function reviewReplyDraft(earlier){
+ const thread=currentThread(),generation=app.renderedGeneration,owner=cardOwner();
+ const {draft,generation:current}=await api('threads/'+thread.id+'/draft');
+ if(owner!==cardOwner()||thread.id!==app.renderedThread||generation!==app.renderedGeneration||current!==generation)return;
+ const mine=earlier?previousReplyDraft(thread):{text:app.reply,envelope:structuredClone(app.replyEnvelope)};
+ if(!mine)return;
+ app.modal={type:'reply-draft-review',id:thread.id,generation,owner,earlier,mine,saved:draft};renderModal();
+}
+function resolveReplyDraft(useMine){
+ const m=app.modal,thread=currentThread();
+ if(m?.type!=='reply-draft-review'||m.owner!==cardOwner()||m.id!==thread?.id||m.generation!==(thread.runtimeGeneration||0))return;
+ const draft=useMine?m.mine:m.saved||{text:'',envelope:{recipient_agent_ids:[thread.agentId],mentions:[],dispatch_mode:'single'}};
+ replyDraftWrites.set(writerKey(thread.id,m.generation),{revision:m.saved?.revision||0,writing:false,conflict:false,pending:null});
+ replyDrafts.set(draftKey(thread.id,m.generation),structuredClone(draft));
+ app.reply=draft.text;app.replyEnvelope=structuredClone(draft.envelope);app.modal=null;
+ if(useMine)retainReply(thread,app.reply,app.replyEnvelope,m.generation);
+ render();
 }
 const auth = { email: '', showEmail: false, register: false, busy: false, error: null };
 const startupParameters = new URLSearchParams(location.search);
@@ -89,7 +118,7 @@ const captureEditor = createCaptureEditor({
 async function api(path, data, method = data ? 'POST' : 'GET') {
   const expectedWorkspace = app.state?.workspaceKey; const expectedEpoch = app.state?.account?.generation;
   const response = await fetch('/api/' + path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': app.state?.workspaceKey || 'signed-out', 'X-Tormie-Epoch': String(app.state?.account?.generation ?? '') }, body: data ? JSON.stringify(data) : undefined });
-  const result = await response.json(); if (!path.startsWith('account/') && expectedWorkspace && (expectedWorkspace !== app.state?.workspaceKey || expectedEpoch !== app.state?.account?.generation)) throw new Error('The workspace changed before this request finished.'); if (!response.ok) throw Object.assign(new Error(result.error || 'This action could not finish.'),{status:response.status}); return result;
+  const result = await response.json(); if (!path.startsWith('account/') && expectedWorkspace && (expectedWorkspace !== app.state?.workspaceKey || expectedEpoch !== app.state?.account?.generation)) throw new Error('The workspace changed before this request finished.'); if (!response.ok) throw Object.assign(new Error(result.error || 'This action could not finish.'),{status:response.status,code:result.code}); return result;
 }
 function toast(text) { $('#toast').textContent = text; $('#toast').classList.add('toast-visible'); clearTimeout(toast.timer); toast.timer = setTimeout(() => $('#toast').classList.remove('toast-visible'), 4500); }
 function agent(id) { return app.state.agents.find(item => item.id === id); }
@@ -111,7 +140,8 @@ const captureLayout=createCaptureLayout({getIdentity:cardOwner});
 const discussionLayout=createDiscussionLayout({getIdentity:cardOwner,onClose:closeDiscussion,isComposing:()=>composing});
 function closeDiscussion(){app.hideInspector=true;render();document.getElementById(app.discussionOpener)?.focus({preventScroll:true});}
 const inlineEditor=createInlineCardEditor({getIdentity:cardOwner,getRecord:findRecord,saveRecord:(id,payload)=>api('records/'+encodeURIComponent(id),payload,'PATCH'),storage:()=>app.state?.account?.status==='signed_in'?accountWorkspace().cardEdits:null,onChange:()=>render(),onSaved:state=>{if(state.records.some(item=>(findRecord(item.id)?.version||0)>item.version))render();else updateState(state);void api('state').then(updateState).catch(()=>{});void refreshView();toast('Edit saved.');},icon,escape:esc});
-const cardMenu=createCardMenu({getIdentity:cardOwner,icon,onAction:async(action,item,context)=>{
+const unavailableSource=item=>!item||item.remoteDeleted||app.state?.records?.some(current=>current.id===item.id&&current.remoteDeleted);
+const cardMenu=createCardMenu({getIdentity:cardOwner,icon,unavailable:(action,item)=>unavailableSource(item)&&['ask','reference','discuss'].includes(action)?'The original is unavailable.':null,onAction:async(action,item,context)=>{
   try{await performCardAction(action,item,context);}catch(error){if(context.isCurrent())toast(error.message);}
 }});
 function findRecord(id){return [...tagNavigation.state.records,...(app.state?.records||[]),...(app.searchResult||[]),...(app.olderRecords||[]),...(app.selectedItem?[app.selectedItem]:[])].find(item=>item.id===id);}
@@ -145,6 +175,7 @@ async function performCardAction(action,item,context){
     if(item.canDeleteFromAccount===false)throw new Error('Account deletion requires an updated account service.');
     app.modal={type:'card-delete',source:item,owner:cardOwner(),receipt:item.pendingDeletion?.receipt||crypto.randomUUID()};renderModal();return;
   }
+  if(unavailableSource(item)&&['ask','reference','discuss'].includes(action))throw new Error('The original is unavailable.');
   if(action==='ask'){
     app.selectedRecord=item.id;app.selectedItem=item;app.selectedThread=null;app.hideInspector=false;
     app.modal={type:app.state.agents.some(agent=>agent.enabled)?'invite':'discover',source:item,owner:cardOwner()};renderModal();return;
@@ -195,7 +226,7 @@ function refreshRouting() {
   for(const composer of ['capture','reply']) {const target=document.querySelector('#'+composer+'-routing');if(target)target.innerHTML=routingMarkup(composer);}
   const save=document.querySelector('[data-action="save-record"]');if(save){save.innerHTML=captureSaveMarkup();save.setAttribute?.('aria-label',captureSaveLabel());save.title=captureSaveLabel()+' (⌘ Return)';save.disabled=!app.capture.trim()||app.busy;}
   const picker=document.querySelector('#capture-recipient');if(picker?.tagName==='SELECT'){if(app.recipient==='mentions'&&![...picker.options].some(option=>option.value==='mentions')){const option=document.createElement('option');option.value='mentions';option.textContent='Selected Agents';picker.append(option);}picker.value=app.recipient;}
-  const reply=document.querySelector('[data-action="send-reply"]');if(reply){reply.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length>1?'Ask separately':'Send follow-up');reply.disabled=!app.reply.trim()||!app.replyEnvelope.recipient_agent_ids.length||app.busy||!!active(runForThread(currentThread()?.id))||!!currentThread()?.requiresNewConversation;}
+  const reply=document.querySelector('[data-action="send-reply"]');if(reply){reply.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length>1?'Ask separately':'Send follow-up');reply.disabled=!app.reply.trim()||!app.replyEnvelope.recipient_agent_ids.length||app.busy||!!active(runForThread(currentThread()?.id))||!!currentThread()?.requiresNewConversation||!!replyDraftWrites.get(writerKey(app.renderedThread,app.renderedGeneration||0))?.conflict;}
   const replyInput=document.querySelector('#reply');replyInput?.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @');
   document.querySelector('.capture')?.classList?.toggle('has-recipients',!!app.captureEnvelope.recipient_agent_ids.length);
   if(picker?.tagName==='SELECT')picker.hidden=!!app.captureEnvelope.recipient_agent_ids.length;
@@ -387,7 +418,7 @@ function recordCard(item) {
   const expanded = !collapsedRecords.has(item.id);
   const editing=inlineEditor.isEditing(item.id),displayText=item.pendingEdit?.status==='pending'?item.pendingEdit.text:item.text;
   const review = ((item.syncState==='conflict'&&!item.pendingEdit)||(item.remoteDeleted&&item.pendingEdit?.status==='conflict')) ? `<button class="pending-edit" data-action="review-original" data-id="${item.id}">Original needs review</button>` : item.pendingEdit ? `<button class="pending-edit" data-action="review-edit" data-id="${item.id}">${item.pendingEdit.status==='conflict'?'Edit needs review':'Edit saved here · waiting to sync'}</button>` : '';
-  return desktopCard({id:item.id,label:'Note from '+date(item.createdAt),classes:(editing?'is-editing ':'')+(!app.hideInspector&&item.id===app.selectedRecord?'selected':''),timestamp:item.createdAt,stampLabel:date(item.createdAt),stampTitle:new Date(item.createdAt).toLocaleString(),badges:`${item.synthetic?'<span class="example-label">Example</span>':''}${item.pinned?'<span class="record-pinned">'+icon('pin',12)+' Pinned</span>':''}`,actions:`${item.cloud&&app.state.account.capabilities?.conversation_context_management?'<button class="read-result" data-action="discuss-card" data-id="'+esc(item.id)+'">Discuss</button>':''}${iconButton('invite-from-card','agents','Ask an Agent',`data-id="${item.id}"`)}${iconButton('share-note','open','Share card',`data-id="${item.id}"`)}${iconButton('record-menu','more','Note actions',`data-id="${item.id}" aria-haspopup="menu" aria-expanded="false"`)}`,content:`${editing?inlineEditor.markup(item.id):`<div class="record-body note-markdown ${long&&!expanded?'clamped':''}">${desktopMarkdown(displayText,{id:item.id,tags:item.tags||[]})}</div>`}${long&&!editing?`<button class="read-note" data-action="expand-note" data-id="${item.id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}</button>`:''}${item.inlineUnavailable&&!editing?`<div class="inline-recovery">Unsent edit · original unavailable <button data-action="resume-inline" data-id="${esc(item.id)}">Resume edit</button></div>`:''}${voiceRecordMarkup(item)}${mediaMarkup(item)}${review}${(item.receptionIssues||[]).map(issue=>`<p class="note-save-state">Saved · ${esc(agent(issue.agentId)?.name||'Agent')} needs setup. ${esc(issue.message)}</p>`).join('')}${recordWorkMarkup(item)}${item.syncState==='pending'?'<div class="note-save-state">Saved here · waiting to sync</div>':''}`});
+  return desktopCard({id:item.id,label:'Note from '+date(item.createdAt),classes:(editing?'is-editing ':'')+(!app.hideInspector&&item.id===app.selectedRecord?'selected':''),timestamp:item.createdAt,stampLabel:date(item.createdAt),stampTitle:new Date(item.createdAt).toLocaleString(),badges:`${item.synthetic?'<span class="example-label">Example</span>':''}${item.pinned?'<span class="record-pinned">'+icon('pin',12)+' Pinned</span>':''}`,actions:`${!unavailableSource(item)&&item.cloud&&app.state.account.capabilities?.conversation_context_management?'<button class="read-result" data-action="discuss-card" data-id="'+esc(item.id)+'">Discuss</button>':''}${unavailableSource(item)?'':iconButton('invite-from-card','agents','Ask an Agent',`data-id="${item.id}"`)}${iconButton('share-note','open','Share card',`data-id="${item.id}"`)}${iconButton('record-menu','more','Note actions',`data-id="${item.id}" aria-haspopup="menu" aria-expanded="false"`)}`,content:`${editing?inlineEditor.markup(item.id):`<div class="record-body note-markdown ${long&&!expanded?'clamped':''}">${desktopMarkdown(displayText,{id:item.id,tags:item.tags||[]})}</div>`}${long&&!editing?`<button class="read-note" data-action="expand-note" data-id="${item.id}" aria-expanded="${expanded}">${expanded?'Show less':'Read more'}</button>`:''}${item.inlineUnavailable&&!editing?`<div class="inline-recovery">Unsent edit · original unavailable <button data-action="resume-inline" data-id="${esc(item.id)}">Resume edit</button></div>`:''}${voiceRecordMarkup(item)}${mediaMarkup(item)}${review}${(item.receptionIssues||[]).map(issue=>`<p class="note-save-state">Saved · ${esc(agent(issue.agentId)?.name||'Agent')} needs setup. ${esc(issue.message)}</p>`).join('')}${recordWorkMarkup(item)}${item.syncState==='pending'?'<div class="note-save-state">Saved here · waiting to sync</div>':''}`});
 }
 function selectTag(path){
   if(!tagNavigation.state.scope){rememberRecordScroll();app.tagReturn={search:app.search,searchResult:app.searchResult,searchNext:app.searchNext,olderRecords:app.olderRecords,olderOffset:app.olderOffset,reviewMode:app.reviewMode,recordReadPosition:app.recordReadPosition};}
@@ -544,7 +575,7 @@ function discussionSource(item=record(),thread=currentThread()) {
 }
 
 function inspector() {
-  const item=record();if(!item){const thread=currentThread();return thread?'<aside class="inspector"><div class="inspector-heading"><h2>On this Mac</h2>'+iconButton('close-inspector','close','Close record discussion')+'<p>Original unavailable</p></div><div class="conversation">'+thread.messages.map(m=>messageMarkup(m,thread)).join('')+'</div></aside>':'';}
+  const item=record();if(unavailableSource(item)){const thread=currentThread();return thread?'<aside class="inspector"><div class="inspector-heading"><h2>On this Mac</h2>'+iconButton('close-inspector','close','Close record discussion')+'<p>Original unavailable</p></div><div class="conversation">'+thread.messages.map(m=>messageMarkup(m,thread)).join('')+'</div></aside>':'';}
   const thread=currentThread(),recipient=thread&&agent(thread.agentId),latest=thread&&runForThread(thread.id);
   const allThreads=app.state.threads.filter(value=>value.recordId===item.id);
   const sourceInfo=discussionSource(item,thread),title=sourceInfo.text===undefined?'Source unavailable':sourceInfo.text.split('\n').find(line=>line.trim())?.replace(/^#{1,6}\s+/,'').slice(0,160)||'Empty source';
@@ -554,7 +585,9 @@ function inspector() {
   const threadSelect=allThreads.length>1?'<select id="thread-select" aria-label="Record conversation">'+allThreads.map(value=>'<option value="'+esc(value.id)+'" '+(value.id===thread?.id?'selected':'')+'>'+esc(agent(value.agentId)?.name)+(value.agentRevision!==agent(value.agentId)?.revision?' · earlier setup':'')+(value.recordVersion!==item.version?' · earlier version '+value.recordVersion:'')+'</option>').join('')+'</select>':'';
   const content=thread?(thread.recordVersion!==item.version?'<p class="discussion-earlier">Earlier record · version '+thread.recordVersion+'. Replies keep their original source.</p>':'')+thread.messages.map(message=>messageMarkup(message,thread)).join(''):'<div class="empty-conversation"><h3>Give this thought some room</h3><p>Invite an Agent to work with this record. Its reply and anything it makes stay here.</p>'+button(app.state.agents.length?'invite':'add-agent',app.state.agents.length?'Ask an Agent':'Connect your Pi','primary')+'<p class="small">Your original stays unchanged.</p></div>';
   const sharedContinuation=recipient?.kind==='tormie'&&app.state.account.capabilities?.conversation_context_management;
-  const composer=sharedContinuation?'<div class="reply-wrap">'+button('continue-shared','Discuss','primary')+'</div>':thread?'<div class="reply-wrap"><div class="reply-composer">'+(thread.requiresNewConversation?'<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>'+button('ask-again','Start with current setup','primary'):'')+'<textarea id="reply" aria-label="'+esc(app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @')+'" placeholder="Ask a follow-up…" '+(active(latest)||thread.requiresNewConversation?'disabled':'')+'>'+esc(app.reply)+'</textarea><div id="reply-mention-picker" class="mention-anchor"></div><div class="reply-actions"><div class="reply-recipient-area"><div id="reply-routing">'+routingMarkup('reply')+'</div>'+(active(latest)?'<span class="reply-hint">You can reply when the Agent finishes.</span>':'')+'</div><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send follow-up (⌘ Return)" '+(!app.reply.trim()||active(latest)||thread.requiresNewConversation||app.busy?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div>':'';
+  const conflict=thread&&replyDraftWrites.get(writerKey(thread.id,thread.runtimeGeneration||0))?.conflict;
+  const draftReview=conflict?button('review-draft-conflict','Review draft conflict','subtle'):previousReplyDraft(thread)?button('review-earlier-draft','Review earlier draft','subtle'):'';
+  const composer=sharedContinuation?'<div class="reply-wrap">'+button('continue-shared','Discuss','primary')+'</div>':thread?'<div class="reply-wrap">'+draftReview+'<div class="reply-composer">'+(thread.requiresNewConversation?'<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>'+button('ask-again','Start with current setup','primary'):'')+'<textarea id="reply" aria-label="'+esc(app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @')+'" placeholder="Ask a follow-up…" '+(active(latest)||thread.requiresNewConversation?'disabled':'')+'>'+esc(app.reply)+'</textarea><div id="reply-mention-picker" class="mention-anchor"></div><div class="reply-actions"><div class="reply-recipient-area"><div id="reply-routing">'+routingMarkup('reply')+'</div>'+(active(latest)?'<span class="reply-hint">You can reply when the Agent finishes.</span>':'')+'</div><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send follow-up (⌘ Return)" '+(!app.reply.trim()||active(latest)||thread.requiresNewConversation||app.busy?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div>':'';
   return '<aside class="inspector"><div class="inspector-heading">'+header+source+threadSelect+'</div><div class="conversation" id="conversation">'+content+'</div>'+composer+'</aside>';
 }
 
@@ -615,7 +648,15 @@ function render() {
   const preservedEditors = new Map([...document.querySelectorAll('textarea[id]:not(#capture):not([data-inline-editor] textarea)')].map(node=>[node.id,{node,start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection,top:node.scrollTop,thread:editorContext}]));
   const preservedMedia = new Map([...document.querySelectorAll('[data-asset][data-owner]')].map(node => [node.dataset.owner + '/' + node.dataset.asset, node]));
   const focused = document.activeElement; const focusId = focused?.id; const range = focused && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
-  const threadChanged = app.renderedThread !== currentThread()?.id; app.renderedThread = currentThread()?.id; if (threadChanged) { if(editorContext) replyDrafts.set(editorContext,{text:app.reply,envelope:structuredClone(app.replyEnvelope)}); const draft=replyDrafts.get(app.renderedThread)||currentThread()?.replyDraft; app.reply=draft?.text||''; app.replyEnvelope=draft?.envelope||{recipient_agent_ids:currentThread()?[currentThread().agentId]:[],mentions:[],dispatch_mode:currentThread()?'single':'none'}; app.mentionQuery=null; }
+  const viewed=currentThread(),generation=viewed?.runtimeGeneration||0;
+  const threadChanged=app.renderedThread!==viewed?.id||app.renderedGeneration!==generation;
+  if(threadChanged){
+    if(editorContext)replyDrafts.set(draftKey(editorContext,app.renderedGeneration),{text:app.reply,envelope:structuredClone(app.replyEnvelope)});
+    app.renderedThread=viewed?.id;app.renderedGeneration=generation;
+    const draft=replyDrafts.get(draftKey(viewed?.id,generation))||viewed?.replyDraft;
+    app.reply=draft?.text||'';app.replyEnvelope=draft?.envelope||{recipient_agent_ids:viewed?[viewed.agentId]:[],mentions:[],dispatch_mode:viewed?'single':'none'};app.mentionQuery=null;
+    if(app.modal?.type==='reply-draft-review')app.modal=null;
+  }
   const scrolls = [...document.querySelectorAll('.conversation,.records-pane,.record-scroll,.capture-dock,.full-pane,.setup,.sidebar-scroll,.tag-list')].map(el => [el.className, el.scrollTop, el.scrollHeight - el.clientHeight - el.scrollTop < 60]);
   const textareaScrolls = [...document.querySelectorAll('textarea[id]')].map(el=>[el.id,el.scrollTop]);
   const disclosures = [...document.querySelectorAll('details[open][data-keep]')].map(el => el.dataset.keep);
@@ -658,6 +699,11 @@ function renderModal() {
     ({title,body,footer}=capabilityModal({...app.state,capabilityBusy:app.capabilityBusy},value)); cls='cap-modal';
   } else if(value.type==='assistant-settings'){
     title='Assistant settings';body=assistantSettings();
+  } else if(value.type==='reply-draft-review'){
+    const preview=(name,d)=>'<h3>'+name+'</h3><pre class="source-original">'+esc(d?.text||'Empty draft')+'</pre><p>'+esc(d?.envelope.recipient_agent_ids.map(id=>agent(id)?.name||id).join(', ')||'No recipients')+'</p>';
+    title=value.earlier?'Review earlier draft':'Review draft conflict';
+    body=preview(value.earlier?'Earlier runtime':'This editor',value.mine)+preview('Saved in this context',value.saved);
+    footer=button('close-modal','Cancel','subtle')+button('use-saved-draft','Use saved draft','subtle')+button('keep-reply-draft',value.earlier?'Use in this context':'Keep my draft','primary');
   } else if(value.type==='fresh-context') {
     title='Review fresh context';
     body='<p>The next Send uses this note (version '+esc(value.version)+') and '+esc(value.name)+'’s current setup (revision '+esc(value.revision)+'). Earlier messages and tool receipts stay in history.</p><p class="source-original">'+esc(value.source)+'</p>';
@@ -1019,8 +1065,8 @@ document.addEventListener('click', async event => {
     if(action==='research-source-next'){await openResearchSource(app.modal.ref,app.modal.result.next_offset);return;}
     if(action==='choose-recipient'){openRecipientChoices(control.dataset.id,control.dataset.composer);return;}
     if(action==='select-mention'){chooseMention(control.dataset.id,control.dataset.composer);return;}
-    if(action==='ask-separately'){app[control.dataset.composer+'Envelope'].dispatch_mode='separate';refreshRouting();return;}
-    if(action==='remove-mention'){const composer=control.dataset.composer;app[composer+'Envelope']=removeMentionRecipient(app[composer+'Envelope'],control.dataset.id);if(composer==='capture'&&!app.captureEnvelope.recipient_agent_ids.length)app.recipient='none';refreshRouting();return;}
+    if(action==='ask-separately'){app[control.dataset.composer+'Envelope'].dispatch_mode='separate';if(control.dataset.composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
+    if(action==='remove-mention'){const composer=control.dataset.composer;app[composer+'Envelope']=removeMentionRecipient(app[composer+'Envelope'],control.dataset.id);if(composer==='capture'&&!app.captureEnvelope.recipient_agent_ids.length)app.recipient='none';if(composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
     if(action==='save-only'){app.captureEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.recipient='none';app.mentionQuery=null;refreshRouting();refreshMentionPicker();return;}
     if(action==='assistant-settings'){app.modal={type:'assistant-settings'};renderModal();return;}
     if(action==='search-notes'){app.page='records';sidebarLayout.dismiss();render();$('#search')?.focus();return;}
@@ -1111,6 +1157,8 @@ document.addEventListener('click', async event => {
     if (action === 'stop') { app.state = await api('runs/' + control.dataset.id + '/cancel', {}); render(); }
     if(action==='reconcile-account'){app.state=await api('runs/'+control.dataset.id+'/reconcile',{});render();return;}
     if(action==='archive-local'){const t=currentThread();app.state=await api('threads/'+t.id+'/archive',{archived:!t.archived});render();return;}
+    if(action==='review-draft-conflict'||action==='review-earlier-draft'){await reviewReplyDraft(action==='review-earlier-draft');return;}
+    if(action==='use-saved-draft'||action==='keep-reply-draft'){resolveReplyDraft(action==='keep-reply-draft');return;}
     if(action==='fresh-context'){
       const t=currentThread(),a=agent(t.agentId);
       app.modal={type:'fresh-context',id:t.id,generation:t.runtimeGeneration||0,revision:a.revision,version:t.recordVersion,name:a.name,source:t.originalText};renderModal();return;
@@ -1132,20 +1180,25 @@ document.addEventListener('click', async event => {
     if (action === 'send-reply') {
       const thread=currentThread();if(!thread||thread.requiresNewConversation||!app.reply.trim()||app.busy||active(runForThread(thread.id)))return;
       const envelope=composerEnvelope('reply');if(!envelope.recipient_agent_ids.length)throw new Error('Choose an Agent with @ before sending.');
-      const submitted=app.reply,signature=JSON.stringify(app.replyEnvelope),key=JSON.stringify([app.state.workspaceKey,thread.id,submitted,envelope]);
+      const generation=app.renderedGeneration||0,scope=draftKey(thread.id,generation);
+      if(thread.id!==app.renderedThread||replyDraftWrites.get(writerKey(thread.id,generation))?.conflict)throw new Error('Review this draft before sending.');
+      const submitted=app.reply,signature=JSON.stringify(app.replyEnvelope),key=JSON.stringify([app.state.workspaceKey,scope,submitted,envelope]);
       if(app.replySend?.key!==key)app.replySend={key,receipt:crypto.randomUUID()};app.busy=true;
       try {
-        const result=await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,...envelope});
-        const ownsVisibleDraft=app.renderedThread===thread.id;
-        const submittedDraft=ownsVisibleDraft?{text:app.reply,envelope:app.replyEnvelope}:replyDrafts.get(thread.id);
+        const result=await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,runtime_generation:generation,...envelope});
+        const ownsVisibleDraft=app.renderedThread===thread.id&&app.renderedGeneration===generation;
+        const submittedDraft=ownsVisibleDraft?{text:app.reply,envelope:app.replyEnvelope}:replyDrafts.get(scope);
         if(submittedDraft?.text===submitted&&JSON.stringify(submittedDraft.envelope)===signature){
-          replyDrafts.set(thread.id,{text:'',envelope});retainReply(thread,'',envelope);
+          replyDrafts.set(scope,{text:'',envelope});retainReply(thread,'',envelope,generation);
           if(ownsVisibleDraft){app.reply='';app.replyEnvelope={...envelope,mentions:[]};}
           if(app.replySend?.key===key)app.replySend=null;
         }
         const stillViewing=app.page==='records'&&app.selectedRecord===thread.recordId&&ownsVisibleDraft;
         app.state=result.state;
         if(stillViewing){if(result.threadId)app.selectedThread=result.threadId;app.revealReply=result.runId;app.mentionQuery=null;}
+      }catch(error){
+        if(error.code==='runtime_generation_conflict')updateState(await api('state'));
+        throw error;
       }finally{app.busy=false;render();}
     }
     if (action === 'source') { if (control.dataset.id) { app.selectedRecord = control.dataset.id; app.selectedThread = null; } app.modal = { type: 'source',returnFocus:control.id||app.discussionOpener }; render(); }

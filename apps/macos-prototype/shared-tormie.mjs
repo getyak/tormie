@@ -74,12 +74,18 @@ export class SharedTormie {
  async execute(run,store,epoch) {
   this.assert(store,epoch);const thread=store.data.threads.find(x=>x.id===run.threadId),record=store.data.records.find(x=>x.id===run.recordId);
   if(!thread||!record)throw fail('This original is no longer available.');
-  if(record.synthetic&&!record.cloud)await this.refresh(store,epoch,{force:true});this.assert(store,epoch);
+  const localDemo=record.localDemo===true||record.synthetic&&!record.cloud;
+  if(localDemo)await this.refresh(store,epoch,{force:true});this.assert(store,epoch);
   const agent=store.data.agents.find(x=>x.id==='tormie');if(!agent?.enabled||agent.accountSetup?.status!=='ready')throw fail('Check Tormie’s account connection before asking for a reply.');
-  if(record.synthetic&&!record.cloud&&agent.accountSetup.memoryCount)throw fail('Use a test account without saved Memory for the isolated example.');
+  if(localDemo&&agent.accountSetup.memoryCount)throw fail('Use a test account without saved Memory for the isolated example.');
   run.status='starting';this.publish(store);
   const began=Date.now();
+  const awaitingDemoUpload=localDemo&&store.data.records.find(item=>item.id===run.recordId)?.syncState!=='synced';
   while(store.data.records.find(item=>item.id===run.recordId)?.syncState!=='synced') {this.assert(store,epoch);if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}const current=store.data.records.find(item=>item.id===run.recordId);if(!current||current.syncState==='conflict'||Date.now()-began>12000)throw fail('Your note is saved on this Mac. Finish syncing it before asking Tormie.');await this.wait();}
+  if(awaitingDemoUpload){
+   await this.refresh(store,epoch,{force:true});this.assert(store,epoch);
+   if(agent.accountSetup?.status!=='ready'||agent.accountSetup.memoryCount)throw fail('Use a test account without saved Memory for the isolated example.');
+  }
   if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}
   // Existing frozen requests predate the intent field and must keep their exact endpoint and payload.
   const human=run.intent ? run.intent==='human' : thread.messages.some(m=>m.runId===run.id&&m.role==='user');

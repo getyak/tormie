@@ -165,6 +165,7 @@ function findThread(record, agent) {
 
 function admit(record, agent, input = {}, mode = 'invite', targetThread = null) {
   assertNotDeleting(store,record.id);
+  if (record.remoteDeleted) throw error('The original is unavailable.',409);
   if (!agent.enabled) throw error('This Agent is paused.');
   const thread = targetThread || findThread(record, agent);
   const replyLanguage=readPreferences(store.data.preferences).replyLanguage;
@@ -471,9 +472,10 @@ async function route(method, path, input, query, context) {
     const agent = store.require('agents', trial[1]);
     let sample = agent.exampleRecordId && store.data.records.find(record => record.id === agent.exampleRecordId && record.synthetic && record.text === readingRecord);
     if (!sample) {
-      sample = { id: randomUUID(), text: readingRecord, version: 1, versions: [], synthetic: true, createdAt: new Date().toISOString() };
+      sample = { id: randomUUID(), text: readingRecord, version: 1, versions: [], localDemo:true, synthetic: true, createdAt: new Date().toISOString() };
       agent.exampleRecordId = sample.id; store.data.records.unshift(sample); if (account.status === 'signed_in') account.queueCapture(sample, 'macos-example'); publish();
     }
+    sample.localDemo=true; // An existing exampleRecordId is the retained local Try association.
     const run = admit(sample, agent, { receipt: 'example-' + agent.id + '-' + sample.id });
     return { recordId: sample.id, threadId: run.threadId, runId: run.id, state: snapshot() };
   }
@@ -606,13 +608,17 @@ async function route(method, path, input, query, context) {
     return { runId: run.id, threadId: run.threadId, state: snapshot() };
   }
   const threadAction=path.match(/^\/api\/threads\/([^/]+)\/(archive|fresh-context|draft)$/);
+  if(method==='GET'&&threadAction?.[2]==='draft'){
+    const thread=store.require('threads',threadAction[1]);
+    return {generation:thread.runtimeGeneration||0,draft:thread.replyDraft||null};
+  }
   if(method==='POST'&&threadAction){
     const thread=store.require('threads',threadAction[1]);
     if(threadAction[2]==='draft'){
       if((thread.runtimeGeneration||0)!==input.generation||(thread.replyDraft?.revision||0)!==input.expectedRevision)throw error('This draft changed. Reopen the discussion to review it.',409);
       if(typeof input.text!=='string'||input.text.length>12000||!Array.isArray(input.envelope?.recipient_agent_ids)||!Array.isArray(input.envelope?.mentions)||!['none','single','separate'].includes(input.envelope.dispatch_mode)||JSON.stringify(input.envelope).length>16000)throw error('This draft exceeds the local reply limit.');
       const revision=input.expectedRevision+1;
-      thread.replyDraft={revision,text:input.text,envelope:structuredClone(input.envelope)};
+      thread.replyDraft={revision,generation:input.generation,text:input.text,envelope:structuredClone(input.envelope)};
       store.save();return {revision};
     }
     if(thread.agentId==='tormie'||thread.remoteConversationId)throw error('Open the owned account discussion.',409);
@@ -625,7 +631,8 @@ async function route(method, path, input, query, context) {
       if(record.remoteDeleted||record.version!==thread.recordVersion)throw error('Review the current source version before starting a fresh context.',409);
       if((thread.runtimeGeneration||0)!==input.expectedGeneration||agent.revision!==input.expectedRevision||store.data.runs.some(r=>r.threadId===thread.id&&activeStates.has(r.status)))throw error('The run or setup changed. Review the current settings.',409);
       const profile=freezeCapabilities(store,agent);
-      (thread.previousSessions||=[]).push({generation:thread.runtimeGeneration||0,sessionFile:thread.sessionFile,sessionId:thread.sessionId,profile:thread.profile});
+      (thread.previousSessions||=[]).push({generation:thread.runtimeGeneration||0,sessionFile:thread.sessionFile,sessionId:thread.sessionId,profile:thread.profile,...(thread.replyDraft?{replyDraft:thread.replyDraft}:{})});
+      delete thread.replyDraft;
       sessions.get(thread.id)?.close();sessions.delete(thread.id);
       thread.runtimeGeneration=(thread.runtimeGeneration||0)+1;thread.sessionFile=null;thread.sessionId=null;
       thread.runtimeMessageStart=thread.messages.length;thread.profile=profile;thread.agentRevision=agent.revision;
@@ -636,6 +643,7 @@ async function route(method, path, input, query, context) {
   if (method === 'POST' && reply) {
     const thread = store.require('threads', reply[1]); const record = store.require('records', thread.recordId);
     if(record.remoteDeleted)throw error('The original is unavailable.',409);
+    if((input.runtime_generation??0)!==(thread.runtimeGeneration||0))throw Object.assign(error('The runtime changed. Review the current context before sending.',409),{code:'runtime_generation_conflict'});
     if(input.record_version!==undefined&&input.record_version!==thread.recordVersion)throw error('This discussion uses another card version.',409);
     const frozen = { ...record, version: thread.recordVersion, text: thread.originalText, sourceLayer: thread.sourceLayer, derivedTranscript: thread.sourceLayer === 'derived_transcript' };
     const authored = Object.hasOwn(input,'recipient_agent_ids') ? authoredRecipients(input.text,input,store.data.agents,{piConnected:host.connected,accountConnected:account.status==='signed_in'}) : null;

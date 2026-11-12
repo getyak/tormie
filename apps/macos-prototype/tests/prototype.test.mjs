@@ -54,6 +54,15 @@ test('local originals persist exactly; unconfirmed runs recover as interrupted a
   const snapshot = recovered.snapshot({}); assert.equal(snapshot.runs[0].profile, undefined); assert.equal(snapshot.runs[0].artifacts[0].localPath, undefined); assert.equal(snapshot.threads[0].sessionFile, undefined); assert.equal(snapshot.threads[0].profile, undefined);
 });
 
+test('an unversioned legacy draft after a runtime reset can be reviewed without assuming it belongs to the new runtime',t=>{
+ const directory=mkdtempSync(join(tmpdir(),'legacy-reply-draft-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));
+ const store=new LocalStore(directory),draft={revision:2,text:'Earlier unsent words',envelope:{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'}};
+ store.data.threads.push({id:'legacy',runtimeGeneration:1,replyDraft:draft,messages:[]});store.save();
+ const opened=new LocalStore(directory),thread=opened.snapshot({}).threads.find(t=>t.id==='legacy');
+ assert.equal(thread.replyDraft,undefined);assert.deepEqual(thread.earlierReplyDraft,draft);
+ assert.deepEqual(new LocalStore(directory).data.threads[0].unboundReplyDrafts,[draft]);
+});
+
 test('HTTP prototype preserves source, receipts, isolated profile revisions, real result copies and acknowledged cancellation', { timeout: 25000 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-http-')); const fake = join(directory, 'pi'); copyFileSync(join(here, 'fake-pi.mjs'), fake); chmodSync(fake, 0o700);
   const child = spawn(process.execPath, [join(here, '../server.mjs')], { env: { ...process.env, PORT: '0', TORMIE_START_DEMO: '1', TORMIE_PROTO_DATA: join(directory, 'data'), TORMIE_PI_BIN: fake }, stdio: ['ignore', 'pipe', 'pipe'] });

@@ -5,12 +5,14 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {LocalStore} from '../local-store.mjs';
 import {readLocalConversationTool} from '../local-conversation-reader.mjs';
 
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-async function fixture(t){
+async function fixture(t,{deleted=false}={}){
  const directory=mkdtempSync(join(tmpdir(),'pi-history-evidence-')),fake=join(directory,'pi');
  copyFileSync(new URL('./fake-pi.mjs',import.meta.url),fake);chmodSync(fake,0o700);
+ if(deleted){const seed=new LocalStore(join(directory,'data'));Object.assign(seed.data.records[0],{remoteDeleted:true,syncState:'conflict',pendingEdit:{text:'Retained draft',status:'conflict'}});seed.save();}
  const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_FIXTURE_GATE:directory,PORT:'0'},stdio:['ignore','pipe','pipe']});
  const exit=once(child,'exit');t.after(async()=>{child.kill('SIGTERM');await exit;rmSync(directory,{recursive:true,force:true});});
  let output='';
@@ -25,7 +27,7 @@ async function fixture(t){
  const grant=async connections=>{const a=(await request('state')).agents.find(a=>a.id===agent);await request('agents/'+agent+'/capabilities',{expectedRevision:a.revision,skills:[],connections},'PATCH');};
  const invite=async text=>{const {recordId}=await request('records',{text,reception:'none',receipt:crypto.randomUUID()});return (await request('records/'+recordId+'/invite',{agentId:agent,expectedVersion:1,receipt:crypto.randomUUID()})).runId;};
  const disk=()=>JSON.parse(readFileSync(join(directory,'data/workspace.json'),'utf8'));
- return {origin,headers,request,until,grant,invite,disk,directory};
+ return {origin,headers,request,until,grant,invite,disk,directory,agent};
 }
 test('Pi event stream and durable thread never expose a provider reply after history grant revocation',{timeout:90000},async t=>{
  const f=await fixture(t);await f.grant([{id:'local-conversations',tools:['tormie_conversations_list'],autoApprovedTools:['tormie_conversations_list']}]);
@@ -49,7 +51,7 @@ test('Pi event stream and durable thread never expose a provider reply after his
  assert.equal(readFileSync(promptFile,'utf8'),oldPrompts);
  assert.deepEqual(reviewed.runs,before.runs);
  assert.deepEqual(reviewed.threads.find(t=>t.id===old.id).messages,old.messages);
- const next=await f.request('threads/'+old.id+'/messages',{text:'FRESH_CONTEXT_QUESTION',receipt:crypto.randomUUID()});
+ const next=await f.request('threads/'+old.id+'/messages',{runtime_generation:1,text:'FRESH_CONTEXT_QUESTION',receipt:crypto.randomUUID()});
  await f.until(s=>s.runs.find(r=>r.id===next.runId)?.status==='completed');
  const after=f.disk(),fresh=after.runs.find(r=>r.id===next.runId),thread=after.threads.find(t=>t.id===old.id);
  assert.equal(fresh.threadId,old.id);assert.equal(fresh.runtimeGeneration,1);
@@ -90,10 +92,24 @@ test('explicit fresh context keeps old session evidence and prepares the origina
  assert.equal(thread.runtimeGeneration,1);assert.equal(thread.sessionFile,null);
  assert.equal(thread.previousSessions[0].sessionFile,old.sessionFile);
  assert.equal(thread.previousSessions[0].sessionId,old.sessionId);
- const next=await f.request('threads/'+thread.id+'/messages',{text:'Review only the owned source.',receipt:crypto.randomUUID()});
+ const promptLog=join(old.profile.workspace,'.fixture-full-prompts.log'),beforeStale=readFileSync(promptLog,'utf8');
+ await assert.rejects(()=>f.request('threads/'+thread.id+'/messages',{runtime_generation:0,record_version:old.recordVersion,text:'Stale editor words',receipt:crypto.randomUUID()}),/runtime changed/i);
+ assert.deepEqual(f.disk().runs,before.runs);assert.deepEqual(f.disk().threads.find(t=>t.id===thread.id).messages,old.messages);
+ assert.equal(readFileSync(promptLog,'utf8'),beforeStale);
+ assert.equal(thread.replyDraft,undefined);
+ assert.equal(thread.previousSessions[0].replyDraft.text,draft.text);
+ const next=await f.request('threads/'+thread.id+'/messages',{runtime_generation:1,text:'Review only the owned source.',receipt:crypto.randomUUID()});
  await f.until(s=>s.runs.find(r=>r.id===next.runId)?.status==='completed');
  const prompt=JSON.parse(readFileSync(join(thread.profile.workspace,'.fixture-full-prompts.log'),'utf8').trim().split('\n').at(-1));
  assert.ok(prompt.includes(thread.originalText));assert.ok(prompt.includes('Review only the owned source.'));
  assert.ok(!prompt.includes(old.messages.at(-1).text));
 
+});
+
+test('neither Invite another nor Ask again admits a retained remotely deleted card',async t=>{
+ const f=await fixture(t,{deleted:true});
+ const state=await f.request('state'),note=state.records.find(r=>r.remoteDeleted);
+ for(const action of ['invite','again'])await assert.rejects(()=>f.request('records/'+note.id+'/'+action,{agentId:f.agent,expectedVersion:note.version,text:'Check this source',receipt:crypto.randomUUID()}),/original is unavailable/i);
+ const after=f.disk();assert.deepEqual(after.runs,[]);assert.deepEqual(after.threads,[]);assert.deepEqual(after.receipts,{});
+ assert.equal(existsSync(join(after.agents.find(a=>a.id===f.agent).workspace,'.fixture-full-prompts.log')),false);
 });
