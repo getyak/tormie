@@ -392,6 +392,9 @@ struct LiveSettings: View {
     NavigationStack {
       Form {
         Section("Account") {
+          NavigationLink { DeviceSettings(store: store) } label: {
+            Label("Devices", systemImage: "desktopcomputer.and.iphone")
+          }.accessibilityIdentifier("settings-devices")
           if let email = store.session?.user.email { Text(email).textSelection(.enabled) }
           if let providers = store.session?.user.providers {
             LabeledContent("Sign-in methods", value: providers.map(signInName).joined(separator: ", "))

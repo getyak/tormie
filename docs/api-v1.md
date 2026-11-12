@@ -183,3 +183,14 @@ This additive implementation is locally verified separately from private-service
 Web and native tag links open a lightweight Records scope with Clear and text search. Native offline fallback is explicitly limited to matching cached records. Filtering itself never dispatches AI/ASR or imports a private archive. Full rename/delete/merge management and unused export-taxonomy import remain separate capabilities.
 
 Delete/Restore acknowledgments carry `sync_seq`, the authoritative per-record mutation boundary in the service change stream. A successful Restore replay returns current content (possibly a newer version) and the latest record sequence. Clients keep owner-bound per-record sequence barriers across cache restoration and ignore earlier/equal record events while consuming the rest of a page normally. This prevents both in-flight pages and historical sync backlog from undoing a newer confirmed local action.
+
+
+## Devices and recent sign-ins (November 12)
+
+`GET /auth/devices` requires an interactive session and the existing expected-account context. It returns `user_id`, `server_time`, `online_window_seconds: 120`, `history_days: 30`, `history_limit: 30`, `devices` (all valid interactive sessions, current first) and `recent_sign_ins` (the latest 30 successful sign-ins within 30 days). API tokens are excluded and cannot access this endpoint. Responses are private/no-store.
+
+Each entry contains an opaque random UUID `id`, `client`, `platform`, nullable `browser`, `sign_in_method`, original `created_at`, nullable `last_seen_at`, `ended_at`, `expires_at`, `status` and `current`. Status is `online`, `offline`, `unknown`, `signed_out` or `expired`. Online is recent authenticated communication, including background sync, rather than a physical-device reachability guarantee. A separate browser/app login is a separate session. No IP/location or hardware fingerprint is returned.
+
+`DELETE /auth/devices/:id` revokes one owned other session. It is safe to retry, returns 404 for an unknown/other-account ID and 409 for the current device; use the existing local sign-out for that device. `POST /auth/devices/sign-out-others` returns `{ok:true,revoked:number}` and keeps the caller's session. Both require interactive authority, preserve owner-bound local originals and never revoke API tokens.
+
+First-party clients send `X-Tormie-Client: macos|ios|ipados`; browser labels are inferred from a bounded user agent. These labels are hints, not authentication. Legacy details remain unknown until observed. Credential refresh preserves the metadata ID and original sign-in time. See [implementation and verification](devices-2026-11-12.md).

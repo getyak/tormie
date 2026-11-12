@@ -2,6 +2,9 @@
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const id = `(?:${uuid}|tormie)`;
 const routes = [
+  ['GET', /^auth\/devices$/],
+  ['POST', /^auth\/devices\/sign-out-others$/],
+  ['DELETE', new RegExp(`^auth/devices/${uuid}$`, 'i')],
   ['GET', /^(config|auth\/session|tags|sync|assets|conversations|messages|agents|onboarding)$/],
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
   ['GET', /^records\/trash$/],

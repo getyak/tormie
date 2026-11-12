@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { reactionEmoji } from './message-reactions.mjs';
 import { normalizeTag, extractTags, mergeTags } from './tags.mjs';
 import {RecordTrash} from './record-trash.mjs';
+import {SessionDevices} from './session-devices.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -74,6 +75,7 @@ export class Store {
         this.indexTags(record);
       }
     });
+    this.sessionDevices=new SessionDevices(this.db);
     this.recordTrash=new RecordTrash(this,options);
   }
   close() { this.db.close(); }
@@ -159,10 +161,12 @@ export class Store {
       return this.publicUser(user.id);
     });
   }
-  issueSession(user, { kind = 'session', scopes = ['*'], days = kind === 'api' ? 30 : SESSION_DAYS, name = '' } = {}) {
+  issueSession(user, { kind = 'session', scopes = ['*'], days = kind === 'api' ? 30 : SESSION_DAYS, name = '', device = {}, previousHash } = {}) {
     const token = (kind === 'api' ? 'tmk_' : 'tms_') + randomBytes(32).toString('base64url');
     const expires_at = new Date(Date.now() + days * 86400000).toISOString();
-    this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(sha(token), user, kind, json(scopes), expires_at, name, now());
+    const createdAt=now();
+    this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(sha(token), user, kind, json(scopes), expires_at, name, createdAt);
+    if(kind==='session' && !(previousHash && this.sessionDevices.rotate(previousHash,sha(token),user)))this.sessionDevices.create(sha(token),user,createdAt,device);
     return { token, expires_at, id: sha(token).slice(0, 24), scopes };
   }
   authenticate(token) {
@@ -182,7 +186,7 @@ export class Store {
     session.expires_at = renewed.expires_at;
     return true;
   }
-  revoke(token) { this.db.prepare('DELETE FROM sessions WHERE hash=?').run(sha(token)); }
+  revoke(token) { this.sessionDevices.end(sha(token));this.db.prepare('DELETE FROM sessions WHERE hash=?').run(sha(token)); }
   record(row) {
     if (!row) return null;
     const record = { ...row, tags: parsed(row.tags), assets: parsed(row.assets), meta: parsed(row.meta) };

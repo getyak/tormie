@@ -62,3 +62,7 @@ Keep source records, media, transcripts, reference snapshots, later interpretati
 ## Public website
 
 `apps/website/` builds a separate public marketing site. `src/scene.js` owns progressive 3D presentation; `src/main.js` owns local synthetic demonstrations and the consented application form. `worker/index.mjs` serves public assets and the bounded early-access endpoint. Its D1 schema, tests and deployment template remain within that directory; private application data and account-specific deployment state are excluded.
+
+## Device sessions
+
+`server/session-devices.mjs` owns credential-free interactive-session activity/history. Shared settings use `apps/web/account-devices.mjs` and `.css`; Mac admits those assets and the bounded device API through its existing host. Native models/service methods live in `ServiceClient.swift`; `DeviceSettings.swift` is the App settings destination. See [delivery and verification](devices-2026-11-12.md).
