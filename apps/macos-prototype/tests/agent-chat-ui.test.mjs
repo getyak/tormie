@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {fixture} from './helpers/mac-surface.mjs';
+import {chromium,webkit} from 'playwright';
 test('Agent clicks open an empty chat without sending and preserve separate drafts',async t=>{
  const {page,state,errors}=await fixture(t);for(const item of state.agents)Object.assign(item,{tools:[],skills:[],tags:[],workspaceLabel:'Synthetic',workspace:'/synthetic',routing:'manual'});const calls=[];
  await page.route('**/api/agents/*/chat',route=>{const id=new URL(route.request().url()).pathname.split('/')[3];calls.push(id);let thread=state.threads.find(x=>x.direct&&x.agentId===id);if(!thread){thread={id:'direct-'+id,direct:true,recordId:null,recordVersion:null,agentId:id,agentRevision:1,messages:[]};state.threads.push(thread);}return route.fulfill({json:{threadId:thread.id,state}});});
@@ -48,5 +49,20 @@ test('new Pi setup keeps the advertised default instead of silently overriding a
  await page.locator('details.environment summary').click();
  await page.locator('#model-select').selectOption('working/flash');
  assert.equal(await page.locator('#model-select').inputValue(),'working/flash');
+ assert.deepEqual(errors,[]);
+});
+
+for(const [name,engine] of [['chromium',chromium],['webkit',webkit]])test(name+': opening Add an Agent from the narrow drawer leaves its dialog and setup reachable',async t=>{
+ const {page,state,errors}=await fixture(t,engine);
+ await page.setViewportSize({width:380,height:800});
+ state.harnesses=[{kind:'codex',displayName:'Codex',installed:true,status:'detected',connected:true}];
+ await page.evaluate(state=>window.emitSyntheticState(state),state);
+ await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+ await page.locator('#sidebar-add-agent').click();
+ await page.getByRole('dialog',{name:'Add an Agent',exact:true}).getByRole('button',{name:'Continue with Codex',exact:true}).click({timeout:2000});
+ await page.getByRole('heading',{name:'Set up Codex',exact:true}).waitFor();
+ await page.locator('#agent-name').fill('Narrow writing companion');
+ assert.equal(await page.getByRole('button',{name:'Create Narrow writing companion',exact:true}).isEnabled(),true);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  assert.deepEqual(errors,[]);
 });
