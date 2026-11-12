@@ -8,7 +8,7 @@ import subprocess
 IOS = Path(__file__).resolve().parent
 SOURCE = IOS.parent.parent / "design" / "assets" / "tormie"
 OUTPUT = IOS / "build" / "release-resources"
-ARTWORK = ("app-icon", "idle", "wave", "listening", "thinking", "saved", "rest", "photo")
+ARTWORK = ("app-icon", "idle", "wave", "listening", "thinking", "saved", "rest", "photo", "scan-seal")
 
 
 def main():
@@ -23,6 +23,11 @@ def main():
         if not source.is_file():
             raise SystemExit(f"Missing brand asset: {name}")
         shutil.copy2(source, destination / source.name)
+    fonts = destination / "Fonts"
+    fonts.mkdir()
+    for source in (SOURCE.parent.parent / "fonts").iterdir():
+        if source.suffix == ".ttf" or source.name.endswith("-OFL.txt"):
+            shutil.copy2(source, fonts / source.name)
     catalog = OUTPUT / "Assets.xcassets"
     icon = catalog / "AppIcon.appiconset"
     icon.mkdir(parents=True, exist_ok=True)

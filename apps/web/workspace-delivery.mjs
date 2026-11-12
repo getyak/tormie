@@ -15,6 +15,27 @@ const assetValue = asset => asset && UUID.test(asset.id || '') ? Object.fromEntr
 const selectedIDs = value => [...new Set(value || [])].sort();
 const sameSources = (left, right) => Array.isArray(left) && Array.isArray(right) && JSON.stringify(selectedIDs(left)) === JSON.stringify(selectedIDs(right));
 /** Pin an explicit follow-up to the admitted job, never the latest job on a card. */
+function validCard(card) {
+  return card && UUID.test(card.record_id || '') && Number.isSafeInteger(card.version) && card.version > 0 &&
+    ['original_text','derived_transcript'].includes(card.coordinate) &&
+    (card.space_version === undefined || (Number.isSafeInteger(card.space_version) && card.space_version >= 0));
+}
+function checkConversationReceipt(item, result, owner) {
+  const {body}=item, {message,conversation,run}=result, cid=message?.conversation_id;
+  if (!UUID.test(cid || '') || (body.conversation_id && cid !== body.conversation_id) ||
+      (run?.conversation_id && run.conversation_id !== cid) ||
+      (body.agent_id && [message?.agent_id,run?.agent_id].some(agent=>agent && agent!==body.agent_id)) ||
+      (conversation && (conversation.id !== cid || conversation.user_id && conversation.user_id !== owner.userId ||
+        conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
+    throw fail('delivery_ack','The service did not confirm the selected conversation.');
+  if(body.reply_to_message_id && message.reply_to_message_id!==body.reply_to_message_id)
+    throw fail('delivery_ack','The service did not confirm the selected reply. Your original delivery is kept.');
+  const card=body.card_context;
+  if (!card) return;
+  const sources=conversation ? [conversation.anchor] : message.sources || [];
+  if ((conversation && conversation.kind !== 'card') || !sources.some(ref=>ref?.record_id===card.record_id && ref.version===card.version && ref.coordinate===card.coordinate))
+    throw fail('delivery_ack','The service did not confirm this note version.');
+}
 export function transcriptionFollowup(recordID, body, receipt) {
   const job = receipt?.job;
   const ids = body?.asset_ids || (body?.asset_id ? [body.asset_id] : []);
@@ -40,7 +61,7 @@ const reviewError = { code: 'transcription_followup_review', permanent: true, me
  * record acknowledgement. Explicitly created transcripts stay separate metadata.
  * Every transport call binds expectedUserID, expectedOrigin and generation.
  */
-export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () => {} } = {}) {
+export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedReplies = () => false, onChange = () => {} } = {}) {
   if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Delivery requires an account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let disposed = false, pollTimer = null;const flights = new Set();
@@ -92,12 +113,16 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
   async function enqueue(kind, input = {}) {
     const bound = identity(); ensure(bound);
     const given = input.body || input;
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','conversation_id','agent_id','request_ai','allow_reaction','analyze_images'];
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','conversation_id','card_context','context_revision','agent_id','request_ai','allow_reaction','analyze_images'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
     if (new TextEncoder().encode(body.text).byteLength > (kind === 'message' ? 256000 : 1024*1024)) throw fail('delivery_text_limit', kind === 'message' ? 'This message exceeds the 256,000-byte text limit. Keep the draft and shorten it before sending.' : 'This original exceeds the 1 MiB text limit.');
-    if (kind === 'message' && (!UUID.test(body.conversation_id || '') || !Array.isArray(body.sources || []) || (body.sources || []).some(source => !UUID.test(source.record_id || '') || !Number.isInteger(source.version) || source.version < 1 || typeof source.quote !== 'string' || (source.purpose && !['reference','attachment'].includes(source.purpose))))) throw fail('delivery_source', 'Choose a conversation and exact original source versions before sending.');
+    if (kind === 'message' && ((body.card_context ? !validCard(body.card_context) || body.conversation_id !== undefined : !UUID.test(body.conversation_id || '')) || !Array.isArray(body.sources || []) || (body.sources || []).some(source => !UUID.test(source.record_id || '') || !Number.isInteger(source.version) || source.version < 1 || typeof source.quote !== 'string' || (source.purpose && !['reference','attachment'].includes(source.purpose))))) throw fail('delivery_source', 'Choose a conversation and exact original source versions before sending.');
+    if(body.reply_to_message_id!==undefined){
+      if(!UUID.test(body.reply_to_message_id))throw fail('delivery_reply','Choose an existing message to reply to.');
+      if(!supportsTypedReplies())throw fail('typed_reply_unsupported','This service cannot save the selected reply. Your draft is kept.');
+    }
     if(kind === 'message' && (body.sources || []).length + (input.media || []).length > 20) throw fail('delivery_source_limit','Use at most 20 references and original attachments in one message. Your draft is retained.');
     const originals = await mediaValues(input.media || []); ensure(bound);
     if (!body.text.trim() && !originals.length && !(body.assets || []).length && !(body.sources || []).length) throw fail('delivery_empty', 'Add words or an original file.');
@@ -115,7 +140,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
     const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback }))));
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
-    const item = { id: body.id, key, kind, owner: bound, body, media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true, feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    const item = { id: body.id, key, kind, owner: bound, body, ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true, feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
@@ -149,6 +174,12 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
   }
   async function deliver(bound, controller, initial) {
     let item = initial;
+    if(item.body.reply_to_message_id){
+      // A frozen offline item can outlive the service version that admitted
+      // its draft. Check before uploading any originals or sending the words.
+      const config=await call(bound,controller,'/config',{});
+      if(config?.capabilities?.typed_replies!==true)throw fail('typed_reply_unsupported','This service cannot confirm the selected reply. Your original delivery is kept.');
+    }
     for (const original of item.media) {
       if (!original.asset) {
         const result = await call(bound, controller, '/assets', { method: 'POST', body: original.blob, headers: { 'Content-Type': original.mime, 'X-Filename': encodeURIComponent(original.filename), 'X-Content-SHA256': original.sha256 }, idempotencyKey: original.key });
@@ -192,6 +223,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
       result = await call(bound, controller, item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: item.deliveryBody, idempotencyKey: item.key });
       if (item.kind === 'record') checkRecord(result.record, item.id, bound);
       else if (result.message?.id !== item.id || (result.message.user_id && result.message.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this message. Its device copy is retained.');
+      if (item.kind === 'message') {
+        checkConversationReceipt(item,result,bound);
+        if(item.body.card_context && item.draftScope)await storage(bound).save('conversation-draft-scope:'+result.message.conversation_id,{scope:item.draftScope});
+      }
       if (item.kind === 'record' && (item.askFeedback||item.media.some(m=>m.transcriptionRequested))) {
         item = await update(bound, item.id, value => ({ ...value, stage: value.media.some(m=>m.transcriptionRequested)?'transcription':'feedback', status: 'queued', media:[],transcriptionBody:value.media.some(m=>m.transcriptionRequested)?{expected_version:result.record.version,asset_ids:[...new Set(value.media.filter(m=>m.transcriptionRequested).map(m=>m.asset.id))]}:null, receipt: result, error: null }));
         notify(bound, { type: 'saved', item, receipt: result });
@@ -225,7 +260,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
     await update(bound, item.id, () => null); notify(bound, { type: 'feedback', item, receipt: feedback });
   }
   const confirmedBusy = error => Number(error?.status)===409 && error?.code==='conversation_busy';
-  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
+  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','context_revision_conflict','space_version_conflict','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
   async function withdraw(id) {
     const bound=identity();ensure(bound);
     const item=await update(bound,id,value=>{
@@ -259,7 +294,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
           if (!current(bound) || controller.signal.aborted) break;
           const item=(await read(bound)).items.find(value=>value.id===snapshot.id);
           if(!item||item.status==='withdrawn'||item.stage==='transcription_review')continue;
-          const conversation=item.body.conversation_id;
+          const conversation=item.body.conversation_id || JSON.stringify([item.body.agent_id,item.body.card_context]);
           if(item.kind==='message'&&blocked.has(conversation))continue;
           if(item.status==='failed'&&item.error?.permanent){if(item.kind==='message')blocked.add(conversation);continue;}
           try {
@@ -268,7 +303,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
           } catch(error) {
             if (!current(bound) || controller.signal.aborted) break;
             if (item.kind === 'message') blocked.add(conversation);
-            const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), ...(confirmedBusy(error)?{confirmed_non_admission:true}:{}), message: confirmedBusy(error) ? 'Another reply prevented this message from being admitted. Review the retained draft before sending again.' : value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
+            const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), ...(confirmedBusy(error)?{confirmed_non_admission:true}:{}), message: confirmedBusy(error) ? 'Another reply prevented this message from being admitted. Review the retained draft before sending again.' : error.code==='space_version_conflict'?'The assistant settings changed. Your original message is kept here for review.':['card_context_changed','context_revision_conflict'].includes(error.code)?'Discussion context changed. Your words and originals are kept here. Reopen the discussion to review its selected notes before sending again.':value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
             notify(bound, { type: 'failed', item: failed });
           }
         }

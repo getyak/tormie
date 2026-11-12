@@ -48,7 +48,7 @@ revocation are enforced by the backend on every request.
 | `tormie_conversations_list` | `messages:read` | Conversation list |
 | `tormie_messages_list` | `messages:read` | Up to 10 message/source previews |
 | `tormie_message_react` | `messages:read`, `messages:write`, `agent:run` | Explicit assistant reaction, separate from the original |
-| `tormie_runs_read` | `agent:run` | Actual run state |
+| `tormie_runs_read` | `agent:run` | Actual run state and saved message/conversation IDs; reply and provider error text are omitted. Read answers through the evidence-checked message tools with their separate grants. |
 | `tormie_conversations_create` | `messages:write` | Intentional conversation create |
 | `tormie_messages_create` | `messages:write` | Durable message, no AI request |
 | `tormie_feedback` | `feedback:read` or `feedback:write` | One tool: local draft, exact-confirmed file, on-demand check |
@@ -132,3 +132,19 @@ operation runs. No operation automatically retries a write or dispatches AI.
 
 The [adaptation and verification record](../../docs/agent-interface-2026-11-10.md)
 describes the actual service/MCP/Web loop and native navigation evidence.
+
+### Rich shared card retrieval (November 12)
+
+On services advertising card tools, prefer `tormie_notes_search(query=...)` for
+match-centered original snippets, exact read arguments, frozen dates/source
+metadata, Chinese segmentation and conservative Latin spelling tolerance.
+Filters are structured and strict; use `mode="literal"` for exact substring
+matching. Semantic/hybrid requests continue to report literal fallback.
+
+`tormie_notes_read` accepts either one exact `record_id`/`version` or a `requests`
+array of up to twenty exact chunk requests. Follow `next_requests` until empty;
+metadata-only continuations preserve that flag. Reads retain layer/hash/scope
+validation for every member, including omitted requests. These two shared tools
+use 10,000-byte structural results within the existing 32 KiB MCP envelope.
+Legacy `q`-only search and pure `id` reads retain their old result shapes.
+See [the retrieval contract](../../docs/card-retrieval-quality-2026-11-12.md).

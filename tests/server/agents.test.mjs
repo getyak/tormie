@@ -50,7 +50,8 @@ test('opening a secondary Tormie conversation cannot replace its primary default
  const runs=new RunService({store,config:{ai:{}},agents});
  const original=store.createRecord(owner,{text:'Synthetic captured original.'},'capture');
  const feedback=runs.insert(owner,{kind:'feedback',record_id:original.id});
- assert.equal(feedback.conversation_id,primary.id);
+ assert.notEqual(feedback.conversation_id,primary.id);
+ assert.equal(agents.contexts.get(owner,feedback.conversation_id).anchor.record_id,original.id);
  const custom=agents.create(owner,{name:'Synthetic custom agent'},'custom');
  const customConversation=agents.conversation(owner,custom.id);
  assert.notEqual(customConversation.id,primary.id);

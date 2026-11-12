@@ -61,9 +61,10 @@ export class TormieClient {
   setCardTools(agent, input, key) { return this.request(`/agents/${encodeURIComponent(agent)}/card-tools`, { method: 'PATCH', body: input, key }); }
   callCardTool(name, args = {}, { scope, key, approved = false, agent } = {}) { return this.request(agent ? `/agents/${encodeURIComponent(agent)}/card-tools/call` : '/card-tools/call', { method: 'POST', body: { name, arguments: args, ...(scope === undefined ? {} : { scope }), ...(approved ? { approved: true } : {}) }, key }); }
   createNote(input, key) { return this.request('/records', { method: 'POST', body: { ...input, meta: { schema_version: 1, source: 'cli', ...input.meta } }, key }); }
+  callConversationTool(name,args={},scopeCeiling) { return this.request('/conversation-tools/call',{method:'POST',body:{name,arguments:args,...(scopeCeiling?{scope_ceiling:scopeCeiling}:{})}}); }
   conversations() { return this.request('/conversations'); }
   createConversation(title, key) { return this.request('/conversations', { method: 'POST', body: { ...(title ? { title } : {}) }, key }); }
-  messages({ conversation_id, limit = 60, cursor } = {}) { return this.request(`/messages?${query({ conversation_id, limit, cursor })}`); }
+  messages({ conversation_id, limit = 60, cursor, scope_ceiling, view } = {}) { return this.request(`/messages?${query({ conversation_id, limit, cursor, scope_ceiling, view })}`); }
   setMessageReaction(id, emoji, key) { return this.request(`/messages/${id}/reaction`, {method:'PUT', body:{emoji}, key}); }
   createMessage(input, key) { return this.request('/messages', { method: 'POST', body: { request_ai: false, ...input }, key }); }
   agentRun(input, key) { return this.request('/agent/run', { method: 'POST', body: input, key }); }

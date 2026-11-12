@@ -24,6 +24,8 @@ async function fixture(t, seed = {}) {
   window.request=async(path,options={})=>{
    calls.push({path,method:options.method,body:options.body,key:options.idempotencyKey});
    if(window.spaceGate&&path.endsWith('/space')&&!options.method)await spaceGate;
+   if(window.rosterGate&&path==='/conversation-agents'){window.rosterRequested=true;await rosterGate;}
+   if(path==='/config')return {product:'Tormie',capabilities:{typed_replies:true,shared_agent_conversation:true}};
    if(path==='/conversation')return{conversation:{id:sharedID,kind:'shared'}};
    if(path==='/assets'&&options.method==='POST')return{asset:{id:'90000000-0000-4000-8000-000000000001',sha256:options.headers['X-Content-SHA256'],size_bytes:options.body.size,filename:decodeURIComponent(options.headers['X-Filename']),mime_type:options.body.type}};
    if(path==='/records'&&options.method==='POST')return{record:{...options.body,user_id:identity.userId,version:1}};
@@ -45,7 +47,7 @@ async function fixture(t, seed = {}) {
   }
   if(seed.existingShared) {await drafts.save('account-conversation:'+sharedID,{text:'Synthetic newer shared draft',references:[]});await drafts.save('account-conversation-media:'+sharedID,{version:1,attachments:[]});}
   if(seed.copyFailure){const proto=Object.getPrototypeOf(drafts),save=proto.save;proto.save=async function(key,value){if(key==='account-conversation-media:'+sharedID)throw new Error('Synthetic copy failure');return save.call(this,key,value);};}
-  window.desktop=createDesktopWorkspace({request,getIdentity:()=>identity,drafts,capabilities:{ai:cloudAI,vision:seed.vision===true,shared_agent_conversation:true,remote_agent_chat:true}});
+  window.desktop=createDesktopWorkspace({request,getIdentity:()=>identity,drafts,capabilities:{ai:cloudAI,vision:seed.vision===true,shared_agent_conversation:true,remote_agent_chat:true,typed_replies:true}});
   window.chat=await desktop.open('conversation');
  },seed);return{page};
 }
@@ -238,4 +240,17 @@ for(const advertised of [false,true])test(`cloud-only roster fallback respects c
   await desktop.close();calls=[];const{createAgentWorkspace}=await import('/agent-workspace.mjs');const mount=document.createElement('section');document.body.append(mount);const base=request;
   window.fallbackSpace=createAgentWorkspace({root:mount,getIdentity:()=>identity,drafts,capabilities:{ai:true,...(advertised?{shared_agent_conversation:true}:{})},request:async(path,options)=>{if(path==='/conversation-agents'){calls.push({path});throw Object.assign(new Error('Synthetic older route'),{status:404});}return base(path,options);}});await fallbackSpace.open();return calls.map(c=>c.path);
  },advertised);assert.equal(paths.includes('/conversation-agents'),advertised);assert.equal(paths.includes('/agents'),true);assert.equal(await page.getByRole('button',{name:'Inspect Tormie · Available',exact:true}).count(),1);assert.equal(await page.getByRole('button',{name:'Inspect Pi · Online',exact:true}).count(),0);await page.evaluate(()=>fallbackSpace.dispose());
+});
+
+test('reopening keeps the composer disabled while Agent discovery precedes retained-draft restoration',async t=>{
+ const {page}=await fixture(t);
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic retained before delayed roster');
+ await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ await page.evaluate(async()=>{await desktop.close();window.rosterGate=new Promise(resolve=>window.releaseRoster=resolve);window.reopening=desktop.open('conversation');});
+ await page.waitForFunction(()=>window.rosterRequested===true);
+ assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).isDisabled(),true);
+ await page.evaluate(async()=>{releaseRoster();await reopening;});
+ assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic retained before delayed roster');
+ assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).isDisabled(),false);
+ assert.equal(await page.evaluate(()=>calls.some(call=>call.path==='/messages')),false);
 });

@@ -15,7 +15,7 @@ webFiles.push('card-citations.mjs', 'card-citations.css', 'card-citation-read.mj
 const routes = new Map(webFiles.map(name => ['/' + name, resolve(root, 'apps/web', name)]));
 for (const name of ['share-core.mjs', 'share-studio.mjs']) routes.set('/' + name, resolve(root, 'apps/web', name));
 routes.set('/design/workspace-sharing.css', resolve(root, 'design/workspace-sharing.css'));
-for (const name of ['workspace-chat-tools.mjs','workspace-reminders.mjs','account-onboarding.mjs','live-caption-host.mjs','browser-workspace-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','account-records.mjs','account-records.css','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-devices.mjs','account-devices.css']) routes.set('/' + name, resolve(root, 'apps/web', name));
+for (const name of ['workspace-chat-tools.mjs','workspace-reminders.mjs','account-onboarding.mjs','live-caption-host.mjs','browser-workspace-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','workspace-conversations.mjs','reply-excerpt.mjs','account-records.mjs','account-records.css','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-devices.mjs','account-devices.css']) routes.set('/' + name, resolve(root, 'apps/web', name));
 routes.set('/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs', resolve(root, 'node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs'));
 for (const name of editorAssetFiles) routes.set('/vendor/vditor/' + name, resolve(editorAssetRoot(resolve(root,'apps/macos-prototype')), name));
 for(const name of desktopFiles)routes.set('/'+name,resolve(root,'apps/web',name));
@@ -24,12 +24,13 @@ routes.set('/design/tokens.css', resolve(root, 'design/tokens.css'));
 routes.set('/design/workspace.css', resolve(root, 'design/workspace.css'));
 for (const name of ['chat', 'layout', 'records', 'composer', 'quiet', 'auth', 'demo', 'motion', 'feedback', 'cards', 'record-work', 'onboarding']) routes.set(`/design/workspace-${name}.css`, resolve(root, `design/workspace-${name}.css`));
 routes.set('/companion/', resolve(root, 'apps/web/companion-preview.html'));
-for (const name of ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo']) {
+for (const name of ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo', 'scan-seal']) {
   routes.set(`/design/assets/tormie/${name}.png`, resolve(root, `design/assets/tormie/${name}.png`));
 }
+for (const name of ['TormieBook-Regular.woff2', 'TormieLetter-Regular.woff2', 'Noto-OFL.txt', 'WenKai-OFL.txt']) routes.set('/design/fonts/' + name, resolve(root, 'design/fonts', name));
 const specimen = resolve(homedir(), '.gstack/projects/github-com-getyak-tormie/designs/2026-10-30-foundation/preview.html');
 routes.set('/brand/', specimen);
-const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', png: 'image/png' };
+const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', png: 'image/png', woff2: 'font/woff2', txt: 'text/plain' };
 
 // A fixed route table prevents serving repository files or following URL paths on disk.
 export function createPreviewServer({ application = null } = {}) {

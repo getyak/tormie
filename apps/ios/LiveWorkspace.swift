@@ -529,7 +529,10 @@ struct AccountWorkspace: View {
     }) { SystemRecordingView(requestedID: systemRecordingID, startImmediately: startSystemRecording,
       foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
     .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
-    .sheet(item: $recordShare) { ShareCardStudio(document: $0) }
+    .sheet(item: $recordShare) { document in
+      let owner = store.identity
+      ShareCardStudio(document: document, client: store.client, isCurrent: { store.identity == owner })
+    }
     .sheet(isPresented: $showCaptureAttachments, onDismiss: {
       guard capturePickerOwner == store.identity else {
         captureAttachmentDestination = nil; recentCaptureDraft = nil; return

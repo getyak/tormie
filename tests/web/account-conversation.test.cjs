@@ -33,7 +33,8 @@ async function fixture(t) {
       if(window.gatePath && path.startsWith(gatePath)) await window.gate;
       if(window.offline) throw new Error('Synthetic offline');
       let result;
-      if(path.startsWith('/assets/')) result=new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'});
+      if(path==='/config')result={capabilities:{typed_replies:true}};
+      else if(path.startsWith('/assets/')) result=new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'});
       else if(path==='/card-tools/call') result={result:window.citationReadResult||{ref:{record_id:options.body.arguments.record_id,version:options.body.arguments.version,coordinate:options.body.arguments.coordinate,source_hash:options.body.arguments.source_hash},text:'Synthetic exact cited text',text_truncated:true}};
       else if(path==='/assets') {const cacheKey=options.headers['X-Content-SHA256']+options.headers['X-Filename'];if(!assetReceipts.has(cacheKey))assetReceipts.set(cacheKey,{id:assetReceipts.size?crypto.randomUUID():ids.asset,sha256:options.headers['X-Content-SHA256'],size_bytes:options.body.size,filename:decodeURIComponent(options.headers['X-Filename']),mime_type:options.body.type});result={asset:assetReceipts.get(cacheKey)};}
       else if(path==='/records') result={record:{...options.body,user_id:ids.owner,version:1}};
@@ -50,7 +51,7 @@ async function fixture(t) {
     };
     window.drafts=new WorkspaceDrafts({getIdentity:()=>identity});
     window.delivery=WorkspaceDelivery({drafts,request,getIdentity:()=>identity,onChange:e=>events.push(e)});
-    window.makeChat=()=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),capabilities:{ai:true,message_reactions:true}});return chat;};
+    window.makeChat=()=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),capabilities:{ai:true,message_reactions:true,typed_replies:true}});return chat;};
     window.media=()=>({id:crypto.randomUUID(),key:crypto.randomUUID(),filename:'Synthetic original.wav',mime:'audio/wav',blob:new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'}),transcript:null});
   });
   await setup();return{page,setup};
@@ -143,7 +144,7 @@ test('inline card citations stay lazy across many links and open the exact sourc
  await preview.getByText('Derived transcript · v2',{exact:true}).waitFor();
  const read=await page.evaluate(()=>calls.find(c=>c.path==='/card-tools/call'));
  const ref={record_id:'40000000-0000-4000-8000-000000000001',version:2,coordinate:'derived_transcript',source_hash:'synthetic-v2-hash'};
- assert.deepEqual(read.body,{name:'tormie_notes_read',arguments:{...ref,offset:0,length:3000},scope:{kind:'selected',refs:[ref]}});
+ assert.deepEqual(read.body,{name:'tormie_notes_read',arguments:{...ref,offset:0,length:3000},scope:{kind:'selected',refs:[{record_id:ref.record_id,version:ref.version}]}});
  assert.equal(read.owner,'10000000-0000-4000-8000-000000000001');assert.equal(read.generation,1);
  await preview.getByRole('button',{name:'Open cited version',exact:true}).click();
  const original=await page.evaluate(()=>originals[0][0]);assert.equal(original.version,2);assert.equal(original.coordinate,'derived_transcript');assert.equal(original.source_hash,'synthetic-v2-hash');
@@ -191,7 +192,9 @@ test('reply keeps exact visible quote plus typed draft through restart and refer
  await page.reload();await setup();await page.evaluate(()=>makeChat().open());
  assert.equal(await page.getByRole('textbox',{name:'Message'}).inputValue(),'Typed draft remains');await page.getByText('Exact 🧠 quote\nSecond line',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'));
- const text=await page.evaluate(()=>calls.find(c=>c.path==='/messages').body.text);assert.equal(text,`> [Tormie](tormie://message/30000000-0000-4000-8000-000000000001)\n> Exact 🧠 quote\n> Second line\n\nTyped draft remains`);
+ const body=await page.evaluate(()=>calls.find(c=>c.path==='/messages').body);
+ assert.equal(body.text,'Typed draft remains');assert.equal(body.reply_to_message_id,'30000000-0000-4000-8000-000000000001');
+ assert.doesNotMatch(JSON.stringify(body),/Exact 🧠 quote/);
 });
 
 test('user reactions have explicit actor display and change only the selected message',async t=>{
@@ -385,7 +388,8 @@ test('native retained-original export keeps exact device bytes and invalidates a
 });
 
 test('empty conversation history reaches its terminal guidance after loading finishes',async t=>{
- const{page}=await fixture(t);await page.evaluate(async()=>{syntheticMessages=[];await makeChat().open();});assert.equal(await page.getByText('Loading conversation…',{exact:true}).count(),0);await page.getByText('Leave a message when you want to talk.',{exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).isEnabled(),true);assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isEnabled(),true);
+ const{page}=await fixture(t);await page.evaluate(async()=>{syntheticMessages=[];await makeChat().open();});assert.equal(await page.getByText('Loading conversation…',{exact:true}).count(),0);await page.getByText('Leave a message when you want to talk.',{exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).isEnabled(),true);assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Explicit words');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isEnabled(),true);
 });
 
 test('peer delivery appears without Refresh and keeps opened originals, selection and draft',async t=>{
@@ -419,4 +423,53 @@ test('reopening a loaded exact-version reference preserves the existing composer
  assert.equal(await page.locator('.conversation-reference').count(),0);
  assert.equal(await page.evaluate(()=>document.activeElement.dataset.messageId),await page.evaluate(()=>ids.message));
  assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/messages'&&row.body).length),0);
+});
+test('a failed message from another conversation leaves the current editor status and draft intact',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+   const otherCID=crypto.randomUUID();
+   await delivery.enqueueMessage({body:{text:'Synthetic pending elsewhere',conversation_id:otherCID}});
+   delivery.dispose();
+   const respond=request;
+   window.request=async(path,opts)=>{
+     if(path==='/messages'&&opts?.body?.conversation_id===otherCID)throw Object.assign(Error('Other conversation unavailable'),{status:409,code:'context_revision_conflict'});
+     return respond(path,opts);
+   };
+   await makeChat().open();
+ });
+ await page.getByLabel('Message',{exact:true}).fill('Keep this draft');
+ await page.getByText('Draft kept on this device · not sent.').waitFor();
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await page.waitForFunction(async()=>(await drafts.read('workspace-delivery-v1')).items[0]?.status==='failed');
+ assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Keep this draft');
+ assert.equal(await page.locator('.conversation-status').innerText(),'Draft kept on this device · not sent.');
+ assert.equal(await page.locator('.conversation-pending').count(),0);
+});
+
+test('a queued typed reply rechecks the service before uploading an original and keeps its receipt across a downgrade',async t=>{
+ const {page}=await fixture(t);
+ const result=await page.evaluate(async()=>{
+   const {WorkspaceDelivery}=await import('/workspace-delivery.mjs');
+   let supported=false;
+   const paths=[];
+   const queue=WorkspaceDelivery({drafts,getIdentity:()=>identity,supportsTypedReplies:()=>supported,request:async(path,options)=>{
+     paths.push(path);
+     if(path==='/config')return {product:'Tormie',capabilities:supported?{typed_replies:true}:{}};
+     return request(path,options);
+   }});
+   const job={body:{conversation_id:ids.conversation,reply_to_message_id:ids.message,text:'Retained original words',request_ai:false},media:[media()],key:crypto.randomUUID()};
+   let denial;try{await queue.enqueueMessage(job);}catch(error){denial=error.code;}
+   const empty=(await queue.list()).length,before=paths.slice();
+   supported=true;await queue.enqueueMessage(job);const queued=(await queue.list())[0];
+   supported=false;await queue.flush();const kept=(await queue.list())[0],during=paths.slice();
+   supported=true;await queue.retry(kept.id);await queue.flush();const remaining=(await queue.list()).length;
+   queue.dispose();
+   return {denial,empty,before,during,remaining,original:queued.id,key:queued.key,keptID:kept.id,keptKey:kept.key,
+     kind:kept.error.code,permanent:kept.error.permanent,bytes:[...new Uint8Array(await kept.media[0].blob.arrayBuffer())],
+     frozen:kept.body.reply_to_message_id,sent:calls.filter(call=>call.path==='/messages').map(({key,body})=>({key,id:body.id,reply:body.reply_to_message_id}))};
+ });
+ assert.equal(result.denial,'typed_reply_unsupported');assert.equal(result.empty,0);assert.deepEqual(result.before,[]);
+ assert.deepEqual(result.during,['/config']);assert.equal(result.kind,'typed_reply_unsupported');assert.equal(result.permanent,true);
+ assert.equal(result.keptID,result.original);assert.equal(result.keptKey,result.key);assert.deepEqual(result.bytes,[0,255,17,30]);
+ assert.equal(result.remaining,0);assert.deepEqual(result.sent,[{key:result.key,id:result.original,reply:result.frozen}]);
 });

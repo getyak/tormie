@@ -16,7 +16,7 @@ import { importFlomo } from '../../packages/importer/index.mjs';
 const exec = promisify(execFile);
 // A contract fixture, deliberately distinct from the real gateway acceptance
 // suite. This account and every source below are synthetic.
-async function mockApi(t, { dropFirstImportResponse = false, tokenScopes = ['records:read', 'messages:read'] } = {}) {
+async function mockApi(t, { attestedHistory = false, dropFirstImportResponse = false, tokenScopes = ['records:read', 'messages:read'], run = null } = {}) {
   const notes = new Map(); const bySource = new Map(); const assets = new Map();
   const conversations = new Map(); const messages = []; const versions = new Map();
   const user = { id: randomUUID(), email: 'synthetic@example.invalid' };
@@ -32,7 +32,7 @@ async function mockApi(t, { dropFirstImportResponse = false, tokenScopes = ['rec
     requests.push({ path, query: url.searchParams.toString(), method: req.method, headers: req.headers, bytes: bytes.length });
     res.setHeader('Content-Type', 'application/json');
     const send = data => res.end(JSON.stringify(data));
-    if (path === '/config') return send({ product: 'Tormie', api_version: '1' });
+    if (path === '/config') return send({ product: 'Tormie', api_version: '1', ...(attestedHistory?{capabilities:{message_evidence:true}}:{}) });
     if (path === '/auth/email/login') return send({ user, access_token: 'tms_synthetic_session', expires_at: '2099-01-01T00:00:00Z' });
     if (!req.headers.authorization?.startsWith('Bearer ')) { res.statusCode = 401; return send({ error: { code: 'unauthorized', message: 'private sentinel must not be reflected' } }); }
     if (path === '/auth/session') return send({ user, ...(req.headers.authorization.includes('tmk_') ? { token: { kind: 'api', scopes: tokenScopes, expires_at: '2099-01-01T00:00:00Z' } } : {}) });
@@ -74,11 +74,12 @@ async function mockApi(t, { dropFirstImportResponse = false, tokenScopes = ['rec
     }
     if (path === '/conversations' && req.method === 'POST') { const conversation = { id: randomUUID(), title: body.title ?? 'With Tormie' }; conversations.set(conversation.id, conversation); return send({ conversation }); }
     if (path === '/conversations') return send({ conversations: [...conversations.values()] });
+    if (path.startsWith('/runs/') && run) return send({ run });
     if (['/messages', '/agent/run'].includes(path) && req.method === 'POST') { const message = { ...body, id: randomUUID(), role: 'user' }; messages.push(message); return send({ message, run: { id: randomUUID(), status: path === '/agent/run' ? 'pending' : 'not_requested' } }); }
     if (path === '/messages') {
       const list = messages.filter(m => m.conversation_id === url.searchParams.get('conversation_id'));
       const offset = Number(url.searchParams.get('cursor') || 0); const limit = Number(url.searchParams.get('limit') || 60);
-      return send({ messages: list.slice(offset, offset + limit), next_cursor: list.length > offset + limit ? String(offset + limit) : null });
+      return send({ messages: list.slice(offset, offset + limit).map(m=>attestedHistory&&url.searchParams.get('view')==='model_evidence'?{...m,evidence_state:'eligible'}:m), next_cursor: list.length > offset + limit ? String(offset + limit) : null });
     }
     if (path === '/sync') return send({ changes: [], cursor: '0', has_more: false });
     res.statusCode = 404; send({ error: { code: 'not_found' } });
@@ -210,6 +211,24 @@ test('MCP agent advertisement requires read and write message scopes and source 
     }
   }
 });
+test('MCP run polling never reuses unvalidated reply or error text through a broader upstream token', async t => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const run={id:randomUUID(),conversation_id:randomUUID(),message_id:randomUUID(),status:'complete',kind:'conversation',attempt:1,
+    partial_text:'SYNTHETIC_PRIVATE_HISTORY_FROM_REVOKED_MEMORY',error:{code:'synthetic_failure',message:'SYNTHETIC_PRIVATE_PROVIDER_ERROR',retryable:false}};
+  for(const scopes of ['agent:run','agent:run,messages:read,records:read,space:read']){
+    const api=await mockApi(t,{run,tokenScopes:['agent:run','messages:read','records:read','space:read']});
+    const transport=new StdioClientTransport({command:process.execPath,args:[resolve('packages/mcp/index.mjs')],env:{...process.env,TORMIE_API_URL:api.baseUrl,TORMIE_TOKEN:'tmk_synthetic_scoped',TORMIE_MCP_SCOPES:scopes},stderr:'pipe'});
+    const client=new Client({name:'synthetic-run-evidence',version:'1.0.0'});t.after(()=>client.close());await client.connect(transport);
+    const result=await client.callTool({name:'tormie_runs_read',arguments:{id:run.id}});
+    assert.equal(result.isError,undefined);
+    assert.doesNotMatch(JSON.stringify(result),/SYNTHETIC_PRIVATE_/);
+    const data=result.structuredContent.data;
+    assert.equal(data.run.status,'complete');assert.equal(data.run.message_id,run.message_id);
+    assert.equal(data.run.partial_text,'');assert.equal(data.run.partial_text_available,false);
+    assert.equal(data.run.conversation_id,run.conversation_id);
+  }
+});
 test('MCP bounds multilingual originals and version reads with reachable code-point chunks and actual cursors', async t => {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
@@ -252,7 +271,7 @@ test('MCP write acknowledgements stay successful for large originals and message
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
   const scopes = ['records:read', 'records:write', 'messages:read', 'messages:write', 'agent:run'];
-  const api = await mockApi(t, { tokenScopes: scopes });
+  const api = await mockApi(t, { tokenScopes: scopes, attestedHistory:true });
   const conversation = randomUUID();
   const transport = new StdioClientTransport({ command: process.execPath, args: [resolve('packages/mcp/index.mjs')], env: { ...process.env, TORMIE_API_URL: api.baseUrl, TORMIE_TOKEN: 'tmk_synthetic_context', TORMIE_MCP_SCOPES: scopes.join(',') }, stderr: 'pipe' });
   const client = new Client({ name: 'synthetic-write-budget', version: '1.0.0' }); t.after(() => client.close()); await client.connect(transport);
@@ -273,4 +292,18 @@ test('MCP write acknowledgements stay successful for large originals and message
   for (let n = 0; n < 200; n++) api.conversations.set(randomUUID(), { id: randomUUID(), title: 'Synthetic ' + 'x'.repeat(200), updated_at: '2026-10-30T00:00:00Z' });
   const overflow = await call('tormie_conversations_list', {});
   assert.equal(overflow.isError, true); assert.match(overflow.content[0].text, /32 KiB.*Reduce/);
+});
+
+test('old capability document and raw message page preserve cursors while withholding unverifiable history',async t=>{
+ const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
+ const {StdioClientTransport}=await import('@modelcontextprotocol/sdk/client/stdio.js');
+ const api=await mockApi(t,{tokenScopes:['messages:read','records:read','space:read']});
+ const cid=randomUUID();
+ for(let i=0;i<3;i++)api.messages.push({id:randomUUID(),conversation_id:cid,role:'assistant',sources:[{quote:'Synthetic private source'}],text:'Synthetic private feedback'});
+ const sdk=new Client({name:'old-service',version:'1'});t.after(()=>sdk.close());
+ await sdk.connect(new StdioClientTransport({command:process.execPath,args:[resolve('packages/mcp/index.mjs')],env:{...process.env,TORMIE_API_URL:api.baseUrl,TORMIE_TOKEN:'tmk_synthetic',TORMIE_MCP_SCOPES:'messages:read'},stderr:'pipe'}));
+ const result=await sdk.callTool({name:'tormie_messages_list',arguments:{conversation_id:cid,limit:2}});
+ assert.doesNotMatch(JSON.stringify(result),/Synthetic private/);
+ const page=result.structuredContent.data;assert.deepEqual(page.messages.map(m=>m.id),api.messages.slice(0,2).map(m=>m.id));
+ assert.equal(page.next_cursor,'2');assert.ok(page.messages.every(m=>m.evidence_state==='unavailable'&&m.sources.length===0));
 });

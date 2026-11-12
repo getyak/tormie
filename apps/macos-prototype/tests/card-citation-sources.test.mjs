@@ -50,7 +50,10 @@ test('many exact sources and separate original/transcript layers remain availabl
   assert.equal(actual.length,121);
   assert.equal(actual.at(-1).coordinate,'derived_transcript');
   const conflicting=receipt('tormie_notes_read',{ref:{...ref(1),source_hash:'c'.repeat(64)},text:'A conflicting source cannot replace an admitted version.'});
-  assert.equal(collectInspectedSources(sources,[conflicting])[0].quote,sources[0].quote);
+  const withoutConflict=collectInspectedSources(sources,[conflicting]);
+  assert.equal(withoutConflict.length,120);
+  assert.equal(withoutConflict.some(item=>item.record_id===id(1)&&item.coordinate==='original_text'),false,'conflicting hashes must remove the ambiguous citation');
+  assert.equal(withoutConflict.find(item=>item.record_id===id(1)).coordinate,'derived_transcript','the independent transcript citation remains available');
 });
 
 test('a DOM citation can select only the current admitted version, layer and hash', () => {
@@ -75,4 +78,27 @@ test('exact source reads reject latest-version, wrong-layer and mismatched-hash 
     {...result,ref:undefined},
     {...result,text:undefined}
   ])assert.throws(()=>validateInsightRead(source,invalid),/exact source version/);
+});
+
+test('cloud and Mac receipts admit inspected batch members, never metadata or continuations', () => {
+  const actual=collectInspectedSources([], [
+    receipt('tormie_notes_read',{ref:ref(1),text:'Cloud inspected original.'},{connectionId:undefined,connection_id:'tormie_cards'}),
+    receipt('tormie_notes_read',{items:[
+      {ref:ref(2,'derived_transcript'),text:'Mac inspected transcript.'},
+      {ref:ref(3),metadata:{captured_at:'2026-11-12T00:00:00Z'}},
+      {ref:ref(4),text:'Failed member.',error:'unavailable'}
+    ],next_requests:[ref(5)]})
+  ]);
+  assert.deepEqual(actual.map(item=>item.record_id),[id(1),id(2)]);
+  assert.equal(actual[1].coordinate,'derived_transcript');
+});
+
+test('fresh contexts retire prior receipts and delegation sources without changing old replies', () => {
+  const thread={id:'fresh-thread',direct:true,runtimeGeneration:1};
+  const old={id:'old',threadId:thread.id,runtimeGeneration:0,toolRequests:[receipt('tormie_notes_read',{ref:ref(1),text:'Retired read.'})],delegation:{sources:[{...ref(2),quote:'Retired delegation.'}]}};
+  const fresh={id:'fresh',threadId:thread.id,runtimeGeneration:1,toolRequests:[receipt('tormie_notes_read',{ref:ref(3),text:'Fresh read.'})]};
+  const target={id:'target',threadId:thread.id,runtimeGeneration:1,toolRequests:[]};
+  const runs=[old,fresh,target];
+  assert.deepEqual(collectInsightSources({thread,run:target,runs}).map(item=>item.record_id),[id(3)]);
+  assert.deepEqual(collectInsightSources({thread,run:old,runs}).map(item=>item.record_id),[id(2),id(1)]);
 });

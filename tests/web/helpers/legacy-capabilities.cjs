@@ -6,6 +6,7 @@ async function useLegacyWorkspace(context) {
   await context.route('**/api/v1/config',async route=>{
     const response=await route.fetch(),configuration=await response.json();
     configuration.capabilities.shared_workspace=false;
+    delete configuration.capabilities.conversation_contexts;delete configuration.capabilities.conversation_context_management;
     await route.fulfill({response,json:configuration});
   });
   return context;

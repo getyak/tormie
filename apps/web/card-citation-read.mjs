@@ -6,7 +6,7 @@ export async function readCitationSource(request, source, { signal, ...options }
   const ref = Object.fromEntries(['record_id', 'version', 'coordinate', 'source_hash'].filter(key => source[key] !== undefined).map(key => [key, source[key]]));
   const response = await request('/card-tools/call', {
     ...options, signal, method: 'POST',
-    body: { name: 'tormie_notes_read', arguments: { ...ref, offset: 0, length: 3000 }, scope: { kind: 'selected', refs: [ref] } }
+    body: { name: 'tormie_notes_read', arguments: { ...ref, offset: 0, length: 3000 }, scope: { kind: 'selected', refs: [{ record_id: ref.record_id, version: ref.version }] } }
   });
   const result = response?.result;
   if (signal?.aborted) throw new DOMException('The source preview was closed.', 'AbortError');

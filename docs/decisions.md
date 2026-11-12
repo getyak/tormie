@@ -8,6 +8,14 @@ The owner selected approach A after reviewing a local interactive design: the co
 
 The owner approved displaying the configured Mac Agents on iPhone, gray offline states and swipe switching. Implementation uses the existing account-owned conversations and outbound Mac host: stable installation/contact identity, bounded explicit text context, durable execution leases and confirmed replies. Phone chats retain the configured Agent identity/model while executing without local file tools, Skills or MCP grants. Ordinary local histories/files and credentials stay on the Mac. See [design](superpowers/specs/2026-11-12-mobile-local-agents-design.md) and [actual delivery evidence](mobile-local-agents-2026-11-12.md). Native distribution is a separate gate.
 
+## 2026-11-12 — Quiet tag counts and nested navigation
+
+The owner requested a flomo-inspired tag directory with counts hidden by default and revealed on hover, plus a clearer second level. The shared desktop implementation uses whole-row hover, keyboard-visible counts, parent disclosure in the hash position, single-line child names and subtle hierarchy guides. Full paths remain available in search and accessible labels. Existing scoped reading, original preservation and draft continuity remain unchanged. See [implementation and verification](quiet-tag-hierarchy-2026-11-12.md); this is a local desktop presentation change.
+
+## 2026-11-12 — Quiet Mac navigation and contained collapsed footer
+
+The owner requested fewer persistent navigation controls, removal of Conversation and Account Agent from the main list, and a calmer titlebar and collapsed footer. The Mac implementation keeps capture-related entrances visible and moves secondary destinations into a keyboard-accessible More menu. Long account names cannot widen the collapsed footer, and using More or the account entrance does not expand the rail. Existing destination actions, original records and unsent drafts are retained. See [implementation and verification](macos-quiet-navigation-2026-11-12.md); this is a local Mac presentation change, not a service or iOS release.
+
 ## 2026-11-12 — Shared devices and sign-in activity
 
 The owner requested one device/presence/sign-in page and explicitly selected Web, Mac and iOS together. The implementation adds Devices to existing settings, keeps each app/browser session distinct, uses recent authenticated communication for online state, and confirms remote sign-out while keeping the current session. It does not infer location or fabricate missing legacy metadata. See [implementation and verification](devices-2026-11-12.md). Service deployment and app distribution remain separate.
@@ -15,6 +23,12 @@ The owner requested one device/presence/sign-in page and explicitly selected Web
 ## 2026-11-11 — Shared account connections and confirmed Gmail sends
 
 The owner authorized user-added MCP services, one account connection with independent Tormie/Pi tool grants, and Gmail reading, note-based replies, drafts and sending after confirmation. The implementation keeps credentials in the shared connection broker and preserves separate Agent permissions. Gmail sending always uses a single-use persisted review of the complete message; drafts remain a separate action. Reconnecting a different mailbox requires a new connection and fresh grants. Source originals remain unchanged. See [implementation and actual acceptance boundaries](shared-mcp-gmail-2026-11-11.md); real Google consent, service deployment and distribution are separate evidence.
+
+## 2026-11-12 — Card discussions and access to other conversations
+
+Notes and Conversations are the shared reading destinations. The combined Mac shell retains the owner-selected quiet Notes/Tags rail and opens Conversations and assistant administration through More. Saving a note can request a short response on that note. Discuss opens its exact original version as a draft. The first human Send establishes an independent conversation. The daily conversation retains its identity. Inspecting, archiving or reopening a discussion never requests another reply.
+
+An Agent can retrieve other owned conversations through specifically granted history tools. Its ordinary prompt receives the selected context, then bounded results from approved operations. Each excerpt carries its origin and evidence dependencies. Shared and local Pi histories retain separate identities, search boundaries and grants. See [the API contract](api-v1.md) and [the local delivery record](card-sessions-2026-11-12.md).
 
 ## 2026-11-11 — Continuous Mac note browsing
 
@@ -244,3 +258,13 @@ The owner requested deletion without a confirmation prompt, a bottom Undo notifi
 ## 2026-11-11 — Mac Agent work hierarchy
 
 The owner approved implementation of the proposed design mechanisms drawn from the locally inspected CrommaCode application: restrained raised selections, adjacent identity and real state, and compact expandable work evidence. Implementation extends the existing Mac Notes/Conversation interface, preserves its typography and folded-paper identity, and groups evidence as Sources, Activity and Results. It reuses exact-argument tool approval and the existing source/result readers; no provider availability or task completion is invented. See [the local implementation and acceptance record](macos-agent-work-refinement-2026-11-11.md). This does not authorize a production release or copying the reference's artwork, branding or code.
+
+
+## November 12, 2026 — Reading-led share cards
+
+The owner requested autonomous redesign of Chinese short and long sharing, elegant photo sharing, and a compact recognizable download QR combined with the existing companion. Implementation defaults are left-aligned content, automatic readable sizes, fitted height, optional marker/serif treatments, full-photo composition, and a footer linking only to the public platform/beta page. Original text copy and complete pagination remain intact. These are local implementation choices under that request; no release or external posting is implied. See [the design](superpowers/specs/2026-11-12-sharing-reading-design.md) and [verification](sharing-reading-2026-11-12.md).
+
+
+## November 12, 2026 — Continuous share cards and eight templates
+
+The owner clarified that even long content should adapt to the card, asked for the QR to look like Tormie and sit within the character, and then requested additional templates with their own font, color and style. Automatic height now grows to a bounded mobile image budget before continuing. Eight templates use distinct typography and geometry, including bundled open Chinese Book/Letter faces. The deterministic code is composited into a new sharing-only paper companion carrier; it does not alter the app icon or other companion states. See [the implementation record](sharing-templates-2026-11-12.md). This supersedes the earlier 1440px automatic cap and separate signature/code footer, without authorizing publication or distribution.

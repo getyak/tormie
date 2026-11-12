@@ -9,7 +9,7 @@ import { createDesktopWorkspace } from './desktop-workspace.mjs';
 import { createMacSharing } from './sharing.mjs';
 
 const stamp=value=>value?JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]):'';
-export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},onQueued=()=>{},onSignOut,onMoreSettings,onBrowseTags,onDeviceState=()=>{},onDeviceReview=()=>{},onError=()=>{}}) {
+export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDirectory,onSaved=()=>{},onQueued=()=>{},onSignOut,onMoreSettings,onBrowseTags,onDeviceState=()=>{},onDeviceReview=()=>{},onError=()=>{}}) {
   const getIdentity=()=>{const account=getState()?.account;return account?.status==='signed_in'&&account.userId?{origin:account.origin,userId:account.userId,generation:account.generation,workspaceKey:account.workspaceKey}:null;};
   const request=createMacRequest({getIdentity});
   const draftAdapter=createMacDraftAdapter({getIdentity});
@@ -42,7 +42,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
   const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity,path:'/api/live-captions'})});
   const availableCaptions=()=>getState()?.account?.configuration?.voice?.live_captions===true?{...liveCaptions,enabled:true}:null;
   const deviceSettings=createMacDeviceSettings({getState,getIdentity,request:createMacDeviceRequest({getIdentity}),onState:onDeviceState,onReview:async(result,identity)=>{await desktop.close();if(stamp(identity)===stamp(getIdentity()))onDeviceReview(result);}});
-  const desktop=createDesktopWorkspace({request,getIdentity,drafts,sharing,deviceSettings,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
+  const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,request,getIdentity,drafts,sharing,deviceSettings,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
     getLocation:nativeRequest?async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw new Error('Location could not be read. Your draft is kept.');return result;}:undefined,
     scheduleReminder:nativeRequest?payload=>checkedNative('scheduleReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id,recordID:payload.source.record_id,version:payload.source.version,at:payload.at,sound:payload.sound===true,requestPermission:payload.requestPermission===true}):undefined,
     cancelReminder:nativeRequest?payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}):undefined,
@@ -61,7 +61,12 @@ export function createMacWorkspaceHost({getState,nativeRequest,onSaved=()=>{},on
   return {
     cardEdits,voiceDrafts:drafts,voiceRequest:request,
     open:(kind,detail)=>desktop.open(kind,detail),
-    async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;const conversation=await desktop.open('conversation');if(stamp(identity)===stamp(getIdentity()))await conversation?.reference(source,{identity});},
+    reference:source=>desktop.reference(source),
+    close:()=>desktop.close(),
+    readSelection:()=>drafts.read('mac-conversation-selection'),
+    saveSelection:value=>drafts.save('mac-conversation-selection',value),
+    recordWork:ids=>request('/record-work?record_ids='+ids.join(','),{identity:getIdentity()}),
+    listConversations:params=>request('/conversations?'+new URLSearchParams(params),{identity:getIdentity()}),
     exportFile:options=>sharing.exportFile(options),
     shareNote:record=>sharing.shareNote(record),shareMessages:(messages,selected)=>sharing.shareMessages(messages,selected),
     keepWritingDraft,

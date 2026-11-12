@@ -193,5 +193,16 @@
     "app_icon_copy": "byte-for-byte match to selected source",
     "image_processing": "No resampling or alpha modifications applied",
     "application_integration": "Separate implementation; not verified by asset generation"
+  },
+  "share_seal": {
+    "file": "scan-seal.png",
+    "created_on": "2026-11-12",
+    "width": 1254,
+    "height": 1254,
+    "generator": "built-in image_gen",
+    "reference": "idle.png",
+    "purpose": "Download QR carrier; QR pixels are rendered separately",
+    "sha256": "45eb6be16dabfa142382cbb561a9ee0a1f9c2654a1f8433343bc946bd08fc51a",
+    "prompt_file": "scan-seal-prompt.md"
   }
 }
