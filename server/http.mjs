@@ -115,6 +115,11 @@ export function createApplication({ config = configuration(), store = null, fetc
     },
   });
   const provenanceView=(session,value)=>{
+    if(value?.reply_to_message_id && session.kind==='session'){
+      const quoted=store.db.prepare('SELECT role,substr(text,1,600) quote FROM messages WHERE user_id=? AND conversation_id=? AND id=?')
+        .get(session.user_id,value.conversation_id,value.reply_to_message_id);
+      if(quoted)return {...value,reply_to:{message_id:value.reply_to_message_id,...quoted}};
+    }
     if(session.kind!=='api'||!value)return value;
     const view={...value};
     if(!session.scopes.includes('space:read')){
@@ -168,7 +173,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { conversation_contexts: true, conversation_context_management: true, conversation_tools: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, chat_tools: true, card_tools: true, onboarding: true, mcp_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, chat_tools: true, card_tools: true, onboarding: true, mcp_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100 }, privacy: { imported_history_ai: false } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -331,10 +336,14 @@ export function createApplication({ config = configuration(), store = null, fetc
         if (expected && (!Number.isSafeInteger(input.expected_version) || input.expected_version < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
         if (Object.hasOwn(input, 'include_transcript') && typeof input.include_transcript !== 'boolean') fail(400, 'invalid_feedback_sources', 'Choose whether to include the derived transcript.');
         if (input.include_transcript === true && !expected) fail(400, 'source_version_required', 'Choose the saved transcript version before requesting feedback.');
-        const payload = { record_id: id, ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
-        const run = store.receipt(user, 'feedback:' + id, key(request), payload, () => {
+        const retryID=Object.hasOwn(input,'retry_run_id')?validateID(input.retry_run_id):null;
+        if(retryID&&(!expected||Object.hasOwn(input,'include_transcript')))fail(400,'invalid_feedback_retry','Retry the selected attempt and saved version.');
+        const payload = { record_id: id,...(retryID?{retry_run_id:retryID}:{}), ...(expected ? { expected_version: input.expected_version } : {}), ...(input.include_transcript === true ? { include_transcript: true } : {}) };
+        const receiptKey=key(request);
+        if(retryID&&(!receiptKey||receiptKey.length>200))fail(400,'idempotency_required','A bounded Idempotency-Key is required.');
+        const run = store.receipt(user, retryID?'feedback-retry:'+retryID:'feedback:'+id, retryID?'retry':receiptKey, payload, () => {
           if (expected && store.getRecord(user, id).record.version !== input.expected_version) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
-          return runs.insert(user, { kind: 'feedback', record_id: id, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
+          return runs.insert(user, { kind: 'feedback', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
         });
         runs.wake(); return json(response, 202, { run });
       }
@@ -406,7 +415,11 @@ export function createApplication({ config = configuration(), store = null, fetc
         return json(response,200,contexts.workspace(user,Object.fromEntries(url.searchParams),previewScopes));
       }
       store.transaction(() => store.primaryConversation(user));
-      return json(response,200,{conversations:store.db.prepare('SELECT * FROM conversations WHERE user_id=? ORDER BY updated_at DESC,id DESC').all(user)});
+      const narrow=session.kind==='api'&&!session.scopes.includes('records:read');
+      const conversations=store.db.prepare(`SELECT c.*,x.kind AS context_kind FROM conversations c LEFT JOIN conversation_contexts x
+        ON x.user_id=c.user_id AND x.conversation_id=c.id WHERE c.user_id=? ORDER BY c.updated_at DESC,c.id DESC`).all(user);
+      return json(response,200,{conversations:conversations.map(({context_kind,...row})=>
+        narrow && context_kind==='card'?{...row,title:'Card discussion'}:row)});
     }
     if (path === '/conversations' && method === 'POST') {
       scope(session,'messages:write');const input=await data(request);
@@ -495,7 +508,8 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
       if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
       const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
-      if (input.card_context || input.reply_to_message_id || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
+      if (input.card_context || requested?.anchor || requested?.sources?.length || input.sources?.length || input.analyze_images === true) scope(session, 'records:read');
+      if(Object.hasOwn(input,'reply_to_message_id')){scope(session,'messages:read');validateID(input.reply_to_message_id);}
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
       const result = store.receipt(user, 'messages:withrun', key(request), input, () => {
         if(!(typeof input.text==='string' && input.text.trim()) && !input.sources?.length) fail(400,'invalid_message','Add a message or choose a source to send.');
@@ -510,7 +524,8 @@ export function createApplication({ config = configuration(), store = null, fetc
         if(Object.hasOwn(input,'context_revision'))contexts.checkRevision(input.context_revision,contexts.state(user,conversation.id).revision);
         if(conversation.anchor||conversation.sources?.length)scope(session,'records:read');
         const sources=contexts.sendSources(user,conversation,input.sources);
-        const message=store.insertMessage(user,{...input,sources,conversation_id:conversation.id});
+        const reply=input.reply_to_message_id?conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,session.kind==='api'?session.scopes:undefined,contexts.state(user,conversation.id)):null;
+        const message=store.insertMessage(user,{...input,sources,conversation_id:conversation.id},'user',reply);
         const signedIn=session.kind==='session';
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{

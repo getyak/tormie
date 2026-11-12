@@ -72,6 +72,14 @@ export class ConversationEvidence {
          AND (v.body IS NULL OR EXISTS(SELECT 1 FROM json_each(v.body,'$.memory') item WHERE json_extract(item.value,'$.enabled')=1)))) LIMIT 1`)
     .get(user,message.conversation_id,user,message.id);
  }
+ reply(user,conversation,id,scopes,context){
+  const message=this.message(user,id);
+  if(message?.conversation_id!==conversation)fail(409,'reply_unavailable','Select an available message in this discussion.');
+  const evidence=this.inspect(user,message,scopes,context);
+  if(evidence.state==='scope_required')fail(403,'scope_denied','This reply requires access to its evidence.');
+  if(evidence.state!=='eligible')fail(409,'reply_unavailable','The selected reply or its evidence is unavailable. Review the original message.');
+  return {target_id:id,evidence};
+ }
  inspect(user,message,scopes=historyScopes,context){
   const unavailable={state:'ineligible'};
   if(!scopes.includes('messages:read'))return {state:'scope_required'};
@@ -82,20 +90,23 @@ export class ConversationEvidence {
   const inherited=this.agents.contexts.messageEvidence(user,message.id);
   const input=this.store.db.prepare("SELECT input FROM runs WHERE user_id=? AND conversation_id=? AND message_id=? AND status='complete' AND ?='assistant' ORDER BY rowid DESC LIMIT 1").get(user,message.conversation_id,message.id,message.role);
   const run=input?JSON.parse(input.input):{};
-  const mem=run.memory_manifest||[],history=run.conversation_sources||[];
+  const reply=message.role==='user'&&this.store.db.prepare('SELECT evidence FROM message_replies WHERE user_id=? AND message_id=?').get(user,message.id);
+  const basis=reply?JSON.parse(reply.evidence):null;
+  const mem=basis?.memory||run.memory_manifest||[],history=basis?.history||run.conversation_sources||[];
+  const requiresSpace=!!(basis?.requiresSpace||mem.length||run.space_version>0||run.context_requires_space);
   // An old run cannot prove which curated items it used. Its original answer
   // stays visible, but do not reuse the text as fresh evidence.
   if(message.role==='assistant'&&!Array.isArray(run.memory_manifest)&&this.legacyEvidencePossible(user,message))return unavailable;
   const sources=compactSources(Object.values(inherited).flat());
   if(!contextAllows(context,sources,history))return unavailable;
   if(message.role==='assistant' && !Array.isArray(run.memory_manifest) && (context?.excluded_sources?.length || context?.excluded_conversations?.length))return unavailable;
-  if(sources.length&&!scopes.includes('records:read')||((mem.length||run.space_version>0||inherited.memory_sources.length||inherited.space_references.length||run.context_requires_space)&&!scopes.includes('space:read')))return {state:'scope_required'};
+  if(sources.length&&!scopes.includes('records:read')||((requiresSpace||inherited.memory_sources.length||inherited.space_references.length)&&!scopes.includes('space:read')))return {state:'scope_required'};
   // Historical external tool payloads have no owned source contract. Only the
   // canonical conversation adapter can bind external excerpts to messages.
   if(run.tool_state?.requests?.some(req=>req.status==='complete'&&req.connection_id!=='tormie_conversations'&&
     !(req.connection_id==='tormie_cards'&&Array.isArray(run.card_record_sources))))return unavailable;
   if(!this.sourcesAvailable(user,sources)||!memoryAvailable(this.agents.spaces,user,mem)||!this.checkReferences(user,history,scopes,context))return unavailable;
-  return {state:'eligible',sources,memory:mem,history,requiresSpace:!!(mem.length||run.space_version>0||run.context_requires_space)};
+  return {state:'eligible',sources,memory:mem,history,requiresSpace};
  }
  validate(user,refs,scopes=historyScopes,context){
   if(!scopes.includes('messages:read'))fail(403,'scope_denied','Reading conversations requires history access.');

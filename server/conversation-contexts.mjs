@@ -17,7 +17,8 @@ function metadata(row) {
  return {...value,...(record_id?{anchor:{record_id,version,coordinate}}:{}),...(sources?{sources:JSON.parse(sources).map(anchorOf)}:{})};
 }
 function workPreview(row,scopes) {
- const {ranking,sequence,requires_space,tool_enabled,published,truncated,...work}=row;
+ const {ranking,sequence,requires_space,tool_enabled,published,truncated,agent_name,...work}=row;
+ if(agent_name&&(!scopes||scopes.includes('space:read')))work.agent_name=agent_name;
  // A published answer is readable as message history. A partial or error
  // exists only on the run and retains that read boundary.
  if(scopes && (!scopes.includes('messages:read') || !scopes.includes('records:read') || tool_enabled ||
@@ -51,15 +52,17 @@ export class ConversationContexts {
  // Keep the assistant's inherited evidence with its own message, including
  // when the triggering turns are on an earlier page.
  messageEvidence(user,messageID) {
-  const row=this.db.prepare(`SELECT m.sources, json_extract(r.input,'$.sources') run_sources,
+  const row=this.db.prepare(`SELECT m.sources,json_extract(reply.evidence,'$.sources') reply_sources, json_extract(r.input,'$.sources') run_sources,
      json_extract(r.input,'$.context_sources') context_sources,json_extract(r.input,'$.memory_sources') memory_sources,
      json_extract(r.input,'$.space_references') space_references, json_extract(r.input,'$.conversation_record_sources') conversation_record_sources, json_extract(r.input,'$.card_record_sources') card_record_sources
-    FROM messages m LEFT JOIN runs r ON m.role='assistant' AND r.status='complete' AND r.message_id=m.id
+    FROM messages m LEFT JOIN message_replies reply ON reply.user_id=m.user_id AND reply.message_id=m.id
+    LEFT JOIN runs r ON m.role='assistant' AND r.status='complete' AND r.message_id=m.id
       AND r.user_id=m.user_id AND r.conversation_id=m.conversation_id
     WHERE m.user_id=? AND m.id=? ORDER BY r.rowid DESC LIMIT 1`).get(user,messageID);
   if(!row)fail(404,'not_found','Message not found.');
   const fields=Object.fromEntries(Object.entries(row).map(([field,value])=>[field,JSON.parse(value||'[]')]));
-  fields.context_sources.push(...fields.conversation_record_sources,...fields.card_record_sources);
+  fields.context_sources.push(...fields.reply_sources,...fields.conversation_record_sources,...fields.card_record_sources);
+  delete fields.reply_sources;
   delete fields.conversation_record_sources;delete fields.card_record_sources;return fields;
  }
  source(user,ref) {
@@ -255,6 +258,8 @@ export class ConversationContexts {
   // active run. Rank before projecting attention so superseded failures vanish.
   return this.db.prepare(`WITH projected AS (
     SELECT rec.id record_id,COALESCE(f.version,x.version) version,COALESCE(json_extract(r.input,'$.agent_id'),'tormie') agent_id,
+      COALESCE(x.coordinate,json_extract(r.input,'$.sources[0].coordinate'),'original_text') coordinate,
+      json_extract(agent_space.body,'$.profile.name') agent_name,
       r.kind,r.status,r.id run_id,r.conversation_id,r.message_id,r.updated_at,r.rowid sequence,
       (json_type(r.input,'$.space_version')='integer' OR json_array_length(r.input,'$.memory_sources')>0
        OR json_array_length(r.input,'$.space_references')>0 OR json_array_length(r.input,'$.memory_manifest')>0 OR json_extract(r.input,'$.context_requires_space')=1) requires_space,
@@ -262,8 +267,9 @@ export class ConversationContexts {
       (r.status='complete' AND m.role='assistant' AND m.text IS NOT NULL) published,
       substr(COALESCE(m.text,NULLIF(r.partial_text,''),json_extract(r.error,'$.message'),''),1,240) text,
       length(COALESCE(m.text,NULLIF(r.partial_text,''),json_extract(r.error,'$.message'),''))>240 truncated,
-      ROW_NUMBER() OVER(PARTITION BY rec.id,COALESCE(f.version,x.version),COALESCE(json_extract(r.input,'$.agent_id'),'tormie'),r.kind,(r.status IN ${active}) ORDER BY r.created_at DESC,r.rowid DESC) ranking
+      ROW_NUMBER() OVER(PARTITION BY rec.id,COALESCE(f.version,x.version),COALESCE(json_extract(r.input,'$.agent_id'),'tormie'),r.kind,CASE WHEN r.kind='conversation' THEN r.conversation_id ELSE json_extract(r.input,'$.sources[0].coordinate') END,(r.status IN ${active}) ORDER BY r.created_at DESC,r.rowid DESC) ranking
     FROM runs r LEFT JOIN attributed_feedback f ON f.id=r.id
+    LEFT JOIN agent_module_spaces agent_space ON agent_space.user_id=r.user_id AND agent_space.agent_id=COALESCE(json_extract(r.input,'$.agent_id'),'tormie')
     LEFT JOIN conversation_contexts x ON x.user_id=r.user_id AND x.conversation_id=r.conversation_id AND x.kind='card'
     JOIN records rec ON rec.user_id=r.user_id AND rec.id=COALESCE(f.record_id,x.record_id) AND rec.deleted_at IS NULL
     LEFT JOIN messages m ON m.id=r.message_id AND m.user_id=r.user_id AND m.conversation_id=r.conversation_id

@@ -62,7 +62,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, reply_to_message_id, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     this.agents.resolve(user,agent_id);
@@ -76,14 +76,25 @@ export class RunService {
     } else if (kind === 'feedback') {
       const { record } = this.store.getRecord(user, record_id);
       const primary = recordTextLayer(record);
-      conversation = this.agents.contexts.card(user,agent_id,{record_id,version:record.version,coordinate:primary.coordinate},'feedback');
-      const contextSequence = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
-      const references = [{ record_id: record.id, version: record.version, coordinate: primary.coordinate }];
-      if (include_transcript && primary.coordinate !== 'derived_transcript') {
-        recordTextLayer(record, 'derived_transcript');
-        references.push({ record_id: record.id, version: record.version, coordinate: 'derived_transcript' });
+      let references=[{record_id,version:record.version,coordinate:primary.coordinate}];
+      if(retry_run_id){
+        const previous=this.owned(user,retry_run_id),frozen=JSON.parse(previous.input);
+        if(previous.kind!=='feedback'||previous.status!=='failed'||!JSON.parse(previous.error||'null')?.retryable ||
+          frozen.record_id!==record_id||!frozen.sources?.length||frozen.sources.some(ref=>ref.record_id!==record_id||ref.version!==record.version)||
+          !this.conversationTools.evidence.sourcesAvailable(user,frozen.sources))
+          fail(409,'feedback_retry_unavailable','Review the selected feedback attempt and its original sources.');
+        agent_id=frozen.agent_id||'tormie';
+        conversation=this.agents.conversation(user,agent_id,previous.conversation_id);
+        references=frozen.sources;
+      }else{
+        conversation=this.agents.contexts.card(user,agent_id,{record_id,version:record.version,coordinate:primary.coordinate},'feedback');
+        if(include_transcript && primary.coordinate!=='derived_transcript'){
+          recordTextLayer(record,'derived_transcript');
+          references.push({record_id,version:record.version,coordinate:'derived_transcript'});
+        }
       }
-      input = { record_id: record.id, context_sequence: Number(contextSequence), sources: this.store.validateSources(user, references) };
+      const contextSequence=this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user,conversation.id).seq;
+      input={record_id,context_sequence:Number(contextSequence),sources:this.store.validateSources(user,references),...(retry_run_id?{retry_run_id}:{})};
     } else {
       validateID(message_id);
       const message = this.store.db.prepare("SELECT rowid AS sequence,* FROM messages WHERE id=? AND user_id=? AND role='user'").get(message_id, user);
@@ -94,13 +105,13 @@ export class RunService {
     }
     if(!history_space_authorized)input.history_space_authorized=false;
     if(kind==='conversation' && !history_sources_authorized) input.history_sources_authorized=false;
-    if(kind==='conversation' && conversation.is_primary){
-      input.daily_feedback_filter=true;
-      if(reply_to_message_id){
-        const ref=this.store.db.prepare('SELECT 1 FROM attributed_feedback WHERE user_id=? AND conversation_id=? AND message_id=?').get(user,conversation.id,validateID(reply_to_message_id));
-        if(!ref)fail(400,'invalid_feedback_reference','Select an existing feedback message in this conversation.');
-        input.reply_to_message_id=reply_to_message_id;
-      }
+    if(kind==='conversation' && conversation.is_primary)input.daily_feedback_filter=true;
+    if(reply_to_message_id){
+      const quoted=this.conversationTools.evidence.message(user,validateID(reply_to_message_id));
+      if(quoted?.conversation_id!==conversation.id)fail(409,'reply_unavailable','Select an existing message in this conversation.');
+      input.reply_to_message_id=reply_to_message_id;
+      input.reply_kind=this.store.db.prepare('SELECT 1 FROM attributed_feedback WHERE user_id=? AND conversation_id=? AND message_id=?')
+        .get(user,conversation.id,reply_to_message_id)?'feedback':'message';
     }
     input.agent_id = agent_id;
     if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true, tool_session_hash, tool_origin, conversation_tool_grant:this.conversationTools.snapshot(user,agent_id), card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
@@ -378,11 +389,12 @@ export class RunService {
         feedbackEvidence=evidenceState;
         history=history.filter(item=>item.id!==quoted.id);
         const evidence=this.agents.contexts.messageEvidence(row.user_id,quoted.id);
-        const verified=this.store.validateSources(row.user_id,evidence.run_sources);
-        if(!verified.length || verified.some((ref,i)=>ref.source_hash!==evidence.run_sources[i].source_hash))
+        const feedback=input.reply_kind!=='message';
+        const verified=feedback?this.store.validateSources(row.user_id,evidence.run_sources):[];
+        if((feedback && !verified.length) || verified.some((ref,i)=>ref.source_hash!==evidence.run_sources[i].source_hash))
           throw failure('source_unavailable','The selected feedback source is unavailable.');
 
-        referencedFeedback={message_id:quoted.id,text:quoted.text,sources:verified.map(({record_id,version,source_hash,coordinate,quote})=>
+        referencedFeedback={kind:feedback?'feedback':'message',message_id:quoted.id,text:quoted.text,sources:verified.map(({record_id,version,source_hash,coordinate,quote})=>
           ({record_id,version,source_hash,coordinate,quote}))};
       }
     }

@@ -236,3 +236,84 @@ test('record work keeps active requests before newer terminal rows at the 200-ro
  assert.equal(second.length,200);assert.equal(second.at(-1),terminal.id);
  assert.deepEqual(new Set(second.slice(0,-1)),new Set(active.slice(1)));
 });
+
+test('raw list retains row identity while protecting source-derived card titles',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const note=app.store.createRecord(owner,{text:'Synthetic sensitive wording'},'src');
+ const {conversation}=await request('/messages','POST',{text:note.text,card_context:{record_id:note.id,version:1},request_ai:false});
+ const read=scopes=>request('/conversations','GET',null,app.store.issueSession(owner,{kind:'api',scopes}).token);
+ const full=await read(['messages:read','records:read']),narrow=await read(['messages:read']);
+ assert.equal(full.conversations.find(row=>row.id===conversation.id).title,note.text);
+ assert.deepEqual(narrow.conversations.map(row=>row.id),full.conversations.map(row=>row.id));
+ assert.equal(narrow.conversations.find(row=>row.id===conversation.id).title,'Card discussion');
+});
+
+test('typed reply keeps selected legacy feedback separate from authored words and carries its live evidence into later history',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const {store,runs}=app,source=store.createRecord(owner,{text:'Synthetic frozen basis'},'basis');
+ const refs=store.validateSources(owner,[{record_id:source.id,version:1}]);
+ const old=store.insertMessage(owner,{text:'Quoted synthetic legacy answer',sources:refs},'assistant');
+ store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'feedback',?,'complete',?,?,?)")
+  .run(randomUUID(),owner,old.conversation_id,JSON.stringify({record_id:source.id,sources:refs,context_sequence:0}),old.id,old.created_at,old.created_at);
+ const body={conversation_id:old.conversation_id,text:'What about this detail?',reply_to_message_id:old.id};
+ const result=await request('/messages','POST',body);assert.equal(result.status,201);
+ const compile=id=>{const row=runs.owned(owner,id);return runs.context(row,JSON.parse(row.input)).messages;};
+ const compiled=compile(result.run.id);
+ assert.ok(compiled.some(m=>m.role==='system'&&m.content.includes(old.text)&&m.content.includes(source.text)));
+ assert.ok(compiled.some(m=>m.role==='user'&&m.content===body.text));
+ const page=await request('/messages?conversation_id='+old.conversation_id);
+ const saved=page.messages.find(m=>m.id===result.message.id);
+ assert.equal(saved.text,body.text);assert.equal(saved.reply_to.quote,old.text);
+ const narrow=store.issueSession(owner,{kind:'api',scopes:['messages:read','messages:write']}).token;
+ assert.equal((await request('/messages','POST',{...body,request_ai:false},narrow)).status,403);
+ const plain=await request('/messages','POST',{text:'Standalone synthetic message',request_ai:false});
+ const ordinary=await request('/messages','POST',{text:'Reply to ordinary words',reply_to_message_id:plain.message.id});
+ assert.equal(ordinary.status,201);assert.ok(compile(ordinary.run.id).some(m=>m.role==='system'&&m.content.includes(plain.message.text)));
+ assert.equal((await request('/messages','POST',{...body,reply_to_message_id:randomUUID()})).status,409);
+ await request('/records/'+source.id,'DELETE',{expected_version:1});
+ assert.throws(()=>compile(result.run.id),e=>e.code==='source_unavailable');
+ assert.equal((await request('/messages','POST',body)).status,409);
+ const later=await request('/messages','POST',{text:'Later independent question'});
+ assert.doesNotMatch(JSON.stringify(compile(later.run.id)),/What about this detail|Quoted synthetic legacy answer|Synthetic frozen basis/);
+ assert.equal((await request('/messages?conversation_id='+old.conversation_id)).messages.find(m=>m.id===result.message.id).reply_to.quote,old.text);
+});
+
+test('feedback retry binds exact failed attempt, frozen layers and one receipt after response loss',async t=>{
+ const {app,owner,request,token}=await fixture(t);
+ const record=app.store.createRecord(owner,{text:'Synthetic caption',kind:'audio',meta:{text_layer:'original_text',transcript:{derived:true,text:'Synthetic attached transcript'}}},'audio');
+ const path='/records/'+record.id+'/feedback';
+ const first=await request(path,'POST',{expected_version:1,include_transcript:true});
+ app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(JSON.stringify({retryable:true,code:'provider_timeout'}),first.run.id);
+ const body={expected_version:1,retry_run_id:first.run.id};
+ const retry=await request(path,'POST',body,token,'retry-a');
+ assert.equal(retry.status,202);assert.notEqual(retry.run.id,first.run.id);
+ const input=id=>JSON.parse(app.runs.owned(owner,id).input);
+ assert.deepEqual(input(retry.run.id).sources,input(first.run.id).sources);assert.equal(input(retry.run.id).retry_run_id,first.run.id);
+ assert.equal((await request(path,'POST',body,token,'retry-b')).run.id,retry.run.id);
+ app.store.updateRecord(owner,record.id,{text:'Changed caption',expected_version:1},'edit');
+ app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(JSON.stringify({retryable:true}),retry.run.id);
+ assert.equal((await request(path,'POST',{expected_version:1,retry_run_id:retry.run.id})).status,409);
+ assert.equal(app.store.db.prepare('SELECT count(*) n FROM runs').get().n,2);
+});
+
+test('a quoted answer and its later reply lose model eligibility after a source-free Memory correction',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const item={id:randomUUID(),enabled:true,title:'Synthetic preference',text:'Retired synthetic wording',sources:[]};
+ const save=(version,text)=>app.runs.spaces.save(owner,{expected_version:version,profile:{name:'Synthetic'},memory:[{...item,text}]},randomUUID());
+ save(0,item.text);
+ const {message}=await request('/messages','POST',{text:'Use a saved preference',request_ai:false});
+ const r=app.runs.insert(owner,{kind:'conversation',message_id:message.id,include_space:true});
+ app.store.db.prepare("UPDATE runs SET status='running',lease='fixture' WHERE id=?").run(r.id);
+ const row=app.runs.owned(owner,r.id),input=JSON.parse(row.input);
+ app.runs.context(row,input);app.runs.complete(row,input,'Answer using retired preference',{});
+ const target=app.runs.get(owner,r.id).message_id;
+ const body={text:'Dependent typed follow-up',reply_to_message_id:target,request_ai:false};
+ const saved=await request('/messages','POST',body);assert.equal(saved.status,201);
+ assert.equal(app.conversationTools.evidence.inspect(owner,saved.message).state,'eligible');
+ save(1,'Corrected synthetic wording');
+ assert.equal(app.conversationTools.evidence.inspect(owner,saved.message).state,'ineligible');
+ assert.equal((await request('/messages','POST',body)).status,409);
+ const next=await request('/messages','POST',{text:'Next independent turn'});
+ const later=app.runs.owned(owner,next.run.id);
+ assert.doesNotMatch(JSON.stringify(app.runs.context(later,JSON.parse(later.input)).messages),/Retired synthetic wording|Dependent typed follow-up|Answer using retired preference/);
+});
