@@ -2,6 +2,7 @@
 .account-conversation *{box-sizing:border-box;min-width:0}
 .account-conversation-heading{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;padding:16px max(24px,calc((100% - 720px)/2));border-bottom:1px solid var(--conversation-line)}
 .account-conversation-heading h2{font-size:18px;line-height:1.4;margin:0}
+.account-conversation-heading h2{flex:1}.account-conversation .conversation-agent-avatar{width:44px;height:44px;flex:none;border-radius:14px;background:#edf2ec;color:#375a4b;font-size:20px;font-weight:600}
 .account-conversation button,.account-conversation a{overflow-wrap:anywhere}
 .account-conversation button{font:inherit;font-size:13px;line-height:1.5;border:1px solid transparent;background:transparent;color:var(--action,#375a4b);padding:7px 10px;border-radius:8px;cursor:pointer}
 .account-conversation button:hover{background:var(--action-surface,#eef3ef)}

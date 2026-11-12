@@ -9,6 +9,13 @@ test('allowlisted common account routes retain exact payload, receipt and pinned
  assert.deepEqual(f.calls[0],{path:'messages',options:{method:'POST',body,receipt:'fixed-request',chatTools:false},epoch:7});
  for(const path of ['/agents','/agents/tormie/space','/agents/tormie/tasks/'+id+'/runs','/records/'+id,'/onboarding','/auth/session','/config'])await handleAccountAPI({...f,path,method:'GET'});
 });
+test('shared conversation and explicit per-Agent note policy cross the pinned Mac bridge',async()=>{
+ const f=fixture();await handleAccountAPI({...f,path:'/conversation',method:'GET'});
+ await handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'GET'});
+ await handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'PATCH',body:{expected_generation:1,enabled:true,tools:['tormie_eval'],scope:{kind:'selected',refs:[]}},headers:{'idempotency-key':'synthetic-policy'}});
+ assert.equal(f.calls[0].path,'conversation');assert.equal(f.calls[2].options.receipt,'synthetic-policy');
+ await assert.rejects(handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'POST',body:{}}));
+});
 test('adapter rejects traversal, authority overrides, auth/token administration and invalid methods before dispatch',async()=>{
  const f=fixture();for(const path of ['https://evil.test/messages','//evil.test/messages','/records/../tokens','/records/%2e%2e/tokens','/tokens','/auth/refresh','/auth/exchange','/messages?owner='+id,'/messages?access_token=secret','/messages?limit=1&limit=2','/messages#x'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
  await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'PUT',body:{}}));

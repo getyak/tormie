@@ -9,7 +9,9 @@ export class AgentModule {
   this.store=store;this.spaces=spaces||new AgentSpaceStore(store);
   store.db.exec(`CREATE TABLE IF NOT EXISTS remote_agent_contacts(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),installation_id TEXT NOT NULL,host_id TEXT NOT NULL,local_agent_id TEXT NOT NULL,name TEXT NOT NULL,UNIQUE(user_id,installation_id,local_agent_id));`);
   store.db.exec(`CREATE TABLE IF NOT EXISTS agents(user_id TEXT NOT NULL REFERENCES users(id),id TEXT NOT NULL,name TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(user_id,id));
-   CREATE TABLE IF NOT EXISTS agent_conversations(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,conversation_id TEXT NOT NULL UNIQUE,PRIMARY KEY(user_id,agent_id,conversation_id));`);
+   CREATE TABLE IF NOT EXISTS agent_conversations(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,conversation_id TEXT NOT NULL UNIQUE,PRIMARY KEY(user_id,agent_id,conversation_id));
+   CREATE TABLE IF NOT EXISTS shared_agent_conversations(user_id TEXT NOT NULL REFERENCES users(id),conversation_id TEXT PRIMARY KEY REFERENCES conversations(id));
+   CREATE TABLE IF NOT EXISTS shared_conversation_agents(user_id TEXT NOT NULL,conversation_id TEXT NOT NULL REFERENCES conversations(id),agent_id TEXT NOT NULL,PRIMARY KEY(user_id,conversation_id,agent_id));`);
  }
  resolve(user,id='tormie') {
   const remote=this.store.db.prepare('SELECT id,name FROM remote_agent_contacts WHERE user_id=? AND id=?').get(user,id);
@@ -42,10 +44,21 @@ export class AgentModule {
    return this.resolve(user,id);
   });
  }
+ sharedConversation(user) {
+  this.resolve(user);
+  const conversation=this.store.primaryConversation(user);
+  this.store.db.prepare('INSERT OR IGNORE INTO shared_agent_conversations(user_id,conversation_id) VALUES(?,?)').run(user,conversation.id);
+  return conversation;
+ }
+ isSharedConversation(user,id) {return !!this.store.db.prepare('SELECT 1 FROM shared_agent_conversations WHERE user_id=? AND conversation_id=?').get(user,id);}
  conversation(user,id='tormie',requested=null) {
   const agent=this.resolve(user,id);
   if(requested) {
    const conversation=this.store.conversation(user,requested);
+   if(this.isSharedConversation(user,conversation.id)) {
+    this.store.db.prepare('INSERT OR IGNORE INTO shared_conversation_agents(user_id,conversation_id,agent_id) VALUES(?,?,?)').run(user,conversation.id,id);
+    return conversation;
+   }
    const binding=this.store.db.prepare('SELECT agent_id FROM agent_conversations WHERE user_id=? AND conversation_id=?').get(user,conversation.id);
    if(binding?binding.agent_id!==id:id!=='tormie') fail(400,'agent_conversation_mismatch','This conversation belongs to another agent.');
    this.store.db.prepare('INSERT OR IGNORE INTO agent_conversations VALUES(?,?,?)').run(user,id,conversation.id);

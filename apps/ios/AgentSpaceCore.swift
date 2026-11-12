@@ -53,10 +53,23 @@ struct AgentSpaceRuntime: Decodable, Sendable {
  var skillsMode:String
  var externalTools:Bool
  var scheduledTasks:Bool?
+ var location:String?=nil
+ var editableFields:[String]?=nil
+ var lastSeenAt:String?=nil
+}
+struct AgentSpacePendingUpdate: Decodable, Equatable, Sendable {
+ var id:String
+ var status:String
+ var expectedVersion:Int
+ var createdAt:String
+ var updatedAt:String
+ var error:String?=nil
+ var awaitingAcknowledgement:Bool {status == "queued" || status == "applying"}
 }
 struct AgentSpaceResponse: Decodable, Sendable {
  var space:AgentSpaceDocument
  var runtime:AgentSpaceRuntime?
+ var pendingUpdate:AgentSpacePendingUpdate?=nil
 }
 struct AgentSpaceCached: Codable, Sendable {
  var owner:WorkspaceIdentity
@@ -174,4 +187,57 @@ extension ServiceClient {
   return response.run
  }
  func cancelAgentTaskRun(_ id:String)async throws {let _:RunResponse=try await request("runs/"+id+"/cancel",method:"POST",body:Data("{}".utf8))}
+}
+
+struct AgentNoteScope:Codable,Equatable,Sendable {
+ struct Reference:Codable,Equatable,Sendable {
+  var recordID:String
+  var version:Int
+  enum CodingKeys:String,CodingKey{case recordID="recordId",version}
+ }
+ var kind:String
+ var refs:[Reference]?
+}
+struct AgentNoteGrant:Codable,Equatable,Sendable {
+ var enabled:Bool
+ var tools:[String]
+ var scope:AgentNoteScope
+ var allowCollectionSave:Bool
+ var generation:Int
+}
+struct AgentNoteTool:Decodable,Identifiable,Sendable {
+ var name:String
+ var description:String
+ var id:String{name}
+ var title:String {
+  switch name {
+  case "tormie_notes_list":"List notes"
+  case "tormie_notes_search":"Search notes"
+  case "tormie_notes_read":"Read exact versions"
+  case "tormie_notes_on_date":"Read by date"
+  case "tormie_notes_terms":"Find literal terms"
+  case "tormie_notes_related":"Find related notes"
+  case "tormie_groups_preview":"Preview groups"
+  case "tormie_context_build":"Prepare sources"
+  case "tormie_collection_save":"Save reviewed collections"
+  case "tormie_eval":"Calculate with notes"
+  default:"Note tool"
+  }
+ }
+}
+struct AgentNoteAccess:Decodable,Sendable {var grant:AgentNoteGrant;var tools:[AgentNoteTool]?}
+extension ServiceClient {
+ func agentNoteAccess(agentID:String)async throws->AgentNoteAccess {
+  guard agentID == "tormie" || UUID(uuidString:agentID) != nil else{throw WorkspaceError.invalidResponse}
+  return try await request("agents/"+agentID+"/card-tools")
+ }
+ func saveAgentNoteAccess(_ grant:AgentNoteGrant,agentID:String,key:String)async throws->AgentNoteGrant {
+  guard agentID == "tormie" || UUID(uuidString:agentID) != nil else{throw WorkspaceError.invalidResponse}
+  let encoder=JSONEncoder();encoder.keyEncodingStrategy = .convertToSnakeCase
+  var object=try JSONSerialization.jsonObject(with:encoder.encode(grant)) as! [String:Any]
+  object["expected_generation"]=object.removeValue(forKey:"generation")
+  let body=try JSONSerialization.data(withJSONObject:object,options:[.sortedKeys])
+  let result:AgentNoteAccess=try await request("agents/"+agentID+"/card-tools",method:"PATCH",body:body,idempotency:key+":"+AgentSpaceWire.key(body))
+  return result.grant
+ }
 }

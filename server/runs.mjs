@@ -1,3 +1,4 @@
+import {prepareGroundedReply} from './note-grounding.mjs';
 import { reactionTool, ReactionToolTurn, ReactionToolError, reactionToolInstruction, modelInputCost, reactionToolReserve } from './reaction-tool.mjs';
 import { AgentModule } from './agents.mjs';
 import {selectedImageParts} from './vision.mjs';
@@ -22,7 +23,7 @@ class RunFailure extends Error {
 const failure = (code, message, retryable = false) => new RunFailure(code, message, retryable);
 function publicRun(row) {
   const input=JSON.parse(row.input);
-  return { memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  return { grounding:input.note_grounding_receipt || null, memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 function abortable(promise, signal) {
   if (signal.aborted) return Promise.reject(failure('aborted', 'The run was interrupted.'));
@@ -63,7 +64,8 @@ export class RunService {
   insert(user, { kind, conversation_id, message_id, sources = [], record_id, include_transcript = false, analyze_images = false, allow_reaction = false, include_space = false, include_onboarding = false, task_id, task_title, task_prompt, agent_id = 'tormie', space_sources_authorized = false, tools_authorized = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
-    if(this.agents.resolve(user,agent_id).location==='mac')fail(400,'remote_conversation_required','Send a direct message to this Mac Agent while it is online.');
+    const responder=this.agents.resolve(user,agent_id);
+    if(responder.location==='mac')fail(400,'remote_conversation_required','Send a direct message to this Mac Agent while it is online.');
     let input; let conversation;
     if (kind === 'scheduled' || kind === 'delegation') {
       validateID(task_id);
@@ -94,6 +96,8 @@ export class RunService {
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
     }
     input.agent_id = agent_id;
+    input.agent_name = responder.name;
+    input.note_grounding = kind==='conversation'&&this.agents.isSharedConversation?.(user,conversation.id)===true;
     if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true, builtin_tools_only: builtin_tools_only === true, tool_session_hash, tool_origin, card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
     input.space_sources_authorized = space_sources_authorized === true;
     if(kind==='conversation'&&agent_id==='tormie'&&include_onboarding) {
@@ -318,7 +322,8 @@ export class RunService {
     const reactionActions = reactionTargets.flatMap(message => this.store.message(message).reaction_actions.filter(action=>action.updated_at<=row.created_at).map(action => ({...action,
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const agentSpace = this.agents.context(row.user_id,input);
-    const compiled = compileContext({ messages: history, sources, budget: (this.config.ai.input_budget || 36000)-reservedInput, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
+    const compiled = compileContext({ messages: history, sources, budget: (this.config.ai.input_budget || 36000)-reservedInput, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
+    if(input.note_grounding)compiled.messages[0].content+='\nThis conversation requires note-grounded answers. Read relevant permitted notes with the supplied tools, or use the exact selected and historical source versions already admitted here, before making personal-history claims. Cite the inspected sources. If searches return no support or note access is absent, say that plainly. Do not claim a page or selected batch covers the whole library.';
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionReferences = reactionTargets.filter(message=>admittedReactions.has(message.id)).flatMap(message=>this.historyReferences(message));
     input.context_sources = [...new Map([...input.context_sources,...reactionReferences].map(ref=>[`${ref.record_id}:${ref.version}:${ref.source_hash}`,ref])).values()];
@@ -331,6 +336,7 @@ export class RunService {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       this.sources(row, input);
+      if(input.note_grounding&&prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools}).receipt.state!=='verified_sources')return;
       this.store.db.prepare("UPDATE runs SET partial_text=?,metrics=?,updated_at=? WHERE id=? AND status='running' AND lease=?").run(text, json(metrics), now(), row.id, row.lease);
       this.store.event(row.user_id, 'run', row.id, this.get(row.user_id, row.id));
     });
@@ -338,10 +344,11 @@ export class RunService {
   complete(row, input, text, metrics) {
     this.store.transaction(() => {
       if (!this.current(row)) return;
-      const sources = this.sources(row, input);
+      let sources = this.sources(row, input);
+      if(input.note_grounding){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
       const output = ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
       if (input.reaction_action) this.store.setMessageReaction(row.user_id,input.message_id,input.reaction_action.emoji,'assistant');
-      const message = this.store.insertMessage(row.user_id, { conversation_id: row.conversation_id, text:output, sources }, 'assistant');
+      const message = this.store.insertMessage(row.user_id, { conversation_id: row.conversation_id, text:output, sources, agent_id:input.agent_id||'tormie',agent_name:input.agent_name||'Tormie' }, 'assistant');
       this.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,message_id=?,partial_text=?,metrics=?,input=?,error=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?").run(message.id, text, json(metrics), json(input), now(), row.id, row.lease);
       // The completed run now supplies separately labeled Memory provenance.
       // Publish an upsert after binding it so sync readers receive those exact refs.

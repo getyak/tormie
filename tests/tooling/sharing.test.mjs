@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const module = await import('../../apps/web/share-core.mjs').catch(() => ({}));
+test('shared conversation cards retain the actual historical assistant author', () => {
+  const doc=module.conversationDocument([{id:'a',role:'assistant',agent_id:'synthetic-pi',agent_name:'Pi',text:'Synthetic Pi reply'},{id:'b',role:'assistant',agent_id:'synthetic-codex',agent_name:'Codex',text:'Synthetic Codex reply'},{id:'c',role:'assistant',agent_id:'unknown',text:'Synthetic unnamed reply'}],new Set(['a','b','c']));
+  assert.deepEqual(doc.blocks.map(block=>block.author),['Pi','Codex','Agent']);
+});
 test('sharing selects only requested saved message bodies in display order', () => {
   assert.equal(typeof module.conversationDocument, 'function');
   const messages = [

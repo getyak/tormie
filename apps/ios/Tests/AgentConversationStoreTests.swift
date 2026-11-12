@@ -411,7 +411,7 @@ print(server.server_port,flush=True);server.serve_forever()
     // Dismissal does not derive the settings target from the underlying Notes page.
     let pickerRoute = delivery.selectedAgentSettings
     check(pickerRoute == .agentSpace(beta) && WorkspaceSheet.identityButton(onChat: false) == .agentSpace("tormie")
-      && WorkspaceSheet.identityButton(onChat: true) == .conversationAgents, "Picker settings and direct Notes title open their distinct concrete destinations")
+      && WorkspaceSheet.identityButton(onChat: true, agentID: beta) == .agentSpace(beta), "Picker settings and direct Notes title open their distinct concrete destinations")
     delivery.pause()
 
     let raceRoot = root.appendingPathComponent("handoff")
@@ -545,8 +545,8 @@ print(server.server_port,flush=True);server.serve_forever()
     await remote.refreshConversationAgents()
     remote.messageDraft = "Primary stays here"
     check(await remote.selectConversationAgent(beta), "Registered Mac contact opens shared history")
-    check(remote.selectedConversationAgentIsMac && remote.selectedAgentSettings == nil && remote.selectedConversationCanReply,
-      "Mac contact uses its own availability and cannot open cloud Agent settings")
+    check(remote.selectedConversationAgentIsMac && remote.selectedAgentSettings == .agentSpace(beta) && remote.selectedConversationCanReply,
+      "Mac contact uses its own availability and opens its own Agent Space")
     remote.messageDraft = "Synthetic remote unsent"
     check(remote.canSendChat && !remote.canAttachChatMedia && !remote.canRecordChatVoice,
       "Online Mac enables text while keeping media and voice capture out of remote messages")

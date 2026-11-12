@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-12 — Direct Agent Space and one conversation
+
+The owner selected approach A after reviewing a local interactive design: the conversation avatar opens the current Agent Space; its stable roster supports inspection and explicit Continue. Switching responders preserves the shared conversation, draft, sources and historical authors. The owner also requested discoverable Agents, complete scoped note access and code-based note analysis. The implementation preserves legacy histories, explicit per-Agent note grants and acknowledged Mac settings. See [the approved direction](superpowers/specs/2026-11-12-agent-continuity-design.md) and [source behavior and actual acceptance boundaries](agent-continuity-2026-11-12.md). No account merge, automatic archive model sweep or publication is implied by source implementation.
+
 ## 2026-11-12 — Local Agents on iPhone
 
 The owner approved displaying the configured Mac Agents on iPhone, gray offline states and swipe switching. Implementation uses the existing account-owned conversations and outbound Mac host: stable installation/contact identity, bounded explicit text context, durable execution leases and confirmed replies. Phone chats retain the configured Agent identity/model while executing without local file tools, Skills or MCP grants. Ordinary local histories/files and credentials stay on the Mac. See [design](superpowers/specs/2026-11-12-mobile-local-agents-design.md) and [actual delivery evidence](mobile-local-agents-2026-11-12.md). Native distribution is a separate gate.
