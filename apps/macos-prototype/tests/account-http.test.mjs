@@ -17,7 +17,8 @@ test('delayed bodies, same-owner relogin and stale readers cannot cross a worksp
   const directory = mkdtempSync(join(tmpdir(), 'tormie-http-account-'));
   const user = { id: randomUUID(), email: 'fixture@example.test' }; const token = 'fixture-local-token';
   const seed = { id: randomUUID(), user_id: user.id, text: 'Never use this existing fixture record as an Agent trial.', version: 1, kind: 'text', captured_at: '2026-11-09T00:00:00Z', created_at: '2026-11-09T00:00:00Z', assets: [], tags: [] };
-  const records = [seed];
+  const records = [seed];let blockExample=false,release,generated=0,memory=[],spaceReads=0;
+  const gate=new Promise(resolve=>{release=resolve;});
   const remote = http.createServer(async (req, res) => {
     let body = ''; for await (const chunk of req) body += chunk; const input = body ? JSON.parse(body) : {};
     const path = new URL(req.url, 'http://fixture').pathname; let result;
@@ -25,8 +26,11 @@ test('delayed bodies, same-owner relogin and stale readers cannot cross a worksp
     else if (path.endsWith('/auth/email/login')) result = { user, access_token: token, expires_at: new Date(Date.now() + 86400000).toISOString() };
     else if (req.headers.authorization !== 'Bearer ' + token || req.headers['x-tormie-user-id'] !== user.id) { res.writeHead(401); res.end(JSON.stringify({ error: { code: 'unauthorized' } })); return; }
     else if (path.endsWith('/auth/session')) result = { user, session: { expires_at: new Date(Date.now() + 86400000).toISOString() } };
+    else if(path.endsWith('/agents/tormie'))result={agent:{id:'tormie',name:'Tormie'}};
+    else if(path.endsWith('/agents/tormie/space')){spaceReads++;result={space:{version:1,profile:{name:'Tormie'},skills:[],memory},runtime:{configured:true}};}
+    else if(path.endsWith('/feedback')||path.endsWith('/messages')){generated++;res.writeHead(409);res.end('{}');return;}
     else if (path.endsWith('/auth/logout')) result = { ok: true };
-    else if (path.endsWith('/records') && req.method === 'POST') { const record = { ...seed, id: input.id, text: input.text, meta: input.meta }; records.push(record); result = { record }; }
+    else if (path.endsWith('/records') && req.method === 'POST') { if(blockExample)await gate;const record = { ...seed, id: input.id, text: input.text, meta: input.meta }; records.push(record); result = { record }; }
     else if (path.endsWith('/records')) result = { records, total: records.length };
     else if (path.endsWith('/sync')) result = { changes: [], cursor: '0', has_more: false };
     else { res.writeHead(404); res.end('{}'); return; }
@@ -79,4 +83,16 @@ test('delayed bodies, same-owner relogin and stale readers cannot cross a worksp
   const sample = trial.value.state.records.find(record => record.id === trial.value.recordId); assert.equal(sample.text, readingRecord); assert.equal(sample.synthetic, true);
   const thread = trial.value.state.threads.find(thread => thread.id === trial.value.threadId); assert.equal(thread.originalText, readingRecord);
   assert.equal(records.filter(record => record.text === 'Old workspace request must not be saved.').length, 0);
+  const tormie=await waitState(s=>s.agents.some(a=>a.id==='tormie'&&a.accountSetup?.status==='ready'));
+  const reads=spaceReads;
+  blockExample=true;memory=[{id:'m',enabled:true}];
+  const example=await request('agents/tormie/try',{},tormie.account);
+  assert.equal(example.status,200);
+  try{await waitState(s=>s.runs.find(r=>r.id===example.value.runId)?.status==='failed');}finally{release();}
+  assert.equal(generated,0);assert.ok(spaceReads>reads);
+  const acknowledged=await waitState(s=>s.records.find(r=>r.id===example.value.recordId)?.syncState==='synced');
+  assert.ok(acknowledged.records.find(r=>r.id===example.value.recordId).localDemo);
+  assert.equal(records.filter(r=>r.id===example.value.recordId).length,1);
+  assert.match(acknowledged.runs.find(r=>r.id===example.value.runId).error,/without saved Memory/);
+
 });

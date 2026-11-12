@@ -114,7 +114,8 @@ test('feedback freezes its original source, skips AI when unavailable and never 
   const run = f.store.transaction(() => f.service.insert(f.user.id, { kind: 'feedback', record_id: record.id }));
   f.store.updateRecord(f.user.id, record.id, { text: 'Later synthetic words.', expected_version: 1 }, 'later');
   f.service.start(); await until(() => f.service.get(f.user.id, run.id).status === 'complete');
-  const messages = f.store.listMessages(f.user.id, {}).messages;
+  assert.equal(f.store.listMessages(f.user.id, {}).messages.length, 0);
+  const messages = f.store.listMessages(f.user.id, {conversation_id:run.conversation_id}).messages;
   assert.equal(messages.length, 1); assert.equal(messages[0].role, 'assistant'); assert.equal(messages[0].sources[0].version, 1);
   const unavailable = fixture(t, async () => { throw new Error('must not dispatch'); }, { enabled: false });
   assert.equal(unavailable.enqueue().status, 'failed');

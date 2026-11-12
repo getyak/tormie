@@ -29,7 +29,7 @@ test('card workspace gives navigation, search and capture a stable place before 
   assert.equal(await page.locator('[data-card-nav="records"]').getAttribute('aria-current'), 'page');
   assert.equal(await page.getByRole('heading', { name: 'All records', exact: true }).isVisible(), false);
   assert.equal(await page.locator('#recordSearch').isVisible(), true);
-  assert.equal(await page.locator('#searchRecordsButton').isVisible(), false);
+  assert.equal(await page.locator('#searchRecordsButton').isVisible(), true);
   assert.equal(await page.locator('[data-record].card-record').count(), 8);
   assert.equal(await page.locator('[data-record] .record-time-button, [data-record] [data-reference]').count(), 0);
   assert.equal(await page.locator('[data-record] .card-record-time').count(), 8);

@@ -1,3 +1,6 @@
+import {compactSources} from './conversation-evidence.mjs';
+import {unique} from '../packages/conversation-tools/contract.mjs';
+import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,validateID,sha} from './store.mjs';
 
@@ -44,39 +47,64 @@ export class RemoteAgentChat {
   if(input.analyze_images===true)fail(400,'remote_text_only','Mac conversations currently accept text and quoted references.');
   if(typeof input.text!=='string'||Buffer.byteLength(input.text)>8000)fail(400,'invalid_message','Keep this Mac message within 8,000 bytes.');
   if(!Array.isArray(input.sources||[])||(input.sources||[]).some(ref=>!ref||typeof ref.quote!=='string'||ref.purpose==='attachment'))fail(400,'remote_quote_required','Select an explicit text quote for this Mac Agent.');
-  const sources=this.store.validateSources(user,input.sources||[]).map(ref=>{
+  const contexts=this.agents.contexts;
+  const owned=Object.hasOwn(input,'card_context')?contexts.card(user,input.agent_id,input.card_context,'card',input.text.trim().split('\n')[0].slice(0,80)||'Card discussion',input.sources):contexts.get(user,this.agents.conversation(user,input.agent_id,input.conversation_id).id);
+  const state=contexts.state(user,owned.id);
+  if(Object.hasOwn(input,'context_revision'))contexts.checkRevision(input.context_revision,state.revision);
+  const sources=this.store.validateSources(user,contexts.sendSources(user,owned,input.sources||[])).map(ref=>{
    if(typeof ref.quote!=='string'||Buffer.byteLength(ref.quote)>16000)fail(400,'remote_quote_required','Select a bounded text quote for this Mac Agent.');
    return excerpt(ref);
   });
   if(sources.length>20||Buffer.byteLength(JSON.stringify(sources))>32000)fail(400,'invalid_sources','Select fewer quoted sources.');
-  const conversation=this.agents.conversation(user,input.agent_id,input.conversation_id);
+  const conversation=owned;
   this.agents.assertConversationIdle(user,conversation.id);
-  const history=this.history(user,conversation.id);
-  const message=this.store.insertMessage(user,{...input,conversation_id:conversation.id,sources});
+  const admitted={context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations,
+   conversation_tool_grant:this.runs.conversationTools.snapshot(user,input.agent_id),daily_feedback_filter:conversation.is_primary===1};
+  const history=this.history(user,conversation.id,null,admitted);
+  const reply=input.reply_to_message_id?this.runs.conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,undefined,admitted):null;
+  if(reply){
+   const quoted=this.runs.conversationTools.evidence.message(user,input.reply_to_message_id);
+   history.push({role:quoted.role,text:replyExcerpt(quoted.text),kind:'referenced_message',message_id:quoted.id,sources:reply.evidence.sources.map(ref=>({...ref,quote:''}))});
+   this.inherit(admitted,reply.evidence);admitted.reply_to_message_id=quoted.id;
+  }
+  const message=this.store.insertMessage(user,{...input,conversation_id:conversation.id,sources},'user',reply);
   const id=randomUUID(),runID=randomUUID(),stamp=this.stamp();
   const payload={transport:'chat',prompt:message.text,sources,history};
   const admittedSources=[...sources,...history.flatMap(message=>message.sources||[])];
   const messageSequence=Number(this.store.db.prepare('SELECT rowid AS seq FROM messages WHERE id=? AND user_id=?').get(message.id,user).seq);
-  const runInput={message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,remote_task_id:id,sources,tool_session_hash:session,...(this.tools?{remote_tool_grant:this.tools.freeze(user,input.agent_id,admittedSources)}:{})};
+  const runInput={...admitted,message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,remote_task_id:id,sources,tool_session_hash:session,...(this.tools?{remote_tool_grant:this.tools.freeze(user,input.agent_id,admittedSources)}:{})};
   this.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,'waiting_for_agent',?,?)").run(runID,user,conversation.id,JSON.stringify(runInput),stamp,stamp);
   this.store.db.prepare("INSERT INTO remote_chat_tasks(id,user_id,session_hash,host_id,local_agent_id,revision,agent_id,run_id,payload,status,deadline_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)").run(id,user,session,binding.host_id,binding.local_agent_id,contact.revision,input.agent_id,runID,JSON.stringify(payload),this.now()+300000,stamp);
-  const run=this.runs.get(user,runID);this.store.event(user,'run',runID,run);return {message,run};
+  const run=this.runs.get(user,runID);this.store.event(user,'run',runID,run);return {conversation:owned,message,run};
  }
- history(user,conversationID,run=null){
+ inherit(input,evidence){
+  input.context_sources=compactSources([...(input.context_sources||[]),...evidence.sources]);
+  input.history_sources=compactSources([...(input.history_sources||[]),...evidence.sources]);
+  input.memory_manifest=unique([...(input.memory_manifest||[]),...evidence.memory]);
+  input.conversation_sources=unique([...(input.conversation_sources||[]),...evidence.history]);
+  input.context_requires_space=!!input.context_requires_space||evidence.requiresSpace;
+ }
+ history(user,conversationID,run=null,admission=null){
   let messages;
+  const input=run?JSON.parse(run.input):admission||{...this.agents.contexts.state(user,conversationID)};
   if(run){
-   const input=JSON.parse(run.input),scope=this.runs.historyScope(run,input);
+   const scope=this.runs.historyScope(run,input);
    messages=this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id!=? ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC LIMIT 20').all(...scope.args,input.message_id).reverse().map(row=>this.store.message(row));
   }else messages=this.store.listMessages(user,{conversation_id:conversationID,limit:20}).messages;
-  const history=messages.map(({role,text,sources=[],agent_id,agent_name})=>{
+  const history=messages.flatMap(message=>{
+   const evidence=this.runs.eligibleHistory({user_id:user,conversation_id:conversationID},input,message);
+   if(!evidence)return [];
+   const {role,text,agent_id,agent_name}=message,sources=compactSources([...(message.sources||[]),...evidence.sources]).map(ref=>({...ref,quote:(message.sources||[]).find(item=>item.record_id===ref.record_id&&item.version===ref.version&&item.coordinate===ref.coordinate)?.quote||''}));
+   this.inherit(input,evidence);
    const quotes=[];
    for(const ref of sources){
     if(typeof ref.quote!=='string'||Buffer.byteLength(ref.quote)>16000)continue;
     try{quotes.push(excerpt(this.store.validateSources(user,[ref])[0]));}catch{/* A removed historical source grants no new context. */}
    }
-   return {role,text,...(quotes.length?{sources:quotes}:{}),...(role==='assistant'?{agent_id:agent_id||null,agent_name:agent_name||'Assistant'}:{})};
+   return [{role,text,...(quotes.length?{sources:quotes}:{}),...(role==='assistant'?{agent_id:agent_id||null,agent_name:agent_name||'Assistant'}:{})}];
   });
   while(Buffer.byteLength(JSON.stringify(history))>32000)history.shift();
+  if(run)this.store.db.prepare('UPDATE runs SET input=? WHERE user_id=? AND id=?').run(JSON.stringify(input),user,run.id);
   return history;
  }
  task(user,id){validateID(id);const row=this.store.db.prepare('SELECT * FROM remote_chat_tasks WHERE user_id=? AND id=?').get(user,id);if(!row)fail(404,'not_found','Mac chat request not found.');return row;}
@@ -84,7 +112,8 @@ export class RemoteAgentChat {
   this.hosts.session(row.user_id,row.session_hash);
   const contact=this.contact(row.user_id,{host_id:row.host_id,local_agent_id:row.local_agent_id});
   if(!contact||!['online','busy'].includes(contact.status)||contact.revision!==row.revision)fail(409,'remote_agent_changed','This Mac Agent is offline or its setup changed.');
-  const payload=JSON.parse(row.payload);
+  const payload=JSON.parse(row.payload),run=this.runs.owned(row.user_id,row.run_id);
+  this.runs.sources(run,JSON.parse(run.input));
   this.store.validateSources(row.user_id,payload.sources);
   for(const message of payload.history)this.store.validateSources(row.user_id,message.sources||[]);
  }

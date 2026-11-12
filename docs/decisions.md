@@ -24,6 +24,12 @@ The owner requested one device/presence/sign-in page and explicitly selected Web
 
 The owner authorized user-added MCP services, one account connection with independent Tormie/Pi tool grants, and Gmail reading, note-based replies, drafts and sending after confirmation. The implementation keeps credentials in the shared connection broker and preserves separate Agent permissions. Gmail sending always uses a single-use persisted review of the complete message; drafts remain a separate action. Reconnecting a different mailbox requires a new connection and fresh grants. Source originals remain unchanged. See [implementation and actual acceptance boundaries](shared-mcp-gmail-2026-11-11.md); real Google consent, service deployment and distribution are separate evidence.
 
+## 2026-11-12 — Card discussions and access to other conversations
+
+Notes and Conversations are the shared reading destinations. The combined Mac shell retains the owner-selected quiet Notes/Tags rail and opens Conversations and assistant administration through More. Saving a note can request a short response on that note. Discuss opens its exact original version as a draft. The first human Send establishes an independent conversation. The daily conversation retains its identity. Inspecting, archiving or reopening a discussion never requests another reply.
+
+An Agent can retrieve other owned conversations through specifically granted history tools. Its ordinary prompt receives the selected context, then bounded results from approved operations. Each excerpt carries its origin and evidence dependencies. Shared and local Pi histories retain separate identities, search boundaries and grants. See [the API contract](api-v1.md) and [the local delivery record](card-sessions-2026-11-12.md).
+
 ## 2026-11-11 — Continuous Mac note browsing
 
 The owner requested automatic continuation instead of the Earlier notes button, with no noticeable break in reading. The Mac feed now starts the next page about one viewport before the end, preserving the visible original, mounted media and writing draft. Ordinary notes, search and service-backed tag scopes use the same continuation trigger. Failed pages wait for deliberate retry; retired searches and accounts cannot admit late results. See [implementation and actual verification](macos-continuous-notes-2026-11-11.md). This local Mac delivery does not claim a Web, iOS or shared-service deployment.

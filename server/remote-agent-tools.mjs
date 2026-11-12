@@ -51,6 +51,7 @@ export class RemoteAgentTools{
   for(const ref of unique.values()){
    const checked=this.store.validateSources(row.user_id,[ref])[0];if(ref.source_hash&&checked.source_hash!==ref.source_hash)fail(409,'source_hash_mismatch','The inspected source version changed.');
   }
+  this.runs.requireAllowed(context.input,[...unique.values()],context.input.conversation_sources);
   return {refs:[...unique.values()],retrieved:calls.some(call=>readNames.has(call.name))};
  }
  discover(user,session,hostID,id,payload){
@@ -71,11 +72,12 @@ export class RemoteAgentTools{
   if(this.store.db.prepare('SELECT count(*) n FROM remote_agent_tool_calls WHERE user_id=? AND task_id=?').get(user,id).n>=12)fail(429,'remote_tool_limit','This conversation reached its bounded tool-call limit.');
   if(payload.name==='tormie_agents_list'&&Object.keys(payload.arguments).length)fail(400,'invalid_remote_tool','Agent discovery takes no arguments.');
   const policy=payload.name==='tormie_agents_list'?null:this.cardTools.toolPolicy(user,row.agent_id,payload.name,grant);
+  if(readNames.has(payload.name))this.runs.requireAllowed(context.input,this.cardTools.retainedSources(user,payload.arguments),context.input.conversation_sources);
   this.store.db.prepare("INSERT INTO remote_agent_tool_calls VALUES(?,?,?,?,?,'executing',NULL,?)").run(user,id,payload.call_id,payload.name,hash,new Date().toISOString());
   try{
    const result=payload.name==='tormie_agents_list'?{agents:this.agentTools.list(user,row.agent_id)}:await this.cardTools.invokeTool({user,agent:row.agent_id,name:payload.name,arguments:payload.arguments,frozen:grant,expected_generation:policy.generation,expected_schema_hash:policy.schema_hash,key:'remote:'+id+':'+payload.call_id,runId:row.run_id,approved:false});
    context=this.authorize(user,session,hostID,id,payload,['lease_id','call_id','name','arguments']);
-   if(readNames.has(payload.name))this.cardTools.validateEvidence(user,row.agent_id,grant,result);
+   if(readNames.has(payload.name)){this.cardTools.validateEvidence(user,row.agent_id,grant,result);this.runs.requireAllowed(context.input,references(result),context.input.conversation_sources);}
    if(Buffer.byteLength(JSON.stringify(result))>24000)fail(413,'remote_tool_result_limit','This tool result exceeds the remote handoff budget. Narrow the request.');
    if(new Set([...this.evidence(context).refs,...references(result)].map(identity)).size>100)fail(413,'remote_evidence_limit','This turn reached its exact-source budget.');
    this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='complete',result=? WHERE user_id=? AND task_id=? AND call_id=?").run(JSON.stringify(result),user,id,payload.call_id);

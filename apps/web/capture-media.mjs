@@ -52,7 +52,13 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     persistQueue = task;
     await task;
   }
-  async function selectFiles(files) {
+  const selecting=new Set();
+  function selectFiles(files) {
+    const task=retainFiles(files);selecting.add(task);
+    return task.finally(()=>selecting.delete(task));
+  }
+  async function settle(){await Promise.all([...selecting]);await persistQueue;}
+  async function retainFiles(files) {
     if (!refreshIdentity()) return fail(problem('draft_identity', 'Sign in before selecting original files.'));
     const bound = identity, generation = epoch;
     const selected = Array.from(files || []);
@@ -288,7 +294,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   }
   function mount(element) { if (!element?.replaceChildren) throw new TypeError('Capture needs a mount element.'); root = element; refreshIdentity(); render(); return api; }
   function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); disposed = true; root?.replaceChildren(); root = null; items = []; }
-  const api = { mount, attachments, selectFiles, startRecording, stopRecording, clear, restore, dispose, remove, cancelRecording, refreshIdentity,
+  const api = { mount, settle, attachments, selectFiles, startRecording, stopRecording, clear, restore, dispose, remove, cancelRecording, refreshIdentity,
     upload: itemId => processOriginal(itemId, 'upload'),
     transcribe: (itemId, options) => processOriginal(itemId, 'transcribe', options), transcribeSaved };
   return api;

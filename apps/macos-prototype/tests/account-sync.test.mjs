@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { AccountSync, normalizeRecord } from '../account-sync.mjs';
+import { AccountSync, normalizeRecord, mergeRemoteRecord } from '../account-sync.mjs';
 import { ServiceError } from '../service-transport.mjs';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
@@ -285,4 +285,13 @@ test('same-version voice progress updates without a stale page rolling it back',
  const base={id,user_id:user,text:'Synthetic caption',version:2,kind:'audio',created_at:'2026-11-11T00:00:00Z',voice_processing:{id:'synthetic-job',status:'queued',updated_at:'2026-11-11T00:00:01Z'}};
  const store={data:{owner:{id:user},records:[],outbox:[]}};mergeRemoteRecord(store,base,1);mergeRemoteRecord(store,{...base,voice_processing:{...base.voice_processing,status:'processing',updated_at:'2026-11-11T00:00:02Z'}},2);
  assert.equal(store.data.records[0].voice_processing.status,'processing');mergeRemoteRecord(store,base);assert.equal(store.data.records[0].voice_processing.status,'processing');assert.equal(store.data.records[0].version,2);assert.equal(store.data.records[0].versions.length,0);mergeRemoteRecord(store,{...base,voice_processing:{...base.voice_processing,status:'failed',updated_at:'2026-11-11T00:00:03Z'}},3);mergeRemoteRecord(store,{...base,voice_processing:{...base.voice_processing,status:'processing',updated_at:'2026-11-11T00:00:03Z'}});assert.equal(store.data.records[0].voice_processing.status,'failed');
+});
+
+test('local Try provenance survives cloud replacements and is never inferred from another synced example',()=>{
+ const local=randomUUID(),synced=randomUUID(),store={data:{records:[{id:local,text:'Local trial',version:1,localDemo:true,synthetic:true,cloud:true,syncState:'pending'}]}};
+ const source={text:'Example',version:1,meta:{source:'macos-example'},captured_at:new Date().toISOString()};
+ mergeRemoteRecord(store,{...source,id:local});mergeRemoteRecord(store,{...source,id:local,version:2});
+ mergeRemoteRecord(store,{...source,id:synced,localDemo:true});
+ assert.equal(store.data.records[0].id,local);assert.equal(store.data.records[0].localDemo,true);assert.equal(store.data.records[0].syncState,'synced');
+ assert.equal(store.data.records[1].id,synced);assert.equal(store.data.records[1].synthetic,true);assert.equal(store.data.records[1].localDemo,undefined);
 });

@@ -10,7 +10,7 @@ import { noteDocument, conversationDocument } from './share-core.mjs';
 export function sharedWorkspaceAvailable(config={}){const c=config.capabilities||{};if(Object.hasOwn(c,'shared_workspace'))return c.shared_workspace===true;return config.auth?.identity_policy==='email-scoped-v1'&&c.agent_module===true&&c.agent_space===true&&c.identity_context===true&&c.record_tags===true;}
 
 const stamp=value=>value?JSON.stringify([value.origin,value.userId,value.generation]):'';
-export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSaved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError=()=>{}}) {
+export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSaved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onNotes,onError=()=>{}}) {
   const getIdentity=()=>{const state=getState();return state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null;};
   const request=async(path,options={})=>{
     const identity=getIdentity(),snapshot=stamp(identity),expected=options.identity;
@@ -44,7 +44,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
   };
   const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity})});
   const availableCaptions=()=>getState().config?.voice?.live_captions===true?{...liveCaptions,enabled:true}:null;
-  const desktop=createDesktopWorkspace({request,getIdentity,drafts,sharing,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'web',
+  const desktop=createDesktopWorkspace({request,getIdentity,drafts,sharing,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onNotes,onError,linkProvider,source:'web',
     liveCaptions:()=>availableCaptions(),capabilities:()=>({...getState().config?.capabilities,liveCaptions:availableCaptions()}),openExternal:url=>window.open(url,'_blank','noopener,noreferrer')});
   return {
     voiceDrafts:drafts,
@@ -52,8 +52,8 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
     async restoreWritingDraft(){const owner=stamp(getIdentity());if(!owner)return null;const value=await drafts.read('desktop-inline-record');if(owner!==stamp(getIdentity()))return null;if(value?.key)writingLease={...value,owner};return value;},
     async recoverCardDrafts(){const owner=stamp(getIdentity()),records=[];for(const key of await drafts.keys('account-record-edit:')){const id=key.slice('account-record-edit:'.length);if(!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id))continue;const value=await drafts.read(key);if(stamp(getIdentity())!==owner)throw new Error('The account changed.');if(typeof value?.text==='string'&&Number.isSafeInteger(value.expectedVersion)&&value.expectedVersion>0)records.push({id,text:value.text,version:value.expectedVersion,inlineUnavailable:true});}return records;},
     cardEdits:{read:key=>drafts.read(key),save:(key,value)=>drafts.save(key,value),remove:(key,options)=>drafts.remove(key,options)},
-    open:(kind,detail)=>desktop.open(kind,detail),
-    async reference(source){const identity=structuredClone(getIdentity());if(!identity)return;const conversation=await desktop.open('conversation');if(stamp(identity)===stamp(getIdentity()))await conversation?.reference(source,{identity});},
+    open:(kind,detail)=>desktop.open(kind,detail),close:()=>desktop.close(),
+    reference:source=>desktop.reference(source),
     shareNote:sharing.shareNote,shareMessages:sharing.shareMessages,
     async prepareBoundary(){await desktop.close();},
     async flush(){await backgroundDelivery.flush();},

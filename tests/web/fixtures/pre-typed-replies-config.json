@@ -1,0 +1,52 @@
+{
+  "product": "Tormie",
+  "api_version": "1",
+  "voice": {
+    "provider": "whisper",
+    "record_transcript": true,
+    "live_captions": false
+  },
+  "auth": {
+    "mode": "server",
+    "providers": {
+      "email": true,
+      "google": false,
+      "apple": false
+    },
+    "identity_linking": true,
+    "native_identity_linking": true,
+    "identity_policy": "email-scoped-v1"
+  },
+  "capabilities": {
+    "conversation_contexts": true,
+    "conversation_context_management": true,
+    "conversation_tools": true,
+    "voice_jobs": true,
+    "voice_waveforms": true,
+    "record_deletion": true,
+    "capture_context": true,
+    "shared_workspace": true,
+    "message_reactions": true,
+    "agent_space": true,
+    "agent_module": true,
+    "scheduled_tasks": true,
+    "identity_context": true,
+    "record_tags": true,
+    "chat_tools": true,
+    "card_tools": true,
+    "onboarding": true,
+    "mcp_connections": true,
+    "chat_media": true,
+    "ai": true,
+    "vision": false,
+    "voice": false,
+    "sync": true
+  },
+  "limits": {
+    "record_page": 100,
+    "message_page": 100
+  },
+  "privacy": {
+    "imported_history_ai": false
+  }
+}

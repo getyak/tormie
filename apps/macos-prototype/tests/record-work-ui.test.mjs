@@ -344,6 +344,8 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: the card menu insp
 for(const engine of [chromium,webkit])test(`${engine.name()}: long sidebar content scrolls independently while account actions remain reachable in short and narrow windows`,async t=>{
  const {page,state,errors,mutations}=await fixture(t,engine);
  state.account.email='synthetic-layout-workspace@example.invalid';
+ // Simulate an expanded long filter. Agent contacts now live under assistant settings.
+ await page.addStyleTag({content:'.sidebar-scroll::after{content:"";display:block;height:1200px;flex:none}'});
  state.agents.push(...Array.from({length:24},(_,index)=>({id:'layout-'+index,name:'Synthetic reading and writing companion '+index,kind:'pi',enabled:true,revision:1,tags:[]})));
  await page.evaluate(next=>window.emitSyntheticState(next),state);
  const editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained layout draft.');

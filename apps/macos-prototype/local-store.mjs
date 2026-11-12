@@ -27,6 +27,12 @@ export class LocalStore {
     }
     this.indexCaptureReceipts();
     cleanupLocalTrash(this);
+    // Earlier clients saved drafts without their runtime generation. After a reset their origin cannot be inferred.
+    for(const thread of this.data.threads){
+      if(thread.runtimeGeneration>0&&thread.replyDraft&&thread.replyDraft.generation===undefined){
+        (thread.unboundReplyDrafts||=[]).push(thread.replyDraft);delete thread.replyDraft;
+      }
+    }
     initializeCapabilities(this);
     for (const run of this.data.runs) for (const request of run.toolRequests || []) { if (request.status === 'dispatching') request.status = 'uncertain'; else if (['awaiting_approval', 'approved'].includes(request.status)) request.status = 'interrupted'; }
     this.save();
@@ -55,7 +61,11 @@ export class LocalStore {
       localPrototype: true, host, library: publicLibrary(this), preferences:readPreferences(this.data.preferences),
       agents: this.data.agents.map(({ skillPaths, ...agent }) => ({ ...agent, skills: agent.kind === 'tormie' ? (agent.accountSetup?.skills || []).filter(x => x.enabled).map(x => x.name) : agentAbilities(this, agent).skills.filter(x => x.enabled).map(x => x.name), abilities: agentAbilities(this, agent), skillCount: agent.kind === 'tormie' ? (agent.accountSetup?.skills || []).filter(x => x.enabled).length : agent.capabilities?.skills.filter(x => x.enabled).length ?? skillPaths?.length ?? 0 })),
       recordsRevision: this.recordsRevision, records: records.slice(0, 80), recordsTotal: records.length, hasMoreRecords: records.length > 80,
-      threads: this.data.threads.map(({ sessionFile, profile, ...thread }) => ({...thread,requiresNewConversation:Boolean(profile?.skillPaths?.length&&!profile.capabilitySnapshot)})),
+      threads: this.data.threads.map(({ sessionFile, previousSessions, unboundReplyDrafts, profile, ...thread }) => {
+        const earlier=previousSessions?.findLast(session=>session.replyDraft?.text);
+        const prior=earlier?{...earlier.replyDraft,generation:earlier.generation}:unboundReplyDrafts?.at(-1);
+        return {...thread,...(prior?{earlierReplyDraft:prior}:{}),requiresNewConversation:Boolean(profile?.skillPaths?.length&&!profile.capabilitySnapshot)};
+      }),
       runs: this.data.runs.map(({ profile, ...run }) => ({ ...run, agentRevision: run.agentRevision ?? profile?.revision, model: profile ? { provider: profile.provider, id: profile.model } : undefined,
         artifacts: (run.artifacts || []).map(({ localPath, previewPath, ...artifact }) => artifact)
       }))
