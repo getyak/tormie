@@ -58,7 +58,8 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   assert.equal(await page.locator('#captureForm #recordSearch').count(),0);
   assert.equal(await page.locator('#saveCapture').innerText(),'Save');
   await screenshot('notes');
-  const discuss=async id=>{await page.locator('[data-card-menu="'+id+'"]').click();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await page.getByLabel('Message',{exact:true}).waitFor();};
+  const composerReady=async()=>{await page.getByLabel('Message',{exact:true}).waitFor();await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));};
+  const discuss=async id=>{await page.locator('[data-card-menu="'+id+'"]').click();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await composerReady();};
   const back=async()=>{await page.getByRole('button',{name:'Back to note',exact:true}).click();await page.locator('.card-discussion-pane').waitFor({state:'detached',timeout:4500}).catch(async error=>{throw Error(error.message+' · '+await page.locator('.card-discussion-pane').innerText());});};
   const message=page.getByLabel('Message',{exact:true});
   await discuss(record.id);await message.fill('First draft');await screenshot('card-draft');await back();
@@ -86,7 +87,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   assert.equal((await readContext()).context.sources.length,0);
   await back();await discuss(second.id);assert.equal(await message.inputValue(),'Second draft');await page.locator('.conversation-media').getByText('synthetic.txt',{exact:true}).waitFor();await back();
   const sidebar=page.locator('[data-card-nav=conversation]');
-  const globalChat=async()=>{if(!await sidebar.isVisible())await page.locator('#sidebar-toggle').click();await sidebar.click();await message.waitFor();};
+  const globalChat=async()=>{if(!await sidebar.isVisible())await page.locator('#sidebar-toggle').click();await sidebar.click();await composerReady();assert.equal(await page.locator('#sidebar-scrim').isVisible(),false,'entering Conversations dismisses the navigation drawer');};
   const notes=async()=>{const local=page.locator('.desktop-workspace-heading [data-workspace-page=records]');await (await local.isVisible()?local:page.locator('[data-card-nav=records]')).click();await page.locator('.web-conversations-page').waitFor({state:'detached'});};
   const showList=async()=>{const shelf=page.locator('.conversation-directory');if(!await shelf.evaluate(node=>node.open))await shelf.locator('summary').click();};
   await globalChat();await page.getByRole('heading',{name:'With Tormie'}).waitFor();await showList();
@@ -107,7 +108,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await page.getByText('Based on an earlier version',{exact:true}).waitFor();await page.getByRole('button',{name:'View source',exact:true}).click();
   await page.locator('.discussion-inspection').getByText('Synthetic field observation',{exact:true}).waitFor();assert.equal(providerCalls,1);
   if(process.env.TORMIE_CARD_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,'discussion-'+name+'.png')});
-  await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();assert.equal(await message.inputValue(),'');
+  await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();assert.equal(await message.inputValue(),'');
   await notes();
   const requested=new Promise(resolve=>started=resolve);holdResponse=new Promise(resolve=>releaseHeld=resolve);failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
   await requested;
@@ -151,10 +152,10 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await back();
   const updateSpace=changes=>{const previous=app.agents.spaces.get(owner);return app.agents.spaces.save(owner,{...previous,...changes,expected_version:previous.version},randomUUID());};
   updateSpace({prompt:'Updated instruction'});
-  await discuss(second.id);await page.getByRole('button',{name:'Use updated settings'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await message.fill('Updated settings draft');await back();
+  await discuss(second.id);await page.getByRole('button',{name:'Use updated settings'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();await message.fill('Updated settings draft');await back();
   updateSpace({memory:[{id:randomUUID(),enabled:true,title:'Synthetic',text:'Memory-only revision'}]});
-  await discuss(second.id);assert.equal(await message.inputValue(),'Second draft');await page.getByRole('button',{name:'Use updated settings'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();assert.equal(await message.inputValue(),'Updated settings draft');await back();
-  updateSpace({prompt:'Another material instruction'});await discuss(second.id);await page.getByRole('button',{name:'Use updated settings'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();assert.equal(await message.inputValue(),'');await back();
+  await discuss(second.id);assert.equal(await message.inputValue(),'Second draft');await page.getByRole('button',{name:'Use updated settings'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();assert.equal(await message.inputValue(),'Updated settings draft');await back();
+  updateSpace({prompt:'Another material instruction'});await discuss(second.id);await page.getByRole('button',{name:'Use updated settings'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();assert.equal(await message.inputValue(),'');await back();
   assert.equal((await listing()).conversations.filter(c=>c.kind==='card').length,2);
   const nextOwner=app.store.createUser('other-card@example.invalid','synthetic-password').id;
   await page.context().clearCookies();
@@ -372,7 +373,7 @@ test('previous service keeps an unsupported Reply draft and exact audio Retry ma
  await page.route('**/api/v1/config',route=>route.fulfill({json:previous}));
  page.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(new URL(r.url()).pathname);});
  await page.reload();await page.locator('[data-card-nav=conversation]').click();
- const target=page.locator('[data-message-id="'+daily.id+'"]');await target.locator('summary').first().click();await target.getByRole('button',{name:'Reply',exact:true}).click();
+ const target=page.locator('[data-account-messages] [data-message-id="'+daily.id+'"]');await target.locator('summary').first().click();await target.getByRole('button',{name:'Reply',exact:true}).click();
  await f.msg.fill('Keep the exact selection');await page.getByRole('button',{name:'Send',exact:true}).click();
  await page.getByText('This service cannot save a reply to this message. Your words and quote are kept in this draft.',{exact:true}).waitFor();
  await page.getByLabel('Ask Tormie to reply').uncheck();await page.getByRole('button',{name:'Send',exact:true}).click();

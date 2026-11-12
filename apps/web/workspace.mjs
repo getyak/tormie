@@ -563,7 +563,13 @@ function attachSharedEntrances() {
     const entrance = $(selector);
     if (!entrance || entrance.dataset.sharedEntrance === 'true') continue;
     entrance.dataset.sharedEntrance = 'true';
-    entrance.addEventListener('click', event => { event.preventDefault(); event.stopImmediatePropagation(); void openCommonWorkspace(page); }, true);
+    entrance.addEventListener('click', event => {
+      event.preventDefault(); event.stopImmediatePropagation();
+      // This capture listener owns the route before the sidebar's bubbling
+      // navigation handler. Retire its drawer/scrim at that same boundary.
+      if(entrance.closest('.sidebar'))cardWorkspace?.sidebar.dismiss();
+      void openCommonWorkspace(page);
+    }, true);
   }
   const searchButton=$('#searchRecordsButton');
   if(searchButton && !searchButton.dataset.sharedSearch){

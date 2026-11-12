@@ -490,6 +490,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       renderMessages();renderContexts();renderDelivery([]);announce('Opening Agent conversation…');
     }
     if(!bound){announce('Sign in to open your conversation.');return;}
+    // Agent discovery can yield before the owner-bound draft is restored.
+    // Keep provisional empty fields read-only until that restoration settles.
+    if(!restoration){ui.fields.disabled=true;ui.input.disabled=true;ui.send.disabled=true;}
     opened=true;updateAgentIdentity();
     if(shared()&&!conversationID){try{const result=await call('/conversation');if(!UUID.test(result.conversation?.id||''))throw problem('conversation_missing','The shared conversation is unavailable.');conversationID=result.conversation.id;if(!suppliedMedia){capture.dispose();capture=makeCapture();capture.mount(ui.media);}}catch(error){if(current())announce(error.message,true);return;}}
     const owner=bound,token=epoch;
