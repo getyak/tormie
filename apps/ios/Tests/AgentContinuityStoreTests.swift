@@ -21,7 +21,7 @@ NAMES={'tormie':'Tormie',A:'Synthetic Alpha',B:'Synthetic Beta',C:'Unavailable'}
 HISTORY={a:[dict(id=str(uuid.uuid4()),conversation_id=c,agent_id=a,role='assistant',text='Synthetic history '+NAMES[a],sources=[],created_at='2026-11-11T00:00:00Z',status='complete')] for a,c in IDS.items()}
 selection=threading.Event();selection_release=threading.Event();send=threading.Event();send_release=threading.Event();primary_fetch=threading.Event();primary_release=threading.Event();hold_selection=False;hold_send=False;hold_primary=False;mode='partial';sent=[];runs={};changes=[];decisions=0;message_status=200
 beta_history=threading.Event();beta_release=threading.Event();hold_beta=False;beta_status=200;beta_send_status=200;sync_reads=0
-remote_status=None;directory_status=200
+remote_status=None;directory_status=200;shared_config=False;hold_config=False;config_started=threading.Event();config_release=threading.Event()
 def run_value(run):
  r=dict(run);r['status']='running' if mode=='partial' else ('awaiting_approval' if mode=='approval' else mode);r['partial_text']='Synthetic partial '+r['agent_id']
  if mode=='approval':r['tool_requests']=[dict(id='99999999-9999-4999-8999-999999999999',connection_id='synthetic-connection',service='Synthetic service',tool='synthetic.lookup',arguments={},status='awaiting_approval')]
@@ -38,8 +38,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
   try:self.wfile.write(raw)
   except BrokenPipeError:pass
  def do_GET(self):
-  global hold_selection,hold_send,hold_primary,mode,message_status,hold_beta,beta_status,beta_send_status,sync_reads,remote_status,directory_status
+  global hold_selection,hold_send,hold_primary,mode,message_status,hold_beta,beta_status,beta_send_status,sync_reads,remote_status,directory_status,shared_config,hold_config
   u=urllib.parse.urlsplit(self.path);q=urllib.parse.parse_qs(u.query);p=u.path
+  if p=='/qa/config':shared_config=q.get('value',['false'])[0]=='true';return self.reply({})
+  if p=='/qa/hold-config':hold_config=True;config_started.clear();config_release.clear();return self.reply({})
+  if p=='/qa/release-config':hold_config=False;config_release.set();return self.reply({})
+  if p=='/qa/rename':NAMES[q['agent'][0]]=q['name'][0];return self.reply({})
   if p=='/qa/remote':remote_status=q.get('status',['online'])[0];directory_status=int(q.get('directory',['200'])[0]);return self.reply({})
   if p=='/qa/hold-selection':hold_selection=True;selection.clear();selection_release.clear();return self.reply({})
   if p=='/qa/release-selection':hold_selection=False;selection_release.set();return self.reply({})
@@ -56,7 +60,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
    return self.reply({})
   if p=='/qa/message-status':message_status=int(q.get('value',['200'])[0]);return self.reply({})
   if p=='/qa/mode':mode=q.get('value',['partial'])[0];return self.reply({})
-  if p=='/qa/state':return self.reply(dict(beta_started=beta_history.is_set(),sync_reads=sync_reads,selection_started=selection.is_set(),send_started=send.is_set(),primary_started=primary_fetch.is_set(),sent=sent,decisions=decisions))
+  if p=='/qa/state':return self.reply(dict(config_started=config_started.is_set(),beta_started=beta_history.is_set(),sync_reads=sync_reads,selection_started=selection.is_set(),send_started=send.is_set(),primary_started=primary_fetch.is_set(),sent=sent,decisions=decisions))
   if p=='/qa/publish':
    for a in [A,B]:
     m=dict(id=str(uuid.uuid4()),conversation_id=IDS[a],agent_id=a,role='assistant',text='Synthetic synced '+NAMES[a],sources=[],created_at='2026-11-11T00:04:00Z',status='complete');HISTORY[a].append(m);changes.append(dict(seq=len(changes)+1,entity='message',id=m['id'],operation='upsert',data=m))
@@ -87,7 +91,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if p.startswith('/api/v1/runs/'):return self.reply({'run':run_value(runs[p.split('/')[-1]])})
   if p=='/api/v1/sync':
    sync_reads+=1;cursor=int(q.get('cursor',['0'])[0]);return self.reply(dict(changes=changes[cursor:],cursor=str(len(changes)),has_more=False))
-  if p=='/api/v1/config':return self.reply(dict(auth=dict(mode='synthetic-loopback',providers={}),capabilities=dict(ai=False,voice=False,sync=True)))
+  if p=='/api/v1/config':
+   if hold_config:config_started.set();config_release.wait(10)
+   return self.reply(dict(auth=dict(mode='synthetic-loopback',providers={}),capabilities=dict(ai=False,voice=False,sync=True,shared_agent_conversation=shared_config)))
   if p=='/api/v1/auth/session':return self.reply({'user':{'id':'12345678-1234-4234-8234-123456789012','email':'synthetic@example.test'}})
   if p=='/api/v1/records':return self.reply(dict(records=[],total=0,next_cursor=None))
   return self.reply({'error':{'message':'Unexpected synthetic route'}},404)
@@ -102,7 +108,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
    a=value.get('agent_id','tormie');c=value.get('conversation_id',IDS[a]);m=dict(id=value['id'],conversation_id=c,agent_id=a,role='user',text=value['text'],sources=[],created_at='2026-11-11T00:02:00Z',status='complete');HISTORY['tormie'].append(m)
    run=None
    if value.get('request_ai'):
-    run=dict(id=str(uuid.uuid4()),agent_id=a,status='running');runs[run['id']]=run
+    run=dict(id=str(uuid.uuid4()),agent_id=a,agent_name=NAMES[a],status='running');runs[run['id']]=run
    return self.reply(dict(message=m,run=run))
   if p.startswith('/api/v1/runs/') and p.endswith('/decision'):
    decisions+=1;return self.reply({'run':run_value(runs[p.split('/')[4]])})
@@ -124,6 +130,14 @@ print(server.server_port,flush=True);server.serve_forever()
   }
   func stop() { if process.isRunning { process.terminate(); process.waitUntilExit() } }
   deinit { stop() }
+}
+
+private final class SyntheticSessionPersistence:SessionPersistence {
+ var value:ServiceSession?
+ init(_ value:ServiceSession){self.value=value}
+ func read()throws->ServiceSession?{value}
+ func save(_ session:ServiceSession)throws{value=session}
+ func clear()throws{value=nil}
 }
 
 @main @MainActor struct AgentContinuityStoreTests {
@@ -158,6 +172,9 @@ print(server.server_port,flush=True);server.serve_forever()
   let run=store.conversationActiveRuns.first!
   check(await store.selectConversationAgent(alpha),"Next responder may change while a reply is active")
   check(store.conversationActiveRuns.contains(run),"Switching next responder cannot hide or reassign the in-flight reply")
+  let _=try await URLSession.shared.data(from:URL(string:"qa/rename?agent="+beta+"&name=Renamed%20Beta",relativeTo:fixture.baseURL)!)
+  await store.refreshConversationAgents()
+  check(store.runAuthor(run)=="Synthetic Beta","An active reply retains its frozen author name after responder selection and directory rename")
   store.messageDraft="Next synthetic turn"
   check(!store.canSendChat,"A shared conversation serializes another send behind the active reply")
   let data=try await URLSession.shared.data(from:fixture.baseURL.appendingPathComponent("qa/state")).0
@@ -201,6 +218,57 @@ print(server.server_port,flush=True);server.serve_forever()
   check(migration.messageDraft=="Saved primary draft" && migration.reference==record.reference,"First shared adoption restores the primary draft without merging a legacy Agent draft")
   check(try await migrationMedia.load(owner:owner,agentID:alpha)?.text=="Legacy Alpha draft","The earlier Agent draft remains preserved under its own legacy identity")
   migration.pause()
+  // Exercise configure's actual cold session/cache restoration order. The
+  // capability response is deliberately held until the first draft is visible.
+  let coldCache=WorkspaceCache(root:root.appendingPathComponent("cold-cache"))
+  let coldMedia=ChatMediaStore(root:root.appendingPathComponent("cold-media"))
+  var coldState=CachedWorkspace(identity:owner,primaryConversationID:primary,sharedConversationID:primary)
+  coldState.selectedConversationAgentID=alpha
+  coldState.agentChats=[alpha:CachedAgentConversation(conversationID:"55555555-5555-4555-8555-555555555555",agentName:"Synthetic Alpha",agentIdentity:AgentIdentity(id:alpha,name:"Synthetic Alpha"))]
+  try coldCache.save(coldState)
+  try await coldMedia.save(ChatDraftSnapshot(owner:owner,text:"Exact cold shared draft",reference:record.reference,agentID:"conversation:"+primary),revision:1)
+  try await coldMedia.save(ChatDraftSnapshot(owner:owner,text:"Separate legacy Alpha draft",agentID:alpha),revision:1)
+  let vault=SyntheticSessionPersistence(ServiceSession(user:user,accessToken:"synthetic-cold-session",verifiedEmail:"synthetic@example.test"))
+  let cold=WorkspaceStore(cache:WorkspaceDisk(cache:coldCache),chatFiles:coldMedia,sessionVault:{_ in vault})
+  cold.serverAddress=fixture.baseURL.absoluteString
+  check(cold.config==nil && cold.session==nil,"Cold configure starts without injected configuration or session")
+  let _=try await URLSession.shared.data(from:URL(string:"qa/config?value=true",relativeTo:fixture.baseURL)!)
+  let _=try await URLSession.shared.data(from:fixture.baseURL.appendingPathComponent("qa/hold-config"))
+  let configuring=Task{await cold.configure()}
+  for _ in 0..<200 {
+   let probe=try await URLSession.shared.data(from:fixture.baseURL.appendingPathComponent("qa/state")).0
+   if (try JSONSerialization.jsonObject(with:probe) as! [String:Any])["config_started"] as? Bool == true {break}
+   try await Task.sleep(for:.milliseconds(10))
+  }
+  check(cold.config==nil && cold.messageDraft=="Exact cold shared draft" && cold.reference==record.reference,"Cold configure restores the cached shared draft before service configuration arrives")
+  check(!cold.canSendChat,"A cached shared conversation cannot send before its capability is confirmed")
+  cold.messageDraft="Edited while capability loads";await cold.prepareChatDraft()
+  let _=try await URLSession.shared.data(from:fixture.baseURL.appendingPathComponent("qa/release-config"))
+  await configuring.value;cold.pause()
+  check(cold.config?.capabilities.sharedAgentConversation==true && cold.messageDraft=="Edited while capability loads" && cold.reference==record.reference,"Capability discovery preserves edits made to the restored shared draft")
+  check(try await coldMedia.load(owner:owner,agentID:"conversation:"+primary)?.text=="Edited while capability loads","The first cold-start edit writes only the shared draft")
+  check(try await coldMedia.load(owner:owner,agentID:alpha)?.text=="Separate legacy Alpha draft","Cold restoration never reads or overwrites the selected Agent's legacy draft")
+  cold.config=ServiceConfig(auth:.init(mode:"server",providers:[:]),capabilities:.init(ai:false,voice:false,sync:true))
+  let downgradedSelection=await cold.selectConversationAgent(beta)
+  check(!cold.canSendChat && !downgradedSelection && cold.messageDraft=="Edited while capability loads","A service downgrade keeps the shared draft and denies implicit legacy routing")
+  let downgradeQueue=QueuedMessage(text:"Frozen queued shared message",sources:[],requestAI:false,createdAt:"2026-11-12T00:00:00Z",agentID:alpha,conversationID:primary)
+  let downgradeDelivery=WorkspaceStore(cache:WorkspaceDisk(cache:WorkspaceCache(root:root.appendingPathComponent("downgrade-outbox"))),sessionVault:{_ in vault})
+  downgradeDelivery.serverAddress=fixture.baseURL.absoluteString;downgradeDelivery.session=cold.session;downgradeDelivery.config=cold.config
+  downgradeDelivery.state=CachedWorkspace(identity:owner,primaryConversationID:primary,sharedConversationID:primary,pendingMessages:[downgradeQueue])
+  await downgradeDelivery.flush()
+  let downgradeProbe=try await URLSession.shared.data(from:fixture.baseURL.appendingPathComponent("qa/state")).0
+  let downgradeSent=(try JSONSerialization.jsonObject(with:downgradeProbe) as! [String:Any])["sent"] as! [[String:Any]]
+  check(downgradeDelivery.pendingMessages.contains(where:{$0.id==downgradeQueue.id}) && !downgradeSent.contains(where:{$0["id"] as? String==downgradeQueue.id.uuidString.lowercased()}),"A downgraded service cannot dispatch a frozen shared outbox item through legacy routing")
+  let primaryColdCache=WorkspaceCache(root:root.appendingPathComponent("primary-cold-cache"))
+  let primaryColdMedia=ChatMediaStore(root:root.appendingPathComponent("primary-cold-media"))
+  var primaryColdState=CachedWorkspace(identity:owner,primaryConversationID:primary,sharedConversationID:primary);primaryColdState.selectedConversationAgentID="tormie"
+  try primaryColdCache.save(primaryColdState)
+  try await primaryColdMedia.save(ChatDraftSnapshot(owner:owner,text:"Shared draft for Tormie",agentID:"conversation:"+primary),revision:1)
+  try await primaryColdMedia.save(ChatDraftSnapshot(owner:owner,text:"Separate legacy Tormie draft"),revision:1)
+  let primaryCold=WorkspaceStore(cache:WorkspaceDisk(cache:primaryColdCache),chatFiles:primaryColdMedia,sessionVault:{_ in vault});primaryCold.serverAddress=fixture.baseURL.absoluteString
+  await primaryCold.configure();primaryCold.pause()
+  check(primaryCold.messageDraft=="Shared draft for Tormie" && primaryCold.selectedConversationAgentID=="tormie","Cold configure with Tormie selected also restores the shared conversation draft")
+  check(try await primaryColdMedia.load(owner:owner,agentID:"tormie")?.text=="Separate legacy Tormie draft","Cold Tormie restoration keeps the earlier primary draft separate")
   let stale=WorkspaceStore(cache:WorkspaceDisk(cache:WorkspaceCache(root:root.appendingPathComponent("stale"))))
   stale.serverAddress=fixture.baseURL.absoluteString;stale.session=store.session;stale.config=store.config;stale.state=CachedWorkspace(identity:owner,primaryConversationID:primary)
   await stale.refreshConversationAgents()

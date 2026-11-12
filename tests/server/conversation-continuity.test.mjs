@@ -52,7 +52,61 @@ test('a completed shared turn retains its frozen responder name after another Ag
  const answer=f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.find(x=>x.role==='assistant');
  assert.equal(answer.agent_id,one.id);assert.equal(answer.agent_name,'Original responder');
  assert.equal(f.runs.get(f.user,run.id).agent_id,one.id);
+ assert.equal(f.runs.get(f.user,run.id).agent_name,'Original responder');
  assert.equal(f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.length,2);
+});
+
+test('a confirmed remote answer enters the next cloud responders causal context',t=>{
+ const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
+ f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Pi',kind:'pi',revision:1,enabled:true,ready:true,busy:false}]});
+ const pi=f.chat.list(f.user)[0],conversation=f.agents.sharedConversation(f.user);
+ f.chat.send(f.user,session,{agent_id:pi.id,conversation_id:conversation.id,text:'First question',sources:[]});
+ const task=f.chat.claim(f.user,session,host).task;
+ f.chat.complete(f.user,session,host,task.id,{lease_id:task.lease_id,status:'complete',text:'Remember this confirmed Pi result.'});
+ const next=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'Continue the same discussion with Tormie.'},'next');
+ const run=f.runs.insert(f.user,{kind:'conversation',conversation_id:conversation.id,message_id:next.id});
+ const row=f.runs.owned(f.user,run.id),context=f.runs.context(row,JSON.parse(row.input));
+ assert.match(JSON.stringify(context.messages),/Remember this confirmed Pi result/);
+ assert.match(JSON.stringify(context.messages),/Pi/);
+});
+
+test('shared admission keeps later remote or cloud sends from overtaking an existing turn',t=>{
+ const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
+ f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Pi',kind:'pi',revision:1,enabled:true,ready:true,busy:false}]});
+ const pi=f.chat.list(f.user)[0],conversation=f.agents.sharedConversation(f.user);
+ const one=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'Earlier cloud question.'},'first');
+ const first=f.runs.insert(f.user,{kind:'conversation',message_id:one.id,conversation_id:conversation.id});
+ const count=f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.length;
+ assert.throws(()=>f.chat.send(f.user,session,{agent_id:pi.id,conversation_id:conversation.id,text:'Later Mac question.',sources:[]}),e=>e.code==='conversation_busy');
+ assert.equal(f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.length,count);
+ f.runs.cancel(f.user,first.id);
+ const sent=f.chat.send(f.user,session,{agent_id:pi.id,conversation_id:conversation.id,text:'Now admit the Mac turn.',sources:[]});
+ assert.throws(()=>f.store.receipt(f.user,'synthetic-cloud-admission','later',{},()=>{const later=f.store.insertMessage(f.user,{conversation_id:conversation.id,text:'Keep this draft until idle.'});return f.runs.insert(f.user,{kind:'conversation',message_id:later.id,conversation_id:conversation.id});}),e=>e.code==='conversation_busy');
+ assert.equal(f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.length,count+1);
+ assert.equal(f.chat.claim(f.user,session,host).task.id,JSON.parse(f.runs.owned(f.user,sent.run.id).input).remote_task_id);
+});
+
+test('an already admitted remote backlog waits for its earlier cloud turn and refreshes only causal history',async t=>{
+ const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
+ f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Pi',kind:'pi',revision:1,enabled:true,ready:true,busy:false}]});
+ const pi=f.chat.list(f.user)[0],conversation=f.agents.sharedConversation(f.user),note=f.store.createRecord(f.user,{text:'Synthetic selected source.'},'source');
+ const first=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'Earlier cloud question.'},'first');
+ const cloud=f.runs.insert(f.user,{kind:'conversation',message_id:first.id,conversation_id:conversation.id,sources:[{record_id:note.id,version:1}]});
+ // Reconstruct a durable backlog admitted before the new admission fence.
+ const admission=f.agents.assertConversationIdle;f.agents.assertConversationIdle=()=>{};
+ try{f.chat.send(f.user,session,{agent_id:pi.id,conversation_id:conversation.id,text:'The later queued Pi question.',sources:[]});}finally{f.agents.assertConversationIdle=admission;}
+ f.store.createMessage(f.user,{conversation_id:conversation.id,text:'A still later message must not leak backward.'},'future');
+ assert.equal(f.chat.claim(f.user,session,host).task,null);
+ let started,release;const gate=new Promise(resolve=>{release=resolve;});
+ f.runs.execute=async row=>{started=row.id;await gate;};
+ f.runs.start();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(started,cloud.id,'a later waiting Mac turn cannot deadlock the earlier cloud worker');
+ const row=f.runs.owned(f.user,cloud.id);f.runs.complete(row,JSON.parse(row.input),'The earlier confirmed cloud result.',{});release();
+ await new Promise(resolve=>setImmediate(resolve));
+ const task=f.chat.claim(f.user,session,host).task;assert.ok(task);
+ assert.ok(task.history.some(x=>x.role==='assistant'&&x.text==='The earlier confirmed cloud result.'));
+ assert.equal(JSON.stringify(task.history).includes('must not leak backward'),false);
+ assert.ok(task.history.some(x=>x.sources?.some(ref=>ref.record_id===note.id&&ref.version===1)));
 });
 
 test('remote responders use one admitted conversation and receive previous reply attribution',t=>{

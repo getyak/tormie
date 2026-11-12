@@ -41,7 +41,7 @@ export function createDesktopWorkspace(options) {
       const closeButton=document.createElement('button');closeButton.type='button';closeButton.className='agent-inspector-close';closeButton.textContent='Close';closeButton.setAttribute('aria-label','Close Agent space');closeButton.addEventListener('click',()=>void closeInspector());
       const mount=document.createElement('section');inspectorRoot.append(closeButton,mount);content.append(inspectorRoot);content.dataset.agentInspectorOpen='true';
       inspectorRoot.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();void closeInspector();}});
-      inspector=createAgentWorkspace({root:mount,request,getIdentity,drafts,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{await conversation.selectAgent(agent||{id});await closeInspector();}});
+      inspector=createAgentWorkspace({root:mount,capabilities:options.capabilities,request,getIdentity,drafts,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{await conversation.selectAgent(agent||{id});await closeInspector();}});
     }
     historyAbort?.abort();historyAbort=null;inspectorRoot?.querySelector('[data-agent-history]')?.remove();const settings=inspectorRoot?.querySelector('.agent-workspace');if(settings){settings.hidden=false;settings.inert=false;}
     inspectorLayout();await inspector.open({agentID:detail.agentID||conversation.selectedAgent().id});

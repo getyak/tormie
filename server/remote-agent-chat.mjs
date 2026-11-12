@@ -49,7 +49,25 @@ export class RemoteAgentChat {
   });
   if(sources.length>20||Buffer.byteLength(JSON.stringify(sources))>32000)fail(400,'invalid_sources','Select fewer quoted sources.');
   const conversation=this.agents.conversation(user,input.agent_id,input.conversation_id);
-  const history=this.store.listMessages(user,{conversation_id:conversation.id,limit:20}).messages.map(({role,text,sources=[],agent_id,agent_name})=>{
+  this.agents.assertConversationIdle(user,conversation.id);
+  const history=this.history(user,conversation.id);
+  const message=this.store.insertMessage(user,{...input,conversation_id:conversation.id,sources});
+  const id=randomUUID(),runID=randomUUID(),stamp=this.stamp();
+  const payload={transport:'chat',prompt:message.text,sources,history};
+  const admittedSources=[...sources,...history.flatMap(message=>message.sources||[])];
+  const messageSequence=Number(this.store.db.prepare('SELECT rowid AS seq FROM messages WHERE id=? AND user_id=?').get(message.id,user).seq);
+  const runInput={message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,remote_task_id:id,sources,tool_session_hash:session,...(this.tools?{remote_tool_grant:this.tools.freeze(user,input.agent_id,admittedSources)}:{})};
+  this.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,'waiting_for_agent',?,?)").run(runID,user,conversation.id,JSON.stringify(runInput),stamp,stamp);
+  this.store.db.prepare("INSERT INTO remote_chat_tasks(id,user_id,session_hash,host_id,local_agent_id,revision,agent_id,run_id,payload,status,deadline_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)").run(id,user,session,binding.host_id,binding.local_agent_id,contact.revision,input.agent_id,runID,JSON.stringify(payload),this.now()+300000,stamp);
+  const run=this.runs.get(user,runID);this.store.event(user,'run',runID,run);return {message,run};
+ }
+ history(user,conversationID,run=null){
+  let messages;
+  if(run){
+   const input=JSON.parse(run.input),scope=this.runs.historyScope(run,input);
+   messages=this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id!=? ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC LIMIT 20').all(...scope.args,input.message_id).reverse().map(row=>this.store.message(row));
+  }else messages=this.store.listMessages(user,{conversation_id:conversationID,limit:20}).messages;
+  const history=messages.map(({role,text,sources=[],agent_id,agent_name})=>{
    const quotes=[];
    for(const ref of sources){
     if(typeof ref.quote!=='string'||Buffer.byteLength(ref.quote)>16000)continue;
@@ -58,14 +76,7 @@ export class RemoteAgentChat {
    return {role,text,...(quotes.length?{sources:quotes}:{}),...(role==='assistant'?{agent_id:agent_id||null,agent_name:agent_name||'Assistant'}:{})};
   });
   while(Buffer.byteLength(JSON.stringify(history))>32000)history.shift();
-  const message=this.store.insertMessage(user,{...input,conversation_id:conversation.id,sources});
-  const id=randomUUID(),runID=randomUUID(),stamp=this.stamp();
-  const payload={transport:'chat',prompt:message.text,sources,history};
-  const admittedSources=[...sources,...history.flatMap(message=>message.sources||[])];
-  const runInput={agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,remote_task_id:id,sources,tool_session_hash:session,...(this.tools?{remote_tool_grant:this.tools.freeze(user,input.agent_id,admittedSources)}:{})};
-  this.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,'waiting_for_agent',?,?)").run(runID,user,conversation.id,JSON.stringify(runInput),stamp,stamp);
-  this.store.db.prepare("INSERT INTO remote_chat_tasks(id,user_id,session_hash,host_id,local_agent_id,revision,agent_id,run_id,payload,status,deadline_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)").run(id,user,session,binding.host_id,binding.local_agent_id,contact.revision,input.agent_id,runID,JSON.stringify(payload),this.now()+300000,stamp);
-  const run=this.runs.get(user,runID);this.store.event(user,'run',runID,run);return {message,run};
+  return history;
  }
  task(user,id){validateID(id);const row=this.store.db.prepare('SELECT * FROM remote_chat_tasks WHERE user_id=? AND id=?').get(user,id);if(!row)fail(404,'not_found','Mac chat request not found.');return row;}
  valid(row){
@@ -102,7 +113,15 @@ export class RemoteAgentChat {
    if(this.hosts.hostWork(user,host))return {task:null};
    if(this.store.db.prepare("SELECT 1 FROM remote_chat_tasks t JOIN collaboration_hosts h ON h.id=t.host_id WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status='running' OR t.stop_requested=1)").get(user,this.hosts.installation(user,host)))return {task:null};
    const row=this.store.db.prepare("SELECT * FROM remote_chat_tasks WHERE user_id=? AND host_id=? AND status='queued' ORDER BY created_at,id LIMIT 1").get(user,host);
-   if(!row)return {task:null};this.valid(row);const lease=randomUUID();
+   if(!row)return {task:null};this.valid(row);
+   const run=this.runs.owned(user,row.run_id);
+   if(this.store.db.prepare("SELECT 1 FROM runs WHERE user_id=? AND conversation_id=? AND id!=? AND (status IN ('running','awaiting_approval') OR (status IN ('pending','waiting_for_agent') AND rowid<(SELECT rowid FROM runs WHERE id=?))) LIMIT 1").get(user,run.conversation_id,run.id,run.id))return {task:null};
+   const input=JSON.parse(run.input);
+   if(Number.isSafeInteger(input.message_sequence)&&this.agents.isSharedConversation(user,run.conversation_id)){
+    const payload={...JSON.parse(row.payload),history:this.history(user,run.conversation_id,run)};
+    row.payload=JSON.stringify(payload);this.store.db.prepare('UPDATE remote_chat_tasks SET payload=? WHERE id=? AND user_id=?').run(row.payload,row.id,user);
+   }
+   const lease=randomUUID();
    this.store.db.prepare("UPDATE remote_chat_tasks SET status='running',lease_id=? WHERE id=? AND status='queued'").run(lease,row.id);
    const scoped=JSON.parse(this.runs.owned(user,row.run_id).input).remote_tool_grant;
    return {task:{id:row.id,...(scoped?{agent_id:row.agent_id}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,...JSON.parse(row.payload)}};

@@ -23,7 +23,7 @@ class RunFailure extends Error {
 const failure = (code, message, retryable = false) => new RunFailure(code, message, retryable);
 function publicRun(row) {
   const input=JSON.parse(row.input);
-  return { grounding:input.note_grounding_receipt || null, memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  return { grounding:input.note_grounding_receipt || null, memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',agent_name:input.agent_name||null,space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 function abortable(promise, signal) {
   if (signal.aborted) return Promise.reject(failure('aborted', 'The run was interrupted.'));
@@ -95,6 +95,7 @@ export class RunService {
       if (conversation.id !== message.conversation_id) fail(400, 'conversation_mismatch', 'The message belongs to another conversation.');
       input = { allow_reaction: allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : JSON.parse(message.sources)) };
     }
+    if(kind==='conversation')this.agents.assertConversationIdle?.(user,conversation.id);
     input.agent_id = agent_id;
     input.agent_name = responder.name;
     input.note_grounding = kind==='conversation'&&this.agents.isSharedConversation?.(user,conversation.id)===true;
@@ -151,7 +152,7 @@ export class RunService {
         // Serializing one conversation prevents later requests overtaking its
         // earlier reply, while separate conversations can make progress.
         const pending = this.store.db.prepare(`SELECT p.* FROM runs p WHERE p.status='pending' AND NOT EXISTS
-          (SELECT 1 FROM runs r WHERE r.status IN ('running','awaiting_approval','waiting_for_agent') AND r.user_id=p.user_id AND r.conversation_id=p.conversation_id)
+          (SELECT 1 FROM runs r WHERE (r.status IN ('running','awaiting_approval') OR (r.status='waiting_for_agent' AND r.rowid<p.rowid)) AND r.user_id=p.user_id AND r.conversation_id=p.conversation_id)
           ORDER BY p.created_at,p.rowid LIMIT 1`).get();
         if (!pending) break;
         if (pending.attempt >= MAX_ATTEMPTS && !JSON.parse(pending.input).tool_state?.resume) {

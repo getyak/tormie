@@ -1,8 +1,14 @@
 import Foundation
 import Security
 
+protocol SessionPersistence {
+  func read() throws -> ServiceSession?
+  func save(_ session: ServiceSession) throws
+  func clear() throws
+}
+
 // Session credentials never enter UserDefaults, cache files, diagnostics or URLs.
-struct SessionVault {
+struct SessionVault: SessionPersistence {
   let service: String
   init(origin: String) {
     service = (Bundle.main.bundleIdentifier ?? "com.tormie.prototype") + ".session." + origin

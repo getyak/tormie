@@ -5,7 +5,7 @@ const routes = [
   ['GET', /^auth\/devices$/],
   ['POST', /^auth\/devices\/sign-out-others$/],
   ['DELETE', new RegExp(`^auth/devices/${uuid}$`, 'i')],
-  ['GET', /^(config|auth\/session|tags|sync|assets|conversation|conversations|messages|agents|onboarding)$/],
+  ['GET', /^(config|auth\/session|tags|sync|assets|conversation|conversation-agents|conversations|messages|agents|onboarding)$/],
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
   ['GET', /^records\/trash$/],
   ['POST', new RegExp(`^records/${uuid}/restore$`, 'i')],

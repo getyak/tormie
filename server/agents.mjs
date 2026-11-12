@@ -51,6 +51,9 @@ export class AgentModule {
   return conversation;
  }
  isSharedConversation(user,id) {return !!this.store.db.prepare('SELECT 1 FROM shared_agent_conversations WHERE user_id=? AND conversation_id=?').get(user,id);}
+ assertConversationIdle(user,id) {
+  if(this.isSharedConversation(user,id)&&this.store.db.prepare("SELECT 1 FROM runs WHERE user_id=? AND conversation_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent') LIMIT 1").get(user,id))fail(409,'conversation_busy','Another Agent is replying in this conversation. Keep this draft until it finishes.');
+ }
  conversation(user,id='tormie',requested=null) {
   const agent=this.resolve(user,id);
   if(requested) {

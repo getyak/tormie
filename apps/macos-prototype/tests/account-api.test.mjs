@@ -10,10 +10,10 @@ test('allowlisted common account routes retain exact payload, receipt and pinned
  for(const path of ['/agents','/agents/tormie/space','/agents/tormie/tasks/'+id+'/runs','/records/'+id,'/onboarding','/auth/session','/config'])await handleAccountAPI({...f,path,method:'GET'});
 });
 test('shared conversation and explicit per-Agent note policy cross the pinned Mac bridge',async()=>{
- const f=fixture();await handleAccountAPI({...f,path:'/conversation',method:'GET'});
+ const f=fixture();await handleAccountAPI({...f,path:'/conversation-agents',method:'GET'});await handleAccountAPI({...f,path:'/conversation',method:'GET'});
  await handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'GET'});
  await handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'PATCH',body:{expected_generation:1,enabled:true,tools:['tormie_eval'],scope:{kind:'selected',refs:[]}},headers:{'idempotency-key':'synthetic-policy'}});
- assert.equal(f.calls[0].path,'conversation');assert.equal(f.calls[2].options.receipt,'synthetic-policy');
+ assert.equal(f.calls[0].path,'conversation-agents');assert.equal(f.calls[1].path,'conversation');assert.equal(f.calls[3].options.receipt,'synthetic-policy');
  await assert.rejects(handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'POST',body:{}}));
 });
 test('adapter rejects traversal, authority overrides, auth/token administration and invalid methods before dispatch',async()=>{
