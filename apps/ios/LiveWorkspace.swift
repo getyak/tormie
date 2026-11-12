@@ -628,19 +628,16 @@ struct AccountWorkspace: View {
             Button("Trash", systemImage: "trash") { sheet = .trash }
               .accessibilityIdentifier("workspace-trash")
           }
-          Menu {
-            Button("Switch Agent", systemImage: "person.2") { sheet = .conversationAgents }
-              .disabled(!store.canSwitchConversationAgent || chatVoice.active)
-            Button("Agent settings", systemImage: "slider.horizontal.3") { sheet = tab == 1 ? store.selectedAgentSettings : .agentSpace("tormie") }
-              .disabled(tab == 1 && store.selectedAgentSettings == nil)
-          } label: { Label("Agent", systemImage: "person.crop.circle") }
+          Button("Agent Space", systemImage: "person.crop.circle") {
+            sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID)
+          }.disabled(tab == 1 && (!store.canSwitchConversationAgent || chatVoice.active))
           Button("App settings", systemImage: "gearshape") { sheet = .settings }
           Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
         } label: { headerSymbol("line.3.horizontal") }
           .buttonStyle(.plain).frame(width: 44, height: 44)
           .accessibilityLabel("Open menu").accessibilityIdentifier("workspace-menu")
         Spacer(minLength: 0)
-        Button { sheet = .identityButton(onChat: tab == 1) } label: {
+        Button { sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID) } label: {
           HStack(spacing: 6) {
             ConversationAgentMark(agentID: tab == 1 ? store.selectedConversationAgentID : "tormie",
               name: tab == 1 ? store.selectedConversationAgentName : "Tormie", size: 22,
@@ -653,7 +650,7 @@ struct AccountWorkspace: View {
             .glassEffect(.regular.interactive(), in: .capsule)
         }.frame(minHeight: 44).buttonStyle(TormiePressStyle())
           .disabled(tab == 1 && (!store.canSwitchConversationAgent || chatVoice.active))
-          .accessibilityLabel(tab == 1 ? store.selectedConversationAgentName + ", choose Agent" : "Tormie, open agent space")
+          .accessibilityLabel(tab == 1 ? store.selectedConversationAgentName + ", open Agent space" : "Tormie, open agent space")
           .accessibilityIdentifier(tab == 1 ? "conversation-agent-picker" : "tormie-agent-space")
           .accessibilityValue(tab == 0 ? "Records" : "Conversation")
         Spacer(minLength: 0)
@@ -1142,9 +1139,6 @@ struct LiveConversation: View {
     let followsLatest = following
     let showsLatest = latest.visible && !followsLatest
     return VStack(spacing:0) {
-      if store.conversationAgents.count > 1 {
-        ConversationAgentStrip(store:store).padding(.top,76).padding(.bottom,6)
-      }
       Group {
       if preparedOwner == store.identity?.storageKey, preparedOwner != nil {
         ScrollViewReader { proxy in conversationContent(proxy, showsLatest: showsLatest) }
@@ -1189,7 +1183,7 @@ struct LiveConversation: View {
         .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity)
         .padding(.vertical, 6).accessibilityIdentifier("chat-time-group-" + row.id)
     }
-    ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: (row.fromUser ? "You. " : store.selectedConversationAgentName + ". ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)), toggle: {
+    ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: (row.fromUser ? "You. " : row.message.map { store.messageAuthor($0) + ". " } ?? "Agent. ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)), toggle: {
       guard let message = row.message else { return }
       if !selectedMessages.insert(message.id).inserted { selectedMessages.remove(message.id) }
     }) {
@@ -1319,7 +1313,7 @@ struct LiveConversation: View {
     .environment(\.defaultMinListRowHeight, 0)
     .scrollContentBackground(.hidden)
     .contentMargins(.horizontal, 0, for: .scrollContent)
-    .contentMargins(.top, store.conversationAgents.count > 1 ? 12:76, for: .scrollContent)
+    .contentMargins(.top, 76, for: .scrollContent)
     .contentMargins(.bottom, 0, for: .scrollContent)
     .defaultScrollAnchor(.bottom, for: .alignment)
     .defaultScrollAnchor(nil, for: .sizeChanges)
@@ -1432,7 +1426,7 @@ struct LiveConversation: View {
   }
   private var selectedText: String {
     rows.compactMap(\.message).filter { selectedMessages.contains($0.id) }.map {
-      ($0.role == "user" ? "You" : store.selectedConversationAgentName) + "\n" + ChatMessageShare.text($0)
+      store.messageAuthor($0) + "\n" + ChatMessageShare.text($0)
     }.joined(separator: "\n\n")
   }
   private var selectionShelf: some View {
@@ -1612,6 +1606,7 @@ struct LiveMessageBubble: View {
         if fromUser {
           ChatSentText(text: message.text, onOpenQuote: onOpenQuote)
         } else {
+          Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
           AssistantMarkdown(text: message.text)
         }
         if fromUser, let sources = message.sources {
@@ -1628,9 +1623,9 @@ struct LiveMessageBubble: View {
             }
           }
         }
-        ChatReactionStrip(message: message, onReact: onReact, assistantName: store.selectedConversationAgentName)
+        ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
-      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.selectedConversationAgentName))
+      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message)))
   }
 }
 
@@ -1646,10 +1641,11 @@ private struct LiveAssistantBubble: View {
   var onReact: (() -> Void)? = nil
   var body: some View {
     ChatMessageSurface(fromUser: false) {
+      Text(message.map(store.messageAuthor) ?? store.runAuthor(runID)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
       // Keep this exact renderer path from the empty run through completion.
       AssistantMarkdown(text: message?.text ?? partialText ?? "")
       if let message {
-        ChatReactionStrip(message: message, onReact: onReact, assistantName: store.selectedConversationAgentName)
+        ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
       } else {
         if let error = failure {
           Text(error).font(.footnote).foregroundStyle(Color(red: 0.55, green: 0.25, blue: 0.23))
@@ -1672,6 +1668,6 @@ private struct LiveAssistantBubble: View {
         }
       }
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
-      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.selectedConversationAgentName))
+      onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: message.map(store.messageAuthor) ?? store.runAuthor(runID)))
   }
 }

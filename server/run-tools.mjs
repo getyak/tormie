@@ -28,7 +28,7 @@ function boundedResult(value) {
 }
 function argsObject(text) {
   let args;
-  if (typeof text !== 'string' || Buffer.byteLength(text) > 8000) fail(502, 'tool_arguments', 'The requested tool arguments exceed the supported size.');
+  if (typeof text !== 'string' || Buffer.byteLength(text) > 32768) fail(502, 'tool_arguments', 'The requested tool arguments exceed the supported size.');
   try { args = JSON.parse(text); } catch { fail(502, 'tool_arguments', 'The requested tool arguments are invalid.'); }
   if (!args || typeof args !== 'object' || Array.isArray(args)) fail(502, 'tool_arguments', 'Tool arguments must be an object.');
   return args;

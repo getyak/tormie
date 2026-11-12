@@ -6,6 +6,8 @@ import Foundation
     let source = SourceReference(recordID: UUID().uuidString, version: 1, quote: hidden)
     let first = ServiceMessage(id: "one", role: "user", text: "  Synthetic words\n👩🏽‍🚀 中文  ", createdAt: "2026-11-05T00:00:00Z")
     let second = ServiceMessage(id: "two", role: "assistant", text: "**Synthetic reply**", sources: [source], createdAt: first.createdAt)
+    var authored = second; authored.agentID = UUID().uuidString; authored.agentName = "Original Beta"
+    precondition(ShareCardDocument.messages([authored], selected: [authored.id]).blocks.first?.author == "Original Beta")
     let omitted = ServiceMessage(id: "three", role: "user", text: hidden, createdAt: first.createdAt)
     let document = ShareCardDocument.messages([first, second, omitted], selected: ["one", "two"])
     precondition(document.blocks.map(\.author) == ["You", "Tormie"])

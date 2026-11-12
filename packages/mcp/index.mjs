@@ -61,6 +61,8 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
   tool('tormie_notes_list', 'records:read', 'List at most 20 original-record previews (240 Unicode code points), bounded metadata and actual API cursor. Pages shrink for the 32 KiB budget. No raw HTML is returned; use note chunks for full text.', page, args => adaptivePage(query => client.notes(query), notesPage, args, 20));
   if (supportsCardTools) {
     for (const definition of cardToolDefinitions) {
+      // The existing paged MCP original-note listing already owns this name.
+      if(definition.name==='tormie_notes_list')continue;
       const saving = definition.name === 'tormie_collection_save';
       const schema = z.fromJSONSchema(definition.inputSchema);
       tool(definition.name, saving ? ['records:read', 'collections:write'] : 'records:read', definition.description + ' Uses the shared owned-card executor and a structural 4,000-byte evidence budget; the complete MCP envelope is separately bounded to 32 KiB.', {

@@ -112,7 +112,12 @@ export class CardToolRoutes {
     const allCards = /\b(cards?|records?|tormie)\b|卡片|笔记/u.test(String(query).toLowerCase());
     return cardToolDefinitions.map((definition, index) => {
       const text = `${definition.name} ${definition.description}`.toLowerCase();
-      const score = terms.reduce((count, term) => count + (text.includes(term) ? 1 : 0), 0);
+      let score = terms.reduce((count, term) => count + (text.includes(term) ? 1 : 0), 0);
+      const intent=String(query).toLowerCase();
+      if(definition.name==='tormie_eval'&&/eval|calculat|comput|code|统计|计算|代码/u.test(intent))score+=4;
+      if(definition.name==='tormie_notes_list'&&/list|all notes|every note|全部|所有|遍历/u.test(intent))score+=3;
+      if(definition.name==='tormie_notes_on_date'&&/date|calendar|day|日期|某天/u.test(intent))score+=3;
+      if(definition.name==='tormie_notes_related'&&/related|similar|相似|相关/u.test(intent))score+=3;
       return { definition, score: score || (allCards ? 0.5 : 0), index };
     }).filter(({ definition, score }) => score && current.tools.includes(definition.name) && frozen.tools.includes(definition.name) && (definition.name !== WRITE_TOOL || current.allow_collection_save && frozen.allow_collection_save))
       .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, limit).map(({ definition }) => ({ ...definition, function_name: definition.name, connection_id: CARD_CONNECTION_ID, service: 'Tormie cards', generation: current.generation, schema_hash: schemaHash(definition) }));
@@ -124,12 +129,12 @@ export class CardToolRoutes {
     if (scope.kind !== 'selected' || scope.refs.some(ref => !granted.refs.some(allowed => allowed.record_id === ref.record_id && allowed.version === ref.version))) fail(403, 'card_scope_denied', 'A call can only narrow the Agent’s saved card scope.');
     return scope;
   }
-  async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, frozen, expected_generation, expected_schema_hash, scope, key, runId, approved = false }) {
+  async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, frozen, expected_generation, expected_schema_hash, scope, key, runId, approved = false, signal }) {
     const policy = this.toolPolicy(user, agent, name, frozen);
     if (expected_generation !== undefined && expected_generation !== policy.generation || expected_schema_hash !== undefined && expected_schema_hash !== policy.schema_hash) fail(409, 'tool_permission_changed', 'The card tool grant or schema changed.');
     if (name === WRITE_TOOL && approved !== true) fail(403, 'card_approval_required', 'Review this exact collection save before approving it.');
     const authorizedScope = { ...this.narrowedScope(user, policy.scope, scope), agent_id: agent, policy_generation: policy.generation };
-    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: 4000, key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true });
+    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: 4000, key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal });
     this.toolPolicy(user, agent, name, frozen);
     return result;
   }

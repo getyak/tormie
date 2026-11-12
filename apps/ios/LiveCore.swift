@@ -201,6 +201,7 @@ struct CachedWorkspace: Codable, Sendable {
   var records: [ServiceRecord] = []
   var messages: [ServiceMessage] = []
   var primaryConversationID: String? = nil
+  var sharedConversationID: String? = nil
   var agentChats: [String: CachedAgentConversation]? = nil
   var selectedConversationAgentID: String? = nil
   var recordReplySummaries: [String: RecordReplySummary]? = nil

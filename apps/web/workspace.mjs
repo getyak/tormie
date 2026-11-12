@@ -544,7 +544,9 @@ function mountLegacyAssistant(epoch) {
 }
 function attachSharedEntrances() {
   if (!sharedWorkspaceAvailable(state.config) || !$('#captureForm')) return;
-  for (const [selector, page] of [['#conversationButton','conversation'], ['#accountButton','settings']]) {
+  const entrances=[['#conversationButton','conversation'], ['#accountButton','settings']];
+  if(state.config.capabilities?.shared_agent_conversation===true)for(const selector of ['[data-card-nav="conversation"]','[data-workspace-view="chat"]','[data-workspace-view="split"]'])entrances.push([selector,'conversation']);
+  for (const [selector, page] of entrances) {
     const entrance = $(selector);
     if (!entrance || entrance.dataset.sharedEntrance === 'true') continue;
     entrance.dataset.sharedEntrance = 'true';

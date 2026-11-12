@@ -41,7 +41,7 @@ struct RecordRepliesSheet: View {
             ForEach(replies) { message in
               VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                  Text("Tormie").font(.subheadline.weight(.semibold))
+                  Text(store.messageAuthor(message)).font(.subheadline.weight(.semibold))
                   Spacer()
                   Menu {
                     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }

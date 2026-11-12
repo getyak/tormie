@@ -14,7 +14,7 @@ export const SHARE_FORMATS = [
 export function conversationDocument(messages, selected) {
   const chosen = messages.filter(message => selected.has(message.id) && ['user', 'assistant'].includes(message.role));
   return { kind: 'conversation', title: 'Conversation', date: chosen[0]?.created_at || chosen[0]?.createdAt,
-    blocks: chosen.map(message => ({ author: message.role === 'assistant' ? 'Tormie' : 'You', text: String(message.text ?? message.content ?? '') })) };
+    blocks: chosen.map(message => ({ author: message.role === 'assistant' ? message.agent_name || (message.agent_id && message.agent_id !== 'tormie' ? 'Agent' : 'Tormie') : 'You', text: String(message.text ?? message.content ?? '') })) };
 }
 export function noteDocument(body, { derived = false, date } = {}) {
   return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', date, blocks: [{ text: body }] };

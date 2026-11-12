@@ -40,7 +40,7 @@ struct ShareCardDocument: Identifiable, Sendable {
     let chosen = messages.filter { selected.contains($0.id) && ["user", "assistant"].contains($0.role) }
     return Self(title: "Conversation", blocks: chosen.map {
       // Only the selected message body: no source snapshots, filenames or Memory.
-      ShareCardBlock(text: $0.text, author: $0.role == "user" ? "You" : "Tormie")
+      ShareCardBlock(text: $0.text, author: $0.role == "user" ? "You" : ($0.agentName ?? ($0.agentID == nil || $0.agentID == "tormie" ? "Tormie" : "Agent")))
     }, date: chosen.first?.createdAt)
   }
 }

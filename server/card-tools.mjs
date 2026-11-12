@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { fail, sha, validateID } from './store.mjs';
 import { normalizeTag } from './tags.mjs';
 import { recordTextLayer } from './record-text.mjs';
+import {evaluateNotes} from './note-eval.mjs';
 
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const points = value => [...value];
@@ -20,7 +21,7 @@ const schemaRefs = { type: 'array', items: schemaRef, maxItems: MAX_REFS };
 const queryProperties = { query: { type: 'string', maxLength: 500 }, mode: { enum: ['literal', 'semantic', 'hybrid'] }, filters: { type: 'object' }, limit: { type: 'integer', minimum: 1, maximum: 20 }, cursor: { type: ['string', 'null'] } };
 const definition = (name, description, properties, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
 
-export const CARD_TOOL_NAMES = Object.freeze(['tormie_notes_search', 'tormie_notes_read', 'tormie_notes_on_date', 'tormie_notes_terms', 'tormie_notes_related', 'tormie_groups_preview', 'tormie_context_build', 'tormie_collection_save']);
+export const CARD_TOOL_NAMES = Object.freeze(['tormie_notes_search', 'tormie_notes_read', 'tormie_notes_on_date', 'tormie_notes_terms', 'tormie_notes_related', 'tormie_groups_preview', 'tormie_context_build', 'tormie_collection_save', 'tormie_notes_list', 'tormie_eval']);
 export const cardToolDefinitions = [
   definition(CARD_TOOL_NAMES[0], 'Search authorized cards with literal terms, tags and date filters. Semantic modes report literal fallback.', queryProperties),
   definition(CARD_TOOL_NAMES[1], 'Read one exact saved text layer using Unicode codepoint offsets. Omit coordinate for the existing body; use derived_transcript for attached spoken words. Attachments are separate.', { ...schemaRef.properties, offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: MAX_TEXT_POINTS } }, ['record_id', 'version']),
@@ -29,7 +30,9 @@ export const cardToolDefinitions = [
   definition(CARD_TOOL_NAMES[4], 'Find lexical candidates from exact seeds and explicit query expansions. Similarity does not imply agreement.', { ...queryProperties, seeds: schemaRefs, expansions: { type: 'array', items: { type: 'string', maxLength: 100 }, maxItems: 10 } }, ['seeds']),
   definition(CARD_TOOL_NAMES[5], 'Validate a temporary Agent-proposed grouping. Titles and relationships remain inferred; originals are unchanged.', { candidates: schemaRefs, groups: { type: 'array', maxItems: 10, items: { type: 'object', properties: { title: { type: 'string', maxLength: 160 }, members: schemaRefs, rationale: { type: 'string', maxLength: 1000 } }, required: ['title', 'members'], additionalProperties: false } } }, ['candidates', 'groups']),
   definition(CARD_TOOL_NAMES[6], 'Build a bounded transient pack of exact excerpts, prioritizing pinned sources and reporting omissions.', { task: { type: 'string', maxLength: 1000 }, refs: schemaRefs, pinned_refs: schemaRefs, groups: { type: 'array', maxItems: 10 }, byte_budget: { type: 'integer', minimum: 512, maximum: 32768 } }, ['refs']),
-  definition(CARD_TOOL_NAMES[7], 'Save a reviewed derived collection with separate derivative permission, exact sources and revision protection.', { title: { type: 'string', maxLength: 160 }, draft: { type: 'object' }, reviewed: { const: true }, expected_revision: { type: 'integer', minimum: 0 }, collection_id: { type: 'string' } }, ['title', 'draft', 'reviewed', 'expected_revision'])
+  definition(CARD_TOOL_NAMES[7], 'Save a reviewed derived collection with separate derivative permission, exact sources and revision protection.', { title: { type: 'string', maxLength: 160 }, draft: { type: 'object' }, reviewed: { const: true }, expected_revision: { type: 'integer', minimum: 0 }, collection_id: { type: 'string' } }, ['title', 'draft', 'reviewed', 'expected_revision']),
+  definition(CARD_TOOL_NAMES[8], 'List authorized notes using stable pages. Follow next_cursor to reach all granted notes; previews are not full reads and one page is not the whole library.', {filters:{type:'object'},limit:queryProperties.limit,cursor:queryProperties.cursor}),
+  definition(CARD_TOOL_NAMES[9], 'Run a synchronous JavaScript function body with explicit return over exact admitted note snapshots. The immutable notes array contains {ref,text,captured_at,tags,kind}. No computer files, credentials, imports or network are available. Results are derived and coverage describes only the supplied batch, never the whole library.', {code:{type:'string',maxLength:16384},refs:schemaRefs}, ['code','refs'])
 ];
 
 function boundedText(value, label, maximum, empty = true) {
@@ -147,7 +150,7 @@ export class CardTools {
     const resolved = referenceList(values, options).map(value => this.resolve(user, value, scope));
     return [...new Map(resolved.map(source => [identity(source.ref), source])).values()];
   }
-  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false } = {}) {
+  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal } = {}) {
     const scope = this.scope(rawScope);
     if (allowCollectionSave === true) scope.allowCollectionSave = true;
     if (!CARD_TOOL_NAMES.includes(name)) fail(404, 'unknown_card_tool', 'Unknown card tool.');
@@ -163,8 +166,26 @@ export class CardTools {
       case 'tormie_groups_preview': result = this.groups(user, args, scope, budget); break;
       case 'tormie_context_build': result = this.context(user, args, scope, Math.min(budget, integer(args.byte_budget ?? args.budget_bytes, budget, 512, 32768))); break;
       case 'tormie_collection_save': result = this.save(user, args, scope, budget, key, runId); break;
+      case 'tormie_notes_list': {
+        if(Object.keys(args).some(key=>!['filters','limit','cursor'].includes(key)))fail(400,'invalid_card_arguments','Listing accepts only filters, limit and cursor.');
+        result=this.query(user,{...args,query:''},scope,budget);break;
+      }
+      case 'tormie_eval': return this.evaluate(user,args,scope,budget,signal);
     }
     return requireFits(result, budget);
+  }
+  async evaluate(user,args,scope,budget,signal) {
+    if(Object.keys(args).some(key=>!['code','refs'].includes(key)))fail(400,'invalid_card_arguments','Evaluation needs a code body and exact note references.');
+    const sources=this.resolveMany(user,args.refs,scope);
+    const refs=sources.map(source=>source.ref);
+    const remaining=budget-bytes({derived:true,sources:refs})-512;
+    if(remaining<128)fail(413,'card_budget_too_small','Select fewer note references for this calculation budget.');
+    const notes=sources.map(({ref,text,record})=>({ref,text,captured_at:record.captured_at,tags:record.tags||[],kind:record.kind}));
+    const result=await evaluateNotes({code:args.code,notes,signal,maxOutputBytes:Math.min(2048,remaining)});
+    // A calculation can yield to other requests. Recheck every admitted exact
+    // source before any computed result leaves this authority boundary.
+    this.resolveMany(user,refs,scope);
+    return requireFits({derived:true,result:result.result,coverage:result.coverage,sources:refs},budget);
   }
   eligible(user, scope) {
     const parameters = [user, user];
