@@ -140,3 +140,10 @@ h2{font-size:21px;letter-spacing:-.4px}
 .insight-start { max-width:300px; margin:24px auto; text-align:center; }
 .insight-start h3 { font-size:17px; font-weight:600; margin:0 0 10px; }
 .insight-start p { color:var(--secondary); font-size:13px; line-height:1.6; }
+.source-modal .source-boundary { margin-top:25px; }
+/* Compact only the source reader's spacing; long originals still scroll in full. */
+@media(max-height:420px) {
+  .modal.source-modal { padding:16px; }
+  .source-modal .source-original,.source-modal .source-boundary { margin-top:14px; }
+  .source-modal .modal-footer { margin-top:16px; }
+}

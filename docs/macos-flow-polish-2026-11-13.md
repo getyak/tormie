@@ -36,3 +36,11 @@ Mixed-clipboard regressions failed before the fix and passed in Chromium and Web
 Delayed text saves and follow-up sends previously kept their controls visually enabled until a response or unrelated input refresh. Request admission now refreshes the controls immediately, exposes `aria-busy` and shows `Saving…` for the original note, while retaining the same editable input and draft. Failures restore the controls and keep the same intent/source receipt for an unchanged retry. Pending cleanup is bound to the captured workspace; a retired save failure cannot clear the new workspace's pending state or surface its old error there. No request payload, model authority, source version or original bytes are changed.
 
 Pending-control regressions failed before the change in Chromium and WebKit, then passed with exact retry receipts and unchanged drafts. The complete Mac suite passed 621/621 after its older completion waits were updated to distinguish pending-disabled from completed-empty controls. The repository suite passed 1,246 tests with the existing private-environment skip; the final cross-client integration passed 11/11 after the owner-error guard.
+
+## Follow-up: short-window source actions
+
+At the minimum window height, the source reader's vertical gaps clipped the lower edge of its Copy and Edit actions until scrolling. Source dialogs now use compact padding and gaps below 420px viewport height. Other dialogs and tall-window spacing retain their existing layout. Long sources remain fully scrollable; copying retains the exact source text and version, and Escape returns focus to the source control.
+
+Both-browser regressions fail before the change and pass afterward. They check complete action visibility and hit testing at 380×280, 650×300 and 1200×280, then scroll and copy a long frozen earlier source without substituting the current card. Screenshots remain outside Git; manual native pointer acceptance remains unverified while the Mac is locked.
+
+Complete follow-up checks passed: 1,246 repository tests with the existing unavailable private-environment skip, and 623/623 serialized Mac tests. Native Swift sources are unchanged; local activation preserves the verified executable and credential-helper identity with source-matched resources and strict bundle signing.
