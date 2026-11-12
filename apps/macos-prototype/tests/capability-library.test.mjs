@@ -99,3 +99,15 @@ test('card scope is explicit, defaults to selected and collection saves always r
  assert.throws(()=>library.setAgentCapabilities(store,'a',grant({scope:'all-accounts'})),/scope/i);
  assert.throws(()=>library.setAgentCapabilities(store,'a',grant({autoApprovedTools:['tormie_collection_save']})),/review|collection/i);
 });
+
+test('Codex accepts only the built-in eight card tools and keeps Claude conversation-only',t=>{
+ const store=fixture(t),agent=store.data.agents[0];agent.kind='codex';
+ store.data.capabilityLibrary.connections.push({id:'tormie-cards',kind:'cards',status:'connected',generation:1,tools:[{name:'tormie_notes_read'},{name:'tormie_collection_save'},{name:'other_tool'}]});
+ const set=connections=>library.setAgentCapabilities(store,'a',{expectedRevision:agent.revision,skills:[],connections});
+ assert.doesNotThrow(()=>set([{id:'tormie-cards',tools:['tormie_notes_read'],autoApprovedTools:['tormie_notes_read']}]));
+ assert.throws(()=>set([{id:'workspace-files',tools:['read'],autoApprovedTools:[]}]),/card|tools|Codex/i);
+ assert.throws(()=>set([{id:'tormie-cards',tools:['other_tool'],autoApprovedTools:[]}]),/card|tools|Codex/i);
+ assert.throws(()=>set([{id:'tormie-cards',tools:['tormie_collection_save'],autoApprovedTools:['tormie_collection_save']}]),/review/i);
+ agent.kind='claude';assert.throws(()=>set([{id:'tormie-cards',tools:['tormie_notes_read'],autoApprovedTools:[]}]),/conversation|Claude/i);
+ assert.doesNotThrow(()=>set([]));
+});

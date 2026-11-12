@@ -38,6 +38,7 @@ async function documentLinks(directory) {
 // Limit traversal to maintained source documents; dependencies and local outputs are excluded.
 await documentLinks('docs');
 await documentLinks('contracts');
+await documentLinks('skills');
 for (const directory of ['apps/web', 'apps/ios']) {
   const text = await readFile(resolve(root, directory, 'README.md'), 'utf8');
   for (const match of text.matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)) {

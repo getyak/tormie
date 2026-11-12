@@ -41,3 +41,9 @@ test('the app-local Pi model default resolves only an available model and preser
  const host={provider:'old',model:'invalid-key-model',models:[{provider:'working',id:'flash',name:'Working Flash'}]};const preferred=withPreferredPiModel(host,'working/flash');assert.equal(preferred.model,'flash');assert.equal(preferred.provider,'working');assert.equal(host.model,'invalid-key-model');assert.equal(withPreferredPiModel(host,'missing'),host);
  assert.match(localModelFailure('Pi','401 invalid_key'),/Edit setup/);assert.match(localModelFailure('Pi','429 quota'),/usage limit/);assert.doesNotMatch(localModelFailure('Pi','private diagnostic secret'),/private diagnostic/);
 });
+
+test('Codex card prompts use exact source metadata and selected tools without suggesting file access',()=>{
+ const thread={recordId:'synthetic',recordVersion:1,originalText:'Synthetic original',messages:[]};
+ const prompt=cardRunPrompt({id:'run',profile:{kind:'codex'}},thread,'/synthetic/source.json');
+ assert.match(prompt,/Synthetic original/);assert.match(prompt,/record_id.*synthetic/);assert.doesNotMatch(prompt,/preferences\.json|save a Markdown|\/synthetic\/source\.json/);assert.match(prompt,/review|selected/i);
+});
