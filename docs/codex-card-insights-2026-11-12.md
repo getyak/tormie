@@ -1,5 +1,7 @@
 # Codex card tools and insight verification — November 12, 2026
 
+Subsequent delivery: the owner explicitly requested main integration and installation in the everyday Mac app. That later work and its fresh checks are recorded in [the daily publication record](codex-card-daily-publication-2026-11-12.md). The observations below retain their original prototype scope.
+
 Status: implementation, real provider/service acceptance and independent Mac preview packaging completed. This record separates live observations, implementation and actual verification; known baseline UI test failures remain explicitly listed.
 
 ## Current Tormie audit
