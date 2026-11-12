@@ -13,7 +13,7 @@ test('old feedback remains readable by ID across reopen, with scoped model eligi
  const primary=store.primaryConversation(owner);
  const record=store.createRecord(owner,{text:'Synthetic old source'},'old');
  const refs=store.validateSources(owner,[{record_id:record.id,version:1}]);
- const text='SYNTHETIC_LEGACY_REPLY '.repeat(25);
+ const text='SYNTHETIC_LEGACY_REPLY '.repeat(125);
  const old=store.insertMessage(owner,{conversation_id:primary.id,text,sources:refs},'assistant');
  const runID=crypto.randomUUID();
  store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'feedback',?,'complete',?,?,?)")
@@ -30,8 +30,18 @@ test('old feedback remains readable by ID across reopen, with scoped model eligi
  }
  assert.doesNotMatch(history(),/SYNTHETIC_LEGACY_REPLY/);
  for(let i=0;i<65;i++) store.createMessage(owner,{text:'Later synthetic turn '+i},'later-'+i);
- assert.match(history(old.id),/Referenced feedback.*SYNTHETIC_LEGACY_REPLY/);
+ service.config.ai.input_budget=7000;
+ const compiled=history(old.id);
+ assert.match(compiled,/Referenced feedback.*SYNTHETIC_LEGACY_REPLY/);
+ const required=JSON.parse(compiled).find(message=>message.content.startsWith('Referenced feedback'));
+ const selected=JSON.parse(required.content.split('\n')[1]);
+ assert.equal(selected.message_id,old.id);assert.equal(selected.text,text);
+ assert.equal(selected.sources[0].quote,record.text);assert.equal(selected.sources[0].source_hash,refs[0].source_hash);
+ assert.equal(selected.sources[0].version,1);
  assert.doesNotMatch(history(),/SYNTHETIC_LEGACY_REPLY/);
+ service.config.ai.input_budget=2000;
+ assert.throws(()=>history(old.id),e=>e.code==='context_too_large');
+ service.config.ai.input_budget=36000;
  const newFeedback=service.insert(owner,{kind:'feedback',record_id:record.id});assert.notEqual(newFeedback.conversation_id,primary.id);
  assert.equal(contexts.workspace(owner,{}).note_work[0].run_id,newFeedback.id);
  const active=service.insert(owner,{kind:'feedback',record_id:record.id});

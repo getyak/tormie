@@ -383,7 +383,9 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
     if(/^\/conversations\/[^/]+$/.test(path) && method==='PATCH'){
       scope(session,'messages:write');const input=await data(request),id=validateID(path.split('/')[2]);
-      if(contexts.get(user,id).sources?.length)scope(session,'records:read');
+      scope(session,'messages:read');
+      const conversation=contexts.get(user,id);
+      if(conversation.anchor || conversation.sources?.length)scope(session,'records:read');
       return json(response,200,{conversation:store.receipt(user,'conversations:patch:'+id,key(request),input,()=>contexts.patch(user,id,input))});
     }
     if (/^\/messages\/[^/]+\/reaction$/.test(path) && method === 'PUT') {
@@ -401,7 +403,14 @@ export function createApplication({ config = configuration(), store = null, fetc
       scope(session, 'messages:read');
       const result=store.listMessages(user,Object.fromEntries(url.searchParams));
       result.conversation=contexts.get(user,result.conversation_id);
-      if(result.conversation.anchor || result.conversation.sources?.length || result.messages.some(m=>m.sources?.length))scope(session,'records:read');
+      if(session.kind==='api'){
+        if(result.conversation.anchor || result.conversation.sources?.length)scope(session,'records:read');
+        for(const message of result.messages){
+          const evidence=contexts.messageEvidence(user,message.id);
+          if(Object.values(evidence).some(refs=>refs.length))scope(session,'records:read');
+          if(evidence.memory_sources.length || evidence.space_references.length)scope(session,'space:read');
+        }
+      }
       result.work=session.kind==='session'||session.scopes.includes('records:read')?contexts.work(user,{conversationID:result.conversation_id}):[];
       result.messages=result.messages.map(message=>provenanceView(session,message));
       if(session.kind==='session') {

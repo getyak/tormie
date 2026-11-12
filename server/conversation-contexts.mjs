@@ -39,6 +39,18 @@ export class ConversationContexts {
   if(!row) fail(404,'not_found','Conversation not found.');
   return metadata(row);
  }
+ // Keep the assistant's inherited evidence with its own message, including
+ // when the triggering turns are on an earlier page.
+ messageEvidence(user,messageID) {
+  const row=this.db.prepare(`SELECT m.sources, json_extract(r.input,'$.sources') run_sources,
+     json_extract(r.input,'$.context_sources') context_sources,json_extract(r.input,'$.memory_sources') memory_sources,
+     json_extract(r.input,'$.space_references') space_references
+    FROM messages m LEFT JOIN runs r ON m.role='assistant' AND r.status='complete' AND r.message_id=m.id
+      AND r.user_id=m.user_id AND r.conversation_id=m.conversation_id
+    WHERE m.user_id=? AND m.id=? ORDER BY r.rowid DESC LIMIT 1`).get(user,messageID);
+  if(!row)fail(404,'not_found','Message not found.');
+  return Object.fromEntries(Object.entries(row).map(([field,value])=>[field,JSON.parse(value||'[]')]));
+ }
  source(user,ref) {
   if(!ref || !Number.isSafeInteger(ref.version) || ref.version<1 || (ref.coordinate!=null && !['original_text','derived_transcript'].includes(ref.coordinate)))
    fail(400,'invalid_card_context','Choose a saved source version and coordinate.');
@@ -113,7 +125,16 @@ export class ConversationContexts {
    recordIDs.forEach(id=>validateID(id));
    where.push('rec.id IN ('+recordIDs.map(()=>'?').join(',')+')');args.push(...recordIDs);
   }
-  if(conversationID){where.push('r.conversation_id=?');args.push(conversationID);}
+  if(conversationID){
+   const conversation=this.get(user,conversationID);
+   if(conversation.kind==='card'){
+    const {record_id,version}=conversation.anchor;
+    where.push("(r.conversation_id=? OR (f.record_id=? AND f.version=? AND COALESCE(json_extract(r.input,'$.agent_id'),'tormie')=?))");
+    args.push(conversationID,record_id,version,conversation.agent_id);
+   }else{
+    where.push('r.conversation_id=?');args.push(conversationID);
+   }
+  }
   // Select the latest terminal result per exact source and agent, plus every
   // active run. Rank before projecting attention so superseded failures vanish.
   return this.db.prepare(`WITH projected AS (

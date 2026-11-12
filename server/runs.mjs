@@ -305,7 +305,7 @@ export class RunService {
     input.space_references = [];
     input.memory_sources = [];
     const sources = this.sources(row, input);
-    let history; let summary = { priorSummary: null, references: [], reused: false, coverage: 0 };
+    let history,referencedFeedback=null; let summary = { priorSummary: null, references: [], reused: false, coverage: 0 };
     if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
     else if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
     else {
@@ -325,7 +325,13 @@ export class RunService {
           throw failure('source_unavailable','The selected feedback source is unavailable.');
         summary.references.push(...this.historyReferences(quoted));
         history=history.filter(item=>item.id!==quoted.id);
-        history.splice(-1,0,{...this.store.message(quoted),text:'Referenced feedback ['+quoted.id+']: '+quoted.text});
+        const evidence=this.agents.contexts.messageEvidence(row.user_id,quoted.id);
+        const verified=this.store.validateSources(row.user_id,evidence.run_sources);
+        if(!verified.length || verified.some((ref,i)=>ref.source_hash!==evidence.run_sources[i].source_hash))
+          throw failure('source_unavailable','The selected feedback source is unavailable.');
+        summary.references.push(...this.references(verified));
+        referencedFeedback={message_id:quoted.id,text:quoted.text,sources:verified.map(({record_id,version,source_hash,coordinate,quote})=>
+          ({record_id,version,source_hash,coordinate,quote}))};
       }
     }
     input.context_sources = [...new Map(summary.references.map(ref => [`${ref.record_id}:${ref.version}:${ref.source_hash}`, ref])).values()];
@@ -338,7 +344,7 @@ export class RunService {
     const reactionActions = reactionTargets.flatMap(message => this.store.message(message).reaction_actions.filter(action=>action.updated_at<=row.created_at).map(action => ({...action,
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const agentSpace = this.agents.context(row.user_id,input);
-    const compiled = compileContext({ messages: history, sources, budget: (this.config.ai.input_budget || 36000)-reservedInput, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget: (this.config.ai.input_budget || 36000)-reservedInput, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageRecordIDs, agentSpace, reactionActions, onboardingContext:input.onboarding_context, toolsAvailable: input.tools_authorized === true && row.kind === 'conversation' && !!this.connections });
     const admittedReactions = new Set(compiled.reaction_message_ids);
     const reactionReferences = reactionTargets.filter(message=>admittedReactions.has(message.id)).flatMap(message=>this.historyReferences(message));
     input.context_sources = [...new Map([...input.context_sources,...reactionReferences].map(ref=>[`${ref.record_id}:${ref.version}:${ref.source_hash}`,ref])).values()];
