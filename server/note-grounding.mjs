@@ -40,6 +40,14 @@ export function prepareGroundedReply({store,user,input,text,cardTools}){
  let quoteBudget=12000,truncatedQuotes=0;
  const sources=validated.slice(0,20).map(ref=>{const quote=prefix(ref.quote,Math.min(2000,quoteBudget));if(quote!==ref.quote)truncatedQuotes++;quoteBudget-=Buffer.byteLength(quote);return {...ref,quote};});
  const receipt={state:sources.length?'verified_sources':retrieved?'empty':'unavailable',checked_sources:validated.length,included_sources:sources.length,omitted_sources:Math.max(0,validated.length-sources.length),truncated_quotes:truncatedQuotes,retrieved};
+ // These are service-owned current-run receipts, never model-supplied events.
+ // A confirmed external result or refusal is usable evidence of that operation,
+ // while the note evidence still remains empty/unavailable.
+ const outcomes=input.tools_authorized===true?(input.tool_state?.requests||[]).filter(request=>
+  request.id&&request.call_id&&request.connection_id&&request.tool&&request.connection_id!==CARD_CONNECTION_ID&&
+  (request.status==='denied'||(request.status==='complete'&&request.result!==undefined&&request.result?.isError!==true))
+ ).map(request=>({request_id:request.id,connection_id:request.connection_id,tool:request.tool,status:request.status})):[];
+ if(!sources.length&&outcomes.length)return {text,sources,receipt:{...receipt,response_basis:'tool_outcome',tool_outcomes:outcomes}};
  if(!sources.length)return {text:retrieved?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.',sources,receipt};
  return {text,sources,receipt};
 }

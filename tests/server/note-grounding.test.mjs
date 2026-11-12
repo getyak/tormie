@@ -42,3 +42,20 @@ test('an empty successful search has an explicit empty-evidence response rather 
  const answer=prepareGroundedReply({...f,input,text:'Your notes prove this happened often.'});
  assert.equal(answer.receipt.state,'empty');assert.match(answer.text,/couldn.t find supporting notes/i);assert.equal(answer.text.includes('happened often'),false);
 });
+test('confirmed connected-tool outcomes remain distinct from unavailable note evidence',t=>{
+ const f=fixture(t),base={note_grounding:true,tools_authorized:true,agent_id:'tormie',sources:[]};
+ for(const status of ['complete','denied']){
+  const request={id:'saved-request',call_id:'provider-call',connection_id:'synthetic-counter',tool:'counter_add',status,...(status==='complete'?{result:{content:[{type:'text',text:'Synthetic counter total: 7.'}]}}:{})};
+  const text=status==='complete'?'The connected synthetic counter is now 7.':'The synthetic request was declined; no tool was run.';
+  const answer=prepareGroundedReply({...f,input:{...base,tool_state:{requests:[request]}},text});
+  assert.equal(answer.text,text);assert.equal(answer.receipt.state,'unavailable');assert.equal(answer.receipt.response_basis,'tool_outcome');
+  assert.deepEqual(answer.receipt.tool_outcomes,[{request_id:'saved-request',connection_id:'synthetic-counter',tool:'counter_add',status}]);assert.deepEqual(answer.sources,[]);
+ }
+});
+test('pending, failed, uncertain or unbound tool events cannot bypass missing note evidence',t=>{
+ const f=fixture(t),request={id:'saved-request',call_id:'provider-call',connection_id:'synthetic-counter',tool:'counter_add',result:{content:[]}};
+ const variants=['awaiting_approval','approved','dispatching','failed','uncertain','cancelled'].map(status=>({...request,status}));
+ variants.push({...request,status:'complete',result:undefined},{...request,status:'complete',result:{isError:true}},{...request,status:'complete',id:undefined},{...request,status:'complete',connection_id:CARD_CONNECTION_ID});
+ for(const value of variants){const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:true,sources:[],tool_state:{requests:[value]}},text:'You always work best late at night.'});assert.equal(answer.text.includes('always work best'),false);assert.notEqual(answer.receipt.response_basis,'tool_outcome');}
+ const answer=prepareGroundedReply({...f,input:{note_grounding:true,tools_authorized:false,tool_state:{requests:[{...request,status:'complete'}]}},text:'An unsupported outcome.'});assert.notEqual(answer.receipt.response_basis,'tool_outcome');
+});
