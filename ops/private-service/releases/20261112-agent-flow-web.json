@@ -1,0 +1,19 @@
+{
+  "release": "20261112-mobile-agents-0ca51c4f6d",
+  "files": {
+    "workspace.mjs": {
+      "before": "ac0beda10e7f18a9730fcd9f7228bf3776e8279bb858f751270d92e83156e872",
+      "after": "91b50a4efc3340136db8d4d77b3b14a12d6b5cd7acc8000970e3a52ba558947e"
+    },
+    "desktop-surface.css": {
+      "before": "b4f542ec85289214fcf928bcdc6a371563ab05affb479622bbb3dc387487e15f",
+      "after": "ed39af81c61c6ee668e3d6cdac4995ac9beac301253239b3c4d1a33329468a56"
+    }
+  },
+  "backend_preserved": true,
+  "static_server_preserved": true,
+  "process_restarted": false,
+  "format": "tormie-resident-web-hotfix-v1",
+  "canonical_source": "460b36a8d2c2ecbf9e2ddd238319443782d1ee5c",
+  "https_bytes_verified": true
+}
