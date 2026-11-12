@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: { alias: { ...Object.fromEntries(sharedStyles.map(name => ['/' + name, fileURLToPath(new URL('../web/' + name, import.meta.url))])), '/vendor/markdown-it': fileURLToPath(new URL('../../node_modules/markdown-it', import.meta.url)) } },
   build: { rollupOptions: { input: {
     main: fileURLToPath(new URL('./index.html', import.meta.url)),
+    download: fileURLToPath(new URL('./download/index.html', import.meta.url)),
     playground: fileURLToPath(new URL('./playground/index.html', import.meta.url)),
   } } },
   plugins: [{
