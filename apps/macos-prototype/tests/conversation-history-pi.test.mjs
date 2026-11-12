@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,copyFileSync,chmodSync,existsSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {readLocalConversationTool} from '../local-conversation-reader.mjs';
+
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function fixture(t){
+ const directory=mkdtempSync(join(tmpdir(),'pi-history-evidence-')),fake=join(directory,'pi');
+ copyFileSync(new URL('./fake-pi.mjs',import.meta.url),fake);chmodSync(fake,0o700);
+ const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_FIXTURE_GATE:directory,PORT:'0'},stdio:['ignore','pipe','pipe']});
+ const exit=once(child,'exit');t.after(async()=>{child.kill('SIGTERM');await exit;rmSync(directory,{recursive:true,force:true});});
+ let output='';
+ const origin=await new Promise((res,rej)=>{child.stdout.on('data',chunk=>{output+=chunk;const ready=output.split('\n').find(l=>l.startsWith('{"ready"'));if(ready)res(JSON.parse(ready).url);});child.once('exit',()=>rej(Error('App stopped')));});
+ const cookie=(await fetch(origin)).headers.get('set-cookie').split(';')[0];
+ const {account}=await (await fetch(origin+'/api/account/status',{headers:{cookie}})).json();
+ const headers={cookie,Origin:origin,'X-Tormie-Prototype':'1','Content-Type':'application/json','X-Tormie-Workspace':account.workspaceKey,'X-Tormie-Epoch':String(account.generation)};
+ const request=async(path,body,method=body?'POST':'GET')=>{const res=await fetch(origin+'/api/'+path,{method,headers,body:body?JSON.stringify(body):undefined});const value=await res.json();assert.ok(res.ok,JSON.stringify(value));return value;};
+ const until=async pred=>{for(let i=0;i<220;i++){const s=await request('state');if(pred(s))return s;await pause(20);}throw Error('Fixture did not settle');};
+ await until(s=>s.host.connected);
+ const agent=(await request('agents',{name:'Synthetic reader',quietPlanning:false})).agentId;
+ const grant=async connections=>{const a=(await request('state')).agents.find(a=>a.id===agent);await request('agents/'+agent+'/capabilities',{expectedRevision:a.revision,skills:[],connections},'PATCH');};
+ const invite=async text=>{const {recordId}=await request('records',{text,reception:'none',receipt:crypto.randomUUID()});return (await request('records/'+recordId+'/invite',{agentId:agent,expectedVersion:1,receipt:crypto.randomUUID()})).runId;};
+ const disk=()=>JSON.parse(readFileSync(join(directory,'data/workspace.json'),'utf8'));
+ return {origin,headers,request,until,grant,invite,disk,directory};
+}
+test('Pi event stream and durable thread never expose a provider reply after history grant revocation',{timeout:20000},async t=>{
+ const f=await fixture(t);await f.grant([{id:'local-conversations',tools:['tormie_conversations_list'],autoApprovedTools:['tormie_conversations_list']}]);
+ const controller=new AbortController();const stream=await fetch(f.origin+'/api/events',{headers:f.headers,signal:controller.signal});
+ let events='';const reading=(async()=>{try{for await(const bytes of stream.body)events+=Buffer.from(bytes).toString();}catch(e){if(!controller.signal.aborted)throw e;}})();
+ try{
+  const id=await f.invite('HISTORY_STREAM_FIXTURE');
+  await f.until(()=>existsSync(join(f.directory,'ready')));
+  await f.grant([]);writeFileSync(join(f.directory,'release'),'1');
+  const s=await f.until(s=>s.runs.find(r=>r.id===id)?.status==='failed');
+  assert.doesNotMatch(JSON.stringify(s),/SYNTHETIC_PROVIDER_OUTPUT/);
+  assert.doesNotMatch(JSON.stringify(f.disk()),/SYNTHETIC_PROVIDER_OUTPUT/);
+ }finally{controller.abort();await reading;}
+ assert.doesNotMatch(events,/SYNTHETIC_PROVIDER_OUTPUT/);
+});
+test('a real Pi read of a same-named workspace file is not evidence from the owned snapshot',{timeout:20000},async t=>{
+ const f=await fixture(t);await f.grant([{id:'workspace-files',tools:['read'],autoApprovedTools:[]}]);
+ for(const type of ['LOOKALIKE','EXACT']){
+  const id=await f.invite('SNAPSHOT_READ_FIXTURE '+type);
+  await f.until(s=>s.runs.find(r=>r.id===id)?.status==='completed');
+  const data=f.disk(),run=data.runs.find(r=>r.id===id),thread=data.threads.find(th=>th.id===run.threadId);
+  const rows=()=>readLocalConversationTool({data,directory:join(f.directory,'data')},'tormie_conversations_read',{conversation_id:thread.id}).messages;
+  assert.equal(rows()[0].evidence_state,type==='EXACT'?'eligible':'ineligible');
+  if(type==='EXACT'){
+   const activity=run.activity.find(a=>a.label==='Reading context');assert.ok(activity.snapshot_read);
+   delete activity.snapshot_read;assert.equal(rows()[0].evidence_state,'ineligible','basename-only legacy receipt has no verified path');
+  }
+ }
+});

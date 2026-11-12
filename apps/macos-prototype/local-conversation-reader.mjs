@@ -1,4 +1,4 @@
-import {digest,fault,messagePreview,pageContext,preview,unique} from './conversation-contract.mjs';
+import {digest,fault,messagePreview,pageContext,preview,unique,validExcerpt} from './conversation-contract.mjs';
 
 const localThread=t=>!t.remoteConversationId&&t.agentId!=='tormie'&&t.profile?.kind!=='tormie';
 const titleOf=t=>t.title||'Local discussion';
@@ -13,6 +13,14 @@ function anchor(store,thread){
  if(!revision||revision.text!==thread.originalText)throw failure();
  return [{record_id:thread.recordId,version:thread.recordVersion,coordinate:thread.sourceLayer||revision.sourceLayer||'original_text',text_hash:digest(revision.text),location:record.cloud?'account':'local'}];
 }
+export function snapshotIdentity(store,thread,run){
+ return {
+  workspace_hash:digest(JSON.stringify([store.directory,store.data.owner?.origin,store.data.owner?.id])),
+  conversation_id:thread.id,run_id:run.id,record_id:thread.recordId,version:thread.recordVersion,
+  source_path:'.tormie-inputs/'+thread.recordId+'-v'+thread.recordVersion+'.json',
+  text_hash:digest(thread.originalText)
+ };
+}
 function sourcesFor(store,thread,entry,visited=new Set()){
  if(entry.message.status&&!['complete','completed'].includes(entry.message.status))throw failure();
  const refs=anchor(store,thread);
@@ -24,7 +32,11 @@ function sourcesFor(store,thread,entry,visited=new Set()){
  const priorIDs=new Set(thread.messages.slice(0,entry.index+1).map(m=>m.runId));
  for(const prior of store.data.runs.filter(r=>r.threadId===thread.id&&priorIDs.has(r.id))){
   if((prior.toolRequests||[]).some(req=>req.status==='completed'&&req.connectionId!=='local-conversations'))throw failure();
-  if(prior.activity?.some(a=>a.label==='Reading context'&&a.detail!==thread.recordId+'-v'+thread.recordVersion+'.json'))throw failure();
+  for(const activity of prior.activity||[]){
+   if(activity.label!=='Reading context')continue;
+   const proof=activity.snapshot_read;
+   if(activity.status!=='completed'||!proof||!Object.entries(snapshotIdentity(store,thread,prior)).every(([key,value])=>proof[key]===value))throw failure();
+  }
   for(const ref of prior.conversationSources||[]){
    if(ref.location!=='local')throw failure();
    const key=JSON.stringify([ref.conversation_id,ref.message_id,ref.message_hash,ref.title_hash]);
@@ -40,7 +52,7 @@ export function validateLocalReference(store,ref,visited){
  if(!thread||ref.location!=='local')throw failure();
  if(!ref.message_id){if(ref.title_hash!==digest(titleOf(thread)))throw failure();return [];}
  const entry=states(thread).find(m=>m.id===ref.message_id);
- if(!entry||digest(entry.message.text)!==ref.message_hash)throw failure();
+ if(!entry||digest(entry.message.text)!==ref.message_hash||!validExcerpt(entry.message.text,ref))throw failure();
  return sourcesFor(store,thread,entry,visited);
 }
 export function readLocalConversationTool(store,name,args={}, {fence}={}){
@@ -67,7 +79,7 @@ export function readLocalConversationTool(store,name,args={}, {fence}={}){
    try{
     const refs=sourcesFor(store,thread,entry);
     row=messagePreview({...row,location:'local',role:m.role,message_hash:digest(m.text)},m.text,refs,query?Math.max(0,Array.from(m.text.slice(0,m.text.toLowerCase().indexOf(query))).length-64):args.offset||0);
-   }catch{row.evidence_state=m.role==='assistant'&&!m.text?'unavailable':'ineligible';}
+   }catch(e){if(e.code==='invalid_excerpt_range')throw e;row.evidence_state=m.role==='assistant'&&!m.text?'unavailable':'ineligible';}
    if(query&&row.evidence_state!=='eligible')continue;
    if(!append([thread.id,entry.key],row))return result;
   }

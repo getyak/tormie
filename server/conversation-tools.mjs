@@ -80,16 +80,18 @@ export class ConversationTools {
   for(const row of rows.iterate(args.query||'',...params)){
    const evidence=this.evidence.inspect(user,row,scopes);
    if(op==='search'&&evidence.state!=='eligible')continue;
-   const value=evidence.state==='eligible'?messagePreview({...messageReference(row),role:row.role,created_at:row.created_at,
+   let value;
+   try{value=evidence.state==='eligible'?messagePreview({...messageReference(row),role:row.role,created_at:row.created_at,
     ...(evidence.memory.length?{memory_manifest:evidence.memory}:{}),...(evidence.history.length?{conversation_sources:evidence.history}:{})},row.text,evidence.sources,args.query?Math.max(0,row.match_position-65):args.offset||0):
     {conversation_id:row.conversation_id,message_id:row.id,evidence_state:evidence.state};
+   }catch(error){if(error.code==='invalid_excerpt_range')fail(error.status,error.code,error.message);throw error;}
    if(op==='search'&&value.evidence_state!=='eligible')continue;
    if(!append([1,row.seq],value))break;
   }
   if(args.message_id&&!result.messages.length)result.messages.push({conversation_id:args.conversation_id,message_id:args.message_id,evidence_state:'unavailable'});
   return result;
  }
- async handle(request,response,{path,method,session,json,data,key,reauth}){
+ async handle(request,response,{path,method,session,json,data,key,reauth,cardTools}){
   const match=path.match(/^\/agents\/([^/]+)\/conversation-tools$/);
   if(!match&&!['/conversation-tools/call','/conversation-tools/validate'].includes(path))return false;
   if(match&&session.kind!=='session')fail(403,'session_required','Sign in to manage Agent conversation access.');
@@ -102,7 +104,13 @@ export class ConversationTools {
   const scopes=granted.filter(s=>!input.scope_ceiling||Array.isArray(input.scope_ceiling)&&input.scope_ceiling.includes(s));
   if(!scopes.includes('messages:read'))fail(403,'scope_denied','Reading conversations requires history access.');
   if(path.endsWith('/validate')){
-   this.evidence.validate(current.user_id,input.conversation_sources,scopes);json(response,200,{valid:true});
+   this.evidence.validate(current.user_id,input.conversation_sources,scopes);
+   if(input.record_sources!==undefined){
+    if(!scopes.includes('records:read'))fail(403,'scope_denied','Validating original text requires records access.');
+    if(!Array.isArray(input.record_sources)||input.record_sources.length>100)fail(400,'invalid_card_reference','Validate at most 100 exact sources.');
+    cardTools.validateReferences(current.user_id,{kind:'selected',refs:input.record_sources.map(ref=>({record_id:ref?.record_id,version:ref?.version}))},input.record_sources);
+   }
+   json(response,200,{valid:true});
   }else json(response,200,{result:this.execute(current.user_id,input.name,input.arguments,{scopes})});
   return true;
  }

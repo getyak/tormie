@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { writeFileSync, appendFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { writeFileSync, appendFileSync, existsSync,readFileSync } from 'node:fs';
+import { join,basename } from 'node:path';
 if (process.argv.includes('--version')) { console.log('0.87.1-test'); process.exit(0); }
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 let input = ''; let pending = false; let model = 'fixture-model';
@@ -21,6 +21,28 @@ process.stdin.on('data', chunk => {
       appendFileSync(join(process.cwd(), '.fixture-prompts.log'), model + '\n');
       appendFileSync(join(process.cwd(), '.fixture-full-prompts.log'), JSON.stringify(command.message) + '\n');
       response(); pending = true; emit({ type: 'agent_start' });
+      if (command.message.includes('HISTORY_STREAM_FIXTURE') || command.message.includes('SNAPSHOT_READ_FIXTURE')) {
+        const runId=command.message.slice(13,49);
+        void (async()=>{
+          if(command.message.includes('HISTORY_STREAM_FIXTURE')){
+            const result=await fetch(process.env.TORMIE_TOOL_BROKER_URL,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.TORMIE_TOOL_BROKER_TOKEN},body:JSON.stringify({runId,callId:'list-'+runId,connectionId:'local-conversations',name:'tormie_conversations_list',arguments:{}})});
+            if(!result.ok)throw Error('Fixture history read failed');
+            writeFileSync(join(process.env.TORMIE_FIXTURE_GATE,'ready'),'1');
+            while(!existsSync(join(process.env.TORMIE_FIXTURE_GATE,'release')))await new Promise(resolve=>setTimeout(resolve,10));
+          }else{
+            const snapshot=command.message.match(/exact source is also available at (.+?)\. Analyze/)[1];
+            const path=command.message.includes('LOOKALIKE')?join(process.cwd(),basename(snapshot)):snapshot;
+            if(path!==snapshot)writeFileSync(path,'Synthetic other workspace file');
+            emit({type:'tool_execution_start',toolName:'read',toolCallId:'read-1',args:{path}});
+            emit({type:'tool_execution_end',toolName:'read',toolCallId:'read-1',isError:false,result:{content:[{type:'text',text:readFileSync(path,'utf8')}]}});
+          }
+          const text='SYNTHETIC_PROVIDER_OUTPUT';
+          emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:text}});
+          emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text}]}});
+          setTimeout(()=>emit({type:'agent_settled'}),90);
+        })().catch(()=>{emit({type:'message_end',message:{role:'assistant',stopReason:'error',content:[]}});emit({type:'agent_settled'});});
+        continue;
+      }
       if (command.message.includes('MCP_FIXTURE')) {
         const runId = /^\[Tormie run: ([a-f\d-]{36})\]\n/.exec(command.message)?.[1];
         const service = JSON.parse(process.env.TORMIE_PI_SERVICES || '[]')[0];

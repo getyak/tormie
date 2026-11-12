@@ -33,7 +33,16 @@ export function preview(text,max,offset=0){
   if(count===max)return {text:value,truncated:true,next_offset:offset+count};
   value+=character;count++;
  }
- return {text:value,truncated:false,next_offset:null};
+ if(offset>position)throw fault(400,'invalid_excerpt_range','The excerpt starts beyond the end of this message.');
+ return {text:value,truncated:offset>0,next_offset:null};
+}
+export function validExcerpt(text,ref){
+ if(!['offset','length','truncated'].some(key=>Object.hasOwn(ref,key)))return true;
+ const {offset,length,truncated}=ref;
+ if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(length)||length<0||typeof truncated!=='boolean')return false;
+ let total=0;
+ for(const _ of text)total++;
+ return offset+length<=total && truncated===(offset>0||length<total);
 }
 export function pageContext(owner,name,args,location,scope=''){
  const op=validateArguments(name,args);

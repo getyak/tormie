@@ -41,6 +41,9 @@ test('MCP transport and CLI use one account reader and intersect token and local
  assert.match(JSON.stringify(matches),/Synthetic open discussion/);assert.doesNotMatch(JSON.stringify(matches),/Synthetic protected discussion/);
  const legacy=await sdk.callTool({name:'tormie_messages_list',arguments:{conversation_id:other.id}});
  assert.equal(legacy.isError,true);assert.doesNotMatch(JSON.stringify(legacy),/Synthetic protected discussion/);
+ const validate=async(text_hash)=>client.request('/conversation-tools/validate',{method:'POST',body:{conversation_sources:[{location:'account',conversation_id:other.id,message_id:msg.id,message_hash:sha(msg.text)}],record_sources:[{record_id:note.id,version:1,coordinate:'original_text',text_hash}]}});
+ assert.equal((await validate(sha(note.text))).valid,true);
+ await assert.rejects(()=>validate(sha('changed')),e=>e.code==='source_hash_mismatch');
  const exact=await runCli(['conversations','read','--conversation-id',other.id,'--message-id',msg.id],{client});
  assert.equal(exact.messages[0].text,'Synthetic protected discussion');
  const denied=new TormieClient({baseUrl:client.origin,token:app.store.issueSession(owner,{kind:'api',scopes:['records:read']}).token});
@@ -105,4 +108,32 @@ test('a Memory correction while the provider is suspended suppresses final outpu
  const finished=runs.get(owner,run.id);assert.equal(finished.status,'failed');assert.equal(finished.error.retryable,false);
  assert.equal(finished.message_id,null);assert.equal(calls,1);
  assert.doesNotMatch(JSON.stringify(finished),/SYNTHETIC_STALE_OUTPUT/);
+});
+test('legacy MCP retains chronological rows and suppresses deleted-source and corrected-Memory text even with all read scopes',async t=>{
+ const {app,owner,other,send}=setup(t);
+ const record=app.store.createRecord(owner,{text:'Synthetic source'},'source');
+ const stale=send('SYNTHETIC_DELETED_TEXT',other.id,[{record_id:record.id,version:1}]);
+ const item={id:randomUUID(),title:'Memory',text:'Initial',enabled:true,sources:[]};
+ const save=(version,text)=>app.runs.spaces.save(owner,{expected_version:version,profile:{name:'Agent'},memory:[{...item,text}]},randomUUID());
+ save(0,item.text);const ask=send('Synthetic question');
+ const r=app.runs.insert(owner,{kind:'conversation',message_id:ask.id,include_space:true});
+ app.store.db.prepare("UPDATE runs SET status='running',lease='test' WHERE id=?").run(r.id);
+ const row=app.runs.owned(owner,r.id),input=JSON.parse(row.input);app.runs.context(row,input);app.runs.complete(row,input,'SYNTHETIC_OLD_MEMORY',{});
+ save(1,'Corrected');app.store.deleteRecord(owner,record.id,{},'delete');
+ const http=createServer(app.handle);await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>http.close(resolve)));
+ const scopes='messages:read,records:read,space:read';
+ const client=new TormieClient({baseUrl:'http://127.0.0.1:'+http.address().port,token:app.store.issueSession(owner,{kind:'api',scopes:scopes.split(',')}).token});
+ const sdk=new Client({name:'legacy-reader',version:'1'});const transport=new StdioClientTransport({command:process.execPath,args:[fileURLToPath(new URL('../../packages/mcp/index.mjs',import.meta.url))],env:{TORMIE_API_URL:client.origin,TORMIE_TOKEN:client.token,TORMIE_MCP_SCOPES:scopes},stderr:'pipe'});
+ await sdk.connect(transport);t.after(()=>sdk.close());
+ const args={conversation_id:other.id,limit:3};
+ const raw=await client.messages(args);assert.match(JSON.stringify(raw),/SYNTHETIC_DELETED_TEXT/);assert.match(JSON.stringify(raw),/SYNTHETIC_OLD_MEMORY/);
+ const out=await sdk.callTool({name:'tormie_messages_list',arguments:args});
+ assert.doesNotMatch(JSON.stringify(out),/SYNTHETIC_DELETED_TEXT|SYNTHETIC_OLD_MEMORY/);
+ assert.deepEqual(out.structuredContent.data.messages.map(m=>m.id),raw.messages.map(m=>m.id));
+ assert.equal(out.structuredContent.data.messages.find(m=>m.id===stale.id).evidence_state,'ineligible');
+});
+test('an unconfirmed service configuration cannot select the legacy reader fallback',async()=>{
+ const {createTormieMcp}=await import('../../packages/mcp/index.mjs');
+ const client={token:'tmk_synthetic',session:async()=>({user:{id:randomUUID()},token:{kind:'api',scopes:['messages:read']}}),config:async()=>{throw Error('Transient failure');}};
+ await assert.rejects(()=>createTormieMcp({client,requestedScopes:['messages:read']}));
 });

@@ -2,7 +2,8 @@ import {proxyAccountAsset} from './asset-proxy.mjs';
 import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, cardState, commonEditDraftRecordID } from './card-state.mjs';
 import { normalizeRecord, mergeRemoteRecord } from './account-sync.mjs';
 import { installCaptionProxy } from './caption-proxy.mjs';
-import { ConversationConnection,installConversationConnections } from './conversation-connection.mjs';
+import { snapshotIdentity } from './local-conversation-reader.mjs';
+import { accountHistory,localHistory,ConversationConnection,installConversationConnections } from './conversation-connection.mjs';
 import { CardConnection, installCardConnection, loadCardCatalog } from './card-connection.mjs';
 import { authoredRecipients } from './authored-recipients.mjs';
 import { editorAssetFiles, editorAssetRoot, markdownAssetFiles, markdownAssetRoot } from './editor-assets.mjs';
@@ -234,6 +235,10 @@ async function execute(run, ownerStore) {
   const snapshotText = JSON.stringify({ id: thread.recordId, version: thread.recordVersion, text: thread.originalText, synthetic: thread.synthetic ?? ownerStore.require('records', thread.recordId).synthetic }, null, 2);
   if (!existsSync(snapshotPath)) writeFileSync(snapshotPath, snapshotText, { mode: 0o600, flag: 'wx' });
   else { const saved = JSON.parse(readFileSync(snapshotPath, 'utf8')); if (saved.id !== thread.recordId || saved.version !== thread.recordVersion || saved.text !== thread.originalText) throw error('The original input snapshot has changed. Choose a fresh workspace before trying again.'); }
+  const historyIDs=[localHistory,accountHistory];
+  const stageReply=agent.capabilitySnapshot?.connections.some(c=>historyIDs.includes(c.id)&&c.tools.length) ||
+    ownerStore.data.runs.some(r=>r.threadId===run.threadId&&r.toolRequests?.some(req=>historyIDs.includes(req.connectionId)&&req.status==='completed'));
+  let stagedText='';
   const writes = new Set(); let lastMessage; let accepted = false; let settled = false;
   addActivity(run, 'Received this record', 'Original · version ' + thread.recordVersion);
   const assistant = thread.messages.find(message => message.runId === run.id && message.role === 'assistant');
@@ -251,32 +256,47 @@ async function execute(run, ownerStore) {
     const off = rpc.on(event => {
       if (event.type === 'agent_start') { run.status = run.status === 'cancel_requested' ? 'cancel_requested' : 'running'; publish(ownerStore); }
       if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') {
-        run.text += event.assistantMessageEvent.delta; assistant.text = run.text; publish(ownerStore);
+        if(stageReply)stagedText+=event.assistantMessageEvent.delta;
+        else {run.text+=event.assistantMessageEvent.delta;assistant.text=run.text;publish(ownerStore);}
       }
       if (event.type === 'message_end' && event.message?.role === 'assistant') {
         lastMessage = event.message;
-        const text = textMessage(event.message); if (text) { run.text = text; assistant.text = text; publish(ownerStore); }
+        const text=textMessage(event.message);
+        if(text&&stageReply)stagedText=text;
+        else if(text){run.text=text;assistant.text=text;publish(ownerStore);}
       }
       if (event.type === 'tool_execution_start') {
         const name = event.toolName; const path = event.args?.path;
         addActivity(run, name === 'tormie_service' ? 'Using a connected service' : name === 'read' ? 'Reading context' : name === 'write' ? 'Creating a file' : 'Updating a file', path ? basename(path) : name, 'running');
+        toolCalls.set(event.toolCallId,{args:event.args,activity:run.activity.at(-1),name});
         publish(ownerStore);
       }
       if (event.type === 'tool_execution_end') {
-        const activity = [...run.activity].reverse().find(item => item.status === 'running');
+        const call=toolCalls.get(event.toolCallId);
+        const activity=call?.name===event.toolName?call.activity:null;
         if (activity) activity.status = event.isError ? 'failed' : 'completed';
-        if (!event.isError && ['write', 'edit'].includes(event.toolName)) {
+        if(activity&&!event.isError&&call.name==='read'&&typeof call.args?.path==='string'){
+          try {
+            const path=resolve(agent.workspace,call.args.path);
+            const proof=snapshotIdentity(ownerStore,thread,run);
+            const canonical=join(realpathSync(agent.workspace),proof.source_path);
+            const file=lstatSync(path),parts=event.result?.content;
+            if((path===snapshotPath||path===canonical)&&file.isFile()&&file.nlink===1&&realpathSync(path)===canonical&&
+                file.size===Buffer.byteLength(snapshotText)&&readFileSync(path,'utf8')===snapshotText&&
+                parts?.length===1&&parts[0].type==='text'&&parts[0].text===snapshotText)activity.snapshot_read=proof;
+          }catch{/* A missing or ambiguous file read cannot become original evidence. */}
+        }
+        if (call?.name===event.toolName && !event.isError && ['write', 'edit'].includes(event.toolName)) {
           // Bind a successful result to the corresponding actual call arguments.
-          const args = toolCalls.get(event.toolCallId);
+          const args = call?.args;
           if (args?.path) writes.add(resolve(agent.workspace, args.path));
         }
         publish(ownerStore);
       }
-      if (event.type === 'tool_execution_start') toolCalls.set(event.toolCallId, event.args);
       if (event.type === 'agent_settled') {
         if (!accepted) { accepted = true; } // The settled event itself follows an admitted run.
         if (run.status === 'cancel_requested' || lastMessage?.stopReason === 'aborted') { run.status = 'cancelled'; finish(); }
-        else if (!lastMessage || lastMessage.stopReason === 'error' || !run.text.trim()) finish(error(run.contextError||'Pi could not finish this record. Open Pi to check the model connection, then ask again.'));
+        else if (!lastMessage || lastMessage.stopReason === 'error' || !(stageReply?stagedText:run.text).trim()) finish(error(run.contextError||'Pi could not finish this record. Open Pi to check the model connection, then ask again.'));
         else finish();
       }
       if (event.type === 'process_exit') { run.status = 'interrupted'; finish(error('Pi disconnected before this result was confirmed. Review it before asking again.')); }
@@ -296,8 +316,13 @@ async function execute(run, ownerStore) {
   }
   if (executionFailure) throw executionFailure;
   const stopped = run.status === 'cancelled';
-  if(!stopped)await historyConnection.validateTurn(ownerStore,{run,epoch:historyEpoch,isCurrent:()=>store===ownerStore&&run.status!=='interrupted'&&run.status!=='cancel_requested'});
-  run.status = stopped ? 'cancelled' : 'completed'; run.finishedAt = new Date().toISOString(); addActivity(run, stopped ? 'Stopped' : 'Finished', stopped ? 'Cancellation confirmed by Pi' : 'Reply confirmed by Pi'); publish(ownerStore);
+  const finishReply=()=>{
+    if(!stopped&&stageReply){run.text=stagedText;assistant.text=stagedText;}
+    run.status=stopped?'cancelled':'completed';run.finishedAt=new Date().toISOString();
+    addActivity(run,stopped?'Stopped':'Finished',stopped?'Cancellation confirmed by Pi':'Reply confirmed by Pi');publish(ownerStore);
+  };
+  if(stopped)finishReply();
+  else await historyConnection.validateTurn(ownerStore,{run,epoch:historyEpoch,isCurrent:()=>store===ownerStore&&run.status!=='interrupted'&&run.status!=='cancel_requested'},finishReply);
 }
 
 async function drain() {

@@ -55,3 +55,42 @@ test('the Harness context guard admits a quoted tool turn and suppresses it afte
  store.data.records=store.data.records.filter(r=>r.id!=='r');
  await dispatch();assert.ok(aborted);assert.equal(sent.length,1);assert.equal(run.contextError?.length>0,true);
 });
+test('removing an earlier local source during a later account validation blocks the continuation',async()=>{
+ const {store,account,invoke,run,runtime,token}=await fixture();
+ await invoke('local-conversations',{conversation_id:'other'});
+ account.signedInRequest=async()=>({result:{location:'account',messages:[{conversation_id:'shared',message_id:'id',message_hash:'hash',offset:0,truncated:false,text:'fixture'}]}});
+ await invoke('account-conversations',{conversation_id:'shared'});
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ account.signedInRequest=async()=>{entered.resolve();await release.promise;return {valid:true};};
+ const checking=runtime.validateContext(token,{runId:run.id});await entered.promise;
+ store.data.records=store.data.records.filter(r=>r.id!=='r');release.resolve();
+ await assert.rejects(checking);
+});
+test('one stale cloud anchor cannot hide independent local matches or erase an exact ineligible row',async()=>{
+ const {store,account,bridge,run}=await fixture();
+ const original=store.data.threads[0];const cloud={...original,id:'aaa',recordId:'cloud',messages:[{id:'old',role:'user',text:'LOCAL_ONLY_STALE'}]};
+ store.data.threads.unshift(cloud);store.data.records.push({id:'cloud',text:original.originalText,version:1,cloud:true});
+ const catalog=store.data.capabilityLibrary.connections.find(c=>c.id==='local-conversations');
+ const search='tormie_conversations_search';
+ store.data.agents[0].capabilities.connections.find(c=>c.id===catalog.id).tools.push(search);
+ run.profile.capabilitySnapshot.connections.find(c=>c.id===catalog.id).tools.push(catalog.tools.find(t=>t.name===search));
+ const call=async(name,args)=>(await bridge.call(catalog,{name,arguments:args},store,{run,epoch:1})).structuredContent.data;
+ account.signedInRequest=async()=>{throw Object.assign(Error('deleted'),{status:404,code:'not_found'});};
+ const page=await call(search,{query:'LOCAL_ONLY',limit:1});
+ let matches=page.matches;if(page.next_cursor)matches=matches.concat((await call(search,{query:'LOCAL_ONLY',limit:1,cursor:page.next_cursor})).matches);
+ assert.deepEqual(matches.map(m=>m.text),['LOCAL_ONLY_SYNTHETIC']);
+ const exact={conversation_id:'aaa',message_id:'old'};
+ assert.equal((await call('tormie_conversations_read',exact)).messages[0].evidence_state,'ineligible');
+ account.signedInRequest=async()=>{throw Object.assign(Error('service unavailable'),{status:503});};
+ await assert.rejects(()=>call('tormie_conversations_read',exact));
+});
+test('local exact Unicode ranges distinguish a final excerpt from whole input and refuse forged coordinates',async()=>{
+ const {store,invoke}=await fixture();
+ const {validateLocalReference}=await import('../local-conversation-reader.mjs');
+ const m=store.data.threads[0].messages[0];m.id='unicode';m.text='🌍中end';
+ const target={conversation_id:'other',message_id:m.id};
+ const result=(await invoke('local-conversations',{...target,offset:2})).structuredContent.data.messages[0];
+ assert.equal(result.text,'end');assert.equal(result.truncated,true);assert.equal(result.next_offset,null);
+ assert.throws(()=>validateLocalReference(store,{...result,length:4}));
+ await assert.rejects(()=>invoke('local-conversations',{...target,offset:6}),e=>e.code==='invalid_excerpt_range');
+});

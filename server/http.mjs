@@ -231,7 +231,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (!session) fail(401, 'unauthorized', 'Sign in to continue.');
     renew();
     const user = session.user_id;
-    if(await conversationTools.handle(request,response,{path,method,session,json,data,key,reauth:()=>store.authenticate(supplied)}))return;
+    if(await conversationTools.handle(request,response,{path,method,session,json,data,key,cardTools,reauth:()=>store.authenticate(supplied)}))return;
     if(await cardTools.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if(await connections.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if (path === '/auth/link/native/complete' && method === 'POST') { sessionOnly(session); return json(response, 200, nativeLinks.complete(session, await data(request), origin)); }
@@ -419,6 +419,15 @@ export function createApplication({ config = configuration(), store = null, fetc
           if(Object.values(evidence).some(refs=>refs.length))scope(historySession,'records:read');
           if(message.memory_manifest?.length || message.context_requires_space || evidence.memory_sources.length || evidence.space_references.length)scope(historySession,'space:read');
         }
+      }
+      if(url.searchParams.get('view')==='model_evidence'){
+        const archived=result.messages.map(message=>{
+          const {state}=conversationTools.evidence.inspect(user,message,historySession.kind==='api'?historySession.scopes:undefined);
+          if(state==='eligible')return {...message,evidence_state:state};
+          const {id,conversation_id,role,created_at,status}=message;
+          return {id,conversation_id,role,created_at,status,text:'',sources:[],evidence_state:state};
+        });
+        return json(response,200,{messages:archived,conversation_id:result.conversation_id,next_cursor:result.next_cursor});
       }
       result.work=historySession.kind==='session'||historySession.scopes.includes('records:read')?contexts.work(user,{conversationID:result.conversation_id},historySession.kind==='api'?historySession.scopes:null):[];
       result.messages=result.messages.map(message=>provenanceView(historySession,message));

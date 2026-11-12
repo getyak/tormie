@@ -1,4 +1,4 @@
-import {digest,unique} from '../packages/conversation-tools/contract.mjs';
+import {digest,unique,validExcerpt} from '../packages/conversation-tools/contract.mjs';
 import {fail} from './store.mjs';
 
 export const memoryRevision=item=>digest(JSON.stringify([item.id,item.title,item.text,item.sources||[]]));
@@ -35,17 +35,18 @@ export class ConversationEvidence {
     try{return !!row&&digest(row.title)===ref.title_hash&&(!this.titleSources(user,ref.conversation_id).length||scopes.includes('records:read'));}catch{return false;}
    }
    const m=this.message(user,ref.message_id);
-   return m?.status==='complete'&&m.conversation_id===ref.conversation_id&&digest(m.text)===ref.message_hash;
+   return m?.status==='complete'&&m.conversation_id===ref.conversation_id&&digest(m.text)===ref.message_hash&&validExcerpt(m.text,ref);
   });
  }
- legacyMemoryPossible(user,message){
+ legacyEvidencePossible(user,message){
   // Older continuations may have inherited a previous answer even without
   // directly opting into Space. The old run has no exact admission manifest.
   return !!this.store.db.prepare(`SELECT 1 FROM runs r
     JOIN messages m ON m.user_id=r.user_id AND m.conversation_id=r.conversation_id AND m.id=r.message_id
     LEFT JOIN agent_module_space_versions v ON v.user_id=r.user_id AND v.agent_id=COALESCE(json_extract(r.input,'$.agent_id'),'tormie') AND v.version=json_extract(r.input,'$.space_version')
     WHERE r.user_id=? AND r.conversation_id=? AND r.status='complete' AND m.rowid<=(SELECT rowid FROM messages WHERE user_id=? AND id=?)
-      AND (json_array_length(r.input,'$.memory_sources')>0 OR json_array_length(r.input,'$.space_references')>0
+      AND (EXISTS(SELECT 1 FROM json_each(r.input,'$.tool_state.requests') request WHERE json_extract(request.value,'$.status')='complete')
+       OR json_array_length(r.input,'$.memory_sources')>0 OR json_array_length(r.input,'$.space_references')>0
        OR json_array_length(r.input,'$.memory_manifest')>0 OR (json_extract(r.input,'$.space_version')>0
          AND (v.body IS NULL OR EXISTS(SELECT 1 FROM json_each(v.body,'$.memory') item WHERE json_extract(item.value,'$.enabled')=1)))) LIMIT 1`)
     .get(user,message.conversation_id,user,message.id);
@@ -62,7 +63,7 @@ export class ConversationEvidence {
   const mem=run.memory_manifest||[],history=run.conversation_sources||[];
   // An old run cannot prove which curated items it used. Its original answer
   // stays visible, but do not reuse the text as fresh evidence.
-  if(message.role==='assistant'&&!Array.isArray(run.memory_manifest)&&this.legacyMemoryPossible(user,message))return unavailable;
+  if(message.role==='assistant'&&!Array.isArray(run.memory_manifest)&&this.legacyEvidencePossible(user,message))return unavailable;
   const sources=compactSources(Object.values(inherited).flat());
   if(sources.length&&!scopes.includes('records:read')||((mem.length||run.space_version>0||inherited.memory_sources.length||inherited.space_references.length||run.context_requires_space)&&!scopes.includes('space:read')))return {state:'scope_required'};
   // Historical external tool payloads have no owned source contract. Only the

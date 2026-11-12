@@ -100,3 +100,27 @@ test('metadata-only list follows a real bound cursor without creating a primary 
  assert.equal(next.conversations[0].id,topic.id);assert.equal(next.next_cursor,null);
  assert.throws(()=>call('search',{query:'Fixture',cursor:first.next_cursor}),e=>e.code==='invalid_history_cursor');
 });
+test('pre-manifest continuations after unsupported tool work cannot re-enter model history',t=>{
+ const {store,owner,topic,service,call,send}=fixture(t);
+ for(const [text,requests] of [['Legacy tool ancestor',[{connection_id:'tormie_cards',status:'complete'}]],['Legacy indirect answer',[]]]){
+  const m=store.insertMessage(owner,{text,conversation_id:topic.id},'assistant');
+  store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'conversation',?,'complete',?,?,?)")
+   .run(randomUUID(),owner,topic.id,JSON.stringify({tool_state:{requests}}),m.id,m.created_at,m.created_at);
+ }
+ assert.deepEqual(call('search',{query:'Legacy'}).matches,[]);
+ const m=send('Continue now');const r=service.insert(owner,{kind:'conversation',message_id:m.id});const row=service.owned(owner,r.id);
+ assert.doesNotMatch(JSON.stringify(service.context(row,JSON.parse(row.input)).messages),/Legacy indirect answer/);
+ assert.equal(store.listMessages(owner,{conversation_id:topic.id}).messages.length,3);
+});
+test('a suffix is an incomplete excerpt and an invalid Unicode interval never becomes evidence',t=>{
+ const {owner,topic,service,call,send}=fixture(t);
+ const m=send('🌍'.repeat(60)+'suffix');
+ const args={conversation_id:topic.id,message_id:m.id};
+ const [row]=call('read',{...args,offset:60}).messages;
+ assert.equal(row.text,'suffix');assert.equal(row.truncated,true);assert.equal(row.next_offset,null);
+ assert.throws(()=>call('read',{...args,offset:67}),e=>e.status===400);
+ const ref={location:'account',...args,message_hash:row.message_hash,offset:60,length:6,truncated:true};
+ const validate=r=>service.conversationTools.evidence.validate(owner,[r]);
+ assert.doesNotThrow(()=>validate(ref));
+ for(const extra of [{offset:65,length:2},{offset:-1},{length:1.5},{truncated:false}])assert.throws(()=>validate({...ref,...extra}));
+});
