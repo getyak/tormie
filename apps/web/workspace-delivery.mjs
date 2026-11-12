@@ -28,6 +28,8 @@ function checkConversationReceipt(item, result, owner) {
       (conversation && (conversation.id !== cid || conversation.user_id && conversation.user_id !== owner.userId ||
         conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
     throw fail('delivery_ack','The service did not confirm the selected conversation.');
+  if(body.reply_to_message_id && message.reply_to_message_id!==body.reply_to_message_id)
+    throw fail('delivery_ack','The service did not confirm the selected reply. Your original delivery is kept.');
   const card=body.card_context;
   if (!card) return;
   const sources=conversation ? [conversation.anchor] : message.sources || [];
@@ -59,7 +61,7 @@ const reviewError = { code: 'transcription_followup_review', permanent: true, me
  * record acknowledgement. Explicitly created transcripts stay separate metadata.
  * Every transport call binds expectedUserID, expectedOrigin and generation.
  */
-export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () => {} } = {}) {
+export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedReplies = () => false, onChange = () => {} } = {}) {
   if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Delivery requires an account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let disposed = false, pollTimer = null;const flights = new Set();
@@ -117,7 +119,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
     if (new TextEncoder().encode(body.text).byteLength > (kind === 'message' ? 256000 : 1024*1024)) throw fail('delivery_text_limit', kind === 'message' ? 'This message exceeds the 256,000-byte text limit. Keep the draft and shorten it before sending.' : 'This original exceeds the 1 MiB text limit.');
     if (kind === 'message' && ((body.card_context ? !validCard(body.card_context) || body.conversation_id !== undefined : !UUID.test(body.conversation_id || '')) || !Array.isArray(body.sources || []) || (body.sources || []).some(source => !UUID.test(source.record_id || '') || !Number.isInteger(source.version) || source.version < 1 || typeof source.quote !== 'string' || (source.purpose && !['reference','attachment'].includes(source.purpose))))) throw fail('delivery_source', 'Choose a conversation and exact original source versions before sending.');
-    if(body.reply_to_message_id!==undefined && !UUID.test(body.reply_to_message_id))throw fail('delivery_reply','Choose an existing message to reply to.');
+    if(body.reply_to_message_id!==undefined){
+      if(!UUID.test(body.reply_to_message_id))throw fail('delivery_reply','Choose an existing message to reply to.');
+      if(!supportsTypedReplies())throw fail('typed_reply_unsupported','This service cannot save the selected reply. Your draft is kept.');
+    }
     if(kind === 'message' && (body.sources || []).length + (input.media || []).length > 20) throw fail('delivery_source_limit','Use at most 20 references and original attachments in one message. Your draft is retained.');
     const originals = await mediaValues(input.media || []); ensure(bound);
     if (!body.text.trim() && !originals.length && !(body.assets || []).length && !(body.sources || []).length) throw fail('delivery_empty', 'Add words or an original file.');
@@ -169,6 +174,12 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
   }
   async function deliver(bound, controller, initial) {
     let item = initial;
+    if(item.body.reply_to_message_id){
+      // A frozen offline item can outlive the service version that admitted
+      // its draft. Check before uploading any originals or sending the words.
+      const config=await call(bound,controller,'/config',{});
+      if(config?.capabilities?.typed_replies!==true)throw fail('typed_reply_unsupported','This service cannot confirm the selected reply. Your original delivery is kept.');
+    }
     for (const original of item.media) {
       if (!original.asset) {
         const result = await call(bound, controller, '/assets', { method: 'POST', body: original.blob, headers: { 'Content-Type': original.mime, 'X-Filename': encodeURIComponent(original.filename), 'X-Content-SHA256': original.sha256 }, idempotencyKey: original.key });
@@ -248,7 +259,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, onChange = () 
     if(!feedback.run?.id)throw fail('delivery_feedback_ack','Original saved. The brief response acknowledgement was not confirmed.');
     await update(bound, item.id, () => null); notify(bound, { type: 'feedback', item, receipt: feedback });
   }
-  const permanent = error => [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','context_revision_conflict','space_version_conflict','invalid_sources','invalid_source_quote','source_version_missing','reply_unavailable','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
+  const permanent = error => [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','context_revision_conflict','space_version_conflict','invalid_sources','invalid_source_quote','source_version_missing','reply_unavailable','typed_reply_unsupported','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
   async function withdraw(id) {
     const bound=identity();ensure(bound);
     const item=await update(bound,id,value=>{

@@ -201,7 +201,11 @@ export function createConversationWorkspace(options) {
     nodes.push(element('p',run.error?.message||run.partial_text||row.text||''));
     if(['pending','running','awaiting_approval'].includes(run.status))nodes.push(button('Stop',async()=>{await write('/runs/'+run.id+'/cancel','POST',{});await open(selection);}));
     if(row.kind==='feedback' && run.status==='failed' && run.error?.retryable){
-      nodes.push(button('Retry',async()=>{
+      const unsupported='This service cannot retry the saved source layers. Review the original before requesting new feedback.';
+      if(options.capabilities?.feedback_run_retry!==true)nodes.push(element('p',unsupported));
+      else nodes.push(button('Retry',async()=>{
+        const config=await call('/config');
+        if(config?.capabilities?.feedback_run_retry!==true)throw new Error(unsupported);
         const result=await write('/records/'+row.record_id+'/feedback','POST',
           {expected_version:row.version,retry_run_id:run.id},'feedback-retry:'+run.id);
         const next=result.run;

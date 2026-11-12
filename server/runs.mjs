@@ -1,3 +1,4 @@
+import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import { reactionTool, ReactionToolTurn, ReactionToolError, reactionToolInstruction, modelInputCost, reactionToolReserve } from './reaction-tool.mjs';
 import { ConversationTools, resultReferences } from './conversation-tools.mjs';
 import { memoryAvailable,compactSources,historyScopes,contextAllows } from './conversation-evidence.mjs';
@@ -84,15 +85,13 @@ export class RunService {
           !this.conversationTools.evidence.sourcesAvailable(user,frozen.sources))
           fail(409,'feedback_retry_unavailable','Review the selected feedback attempt and its original sources.');
         agent_id=frozen.agent_id||'tormie';
-        conversation=this.agents.conversation(user,agent_id,previous.conversation_id);
         references=frozen.sources;
-      }else{
-        conversation=this.agents.contexts.card(user,agent_id,{record_id,version:record.version,coordinate:primary.coordinate},'feedback');
-        if(include_transcript && primary.coordinate!=='derived_transcript'){
-          recordTextLayer(record,'derived_transcript');
-          references.push({record_id,version:record.version,coordinate:'derived_transcript'});
-        }
+      }else if(include_transcript && primary.coordinate!=='derived_transcript'){
+        recordTextLayer(record,'derived_transcript');
+        references.push({record_id,version:record.version,coordinate:'derived_transcript'});
       }
+      const anchor=references[0];
+      conversation=this.agents.contexts.card(user,agent_id,{record_id,version:record.version,coordinate:anchor.coordinate||primary.coordinate},'feedback');
       const contextSequence=this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user,conversation.id).seq;
       input={record_id,context_sequence:Number(contextSequence),sources:this.store.validateSources(user,references),...(retry_run_id?{retry_run_id}:{})};
     } else {
@@ -394,7 +393,7 @@ export class RunService {
         if((feedback && !verified.length) || verified.some((ref,i)=>ref.source_hash!==evidence.run_sources[i].source_hash))
           throw failure('source_unavailable','The selected feedback source is unavailable.');
 
-        referencedFeedback={kind:feedback?'feedback':'message',message_id:quoted.id,text:quoted.text,sources:verified.map(({record_id,version,source_hash,coordinate,quote})=>
+        referencedFeedback={kind:feedback?'feedback':'message',message_id:quoted.id,text:feedback?quoted.text:replyExcerpt(quoted.text),sources:verified.map(({record_id,version,source_hash,coordinate,quote})=>
           ({record_id,version,source_hash,coordinate,quote}))};
       }
     }

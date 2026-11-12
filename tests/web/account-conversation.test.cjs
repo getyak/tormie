@@ -32,7 +32,8 @@ async function fixture(t) {
       if(window.gatePath && path.startsWith(gatePath)) await window.gate;
       if(window.offline) throw new Error('Synthetic offline');
       let result;
-      if(path.startsWith('/assets/')) result=new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'});
+      if(path==='/config')result={capabilities:{typed_replies:true}};
+      else if(path.startsWith('/assets/')) result=new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'});
       else if(path==='/assets') {const cacheKey=options.headers['X-Content-SHA256']+options.headers['X-Filename'];if(!assetReceipts.has(cacheKey))assetReceipts.set(cacheKey,{id:assetReceipts.size?crypto.randomUUID():ids.asset,sha256:options.headers['X-Content-SHA256'],size_bytes:options.body.size,filename:decodeURIComponent(options.headers['X-Filename']),mime_type:options.body.type});result={asset:assetReceipts.get(cacheKey)};}
       else if(path==='/records') result={record:{...options.body,user_id:ids.owner,version:1}};
       else if(path.endsWith('/feedback')) result={run:{id:ids.run,status:'pending'}};
@@ -48,7 +49,7 @@ async function fixture(t) {
     };
     window.drafts=new WorkspaceDrafts({getIdentity:()=>identity});
     window.delivery=WorkspaceDelivery({drafts,request,getIdentity:()=>identity,onChange:e=>events.push(e)});
-    window.makeChat=()=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),capabilities:{ai:true,message_reactions:true}});return chat;};
+    window.makeChat=()=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),capabilities:{ai:true,message_reactions:true,typed_replies:true}});return chat;};
     window.media=()=>({id:crypto.randomUUID(),key:crypto.randomUUID(),filename:'Synthetic original.wav',mime:'audio/wav',blob:new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'}),transcript:null});
   });
   await setup();return{page,setup};
@@ -371,4 +372,32 @@ test('a failed message from another conversation leaves the current editor statu
  assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Keep this draft');
  assert.equal(await page.locator('.conversation-status').innerText(),'Draft kept on this device · not sent.');
  assert.equal(await page.locator('.conversation-pending').count(),0);
+});
+
+test('a queued typed reply rechecks the service before uploading an original and keeps its receipt across a downgrade',async t=>{
+ const {page}=await fixture(t);
+ const result=await page.evaluate(async()=>{
+   const {WorkspaceDelivery}=await import('/workspace-delivery.mjs');
+   let supported=false;
+   const paths=[];
+   const queue=WorkspaceDelivery({drafts,getIdentity:()=>identity,supportsTypedReplies:()=>supported,request:async(path,options)=>{
+     paths.push(path);
+     if(path==='/config')return {product:'Tormie',capabilities:supported?{typed_replies:true}:{}};
+     return request(path,options);
+   }});
+   const job={body:{conversation_id:ids.conversation,reply_to_message_id:ids.message,text:'Retained original words',request_ai:false},media:[media()],key:crypto.randomUUID()};
+   let denial;try{await queue.enqueueMessage(job);}catch(error){denial=error.code;}
+   const empty=(await queue.list()).length,before=paths.slice();
+   supported=true;await queue.enqueueMessage(job);const queued=(await queue.list())[0];
+   supported=false;await queue.flush();const kept=(await queue.list())[0],during=paths.slice();
+   supported=true;await queue.retry(kept.id);await queue.flush();const remaining=(await queue.list()).length;
+   queue.dispose();
+   return {denial,empty,before,during,remaining,original:queued.id,key:queued.key,keptID:kept.id,keptKey:kept.key,
+     kind:kept.error.code,permanent:kept.error.permanent,bytes:[...new Uint8Array(await kept.media[0].blob.arrayBuffer())],
+     frozen:kept.body.reply_to_message_id,sent:calls.filter(call=>call.path==='/messages').map(({key,body})=>({key,id:body.id,reply:body.reply_to_message_id}))};
+ });
+ assert.equal(result.denial,'typed_reply_unsupported');assert.equal(result.empty,0);assert.deepEqual(result.before,[]);
+ assert.deepEqual(result.during,['/config']);assert.equal(result.kind,'typed_reply_unsupported');assert.equal(result.permanent,true);
+ assert.equal(result.keptID,result.original);assert.equal(result.keptKey,result.key);assert.deepEqual(result.bytes,[0,255,17,30]);
+ assert.equal(result.remaining,0);assert.deepEqual(result.sent,[{key:result.key,id:result.original,reply:result.frozen}]);
 });

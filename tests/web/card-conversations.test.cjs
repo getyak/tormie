@@ -360,3 +360,39 @@ test('feedback Retry survives a lost HTTP response and reopening the same failed
  await clickOriginal();await retry.click();await f.page.getByText('AI is not configured. Your original has been saved.',{exact:true}).waitFor();
  assert.deepEqual(keys,['feedback-retry:'+run.id,'feedback-retry:'+run.id]);assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,2);
 });
+
+test('previous service keeps an unsupported Reply draft and exact audio Retry makes no account write',async t=>{
+ const f=await reviewWorkspace(t),{page,app,owner}=f;
+ const daily=app.store.createMessage(owner,{text:'Earlier ordinary daily words'},'prior');
+ const audio=app.store.createRecord(owner,{kind:'audio',text:'Original caption',meta:{text_layer:'original_text',transcript:{derived:true,text:'Verified spoken layer'}}},'audio');
+ const run=app.runs.insert(owner,{kind:'feedback',record_id:audio.id,include_transcript:true});
+ app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(JSON.stringify({retryable:true,message:'Prior failed attempt'}),run.id);
+ // Captured from f11f21d's actual GET /config on an isolated synthetic service.
+ const previous=require('./fixtures/pre-typed-replies-config.json'),advertised=previous.capabilities,writes=[];
+ await page.route('**/api/v1/config',route=>route.fulfill({json:previous}));
+ page.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(new URL(r.url()).pathname);});
+ await page.reload();await page.locator('[data-card-nav=conversation]').click();
+ const target=page.locator('[data-message-id="'+daily.id+'"]');await target.locator('summary').first().click();await target.getByRole('button',{name:'Reply',exact:true}).click();
+ await f.msg.fill('Keep the exact selection');await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.getByText('This service cannot save a reply to this message. Your words and quote are kept in this draft.',{exact:true}).waitFor();
+ await page.getByLabel('Ask Tormie to reply').uncheck();await page.getByRole('button',{name:'Send',exact:true}).click();
+ assert.equal(await f.msg.inputValue(),'Keep the exact selection');await page.locator('.conversation-reply-context').getByText(daily.text,{exact:true}).waitFor();
+ const queue=await page.evaluate(async owner=>{
+   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:owner,generation:1})});
+   try{return (await drafts.read('workspace-delivery-v1'))?.items||[];}finally{await drafts.close();}
+ },owner);assert.equal(queue.length,0);
+ await page.reload();await page.locator('[data-note-work="'+run.id+'"]').click();
+ await page.getByText('This service cannot retry the saved source layers. Review the original before requesting new feedback.',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Retry',exact:true}).count(),0);
+ assert.ok(advertised.conversation_context_management);assert.equal(advertised.feedback_run_retry,undefined);assert.deepEqual(writes,[]);
+ await f.back();await page.locator('[data-card-nav=conversation]').click();
+ await page.locator('.conversation-reply-context').getByText(daily.text,{exact:true}).waitFor();assert.equal(await f.msg.inputValue(),'Keep the exact selection');
+ // A verified upgrade can now deliver this exact retained draft using the real service.
+ await page.unroute('**/api/v1/config');await page.reload();await page.locator('[data-card-nav=conversation]').click();
+ await page.locator('.conversation-reply-context').getByText(daily.text,{exact:true}).waitFor();assert.equal(await f.msg.inputValue(),'Keep the exact selection');
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ const sent=page.locator('[data-account-messages] .message').filter({hasText:'Keep the exact selection'});
+ await sent.locator('blockquote').waitFor();assert.equal(await sent.locator('blockquote').textContent(),daily.text);
+ assert.deepEqual(writes,['/api/v1/messages']);
+ assert.equal(f.writes[0].body.reply_to_message_id,daily.id);assert.equal(f.writes[0].body.text,'Keep the exact selection');
+});

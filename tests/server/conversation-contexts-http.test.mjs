@@ -317,3 +317,45 @@ test('a quoted answer and its later reply lose model eligibility after a source-
  const later=app.runs.owned(owner,next.run.id);
  assert.doesNotMatch(JSON.stringify(app.runs.context(later,JSON.parse(later.input)).messages),/Retired synthetic wording|Dependent typed follow-up|Answer using retired preference/);
 });
+
+test('a 40 KB ordinary reply target uses the visible grapheme excerpt and preserves the full original',async t=>{
+ const {app,request,owner}=await fixture(t);
+ const prefix='👩‍💻'.repeat(600),full=prefix+'x'.repeat(40000);
+ const {message}=await request('/messages','POST',{text:full,request_ai:false});
+ const result=await request('/messages','POST',{text:'A short follow-up',reply_to_message_id:message.id});
+ assert.equal(result.status,201);
+ const row=app.runs.owned(owner,result.run.id),compiled=app.runs.context(row,JSON.parse(row.input));
+ const quote=compiled.messages.find(m=>m.role==='system' && m.content.startsWith('Referenced message'));
+ const target=JSON.parse(quote.content.split('\n')[1]);
+ assert.equal(target.message_id,message.id);assert.equal(target.text,prefix+'…');
+ assert.ok(compiled.messages.some(m=>m.role==='user'&&m.content==='A short follow-up'));
+ const {messages}=await request('/messages?conversation_id='+message.conversation_id);
+ assert.equal(messages.find(m=>m.id===message.id).text,full);assert.equal(messages.find(m=>m.id===result.message.id).reply_to.quote,target.text);
+});
+
+test('legacy daily failure retry completes in hidden source context without changing its daily history or receipt',async t=>{
+ const {app,request,owner,token}=await fixture(t),{store,runs}=app;
+ const record=store.createRecord(owner,{kind:'audio',text:'Caption',meta:{text_layer:'original_text',transcript:{derived:true,text:'Spoken layer'}}},'audio');
+ const primary=store.primaryConversation(owner),source=store.validateSources(owner,[{record_id:record.id,version:1},{record_id:record.id,version:1,coordinate:'derived_transcript'}]);
+ store.insertMessage(owner,{conversation_id:primary.id,text:'Earlier daily human'});
+ const id=randomUUID(),stamp=new Date().toISOString(),key='prior-receipt';
+ const prior=store.receipt(owner,'feedback:'+record.id,key,{record_id:record.id},()=>{
+   store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,error,created_at,updated_at) VALUES(?,?,?,'feedback',?,'failed',?,?,?)")
+    .run(id,owner,primary.id,JSON.stringify({record_id:record.id,sources:source,agent_id:'tormie'}),JSON.stringify({retryable:true}),stamp,stamp);
+   return runs.get(owner,id);
+ });
+ const history=()=>store.listMessages(owner,{conversation_id:primary.id}).messages;
+ const before=history(),frozen={...runs.owned(owner,id)};
+ const path='/records/'+record.id+'/feedback',body={expected_version:1,retry_run_id:id};
+ const result=await request(path,'POST',body,token,'retry');
+ assert.equal(result.status,202);assert.notEqual(result.run.conversation_id,primary.id);
+ assert.equal(app.agents.contexts.get(owner,result.run.conversation_id).kind,'feedback');
+ store.db.prepare("UPDATE runs SET status='running',lease='test' WHERE id=?").run(result.run.id);
+ const row=runs.owned(owner,result.run.id),input=JSON.parse(row.input);assert.deepEqual(input.sources,source);
+ runs.context(row,input);runs.complete(row,input,'Recovered brief feedback',{});
+ assert.equal(store.listMessages(owner,{conversation_id:row.conversation_id}).messages[0].text,'Recovered brief feedback');
+ assert.deepEqual(history(),before);assert.deepEqual({...runs.owned(owner,id)},frozen);
+ assert.deepEqual(store.lookupReceipt(owner,'feedback:'+record.id,key,{record_id:record.id}),prior);
+ assert.equal((await request(path,'POST',body,token,'reopened')).run.id,result.run.id);
+ assert.deepEqual((await request('/conversations?view=workspace')).conversations.map(row=>row.id),[primary.id]);
+});

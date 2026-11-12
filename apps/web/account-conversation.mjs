@@ -1,3 +1,4 @@
+import {replyExcerpt} from './reply-excerpt.mjs';
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import { WorkspaceDelivery } from './workspace-delivery.mjs';
 import { createCaptureMedia } from './capture-media.mjs';
@@ -23,11 +24,6 @@ function normalizedSource(value) {
   if (!UUID.test(source.record_id || '') || !Number.isInteger(source.version) || source.version < 1 || typeof source.quote !== 'string') throw problem('conversation_source', 'This reference needs an exact original version.');
   for (const key of ['source_hash','coordinate','kind','assets','captured_at']) if (value[key] !== undefined) source[key] = copy(value[key]);
   return source;
-}
-function replyExcerpt(text) {
-  const clean = text.trim();
-  const segments = globalThis.Intl?.Segmenter ? [...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(clean)].map(item=>item.segment) : [...clean];
-  return segments.slice(0,600).join('') + (segments.length > 600 ? '…' : '');
 }
 /** Same account conversation surface for Web and Mac. The host supplies pinned
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
@@ -114,7 +110,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   }
   const makeCapture = () => createCaptureMedia({ request, getIdentity, drafts, draftKey: 'account-conversation-media:' + draftSuffix(),deferTranscription:capability('voice_jobs')===true, exportFile:sharing?.exportFile, liveCaptions: capability('liveCaptions') || null, onChange: (items, details = {}) => { captureBusy = !!(details.recording || details.pendingPermission); updateSend(items); if(ui.attachmentsLabel)ui.attachmentsLabel.textContent=captureBusy?'Recording…':items.length?'Attachments ('+items.length+')':'Attachments';if(ui.attachments&&(captureBusy||items.length))ui.attachments.open=true; }, onError: error => announce(error.message,true) });
   let capture = suppliedMedia || makeCapture();
-  const delivery = WorkspaceDelivery({ drafts, request, getIdentity, onChange: event => {
+  const delivery = WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedReplies:()=>capability('typed_replies')===true, onChange: event => {
     if (!current()) return;
     if (event.type === 'saved') {
       try { onSaved(event.receipt, event.item); } catch {}
@@ -343,6 +339,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(sending||composing||target?.sourceUnavailable)return;if(captureBusy)throw problem('conversation_recording','Finish or cancel the recording before sending.');if(!canSend())throw problem('conversation_loading','Wait for this conversation to load, then send.');
     const owner=bound,token=epoch;const attachments=capture.attachments();
     if(!hasContent(attachments))return;
+    if(composer.reply && capability('typed_replies')!==true){
+      announce('This service cannot save a reply to this message. Your words and quote are kept in this draft.',true);return;
+    }
     sending=true;ui.fields.disabled=true;ui.send.disabled=true;ui.input.disabled=true;
     try{
       composer.prepared ||= {id:crypto.randomUUID(),key:crypto.randomUUID()};
