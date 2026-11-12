@@ -45,7 +45,7 @@ async function fixture(t, seed = {}) {
   }
   if(seed.existingShared) {await drafts.save('account-conversation:'+sharedID,{text:'Synthetic newer shared draft',references:[]});await drafts.save('account-conversation-media:'+sharedID,{version:1,attachments:[]});}
   if(seed.copyFailure){const proto=Object.getPrototypeOf(drafts),save=proto.save;proto.save=async function(key,value){if(key==='account-conversation-media:'+sharedID)throw new Error('Synthetic copy failure');return save.call(this,key,value);};}
-  window.desktop=createDesktopWorkspace({request,getIdentity:()=>identity,drafts,capabilities:{ai:cloudAI,shared_agent_conversation:true,remote_agent_chat:true}});
+  window.desktop=createDesktopWorkspace({request,getIdentity:()=>identity,drafts,capabilities:{ai:cloudAI,vision:seed.vision===true,shared_agent_conversation:true,remote_agent_chat:true}});
   window.chat=await desktop.open('conversation');
  },seed);return{page};
 }
@@ -109,6 +109,22 @@ test('sending freezes its responder while the next responder remains selected af
  assert.equal(await page.evaluate(()=>calls.find(c=>c.path==='/messages').body.agent_id),'tormie');
  await page.evaluate(async()=>{await selection;await desktop.close();window.chat=await desktop.open('conversation');});
  assert.equal(await page.getByRole('button',{name:'Open Pi Agent space',exact:true}).count(),1);
+});
+
+for(const scenario of [
+ {name:'Mac reply to cloud save-only',start:1,next:0,reply:true,images:true,nextImages:false},
+ {name:'cloud save-only to Mac reply',start:0,next:1,reply:false,images:false,nextImages:true},
+])test(`held send keeps all original consent when switching ${scenario.name}`,async t=>{
+ const{page}=await fixture(t,{cloudAI:false,vision:true});
+ await page.evaluate(async start=>{await chat.selectAgent(roster[start]);await chat.reference({record_id:'50000000-0000-4000-8000-000000000001',version:2,quote:'Synthetic frozen consent source'});},scenario.start);
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic frozen send consent');await page.locator('.conversation-attachments > summary').click();await page.locator('.conversation-vision-option input').setChecked(scenario.images);
+ await page.evaluate(()=>{const proto=Object.getPrototypeOf(drafts),original=proto.save;window.sendGate=new Promise(resolve=>window.releaseSend=resolve);proto.save=async function(key,value){if(value.prepared){if(!window.savingSend)window.originalPrepared=structuredClone(value.prepared);window.savingSend=true;await sendGate;}return original.call(this,key,value);};});
+ await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>window.savingSend);
+ await page.evaluate(({next,nextImages})=>{window.nextSelection=chat.selectAgent(roster[next]);document.querySelector('.conversation-vision-option input').checked=nextImages;releaseSend();},scenario);
+ await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'));
+ const sent=await page.evaluate(()=>({call:calls.find(c=>c.path==='/messages'),prepared:originalPrepared}));
+ assert.deepEqual(sent.call.body,{id:sent.prepared.id,text:'Synthetic frozen send consent',sources:[{record_id:'50000000-0000-4000-8000-000000000001',version:2,quote:'Synthetic frozen consent source',purpose:'reference'}],conversation_id:'30000000-0000-4000-8000-000000000001',agent_id:scenario.start===1?'20000000-0000-4000-8000-000000000002':'tormie',request_ai:scenario.reply,allow_reaction:scenario.reply,analyze_images:scenario.images});assert.equal(sent.call.key,sent.prepared.key);
+ await page.evaluate(()=>nextSelection);assert.equal(await page.evaluate(()=>chat.selectedAgent().id),scenario.next===1?'20000000-0000-4000-8000-000000000002':'tormie');
 });
 
 test('Mac acknowledgement updates confirmed version without losing the currently focused draft',async t=>{

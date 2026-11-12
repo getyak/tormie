@@ -415,15 +415,18 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   async function send(){
     if(!current()){resetForIdentity();return;}
     if(sending)return;if(activeReply())throw problem('conversation_busy','Wait for the current reply to finish. Your draft is kept.');if(remoteSelected()&&!replyAvailable())throw problem('agent_unavailable','This Mac Agent is not available to reply. Your draft is kept.');if(captureBusy)throw problem('conversation_recording','Finish or cancel the recording before sending.');if(!conversationID)throw problem('conversation_loading','Wait for this conversation to load, then send.');
-    const owner=bound,token=epoch,recipient=agentID;const attachments=capture.attachments();
+    const owner=bound,token=epoch,recipient=agentID;const attachments=copy(capture.attachments());
     if(!composer.text.trim()&&!attachments.length&&!composer.references.length)return;
     sending=true;ui.fields.disabled=true;ui.send.disabled=true;ui.input.disabled=true;
     try{
       composer.prepared ||= {id:crypto.randomUUID(),key:crypto.randomUUID()};
       const retainedComposer=copy(composer);
+      // Freeze the entire send intent before storage yields. Choosing the next
+      // responder may change live form controls while this draft is committing.
+      const hasText=!!retainedComposer.text.trim(),key=retainedComposer.prepared.key;
+      const body={id:retainedComposer.prepared.id,text:replyText(retainedComposer.reply,retainedComposer.text),sources:copy(retainedComposer.references),conversation_id:conversationID,agent_id:recipient,request_ai:!!ui.ask.checked&&hasText,allow_reaction:!!ui.ask.checked&&hasText,analyze_images:!!ui.vision?.checked&&hasText};
       await saveDraft();if(!current(owner,token))return;
-      const body={id:composer.prepared.id,text:replyText(composer.reply,composer.text),sources:copy(composer.references),conversation_id:conversationID,agent_id:recipient,request_ai:!!ui.ask.checked&&!!composer.text.trim(),allow_reaction:!!ui.ask.checked&&!!composer.text.trim(),analyze_images:!!ui.vision?.checked&&!!composer.text.trim()};
-      const queued=await delivery.enqueueMessage({body,media:attachments,key:composer.prepared.key});if(!current(owner,token))return;
+      const queued=await delivery.enqueueMessage({body,media:attachments,key});if(!current(owner,token))return;
       composer={...emptyComposer(),responder:composer.responder,replyPreferences:composer.replyPreferences,pendingRuns:composer.pendingRuns,reactionIntents:composer.reactionIntents,toolDecisions:composer.toolDecisions};await saveDraft();if(!current(owner,token))return;
       ui.input.value='';resizeInput();renderContexts();for(const original of attachments){if(capture.remove)await capture.remove(original.id);if(!current(owner,token))return;}if(ui.vision)ui.vision.checked=false;
       announce('Saved on this device · waiting for account delivery.');await delivery.flush();
