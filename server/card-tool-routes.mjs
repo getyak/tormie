@@ -1,4 +1,4 @@
-import { CardTools, CARD_TOOL_NAMES, cardToolDefinitions } from './card-tools.mjs';
+import { CardTools, CARD_TOOL_NAMES, cardToolDefinitions, cardToolBudget } from './card-tools.mjs';
 import { fail, sha, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
 
@@ -129,7 +129,7 @@ export class CardToolRoutes {
     if (expected_generation !== undefined && expected_generation !== policy.generation || expected_schema_hash !== undefined && expected_schema_hash !== policy.schema_hash) fail(409, 'tool_permission_changed', 'The card tool grant or schema changed.');
     if (name === WRITE_TOOL && approved !== true) fail(403, 'card_approval_required', 'Review this exact collection save before approving it.');
     const authorizedScope = { ...this.narrowedScope(user, policy.scope, scope), agent_id: agent, policy_generation: policy.generation };
-    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: 4000, key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true });
+    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: cardToolBudget(name), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true });
     this.toolPolicy(user, agent, name, frozen);
     return result;
   }
@@ -169,7 +169,7 @@ export class CardToolRoutes {
       // owned source reads; their local allowlist is checked separately.
       if (session.kind !== 'api' && input.scope === undefined) fail(403, 'card_scope_required', 'The host must supply the selected card access scope.');
       const scope = this.scope(user, input.scope ?? { kind: 'library' });
-      result = await this.executor.execute(user, input.name, input.arguments ?? {}, { scope, budget: 4000, key: key(request), allowCollectionSave: saving && input.approved === true });
+      result = await this.executor.execute(user, input.name, input.arguments ?? {}, { scope, budget: cardToolBudget(input.name), key: key(request), allowCollectionSave: saving && input.approved === true });
     } else {
       const frozen = this.snapshot(user, agent);
       result = await this.invokeTool({ user, agent, name: input.name, arguments: input.arguments, frozen, scope: input.scope, key: key(request), approved: saving && input.approved === true });

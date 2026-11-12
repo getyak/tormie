@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { fail, sha, validateID } from './store.mjs';
 import { normalizeTag } from './tags.mjs';
 import { recordTextLayer } from './record-text.mjs';
+import { prepareCardQuery, matchCardLayer, cardExcerpt } from './card-search.mjs';
+import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const points = value => [...value];
@@ -17,13 +19,23 @@ const MAX_REFS = 20;
 const MAX_TEXT_POINTS = 20000;
 const schemaRef = { type: 'object', properties: { record_id: { type: 'string' }, version: { type: 'integer', minimum: 1 }, source_hash: { type: 'string' }, coordinate: { enum: ['original_text', 'derived_transcript'] } }, required: ['record_id', 'version'], additionalProperties: false };
 const schemaRefs = { type: 'array', items: schemaRef, maxItems: MAX_REFS };
-const queryProperties = { query: { type: 'string', maxLength: 500 }, mode: { enum: ['literal', 'semantic', 'hybrid'] }, filters: { type: 'object' }, limit: { type: 'integer', minimum: 1, maximum: 20 }, cursor: { type: ['string', 'null'] } };
+const dateBounds = { type: 'object', description: 'Absolute ISO timestamps with Z or an offset. gte is inclusive; lt is exclusive.', properties: { gte: { type: 'string', format: 'date-time' }, lt: { type: 'string', format: 'date-time' } }, additionalProperties: false, minProperties: 1 };
+const filterSchema = { type: 'object', properties: {
+  ...Object.fromEntries([...fields].map(field => [field, dateBounds])),
+  tags: { type: 'array', items: { type: 'string', maxLength: 200 }, maxItems: 20, description: 'All specified tag paths must match; a parent includes descendants.' },
+  kinds: { type: 'array', items: { enum: [...kinds] }, maxItems: 5 },
+  timezone: { type: 'string', maxLength: 100, description: 'IANA timezone for interpreting/reporting calendar dates; absolute bounds retain their own offset.' }
+}, additionalProperties: false };
+const chunkProperties = { offset: { type: 'integer', minimum: 0, description: 'Unicode codepoint offset into this exact saved text layer.' }, length: { type: 'integer', minimum: 1, maximum: MAX_TEXT_POINTS } };
+const metadataOnlySchema = { type: 'boolean', description: 'Return source metadata without any source text. Preserved in batch continuations.' };
+const queryProperties = { query: { type: 'string', maxLength: 500, description: 'Keywords, not instructions. Omit for filter-only browsing. Example: Tormei or 想换工作.' }, mode: { enum: ['auto', 'literal', 'fuzzy', 'semantic', 'hybrid'], description: 'auto (default): literal, Chinese word segmentation and conservative Latin spelling tolerance. literal: exact normalized substrings, all words required. Semantic/hybrid report unavailable semantic retrieval and literal fallback.' }, filters: filterSchema, sort: { enum: ['relevance', 'captured_desc', 'captured_asc'] }, limit: { type: 'integer', minimum: 1, maximum: 20 }, cursor: { type: ['string', 'null'] } };
+export const cardToolBudget = name => ['tormie_notes_search', 'tormie_notes_read'].includes(name) ? 10000 : 4000;
 const definition = (name, description, properties, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
 
 export const CARD_TOOL_NAMES = Object.freeze(['tormie_notes_search', 'tormie_notes_read', 'tormie_notes_on_date', 'tormie_notes_terms', 'tormie_notes_related', 'tormie_groups_preview', 'tormie_context_build', 'tormie_collection_save']);
 export const cardToolDefinitions = [
-  definition(CARD_TOOL_NAMES[0], 'Search authorized cards with literal terms, tags and date filters. Semantic modes report literal fallback.', queryProperties),
-  definition(CARD_TOOL_NAMES[1], 'Read one exact saved text layer using Unicode codepoint offsets. Omit coordinate for the existing body; use derived_transcript for attached spoken words. Attachments are separate.', { ...schemaRef.properties, offset: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: MAX_TEXT_POINTS } }, ['record_id', 'version']),
+  definition(CARD_TOOL_NAMES[0], 'Find authorized exact-version cards with multilingual lexical/spelling matching, strict tag/date filters, relevance sorting, source metadata, match evidence and executable read_args. Previews are partial evidence; follow next_cursor for more candidates. No semantic synonyms, model calls or attachment reads.', queryProperties),
+  definition(CARD_TOOL_NAMES[1], 'Read exact saved text and source metadata. Use record_id+version for one card, OR requests for up to 20 independently chunked reads. Every batch member is authorized before output. Use metadata_only to inspect context without text. Follow next_read, next_requests or ref+next_offset; omissions are explicit. Originals and derived_transcript stay separate; attachments are not read.', { ...schemaRef.properties, ...chunkProperties, metadata_only: metadataOnlySchema, requests: { type: 'array', minItems: 1, maxItems: MAX_REFS, items: { ...schemaRef, properties: { ...schemaRef.properties, ...chunkProperties, metadata_only: metadataOnlySchema } } } }),
   definition(CARD_TOOL_NAMES[2], 'Find captured, created or modified cards on inclusive calendar dates in an IANA timezone.', { ...queryProperties, date: { type: 'string' }, start_date: { type: 'string' }, end_date: { type: 'string' }, timezone: { type: 'string' }, field: { enum: [...fields] } }),
   definition(CARD_TOOL_NAMES[3], 'Extract deterministic literal terms and exact source spans, without a model or stored index.', { refs: schemaRefs, max_terms: { type: 'integer', minimum: 1, maximum: 20 }, language: { type: 'string', maxLength: 40 } }, ['refs']),
   definition(CARD_TOOL_NAMES[4], 'Find lexical candidates from exact seeds and explicit query expansions. Similarity does not imply agreement.', { ...queryProperties, seeds: schemaRefs, expansions: { type: 'array', items: { type: 'string', maxLength: 100 }, maxItems: 10 } }, ['seeds']),
@@ -181,57 +193,73 @@ export class CardTools {
       json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,json_extract(v.snapshot,'$.captured_at') AS captured_at,json_extract(v.snapshot,'$.created_at') AS created_at,json_extract(v.snapshot,'$.updated_at') AS updated_at FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE r.user_id=? AND v.user_id=? AND r.deleted_at IS NULL AND ${selected}`, parameters };
   }
   query(user, args, scope, budget, extra = {}) {
-    const mode = args.mode ?? 'literal';
-    if (!['literal', 'semantic', 'hybrid'].includes(mode)) fail(400, 'invalid_card_arguments', 'Unknown search mode.');
-    const words = extra.words ?? queryWords(args.query ?? args.q ?? '');
-    const filters = normalizeFilters(args.filters);
-    const limit = integer(args.limit, 12, 1, 20);
+    const mode = args.mode ?? (extra.seedRefs ? 'literal' : 'auto');
+    if (!['auto', 'literal', 'fuzzy', 'semantic', 'hybrid'].includes(mode)) fail(400, 'invalid_card_arguments', 'Unknown search mode.');
+    const literalFallback = ['semantic', 'hybrid'].includes(mode);
+    const effectiveMode = literalFallback ? 'literal' : mode;
+    const rawQuery = extra.words?.join(' ') ?? args.query ?? args.q ?? '';
+    const literalWords = extra.words ?? queryWords(rawQuery), plan = extra.words ? { literal: extra.words, terms: extra.words, fuzzy: ['auto', 'fuzzy'].includes(effectiveMode), segmented: ['auto', 'fuzzy'].includes(effectiveMode) } : prepareCardQuery(rawQuery, effectiveMode);
+    if (plan.segmented && plan.terms.length > 40) fail(400, 'invalid_card_arguments', 'Use at most 40 segmented query terms.');
+    const filters = normalizeFilters(args.filters), limit = integer(args.limit, 12, 1, 20);
+    const sort = args.sort ?? (extra.seedRefs || !literalWords.length ? 'captured_desc' : 'relevance');
+    if (!['relevance', 'captured_desc', 'captured_asc'].includes(sort)) fail(400, 'invalid_card_arguments', 'Unknown card sort order.');
     const eligible = this.eligible(user, scope), where = [], parameters = [...eligible.parameters];
-    const matches = field => words.map(word => { parameters.push(word, word); return `(instr(tormie_card_fold(${field}),?)>0 OR EXISTS(SELECT 1 FROM json_each(tags) literal_tag WHERE instr(tormie_card_fold(literal_tag.value),?)>0))`; }).join(extra.any ? ' OR ' : ' AND ');
-    const bodyMatch = words.length ? matches('text') : '1';
-    const transcriptMatch = words.length ? `transcript_text IS NOT NULL AND (${matches('transcript_text')})` : '0';
-    where.push('(body_match OR transcript_match)');
     for (const field of fields) if (filters[field]) for (const bound of ['gte', 'lt']) if (filters[field][bound]) { where.push(`${field}${bound === 'gte' ? '>=' : '<'}?`); parameters.push(filters[field][bound]); }
     for (const tag of filters.tags || []) { where.push("EXISTS(SELECT 1 FROM json_each(tags) t WHERE tormie_card_tag(t.value)=? COLLATE BINARY OR substr(tormie_card_tag(t.value),1,length(?)+1)=?||'/' COLLATE BINARY)"); parameters.push(tag, tag, tag); }
     if (filters.kinds?.length) { where.push(`kind IN (${filters.kinds.map(() => '?').join(',')})`); parameters.push(...filters.kinds); }
-    const filtered = `WITH eligible AS (${eligible.sql}), matched AS (SELECT *,(${bodyMatch}) AS body_match,(${transcriptMatch}) AS transcript_match FROM eligible), filtered AS (SELECT id,version,hash,snapshot,CASE WHEN body_match THEN text ELSE transcript_text END AS text,CASE WHEN body_match THEN coordinate ELSE 'derived_transcript' END AS coordinate,tags,kind,captured_at,created_at,updated_at FROM matched WHERE ${where.join(' AND ')})`;
-    const dataRevision = this.store.db.prepare('SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=?').get(user).revision;
-    const signature = fingerprint({ user, scope, words, filters, dataRevision, related: extra.seedRefs ?? null });
-    let from = 'filtered', querySQL = filtered;
-    let excluded;
-    if (extra.seedRefs) {
-      const ids = [...new Set(extra.seedRefs.map(value => value.record_id))], texts = [...new Set(extra.seedTexts)];
-      const exclusion = `id NOT IN (${ids.map(() => '?').join(',')}) AND text NOT IN (${texts.map(() => '?').join(',')})`;
-      const counted = this.store.db.prepare(`${filtered} SELECT count(*) AS total,sum(CASE WHEN id IN (${ids.map(() => '?').join(',')}) THEN 1 ELSE 0 END) AS self FROM filtered`).get(...parameters, ...ids);
-      querySQL += `, remaining AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY text ORDER BY captured_at DESC,id DESC) AS duplicate_rank FROM filtered WHERE ${exclusion}), distinct_cards AS (SELECT * FROM remaining WHERE duplicate_rank=1)`;
-      parameters.push(...ids, ...texts); from = 'distinct_cards';
-      const count = this.store.db.prepare(`${querySQL} SELECT count(*) AS total FROM distinct_cards`).get(...parameters).total;
-      excluded = { self: counted.self || 0, duplicates: counted.total - (counted.self || 0) - count };
-    }
-    let cursorWhere = '';
+    const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
+    const signature = fingerprint({ user, scope, mode, sort, words: literalWords, filters, dataRevision, related: extra.seedRefs ?? null });
+    let after;
     if (args.cursor != null) {
-      let cursor;
-      try { if (typeof args.cursor !== 'string' || args.cursor.length > 1200) throw new Error(); cursor = JSON.parse(Buffer.from(args.cursor, 'base64url').toString()); } catch { fail(400, 'invalid_card_cursor', 'The card cursor is invalid.'); }
-      if (!plain(cursor) || cursor.s !== signature || typeof cursor.t !== 'string' || typeof cursor.i !== 'string' || !Number.isInteger(cursor.v)) fail(409, 'invalid_card_cursor', 'This cursor belongs to another query, scope or data revision.');
-      cursorWhere = ' WHERE (captured_at<? OR (captured_at=? AND id<?) OR (captured_at=? AND id=? AND version<?))'; parameters.push(cursor.t, cursor.t, cursor.i, cursor.t, cursor.i, cursor.v);
+      try { if (typeof args.cursor !== 'string' || args.cursor.length > 1200) throw new Error(); after = JSON.parse(Buffer.from(args.cursor, 'base64url').toString()); } catch { fail(400, 'invalid_card_cursor', 'The card cursor is invalid.'); }
+      if (!plain(after) || after.s !== signature || typeof after.i !== 'string' || !Number.isInteger(after.v) || !Number.isInteger(after.r) || typeof after.t !== 'string') fail(409, 'invalid_card_cursor', 'This cursor belongs to another query, scope or data revision.');
     }
-    const rows = this.store.db.prepare(`${querySQL} SELECT * FROM ${from}${cursorWhere} ORDER BY captured_at DESC,id DESC,version DESC LIMIT ?`).all(...parameters, limit + 1);
-    const eligibleCount = this.store.db.prepare(`SELECT count(*) AS count FROM (${eligible.sql})`).get(...eligible.parameters).count;
-    const result = { items: [], next_cursor: null, effective_mode: 'literal', semantic_available: false, coverage: { eligible_revisions: eligibleCount, indexed_revisions: 0, exhaustive: false }, ...(excluded ? { excluded, relationships_inferred: false } : {}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : {}) };
-    const returnedRows = [];
-    const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version })).toString('base64url');
-    for (const row of rows.slice(0, limit)) {
+    const seedIDs = new Set(extra.seedRefs?.map(ref => ref.record_id)), seedTexts = new Set(extra.seedTexts);
+    const excluded = { self: 0, duplicates: 0 }, candidates = [];
+    let filteredCount = 0;
+    // Iterate only owned, authorized, undeleted frozen revisions. Never fetch a
+    // corpus-wide fuzzy vocabulary or load all original bodies into memory.
+    const sql = `WITH eligible AS (${eligible.sql}) SELECT * FROM eligible${where.length ? ' WHERE ' + where.join(' AND ') : ''}`;
+    for (const row of this.store.db.prepare(sql).iterate(...parameters)) {
+      filteredCount++;
+      const tags = JSON.parse(row.tags || '[]');
+      let match = matchCardLayer(row.text, tags, plan, extra.any === true), coordinate = row.coordinate, text = row.text;
+      const transcript = row.transcript_text === null ? null : matchCardLayer(row.transcript_text, tags, plan, extra.any === true);
+      if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')))) { match = transcript; coordinate = 'derived_transcript'; text = row.transcript_text; }
+      if (!match) continue;
+      if (extra.seedRefs && seedIDs.has(row.id)) { excluded.self++; continue; }
+      if (extra.seedRefs && seedTexts.has(text)) { excluded.duplicates++; continue; }
+      candidates.push({ id: row.id, version: row.version, hash: row.hash, captured_at: row.captured_at, coordinate, score: match.score, match, ...(extra.seedRefs ? { text_hash: sha(text) } : {}) });
+    }
+    const compare = (a, b) => (sort === 'relevance' ? b.score - a.score : 0) || (sort === 'captured_asc' ? a.captured_at.localeCompare(b.captured_at) : b.captured_at.localeCompare(a.captured_at)) || b.id.localeCompare(a.id) || b.version - a.version;
+    candidates.sort(compare);
+    const duplicates = new Set();
+    const rows = extra.seedRefs ? candidates.filter(row => { if (duplicates.has(row.text_hash)) { excluded.duplicates++; return false; } duplicates.add(row.text_hash); return true; }) : candidates;
+    const position = after ? rows.findIndex(row => row.id === after.i && row.version === after.v && row.score === after.r && row.captured_at === after.t) : -1;
+    if (after && position < 0) fail(409, 'invalid_card_cursor', 'The cursor position is unavailable. Restart this search.');
+    const remaining = rows.slice(position + 1), eligibleCount = this.store.db.prepare(`SELECT count(*) AS count FROM (${eligible.sql})`).get(...eligible.parameters).count;
+    const result = { items: [], next_cursor: null, effective_mode: effectiveMode, semantic_available: false,
+      query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(literalFallback ? { fallback_reason: 'semantic_unavailable' } : {}) },
+      coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: 0, exhaustive: false },
+      ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : {}) };
+    const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version, r: row.score })).toString('base64url');
+    for (const row of remaining.slice(0, limit)) {
       const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash, coordinate: row.coordinate }, scope);
-      const item = this.preview(resolved, words, 180);
-      result.items.push(item); returnedRows.push(row);
-      result.next_cursor = rows.length > returnedRows.length ? cursorFor(row) : null;
-      while (bytes(result) > budget && points(item.preview).length > 8) this.shortenPreview(item, Math.floor(points(item.preview).length * 0.7));
-      if (bytes(result) > budget) { result.items.pop(); returnedRows.pop(); break; }
+      const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, row.match.matches),
+        matched_terms: row.match.matches.map(match => match.query), match_kind: row.match.kind,
+        match_details: row.match.matches.slice(0, 6), matches_truncated: row.match.matches.length > 6,
+        relevance_score: row.score, metadata: cardMetadata(resolved.record, filters.timezone) };
+      item.read_args = { ...resolved.ref, offset: item.range_codepoints[0], length: Math.max(1200, item.range_codepoints[1] - item.range_codepoints[0]) };
+      result.items.push(item);
+      result.next_cursor = remaining.length > result.items.length ? cursorFor(row) : null;
+      while (bytes(result) > budget && omitCardDetails(item)) { /* Omit optional context before exact evidence. */ }
+      while (bytes(result) > budget && points(item.preview).length > 32) Object.assign(item, cardExcerpt(resolved.text, row.match.matches, Math.max(32, Math.floor(points(item.preview).length * 0.7))));
+      if (bytes(result) > budget) { result.items.pop(); break; }
     }
-    const last = returnedRows.at(-1);
-    result.next_cursor = last && (rows.length > returnedRows.length) ? cursorFor(last) : null;
+    const last = remaining[result.items.length - 1];
+    result.next_cursor = last && remaining.length > result.items.length ? cursorFor(last) : null;
     result.coverage.exhaustive = !result.next_cursor;
-    if (rows.length && !last) fail(413, 'card_budget_too_small', 'A card reference and paging cursor do not fit this budget.');
+    if (remaining.length && !last) fail(413, 'card_budget_too_small', 'A card reference and paging cursor do not fit this budget.');
     return requireFits(result, budget);
   }
   search(user, args, scope, budget) { return this.query(user, args, scope, budget); }
@@ -251,17 +279,72 @@ export class CardTools {
     return { ref: resolved.ref, preview: chars.slice(0, length).join(''), coordinate: resolved.coordinate, range_codepoints: [0, Math.min(chars.length, length)], text_truncated: chars.length > length, captured_at: resolved.record.captured_at, matched_terms: words.filter(word => fold(resolved.text).includes(word) || resolved.record.tags.some(tag => fold(tag).includes(word))), match_kind: 'literal' };
   }
   shortenPreview(item, length) { item.preview = points(item.preview).slice(0, length).join(''); item.range_codepoints[1] = item.range_codepoints[0] + points(item.preview).length; item.text_truncated = true; }
-  read(user, args, scope, budget) {
-    const resolved = this.resolve(user, args.ref ?? args, scope), chars = points(resolved.text);
+  chunk(resolved, args, budget, metadataOnly = false, batch = false) {
+    const chars = points(resolved.text);
     const offset = integer(args.offset ?? args.offset_codepoints, 0, 0, chars.length), length = integer(args.length ?? args.limit_codepoints, 4000, 1, MAX_TEXT_POINTS);
-    const result = { ref: resolved.ref, text: chars.slice(offset, offset + length).join(''), coordinate: resolved.coordinate, range_codepoints: [offset, Math.min(chars.length, offset + length)], total_codepoints: chars.length, text_truncated: offset + length < chars.length, next_offset: offset + length < chars.length ? offset + length : null };
-    while (bytes(result) > budget && result.text.length) {
-      result.text = points(result.text).slice(0, Math.floor(points(result.text).length * 0.8)).join('');
-      result.range_codepoints[1] = offset + points(result.text).length;
-      result.next_offset = result.range_codepoints[1] < chars.length ? result.range_codepoints[1] : null;
-      result.text_truncated = result.next_offset !== null;
+    const result = { ref: resolved.ref, coordinate: resolved.coordinate, metadata: cardMetadata(resolved.record) };
+    if (metadataOnly) {
+      return requireFits(result, budget);
     }
+    Object.assign(result, { text: '', range_codepoints: [offset, offset], total_codepoints: chars.length });
+    const apply = count => {
+      result.text = chars.slice(offset, offset + count).join('');
+      result.range_codepoints[1] = offset + count;
+      result.next_offset = offset + count < chars.length ? offset + count : null;
+      result.text_truncated = offset > 0 || result.next_offset !== null;
+      if (!batch && result.next_offset !== null && !result.omitted_fields?.includes('next_read')) result.next_read = { ...resolved.ref, offset: result.next_offset, length };
+      else delete result.next_read;
+    };
+    const maximum = Math.min(length, chars.length - offset);
+    apply(Math.min(maximum, 16));
+    while (bytes(result) > budget && omitCardDetails(result)) apply(Math.min(maximum, 16));
+    let low = 0, high = maximum;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2); apply(middle);
+      if (bytes(result) <= budget) low = middle; else high = middle - 1;
+    }
+    apply(low);
     if (offset < chars.length && !result.text.length) fail(413, 'card_budget_too_small', 'A source reference and text do not fit this budget.');
+    return requireFits(result, budget);
+  }
+  read(user, args, scope, budget) {
+    if (args.metadata_only !== undefined && typeof args.metadata_only !== 'boolean') fail(400, 'invalid_card_arguments', 'metadata_only must be boolean.');
+    if (args.requests === undefined) return this.chunk(this.resolve(user, args.ref ?? args, scope), args, budget, args.metadata_only === true);
+    if (!Array.isArray(args.requests) || !args.requests.length || args.requests.length > MAX_REFS || ['record_id', 'version', 'ref', 'offset', 'length', 'coordinate', 'source_hash'].some(key => args[key] !== undefined)) fail(400, 'invalid_card_arguments', 'Use one exact card or one to twenty batch requests, not both.');
+    // Validate ALL refs and chunk ranges before any budget-based omission.
+    const sources = args.requests.map(request => {
+      const resolved = this.resolve(user, request, scope);
+      integer(request.offset, 0, 0, points(resolved.text).length);
+      integer(request.length, 4000, 1, MAX_TEXT_POINTS);
+      if (request.metadata_only !== undefined && typeof request.metadata_only !== 'boolean') fail(400, 'invalid_card_arguments', 'metadata_only must be boolean.');
+      return resolved;
+    });
+    const result = { items: [], next_requests: [], coverage: { requested: sources.length, returned: 0, omitted: sources.length }, truncated: false };
+    const next = args.requests.map((request, index) => ({ ...sources[index].ref, offset: request.offset ?? 0, length: request.length ?? 4000, ...(args.metadata_only === true || request.metadata_only === true ? { metadata_only: true } : {}) }));
+    result.next_requests = next;
+    requireFits(result, budget);
+    const fairShare = Math.max(512, Math.floor((budget - bytes(result) - 256) / Math.min(sources.length, 4)));
+    const continuations = [];
+    for (let index = 0; index < sources.length; index++) {
+      const tail = next.slice(index + 1), request = next[index];
+      const overhead = bytes({ ...result, next_requests: [...continuations, request, ...tail] }) + 128;
+      const available = request.metadata_only === true ? budget - overhead : Math.min(fairShare, budget - overhead);
+      if (available < 512) break;
+      let item;
+      try { item = this.chunk(sources[index], request, available, request.metadata_only === true, true); }
+      catch (error) { if (error.code === 'card_budget_too_small') break; throw error; }
+      const resumed = item.next_offset == null ? [] : [{ ...request, offset: item.next_offset }];
+      const previousNext = result.next_requests;
+      result.items.push(item);
+      result.next_requests = [...continuations, ...resumed, ...tail];
+      result.coverage.returned = result.items.length; result.coverage.omitted = sources.length - result.items.length;
+      result.truncated = result.next_requests.length > 0;
+      if (bytes(result) > budget) { result.items.pop(); result.next_requests = previousNext; break; }
+      continuations.push(...resumed);
+    }
+    result.coverage.returned = result.items.length; result.coverage.omitted = sources.length - result.items.length;
+    result.truncated = result.next_requests.length > 0;
+    if (!result.items.length) fail(413, 'card_budget_too_small', 'Reduce the batch size or increase its byte budget.');
     return requireFits(result, budget);
   }
   terms(user, args, scope, budget) {

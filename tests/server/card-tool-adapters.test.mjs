@@ -252,3 +252,78 @@ test('references retained only in trimmed tool arguments are revalidated before 
  runtime.state.requests[0].status='failed';runtime.state.requests[0].arguments={candidates:[{record_id:'invalid-model-guess',version:1}]};
  assert.doesNotThrow(()=>runtime.validateEvidence(),'a rejected malformed call is not retrieved source evidence');
 });
+
+test('rich batch results above the old budget reach the cloud intact and deleted batch sources block reuse', async t => {
+  const f = fixture(t); grant(f, { scope: { kind: 'library' } });
+  const second = f.store.createRecord(f.user.id, { text: '😀 Synthetic Tormie evidence '.repeat(1200) }, 'rich-second');
+  f.store.updateRecord(f.user.id, f.record.id, { text: '😀 Synthetic first evidence '.repeat(1200), expected_version: 1 }, 'rich-first');
+  const session = f.store.issueSession(f.user.id), service = new RunService({ store: f.store, agents: f.agents, connections: { searchTools: async () => [] }, cardTools: f.cards, config: { ai: { enabled: false, input_budget: 96000 } } });
+  const message = f.store.createMessage(f.user.id, { text: 'Read synthetic related evidence.' }, 'rich-cloud');
+  const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, tools_authorized: true, tool_session_hash: sha(session.token) });
+  f.store.db.prepare("UPDATE runs SET status='running',lease='rich-lease' WHERE id=?").run(run.id);
+  const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+  const call = (name, args) => [{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+  runtime.checkBudget({ messages: [{ role: 'user', content: 'Read synthetic evidence.' }] });
+  await runtime.accept(call('search_tools', { query: 'notes read' }), '', new AbortController().signal);
+  await runtime.accept(call('tormie_notes_read', { requests: [{ record_id: f.record.id, version: 2, length: 20000 }, { record_id: second.id, version: 1, length: 20000 }] }), '', new AbortController().signal);
+  const request = runtime.state.requests[0];
+  assert.equal(request.status, 'complete');
+  assert.ok(Buffer.byteLength(JSON.stringify(request.result)) > 4000);
+  assert.ok(Buffer.byteLength(JSON.stringify(request.result)) <= 10000);
+  assert.ok(request.result.items[0].metadata.created_at);
+  assert.ok(request.result.next_requests.length);
+  f.store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(), second.id);
+  assert.throws(() => runtime.requestContext({ messages: [{ role: 'user', content: 'Continue.' }] }), error => error.status === 404);
+});
+
+test('real MCP and HTTP share fuzzy search, rich batch reads and a valid bounded envelope', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-rich-mcp-'));
+  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'none' }) });
+  const http = createServer(app.handle); await new Promise(resolve => http.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { await new Promise(resolve => http.close(resolve)); await app.close(); rmSync(directory, { recursive: true, force: true }); });
+  const user = app.store.createUser('synthetic-rich-mcp@example.invalid', 'synthetic-password');
+  const record = app.store.createRecord(user.id, { text: '😀\\\" Tormie multilingual 工作 '.repeat(1300), meta: { timezone: 'Asia/Singapore' } }, 'rich-mcp-record');
+  const token = app.store.issueSession(user.id, { kind: 'api', scopes: ['records:read'] });
+  const server = await createTormieMcp({ client: new TormieClient({ baseUrl: `http://127.0.0.1:${http.address().port}`, token: token.token }), requestedScopes: ['records:read'] });
+  const client = new Client({ name: 'synthetic-rich-adapter', version: '1.0.0' });
+  const [consumer, producer] = InMemoryTransport.createLinkedPair();
+  t.after(async () => { await client.close(); await server.close(); });
+  await Promise.all([server.connect(producer), client.connect(consumer)]);
+  const search = await client.callTool({ name: 'tormie_notes_search', arguments: { query: 'Tormei' } });
+  assert.notEqual(search.isError, true);
+  assert.equal(search.structuredContent.data.items[0].ref.record_id, record.id);
+  assert.equal(search.structuredContent.data.items[0].match_kind, 'fuzzy');
+  const legacy = await client.callTool({ name: 'tormie_notes_search', arguments: { q: 'Tormie' } });
+  assert.equal(legacy.structuredContent.data.records[0].id, record.id);
+  const metadata = await client.callTool({ name: 'tormie_notes_read', arguments: { id: record.id, version: 1, metadata_only: true } });
+  assert.equal(metadata.structuredContent.data.text, undefined);
+  assert.equal(metadata.structuredContent.data.metadata.created_at, record.created_at);
+  const forged = await client.callTool({ name: 'tormie_notes_read', arguments: { id: record.id, version: 1, source_hash: 'forged' } });
+  assert.equal(forged.isError, true);
+  const read = await client.callTool({ name: 'tormie_notes_read', arguments: { requests: [{ ...search.structuredContent.data.items[0].ref, length: 20000 }] } });
+  assert.notEqual(read.isError, true);
+  assert.ok(read.structuredContent.data.items[0].metadata.created_at);
+  assert.ok(Buffer.byteLength(JSON.stringify(read.structuredContent.data)) > 4000);
+  assert.ok(Buffer.byteLength(JSON.stringify(read)) <= 32768);
+  assert.ok(read.structuredContent.data.next_requests[0].offset > 0);
+});
+
+test('cloud search can follow its cursor after persisting a tool turn without a record change', async t => {
+  const f = fixture(t); grant(f, { scope: { kind: 'library' } });
+  const session = f.store.issueSession(f.user.id), service = new RunService({ store: f.store, agents: f.agents, connections: { searchTools: async () => [] }, cardTools: f.cards, config: { ai: { enabled: false, input_budget: 96000 } } });
+  const message = f.store.createMessage(f.user.id, { text: 'Page synthetic evidence.' }, 'paging-cloud');
+  const run = service.insert(f.user.id, { kind: 'conversation', message_id: message.id, tools_authorized: true, tool_session_hash: sha(session.token) });
+  f.store.db.prepare("UPDATE runs SET status='running',lease='paging-lease' WHERE id=?").run(run.id);
+  const row = service.owned(f.user.id, run.id), runtime = new RunTools(service, row, JSON.parse(row.input));
+  const call = (name, args) => [{ id: randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } }];
+  runtime.checkBudget({ messages: [{ role: 'user', content: 'Page synthetic evidence.' }] });
+  await runtime.accept(call('search_tools', { query: 'notes search' }), '', new AbortController().signal);
+  await runtime.accept(call('tormie_notes_search', { query: 'synthetic', limit: 1 }), '', new AbortController().signal);
+  const first = runtime.state.requests[0].result;
+  assert.ok(first.next_cursor);
+  await runtime.accept(call('tormie_notes_search', { query: 'synthetic', limit: 1, cursor: first.next_cursor }), '', new AbortController().signal);
+  assert.equal(runtime.state.requests[1].status, 'complete');
+  const second = runtime.state.requests[1].result;
+  assert.notEqual(first.items[0].ref.record_id, second.items[0].ref.record_id);
+  assert.equal(second.next_cursor, null);
+});
