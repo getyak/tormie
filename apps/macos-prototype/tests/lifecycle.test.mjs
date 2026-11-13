@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,symlinkSync,rmSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {inventoryWorkspace,exportWorkspace,verifyWorkspaceExport,assertResetReady,removeExportedWorkspace} from '../lifecycle.mjs';
+import {inventoryWorkspace,exportWorkspace,verifyWorkspaceExport,assertResetReady,removeExportedWorkspace,lifecycleSummary} from '../lifecycle.mjs';
 const fixture=()=>{const root=mkdtempSync(join(tmpdir(),'tormie-life-')),source=join(root,'account');mkdirSync(source);writeFileSync(join(source,'workspace.json'),JSON.stringify({format:1,records:[{text:'synthetic original'}],threads:[{messages:[{text:'synthetic reply'}]}],runs:[]}));mkdirSync(join(source,'originals'));writeFileSync(join(source,'originals','audio.bin'),Buffer.from([1,4,9,0,255]));return {root,source,archive:join(root,'Desk.tormiearchive')};};
 test('verified archive preserves exact originals, Agent history, opaque config and manifest',()=>{
  const f=fixture();try{writeFileSync(join(f.source,'future-format.bin'),'unknown-but-preserved');const receipt=exportWorkspace(f.source,f.archive);assert(verifyWorkspaceExport(f.source,receipt));assert.equal(readFileSync(join(f.archive,'files','workspace.json'),'utf8'),readFileSync(join(f.source,'workspace.json'),'utf8'));assert(readFileSync(join(f.archive,'files','originals/audio.bin')).equals(Buffer.from([1,4,9,0,255])));assert.equal(inventoryWorkspace(f.source).files.length,3);}finally{rmSync(f.root,{recursive:true,force:true});}
@@ -26,4 +26,11 @@ test('cleanup requires a verified archive and preserves sibling accounts and glo
 });
 test('archive ordering is independent of the device locale',()=>{
  const f=fixture();try{for(const name of ['B','a','ä','中'])writeFileSync(join(f.source,name),'synthetic');const paths=inventoryWorkspace(f.source).files.map(x=>x.path);assert.deepEqual(paths,[...paths].sort());}finally{rmSync(f.root,{recursive:true,force:true});}
+});
+
+test('terminal host-local runs retain uncertain and unacknowledged effect queues',()=>{
+ for(const call of [{status:'dispatching'},{status:'uncertain',outcomeAcknowledged:true},{status:'confirmed',outcomeAcknowledged:false}]){
+  const s=lifecycleSummary({data:{runs:[{status:'complete',hostLocalCalls:[call]}]}},{status:'signed_in',session:{user:{}},syncStatus:'synced'});assert.throws(()=>assertResetReady(s),/uncertain|acknowledged/);
+ }
+ const s=lifecycleSummary({data:{runs:[{status:'complete',hostLocalCalls:[{status:'confirmed',outcomeAcknowledged:true}]}]}},{status:'signed_in',session:{user:{}},syncStatus:'synced'});assert.doesNotThrow(()=>assertResetReady(s));
 });

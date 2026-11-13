@@ -53,7 +53,9 @@ export function exportWorkspace(directory,destination){
   const text=JSON.stringify(manifest,null,2);writeFileSync(join(partial,'manifest.json'),text,{mode:0o600,flag:'wx'});
   const fd=openSync(join(partial,'manifest.json'),'r');try{fsyncSync(fd);}finally{closeSync(fd);}
   const receipt={id:randomUUID(),source,archive:target,fingerprint:before.fingerprint,manifestHash:digest(text),files:before.files.length,bytes:before.bytes};
-  renameSync(partial,target);verifyWorkspaceExport(source,receipt);return receipt;
+  function syncDirectories(dir){for(const name of readdirSync(dir)){const child=join(dir,name);if(lstatSync(child).isDirectory())syncDirectories(child);}const fd=openSync(dir,'r');try{fsyncSync(fd);}finally{closeSync(fd);}}
+  syncDirectories(partial);renameSync(partial,target);const parentFD=openSync(parent,'r');try{fsyncSync(parentFD);}finally{closeSync(parentFD);}
+  verifyWorkspaceExport(source,receipt);return receipt;
  }catch(error){if(existsSync(partial))rmSync(partial,{recursive:true,force:true});throw error;}
 }
 export function verifyWorkspaceExport(directory,receipt){
@@ -75,10 +77,12 @@ export function assertResetReady({activeRuns=0,pendingReceipts=0,uncertainEffect
  if(uncertainEffects)throw fail('Review uncertain tool effects before clearing this Mac.');
  if(!online)throw fail('Connect online to verify device sign-out before clearing this Mac.');
 }
-export function removeExportedWorkspace(directory,receipt){
- verifyWorkspaceExport(directory,receipt);
+export function assertSupportedWorkspace(directory){
  const raw=JSON.parse(readFileSync(join(directory,'workspace.json'),'utf8'));
  if(raw.format!==1||!Array.isArray(raw.records)||!Array.isArray(raw.threads)||!Array.isArray(raw.runs))throw fail('This local store format needs review. Keep its archive and local data.');
+}
+export function removeExportedWorkspace(directory,receipt){
+ verifyWorkspaceExport(directory,receipt);assertSupportedWorkspace(directory);
  const root=realpathSync(directory),tombstone=join(dirname(root),'.tormie-cleared-'+randomUUID());
  renameSync(root,tombstone);
  try{rmSync(tombstone,{recursive:true});}catch{throw fail('The exported local desk could not be fully cleared. Its archive is kept.');}
@@ -87,7 +91,7 @@ export function removeExportedWorkspace(directory,receipt){
 export function lifecycleSummary(store,account){
  const data=store.data,active=new Set(['queued','starting','running','cancel_requested','awaiting_approval','waiting_for_agent']);
  const pending=[...Object.values(data.agentTaskReceipts||{}),...Object.values(data.agentSettingsReceipts||{})].filter(x=>!x.acknowledged).length;
- const unknown=(data.runs||[]).filter(r=>r.status==='interrupted'||(r.toolRequests||[]).some(t=>['uncertain','dispatching'].includes(t.status))).length;
+ const unknown=(data.runs||[]).filter(r=>r.status==='interrupted'||(r.toolRequests||[]).some(t=>['uncertain','dispatching'].includes(t.status))||(r.hostLocalCalls||[]).some(t=>['uncertain','dispatching'].includes(t.status)||!t.outcomeAcknowledged)).length;
  return {localOriginals:(data.records||[]).filter(r=>!r.cloud||r.syncState!=='synced'||r.pendingOriginal||r.pendingEdit).length,drafts:Object.keys(data.clientDrafts||{}).length+(data.threads||[]).filter(t=>t.replyDraft?.text).length,
   conversations:(data.threads||[]).length,artifacts:(data.runs||[]).reduce((n,r)=>n+(r.artifacts||[]).length,0),pendingUploads:(data.outbox||[]).length,
   activeRuns:(data.runs||[]).filter(r=>active.has(r.status)).length,pendingReceipts:pending,uncertainEffects:unknown,

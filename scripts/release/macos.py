@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Build the native Finder image and verify actual Developer ID/notarization receipts."""
 from pathlib import Path
-import argparse, datetime, hashlib, json, os, plistlib, re, subprocess, tempfile
+import argparse, datetime, hashlib, json, os, plistlib, re, subprocess, tempfile, time
 ROOT=Path(__file__).resolve().parents[2]
 MACHO={b'\xcf\xfa\xed\xfe',b'\xfe\xed\xfa\xcf',b'\xca\xfe\xba\xbe',b'\xbe\xba\xfe\xca'}
 def run(args,**kwargs):
-    return subprocess.run([str(v) for v in args],check=True,**kwargs)
+    attempts=3 if args and str(args[0])=='codesign' and '--timestamp' in args else 1
+    for attempt in range(attempts):
+        try:return subprocess.run([str(v) for v in args],check=True,**kwargs)
+        except subprocess.CalledProcessError:
+            if attempt+1==attempts:raise
 def output(args):
     return subprocess.check_output([str(v) for v in args],text=True,stderr=subprocess.PIPE)
 def validate_bundle(app):
@@ -41,20 +45,41 @@ def sign_bundle(app,identity):
     run(['codesign','--verify','--deep','--strict',app])
 def notarize(path,receipt_dir):
     credential=json.loads(output(['security','find-generic-password','-s','com.tormie.appstoreconnect','-w']))
-    args=['xcrun','notarytool','submit',path,'--key',credential['key_file'],'--key-id',credential['key_id'],'--issuer',credential['issuer_id'],'--wait','--timeout','10m','--output-format','json']
-    completed=subprocess.run([str(v) for v in args],capture_output=True,text=True)
-    try:result=json.loads(completed.stdout)
-    except Exception:raise RuntimeError('Notarization did not return a readable receipt. Inspect the local release log.')
-    (receipt_dir/(path.name+'.notary.json')).write_text(json.dumps(result,indent=2))
+    auth=['--key',credential['key_file'],'--key-id',credential['key_id'],'--issuer',credential['issuer_id']]
+    def command(args):
+        for attempt in range(3):
+            completed=subprocess.run(['xcrun','notarytool',*map(str,args),*auth,'--output-format','json'],capture_output=True,text=True)
+            try:return json.loads(completed.stdout)
+            except Exception:
+                if attempt==2 or args[0]=='submit':raise RuntimeError('Apple did not return a readable notarization receipt; the saved identity is kept and no acceptance claimed.')
+                time.sleep(2)
+    receipt_path=receipt_dir/(path.name+'.notary.json')
+    digest=hashlib.sha256(path.read_bytes()).hexdigest()
+    saved=json.loads(receipt_path.read_text()) if receipt_path.exists() else None
+    if saved and saved.get('artifactSHA256')!=digest:raise RuntimeError('A notarization receipt belongs to another artifact.')
+    result=saved or command(['submit',path,'--no-s3-acceleration'])
+    result['artifactSHA256']=digest
+    receipt_path.write_text(json.dumps(result,indent=2))
+    if result.get('id'):print(json.dumps({'notaryID':result['id'],'artifact':path.name,'status':result.get('status','Submitted')}),flush=True)
+    start=time.monotonic()
+    while result.get('status') not in ('Accepted','Invalid','Rejected'):
+        if not result.get('id'):raise RuntimeError('Apple did not acknowledge a submission identity.')
+        if time.monotonic()-start>3600:raise RuntimeError('Apple notarization is still pending; the saved submission can be resumed.')
+        time.sleep(20)
+        latest=command(['info',result['id']])
+        if latest.get('id')!=result['id']:raise RuntimeError('Apple returned a different submission identity; the saved receipt is kept.')
+        result=latest;result['artifactSHA256']=digest
+        receipt_path.write_text(json.dumps(result,indent=2))
     if result.get('status')!='Accepted':
         if result.get('id'):
-            log=subprocess.run(['xcrun','notarytool','log',result['id'],'--key',credential['key_file'],'--key-id',credential['key_id'],'--issuer',credential['issuer_id']],capture_output=True,text=True)
+            log=subprocess.run(['xcrun','notarytool','log',result['id'],*auth],capture_output=True,text=True)
             (receipt_dir/(path.name+'.notary-log.json')).write_text(log.stdout)
         raise RuntimeError('Apple notarization is '+str(result.get('status','unconfirmed'))+'; no release acceptance claimed.')
+    print(json.dumps({'notaryID':result.get('id'),'artifact':path.name,'status':'Accepted'}),flush=True)
     return result
 def dmg_settings(app,background):
     return {'format':'UDZO','filesystem':'HFS+','files':[str(app)],'symlinks':{'Applications':'/Applications'},'badge_icon':str(app/'Contents/Resources/Tormie.icns'),'background':str(background),
-            'window_rect':((200,160),(680,430)),'default_view':'icon-view','icon_locations':{'Tormie.app':(164,222),'Applications':(508,222)},'icon_size':112,'text_size':13,
+            'window_rect':((200,160),(680,518)),'default_view':'icon-view','icon_locations':{'Tormie.app':(164,222),'Applications':(508,222)},'icon_size':112,'text_size':13,
             'hide_extensions':['Tormie.app'],'show_toolbar':False,'show_status_bar':False,'show_pathbar':False,'show_sidebar':False,'include_icon_view_settings':True}
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--app',type=Path,required=True);parser.add_argument('--output',type=Path,required=True);parser.add_argument('--image-only',action='store_true',help='Package an already signed/stapled app; still requires notarization before release.')
@@ -62,9 +87,11 @@ def main():
     info=validate_bundle(app);identity=signing_identity()
     receipts=out/'receipts';receipts.mkdir(exist_ok=True)
     if not args.image_only:
-        sign_bundle(app,identity)
-        archive=out/'Tormie-notarization.zip'
-        run(['ditto','-c','-k','--sequesterRsrc','--keepParent',app,archive])
+        archive=out/('Tormie-'+info['CFBundleShortVersionString']+'-'+info['CFBundleVersion']+'-notarization.zip')
+        if not archive.exists():
+            sign_bundle(app,identity)
+            run(['ditto','-c','-k','--sequesterRsrc','--keepParent',app,archive])
+        else:run(['codesign','--verify','--deep','--strict',app])
         notarize(archive,receipts)
         run(['xcrun','stapler','staple',app]);run(['xcrun','stapler','validate',app])
     art=out/'artwork';run(['node',ROOT/'scripts/release/macos/render-background.mjs',art])

@@ -33,7 +33,7 @@ A compact “Already have Tormie?” link opens update/reinstall instructions. A
 
 ### 2. Disk image: move in
 
-Proposed Finder content size: 680 × 430 pt at 1×. Layout: native Tormie.app icon at (164, 222), native Applications alias at (508, 222), icons 112 pt; evaluate label baselines in actual Finder at 1× and 2×. Background artwork is a pale paper room. A flat moving-box outline sits beneath the left icon; a folded paper path leads to the Applications folder. The companion is printed once beside the path, never painted over the native draggable icon or label.
+Finder artwork content size: 680 × 430 pt at 1×. The native window frame is 680 × 518 pt, allowing for the user’s enabled Finder title/path/status bars; the full artwork and upgrade instructions were checked in mounted Finder at 2×. Layout: native Tormie.app icon at (164, 222), native Applications alias at (508, 222), icons 112 pt; evaluate label baselines in actual Finder at 1× and 2×. Background artwork is a pale paper room. A flat moving-box outline sits beneath the left icon; a folded paper path leads to the Applications folder. The companion is printed once beside the path, never painted over the native draggable icon or label.
 
 Copy:
 - “Tormie is moving in.”
@@ -146,7 +146,7 @@ Neutral, welcoming scene with the companion holding a label on a closed box. Hea
 Default row: **Keep my desk**.
 “Keep local notes, drafts and this Mac's setup. Replace the app when you're ready.”
 Primary: “Check & prepare”.
-Then show actual sync/outbox state and active work, including local conversations, tool receipts and app-owned artifacts. “Quit & show Tormie in Finder” leaves final deletion to the user. A failed sync says “Some notes are only on this Mac”; preserving local data remains possible. Never describe pending data as backed up.
+Then show actual sync/outbox state and active work, including local conversations, tool receipts and app-owned artifacts. The owner’s implementation approval permits “Uninstall app, keep desk”: after preparation, a separate helper waits for this app and its runtime to exit, then moves only the installed app bundle to the recoverable system Trash. Finder deletion remains available. A failed sync says “Some notes are only on this Mac”; preserving local data remains possible. Never describe pending data as backed up.
 
 Separate row: **Start fresh on this Mac**.
 “Review local data before clearing this Mac.”
@@ -161,13 +161,13 @@ Show an itemized inventory from actual local state, with counts only after ident
 - Account notes and account-level connections/Skills: retained in the account; cannot be selected for deletion in this flow.
 - Pi/Codex/Claude global sign-in, CLI settings and user-selected workspace files: untouched.
 
-“Export local-only items” writes a user-chosen archive through a native save panel, including original media, metadata, draft state, local-only conversations/replies, execution/tool receipts, app-owned artifacts and a readable manifest. Inventory every local store category; unknown schema data blocks reset until classified. Verify the archive and destination before offering “I have a verified copy”. If the export is cancelled, fails or cannot be verified, the default remains preserve. An independently deliberate discard path may be provided in a later product decision; it is NOT proposed for the first release.
+“Export local-only items” writes a user-chosen archive through a native save panel, including original media, metadata, draft state, local-only conversations/replies, execution/tool receipts, app-owned artifacts and a readable manifest. Inventory every local store category and copy opaque regular files byte for byte, including interrupted saves. Unsupported main store formats, symbolic links and special filesystem items block reset. Verify the archive and destination before offering “I have a verified copy”. If the export is cancelled, fails or cannot be verified, the default remains preserve. An independently deliberate discard path may be provided in a later product decision; it is NOT proposed for the first release.
 
 Once a verified export exists or there are no local-only items, enable “Clear this Mac's Tormie data…”. A native confirmation names the verified signed-in account, the local scope and irreversible deletion, with Cancel as default keyboard choice. Clear only paths/Keychain entries proven owned by this installation and this workspace. Do not follow arbitrary symlinks or delete user-selected folders.
 
 Before clearing, cancel owned work and invalidate the local app session/device authority. Record outcomes and uncertain effects in the appropriate retained account receipt before removing local state. For the first release, clean reset requires online acknowledgement of remote device/session revocation and receipt persistence whenever this installation has account authority or dispatched work. Offline users can export, preserve data and uninstall the app, but cannot finalize the destructive reset. There is no pending offline-reset transaction or retained authentication material. If safe shutdown, revocation or receipt persistence fails, stop reset and keep data.
 
-After local cleanup, show a short confirmation and “Quit & show Tormie in Finder”. The app does not self-delete. Retain a minimal non-sensitive reset receipt outside the deleted workspace only where necessary for recovery; this must not preserve note content or authentication material.
+After local cleanup, quit the current app so the next launch starts fresh. This separate “Clear this Mac” action retains the installed app; only the explicitly labeled uninstall action moves the app to Trash. Retain a minimal non-sensitive reset receipt outside the deleted workspace only where necessary for recovery; this must not preserve note content or authentication material.
 
 The browser concept's sample export/reset changes memory only. Its “Preview verified export” action is visibly a design rehearsal, not a real backup.
 
@@ -247,3 +247,9 @@ Pearcleaner was considered but is currently source-available under Apache 2.0 wi
 index.html is a self-contained desktop design rehearsal with embedded existing artwork. It uses synthetic account/note/Agent states, in-memory editing and scripted responses. It performs no installation, download, file deletion, credential collection, account change or model invocation. Every simulated operational state remains under a persistent “Concept preview” label.
 
 The concept covers download, Finder drag rehearsal, relocation guard, first-open theatre, sample account entrance, first note, explicit unsent question, source inspection, optional Agents, reinstall choice, reset review, kept return, clean return, offline recovery and updates. Preview navigation is outside the proposed product UI. The production first journey is short; optional settings and recovery scenes are available to inspect rather than forced into a linear tour.
+
+## Implementation rulings — November 13, 2026
+
+The owner approved automatic non-authority transitions and real Three.js. The finite introduction automatically continues to the actual sign-in or verified desk; Help replay remains open until dismissed. A returning greeting is nonblocking and never resends work. Demo data cannot export the shared root, which may also contain private account caches.
+
+Earlier ad-hoc previews may contain custom local runtime settings inside the app. Before a Finder replacement, opening the signed installer offers a deliberate one-time migration of the known app’s local data location, service and optional Agent/model paths into the unchanged preference domain. It cannot automatically replace an unsigned or unrelated destination. A Finder overwrite performed without this preparation cannot recover already-lost custom metadata; the installer artwork names the preparation step.

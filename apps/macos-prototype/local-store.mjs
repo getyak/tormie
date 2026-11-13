@@ -1,7 +1,7 @@
 import { orderedRecords, cleanupLocalTrash } from './card-state.mjs';
 import { initializeCapabilities, publicLibrary, agentAbilities } from './capability-library.mjs';
 import { readPreferences } from './web/preferences.mjs';
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync,openSync,closeSync,fsyncSync,unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 
@@ -12,7 +12,9 @@ export class LocalStore {
     this.directory = directory;
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.path = join(directory, 'workspace.json');
-    this.data = existsSync(this.path) ? JSON.parse(readFileSync(this.path, 'utf8')) : {
+    const saved=existsSync(this.path)?readFileSync(this.path):null;
+    this.diskHash=saved?createHash('sha256').update(saved).digest('hex'):null;
+    this.data = saved ? JSON.parse(saved.toString('utf8')) : {
       format: 1, agents: [], threads: [], runs: [], receipts: {},
       records: (seed ? [readingRecord, 'A quieter place to write. A better way to come back.', 'Come back to the reading demo this weekend.'] : []).map((text, index) => ({
         id: randomUUID(), text, version: 1, versions: [], synthetic: true,
@@ -45,9 +47,16 @@ export class LocalStore {
     for(const record of originals)if(record?.receipt&&!Object.hasOwn(this.data.captureReceipts,record.receipt))Object.defineProperty(this.data.captureReceipts,record.receipt,{enumerable:true,writable:true,configurable:true,value:{id:record.id,requestHash:record.captureRequestHash||null,textHash:createHash('sha256').update(record.text||'').digest('hex')}});
   }
   save() {
+    const disk=existsSync(this.path)?createHash('sha256').update(readFileSync(this.path)).digest('hex'):null;
+    if(disk!==this.diskHash)throw Object.assign(new Error('The local desk changed outside this window. Reopen it before writing; its originals are kept.'),{status:409});
     this.indexCaptureReceipts();
-    writeFileSync(this.path + '.new', JSON.stringify(this.data, null, 2), { mode: 0o600 });
-    renameSync(this.path + '.new', this.path);
+    const bytes=JSON.stringify(this.data,null,2),temporary=this.path+'.new-'+randomUUID();
+    const fd=openSync(temporary,'wx',0o600);
+    try{writeFileSync(fd,bytes);fsyncSync(fd);}finally{closeSync(fd);}
+    // Never reuse an interrupted save: its opaque bytes belong in the archive.
+    try{renameSync(temporary,this.path);}catch(error){try{unlinkSync(temporary);}catch{}throw error;}
+    this.diskHash=createHash('sha256').update(bytes).digest('hex');
+    const directoryFD=openSync(this.directory,'r');try{fsyncSync(directoryFD);}finally{closeSync(directoryFD);}
     this.recordsRevision = createHash('sha256').update(JSON.stringify({records:this.data.records,cardState:this.data.cardState})).digest('hex');
   }
   require(collection, id) {

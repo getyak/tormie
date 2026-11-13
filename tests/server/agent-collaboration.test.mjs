@@ -350,3 +350,7 @@ test('delegation selects each exact same-version text layer without substituting
  assert.equal(service.selectedSources(f.user,[{record_id:recordID,version:2}],{sources})[0].coordinate,'original_text');
  assert.throws(()=>service.selectedSources(f.user,[{record_id:recordID,version:2,coordinate:'derived_transcript',quote:'Synthetic original caption.'}],{sources}),e=>e.code==='delegation_source_denied');
 });
+
+test('host revocation retry is idempotent only for its owning account and enrolling session',t=>{
+ const f=fixture(t);f.register();assert.deepEqual(f.service.revokeHost(f.user,f.session,f.hostID),{ok:true});assert.deepEqual(f.service.revokeHost(f.user,f.session,f.hostID),{ok:true});assert.throws(()=>f.service.revokeHost(f.user,f.otherSession,f.hostID),e=>e.code==='host_session_mismatch');assert.throws(()=>f.service.revokeHost(f.peer,f.peerSession,f.hostID),e=>e.status===404);assert.throws(()=>f.service.heartbeatHost(f.user,f.session,f.hostID),e=>e.code==='host_revoked');
+});

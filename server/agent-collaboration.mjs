@@ -89,13 +89,13 @@ export class AgentCollaboration {
   session(user, hash) {
     if (typeof hash !== 'string' || !this.store.db.prepare("SELECT 1 FROM sessions WHERE user_id=? AND hash=? AND kind='session' AND expires_at>?").get(user, hash, this.stamp())) fail(401, 'agent_session_expired', 'Sign in again before using Agent collaboration.');
   }
-  host(user, sessionHash, hostID) {
+  host(user, sessionHash, hostID, {allowRevoked=false}={}) {
     validateID(hostID);
     const row = this.store.db.prepare('SELECT * FROM collaboration_hosts WHERE id=? AND user_id=?').get(hostID, user);
     if (!row) fail(404, 'not_found', 'This Mac is not registered in this account.');
     this.session(user, sessionHash);
     if (row.session_hash !== sessionHash) fail(403, 'host_session_mismatch', 'This Mac belongs to another sign-in. Register a new Mac binding.');
-    if (row.revoked) fail(403, 'host_revoked', 'This Mac binding was explicitly revoked. Stop its active work before reconnecting deliberately.');
+    if (row.revoked && !allowRevoked) fail(403, 'host_revoked', 'This Mac binding was explicitly revoked. Stop its active work before reconnecting deliberately.');
     return row;
   }
   contacts(value) {
@@ -139,7 +139,7 @@ export class AgentCollaboration {
     return { host: this.hostView(this.host(user, sessionHash, hostID)), cancel_task_ids };
   }
   revokeHost(user, sessionHash, hostID) {
-    this.host(user, sessionHash, hostID);
+    this.host(user, sessionHash, hostID,{allowRevoked:true});
     this.store.db.prepare('UPDATE collaboration_hosts SET revoked=1 WHERE id=? AND user_id=?').run(hostID, user);
     this.reconcile(); return { ok: true };
   }

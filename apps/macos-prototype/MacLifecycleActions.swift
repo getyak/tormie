@@ -47,7 +47,7 @@ extension AppDelegate {
     alert.beginSheetModal(for:self.window){result in
      guard result == .alertSecondButtonReturn,isCurrent() else{respond(["cancelled":true]);return}
      self.lifecycleRequest("reset",body:["receipt":receipt],key:key,epoch:epoch){result in
-      if result["cleared"] as? Bool==true {respond(result);self.queueAppRemoval()}
+      if result["cleared"] as? Bool==true {respond(result);NSApp.terminate(nil)}
       else{respond(result)}
      }
     }

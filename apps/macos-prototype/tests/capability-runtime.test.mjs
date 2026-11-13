@@ -10,7 +10,7 @@ function fixture(options={}) {
  const store={data:{agents:[agent],records:[{id:'record'}],capabilityLibrary:{connections:[connection]},runs:[]},save(){}};
  const profile={tools:['read'],capabilitySnapshot:{connections:[{...structuredClone(grant),generation:1,tools:[structuredClone(tool)]}]}};
  const run={id:'run',threadId:'thread',agentId:'a',recordId:'record',status:'running',profile,toolRequests:[]};store.data.runs.push(run);
- const runtime=new CapabilityRuntime({current:()=>current,publish:()=>{},call:async(...args)=>{calls++;return options.call?options.call(...args):{content:[{type:'text',text:'Actual synthetic result'}]};},prepare:options.prepare,validate:options.validate,approvalTimeoutMs:options.timeout||200});
+ const runtime=new CapabilityRuntime({current:()=>current,publish:()=>{},call:async(...args)=>{calls++;return options.call?options.call(...args):{content:[{type:'text',text:'Actual synthetic result'}]};},prepare:options.prepare,validate:options.validate,approvalTimeoutMs:options.timeout||5000});
  const token=runtime.register('thread',{profile,store,epoch:1});runtime.begin(run,store,1);
  const input={runId:'run',callId:'call-one',connectionId:'service',name:'lookup',arguments:{query:'synthetic'}};
  return {runtime,token,input,run,store,agent,connection,get calls(){return calls;},stale(){current=false;}};

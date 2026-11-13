@@ -1,3 +1,5 @@
+import {nativeSecret} from './native-authority.mjs';
+import {clearWorkspaceConnectionSecrets} from './connection-vaults.mjs';
 import {MacLifecycleAPI} from './mac-lifecycle-api.mjs';
 import {timingSafeEqual} from 'node:crypto';
 import {MovingDayState} from './onboarding-state.mjs';
@@ -81,9 +83,8 @@ const sharedTormie = new SharedTormie({account,publish});
 const agentHost = new AgentHost({flushOutcomes:(store,epoch,run)=>flushHostLocalOutcomes({account,store,epoch,run}),account,getStore:()=>store,getHost:()=>host,getHarnesses:()=>harnesses,remoteReady:agent=>agent.kind!=='pi'||remotePiSupport({provider:agent.provider,model:agent.model}).supported,admit:admitDelegation,admitChat:admitRemoteChat,cancel});
 
 let lifecycleBusy=false,lifecycleFinalized=false;
-const nativeSecret=process.env.TORMIE_NATIVE_SECRET||'';
 const validNative=req=>Boolean(nativeSecret)&&timingSafeEqual(createHash('sha256').update(String(req.headers['x-tormie-native']||'')).digest(),createHash('sha256').update(nativeSecret).digest());
-const macLifecycle=new MacLifecycleAPI({root:dataRoot,account,getStore:()=>store,freeze:busy=>{
+const macLifecycle=new MacLifecycleAPI({root:dataRoot,account,getStore:()=>store,clearConnectionSecrets:ownerStore=>clearWorkspaceConnectionSecrets(ownerStore,id=>connectionSecret(ownerStore,id,'clear')),freeze:busy=>{
  lifecycleBusy=busy;
  if(busy){agentHost.close();clearInterval(account.timer);}
  else if(!lifecycleFinalized&&account.session){agentHost.closed=false;agentHost.timer=null;agentHost.start();account.timer=setInterval(()=>void account.synchronize(),20000);account.timer.unref();}

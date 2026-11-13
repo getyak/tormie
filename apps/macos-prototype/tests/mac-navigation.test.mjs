@@ -61,7 +61,7 @@ test('native reply conflict keeps words and recipients through review, explicit 
  const old=thread.replyDraft;delete thread.replyDraft;thread.runtimeGeneration=1;thread.earlierReplyDraft={generation:0,...old};
  await page.evaluate(v=>window.emitSyntheticState(v),state);
  assert.equal(await page.locator('#reply').inputValue(),'');await page.getByRole('button',{name:'Review earlier draft'}).click();
- await page.getByText('Edited after recovery',{exact:true}).waitFor();
+ await page.getByRole('dialog',{name:'Review earlier draft'}).getByText('Edited after recovery',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Use in this context'}).click();assert.equal(await page.locator('#reply').inputValue(),'Edited after recovery');
  assert.ok(writes.some(w=>w.generation===0&&w.expectedRevision===2));
 });
