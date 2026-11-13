@@ -47,7 +47,7 @@ export function createNangoConnections({store,broker,encryptionKey,seal,unseal,p
     try{
      const payload=openCleanup(row),{binding}=payload;
      const cancelled=await broker.cancelSession(binding);
-     const remotes=await broker.findConnections(binding);
+     const remotes=await broker.findConnectionsForCleanup(binding);
      let removalPending=remotes.length>12;
      for(const remote of remotes.slice(0,12))if((await broker.deleteConnection(remote)).outcome==='pending')removalPending=true;
      // Session deletion/empty polling cannot prove an in-flight OAuth callback

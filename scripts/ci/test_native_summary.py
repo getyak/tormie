@@ -3,10 +3,14 @@ import importlib.util
 from pathlib import Path
 import unittest
 from unittest.mock import patch, mock_open
+from types import SimpleNamespace
 
 spec = importlib.util.spec_from_file_location('shared_native', Path(__file__).with_name('shared_native.py'))
 native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
+watch_spec = importlib.util.spec_from_file_location('watch_ui', Path(__file__).resolve().parents[2] / 'apps/watch/Tests/run-ui.py')
+watch_ui = importlib.util.module_from_spec(watch_spec)
+watch_spec.loader.exec_module(watch_ui)
 
 
 class SummaryTests(unittest.TestCase):
@@ -81,6 +85,49 @@ class ArtifactTests(unittest.TestCase):
         children = [call for call in command.call_args_list if 'env' in call.kwargs]
         self.assertEqual(len(children), 2)
         self.assertEqual([call.kwargs['env'].get('TORMIE_NATIVE_ARTIFACT') for call in children], [self.artifact, self.artifact])
+
+
+class WatchArtifactTests(unittest.TestCase):
+    artifact = '/Volumes/DataSSD/BuildArtifacts/managed/ai-test-tormie-native-ci.synthetic'
+
+    class Accepted(Exception): pass
+
+    def child(self, candidate, expected=None, ci=False, directory=True):
+        env = {'DEV_IOS_SESSION_ID': 'synthetic-session', 'DEV_IOS_PROFILE': 'watch', 'IOS_SIMULATOR_ID': 'synthetic-watch'}
+        if ci: env['RUNNER_ENVIRONMENT'] = 'self-hosted'
+        if expected is not None: env['TORMIE_NATIVE_ARTIFACT'] = expected
+        args = SimpleNamespace(artifact=candidate, device='synthetic-watch', phase='ci', only=[])
+        with patch.dict(watch_ui.os.environ, env, clear=True), patch.object(Path, 'is_dir', return_value=directory), \
+             patch.object(Path, 'mkdir', side_effect=self.Accepted), \
+             patch.object(watch_ui.subprocess, 'check_output', side_effect=AssertionError('Path checks must not query devices.')):
+            try:
+                watch_ui.run(args)
+            except self.Accepted:
+                return
+        self.fail('The Watch artifact gate did not reach its output stage.')
+
+    def test_managed_watch_qa_and_exact_self_hosted_ci_roots_are_accepted(self):
+        for candidate, ci in [(self.artifact, True), ('/Volumes/DataSSD/BuildArtifacts/managed/ai-test-watch-qa.synthetic', False)]:
+            with self.subTest(candidate=candidate):
+                try:
+                    self.child(candidate, candidate if ci else None, ci=ci)
+                except SystemExit as error:
+                    self.fail('The managed Watch artifact was rejected: ' + str(error))
+
+    def test_legacy_tmp_nested_siblings_and_non_directories_are_rejected(self):
+        for candidate in ['/private/tmp/ai-test-watch-qa.synthetic', self.artifact + '/nested',
+                          '/Volumes/DataSSD/BuildArtifacts/managed-sibling/ai-test-watch-qa.synthetic',
+                          '/Volumes/DataSSD/BuildArtifacts/managed/watch-qa.synthetic',
+                          '/Volumes/DataSSD/BuildArtifacts/managed/ai-test-']:
+            with self.subTest(candidate=candidate), self.assertRaises(SystemExit):
+                self.child(candidate)
+        with self.assertRaises(SystemExit):
+            self.child(self.artifact, directory=False)
+
+    def test_self_hosted_watch_requires_the_exact_parent_registered_root(self):
+        for expected in [None, '', self.artifact + '-other']:
+            with self.subTest(expected=expected), self.assertRaises(SystemExit):
+                self.child(self.artifact, expected, ci=True)
 
 
 if __name__ == '__main__': unittest.main()

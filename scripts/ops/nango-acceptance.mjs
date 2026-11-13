@@ -111,7 +111,7 @@ export async function runNangoAcceptance({ config, artifactDirectory, onEvent = 
         if (cleanup.outcome === 'pending') failed = true;
       } catch (error) { failed = true; emit({ stage: 'cleanup_pending', operation: 'cancel_session', code: error?.code || error?.name || 'unknown' }); }
       try {
-        for (const connection of await broker.findConnections(binding)) {
+        for (const connection of await broker.findConnectionsForCleanup(binding)) {
           const cleanup = await broker.deleteConnection(connection);
           emit({ stage: 'connection_cleanup', connection_id: connection.connection_id, ...cleanup });
           if (cleanup.outcome === 'pending') failed = true;

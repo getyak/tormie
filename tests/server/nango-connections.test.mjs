@@ -219,6 +219,17 @@ test('explicit reconnect replaces a rejected Nango authorization without reusing
  assert.equal(f.state.calls,0);
 });
 
+for(const erase of [false,true])test(`cleanup removes an exact-bound auth-error connection after ${erase?'account erasure':'disconnect'}`,async t=>{
+ const f=await fixture(t),id=await connected(f);
+ f.state.connections[0].errors=[{type:'auth',log_id:'synthetic-expired-grant'}];
+ if(erase){new OAuthBroker({store:f.store,config:{}});new AccountPrivacy({store:f.store,config:{ai:{},voice:{}}}).erase(f.user);}
+ else assert.equal((await f.request('DELETE',`/connections/${id}`)).status,200);
+ await f.routes.reconcileBrokerCleanup();
+ assert.equal(f.state.connections.length,0);
+ assert.equal(f.state.deletes,1);
+ assert.equal(f.state.calls,0);
+});
+
 test('connection lists return cached state while one background poll runs and explicit connect waits for it',async t=>{
  const f=await fixture(t);
  const added=await f.request('POST','/connections',{name:'Synthetic broker',url:f.endpoint,auth:{type:'oauth'}});

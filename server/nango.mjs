@@ -117,11 +117,11 @@ export function createNangoBroker({ config, fetchImpl = fetch } = {}) {
     if (!object(value) || !identity(value.connection_id) || value.provider !== settings.provider) invalidBinding();
     return { connection_id: value.connection_id, provider: value.provider, ...authority };
   }
-  function verifyRow(value, binding, remote, requireEndpoint = false) {
+  function verifyRow(value, binding, remote, requireEndpoint = false, cleanup = false) {
     if (!object(value) || !identity(value.connection_id) || value.provider_config_key !== binding.provider || value.provider !== 'mcp-generic' || !object(value.tags)) invalidResponse();
     if (remote && (value.connection_id !== remote.connection_id || value.provider_config_key !== remote.provider)) invalidResponse();
     for (const [key, expected] of Object.entries(tagsFor(binding))) if (value.tags[key] !== expected) invalidResponse();
-    if (value.errors !== undefined && (!Array.isArray(value.errors) || value.errors.length)) invalidResponse();
+    if (value.errors !== undefined && (!Array.isArray(value.errors) || !cleanup && value.errors.length)) invalidResponse();
     if (requireEndpoint || value.connection_config !== undefined) {
       if (!object(value.connection_config) || value.connection_config.mcp_server_url !== binding.url) invalidResponse();
     }
@@ -142,7 +142,7 @@ export function createNangoBroker({ config, fetchImpl = fetch } = {}) {
     return { response, data };
   }
   const authentication = () => ({ authorization: `Bearer ${settings.key}` });
-  async function query(binding, remote, scope, multiple = false) {
+  async function query(binding, remote, scope, multiple = false, cleanup = false) {
     const url = new URL('/connections', settings.base_url);
     if (remote) url.searchParams.set('connectionId', remote.connection_id);
     url.searchParams.set('integrationId', binding.provider);
@@ -155,7 +155,7 @@ export function createNangoBroker({ config, fetchImpl = fetch } = {}) {
     if (!object(data) || Object.keys(data).some(key => key !== 'connections') || !Array.isArray(data.connections) || data.connections.length > maximum) invalidResponse();
     const seen = new Set();
     return data.connections.map(value => {
-      const result = verifyRow(value, binding, remote);
+      const result = verifyRow(value, binding, remote, false, cleanup);
       if (seen.has(result.connection_id)) invalidResponse();
       seen.add(result.connection_id); return result;
     });
@@ -230,6 +230,13 @@ export function createNangoBroker({ config, fetchImpl = fetch } = {}) {
     async findConnections(input) {
       const binding = bound(input), scope = deadline(input.signal, timeout);
       try { return await query(binding, input.remote ? remoteIdentity(input.remote) : null, scope, true); }
+      finally { scope.close(); }
+    },
+    async findConnectionsForCleanup(input) {
+      const binding = bound(input), scope = deadline(input.signal, timeout);
+      // Broken provider authorization must not prevent deleting its credential.
+      // Identity, endpoint and broker authority remain mandatory for cleanup.
+      try { return await query(binding, input.remote ? remoteIdentity(input.remote) : null, scope, true, true); }
       finally { scope.close(); }
     },
     async cancelSession(input) {

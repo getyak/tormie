@@ -59,6 +59,19 @@ test('Legacy references without frozen broker authority cannot inspect or delete
   assert.equal(requests, 0);
 });
 
+test('cleanup accepts exact-bound auth-error rows without authorizing or inspecting their credentials',async()=>{
+ let requests=0,effects=0;
+ const b=broker(async value=>{requests++;assert.equal(new URL(value).pathname,'/connections');return Response.json({connections:[row({errors:[{type:'auth',log_id:'synthetic-error'}]})]});});
+ assert.deepEqual(await b.findConnectionsForCleanup(frozen),[{connection_id:'synthetic-remote',provider:config.provider,...authority}]);
+ await rejects(()=>b.findConnection(frozen),'nango_invalid_response');
+ await rejects(()=>b.authorizedFetch({...frozen,remote:{connection_id:'synthetic-remote',provider:config.provider,...authority}},frozen.url,{method:'POST'},async()=>{effects++;return Response.json({});}),'nango_invalid_response');
+ assert.equal(requests,3);assert.equal(effects,0);
+ const foreign=broker(async()=>Response.json({connections:[row({tags:{...tags,user_id:'another-user'},errors:[{type:'auth'}]})]}));
+ await rejects(()=>foreign.findConnectionsForCleanup(frozen),'nango_invalid_response');
+ const changed=broker(async()=>assert.fail('changed authority reached broker'),{environment:'prod'});
+ await rejects(()=>changed.findConnectionsForCleanup(frozen),'nango_invalid_binding');
+});
+
 test('Nango remains unavailable without its server key and validates explicit trusted origins', () => {
   assert.equal(nangoConfiguration({}), null);
   assert.equal(createNangoBroker({ config: null }), null);
