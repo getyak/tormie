@@ -1,4 +1,3 @@
-import {CODEX_CARD_TOOL_NAMES} from './codex-card-bridge.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, lstatSync } from 'node:fs';
 import { join, basename, dirname, resolve, relative, isAbsolute } from 'node:path';
@@ -71,15 +70,30 @@ export function createConnection(store,input) {
  const row={id:randomUUID(),name,url:parsed.href,kind:'mcp',location:input.location,authType:input.authType,status:'needs_check',tools:[],generation:1,updatedAt:stamp()};
  store.data.capabilityLibrary.connections.push(row);return row;
 }
+/** Independent MCP permissions are exact schema ceilings, not reusable names.
+ * Only the first capture of a still-active legacy grant may record its current
+ * discovered hash. A persisted ceiling without a pin cannot be upgraded here. */
+export function exactLocalBinding(connection,binding,{captureLegacy=false}={}) {
+ if(connection?.accountOwned||connection?.kind!=='mcp')return structuredClone(binding);
+ const selected=(binding.tools||[]).filter(name=>{
+  const current=connection.tools.find(tool=>tool.name===name);
+  return typeof current?.schemaHash==='string'&&current.schemaHash&&(binding.schemaHashes?.[name]===current.schemaHash||captureLegacy&&binding.schemaHashes===undefined);
+ });
+ return {...structuredClone(binding),tools:selected,autoApprovedTools:(binding.autoApprovedTools||[]).filter(name=>selected.includes(name)&&name!=='gmail_send_message'&&!connection.tools.find(tool=>tool.name===name)?.requiresConfirmation),schemaHashes:Object.fromEntries(selected.map(name=>[name,connection.tools.find(tool=>tool.name===name).schemaHash]))};
+}
 export function replaceConnectionDiscovery(store,id,result) {
  const row=findConnection(store,id);const previous=new Map(row.tools.map(x=>[x.name,x.schemaHash]));
  const changed=JSON.stringify(row.tools.map(x=>[x.name,x.schemaHash]).sort())!==JSON.stringify(result.tools.map(x=>[x.name,x.schemaHash]).sort());
  row.tools=result.tools;row.checkedAt=result.checkedAt||stamp();row.status='connected';row.error=null;if(changed)row.generation++;
+ const unchanged=new Set(row.tools.filter(tool=>previous.get(tool.name)===tool.schemaHash).map(tool=>tool.name));
  for(const agent of store.data.agents) {
-  const binding=agent.capabilities?.connections.find(x=>x.id===id);if(!binding)continue;
-  const names=new Set(row.tools.filter(tool=>previous.get(tool.name)===tool.schemaHash).map(x=>x.name));
-  const next=binding.tools.filter(x=>names.has(x));
-  if(next.length!==binding.tools.length){binding.tools=next;binding.autoApprovedTools=binding.autoApprovedTools.filter(x=>names.has(x));agent.revision++;}
+  let changedGrant=false;
+  for(const [bindings,ceiling] of [[agent.capabilities?.connections,false],[agent.localCapabilityCeilings,true]])for(const binding of bindings||[]){
+   if(binding.id!==id)continue;
+   const next=exactLocalBinding(row,{...binding,tools:(binding.tools||[]).filter(name=>unchanged.has(name)),autoApprovedTools:(binding.autoApprovedTools||[]).filter(name=>unchanged.has(name))},{captureLegacy:!ceiling});
+   if(JSON.stringify(next)!==JSON.stringify(binding)){Object.assign(binding,next);changedGrant=true;}
+  }
+  if(changedGrant)agent.revision=(agent.revision||0)+1;
  }
  return row;
 }
@@ -100,8 +114,7 @@ export function setAgentCapabilities(store,id,input) {
  const connections=input.connections.map(binding=>{
   if(seenConnections.has(binding.id))fail('Choose each connection once.');seenConnections.add(binding.id);
   const row=findConnection(store,binding.id),tools=unique(binding.tools||[],100,'tools'),autoApprovedTools=unique(binding.autoApprovedTools||[],100,'automatic approvals');
-  if(agent.kind==='claude'&&tools.length)fail('Claude supports conversation and instruction Skills only.');
-  if(agent.kind==='codex'&&tools.length&&(row.id!=='tormie-cards'||row.kind!=='cards'||tools.some(name=>!CODEX_CARD_TOOL_NAMES.includes(name))))fail('Codex supports only the selected built-in card tools.');
+  if(['claude','codex'].includes(agent.kind)&&row.kind==='workspace'&&tools.length)fail('Native file tools require Pi. Select service tools for this Agent.');
   if(tools.some(name=>!row.tools.some(tool=>tool.name===name)))fail('Choose tools actually discovered from this connection.');
   if(autoApprovedTools.some(name=>name==='gmail_send_message'||row.tools.find(tool=>tool.name===name)?.requiresConfirmation))fail('This tool always requires review.');
   if(autoApprovedTools.some(name=>!tools.includes(name)))fail('Automatic approval must use selected tools only.');
@@ -111,10 +124,14 @@ export function setAgentCapabilities(store,id,input) {
    if(autoApprovedTools.includes('tormie_collection_save'))fail('Collection saves always require review.');
    return {id:row.id,tools,autoApprovedTools,scope:binding.scope||'selected',allowCollectionSave:binding.allowCollectionSave===true&&tools.includes('tormie_collection_save')};
   }
-  return {id:row.id,tools,autoApprovedTools,...(row.accountOwned?{grantRevision:binding.grantRevision}:{})};
+  const localMCP=row.kind==='mcp'&&!row.accountOwned;
+  if(localMCP&&tools.some(name=>typeof row.tools.find(tool=>tool.name===name)?.schemaHash!=='string'))fail('Review a discovered exact schema before granting this local tool.');
+  if(localMCP&&binding.schemaHashes!==undefined&&tools.some(name=>binding.schemaHashes?.[name]!==row.tools.find(tool=>tool.name===name).schemaHash))fail('The reviewed local tool schema changed. Review it on this Mac before granting access.',409);
+  return {id:row.id,tools,autoApprovedTools,...(localMCP?{schemaHashes:Object.fromEntries(tools.map(name=>[name,row.tools.find(tool=>tool.name===name).schemaHash]))}:{}),...(row.accountOwned?{grantRevision:binding.grantRevision}:{})};
  });
- const next={skills,connections};
- if(JSON.stringify(agent.capabilities)!==JSON.stringify(next)) {agent.capabilities=next;agent.tools=connections.find(x=>x.id==='workspace-files')?.tools||[];agent.revision++;}
+ const next={skills,connections},previousCeiling=JSON.stringify(agent.localCapabilityCeilings);
+ if(agent.localCapabilityCeilings)agent.localCapabilityCeilings=structuredClone(connections.filter(binding=>{const row=findConnection(store,binding.id);return !row.accountOwned&&!['cards','history'].includes(row.kind);}));
+ if(JSON.stringify(agent.capabilities)!==JSON.stringify(next)||previousCeiling!==JSON.stringify(agent.localCapabilityCeilings)) {agent.capabilities=next;agent.tools=connections.find(x=>x.id==='workspace-files')?.tools||[];agent.revision++;}
  return agent;
 }
 export function agentAbilities(store,agent) {
@@ -147,7 +164,7 @@ export function freezeCapabilities(store,agent) {
   else writeFileSync(path,content,{mode:0o600,flag:'wx'});
   result.skillPaths.push(path);result.skills.push(skill.name);
  }
- result.capabilitySnapshot={skills:abilities.skills.filter(x=>x.enabled).map(({id,name,version,requires,instructions})=>({id,name,version,requires,instructions})),connections:(agent.capabilities?.connections||[]).map(binding=>{const row=findConnection(store,binding.id);return {...structuredClone(binding),generation:row.generation,tools:binding.tools.map(name=>row.tools.find(x=>x.name===name)).filter(Boolean)};})};
+ result.capabilitySnapshot={skills:abilities.skills.filter(x=>x.enabled).map(({id,name,version,requires,instructions,description,hash,resources,accountOwned})=>({id,name,version,requires,instructions,description,hash,resources,accountOwned})),connections:(agent.capabilities?.connections||[]).map(binding=>{const row=findConnection(store,binding.id);return {...structuredClone(binding),generation:row.generation,tools:binding.tools.map(name=>row.tools.find(x=>x.name===name)).filter(Boolean)};})};
  return result;
 }
 

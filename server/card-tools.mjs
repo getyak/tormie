@@ -33,7 +33,7 @@ const queryProperties = { query: { type: 'string', maxLength: 500, description: 
 export const cardToolBudget = name => ['tormie_notes_search', 'tormie_notes_read'].includes(name) ? 10000 : 4000;
 const definition = (name, description, properties, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
 
-export const CARD_TOOL_NAMES = Object.freeze(['tormie_notes_search', 'tormie_notes_read', 'tormie_notes_on_date', 'tormie_notes_terms', 'tormie_notes_related', 'tormie_groups_preview', 'tormie_context_build', 'tormie_collection_save', 'tormie_notes_list', 'tormie_eval']);
+export const CARD_TOOL_NAMES = Object.freeze(['tormie_notes_search', 'tormie_notes_read', 'tormie_notes_on_date', 'tormie_notes_terms', 'tormie_notes_related', 'tormie_groups_preview', 'tormie_context_build', 'tormie_collection_save', 'tormie_notes_list', 'tormie_eval', 'tormie_notes_stats']);
 export const cardToolDefinitions = [
   definition(CARD_TOOL_NAMES[0], 'Find authorized exact-version cards with multilingual lexical/spelling matching, strict tag/date filters, relevance sorting, source metadata, match evidence and executable read_args. Previews are partial evidence; follow next_cursor for more candidates. No semantic synonyms, model calls or attachment reads.', queryProperties),
   definition(CARD_TOOL_NAMES[1], 'Read exact saved text and source metadata. Use record_id+version for one card, OR requests for up to 20 independently chunked reads. Every batch member is authorized before output. Use metadata_only to inspect context without text. Follow next_read, next_requests or ref+next_offset; omissions are explicit. Originals and derived_transcript stay separate; attachments are not read.', { ...schemaRef.properties, ...chunkProperties, metadata_only: metadataOnlySchema, requests: { type: 'array', minItems: 1, maxItems: MAX_REFS, items: { ...schemaRef, properties: { ...schemaRef.properties, ...chunkProperties, metadata_only: metadataOnlySchema } } } }),
@@ -44,7 +44,8 @@ export const cardToolDefinitions = [
   definition(CARD_TOOL_NAMES[6], 'Build a bounded transient pack of exact excerpts, prioritizing pinned sources and reporting omissions.', { task: { type: 'string', maxLength: 1000 }, refs: schemaRefs, pinned_refs: schemaRefs, groups: { type: 'array', maxItems: 10 }, byte_budget: { type: 'integer', minimum: 512, maximum: 32768 } }, ['refs']),
   definition(CARD_TOOL_NAMES[7], 'Save a reviewed derived collection with separate derivative permission, exact sources and revision protection.', { title: { type: 'string', maxLength: 160 }, draft: { type: 'object' }, reviewed: { const: true }, expected_revision: { type: 'integer', minimum: 0 }, collection_id: { type: 'string' } }, ['title', 'draft', 'reviewed', 'expected_revision']),
   definition(CARD_TOOL_NAMES[8], 'List authorized notes using stable pages. Follow next_cursor to reach all granted notes; previews are not full reads and one page is not the whole library.', {filters:{type:'object'},limit:queryProperties.limit,cursor:queryProperties.cursor}),
-  definition(CARD_TOOL_NAMES[9], 'Run a synchronous JavaScript function body with explicit return over exact admitted note snapshots. The immutable notes array contains {ref,text,captured_at,tags,kind}. No computer files, credentials, imports or network are available. Results are derived and coverage describes only the supplied batch, never the whole library.', {code:{type:'string',maxLength:16384},refs:schemaRefs}, ['code','refs'])
+  definition(CARD_TOOL_NAMES[9], 'Run a synchronous JavaScript function body with explicit return over exact admitted note snapshots. The immutable notes array contains {ref,text,captured_at,tags,kind}. No computer files, credentials, imports or network are available. Results are derived and coverage describes only the supplied batch, never the whole library.', {code:{type:'string',maxLength:16384},refs:schemaRefs}, ['code','refs']),
+  definition(CARD_TOOL_NAMES[10], 'Count current visible notes within the granted scope using metadata only. Originals and transcripts count once; Trash and historical versions are excluded. Returns no source text or record IDs.', {filters:filterSchema})
 ];
 
 function boundedText(value, label, maximum, empty = true) {
@@ -162,7 +163,7 @@ export class CardTools {
     const resolved = referenceList(values, options).map(value => this.resolve(user, value, scope));
     return [...new Map(resolved.map(source => [identity(source.ref), source])).values()];
   }
-  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal } = {}) {
+  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [] } = {}) {
     const scope = this.scope(rawScope);
     if (allowCollectionSave === true) scope.allowCollectionSave = true;
     if (!CARD_TOOL_NAMES.includes(name)) fail(404, 'unknown_card_tool', 'Unknown card tool.');
@@ -182,9 +183,29 @@ export class CardTools {
         if(Object.keys(args).some(key=>!['filters','limit','cursor'].includes(key)))fail(400,'invalid_card_arguments','Listing accepts only filters, limit and cursor.');
         result=this.query(user,{...args,query:''},scope,budget);break;
       }
+      case 'tormie_notes_stats': result = this.stats(user,args,scope,excludedSources); break;
       case 'tormie_eval': return this.evaluate(user,args,scope,budget,signal);
     }
     return requireFits(result, budget);
+  }
+  stats(user,args,scope,excludedSources=[]) {
+    if(Object.keys(args).some(k=>k!=='filters'))fail(400,'invalid_card_arguments','Stats accepts supported metadata filters only.');
+    const filters=normalizeFilters(args.filters),where=['r.user_id=?','r.deleted_at IS NULL'],parameters=[user];
+    if(scope.kind==='selected'){
+      where.push(scope.refs.length?'('+scope.refs.map(ref=>{parameters.push(ref.record_id,ref.version);return '(v.record_id=? AND v.version=?)';}).join(' OR ')+')':'0');
+    }else where.push('v.version=r.version');
+    // Only metadata from the authorized exact revision participates. A later
+    // edit cannot reveal new tags/kind/dates through a selected old version.
+    const sql=`SELECT r.id,v.version,json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,${[...fields].map(field=>`json_extract(v.snapshot,'$.${field}') AS ${field}`).join(',')} FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE ${where.join(' AND ')}`;
+    const filtered=[];
+    for(const field of fields)if(filters[field])for(const bound of ['gte','lt'])if(filters[field][bound]){filtered.push(`${field}${bound==='gte'?'>=':'<'}?`);parameters.push(filters[field][bound]);}
+    for(const tag of filters.tags||[]){filtered.push("EXISTS(SELECT 1 FROM json_each(tags) t WHERE tormie_card_tag(t.value)=? COLLATE BINARY OR substr(tormie_card_tag(t.value),1,length(?)+1)=?||'/' COLLATE BINARY)");parameters.push(tag,tag,tag);}
+    if(filters.kinds?.length){filtered.push(`kind IN (${filters.kinds.map(()=>'?').join(',')})`);parameters.push(...filters.kinds);}
+    // Metadata has no text coordinate. Like contextAllows for such a ref, any
+    // excluded layer of this exact version excludes its metadata contribution.
+    for(const excluded of referenceList(excludedSources,{empty:true,max:100})){filtered.push('NOT (id=? AND version=?)');parameters.push(excluded.record_id,excluded.version);}
+    const {count}=this.store.db.prepare(`SELECT count(DISTINCT id) AS count FROM (${sql}) eligible${filtered.length?' WHERE '+filtered.join(' AND '):''}`).get(...parameters);
+    return {count,scope:scope.kind,as_of:new Date().toISOString(),filters};
   }
   async evaluate(user,args,scope,budget,signal) {
     if(Object.keys(args).some(key=>!['code','refs'].includes(key)))fail(400,'invalid_card_arguments','Evaluation needs a code body and exact note references.');

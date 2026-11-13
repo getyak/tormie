@@ -3,6 +3,7 @@ import {accountSettingsMarkup,settingsSections} from './account-settings-view.mj
 import { escapeHTML as esc } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import {deviceName,validateDevices} from './account-devices.mjs';
+import {createCapabilitySettings} from './capability-settings.mjs';
 
 /** Passwords exist only in the submitted form/request. Provider authorization
  * and native completion are host-owned; this module never handles OAuth tokens. */
@@ -11,6 +12,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   let privacy=null,privacyLoading=false,privacyError='';
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
   let devices=null,devicesLoading=false,devicesError='',confirmation=null,devicesVersion=0,lastDeviceAttempt=0,confirmationFocus='';
+  const capabilitySettings=createCapabilitySettings({request:(path,extra)=>call(path,extra),getIdentity,openExternal});
   const options = () => ({ identity: structuredClone(identity), expectedUserID: identity?.userId, expectedOrigin: identity?.origin, expectedGeneration: identity?.generation });
   function clearSecrets(){root.querySelectorAll('input[type=password]').forEach(input=>{input.value='';});}
   function valid(token = revision) {
@@ -86,6 +88,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-guide-details]','toggle',(_,node)=>{guideOpen=node.open;});
     bind('[data-settings-retry]','click',()=>open({section}));
     bind('[data-device-tools]','click',()=>onDeviceTools?.());
+    bind('[data-capability-settings]','click',()=>capabilitySettings.open());
     bind('[data-settings-signout]','click',()=>onSignOut?.());
     const deviceContext=()=>({identity:structuredClone(identity),isCurrent:()=>valid()});
     bind('[data-device-language]','change',(_,node)=>act(async token=>{await deviceSettings.saveReplyLanguage(node.value,deviceContext());if(valid(token))status('Saved.');}));
@@ -166,5 +169,5 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(retry.status==='fulfilled')mutation=retry.value;else unavailable.push('Guide recovery');
     loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;render();if(section==='devices'&&session?.user)await loadDevices();if(section==='privacy'&&session?.user)await loadPrivacy();
   }
-  return { open, refresh: open, dispose() { if (disposed) return; disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);clearSecrets(); root.replaceChildren(); } };
+  return { open, refresh: open, dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);clearSecrets(); root.replaceChildren(); } };
 }

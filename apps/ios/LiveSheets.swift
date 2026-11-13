@@ -392,6 +392,9 @@ struct LiveSettings: View {
     NavigationStack {
       Form {
         Section("Account") {
+          if store.config?.capabilities.unifiedCapabilities == true {
+            NavigationLink { CapabilitySettingsView(store: store) } label: { Label("Connections & Skills", systemImage: "link") }.accessibilityIdentifier("settings-capabilities")
+          }
           NavigationLink { PrivacyAccountSettings(store: store) } label: { Label("Privacy & account", systemImage: "hand.raised") }.accessibilityIdentifier("settings-privacy")
           NavigationLink { DeviceSettings(store: store) } label: {
             Label("Devices", systemImage: "desktopcomputer.and.iphone")

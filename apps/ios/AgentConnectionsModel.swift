@@ -12,11 +12,12 @@ import Observation
  private(set) var client:ServiceClient?
  private var owner:WorkspaceIdentity?
  private var agentID="tormie"
+ private var accountLibrary=false
  @ObservationIgnored private var generation=UUID()
  // Retain uncertain call identities across manager navigation, in memory only.
  @ObservationIgnored private static var pendingCalls:[String:String]=[:]
- func activate(owner:WorkspaceIdentity?,client:ServiceClient?,agentID:String)async {
-  generation=UUID();self.owner=owner;self.client=client;self.agentID=agentID
+ func activate(owner:WorkspaceIdentity?,client:ServiceClient?,agentID:String,accountLibrary:Bool=false)async {
+  generation=UUID();self.owner=owner;self.client=client;self.agentID=agentID;self.accountLibrary=accountLibrary
   connections=[];presets=[];error=nil;busy=false;loading=false
   await reload()
  }
@@ -27,7 +28,7 @@ import Observation
   let stamp=generation,id=agentID;loading=true
   defer{if current(stamp){loading=false}}
   do{
-   async let next=client.connections(agentID:id)
+   async let next=accountLibrary ? client.libraryConnections():client.connections(agentID:id)
    async let choices=try? client.connectionPresets(agentID:id)
    let (items,available)=try await (next,choices)
    guard current(stamp)else{return};connections=items;presets=available ?? [];error=nil
@@ -40,7 +41,7 @@ import Observation
   defer{if current(stamp){busy=false}}
   do {
    let body=try MCPConnectionWire.create(name:name,url:url,authType:authType,token:token)
-   let response=try await client.createConnection(agentID:id,body:body,key:UUID().uuidString)
+   let response=try await (accountLibrary ? client.createLibraryConnection(body:body,key:UUID().uuidString):client.createConnection(agentID:id,body:body,key:UUID().uuidString))
    guard current(stamp)else{return nil}
    replace(response.connection);return response
   }catch{if current(stamp){self.error="The connection wasn’t completed. Check the HTTPS URL and authentication, then try again."};return nil}
@@ -51,7 +52,7 @@ import Observation
   defer{if current(stamp){busy=false}}
   do {
    let body=try MCPConnectionWire.preset(id:preset.id,authType:preset.authType,token:token)
-   let response=try await client.createConnection(agentID:id,body:body,key:UUID().uuidString)
+   let response=try await (accountLibrary ? client.createLibraryConnection(body:body,key:UUID().uuidString):client.createConnection(agentID:id,body:body,key:UUID().uuidString))
    guard current(stamp)else{return nil};replace(response.connection);return response
   }catch{if current(stamp){self.error="The service wasn’t connected. Check its availability and authentication, then try again."};return nil}
  }
@@ -66,14 +67,14 @@ import Observation
   guard !busy,let client,connections.contains(where:{$0.id==connection.id}) else{return nil}
   let stamp=generation,id=agentID;busy=true;error=nil
   defer{if current(stamp){busy=false}}
-  do{let response=try await client.retryConnection(agentID:id,id:connection.id);guard current(stamp)else{return nil};replace(response.connection);return response}
+  do{let response=try await (accountLibrary ? client.retryLibraryConnection(id:connection.id):client.retryConnection(agentID:id,id:connection.id));guard current(stamp)else{return nil};replace(response.connection);return response}
   catch{if current(stamp){self.error="The server couldn’t be connected. You can retry or disconnect it."};return nil}
  }
  func disconnect(_ connection:MCPConnection)async {
   guard !busy,let client,connections.contains(where:{$0.id==connection.id}) else{return}
   let stamp=generation,id=agentID;busy=true;error=nil
   defer{if current(stamp){busy=false}}
-  do{try await client.disconnectConnection(agentID:id,id:connection.id);guard current(stamp)else{return};await reload()}
+  do{if accountLibrary{try await client.disconnectLibraryConnection(id:connection.id)}else{try await client.disconnectConnection(agentID:id,id:connection.id)};guard current(stamp)else{return};await reload()}
   catch{if current(stamp){self.error="Disconnection wasn’t confirmed. Refresh and try again."}}
  }
  func call(connectionID:String,tool:MCPTool,arguments:String)async->MCPJSON? {

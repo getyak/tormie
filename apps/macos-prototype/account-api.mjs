@@ -2,6 +2,18 @@
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const id = `(?:${uuid}|tormie)`;
 const routes = [
+  ['GET', /^capability-library$/],
+  ['GET|PATCH', /^workspace-setup$/],
+  ['GET|POST', /^skills$/],
+  ['GET|PATCH', new RegExp(`^skills/${uuid}$`, 'i')],
+  ['POST', new RegExp(`^skills/${uuid}/read$`, 'i')],
+  ['GET', /^capability-migrations$/],
+  ['POST', /^capability-migrations\/(?:skills|links)$/],
+  ['GET|PATCH', new RegExp(`^agents/${id}/capabilities$`, 'i')],
+  ['POST', new RegExp(`^agents/${id}/(?:capabilities/validate|skills/read)$`, 'i')],
+  ['GET|POST', /^connections$/],
+  ['PATCH|DELETE', new RegExp(`^connections/${uuid}$`, 'i')],
+  ['POST', new RegExp(`^connections/${uuid}/connect$`, 'i')],
   ['GET', /^auth\/devices$/],
   ['POST', /^auth\/devices\/sign-out-others$/],
   ['DELETE', new RegExp(`^auth/devices/${uuid}$`, 'i')],
@@ -49,11 +61,13 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   const query = separator < 0 ? '' : path.slice(separator + 1);
   if (!routes.some(([methods, expression]) => methods.split('|').includes(method) && expression.test(pathname))) throw fail('This shared account route is unavailable.', 404);
   const params = new URLSearchParams(query), seen = new Set();
-  const contextParams=pathname==='conversations/card-context'?['record_id','version','coordinate','space_version']:pathname==='conversations'?['view','archived','activity']:pathname==='record-work'?['record_ids']:[];
+  const exactSkill=new RegExp(`^skills/${uuid}$`,'i').test(pathname);
+  const contextParams=pathname==='conversations/card-context'?['record_id','version','coordinate','space_version']:pathname==='conversations'?['view','archived','activity']:pathname==='record-work'?['record_ids']:exactSkill?['version']:[];
   for (const [name] of params) {
     if (![...contextParams,'limit','cursor','q','tag','conversation_id','agent_id','before','after','unattached','start','end'].includes(name) || seen.has(name)) throw fail('This account query is unavailable.');
     seen.add(name);
   }
+  if(exactSkill&&params.has('version')&&(!/^[1-9]\d*$/.test(params.get('version'))||!Number.isSafeInteger(Number(params.get('version')))))throw fail('Use an exact positive Skill version.');
   if(params.has('start')||params.has('end')){
     const start=Number(params.get('start')),end=Number(params.get('end'));
     if(!pathname.endsWith('/waveform')||!params.has('start')||!params.has('end')||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start)throw fail('Choose a valid audio region.');

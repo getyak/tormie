@@ -24,7 +24,7 @@ export class AccountConnections {
    agent.capabilities||={skills:[],connections:[]};const before=JSON.stringify([...agent.capabilities.connections].sort((a,b)=>a.id.localeCompare(b.id)));
    const local=agent.capabilities.connections.filter(x=>!oldIDs.has(x.id)&&!ids.has(x.id));
    for(const row of array(result.connections)){
-    const grant=array(row.grants).find(x=>x.agent_id===agent.id);if(!grant)continue;
+    const grant=array(row.grants).find(x=>x.agent_id===(agent.accountAgentID||agent.id));if(!grant)continue;
     const tools=grant.enabled?array(grant.tools):[];const catalog=incoming.find(x=>x.id===row.id).tools;
     local.push({id:row.id,tools:tools.filter(name=>catalog.some(x=>x.name===name)),autoApprovedTools:array(grant.auto_approved_tools).filter(name=>tools.includes(name)&&!requiresReview(catalog.find(x=>x.name===name))),grantRevision:grant.revision??grant.generation});
    }
@@ -32,7 +32,7 @@ export class AccountConnections {
   }
  }
  async ensureAgent(store,epoch,agent){
-  if(agent.kind==='tormie')return 'tormie';if(agent.kind!=='pi')throw fail('Service tools require Tormie or Pi.');
+  if(agent.kind==='tormie')return 'tormie';if(agent.accountAgentID)return agent.accountAgentID;if(agent.kind!=='pi')throw fail('Register this Mac Agent and choose its account setup before selecting service tools.');
   let result;try{result=await this.request(store,epoch,'agents/'+encodeURIComponent(agent.id));}catch(error){this.assert(store,epoch);if(error.status!==404)throw error;result=await this.request(store,epoch,'agents',{method:'POST',receipt:'mac-agent-'+agent.id,body:{id:agent.id,name:agent.name}});}
   if(result.agent?.id!==agent.id)throw fail('The account Agent identity could not be verified.');return agent.id;
  }
@@ -61,12 +61,14 @@ export class AccountConnections {
   if(!run.direct)visit({record_id:run.recordId,version:run.recordVersion});
   for(const previous of array(store.data.runs).filter(x=>x.threadId===run.threadId))for(const request of array(previous.toolRequests).filter(x=>x.connectionId==='tormie-cards'&&x.status==='completed')){visit(request.arguments);visit(request.result?.structuredContent?.data??request.result);for(const item of array(request.result?.content))if(item.type==='text'){try{visit(JSON.parse(item.text));}catch{}}}
   if(refs.size>100)throw fail('This conversation has too many source versions. Start a new conversation with selected context.');const sources=[...refs.values()];
-  const result=await this.request(store,epoch,`agents/${run.agentId}/connections/${connection.id}/calls`,{method:'POST',receipt:'mac-prepare-'+run.id+'-'+call.requestId,signal:call.signal,body:{name:call.name,arguments:call.arguments,sources}});
+  const agentID=run.profile?.accountManifest?.agent_id||run.agentId;
+  const result=await this.request(store,epoch,`agents/${agentID}/connections/${connection.id}/calls`,{method:'POST',receipt:'mac-prepare-'+run.id+'-'+call.requestId,signal:call.signal,body:{name:call.name,arguments:call.arguments,sources}});
   if(typeof result.call?.id!=='string')throw fail('The service did not return a prepared call identity.');return {callId:result.call.id,review:structuredClone(result.call.review),reviewDigest:result.call.review_digest,generation:result.call.generation,schemaHash:result.call.schema_hash,grantRevision:result.call.grant_revision};
  }
  async call(connection,call,store,context){
   this.assert(store,context.epoch);if(!call.preparedCallId)throw fail('Prepare this account tool before execution.');if(call.isCurrent&&!call.isCurrent())throw fail('The run or grant changed before dispatch.');
-  let result;try{result=await this.request(store,context.epoch,`agents/${context.run.agentId}/connections/${connection.id}/calls/${call.preparedCallId}/decision`,{method:'POST',receipt:'mac-decision-'+call.preparedCallId+'-'+(context.approved!==false),signal:call.signal,body:{approved:context.approved!==false,automatic:!context.reviewed,...(context.reviewed&&context.approved!==false&&context.confirmation?{confirmation:context.confirmation}:{})}});}catch(error){
+  const agentID=context.run.profile?.accountManifest?.agent_id||context.run.agentId;
+  let result;try{result=await this.request(store,context.epoch,`agents/${agentID}/connections/${connection.id}/calls/${call.preparedCallId}/decision`,{method:'POST',receipt:'mac-decision-'+call.preparedCallId+'-'+(context.approved!==false),signal:call.signal,body:{approved:context.approved!==false,automatic:!context.reviewed,...(context.reviewed&&context.approved!==false&&context.confirmation?{confirmation:context.confirmation}:{})}});}catch(error){
    if(context.approved!==false&&(!error.status||error.status>=500||error.code==='connection_stale'))throw Object.assign(new Error('The account service outcome is uncertain. Inspect it before another attempt.'),{status:409,code:'connection_call_uncertain'});throw error;
   }
   if(context.approved!==false&&['uncertain','dispatching'].includes(result.call?.status))throw Object.assign(new Error('The account service outcome is uncertain. Inspect it before another attempt.'),{status:409,code:'connection_call_uncertain'});

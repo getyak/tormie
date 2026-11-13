@@ -54,6 +54,9 @@ targets:
       - path: AgentConnectionsCore.swift
       - path: AgentConnectionsModel.swift
       - path: AgentConnectionsViews.swift
+      - path: CapabilityCore.swift
+      - path: CapabilitySetupModel.swift
+      - path: CapabilitySettingsView.swift
       - path: ChatToolCard.swift
       - path: ConversationOnboarding.swift
       - path: OnboardingGuidance.swift

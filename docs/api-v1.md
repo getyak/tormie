@@ -241,3 +241,23 @@ Remote Space GET returns its acknowledged safe projection and runtime `editable_
 Interactive `GET /conversation-agents` combines editable account Agents with same-account registered Mac contacts. Mac entries have a stable UUID, `location: "mac"`, `host_name`, `status` and `last_seen_at`; `/agents` remains the cloud configuration directory. Existing `/agents/:id/conversation`, `/messages` and `/runs/:id` routes carry shared remote histories and terminal replies. Remote sending requires `request_ai:true`, bounded text and explicit text quotes; media analysis and attachment forwarding are rejected.
 
 Host registration accepts a durable `installation_id` distinct from its session-bound `host_id`. `POST /agent-hosts/:id/chats/claim` leases one admitted remote turn; `POST /agent-hosts/:id/chats/:task/result` confirms its bounded outcome. Heartbeats include stop requests from either task ledger. Rebinding the same installation preserves contact identity and retains unresolved execution slots until their old leases are drained. A late or invalidated outcome can acknowledge stopping without inserting a reply. See [implementation and delivery](mobile-local-agents-2026-11-12.md).
+
+## Unified Connections and Skills
+
+The `unified_capabilities` configuration flag gates the account setup editor. These administration routes require an interactive owner session; API tokens cannot manage setup or read portable Skill packages.
+
+- `GET /capability-library` returns credential-free connection catalogs, immutable Skill metadata, reference links, canonical account/Mac Agent contacts and migration inventory.
+- `GET/PATCH /workspace-setup` reads/saves `{revision, setup}`. PATCH requires `expected_revision`, the complete reviewed `setup` and an `Idempotency-Key` bound to that exact payload.
+- `GET/PATCH /agents/:id/capabilities` reads/saves inheritance (`workspace`), an explicit override (`custom`) or `none`. PATCH requires the Agent `expected_revision`; choosing workspace also requires the reviewed `expected_workspace_revision`. Existing Agents remain Custom until deliberately changed. A stable key retries the same mutation without duplicating it.
+- `POST /agents/:id/capabilities/validate` validates a trusted frozen invocation manifest against live authority.
+- `GET/POST /skills`, `GET/PATCH /skills/:id`, `GET /skills/:id?version=N` manage immutable versions. Updates require `expected_version`. Create/update/import receipts never select a Skill or grant tools.
+- `POST /skills/:id/read` is the bounded administrative package reader. `POST /agents/:id/skills/read` additionally requires exact selected `{id,version,hash,path?,offset?,limit?}` and the invocation manifest. Paths are validated package-relative UTF-8 resource identifiers.
+- `GET /capability-migrations`, `POST /capability-migrations/skills` and `/links` inventory/import reviewed legacy data with exact source hashes and retry receipts. Imports preserve the old version and do not automatically select the copy.
+
+A setup contains `connections`, exact-version `skills` and passive `links`. Every nonempty connection selection supplies a complete reviewed `schemaHashes` map. Automatic calls are an explicit subset; collection saves and Gmail sends retain exact-action review. Empty/conversation-only setup grants no tools. Reference links are not browsing authority. Skills with missing resources, tool dependencies or a required script runner remain unavailable.
+
+Host-local selections additionally require `allowHostLocal`, `catalogHash`, `hostCatalogHash` and `hostCatalogRevision`. Only the canonical Agent on the matching live Mac may use them, intersected with independently reviewed local permissions and exact schema hashes. Catalog publication sends names/hashes, never local endpoints, schema bodies or secrets. Cloud/other-device execution reports the unavailable reason. The Mac supplies schemas only within its isolated invocation.
+
+The existing leased `/agent-hosts/:host/chats/:task/tools/{discover,call}` transport carries selected account tools, history and Skills. A host-local call persists an exact review, issues one dispatch nonce and requires a live `dispatch-check` after local discovery immediately before the physical request. `dispatch-result` records the same nonce/arguments/outcome; `receipt_only` recovery acknowledges immutable receipts without exposing evidence, restoring a model or permitting another effect. Confirmed tool errors are not successful grounding. Lost external responses remain uncertain and are never automatically dispatched again.
+
+See [the implementation and verification record](unified-capabilities-2026-11-13.md) for adapter guarantees and executed platform checks.

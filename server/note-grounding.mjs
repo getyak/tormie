@@ -21,7 +21,15 @@ export function prepareGroundedReply({store,user,input,text,cardTools}){
  if(!input.note_grounding)return {text,sources:input.sources||[],receipt:{state:'not_required'}};
  const refs=quotedRefs(input.sources||[]);
  refs.push(...quotedRefs(input.context_sources||[]),...quotedRefs(input.history_sources||[]),...quotedRefs(input.conversation_record_sources||[]));
- let retrieved=false;
+ let retrieved=false,metadataResults=0;
+ for(const request of input.tool_state?.requests||[]){
+  if(request.connection_id!==CARD_CONNECTION_ID||request.tool!=='tormie_notes_stats'||request.status!=='complete')continue;
+  if(!cardTools)fail(403,'card_tools_unavailable','The note metadata cannot be verified.');
+  cardTools.toolPolicy(user,input.agent_id||'tormie',request.tool,input.card_tool_grant);
+  const result=request.result;
+  if(!Number.isSafeInteger(result?.count)||result.count<0||!['library','selected'].includes(result.scope)||!Number.isFinite(Date.parse(result.as_of)))fail(409,'invalid_note_evidence','The note metadata receipt is incomplete.');
+  metadataResults++;
+ }
  for(const request of input.tool_state?.requests||[]){
   if(request.connection_id!==CARD_CONNECTION_ID||request.status!=='complete'||!reading.has(request.tool))continue;
   if(!cardTools)fail(403,'card_tools_unavailable','The note evidence cannot be verified.');
@@ -39,7 +47,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools}){
  }
  let quoteBudget=12000,truncatedQuotes=0;
  const sources=validated.slice(0,20).map(ref=>{const quote=prefix(ref.quote,Math.min(2000,quoteBudget));if(quote!==ref.quote)truncatedQuotes++;quoteBudget-=Buffer.byteLength(quote);return {...ref,quote};});
- const receipt={state:sources.length?'verified_sources':retrieved?'empty':'unavailable',checked_sources:validated.length,included_sources:sources.length,omitted_sources:Math.max(0,validated.length-sources.length),truncated_quotes:truncatedQuotes,retrieved};
+ const receipt={state:sources.length?'verified_sources':metadataResults?'verified_metadata':retrieved?'empty':'unavailable',checked_sources:validated.length,included_sources:sources.length,omitted_sources:Math.max(0,validated.length-sources.length),truncated_quotes:truncatedQuotes,retrieved,...(metadataResults?{metadata_results:metadataResults}:{})};
  // These are service-owned current-run receipts, never model-supplied events.
  // A confirmed external result or refusal is usable evidence of that operation,
  // while the note evidence still remains empty/unavailable.
@@ -47,6 +55,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools}){
   request.id&&request.call_id&&request.connection_id&&request.tool&&request.connection_id!==CARD_CONNECTION_ID&&request.connection_id!=='tormie_conversations'&&
   (request.status==='denied'||(request.status==='complete'&&request.result!==undefined&&request.result?.isError!==true))
  ).map(request=>({request_id:request.id,connection_id:request.connection_id,tool:request.tool,status:request.status})):[];
+ if(!sources.length&&metadataResults)return {text,sources,receipt:{...receipt,response_basis:'scoped_metadata'}};
  if(!sources.length&&outcomes.length)return {text,sources,receipt:{...receipt,response_basis:'tool_outcome',tool_outcomes:outcomes}};
  if(!sources.length)return {text:retrieved?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.',sources,receipt};
  return {text,sources,receipt};

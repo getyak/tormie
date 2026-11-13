@@ -228,8 +228,11 @@ test('live caption bridge requires explicit opt-in and late captions cannot cros
 
 test('real MediaRecorder retains synthetic microphone original locally before any request', async t => {
   const { page } = await fixture(t);
+  // Match the real Record button's user activation before generating the synthetic audio source.
+  await page.mouse.click(10, 10);
   const result = await page.evaluate(async () => {
     const audio = new AudioContext(); const oscillator = audio.createOscillator(); const sink = audio.createMediaStreamDestination();
+    await audio.resume();
     oscillator.connect(sink); oscillator.start();
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => sink.stream } });
     await capture.startRecording();

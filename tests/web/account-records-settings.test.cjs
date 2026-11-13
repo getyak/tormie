@@ -179,3 +179,12 @@ test('direct edit restores the durable draft, rejects a stale selected source, a
  assert.equal(await page.locator('[data-record-text]').textContent(),'Synthetic original version 1');
  assert.equal(await page.evaluate(()=>calls.some(call=>call.options.method)),false);
 });
+
+test('real Account settings opens the shared Connections and Skills destination for the current owner',async t=>{
+ const {page,user}=await fixture(t,{real:true});await page.evaluate(()=>settings.open({section:'account'}));
+ await page.getByRole('button',{name:'Connections & Skills',exact:true}).click();
+ await page.getByRole('dialog',{name:'Connections & Skills',exact:true}).waitFor();await page.getByRole('combobox',{name:'Configure',exact:true}).waitFor();
+ assert.equal(await page.getByRole('combobox',{name:'Configure',exact:true}).inputValue(),'workspace');
+ assert.equal(await page.evaluate(()=>identity.userId),user.id);
+ assert.ok(await page.evaluate(()=>calls.some(call=>call.path==='/capability-library')&&calls.some(call=>call.path==='/workspace-setup')));
+});

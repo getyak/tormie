@@ -3,7 +3,7 @@ import {messageCitationSources,projectCitationSources} from './citation-sources.
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import { reactionTool, ReactionToolTurn, ReactionToolError, reactionToolInstruction, modelInputCost, reactionToolReserve } from './reaction-tool.mjs';
 import { ConversationTools, resultReferences } from './conversation-tools.mjs';
-import { memoryAvailable,compactSources,historyScopes,contextAllows } from './conversation-evidence.mjs';
+import { memoryAvailable,compactSources,historyScopes,contextAllows,mergeCapabilityEvidence } from './conversation-evidence.mjs';
 import { unique } from '../packages/conversation-tools/contract.mjs';
 import { AgentModule } from './agents.mjs';
 import {selectedImageParts} from './vision.mjs';
@@ -40,17 +40,19 @@ function abortable(promise, signal) {
 }
 
 export class RunService {
-  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null, agentTools = null, webTools = null, conversationTools = null }) {
+  constructor({ store, config, fetchImpl = fetch, spaces = null, agents = null, onboarding = null, connections = null, cardTools = null, agentTools = null, webTools = null, conversationTools = null, capabilities = null }) {
     this.store = store;
     this.agents = agents || new AgentModule(store,spaces);
     this.spaces = this.agents.spaces;
     this.config = config;
     this.onboarding = onboarding;
     this.connections = connections;
+    this.capabilities = capabilities;
     this.cardTools = cardTools;
     this.agentTools = agentTools;
     this.webTools = webTools;
     this.conversationTools=conversationTools||new ConversationTools(store,this.agents);
+    if(capabilities)this.conversationTools.evidence.capabilities=capabilities;
     this.fetch = fetchImpl;
     this.active = new Map();
     this.closed = false;
@@ -125,6 +127,7 @@ export class RunService {
     input.agent_name = responder.name;
     input.note_grounding = kind==='conversation'&&this.agents.isSharedConversation?.(user,conversation.id)===true;
     if (kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true,builtin_tools_only:builtin_tools_only===true, tool_session_hash, tool_origin, conversation_tool_grant:this.conversationTools.snapshot(user,agent_id), card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
+    if(input.tools_authorized&&this.capabilities)input.capability_manifest=this.capabilities.resolve(user,agent_id);
     input.space_sources_authorized = space_sources_authorized === true;
     if(kind==='conversation'&&agent_id==='tormie'&&include_onboarding) {
       const progress=this.onboarding?.snapshot(user);
@@ -153,7 +156,8 @@ export class RunService {
     return result;
   }
 
-  decideTool(user, runID, requestID, approved, key, sessionHash, confirmation) { return decideRunTool(this, user, runID, requestID, approved, key, sessionHash, confirmation); }
+  decideTool(user, runID, requestID, approved, key, sessionHash, confirmation) { if(JSON.parse(this.owned(user,runID).input).remote_chat===true&&this.remoteTools)return this.remoteTools.decide(user,runID,requestID,approved,key,sessionHash,confirmation);
+    return decideRunTool(this, user, runID, requestID, approved, key, sessionHash, confirmation); }
 
   start() {
     if (this.closed || this.started) return;
@@ -231,6 +235,7 @@ export class RunService {
     if(revision!==(input.context_revision??1))throw failure('context_revision_conflict','The conversation context changed. Review it and send again.');
   }
   sources(row,input) {
+    if(input.capability_manifest)this.capabilities?.assertCurrent(row.user_id,input.agent_id,input.capability_manifest);
     this.checkContextRevision(row,input);
     this.requireAllowed(input,[...(input.sources||[]),...(input.context_sources||[]),...(input.space_references||[]),...(input.conversation_record_sources||[]),...(input.card_record_sources||[])],input.conversation_sources);
     try {
@@ -240,6 +245,7 @@ export class RunService {
       if (!this.validReferences(row.user_id, input.space_references || [])) throw new Error('Memory source changed.');
       if (!memoryAvailable(this.spaces,row.user_id,input.memory_manifest||[])) throw new Error('Memory changed.');
       this.conversationTools.evidence.validate(row.user_id,input.conversation_sources||[],undefined,input);
+      this.conversationTools.evidence.validateCapabilitySources(row.user_id,input.capability_evidence?.sources||[],undefined,input);
       if(input.conversation_sources?.length){
         const frozen=input.conversation_tool_grant;
         for(const name of new Set(input.conversation_sources.map(ref=>ref.admission_tool_name||ref.tool_name)))this.conversationTools.toolPolicy(row.user_id,input.agent_id,name,frozen);
@@ -327,7 +333,8 @@ export class RunService {
     if (reused) {
       for (const entry of prior.entries || []) {
         const eligible = this.store.db.prepare(scope.sql + `SELECT * FROM eligible WHERE id=? AND ${before}`).get(...scope.args, entry.id, ...boundary);
-        if (eligible && this.eligibleHistory(row,input,eligible)) entries.push(entry);
+        const evidence=eligible&&this.eligibleHistory(row,input,eligible);
+        if(evidence)entries.push({...entry,capability_evidence:evidence.capability_evidence});
         else invalidated++;
       }
     }
@@ -346,7 +353,7 @@ export class RunService {
       for (const message of page) {
         const evidence=this.eligibleHistory(row,input,message);
         if (evidence) {
-          if (!entries.some(entry => entry.id === message.id)) entries.push({ id: message.id, sequence: Number(message.sequence), causal_sequence: Number(message.causal_sequence), role_rank: Number(message.role_rank), role: message.role, text: excerpt(message.text), sources: evidence.sources,memory:evidence.memory,history:evidence.history,requiresSpace:evidence.requiresSpace });
+          if (!entries.some(entry => entry.id === message.id)) entries.push({ id: message.id, sequence: Number(message.sequence), causal_sequence: Number(message.causal_sequence), role_rank: Number(message.role_rank), role: message.role, text: excerpt(message.text), sources: evidence.sources,memory:evidence.memory,history:evidence.history,requiresSpace:evidence.requiresSpace,capability_evidence:evidence.capability_evidence });
         } else invalidated++;
         physicalHighWater = Math.max(physicalHighWater, Number(message.sequence));
         if (compareKeys(messageKey(message), checkpoint) > 0) checkpoint = messageKey(message);
@@ -372,6 +379,7 @@ export class RunService {
   context(row, input, imageRecordIDs = [], reservedInput = 0) {
     // Recompile eligibility on retries/restart rather than trusting a stale
     // previous attempt's historical-source set.
+    input.capability_provenance_version=1;input.capability_evidence={skills:input.capability_evidence?.skills||[],tools:input.capability_evidence?.tools||[],sources:[]};
     input.context_sources = [];
     input.citation_context_sources = [];
     input.memory_manifest=[];input.conversation_sources=[];input.conversation_record_sources=[];input.context_requires_space=false;
@@ -444,6 +452,7 @@ export class RunService {
     input.memory_manifest=unique([...compiled.memory_manifest,...dependencies.flatMap(d=>d.memory||[])]);
     input.conversation_sources=unique(dependencies.flatMap(d=>d.history||[]));
     input.context_requires_space=dependencies.some(d=>d.requiresSpace);
+    mergeCapabilityEvidence(input,{sources:dependencies.flatMap(d=>d.capability_evidence?.sources||[])});
     input.memory_sources = compiled.memory_sources;
     input.space_references = this.references(input.memory_sources);
     for(const request of input.tool_state?.requests||[])if(request.connection_id==='tormie_conversations'&&request.status==='complete')this.admitConversationResult(row,input,request.result,request.tool);
@@ -464,12 +473,13 @@ export class RunService {
     input.history_sources=this.inheritedSources(input,[...(input.history_sources||[]),...input.conversation_record_sources]);
     input.memory_manifest=unique([...(input.memory_manifest||[]),...dependencies.flatMap(d=>d.memory)]);
     input.context_requires_space ||= dependencies.some(d=>d.requiresSpace);
+    mergeCapabilityEvidence(input,{sources:dependencies.flatMap(d=>d.capability_evidence?.sources||[])});
   }
   progress(row, input, text, metrics) {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       this.sources(row, input);
-      if(input.note_grounding&&prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools}).receipt.state!=='verified_sources')return;
+      if(input.note_grounding&&!['verified_sources','verified_metadata'].includes(prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools}).receipt.state))return;
       this.store.db.prepare("UPDATE runs SET partial_text=?,metrics=?,updated_at=? WHERE id=? AND status='running' AND lease=?").run(text, json(metrics), now(), row.id, row.lease);
       this.store.event(row.user_id, 'run', row.id, this.get(row.user_id, row.id));
     });
@@ -642,7 +652,7 @@ export class RunService {
       else if (controller.signal.aborted) return;
       else if (error instanceof RunFailure) safe = error;
       else if (error instanceof ReactionToolError) safe = failure(error.code,error.message);
-      else if (error instanceof Fault && (['context_too_large', 'context_budget', 'tools_unavailable', 'conversation_evidence_changed'].includes(error.code) || error.code.startsWith('tool_'))) safe = failure(error.code, error.message);
+      else if (error instanceof Fault && (error.status>=400&&error.status<500 || ['context_too_large', 'context_budget', 'tools_unavailable', 'conversation_evidence_changed'].includes(error.code) || error.code.startsWith('tool_'))) safe = failure(error.code, error.message);
       else safe = failure('provider_unavailable', 'The model provider could not complete the reply.', true);
       metrics.duration_ms = Date.now() - began;
       this.failed(row, safe, metrics);

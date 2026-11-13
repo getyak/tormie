@@ -100,14 +100,22 @@ test('card scope is explicit, defaults to selected and collection saves always r
  assert.throws(()=>library.setAgentCapabilities(store,'a',grant({autoApprovedTools:['tormie_collection_save']})),/review|collection/i);
 });
 
-test('Codex accepts only the built-in eight card tools and keeps Claude conversation-only',t=>{
+test('Codex and Claude accept selected exact service tools while native file access remains Pi-only',t=>{
  const store=fixture(t),agent=store.data.agents[0];agent.kind='codex';
  store.data.capabilityLibrary.connections.push({id:'tormie-cards',kind:'cards',status:'connected',generation:1,tools:[{name:'tormie_notes_read'},{name:'tormie_collection_save'},{name:'other_tool'}]});
  const set=connections=>library.setAgentCapabilities(store,'a',{expectedRevision:agent.revision,skills:[],connections});
  assert.doesNotThrow(()=>set([{id:'tormie-cards',tools:['tormie_notes_read'],autoApprovedTools:['tormie_notes_read']}]));
  assert.throws(()=>set([{id:'workspace-files',tools:['read'],autoApprovedTools:[]}]),/card|tools|Codex/i);
- assert.throws(()=>set([{id:'tormie-cards',tools:['other_tool'],autoApprovedTools:[]}]),/card|tools|Codex/i);
+ assert.doesNotThrow(()=>set([{id:'tormie-cards',tools:['other_tool'],autoApprovedTools:[]}]));
  assert.throws(()=>set([{id:'tormie-cards',tools:['tormie_collection_save'],autoApprovedTools:['tormie_collection_save']}]),/review/i);
- agent.kind='claude';assert.throws(()=>set([{id:'tormie-cards',tools:['tormie_notes_read'],autoApprovedTools:[]}]),/conversation|Claude/i);
+ agent.kind='claude';assert.doesNotThrow(()=>set([{id:'tormie-cards',tools:['tormie_notes_read'],autoApprovedTools:[]}]));
+ assert.throws(()=>set([{id:'workspace-files',tools:['read'],autoApprovedTools:[]}]),/Pi|file|tools/i);
  assert.doesNotThrow(()=>set([]));
+});
+
+test('an independent local setter pins exact schemas and rejects stale reviewed hashes',t=>{
+ const store=fixture(t),agent=store.data.agents[0],row=library.createConnection(store,{name:'Synthetic local service',url:'http://127.0.0.1:3999/mcp',location:'local',authType:'none'});library.replaceConnectionDiscovery(store,row.id,{tools:[{name:'lookup',schemaHash:'current',inputSchema:{type:'object'}}]});agent.localCapabilityCeilings=[];
+ library.setAgentCapabilities(store,agent.id,{expectedRevision:agent.revision,skills:[],connections:[{id:row.id,tools:['lookup'],autoApprovedTools:['lookup']}]});
+ assert.deepEqual(agent.capabilities.connections[0].schemaHashes,{lookup:'current'});assert.deepEqual(agent.localCapabilityCeilings[0].schemaHashes,{lookup:'current'});
+ assert.throws(()=>library.setAgentCapabilities(store,agent.id,{expectedRevision:agent.revision,skills:[],connections:[{id:row.id,tools:['lookup'],autoApprovedTools:['lookup'],schemaHashes:{lookup:'old'}}]}),/schema|changed|review/i);
 });

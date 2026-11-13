@@ -5,13 +5,13 @@ import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,validateID,sha} from './store.mjs';
 
-const live=new Set(['queued','running']);
+const live=new Set(['queued','running','suspended']);
 const excerpt=({record_id,version,quote,source_hash,coordinate})=>({record_id,version,quote,source_hash,coordinate});
 /** Human-sent remote conversations. No provider credential or local tool grant
  * crosses this ledger. A claimed execution is never automatically replayed. */
 export class RemoteAgentChat {
- constructor({store,agents,hosts,runs,now=()=>Date.now()}) {
-  Object.assign(this,{store,agents,hosts,runs,now});
+ constructor({store,agents,hosts,runs,capabilities,now=()=>Date.now()}) {
+  Object.assign(this,{store,agents,hosts,runs,capabilities,now});
   store.db.exec(`CREATE TABLE IF NOT EXISTS remote_chat_tasks (
    id TEXT PRIMARY KEY,user_id TEXT NOT NULL,session_hash TEXT NOT NULL,
    host_id TEXT NOT NULL,local_agent_id TEXT NOT NULL,revision INTEGER NOT NULL,
@@ -38,7 +38,7 @@ export class RemoteAgentChat {
  }
  hasHostWork(user,host){return !!this.store.db.prepare("SELECT 1 FROM remote_chat_tasks t JOIN collaboration_hosts h ON h.id=t.host_id WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('queued','running') OR t.stop_requested=1)").get(user,this.hosts.installation(user,host));}
  contact(user,binding){const contact=this.hosts.list(user).find(item=>item.location==='mac'&&item.host_id===binding.host_id&&item.agent_id===binding.local_agent_id);return contact?{...contact,status:contact.chat_status||contact.status}:undefined;}
- send(user,session,input){
+ send(user,session,input,origin){
   this.store.privacy?.require(user,'ai_processing');
   this.hosts.session(user,session);
   const binding=this.binding(user,input.agent_id);if(!binding)fail(404,'not_found','Agent not found.');
@@ -60,7 +60,7 @@ export class RemoteAgentChat {
   if(sources.length>20||Buffer.byteLength(JSON.stringify(sources))>32000)fail(400,'invalid_sources','Select fewer quoted sources.');
   const conversation=owned;
   this.agents.assertConversationIdle(user,conversation.id);
-  const admitted={context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations,
+  const admitted={agent_id:input.agent_id,...(this.capabilities?{capability_manifest:this.capabilities.resolve(user,input.agent_id)}:{}),context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations,
    conversation_tool_grant:this.runs.conversationTools.snapshot(user,input.agent_id),daily_feedback_filter:conversation.is_primary===1};
   const history=this.history(user,conversation.id,null,admitted);
   const reply=input.reply_to_message_id?this.runs.conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,undefined,admitted):null;
@@ -77,12 +77,14 @@ export class RemoteAgentChat {
   const payload={transport:'chat',prompt:message.text,sources,history};
   const admittedSources=[...sources,...history.flatMap(message=>message.sources||[])];
   const messageSequence=Number(this.store.db.prepare('SELECT rowid AS seq FROM messages WHERE id=? AND user_id=?').get(message.id,user).seq);
-  const runInput={...admitted,...(this.store.privacy?{privacy_disclosure_version:this.store.privacy.disclosure().version}:{}),message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,remote_task_id:id,sources,tool_session_hash:session,...(this.tools?{remote_tool_grant:this.tools.freeze(user,input.agent_id,admittedSources)}:{})};
+  const frozenTools=this.tools?.freeze(user,input.agent_id,admittedSources);
+  const runInput={...admitted,...(this.store.privacy?{privacy_disclosure_version:this.store.privacy.disclosure().version}:{}),capability_provenance_version:1,message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,remote_task_id:id,sources,tool_session_hash:session,...(origin?{tool_origin:origin}:{}),...(frozenTools?{remote_tool_grant:frozenTools,...(frozenTools.capability_manifest?{capability_manifest:frozenTools.capability_manifest}:{})}:{})};
   this.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,'waiting_for_agent',?,?)").run(runID,user,conversation.id,JSON.stringify(runInput),stamp,stamp);
   this.store.db.prepare("INSERT INTO remote_chat_tasks(id,user_id,session_hash,host_id,local_agent_id,revision,agent_id,run_id,payload,status,deadline_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)").run(id,user,session,binding.host_id,binding.local_agent_id,contact.revision,input.agent_id,runID,JSON.stringify(payload),this.now()+300000,stamp);
   const run=this.runs.get(user,runID);this.store.event(user,'run',runID,run);return {conversation:owned,message,run};
  }
  inherit(input,evidence){
+  if(evidence.capability_evidence?.sources?.length){input.capability_evidence||={skills:[],tools:[],sources:[]};input.capability_evidence.sources=unique([...(input.capability_evidence.sources||[]),...evidence.capability_evidence.sources]);}
   input.context_sources=compactSources([...(input.context_sources||[]),...evidence.sources]);
   input.history_sources=compactSources([...(input.history_sources||[]),...evidence.sources]);
   input.memory_manifest=unique([...(input.memory_manifest||[]),...evidence.memory]);
@@ -127,15 +129,17 @@ export class RemoteAgentChat {
  }
  failTask(row,uncertain,message){
   this.store.db.prepare('UPDATE remote_chat_tasks SET status=?,stop_requested=? WHERE id=?').run(uncertain?'uncertain':'failed',uncertain?1:0,row.id);
+  this.tools?.closeTask(row.user_id,row.id);
   const error={code:uncertain?'remote_outcome_uncertain':'remote_agent_unavailable',message,retryable:false};
-  this.store.db.prepare("UPDATE runs SET status='failed',error=?,updated_at=? WHERE id=? AND status='waiting_for_agent'").run(JSON.stringify(error),this.stamp(),row.run_id);
+  this.store.db.prepare("UPDATE runs SET status='failed',error=?,updated_at=? WHERE id=? AND status IN ('waiting_for_agent','awaiting_approval','running')").run(JSON.stringify(error),this.stamp(),row.run_id);
   this.store.event(row.user_id,'run',row.run_id,this.runs.get(row.user_id,row.run_id));
  }
  reconcile(){
   this.store.transaction(()=>{
-   for(const row of this.store.db.prepare("SELECT * FROM remote_chat_tasks WHERE status IN ('queued','running')").all()){
+   for(const row of this.store.db.prepare("SELECT * FROM remote_chat_tasks WHERE status IN ('queued','running','suspended')").all()){
     const run=this.runs.owned(row.user_id,row.run_id);
     if(run.status==='cancelled'){
+     this.tools?.closeTask(row.user_id,row.id);
      this.store.db.prepare("UPDATE remote_chat_tasks SET status='cancelled',stop_requested=? WHERE id=?").run(row.lease_id?1:0,row.id);continue;
     }
     try{if(this.now()>row.deadline_at)throw Error('expired');this.valid(row);}
@@ -162,7 +166,7 @@ export class RemoteAgentChat {
    const lease=randomUUID();
    this.store.db.prepare("UPDATE remote_chat_tasks SET status='running',lease_id=? WHERE id=? AND status='queued'").run(lease,row.id);
    const scoped=JSON.parse(this.runs.owned(user,row.run_id).input).remote_tool_grant;
-   return {task:{id:row.id,...(scoped?{agent_id:row.agent_id}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,...JSON.parse(row.payload)}};
+   return {task:{id:row.id,...(scoped?{agent_id:row.agent_id}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...JSON.parse(row.payload)}};
   });
  }
  complete(user,session,host,id,payload){
@@ -182,12 +186,13 @@ export class RemoteAgentChat {
     let sources=JSON.parse(row.payload).sources,reply=result.text;
     if(this.tools&&frozen.remote_tool_grant){
       sources=this.tools.finalSources(user,id);const grounding=this.tools.finalGrounding(user,id);frozen.note_grounding_receipt=grounding;
-      if(!sources.length)reply=grounding.state==='empty'?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.';
+      if(!sources.length&&!grounding.external_results&&!grounding.metadata_results&&!grounding.tool_errors&&!grounding.history_results&&grounding.state!=='conversation_only')reply=grounding.state==='empty'?"I couldn't find supporting notes for this question. Try another date or wording, or select a note.":'Select a note or enable note access in Agent Space so I can answer from your notes.';
     }
     const message=this.store.insertMessage(user,{conversation_id:run.conversation_id,text:reply,sources,agent_id:row.agent_id,agent_name:frozen.agent_name||'Assistant'},'assistant');
     this.store.db.prepare("UPDATE runs SET status='complete',message_id=?,partial_text=?,input=?,updated_at=? WHERE id=?").run(message.id,reply,JSON.stringify(frozen),this.stamp(),run.id);
     this.store.event(user,'message',message.id,this.store.message(this.store.db.prepare('SELECT * FROM messages WHERE id=?').get(message.id)));
    }else{
+    this.tools?.closeTask(user,id);
     const status=result.status==='cancelled'?'cancelled':'failed';
     const error=status==='failed'?JSON.stringify({code:result.status==='uncertain'?'remote_outcome_uncertain':'remote_agent_failed',message:result.error||'The Mac Agent could not finish this reply.',retryable:false}):null;
     this.store.db.prepare('UPDATE runs SET status=?,error=?,updated_at=? WHERE id=?').run(status,error,this.stamp(),run.id);

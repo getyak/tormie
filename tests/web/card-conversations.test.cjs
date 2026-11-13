@@ -348,7 +348,7 @@ test('feedback Retry survives a lost HTTP response and reopening the same failed
  const {run}=await f.request('/records/'+f.a.id+'/feedback','POST',{expected_version:1});
  f.app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(JSON.stringify({retryable:true,message:'Synthetic retryable failure'}),run.id);
  await f.page.reload();
- const clickOriginal=()=>f.page.locator('[data-note-work="'+run.id+'"]').click();
+ const clickOriginal=()=>f.page.locator('[data-note-work]').first().click();
  await clickOriginal();const retry=f.page.getByRole('button',{name:'Retry',exact:true}),keys=[];
  await f.page.route('**/records/'+f.a.id+'/feedback',async route=>{
   keys.push(route.request().headers()['idempotency-key']);
@@ -360,7 +360,7 @@ test('feedback Retry survives a lost HTTP response and reopening the same failed
  await retry.click();await f.page.waitForFunction(()=>!!document.querySelector('.discussion-workspace > [role=status]')?.textContent);
  await f.back();
  // The open Notes list retains this original row until its next refresh.
- await clickOriginal();await retry.click();await f.page.getByText('AI is not configured. Your original has been saved.',{exact:true}).waitFor();
+ await clickOriginal();await retry.click();await f.page.getByRole('region',{name:'Tormie work',exact:true}).getByText('AI is not configured. Your original has been saved.',{exact:true}).waitFor();
  assert.deepEqual(keys,['feedback-retry:'+run.id,'feedback-retry:'+run.id]);assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM runs').get().n,2);
 });
 

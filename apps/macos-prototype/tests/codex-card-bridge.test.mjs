@@ -41,7 +41,8 @@ test('a separate MCP stdio process lists only selected exact card tools and call
  assert.deepEqual((await f.client.listTools()).tools.map(x=>x.name),['tormie_notes_read']);
  const result=await f.client.callTool(read);assert.equal(result.isError,undefined);assert.match(result.content[0].text,/Synthetic exact original/);assert.equal(f.calls,1);assert.ok(f.validations>=3);
  assert.equal(f.run.toolRequests[0].status,'completed');assert.deepEqual(f.run.toolRequests[0].arguments,read.arguments);
- assert.equal(f.events[0].type,'tool_execution_start');assert.equal(f.events[0].toolName,'tormie_service');assert.equal(f.events[1].type,'tool_execution_end');
+ assert.equal(f.events.filter(event=>event.type==='capability_delivery_ack').length,1);assert.equal(f.bridge.deliveryAcknowledged,true);
+ const executions=f.events.filter(event=>event.type.startsWith('tool_execution_'));assert.equal(executions[0].type,'tool_execution_start');assert.equal(executions[0].toolName,'tormie_service');assert.equal(executions[1].type,'tool_execution_end');
  assert.equal((await f.client.callTool({name:'tormie_notes_search',arguments:{query:'Synthetic'}})).isError,true);assert.equal(f.calls,1);
 });
 
@@ -78,7 +79,7 @@ test('collection save ignores model approval flags, decline writes nothing, and 
 });
 
 test('source deletion and account switching reject evidence before further dispatch',async t=>{
- const f=await fixture(t);await f.client.callTool(read);f.invalidate();assert.equal((await f.client.callTool(read)).isError,true);assert.equal(f.calls,1);await assert.rejects(f.client.listTools(),/deleted|source|validate/i);
+ const f=await fixture(t);await f.client.callTool(read);f.invalidate();assert.equal((await f.client.callTool(read)).isError,true);assert.equal(f.calls,1);await assert.rejects(f.client.listTools(),/deleted|source|validate|closed/i);
  const g=await fixture(t);g.switchAccount();assert.equal((await g.client.callTool(read)).isError,true);assert.equal(g.calls,0);
 });
 

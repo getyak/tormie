@@ -1,3 +1,4 @@
+import {admittedEvidenceRuns} from './invocation-profile.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -26,7 +27,7 @@ export function installCardConnection(store,definitions){
  const tools=definitions.map(tool=>({...tool,schemaHash:hash(tool.inputSchema)}));
  let connection=library.connections.find(item=>item.id==='tormie-cards');
  if(!connection){connection={id:'tormie-cards',name:'Tormie cards',kind:'cards',location:'account',authType:'account',status:'connected',generation:1,tools,checkedAt:new Date().toISOString()};library.connections.push(connection);}
- else if(hash(connection.tools)!==hash(tools)){connection.tools=tools;connection.generation++;}
+ else if(!connection.accountManaged&&hash(connection.tools)!==hash(tools)){connection.tools=tools;connection.generation++;}
  if(!library.skills.some(item=>item.id==='card-research'))library.skills.push({id:'card-research',kind:'instruction',versions:[{version:1,name:'Card research',description:'Find related originals, preserve differences and build a sourced context.',instructions,requires:['tormie-cards'],updatedAt:new Date().toISOString()}]});
  if(!library.skills.some(item=>item.id==='card-insight'))library.skills.push({id:'card-insight',kind:'instruction',versions:[cardInsightVersion()]});
  return connection;
@@ -55,7 +56,7 @@ export class CardConnection {
    this.assert(store,epoch,{isCurrent});if(result?.valid!==true)throw failure('A delegated source could not be revalidated.');return result;
   }
   const frozen=run.profile?.capabilitySnapshot?.connections.find(item=>item.id==='tormie-cards');
-  const previous=(store.data.runs||[]).filter(item=>item.threadId===run.threadId&&(item.runtimeGeneration||0)===(run.runtimeGeneration||0)).flatMap(item=>(item.toolRequests||[]).filter(request=>request.connectionId==='tormie-cards'));
+  const previous=admittedEvidenceRuns(store,run).flatMap(item=>(item.toolRequests||[]).filter(request=>request.connectionId==='tormie-cards'));
   if(!frozen?.tools?.length&&!previous.length)return {valid:true};
   const input={isCurrent};this.assert(store,epoch,input);
   const live=store.data.agents.find(item=>item.id===run.agentId)?.capabilities?.connections.find(item=>item.id==='tormie-cards');

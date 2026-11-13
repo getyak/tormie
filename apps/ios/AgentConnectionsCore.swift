@@ -83,3 +83,10 @@ extension ServiceClient {
   return value.result
  }
 }
+
+extension ServiceClient {
+ func libraryConnections()async throws->[MCPConnection]{struct List:Decodable,Sendable{var connections:[MCPConnection]};let value:List=try await request("connections");return value.connections}
+ func createLibraryConnection(body:Data,key:String)async throws->MCPConnectionResponse{try await request("connections",method:"POST",body:body,idempotency:key)}
+ func retryLibraryConnection(id:String)async throws->MCPConnectionResponse{try await request("connections/"+id+"/connect",method:"POST",body:Data("{}".utf8),idempotency:UUID().uuidString)}
+ func disconnectLibraryConnection(id:String)async throws{let _:MCPConnectionResponse=try await request("connections/"+id,method:"DELETE")}
+}

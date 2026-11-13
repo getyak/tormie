@@ -7,6 +7,7 @@ if [ "${1:-}" = "--cross-client-parity" ]; then
   exec node --test tests/integration/native-client-parity.test.mjs
 fi
 mkdir -p build
+bash test-capabilities.sh
 bash test-devices.sh
 bash test-watch-privacy.sh
 bash test-record-trash.sh
