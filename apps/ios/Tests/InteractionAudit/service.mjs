@@ -8,6 +8,7 @@ const root = process.argv[3];
 const { Store } = await import(pathToFileURL(join(repo, 'server/store.mjs')));
 const { configuration } = await import(pathToFileURL(join(repo, 'server/config.mjs')));
 const { createApplication } = await import(pathToFileURL(join(repo, 'server/http.mjs')));
+const { grantSyntheticProcessing } = await import(pathToFileURL(join(repo, 'tests/helpers/privacy.mjs')));
 const config = configuration({ TORMIE_DATA_DIR: root + '/synthetic-db-' + process.pid, TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-qa-only', DEEPSEEK_MODEL: 'synthetic' });
 config.voice.provider = 'doubao'; config.voice.doubao.app_id = 'synthetic-only'; config.voice.doubao.access_token = 'synthetic-only';
 config.voice.ffmpeg_path = process.env.TORMIE_FFMPEG_PATH || '/opt/homebrew/bin/ffmpeg';
@@ -114,6 +115,9 @@ const server = createServer(async (req, res) => {
 server.listen(0, '127.0.0.1', () => {
   const origin = 'http://127.0.0.1:' + server.address().port;
   config.ai.base_url = origin + '/synthetic-provider/v1';
+  // This isolated account uses only the loopback synthetic provider. Its
+  // explicit fixture consent must bind to the final provider disclosure.
+  grantSyntheticProcessing(app, user);
   writeFileSync(root + '/synthetic-auth.json', JSON.stringify({ user, access_token: session.token, expires_at: session.expires_at }), { mode: 0o600 });
   writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: 5001, messages: 100, voice_record: voiceRecord.id }));
   console.log(JSON.stringify({ origin, records: 5001, messages: 100, synthetic: true }));
