@@ -14,9 +14,10 @@ const tokenValue=value=>typeof value==='string'&&value.length>0&&value.length<=8
 const stateValue=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const problem={authorization_required:'Authorization is required. Reconnect this service.',unavailable:'The service could not provide usable tools. Check its availability and reconnect.',disconnected:'This service is disconnected.'};
-function ownerKey(directory) {
+function ownerKey(directory,db) {
  const path=join(directory,'connections.key');let fd;
- try {fd=openSync(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,randomBytes(32));}
+ const retained=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_connections'").get()&&db.prepare("SELECT 1 FROM agent_connections WHERE credentials IS NOT NULL AND credentials!='' LIMIT 1").get();
+ if(!retained)try {fd=openSync(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,randomBytes(32));}
  catch(error){if(error.code!=='EEXIST')throw error;}
  finally{if(fd!==undefined)closeSync(fd);}
  fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW);try{const info=fstatSync(fd);if(!info.isFile()||info.size!==32||(info.uid!==undefined&&process.getuid&&info.uid!==process.getuid()))throw new Error('Invalid connection key');fchmodSync(fd,0o600);return readFileSync(fd);}finally{closeSync(fd);}
@@ -41,7 +42,7 @@ function remoteBinding(value){
  * tool approval; this module independently checks live ownership/session/policy.
  * Original records and conversation history are never read here. */
 export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
- const network=connectionNetwork({...config.connections,managed_endpoint:undefined},config.connections?.test_network?fetchImpl:undefined);const encryptionKey=ownerKey(config.directory||store.directory);
+ const network=connectionNetwork({...config.connections,managed_endpoint:undefined},config.connections?.test_network?fetchImpl:undefined);const encryptionKey=ownerKey(config.directory||store.directory,store.db);
  const managed=config.managed_mcp;const managedAvailable=!!(managed?.url&&tokenValue(managed.token)&&managed.token.length>=16);
  const managedNetwork=managedAvailable?connectionNetwork({...config.connections,test_network:undefined,managed_endpoint:managed.url}):null;
  const networkFor=row=>{if(row.preset_id!=='managed')return network;if(!managedNetwork||row.url!==managedNetwork.parse(managed.url).href)fail(409,'connection_not_ready','The managed tool service changed. Add it again.');return managedNetwork;};

@@ -45,6 +45,10 @@ test('service Tormie executes account MCP, exact note count and both selected Sk
   const message=name?{content:null,tool_calls:[{id:'synthetic-'+providerBodies.length,type:'function',function:{name,arguments:JSON.stringify(args)}}]}:{content:'Two synthetic notes. SYNTHETIC-TOOL-17 SYNTHETIC-BODY-41 SYNTHETIC-SKILL-29'};
   return new Response(JSON.stringify({choices:[{message,finish_reason:name?'tool_calls':'stop'}]}),{headers:{'Content-Type':'application/json'}});
  };
+ const blocked=await fetch(origin+'/api/v1/messages',{method:'POST',headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user.id,'Content-Type':'application/json','Idempotency-Key':randomUUID()},body:JSON.stringify({text:'Synthetic request before consent.',request_ai:true})});
+ assert.equal(blocked.status,403);assert.equal((await blocked.json()).error.code,'ai_consent_required');assert.equal(providerBodies.length,0);assert.equal(effects,0);
+ const privacy=await request('/privacy');assert.equal(privacy.ai_processing,false);
+ await request('/privacy',{ai_processing:true,voice_transcription:false,disclosure_version:privacy.disclosure.version},'PUT');
  const sent=await request('/messages',{text:'Use the selected synthetic method and research, then count my notes.',request_ai:true},'POST');
  const runID=sent.run?.id||sent.runs?.[0]?.id;assert.ok(runID,JSON.stringify(sent));
  let run;for(let n=0;n<1000;n++){run=(await request('/runs/'+runID)).run;if(['complete','failed'].includes(run.status))break;await new Promise(r=>setTimeout(r,5));}

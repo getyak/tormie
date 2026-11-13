@@ -131,7 +131,7 @@ test('the same deliberate tool request cannot execute twice on client retry',asy
 });
 
 test('disconnect aborts in-flight work and a late result cannot restore access',async t=>{
- const f=await fixture(t);const added=await f.request('POST','/agents/tormie/connections',{name:'Disconnect race',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});const id=added.body.connection.id;let release;f.state.gate=new Promise(resolve=>{release=resolve;});const started=new Promise(resolve=>{f.state.onCall=resolve;});const pending=f.request('POST',`/agents/tormie/connections/${id}/call`,{name:'echo',arguments:{value:'pending'},approved:true});await started;const removed=await f.request('DELETE',`/agents/tormie/connections/${id}`);assert.equal(removed.status,200);release();assert.equal((await pending).status,409);const listed=await f.request('GET','/agents/tormie/connections');assert.equal(listed.body.connections[0].status,'disconnected');assert.equal(f.store.db.prepare('SELECT credentials FROM agent_connections WHERE id=?').get(id).credentials,null);
+ const f=await fixture(t);const added=await f.request('POST','/agents/tormie/connections',{name:'Disconnect race',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});assert.equal(added.body.connection.status,'connected',JSON.stringify(added.body));const id=added.body.connection.id;let release;f.state.gate=new Promise(resolve=>{release=resolve;});const started=new Promise(resolve=>{f.state.onCall=resolve;});const pending=f.request('POST',`/agents/tormie/connections/${id}/call`,{name:'echo',arguments:{value:'pending'},approved:true});try{await Promise.race([started,pending.then(result=>assert.fail('Synthetic tool never dispatched: '+JSON.stringify(result)))]);const removed=await f.request('DELETE',`/agents/tormie/connections/${id}`);assert.equal(removed.status,200);}finally{release();}assert.equal((await pending).status,409);const listed=await f.request('GET','/agents/tormie/connections');assert.equal(listed.body.connections[0].status,'disconnected');assert.equal(f.store.db.prepare('SELECT credentials FROM agent_connections WHERE id=?').get(id).credentials,null);
 });
 
 test('OAuth rejects unsafe discovery endpoints and mismatched metadata issuers before authorization',async t=>{
@@ -211,11 +211,11 @@ test('chat invocation redacts credentials in persisted remote failures and reche
 
 
 test('automatic grants revoked during handshake cannot dispatch a formerly permitted tool',async t=>{
- const f=await fixture(t);const a=await f.request('POST','/agents/tormie/connections',{name:'Auto race',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});const id=a.body.connection.id;
+ const f=await fixture(t);const a=await f.request('POST','/agents/tormie/connections',{name:'Auto race',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});assert.equal(a.body.connection.status,'connected',JSON.stringify(a.body));const id=a.body.connection.id;
  await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,auto_approved_tools:['echo']});
  let release;f.state.requestGate=new Promise(r=>{release=r;});const started=new Promise(r=>{f.state.onRequest=r;});
  const call=f.routes.invokeTool({user:f.owner,agent:'tormie',connection_id:id,name:'echo',arguments:{value:'hi'},key:'auto-race',session_hash:f.store.authenticate(f.token).hash,origin:f.base,require_auto_approved:true});
- await started;await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,auto_approved_tools:[]});release();
+ try{await Promise.race([started,call.then(()=>assert.fail('Synthetic handshake completed before its dispatch gate.'),error=>{throw error;})]);await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,auto_approved_tools:[]});}finally{release();}
  await assert.rejects(call,e=>e.code==='connection_approval_required');assert.equal(f.state.calls,0);
 });
 

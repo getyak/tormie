@@ -240,6 +240,7 @@ test('OAuth remains pending after cancellation and rejects an unrelated authoriz
 
 test('a short phone viewport keeps the first-record draft and ordinary chat distinct and usable',async t=>{
  const {page,origin,app,user}=await fixture(t);
+ (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user);
  await page.setViewportSize({width:390,height:520});await page.emulateMedia({reducedMotion:'reduce'});
  await enterGuide(page,origin);await page.getByRole('button',{name:'Write my first note',exact:true}).click();
  const input=page.getByLabel('Your first record',{exact:true});await input.fill('Synthetic small-screen draft.');

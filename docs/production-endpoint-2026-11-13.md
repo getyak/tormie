@@ -1,0 +1,13 @@
+# Fresh production endpoint selection
+
+Status: implemented after the owner selected fresh production data; isolated endpoint tests and native privacy checks passed. Final whole-app build/device/App Store evidence is separate.
+
+The actual `com.tormie.app` bundle consumes a one-time endpoint-selection flag on its first eligible startup. If its saved address exactly equals the previous default `https://smile-m4-minimac-mini.tail25e61f.ts.net:18443`, it remembers that previous address and selects `https://api.tormie.com`. Only that exact legacy string is eligible. Custom addresses, loopback services, trailing-slash variants, different ports, prototype/QA/other bundle identifiers and explicit `TORMIE_SERVICE_URL` overrides are preserved. An explicit process override does not rewrite saved preferences or consume the one-time flag.
+
+Clean installations, already selected public services and custom-origin production installations consume the flag without changing a saved origin or showing a legacy notice. After consumption, a later deliberate manual legacy-origin choice remains available for recovery and is not forced back on every launch.
+
+`ProductionEndpoint` in `LiveCore.swift` only writes `tormie.live.server` and three endpoint/notice metadata keys. `WorkspaceStore` selects its address before `configure()` opens the existing origin-keyed SessionVault. No session token, cache, UUID, original, conversation, retry queue or per-user key is copied, cleared or rebound across origins. The old workspace remains separate. A public production sign-in creates or accesses the independently owned fresh production account.
+
+Only an actual automatic legacy switch queues the login-page notice: “Sign in or create an account here. Your earlier notes stay with the previous workspace.” Got it dismisses that notice persistently. Clean installs and explicit test overrides do not receive the notice. This is endpoint selection, not a data-migration or automatic account-linking feature.
+
+Verification: `bash apps/ios/test-endpoint.sh` passed 18 isolated UserDefaults cases with per-case suite removal and no real global-default, Keychain, cache or network operations. Cases cover legacy switching, synthetic old credential/cache sentinels remaining untouched, absence of new-origin credential copying, manual recovery after the flag, clean/custom/public origins, exact bundle gating, explicit process overrides and notice dismissal. `bash apps/ios/test-privacy.sh` also passed disclosure/account binding, owned-cache deletion/stale-write refusal and real synthetic HTTP permission/revocation/deletion/session boundaries. Root owns the subsequent whole-app build and public release acceptance.

@@ -11,6 +11,7 @@ test('real chat discovers a local MCP tool and resumes only after visible consen
  const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
  const signed=await context.request.post(fixture.origin+'/api/v1/auth/email/register',{data:{email:'synthetic-live-chat@example.invalid',password:'synthetic-password',client:'web'}});assert.equal(signed.status(),201);
  const user=(await signed.json()).user;
+ (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(fixture.app,user);
  const connected=await context.request.post(fixture.origin+'/api/v1/agents/tormie/connections',{data:{name:'Synthetic counter',url:fixture.remoteURL,auth:{type:'none'}},headers:{'Idempotency-Key':randomUUID(),'X-Tormie-User-ID':user.id}});assert.equal(connected.status(),201);
  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(fixture.origin+'/?view=chat');await page.locator('[data-card-nav="conversation"]').waitFor();

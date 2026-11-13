@@ -37,6 +37,7 @@ export function configuration(values = environment()) {
     web_search: { enabled: values.TORMIE_WEB_SEARCH_ENABLED === 'true' || values.TORMIE_WEB_SEARCH_ENABLED === '1', key: values.DEEPSEEK_API_KEY || '', timeout_ms: number('TORMIE_WEB_SEARCH_TIMEOUT_MS', 15000, 100, 60000) },
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
     public_url: values.TORMIE_PUBLIC_URL || null,
+    trust_cloudflare_proxy: values.TORMIE_TRUST_CLOUDFLARE_PROXY === '1',
     shared_service_url: sharedServiceURL,
     port: number('TORMIE_PORT', 4173, 1, 65535), host: values.TORMIE_HOST || '127.0.0.1',
     ai: { ...ai, enabled: !!ai.key, provider, vision: !!ai.key && provider === 'deepseek' && ['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp'].includes(ai.model) && new URL(ai.base_url).origin === 'https://api.deepseek.com', timeout_ms: number('TORMIE_AI_TIMEOUT_MS', 45000, 100, 120000), input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 36000, 2000, 200000), output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 768, 64, 4096), concurrency: number('TORMIE_AI_CONCURRENCY', 2, 1, 8), max_pending_per_user: number('TORMIE_AI_QUEUE_PER_USER', 16, 1, 100) },

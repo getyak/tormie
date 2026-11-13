@@ -1,3 +1,4 @@
+import {validatePrivacy} from './account-privacy.mjs';
 import {accountSettingsMarkup,settingsSections} from './account-settings-view.mjs';
 import { escapeHTML as esc } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
@@ -8,6 +9,7 @@ import {createCapabilitySettings} from './capability-settings.mjs';
  * and native completion are host-owned; this module never handles OAuth tokens. */
 export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools }) {
   let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', mutation = null, storage = drafts;
+  let privacy=null,privacyLoading=false,privacyError='';
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
   let devices=null,devicesLoading=false,devicesError='',confirmation=null,devicesVersion=0,lastDeviceAttempt=0,confirmationFocus='';
   const capabilitySettings=createCapabilitySettings({request:(path,extra)=>call(path,extra),getIdentity,openExternal});
@@ -66,11 +68,14 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const panelScroll=sameSection?(root.querySelector('.as-panel')?.scrollTop||0):0;
     const historyOpen=sameSection&&root.querySelector('.ad-history details')?.open;
     const user=session?.user,device=deviceSettings?.read();
-    clearSecrets();root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy}});
+    clearSecrets();root.innerHTML=accountSettingsMarkup({section,user,session,config,onboarding,busy,message,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,loading:privacyLoading,error:privacyError,busy}});
     if(focus)root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});
     if(historyOpen&&root.querySelector('.ad-history details'))root.querySelector('.ad-history details').open=true;
     root.querySelector('.as-panel')?.scrollTo({top:panelScroll,behavior:'instant'});
-    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;confirmation=null;message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();});
+    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device).some(([id])=>id===next))return;section=next;passwordOpen=false;guideOpen=false;confirmation=null;message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();});
+    bind('[data-privacy-refresh]','click',()=>loadPrivacy());
+    bind('[data-privacy-form]','submit',(event,form)=>{event.preventDefault();if(!privacy||busy)return;const body={ai_processing:form.elements.ai.checked,voice_transcription:form.elements.voice.checked,disclosure_version:privacy.disclosure.version};return act(async token=>{const next=await call('/privacy',{method:'PUT',body},token);privacy=validatePrivacy(next,identity.userId);status('Processing permissions saved. No records were sent by this change.');});});
+    bind('[data-account-delete-form]','submit',(event,form)=>{event.preventDefault();if(busy||form.elements.confirmation.value!=='DELETE')return;return act(async token=>{const result=await call('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}},token);if(result.deleted!==true)throw new Error('Account deletion was not confirmed.');status('Account deleted. All Tormie sessions and API tokens are revoked.');await onSignOut?.();});});
     bind('[data-devices-refresh]','click',()=>loadDevices());
     bind('[data-device-signout]','click',(_,node)=>{const value=devices?.devices.find(item=>item.id===node.dataset.deviceSignout&&!item.current);if(!value)return;confirmationFocus=node.id;confirmation={id:value.id,name:deviceName(value)};render();});
     bind('[data-device-signout-others]','click',()=>{confirmationFocus='ad-signout-others';confirmation={others:true};render();});
@@ -120,6 +125,12 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-guide-restart]', 'click', () => act(token => updateGuide({ restart: true }, token)));
     bind('[data-guide-skip]', 'click', () => act(token => updateGuide({ status: 'skipped', step: 'finish' }, token)));
   }
+  async function loadPrivacy(){
+    if(!valid()||privacyLoading)return;const token=revision;privacyLoading=true;privacyError='';render();
+    try{const next=await call('/privacy',{},token);if(valid(token))privacy=validatePrivacy(next,identity.userId);}
+    catch(error){if(valid(token))privacyError=error.message||'Privacy settings could not be loaded.';}
+    finally{if(valid(token)){privacyLoading=false;if(section==='privacy')render();}}
+  }
   async function updateGuide(input, token) {
     if(!guideReady)throw new Error('Guide recovery is unavailable. Retry account details before changing the guide.');
     const body = { expected_version: onboarding.version, ...input }, signature = JSON.stringify(body);
@@ -139,6 +150,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if (disposed) return;
     identity = workspaceIdentity(getIdentity()); revision++; const token = revision;
     if (!identity) { root.replaceChildren(); root.textContent = 'Sign in to open Account.'; return; }
+    privacy=null;privacyLoading=false;privacyError='';
     devicesVersion++;devices=null;devicesLoading=false;devicesError='';confirmation=null;
     section=settingsSections(deviceSettings).some(([id])=>id===(detail.section||section))?(detail.section||section):'account';passwordOpen=false;guideOpen=false;storage = drafts.forIdentity?.(identity) || drafts; busy = false; message = '';loadError='';loading=true;guideReady=false;session = null; config = null; onboarding = null; render();
     const [configuration,account,progress,retry]=await Promise.allSettled([call('/config',{},token),call('/auth/session',{},token),call('/onboarding',{},token),storage.read('account-settings-onboarding-request')]);
@@ -155,7 +167,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(progress.status==='fulfilled')onboarding=progress.value.onboarding;else unavailable.push('Getting started');
     guideReady=progress.status==='fulfilled'&&retry.status==='fulfilled';
     if(retry.status==='fulfilled')mutation=retry.value;else unavailable.push('Guide recovery');
-    loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;render();if(section==='devices'&&session?.user)await loadDevices();
+    loading=false;loadError=unavailable.length?unavailable.join(', ')+' unavailable. You can retry without leaving Settings.':'';message=loadError;render();if(section==='devices'&&session?.user)await loadDevices();if(section==='privacy'&&session?.user)await loadPrivacy();
   }
   return { open, refresh: open, dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);clearSecrets(); root.replaceChildren(); } };
 }

@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -15,6 +16,7 @@ async function fixture(t, fetchImpl){
  t.after(async()=>{await new Promise(r=>server.close(r));await app.close();rmSync(dir,{recursive:true,force:true});});
  const owner=app.store.createUser('owner@example.invalid','synthetic-password').id;
  const peer=app.store.createUser('peer@example.invalid','synthetic-password').id;
+ grantSyntheticProcessing(app,owner);
  const token=app.store.issueSession(owner).token;
  async function request(path,method='GET',body,auth=token,key=randomUUID(),extraHeaders={}){
   const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,headers:{...extraHeaders,Authorization:'Bearer '+auth,'Content-Type':'application/json','Idempotency-Key':key},body:body && JSON.stringify(body)});
@@ -231,6 +233,7 @@ test('context frozen in the pending run fails before the provider sees a changed
  const first=asserted(await f.request('/messages','POST',{...noAI,card_context:anchor,sources:[extra]}),201);
  app.runs.fetch=async()=>{calls++;return response('unexpected');};
  Object.assign(app.runs.config.ai,{enabled:true,key:'synthetic',model:'synthetic',base_url:'https://synthetic.invalid'});
+ grantSyntheticProcessing(app,owner);
  const run=app.runs.insert(owner,{kind:'conversation',message_id:first.message.id,sources:first.message.sources});
  const input=JSON.parse(app.runs.owned(owner,run.id).input);
  assert.equal(input.context_revision,1);assert.deepEqual(input.context_anchor,anchor);
@@ -253,6 +256,7 @@ test('conversation tool results and their prior answers respect subsequent sourc
  app.conversationTools.save(owner,'tormie',{expected_generation:0,enabled:true,tools:[read],auto_approved_tools:[read]},'grant');
  const session=app.store.issueSession(owner),{sha}=await import('../../server/store.mjs');
  Object.assign(app.runs.config.ai,{model:'synthetic',base_url:'https://synthetic.invalid',key:'synthetic',enabled:true});
+ grantSyntheticProcessing(app,owner);
  async function run(message,answer){
   const calls=[['search_tools',{query:read}],[read,{conversation_id:sourced.id}],[read,{conversation_id:unrelated.id}]];
   const bodies=[];

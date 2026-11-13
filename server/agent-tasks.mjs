@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {fail,validateID} from './store.mjs';
+import {Fault,fail,validateID} from './store.mjs';
 
 const days={Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6,Sun:7};
 function formatter(timezone) {
@@ -74,6 +74,15 @@ export class AgentTaskService {
     this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,run.id,at);
     return run;
   }
+  skipRun(user,task,slot,at) {
+    // A terminal receipt is visible in history, but can never enter the provider
+    // queue if this account grants processing permission again later.
+    const id=randomUUID(),input={task_id:task.id,agent_id:task.agent_id||'tormie'};
+    const error={code:'ai_consent_required',message:'This scheduled occurrence was skipped because AI processing permission is off. Review Privacy & account before a future scheduled run.',retryable:false};
+    this.store.db.prepare("INSERT INTO runs(id,user_id,kind,input,status,error,created_at,updated_at) VALUES(?,?,'scheduled',?,'failed',?,?,?)").run(id,user,JSON.stringify(input),JSON.stringify(error),at,at);
+    this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,id,at);
+    this.store.event(user,'run',id,this.runs.get(user,id));
+  }
   runNow(user,id,key) {
     const result=this.store.receipt(user,'agent-tasks:run:'+id,key,{id},()=>{
       const task=this.get(user,id);
@@ -93,7 +102,10 @@ export class AgentTaskService {
       const task=JSON.parse(current.body);const slot=slotOf(local(formatter(task.timezone),new Date(current.next_run_at)));
       const already=this.store.db.prepare('SELECT 1 FROM agent_task_occurrences WHERE task_id=? AND slot=?').get(task.id,slot);
       const active=this.store.db.prepare("SELECT 1 FROM agent_task_occurrences o JOIN runs r ON r.id=o.run_id WHERE o.task_id=? AND r.status IN ('pending','running')").get(task.id);
-      if(!already&&!active&&Date.parse(at)-Date.parse(current.next_run_at)<=300000) {this.insertRun(row.user_id,task,slot,at);dispatched=true;}
+      if(!already&&!active&&Date.parse(at)-Date.parse(current.next_run_at)<=300000) {
+        try {this.insertRun(row.user_id,task,slot,at);dispatched=true;}
+        catch(error) {if(!(error instanceof Fault)||error.code!=='ai_consent_required')throw error;this.skipRun(row.user_id,task,slot,at);}
+      }
       const next=nextOccurrence(task,at,slot);
       this.store.db.prepare('UPDATE agent_tasks SET next_run_at=?,last_slot=? WHERE id=? AND user_id=? AND enabled=1').run(next.at,slot,task.id,row.user_id);
     });

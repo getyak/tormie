@@ -19,7 +19,7 @@ import Observation
 
   func bind(_ store: WorkspaceStore) {
     capture.bind(identity: store.identity, client: store.client,
-      liveCaptionsAvailable: store.config?.voice?.liveCaptions == true)
+      liveCaptionsAvailable: store.canUseLiveCaptions)
   }
   func handle(_ action: VoicePressIntent.Action, store: WorkspaceStore) {
     switch action {

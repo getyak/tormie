@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import { recordActivity } from '../../server/record-activity.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,6 +21,7 @@ async function fixture(t, provider = async () => Response.json({ result: { text:
     return {status:response.status,body:await response.json()};
   }
   const { body:login } = await request('/auth/email/register',{email:'voice-http@example.invalid',password:'synthetic-password',client:'cli'});
+  grantSyntheticProcessing(app, login.user);
   const audio=Buffer.alloc(64);audio.write('RIFF');audio.write('WAVE',8);
   const {body:uploaded}=await request('/assets',audio,login.access_token,'upload');
   const save=async text=>(await request('/records',{kind:'audio',text,assets:[uploaded.asset.id]},login.access_token,'save-'+Math.random())).body.record;
@@ -53,6 +55,7 @@ test('job admission and waveform/range reads enforce scopes and account identity
   assert.equal((await f.request('/assets/'+f.asset.id+'/waveform',null,write.token)).status,403);
   assert.equal((await f.request('/records/'+record.id,{expected_version:1,transcript_text:'Do not derive a source through write-only access.'},write.token,'correct-scope','PATCH')).status,403);
   const {body:other}=await f.request('/auth/email/register',{email:'other-http@example.invalid',password:'synthetic-password',client:'cli'});
+  grantSyntheticProcessing(f.app, other.user);
   assert.equal((await f.request(path,{expected_version:1},other.access_token,'other')).status,404);
   assert.equal((await f.request('/assets/'+f.asset.id+'/waveform',null,other.access_token)).status,404);
   const wrong=await f.request(path,{expected_version:1},f.token,'wrong','POST',{'X-Tormie-User-ID':other.user.id});assert.equal(wrong.status,409);

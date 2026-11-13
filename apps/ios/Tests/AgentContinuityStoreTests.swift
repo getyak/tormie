@@ -1,5 +1,15 @@
 import Foundation
 
+// These disposable fixtures deliberately exercise AI/ASR after account permission.
+@MainActor private func grantSyntheticProcessing(_ store: WorkspaceStore) {
+  guard let user = store.session?.user.id else { preconditionFailure("Synthetic processing requires a bound account") }
+  store.processingPrivacy = ProcessingPrivacy(userId: user, aiProcessing: true, voiceTranscription: true,
+    disclosure: .init(version: "synthetic-permission-v1",
+      ai: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test text."),
+      voice: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test audio."),
+      terms: "Synthetic local fixture; no real provider calls.", policyUrl: "https://tormie.com/app-privacy/"))
+}
+
 // Disposable loopback routes, generated text, temporary files, no providers.
 private extension WorkspaceDisk {
   func hold(ready: AsyncStream<Void>.Continuation, release: DispatchSemaphore) { ready.yield(); release.wait() }
@@ -94,6 +104,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if p=='/api/v1/config':
    if hold_config:config_started.set();config_release.wait(10)
    return self.reply(dict(auth=dict(mode='synthetic-loopback',providers={}),capabilities=dict(ai=False,voice=False,sync=True,shared_agent_conversation=shared_config)))
+  if p=='/api/v1/privacy':return self.reply(dict(user_id=self.headers.get('X-Tormie-User-ID'),ai_processing=True,voice_transcription=True,disclosure=dict(version='synthetic-permission-v1',ai=dict(provider='Synthetic fixture',model='synthetic',description='Only explicit synthetic test text.'),voice=dict(provider='Synthetic fixture',model='synthetic',description='Only explicit synthetic test audio.'),terms='Synthetic local fixture; no real provider calls.',policy_url='https://tormie.com/app-privacy/')))
   if p=='/api/v1/auth/session':return self.reply({'user':{'id':'12345678-1234-4234-8234-123456789012','email':'synthetic@example.test'}})
   if p=='/api/v1/records':return self.reply(dict(records=[],total=0,next_cursor=None))
   return self.reply({'error':{'message':'Unexpected synthetic route'}},404)
@@ -151,6 +162,7 @@ private final class SyntheticSessionPersistence:SessionPersistence {
   let owner=try WorkspaceIdentity(baseURL:fixture.baseURL,userID:user.id)
   let store=WorkspaceStore(cache:WorkspaceDisk(cache:WorkspaceCache(root:root.appendingPathComponent("cache"))),chatFiles:ChatMediaStore(root:root.appendingPathComponent("media")))
   store.serverAddress=fixture.baseURL.absoluteString;store.session=ServiceSession(user:user,accessToken:"synthetic-only")
+  grantSyntheticProcessing(store)
   let primary="44444444-4444-4444-8444-444444444444",alpha="11111111-1111-4111-8111-111111111111",beta="22222222-2222-4222-8222-222222222222"
   store.state=CachedWorkspace(identity:owner,primaryConversationID:primary)
   let decoder=JSONDecoder();decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -194,6 +206,7 @@ private final class SyntheticSessionPersistence:SessionPersistence {
   await store.prepareChatDraft()
   let reopened=WorkspaceStore(cache:WorkspaceDisk(cache:WorkspaceCache(root:root.appendingPathComponent("reopen-cache"))),chatFiles:ChatMediaStore(root:root.appendingPathComponent("media")))
   reopened.serverAddress=fixture.baseURL.absoluteString;reopened.session=store.session;reopened.config=store.config;reopened.state=store.state
+  grantSyntheticProcessing(reopened)
   await reopened.refreshConversationAgents()
   check(await reopened.selectConversationAgent(beta),"Responder selection restores independently of a shared draft")
   await reopened.restoreChatDraft()
@@ -211,6 +224,7 @@ private final class SyntheticSessionPersistence:SessionPersistence {
   try await migrationMedia.save(ChatDraftSnapshot(owner:owner,text:"Saved primary draft",reference:record.reference),revision:1)
   let migration=WorkspaceStore(cache:WorkspaceDisk(cache:WorkspaceCache(root:root.appendingPathComponent("migration-cache"))),chatFiles:migrationMedia)
   migration.serverAddress=fixture.baseURL.absoluteString;migration.session=store.session;migration.state=CachedWorkspace(identity:owner,primaryConversationID:primary)
+  grantSyntheticProcessing(migration)
   migration.config=ServiceConfig(auth:.init(mode:"server",providers:[:]),capabilities:.init(ai:true,voice:false,sync:true))
   await migration.refreshConversationAgents();check(await migration.selectConversationAgent(alpha),"Migration starts in a real legacy Agent conversation")
   migration.messageDraft="Legacy Alpha draft";await migration.prepareChatDraft();migration.config=store.config
@@ -271,6 +285,7 @@ private final class SyntheticSessionPersistence:SessionPersistence {
   check(try await primaryColdMedia.load(owner:owner,agentID:"tormie")?.text=="Separate legacy Tormie draft","Cold Tormie restoration keeps the earlier primary draft separate")
   let stale=WorkspaceStore(cache:WorkspaceDisk(cache:WorkspaceCache(root:root.appendingPathComponent("stale"))))
   stale.serverAddress=fixture.baseURL.absoluteString;stale.session=store.session;stale.config=store.config;stale.state=CachedWorkspace(identity:owner,primaryConversationID:primary)
+  grantSyntheticProcessing(stale)
   await stale.refreshConversationAgents()
   let _=try await URLSession.shared.data(from:fixture.baseURL.appendingPathComponent("qa/hold-selection"))
   let selection=Task{await stale.selectConversationAgent(alpha)}

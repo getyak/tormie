@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -26,6 +27,7 @@ test('Mac Tormie delegates to real helper Pi transport, releases its queue, and 
  };
  const app=createApplication({config:configuration({TORMIE_DATA_DIR:join(directory,'service'),DEEPSEEK_API_KEY:'synthetic-key',DEEPSEEK_BASE_URL:'https://synthetic-provider.invalid',TORMIE_AI_CONCURRENCY:'1',TORMIE_AI_TIMEOUT_MS:'10000'}),fetchImpl});
  const user=app.store.createUser('mac-delegation@example.invalid','synthetic-password');source=app.store.createRecord(user.id,{text:'Synthetic selected reading record. Preserve these exact words.',meta:{source:'macos-acceptance'}},'synthetic-source');
+ grantSyntheticProcessing(app,user);
  const remote=createServer(app.handle);await new Promise(r=>remote.listen(0,'127.0.0.1',r));
  const fixtures=resolve('apps/macos-prototype/tests'),pi=join(directory,'pi'),vault=join(directory,'vault'),workspace=join(directory,'work');mkdirSync(workspace);
  copyFileSync(join(fixtures,'fake-pi.mjs'),pi);copyFileSync(join(fixtures,'fixture-vault.mjs'),vault);chmodSync(pi,0o700);chmodSync(vault,0o700);

@@ -1,5 +1,11 @@
 # TestFlight releases
 
+## Public production candidate — November 13, 2026
+
+The new production release uses a fresh Singapore database at `https://api.tormie.com`. Legacy preview data remains separate. For a release candidate intended for formal App Review, explicitly export with `TORMIE_DISTRIBUTION=app-store`, test that eligible binary in the existing internal group, and select the same build for submission. The tag workflow below retains its internal-only default. Do not assume an older internal-only upload can be promoted, or that uploading establishes Apple approval. See [the production delivery record](production-delivery-2026-11-13.md) for the current evidence and gates.
+
+Version **1.0.0 (1030)** was delivered locally, processed `VALID` with audience `APP_STORE_ELIGIBLE`, and reached `IN_BETA_TESTING` in the unchanged Private Preview group. The same binary was formally submitted on November 13 at 23:17 Singapore time; official readback is `WAITING_FOR_REVIEW` with automatic release after approval. It is free for 174 countries/regions outside mainland China. No release tag or hosted Actions run was used for this delivery. Local candidates consumed build numbers 1029 and 1030; subsequent release operators must choose a new increasing build number above 1030 rather than reusing them. Public approval and physical-device acceptance remain separate.
+
 Push an annotated semantic-version tag, such as `v0.1.0`, to publish an internal iPhone preview. The `Publish TestFlight` workflow validates native behavior, prepares the brand assets, signs an archive, uploads it, waits for Apple processing, updates the testing notes and verifies that the build is installable in **Private Preview**.
 
 ```sh
@@ -489,3 +495,13 @@ Fresh GET-only Apple preflight reports 0.1.25 / 1026 as the latest valid interna
 Local archive/export and independent App/Widget/Share/Watch inspection passed. Apple validation and one upload returned zero errors. GET-only readback at **2026-11-12T08:30:11.086Z** confirmed `VALID`, `INTERNAL_ONLY`, the existing automatic Private Preview group, exact English notes and `IN_BETA_TESTING`. The IPA is 17,771,284 bytes with SHA-256 `2c9fb7397e05e9a052a02734ef0c5e768c3a385b8281dba822305d1655771122`. Existing signing identity/profiles and original Keychain search/lock/file-mode state were retained, without changing login ACLs.
 
 The final full Node/Web run passed 981 of 990 cases with nine conditional skips and zero failures; complete native host, Watch host/device-type, signing and distribution checks passed. Real Simulator fast-swipe/draft/offline acceptance and installed Mac Pi/Codex replies are verified. See [the complete publication record](mobile-agent-publication-2026-11-12.md) for first-run environment failures, source binding, Web delivery and preservation evidence. Physical iPhone acceptance remains separate.
+
+## 0.1.27 verified Agent Space publication — November 12, 2026
+
+[PR #65](https://github.com/getyak/tormie/pull/65) merged as `52527efbe3b9d04e2dfdfff1735bf088de5e29db`, binding the shared conversation, persistent Agent roster, acknowledged Mac settings and scoped note-analysis implementation. The signed artifact uses this exact source; later main changes have separate delivery records.
+
+Local archive/export and independent App/Widget/Share/Watch inspection passed for **0.1.27 / 1028**. Apple validation and upload succeeded. GET-only readback at **2026-11-12T15:02:16.828Z** confirmed `VALID`, `INTERNAL_ONLY`, automatic **Private Preview** membership, matching English testing notes and `IN_BETA_TESTING`. A fresh GET-only recheck at **2026-11-13T04:45:46.657Z** confirmed the same installable build and notes. The IPA is 17,974,415 bytes, SHA-256 `bca560216c641fb1f81423d8d35244bd3727c6a37b17dc2b1c89d2e96a359bac`.
+
+All four bundles and the sealed source/evidence manifest were verified. Original Keychain search list, lock state and file mode were restored, login ACLs were unchanged, and the publication lock was released. No tag, hosted CI, new tester, public link, external review or App Store submission was introduced.
+
+The private service and installed Mac were updated separately with their existing data, runtime and recovery behavior retained. The actual Simulator roster passed ordinary and accessibility-large text, last-item reachability and independent body scrolling. Full repository checks passed 1062 cases with nine conditional skips and zero failures. Mac complete runs retained one failure out of 514; isolated and related rechecks passed, as detailed in [the acceptance record](agent-continuity-2026-11-12.md). Fresh native account-page identity revalidation and physical-iPhone acceptance remain unverified; installability is not a physical installation claim.

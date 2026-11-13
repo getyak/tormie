@@ -52,7 +52,7 @@ function view(row, range) {
 }
 
 export class AudioWaveformService {
-  constructor({ store, ffmpegPath, limits } = {}) {
+  constructor({ store, ffmpegPath, limits, autoStart = true } = {}) {
     this.store = store; this.ffmpegPath = typeof ffmpegPath === 'string' && isAbsolute(ffmpegPath) ? ffmpegPath : null;
     this.limits = validateLimits(limits); this.closed = false; this.scheduled = null; this.running = null; this.child = null;
     store.db.exec(`CREATE TABLE IF NOT EXISTS audio_waveforms(
@@ -61,7 +61,7 @@ export class AudioWaveformService {
       PRIMARY KEY(user_id,asset_sha256,algorithm));
       CREATE INDEX IF NOT EXISTS pending_audio_waveforms ON audio_waveforms(status,updated_at);`);
     store.db.prepare("UPDATE audio_waveforms SET status='queued' WHERE algorithm=? AND status='processing'").run(ALGORITHM);
-    this.wake();
+    if(autoStart)this.wake();
   }
   read(user, assetID, input = {}) {
     const asset = this.store.asset(user, assetID), range = selectedRange(input);

@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -16,6 +17,7 @@ test('shared phone conversation executes scoped note tools over HTTP and commits
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
  const user=app.store.createUser('tool-http@synthetic.invalid','synthetic-password'),hostToken=app.store.issueSession(user.id).token,phoneToken=app.store.issueSession(user.id).token;
+ grantSyntheticProcessing(app,user);
  const request=async(path,{body,token=phoneToken,method=body?'POST':'GET'}={})=>{const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user.id,'Content-Type':'application/json','Idempotency-Key':randomUUID()},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,value:await response.json()};};
  const host=randomUUID(),local=randomUUID();await request('/agent-hosts',{token:hostToken,body:{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Codex',kind:'codex',revision:1,enabled:true,ready:true,busy:false}]}});
  const agent=(await request('/conversation-agents')).value.agents.find(x=>x.location==='mac');
@@ -45,6 +47,7 @@ test('phone approves an exact synthetic MCP action and the same Mac runtime read
  const config=configuration({TORMIE_DATA_DIR:directory}),app=createApplication({config:{...config,connections:{...config.connections,test_network:{allow_loopback:true}}}}),server=createServer(app.handle);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{server.closeAllConnections();remote.closeAllConnections();await Promise.all([new Promise(resolve=>server.close(resolve)),new Promise(resolve=>remote.close(resolve))]);await app.close();rmSync(directory,{recursive:true,force:true});});
  const user=app.store.createUser('account-remote@synthetic.invalid','synthetic-password'),phone=app.store.issueSession(user.id).token,hostToken=app.store.issueSession(user.id).token;
+ grantSyntheticProcessing(app,user);
  const request=async(path,{body,token=phone,method=body?'POST':'GET'}={})=>{const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user.id,'Content-Type':'application/json','Idempotency-Key':randomUUID()},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,value:await response.json()};};
  const host=randomUUID(),local=randomUUID();await request('/agent-hosts',{token:hostToken,body:{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Synthetic Claude',kind:'claude',revision:1,enabled:true,ready:true,busy:false}]}});
  const agent=(await request('/conversation-agents')).value.agents.find(item=>item.location==='mac');
@@ -77,6 +80,7 @@ test('phone review drives one real Mac-local MCP call through the bound host dis
  const directory=mkdtempSync(join(tmpdir(),'tormie-host-local-http-')),app=createApplication({config:configuration({TORMIE_DATA_DIR:directory})}),server=createServer(app.handle);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{server.closeAllConnections();remote.closeAllConnections();await Promise.all([new Promise(resolve=>server.close(resolve)),new Promise(resolve=>remote.close(resolve))]);await app.close();rmSync(directory,{recursive:true,force:true});});
  const origin='http://127.0.0.1:'+server.address().port,user=app.store.createUser('host-local-http@synthetic.invalid','synthetic-password'),phone=app.store.issueSession(user.id).token,hostToken=app.store.issueSession(user.id).token,host=randomUUID(),localID=randomUUID();
+ grantSyntheticProcessing(app,user);
  const request=async(path,{body,token=phone,method=body?'POST':'GET'}={})=>{const response=await fetch(origin+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user.id,'Content-Type':'application/json','Idempotency-Key':randomUUID()},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,value:await response.json()};};
  const client=new MCPService(),connection={id:'synthetic-local-connection',name:'Synthetic local service',kind:'mcp',location:'local',authType:'none',url:'http://127.0.0.1:'+remote.address().port+'/mcp',generation:1,tools:[],status:'connected'};connection.tools=(await client.discover(connection)).tools;
  const catalogHash=sha(JSON.stringify(connection.tools)),publication={revision:1,hash:sha('synthetic-host-publication'),connections:[{id:connection.id,name:connection.name,catalogHash,status:'connected',tools:connection.tools.map(({name,schemaHash})=>({name,schemaHash,requiresConfirmation:true}))}]};

@@ -17,6 +17,12 @@ The Vite development server shows the experience; the built Cloudflare assets/Wo
 
 `/download/` is the public platform overview. It groups Mac/Web and iPhone/Apple Watch, links to the existing browser demos and iPhone invitation request, and distinguishes private preview, sample workspace and paired-device access. Windows, Linux and Android have no native installer advertised. This static page works without JavaScript and does not create an account, collect additional fields or change release availability. See [the design](../../docs/superpowers/specs/2026-11-12-platform-download-design.md).
 
+## App privacy and support
+
+`/app-privacy/` and `/support/` are public, script-free static documents copied intact from `public/` by the website build. They use the existing website privacy typography and colors, work without sign-in, and do not call the application service. `/privacy/` continues to cover only the website demonstration and TestFlight invitation form, with a link to the separate app policy.
+
+The app documents describe the production 1.0 privacy/account controls and owner-managed Singapore service. Verify matching app behavior, production backup policy and public HTTPS reachability before publication. See [the App Store materials and release gates](../../docs/app-store-listing-2026-11-13.md). Adding these documents does not establish Apple approval or public availability; the marketing site’s TestFlight copy remains unchanged.
+
 ## Interactive case and sandbox
 
 The homepage is one continuous, reversible scroll film, starting with two imported notes and continuing through a new thought, source connections, selected context, Tormie’s reply, illustrative ChatGPT captions and an illustrative Codex gallery. The same foreground objects move through the sequence. Scroll drives position, perspective, scale, writing, source threads and gallery assembly rather than switching complete static panels. A small cue and progress trace guide reading. No chapter clicks, autoplay wait or wheel interception is required.

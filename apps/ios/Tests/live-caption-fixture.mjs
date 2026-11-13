@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../../../tests/helpers/privacy.mjs';
 import { EventEmitter } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -24,6 +25,7 @@ const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directo
 const server = createPreviewServer({ application: app });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const user = app.store.createUser('synthetic-native-live@example.invalid', 'synthetic-password');
+grantSyntheticProcessing(app,user);
 const session = app.store.issueSession(user.id);
 await writeFile(process.argv[2], JSON.stringify({ origin: `http://127.0.0.1:${server.address().port}`, user: user.id, token: session.token }));
 async function stop() { await app.close(); await new Promise(resolve => server.close(resolve)); await rm(directory, { recursive: true, force: true }); process.exit(0); }

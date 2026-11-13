@@ -24,6 +24,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   let browser;
   t.after(async()=>{releaseHeld?.();await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();await rm(directory,{recursive:true,force:true});});
   const owner=app.store.createUser('card@example.invalid','synthetic-password').id;
+  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,owner);
   for(let i=0;i<18;i++)app.store.createRecord(owner,{text:'Synthetic archive '+i+' · '+('Reading note. '.repeat(20))},randomUUID());
   const record=app.store.createRecord(owner,{text:'Synthetic field observation'},randomUUID());
   const second=app.store.createRecord(owner,{text:'Synthetic second note'},randomUUID());
@@ -179,6 +180,7 @@ async function reviewWorkspace(t,{legacy=false}={}) {
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const origin='http://127.0.0.1:'+server.address().port;
  const owner=app.store.createUser('review-card@example.invalid','synthetic-password').id;
+ (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,owner);
  const bearer=app.store.issueSession(owner).token;
  const note=text=>app.store.createRecord(owner,{text},randomUUID());
  const a=note('Synthetic review anchor'),b=note('Synthetic peer choice');

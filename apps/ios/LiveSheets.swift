@@ -303,7 +303,7 @@ struct LiveVoiceSheet: View {
           }.disabled(saving)
         }
       }
-    }.task(id: store.voiceCaptionContextKey) { capture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
+    }.task(id: store.voiceCaptionContextKey) { capture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
       .onDisappear { recordingTask?.cancel(); capture.stop() }
       .interactiveDismissDisabled(saving)
       .presentationDetents(typeSize.isAccessibilitySize ? [.large] : (showingReview ? [.height(340), .large] : [.medium, .large]))
@@ -395,6 +395,7 @@ struct LiveSettings: View {
           if store.config?.capabilities.unifiedCapabilities == true {
             NavigationLink { CapabilitySettingsView(store: store) } label: { Label("Connections & Skills", systemImage: "link") }.accessibilityIdentifier("settings-capabilities")
           }
+          NavigationLink { PrivacyAccountSettings(store: store) } label: { Label("Privacy & account", systemImage: "hand.raised") }.accessibilityIdentifier("settings-privacy")
           NavigationLink { DeviceSettings(store: store) } label: {
             Label("Devices", systemImage: "desktopcomputer.and.iphone")
           }.accessibilityIdentifier("settings-devices")
@@ -460,12 +461,13 @@ struct LiveSettings: View {
         RecordReminderSettings(store: store)
         WatchSettings(store: store)
         Section("Capture") {
-          Toggle("Brief AI response after saving", isOn: $store.aiAfterCapture).onChange(
+          Toggle("Brief AI response after saving", isOn: $store.aiAfterCapture).disabled(!store.aiProcessingAllowed).onChange(
             of: store.aiAfterCapture
           ) { _, value in UserDefaults.standard.set(value, forKey: "tormie.live.capture-ai") }
           Text(
             "Applies to new captures. Queued captures keep their saved choice. Your originals are saved before Tormie replies. Imported records never request a reply automatically."
           ).font(.footnote).foregroundStyle(.secondary)
+          if !store.aiProcessingAllowed { Text("Allow AI processing in Privacy & account before enabling replies.").font(.footnote).foregroundStyle(.secondary) }
         }
         if let error = store.error {
           Section {

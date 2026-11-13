@@ -9,6 +9,7 @@ fi
 mkdir -p build
 bash test-capabilities.sh
 bash test-devices.sh
+bash test-watch-privacy.sh
 bash test-record-trash.sh
 bash test-shared-voice.sh
 bash test-observation.sh

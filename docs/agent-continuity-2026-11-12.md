@@ -66,4 +66,4 @@ The final installed Simulator build passed visual inspection at ordinary and acc
 
 The existing test login was retained. New server credential checks passed, but automated account-page navigation did not complete its fresh native UI identity check under the host's input delays. These screenshots establish layout acceptance, not a new end-to-end login or performance result. No sign-out, account switch, user message or note operation was performed during the layout pass.
 
-Signed preview distribution and physical-iPhone acceptance remain separate from the source, service, Mac and Simulator receipts above.
+Internal preview distribution is verified separately: **0.1.27 / 1028**, bound to merged source `52527efbe3b9d04e2dfdfff1735bf088de5e29db`, is `VALID`, `INTERNAL_ONLY` and `IN_BETA_TESTING` in the existing automatic Private Preview group. Fresh GET-only readback on November 13 confirmed its availability and matching notes. See [the signed-publication record](testflight.md#0127-verified-agent-space-publication--november-12-2026). Physical-iPhone acceptance and fresh native account-page identity revalidation remain unverified.

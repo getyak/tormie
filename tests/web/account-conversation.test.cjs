@@ -359,11 +359,38 @@ test('switching away from a panel during a delayed draft commit preserves words 
 });
 
 test('pending recording blocks Send and keyboard submission without dropping the original',async t=>{
- const{page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();const audio=new AudioContext();const destination=audio.createMediaStreamDestination();const oscillator=audio.createOscillator();oscillator.connect(destination);oscillator.start();window.syntheticAudio=audio;document.addEventListener('click',()=>{void audio.resume();},{capture:true,once:true});Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>destination.stream}});});
+ const{page}=await fixture(t);await page.evaluate(async()=>{
+  await makeChat().open();
+  const audio=new AudioContext(),destination=audio.createMediaStreamDestination(),oscillator=audio.createOscillator();
+  oscillator.connect(destination);oscillator.start();window.syntheticAudio=audio;
+  window.syntheticRecordedChunks=[];window.syntheticRecordingErrors=[];
+  const NativeMediaRecorder=window.MediaRecorder;
+  window.MediaRecorder=class extends NativeMediaRecorder {
+   constructor(...args){
+    super(...args);window.syntheticRecorder=this;
+    // Observe the real periodic data events without changing the product's
+    // recording cadence or supplying replacement bytes.
+    this.addEventListener('dataavailable',event=>{if(event.data?.size)syntheticRecordedChunks.push(event.data);});
+    this.addEventListener('error',event=>syntheticRecordingErrors.push(event.error?.name||'recording_error'));
+   }
+  };
+  document.addEventListener('click',()=>{void audio.resume();},{capture:true,once:true});
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>destination.stream}});
+ });
  await page.getByText('Attachments',{exact:true}).click();await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic words while recording');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
  await page.getByRole('textbox',{name:'Message',exact:true}).press('Enter');await page.getByRole('textbox',{name:'Message',exact:true}).press('Control+Enter');assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);
- await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,450)));await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.getByRole('link',{name:'Download original',exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic words while recording');await page.evaluate(()=>syntheticAudio.close());
+ try{await page.waitForFunction(()=>syntheticRecordedChunks.some(chunk=>chunk.size>0),null,{timeout:8000});}
+ catch{assert.fail('Synthetic recorder produced no nonempty periodic chunk: '+JSON.stringify(await page.evaluate(()=>({audioState:syntheticAudio.state,recorderState:window.syntheticRecorder?.state,streamActive:window.syntheticRecorder?.stream?.active,chunks:syntheticRecordedChunks.map(chunk=>chunk.size),errors:syntheticRecordingErrors}))));}
+ await page.getByRole('button',{name:'Finish recording',exact:true}).click();
+ const original=page.getByRole('link',{name:'Download original',exact:true});await original.waitFor();
+ const proof=await original.evaluate(async link=>{
+  const retained=await (await fetch(link.href)).arrayBuffer(),recorded=await new Blob(syntheticRecordedChunks).arrayBuffer();
+  const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),value=>value.toString(16).padStart(2,'0')).join('');
+  return {retainedBytes:retained.byteLength,recordedBytes:recorded.byteLength,retainedHash:await hash(retained),recordedHash:await hash(recorded)};
+ });
+ assert.ok(proof.recordedBytes>0);assert.equal(proof.retainedBytes,proof.recordedBytes);assert.equal(proof.retainedHash,proof.recordedHash,'The downloadable original preserves every real recorded chunk.');
+ assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic words while recording');await page.evaluate(()=>syntheticAudio.close());
 });
 
 test('reaction retry after a lost acknowledgement and restart keeps its original idempotency identity',async t=>{

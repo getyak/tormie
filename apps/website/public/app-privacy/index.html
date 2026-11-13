@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="description" content="How the Tormie app handles your account, original records, optional AI and voice processing, and deletion." />
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="canonical" href="https://tormie.com/app-privacy/" />
+    <link rel="stylesheet" href="/privacy/style.css" />
+    <link rel="stylesheet" href="/app-privacy/style.css" />
+    <title>App privacy — Tormie</title>
+  </head>
+  <body>
+    <header>
+      <a href="/">← Tormie</a>
+      <nav aria-label="Related pages"><a href="/support/">Support</a><a href="/privacy/">Website privacy</a></nav>
+    </header>
+    <main id="main">
+      <p class="eyebrow">TORMIE · APP PRIVACY</p>
+      <h1>Your records.<br />Your choices.</h1>
+      <p class="lead">This policy covers the Tormie app and its shared account service. Tormie is developed and operated by Xinwei Xiong, an independent developer.</p>
+      <p>The public website and TestFlight invitation form have a <a href="/privacy/">separate website privacy policy</a>. They do not provide access to your app records.</p>
+      <p class="date">Effective for Tormie 1.0 · Updated November 13, 2026.</p>
+
+      <nav class="contents" aria-label="On this page">
+        <ol>
+          <li><a href="#information">Information we handle</a></li>
+          <li><a href="#purpose">How it is used</a></li>
+          <li><a href="#processing">Optional AI and voice</a></li>
+          <li><a href="#services">Other services and sharing</a></li>
+          <li><a href="#storage">Storage and protection</a></li>
+          <li><a href="#retention">Retention and deletion</a></li>
+          <li><a href="#choices">Your choices and requests</a></li>
+          <li><a href="#contact">Contact and changes</a></li>
+        </ol>
+      </nav>
+
+      <section aria-labelledby="information">
+        <h2 id="information">Information we handle</h2>
+        <ul>
+          <li><strong>Account information.</strong> Your email address, account identifier, sign-in method and settings. Email/password sign-in stores a password hash and salt. If you choose Apple or Google sign-in, we receive the provider identifier and verified email needed to authenticate your account.</li>
+          <li><strong>What you save.</strong> Original notes and edits, photos, video, voice recordings and files you upload, together with capture times, tags, attachment metadata and previous saved versions. A location you deliberately insert can include coordinates, time and accuracy. Tormie does not collect background location.</li>
+          <li><strong>Conversations and derived content.</strong> Messages you send, selected source references, transcripts, AI replies, interpretations you choose to save, and the processing status and history needed to show what happened. These remain distinguishable from your original records.</li>
+          <li><strong>Connections you authorize.</strong> Service addresses, connection settings, authorization credentials and results needed for a connected service or Agent you choose to use. Connecting a service is optional.</li>
+          <li><strong>Operation and support.</strong> Sign-in and recent activity times, app/platform/browser categories, session and permission records, error information, and support messages or feedback you deliberately submit. Network infrastructure necessarily processes connection information such as IP addresses. The app’s Devices feature does not store raw IP addresses or raw browser user-agent strings.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="purpose">
+        <h2 id="purpose">How it is used</h2>
+        <p>We use this information to authenticate you, save and synchronize your workspace, retrieve originals and their versions, provide the processing you request, manage permissions, recover from failures, prevent abuse and respond to support requests.</p>
+        <p>Your original inputs are preserved separately from transcripts and AI interpretations. An AI reply or correction does not silently replace an original. Importing an archive, opening a note, searching or synchronizing records does not by itself start AI analysis or transcription.</p>
+        <p>Tormie does not sell your private records, publish them for public search, or use them for advertising. The app does not include advertising trackers. Sharing an exported image or text through another app is your choice; the recipient then controls the copy you share.</p>
+      </section>
+
+      <section aria-labelledby="processing">
+        <h2 id="processing">Optional AI and voice processing</h2>
+        <p>Third-party AI processing and voice transcription have separate account permissions in <strong>Settings → Privacy &amp; account</strong>. Both start off. Before enabling either, you can read the provider and data disclosure. Changing a permission does not send a note or start a job. You can turn it off again to prevent new requests.</p>
+        <p><strong>AI — DeepSeek.</strong> If you allow AI processing and request a reply or analysis, Tormie sends your prompt, bounded conversation context, selected record or transcript excerpts, and relevant results from tools you have authorized to the configured DeepSeek API. Image understanding has an additional choice for the current attachments; it can send derived viewing copies of selected images. Merely saving a photo does not authorize image analysis. If you enable a brief response after saving, that preference applies to eligible new captures, after the original is saved.</p>
+        <p><strong>Speech — Doubao by Volcengine.</strong> If you allow voice transcription and choose live text or transcription, the recording’s audio or streamed audio chunks are sent through Tormie’s service to Doubao speech recognition. Requests also include a pseudonymous user identifier and request identifiers. Some recording formats are converted to a compatible audio copy first. Original audio remains separate from the resulting words. Recovered or imported recordings do not automatically inherit permission to transcribe.</p>
+        <p><strong>Third-party handling.</strong> These are cloud services. Content leaves your device and may be processed outside your country, including in China. Tormie does not operate a model-training pipeline for your private records. That statement is not a guarantee about a provider’s retention or model-improvement practices. Volcengine’s published speech-related terms include permission for service improvement and model optimization. The agreement and settings applicable to the provider account may affect handling. We do not promise zero retention or that providers never use submitted content to improve models.</p>
+        <p>Read <a href="https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html">DeepSeek’s published privacy policy</a> and <a href="https://docs.volcengine.com/docs/6456/70590?lang=zh">Volcengine’s AI platform terms</a>. DeepSeek’s general policy distinguishes downstream API applications from its own consumer services; it does not replace this Tormie policy. You can keep optional processing off and continue saving and reading records.</p>
+      </section>
+
+      <section aria-labelledby="services">
+        <h2 id="services">Other services and sharing</h2>
+        <p>The shared service runs on an owner-managed server in Singapore at <strong>api.tormie.com</strong>. Infrastructure providers process network traffic and stored data to host the service. Apple and Google handle their own sign-in flow when you choose them. The public website is hosted separately on Cloudflare.</p>
+        <p>Optional connected tools send the arguments and content needed for the action you approve to the service you connect. This can include a selected excerpt from a note or conversation. Those services have their own terms and privacy practices. Removing a connection prevents future use through that connection; it does not recall information already sent.</p>
+        <p>If you confirm a product-feedback submission, its reviewed summary and app/version information can be sent to Linear, our issue-tracking service. Source context is kept in Tormie rather than automatically attached to the issue. Email support is handled through the contact mailbox below. Do not send passwords, access tokens or unnecessary private records in a support message.</p>
+        <p>We may disclose information when required by applicable law or when necessary to investigate abuse, protect accounts or defend legal rights. Access for operation and support is limited to those purposes.</p>
+      </section>
+
+      <section aria-labelledby="storage">
+        <h2 id="storage">Storage and protection</h2>
+        <p>Account records and original media are stored by the shared service. App and browser storage can also hold account-bound cached records, drafts and pending uploads so you can return to your work. A paired Apple Watch can hold original recordings while awaiting transfer to iPhone.</p>
+        <p>Production connections use HTTPS. Authenticated ownership checks protect access to original media; originals do not have public sharing URLs. Session credentials are kept in platform credential storage or protected browser cookies as appropriate. These measures do not constitute end-to-end encryption: the service must be able to read content to synchronize it and provide processing you request.</p>
+      </section>
+
+      <section aria-labelledby="retention">
+        <h2 id="retention">Retention and deletion</h2>
+        <p><strong>Saved records.</strong> We retain your workspace while your account is active. Previous saved versions are kept so originals and edits remain inspectable. Deleting a note moves it to Trash, where it can be restored for seven days. Expired notes are removed from the live record store by cleanup. A quotation or attachment independently saved in a conversation may remain until the account is deleted.</p>
+        <p><strong>Delete your account.</strong> Use <strong>Settings → Privacy &amp; account → Delete account</strong> and type <strong>DELETE</strong> to confirm. This removes your account, its live workspace records and original files, connection credentials, sessions and API tokens from Tormie’s active service. If processing is still in progress, the app asks you to wait and retry; it does not claim the account was deleted. An older Apple-linked account may require a fresh Apple sign-in so authorization can be revoked before deletion. Account deletion is separate from note Trash and cannot be undone through Trash.</p>
+        <p><strong>Backups.</strong> Production snapshots expire within 30 days. They are not immediately rewritten when a note or account is deleted. The public production service started with a new database; private-preview databases and their recovery archives were not imported into it. A minimal former-account identifier and deletion time are retained to prevent account data from being reopened during a backup restore. Deletions must be reapplied before restored data returns to service.</p>
+        <p><strong>Other copies.</strong> Deleting an account does not delete copies you exported, shared with someone else, retained on another offline device, or previously sent to a third-party provider or connected service. Provider retention is governed by the applicable provider agreement. Contact us if you need help requesting removal. Limited support or legal records may be retained where necessary to resolve your request or meet a legal obligation.</p>
+      </section>
+
+      <section aria-labelledby="choices">
+        <h2 id="choices">Your choices and requests</h2>
+        <p>You can inspect originals and sources, edit a saved note, restore a note during its Trash window, manage AI and voice permissions, review signed-in devices, revoke other sessions, and remove optional connections. System settings control microphone, photo, camera, location and notification permissions. Denying an optional permission leaves the related feature unavailable.</p>
+        <p>To request access, a copy, correction, deletion, or help with a privacy right available where you live, email us. We may ask you to verify ownership before releasing information or changing an account. The iPhone app does not currently provide a complete one-tap workspace export; contact us for help obtaining a copy before deleting your account.</p>
+        <p>Tormie is a general-purpose personal record app and is not directed to children. If you believe a child has supplied personal information without appropriate permission, contact us so we can investigate and remove it where required.</p>
+      </section>
+
+      <section aria-labelledby="contact">
+        <h2 id="contact">Contact and changes</h2>
+        <p>For privacy questions, deletion requests or support, contact Xinwei Xiong:</p>
+        <p class="contact"><a href="mailto:3293172751nss@gmail.com">3293172751nss@gmail.com</a></p>
+        <p>We will update this page when our practices change and revise the date above. A material change to optional processing disclosures requires a renewed choice in the app before it can be enabled under that disclosure.</p>
+      </section>
+    </main>
+    <footer><span>Tormie · Xinwei Xiong</span><a href="/support/">Support</a><a href="/privacy/">Website privacy</a></footer>
+  </body>
+</html>

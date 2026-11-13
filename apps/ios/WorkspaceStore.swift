@@ -5,7 +5,7 @@ import Observation
 private struct RecordTrashSyncRestart: Error {}
 
 enum WorkspaceSheet: Hashable, Identifiable {
-  case capture, attachment, photos, voice, video, settings, search, conversationAgents, captureDrafts, connections, trash
+  case capture, attachment, photos, voice, video, settings, privacy, search, conversationAgents, captureDrafts, connections, trash
   case agentSpace(String)
   var id: Self { self }
   static func identityButton(onChat: Bool, agentID: String = "tormie") -> Self { .agentSpace(onChat ? agentID : "tormie") }
@@ -32,10 +32,17 @@ private struct SavedVoiceTextKey: Hashable {
   var conversationTargetMessageID: String?
   var conversationEntryRevision = 0
   private var pendingConversationEntry: ConversationEntryIntent?
-  var serverAddress =
-    ProcessInfo.processInfo.environment["TORMIE_SERVICE_URL"] ?? UserDefaults.standard.string(
-      forKey: "tormie.live.server") ?? "https://smile-m4-minimac-mini.tail25e61f.ts.net:18443"
-  var config: ServiceConfig?
+  var serverAddress: String
+  private var productionWorkspaceNoticePending = false
+  var showsProductionWorkspaceNotice: Bool {
+    productionWorkspaceNoticePending && serverAddress == ProductionEndpoint.production
+  }
+  var requestedProcessingPrivacy = false
+  var processingPrivacy: ProcessingPrivacy? { didSet { onVoiceProcessingPermissionChange?() } }
+  var aiProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.aiProcessing == true }
+  var voiceProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.voiceTranscription == true }
+  var canUseLiveCaptions: Bool { voiceProcessingAllowed && config?.voice?.liveCaptions == true }
+  var config: ServiceConfig? { didSet { onVoiceProcessingPermissionChange?() } }
   private(set) var discoveringConfiguration = false
   var session: ServiceSession?
   private(set) var restoringSession = true
@@ -265,10 +272,10 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private var chatDraftTask: Task<Void, Never>?
   @ObservationIgnored private var chatDraftTaskOwner: WorkspaceIdentity?
   var aiAfterCapture =
-    UserDefaults.standard.object(forKey: "tormie.live.capture-ai") as? Bool ?? true
-  var transcribeNewVoice = UserDefaults.standard.object(forKey: "tormie.voice.transcribe") as? Bool ?? true
-  var voiceCaptionContextKey: String { (identity?.storageKey ?? "") + "|" + String(config?.voice?.liveCaptions == true) }
-  var canTranscribeVoice: Bool { config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
+    UserDefaults.standard.object(forKey: "tormie.live.capture-ai") as? Bool ?? false
+  var transcribeNewVoice = UserDefaults.standard.object(forKey: "tormie.voice.transcribe") as? Bool ?? false
+  var voiceCaptionContextKey: String { (identity?.storageKey ?? "") + "|" + String(canUseLiveCaptions) }
+  var canTranscribeVoice: Bool { voiceProcessingAllowed && config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
   var activeRuns: Set<String> = []
   private(set) var toolRuns: [String: ServiceRun] = [:]
   private(set) var toolDecisionBusy: Set<String> = []
@@ -354,6 +361,8 @@ private struct SavedVoiceTextKey: Hashable {
   private func voiceTextKey(_ record: ServiceRecord, owner: WorkspaceIdentity) -> SavedVoiceTextKey {
     SavedVoiceTextKey(origin: owner.origin, userID: owner.userID, recordID: record.id, version: record.version)
   }
+  @ObservationIgnored var onVoiceProcessingPermissionChange: (() -> Void)?
+  @ObservationIgnored private let endpointDefaults: UserDefaults
   @ObservationIgnored private let sessionVault: (String) -> any SessionPersistence
   @ObservationIgnored private let cache: WorkspaceDisk
   @ObservationIgnored var onIdentityChange: ((WorkspaceIdentity?) -> Void)?
@@ -361,10 +370,22 @@ private struct SavedVoiceTextKey: Hashable {
   @ObservationIgnored private let recordFeedBuilder = RecordFeedBuilder()
   @ObservationIgnored private var recordCalendar = Calendar.current
   @ObservationIgnored private var publishedRecordCalendar: Calendar?
-  init(cache: WorkspaceDisk = WorkspaceDisk(), chatFiles: ChatMediaStore? = nil, sessionVault: @escaping (String) -> any SessionPersistence = { SessionVault(origin: $0) }) {
+  init(cache: WorkspaceDisk = WorkspaceDisk(), chatFiles: ChatMediaStore? = nil,
+    endpointDefaults: UserDefaults = .standard, endpointBundleID: String? = Bundle.main.bundleIdentifier,
+    endpointOverride: String? = ProcessInfo.processInfo.environment["TORMIE_SERVICE_URL"],
+    sessionVault: @escaping (String) -> any SessionPersistence = { SessionVault(origin: $0) }) {
+    let endpoint = ProductionEndpoint.select(bundleID: endpointBundleID,
+      environmentOverride: endpointOverride, defaults: endpointDefaults)
+    self.endpointDefaults = endpointDefaults
+    self.serverAddress = endpoint.address
+    self.productionWorkspaceNoticePending = endpoint.showWorkspaceNotice
     self.sessionVault = sessionVault
     self.cache = cache; self.chatFiles = chatFiles ?? ChatMediaStore(root: cache.chatDraftRoot)
     recordTagScope.onReplyPage = { [weak self] page in self?.receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id)) }
+  }
+  func dismissProductionWorkspaceNotice() {
+    productionWorkspaceNoticePending = false
+    ProductionEndpoint.acknowledgeNotice(defaults: endpointDefaults)
   }
   @ObservationIgnored private var recordReplyRefreshIDs: Set<String> = []
   @ObservationIgnored private var recordReplyRefreshSession: UUID?
@@ -907,6 +928,17 @@ private struct SavedVoiceTextKey: Hashable {
     await logout(revoke: false)
     if session == nil { error = WorkspaceError.notAuthenticated.localizedDescription }
   }
+  func deleteCurrentAccount(confirmation: String) async throws {
+    guard let owner=state?.identity,let client,let token=session?.accessToken else { throw WorkspaceError.notAuthenticated }
+    try await client.deleteAccount(confirmation:confirmation)
+    guard state?.identity == owner,session?.accessToken == token else { return }
+    await logout(revoke:false)
+    // Actor tombstones reject queued writes that finish after the deleted account.
+    try await cache.erase(identity:owner)
+    try await chatFiles.erase(owner:owner)
+    try AudioDraftStore().erase(identity:owner)
+    try await VideoDiaryStore.shared.erase(owner:owner)
+  }
   func logout(revoke: Bool = true) async {
     checkpointWritingDraft()
     onIdentityChange?(nil)
@@ -939,6 +971,8 @@ private struct SavedVoiceTextKey: Hashable {
         try? sessionVault(url.absoluteString).clear()
       }
       session = nil
+      processingPrivacy = nil
+      requestedProcessingPrivacy = false
       state = nil
       pendingConversationEntry = nil
       conversationTargetMessageID = nil
@@ -997,6 +1031,16 @@ private struct SavedVoiceTextKey: Hashable {
       if config == nil {
         await discoverConfiguration()
         guard stamp == generation else { return }
+      }
+      do {
+        let privacy = try await client.processingPrivacy()
+        guard stamp == generation else { return }
+        processingPrivacy = privacy
+      } catch WorkspaceError.notAuthenticated { throw WorkspaceError.notAuthenticated }
+      catch {
+        guard stamp == generation else { return }
+        // Basic original sync stays available; unverified processing stays off.
+        processingPrivacy = nil
       }
       await onboarding.load(available: config?.capabilities.onboarding == true, resolveEntry: pendingConversationEntry == nil)
       guard stamp == generation else { return }
@@ -1182,7 +1226,7 @@ private struct SavedVoiceTextKey: Hashable {
     guard let text = OriginalText.validate(recordDraft), let owner = state?.identity else { return false }
     let stamp = generation
     let capture = QueuedCapture(text: text, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier,
-      askFeedback: aiAfterCapture, captureContext: recordContext)
+      askFeedback: aiAfterCapture && aiProcessingAllowed, captureContext: recordContext)
     let previousDraft = state?.writingDraft
     // The visible in-memory row is not a saved receipt until its journal commits.
     committingCaptures.insert(capture.id)
@@ -1210,7 +1254,7 @@ private struct SavedVoiceTextKey: Hashable {
   func stageRecordAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity) async -> QueuedCapture? {
     guard state?.identity == owner else { return nil }
     let stamp = generation
-    let feedbackChoice = aiAfterCapture
+    let feedbackChoice = aiAfterCapture && aiProcessingAllowed
     do {
       let media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: Self.timestamp(), timezone: TimeZone.current.identifier)
       guard generation == stamp, state?.identity == owner, !Task.isCancelled else {
@@ -1241,7 +1285,7 @@ private struct SavedVoiceTextKey: Hashable {
     committingCaptures.insert(id)
     defer { if !pending.contains(where: { $0.id == id }) { committingCaptures.remove(id) } }
     let stamp = generation
-    let feedbackChoice = aiAfterCapture
+    let feedbackChoice = aiAfterCapture && aiProcessingAllowed
     do {
       var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: createdAt, timezone: timezone)
       guard stamp == generation, state?.identity == owner, !Task.isCancelled else {
@@ -1449,7 +1493,7 @@ private struct SavedVoiceTextKey: Hashable {
   func saveVoice(_ response: VoiceResponse) async throws {
     let capture = QueuedCapture(
       text: response.transcript.text, createdAt: Self.timestamp(), kind: "audio",
-      asset: response.asset, transcriptProvider: response.transcript.provider, askFeedback: aiAfterCapture)
+      asset: response.asset, transcriptProvider: response.transcript.provider, askFeedback: aiAfterCapture && aiProcessingAllowed)
     state?.pending.enqueue(capture)
     try await persist()
     notice = "Audio retained. Transcript is derived from the recording."
@@ -1457,7 +1501,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func saveAttachment(asset: ServiceAsset, kind: String) async throws {
     let capture = QueuedCapture(text: "", createdAt: Self.timestamp(), kind: kind, asset: asset,
-      askFeedback: aiAfterCapture)
+      askFeedback: aiAfterCapture && aiProcessingAllowed)
     state?.pending.enqueue(capture)
     try await persist()
     notice = "Saved on this device. Waiting to sync."
@@ -1476,6 +1520,7 @@ private struct SavedVoiceTextKey: Hashable {
     let selectedAssets = selectedReference.map { referenceAssets(for: $0) } ?? []
     let shareImages = analyzeChatImages && config?.capabilities.vision == true && selectedMedia.contains( where: { $0.supportsPhotoUnderstanding })
     let wantsReply = shareImages || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (selectedConversationAgentIsMac && selectedReference != nil) || selectedMedia.contains { !($0.transcript?.text ?? "").isEmpty || $0.transcribeOnSend == true }
+    if wantsReply && selectedConversationCanReply && !aiProcessingAllowed { savingMessage=false;requestedProcessingPrivacy=true;return }
     let item = QueuedMessage(
       text: text, sources: selectedReference.map { [$0] } ?? [], requestAI: wantsReply && selectedConversationCanReply,
       createdAt: Self.timestamp(), attachments: selectedMedia.isEmpty ? nil : selectedMedia, analyzeImages: shareImages,
@@ -3071,7 +3116,7 @@ private struct SavedVoiceTextKey: Hashable {
     return current.owner == context.owner && current.activation == context.activation
       && current.workspaceGeneration == context.workspaceGeneration
   }
-  var transcribeChatVoiceOnSend: Bool { transcribeNewVoice && (config == nil || canTranscribeVoice) }
+  var transcribeChatVoiceOnSend: Bool { transcribeNewVoice && canTranscribeVoice }
   /// Stage first, then revalidate the starting context before accepting any
   /// delayed Send. A changed draft keeps the audio for the next explicit Send.
   func finishChatVoice(_ handoff: ChatVoiceHandoff, original: URL, draft: AudioDraft,

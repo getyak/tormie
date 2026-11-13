@@ -1,6 +1,16 @@
 import Foundation
 import Observation
 
+// These disposable fixtures deliberately exercise AI/ASR after account permission.
+@MainActor private func grantSyntheticProcessing(_ store: WorkspaceStore) {
+  guard let user = store.session?.user.id else { preconditionFailure("Synthetic processing requires a bound account") }
+  store.processingPrivacy = ProcessingPrivacy(userId: user, aiProcessing: true, voiceTranscription: true,
+    disclosure: .init(version: "synthetic-permission-v1",
+      ai: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test text."),
+      voice: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test audio."),
+      terms: "Synthetic local fixture; no real provider calls.", policyUrl: "https://tormie.com/app-privacy/"))
+}
+
 private final class ReceiptInvalidation: @unchecked Sendable {
   private let lock = NSLock()
   private var invalidated = false
@@ -31,6 +41,7 @@ extension WorkspaceDisk {
       let result = WorkspaceStore(cache: disk ?? WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(name))), chatFiles: files)
       result.serverAddress = origin.absoluteString
       result.session = ServiceSession(user: user, accessToken: "synthetic-offline")
+      grantSyntheticProcessing(result)
       result.state = CachedWorkspace(identity: owner)
       result.aiAfterCapture = false
       return result
@@ -213,6 +224,7 @@ extension WorkspaceDisk {
     let mediaFiles = ChatMediaStore(root: root.appendingPathComponent("media-files"))
     let isolated = WorkspaceStore(cache: mediaDisk, chatFiles: mediaFiles)
     isolated.serverAddress = origin.absoluteString; isolated.session = store.session
+    grantSyntheticProcessing(isolated)
     isolated.state = CachedWorkspace(identity: owner); isolated.aiAfterCapture = false; isolated.syncing = true
     for ext in ["m4a", "mp4"] {
       let input = root.appendingPathComponent("synthetic-original." + ext)

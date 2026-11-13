@@ -183,6 +183,12 @@ struct AccountSignIn: View {
               .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           }.modifier(SignInEntrance(appeared: appeared, delay: 0.1, reduceMotion: reduceMotion))
           VStack(spacing: 16) {
+            if store.showsProductionWorkspaceNotice {
+              WorkspaceStateView(kind: .notice, title: "A fresh workspace",
+                message: "Sign in or create an account here. Your earlier notes stay with the previous workspace.",
+                compact: true, actionTitle: "Got it", action: { store.dismissProductionWorkspaceNotice() })
+                .accessibilityIdentifier("auth-fresh-workspace-notice")
+            }
             if store.config != nil {
               if providers["apple"] == true {
                 AppleSignInControl(enabled: !busy, reduceMotion: reduceMotion) { signIn(provider: "apple") }
@@ -491,6 +497,9 @@ struct AccountWorkspace: View {
       changePage(0)
       Task { await store.recordTagScope.select(tag) }
     })
+    .onChange(of:store.requestedProcessingPrivacy) { _, requested in
+      if requested { stopVoiceForNavigation();sheet = .privacy;store.requestedProcessingPrivacy=false }
+    }
     .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { item in
       switch item {
       case .capture:
@@ -502,6 +511,7 @@ struct AccountWorkspace: View {
       case .video: VideoDiarySheet(store: store)
       case .voice: LiveVoiceSheet(store: store)
       case .settings: LiveSettings(store: store)
+      case .privacy: NavigationStack { PrivacyAccountSettings(store: store) }
       case .trash: RecordTrashSheet(store: store)
       case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID)
       case .conversationAgents:
@@ -555,7 +565,7 @@ struct AccountWorkspace: View {
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
   }
   var body: some View {
-    workspacePresentation.task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.config?.voice?.liveCaptions == true) }
+    workspacePresentation.task(id: store.voiceCaptionContextKey) { voiceCapture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
     .onChange(of: tab) { _, next in stopVoiceForNavigation(); store.setChatVoiceActive(next == 1 && scenePhase == .active); controls.restoreDock?.cancel(); restoreControls() }
     .onChange(of: sheet) { _, next in if next != nil { stopVoiceForNavigation() } }
     .onChange(of: systemCapture.route?.id) { _, _ in consumePendingEntry() }

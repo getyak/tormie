@@ -25,9 +25,18 @@ struct WatchBinding: Codable, Equatable, Sendable {
   let approvedAt: Date
   var expiresAt: Date
   var liveTextAllowed: Bool
+  static let currentLiveTextPolicyVersion = 1
+  var liveTextPolicyVersion: Int?
+  var isLiveTextAuthorized: Bool { liveTextAllowed && liveTextPolicyVersion == Self.currentLiveTextPolicyVersion }
+  func allowsLiveText(for capture: WatchCaptureManifest?) -> Bool {
+    guard isLiveTextAuthorized else { return false }
+    guard let capture else { return true }
+    return capture.liveText && !capture.wasRecovered && capture.binding == self
+  }
   init(id: UUID, account: SystemCaptureAccount, generation: UUID, approvedAt: Date = Date(), liveTextAllowed: Bool = false) {
     self.id = id; self.account = account; self.generation = generation; self.approvedAt = approvedAt
     expiresAt = approvedAt.addingTimeInterval(Self.offlineLifetime); self.liveTextAllowed = liveTextAllowed
+    liveTextPolicyVersion = Self.currentLiveTextPolicyVersion
   }
   func isValid(at now: Date = Date()) -> Bool {
     (try? SystemCaptureAccount(origin: account.origin, userID: account.userID)) == account &&
