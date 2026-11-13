@@ -80,3 +80,14 @@ test('unified setup supports exact Skill versions, bounded resource reads and ex
  assert.equal(f.calls.length,5);
  for(const path of ['/messages?version=2','/skills/'+id+'?version=0','/skills/'+id+'?version=1&version=2','/capability-migrations/commands'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
 });
+
+test('privacy inspection and explicit permission save cross the owner-pinned Mac bridge', async()=>{
+ const f=fixture();await handleAccountAPI({...f,path:'/privacy',method:'GET'});
+ const body={ai_processing:true,voice_transcription:false,disclosure_version:'synthetic-current-disclosure'};
+ await handleAccountAPI({...f,path:'/privacy',method:'PUT',body});
+ assert.equal(f.calls[0].path,'privacy');assert.equal(f.calls[0].options.method,'GET');assert.deepEqual(f.calls[1].options.body,body);
+ assert.equal(f.calls.length,2,'reading does not implicitly enable either permission');
+ await assert.rejects(handleAccountAPI({...f,epoch:6,path:'/privacy',method:'PUT',body}));
+ await assert.rejects(handleAccountAPI({...f,path:'/privacy',method:'POST',body}));
+ await assert.rejects(handleAccountAPI({...f,path:'/privacy',method:'DELETE'}));
+});
