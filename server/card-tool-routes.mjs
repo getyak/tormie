@@ -66,6 +66,7 @@ export class CardToolRoutes {
       if (previous.generation !== input.expected_generation) fail(409, 'card_policy_conflict', 'Card access changed. Review its current grant before saving.');
       const generation = previous.generation + 1;
       this.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET generation=excluded.generation,policy=excluded.policy,updated_at=excluded.updated_at').run(user, agent, generation, JSON.stringify(policy), new Date().toISOString());
+      this.capabilities?.legacyOverride(user,agent,'tormie-cards');
       return { ...policy, generation };
     });
   }
@@ -77,7 +78,7 @@ export class CardToolRoutes {
   toolPolicy(user, agent, name, frozen) {
     const current = this.currentPolicy(user, agent, frozen);
     const definition = definitionFor(name);
-    if (!definition || !current.enabled || !frozen.enabled || !current.tools.includes(name) || !frozen.tools.includes(name) || (name === WRITE_TOOL && (!current.allow_collection_save || !frozen.allow_collection_save))) fail(403, 'card_tool_denied', 'This Agent has no grant for that card tool.');
+    if (!definition || this.capabilities&&!this.capabilities.allowsTool(user,agent,'tormie-cards',name,schemaHash(definition)) || !current.enabled || !frozen.enabled || !current.tools.includes(name) || !frozen.tools.includes(name) || (name === WRITE_TOOL && (!current.allow_collection_save || !frozen.allow_collection_save))) fail(403, 'card_tool_denied', 'This Agent has no grant for that card tool.');
     const scope = frozen.current_sources === true && current.scope.kind === 'selected' && current.scope.refs.length === 0 ? frozen.scope : current.scope;
     return { enabled: true, auto_approved: name !== WRITE_TOOL, generation: current.generation, schema_hash: schemaHash(definition), scope };
   }
@@ -138,19 +139,19 @@ export class CardToolRoutes {
     }).filter(({ definition, score }) => score && current.tools.includes(definition.name) && frozen.tools.includes(definition.name) && (definition.name !== WRITE_TOOL || current.allow_collection_save && frozen.allow_collection_save))
       .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, limit).map(({ definition }) => ({ ...definition, function_name: definition.name, connection_id: CARD_CONNECTION_ID, service: 'Tormie cards', generation: current.generation, schema_hash: schemaHash(definition) }));
   }
-  narrowedScope(user, granted, requested) {
-    if (requested === undefined) return this.scope(user, granted);
-    const scope = this.scope(user, requested);
+  narrowedScope(user, granted, requested, options) {
+    if (requested === undefined) return this.scope(user, granted, options);
+    const scope = this.scope(user, requested, options);
     if (granted.kind === 'library') return scope;
     if (scope.kind !== 'selected' || scope.refs.some(ref => !granted.refs.some(allowed => allowed.record_id === ref.record_id && allowed.version === ref.version))) fail(403, 'card_scope_denied', 'A call can only narrow the Agent’s saved card scope.');
     return scope;
   }
-  async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, frozen, expected_generation, expected_schema_hash, scope, key, runId, approved = false, signal }) {
+  async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, frozen, expected_generation, expected_schema_hash, scope, key, runId, approved = false, signal, excludedSources = [] }) {
     const policy = this.toolPolicy(user, agent, name, frozen);
     if (expected_generation !== undefined && expected_generation !== policy.generation || expected_schema_hash !== undefined && expected_schema_hash !== policy.schema_hash) fail(409, 'tool_permission_changed', 'The card tool grant or schema changed.');
     if (name === WRITE_TOOL && approved !== true) fail(403, 'card_approval_required', 'Review this exact collection save before approving it.');
-    const authorizedScope = { ...this.narrowedScope(user, policy.scope, scope), agent_id: agent, policy_generation: policy.generation };
-    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: cardToolBudget(name), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal });
+    const authorizedScope = { ...this.narrowedScope(user, policy.scope, scope,{validateSources:name!=='tormie_notes_stats'}), agent_id: agent, policy_generation: policy.generation };
+    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: cardToolBudget(name), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources });
     this.toolPolicy(user, agent, name, frozen);
     return result;
   }
@@ -189,11 +190,11 @@ export class CardToolRoutes {
       // login/session credential to an Agent. Scoped MCP tokens already grant
       // owned source reads; their local allowlist is checked separately.
       if (session.kind !== 'api' && input.scope === undefined) fail(403, 'card_scope_required', 'The host must supply the selected card access scope.');
-      const scope = this.scope(user, input.scope ?? { kind: 'library' });
-      result = await this.executor.execute(user, input.name, input.arguments ?? {}, { scope, budget: cardToolBudget(input.name), key: key(request), allowCollectionSave: saving && input.approved === true });
+      const scope = this.scope(user, input.scope ?? { kind: 'library' },{validateSources:input.name!=='tormie_notes_stats'});
+      result = await this.executor.execute(user, input.name, input.arguments ?? {}, { scope, budget: cardToolBudget(input.name), key: key(request), allowCollectionSave: saving && input.approved === true, excludedSources:input.excluded_sources??[] });
     } else {
       const frozen = this.snapshot(user, agent);
-      result = await this.invokeTool({ user, agent, name: input.name, arguments: input.arguments, frozen, scope: input.scope, key: key(request), approved: saving && input.approved === true });
+      result = await this.invokeTool({ user, agent, name: input.name, arguments: input.arguments, frozen, scope: input.scope, key: key(request), approved: saving && input.approved === true,excludedSources:input.excluded_sources??[] });
     }
     json(response, 200, { result }); return true;
   }

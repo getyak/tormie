@@ -227,3 +227,5 @@ test('check lease and abort are honored before network and after asynchronous re
     assert.equal(String(url),'https://oauth2.googleapis.com/token');revoked=true;return json({access_token:'synthetic-new',expires_in:3600,scope});
   }}),/lease revoked/);
 });
+
+test('confirmed Gmail action receipt precedes postresponse revocation without releasing its result',async()=>{let active=true,confirmed=0;await assert.rejects(provider.gmailCall({...base(),name:'gmail_send_message',arguments:compose,check:()=>{if(!active)throw Object.assign(new Error('Synthetic lease revoked'),{code:'synthetic_revoked'});},fetchImpl:async()=>{active=false;return json({id:'syntheticconfirmedmessage'});},on_confirmed:value=>{confirmed++;assert.equal(value.data.id,'syntheticconfirmedmessage');assert.equal(value.data.status,'sent');}}),error=>error.code==='synthetic_revoked');assert.equal(confirmed,1);});

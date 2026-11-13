@@ -19,6 +19,11 @@ export function contextAllows(context,sources=[],history=[]) {
   ref.version===excluded.version&&(!ref.coordinate||ref.coordinate===excluded.coordinate))) &&
   !history.some(ref=>context?.excluded_conversations?.includes(ref.conversation_id));
 }
+export function mergeCapabilityEvidence(input,addition={}){
+ const previous=input.capability_evidence||{},result={};
+ for(const kind of ['skills','tools','sources']){result[kind]=unique([...(previous[kind]||[]),...(addition?.[kind]||[])]);if(result[kind].length>256)fail(413,'capability_evidence_limit','This reply reached its capability provenance budget. Start a fresh bounded request.');}
+ input.capability_evidence=result;return result;
+}
 export const messageReference=(m)=>({location:'account',conversation_id:m.conversation_id,message_id:m.id,message_hash:digest(m.text)});
 export class ConversationEvidence {
  constructor(store,agents){this.store=store;this.agents=agents;}
@@ -80,7 +85,58 @@ export class ConversationEvidence {
   if(evidence.state!=='eligible')fail(409,'reply_unavailable','The selected reply or its evidence is unavailable. Review the original message.');
   return {target_id:id,evidence};
  }
- inspect(user,message,scopes=historyScopes,context){
+ capabilityManifest(run){return run.capability_manifest||run.remote_tool_grant?.capability_manifest;}
+ directCapabilityUse(user,run){
+  if(run.capability_evidence?.skills?.length||run.capability_evidence?.tools?.length)return true;
+  if(run.tool_state?.turns?.some(turn=>turn.tool_calls?.some(call=>['tormie_skill_read','tormie_skills_list','search_tools'].includes(call.function?.name))))return true;
+  const manifest=this.capabilityManifest(run);
+  if(run.tool_state?.requests?.some(req=>req.status==='complete'&&(manifest||req.connection_id!=='tormie_conversations'&&!(req.connection_id==='tormie_cards'&&Array.isArray(run.card_record_sources)))))return true;
+  if(run.remote_task_id&&this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_agent_tool_calls'").get()){
+   const calls=this.store.db.prepare("SELECT name FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND status='complete'").all(user,run.remote_task_id);
+   if(calls.some(call=>manifest||['tormie_skill_read','tormie_skills_list'].includes(call.name)))return true;
+  }
+  return false;
+ }
+ capabilityAuthorityAllows(user,run,context){
+  const manifest=this.capabilityManifest(run),recipient=context?.agent_id||context?.capability_manifest?.agent_id;
+  if(!manifest||!this.capabilities||!recipient||recipient!==manifest.agent_id)return false;
+  try{
+   const live=this.capabilities.assertCurrent(user,manifest.agent_id,manifest);
+   if(context.capability_manifest)this.capabilities.assertCurrent(user,recipient,context.capability_manifest);
+   const used=run.capability_evidence?.skills?.length?run.capability_evidence.skills:run.tool_state?.turns?.some(turn=>turn.tool_calls?.some(call=>['tormie_skill_read','tormie_skills_list'].includes(call.function?.name)))?manifest.skills||[]:[];
+   if(used.some(skill=>!live.skills.some(current=>current.id===skill.id&&current.version===skill.version&&current.hash===skill.hash&&current.ready!==false)))return false;
+   for(const tool of run.capability_evidence?.tools||[]){const id=tool.connection_id==='tormie_cards'?'tormie-cards':tool.connection_id==='tormie_conversations'?'account-conversations':tool.connection_id;if(['tormie-agents','tormie-web'].includes(id))continue;const connection=live.connections.find(c=>c.id===id&&c.status==='connected');if(!connection?.tools.some(current=>current.name===tool.name&&(!tool.schema_hash||current.schemaHash===tool.schema_hash)))return false;}
+   return true;
+  }catch{return false;}
+ }
+ validateCapabilitySources(user,refs=[],scopes=historyScopes,context,proof){
+  if(!Array.isArray(refs)||refs.length>256)fail(409,'conversation_evidence_changed','Capability provenance exceeds its supported boundary.');
+  for(const ref of refs){
+   const message=ref?.location==='account'&&typeof ref.message_id==='string'?this.message(user,ref.message_id):null;
+   if(!message||message.conversation_id!==ref.conversation_id||digest(message.text)!==ref.message_hash||this.inspect(user,message,scopes,context,proof).state!=='eligible')fail(409,'conversation_evidence_changed','The selected Skill/tool-derived conversation evidence is no longer authorized.');
+  }
+  return true;
+ }
+ legacyCapabilitySources(user,message,scopes,context,proof){
+  const candidates=this.store.db.prepare(`SELECT r.input,m.id FROM runs r JOIN messages m ON m.user_id=r.user_id AND m.id=r.message_id AND m.conversation_id=r.conversation_id
+   WHERE r.user_id=? AND r.conversation_id=? AND r.status='complete' AND m.rowid<(SELECT rowid FROM messages WHERE user_id=? AND id=?)
+   AND (json_array_length(r.input,'$.capability_evidence.skills')>0 OR json_array_length(r.input,'$.capability_evidence.tools')>0 OR json_array_length(r.input,'$.capability_evidence.sources')>0 OR json_array_length(r.input,'$.tool_state.turns')>0 OR json_array_length(r.input,'$.tool_state.requests')>0 OR json_extract(r.input,'$.remote_task_id') IS NOT NULL)
+   ORDER BY m.rowid DESC LIMIT 129`).all(user,message.conversation_id,user,message.id);
+  if(candidates.length>128)return null;
+  const sources=[];
+  for(const candidate of candidates){const prior=JSON.parse(candidate.input);if(!this.directCapabilityUse(user,prior)&&!prior.capability_evidence?.sources?.length)continue;const evidence=this.inspect(user,this.message(user,candidate.id),scopes,context,proof);if(evidence.state!=='eligible')return null;sources.push(...(evidence.capability_evidence?.sources||[]));}
+  return unique(sources);
+ }
+ inspect(user,message,scopes=historyScopes,context,proof){
+  proof ||= {visiting:new Set(),cache:new Map(),remaining:256};
+  if(!message?.id||proof.visiting.has(message.id))return {state:'ineligible'};
+  if(proof.cache.has(message.id))return proof.cache.get(message.id);
+  if(proof.remaining--<=0)return {state:'ineligible'};
+  proof.visiting.add(message.id);
+  try{const result=this.inspectOwned(user,message,scopes,context,proof);proof.cache.set(message.id,result);return result;}
+  finally{proof.visiting.delete(message.id);}
+ }
+ inspectOwned(user,message,scopes=historyScopes,context,proof){
   const unavailable={state:'ineligible'};
   if(!scopes.includes('messages:read'))return {state:'scope_required'};
   if(!message||typeof message.id!=='string')return {state:'unavailable'};
@@ -93,6 +149,11 @@ export class ConversationEvidence {
   const reply=message.role==='user'&&this.store.db.prepare('SELECT evidence FROM message_replies WHERE user_id=? AND message_id=?').get(user,message.id);
   const basis=reply?JSON.parse(reply.evidence):null;
   const mem=basis?.memory||run.memory_manifest||[],history=basis?.history||run.conversation_sources||[];
+  const capabilitySources=[...(basis?.capability_evidence?.sources||run.capability_evidence?.sources||[])];
+  const direct=message.role==='assistant'&&this.directCapabilityUse(user,run);
+  if(direct&&!this.capabilityAuthorityAllows(user,run,context))return unavailable;
+  try{this.validateCapabilitySources(user,capabilitySources,scopes,context,proof);}catch{return unavailable;}
+  if(message.role==='assistant'&&run.capability_provenance_version!==1){const legacy=this.legacyCapabilitySources(user,message,scopes,context,proof);if(legacy===null)return unavailable;capabilitySources.push(...legacy);}
   const requiresSpace=!!(basis?.requiresSpace||mem.length||run.space_version>0||run.context_requires_space);
   // An old run cannot prove which curated items it used. Its original answer
   // stays visible, but do not reuse the text as fresh evidence.
@@ -106,7 +167,9 @@ export class ConversationEvidence {
   if(run.tool_state?.requests?.some(req=>req.status==='complete'&&req.connection_id!=='tormie_conversations'&&
     !(req.connection_id==='tormie_cards'&&Array.isArray(run.card_record_sources))))return unavailable;
   if(!this.sourcesAvailable(user,sources)||!memoryAvailable(this.agents.spaces,user,mem)||!this.checkReferences(user,history,scopes,context))return unavailable;
-  return {state:'eligible',sources,memory:mem,history,requiresSpace};
+  for(const ref of history)if(ref.message_id&&this.inspect(user,this.message(user,ref.message_id),scopes,context,proof).state!=='eligible')return unavailable;
+  const capability_evidence=direct||capabilitySources.length?{sources:unique([...capabilitySources,messageReference(message)])}:null;
+  return {state:'eligible',sources,memory:mem,history,requiresSpace,...(capability_evidence?{capability_evidence}:{})};
  }
  validate(user,refs,scopes=historyScopes,context){
   if(!scopes.includes('messages:read'))fail(403,'scope_denied','Reading conversations requires history access.');

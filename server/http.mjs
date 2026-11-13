@@ -1,3 +1,5 @@
+import {CapabilityLibrary} from './capability-library.mjs';
+import {capabilityRoute} from './capability-routes.mjs';
 import {RemoteAgentTools} from './remote-agent-tools.mjs';
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import { NativeLinkTickets } from './native-link.mjs';
@@ -69,17 +71,21 @@ export function createApplication({ config = configuration(), store = null, fetc
   const connections = createConnectionRoutes({store,agents,config,fetchImpl});
   const cardTools = new CardToolRoutes({ store, agents });
   const conversationTools=new ConversationTools(store,agents);
+  const capabilities = new CapabilityLibrary({store,agents,connections,cardTools,conversationTools});
   const agentTools = new AgentCollaboration({store,agents,config});
+  capabilities.hostCatalogs=user=>agentTools.hostCapabilities(user);
   const remoteSettings = new RemoteAgentSettings({store,agents,hosts:agentTools});
   agentTools.remoteSettings=remoteSettings;
   const webTools = new WebSearchTools({config,fetchImpl});
   const spaces = agents.spaces;
-  runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, conversationTools, agentTools, webTools });
+  runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, conversationTools, agentTools, webTools, capabilities });
   agentTools.setRuns(runs);
-  const remoteChat=new RemoteAgentChat({store,agents,hosts:agentTools,runs});
+  const remoteChat=new RemoteAgentChat({store,agents,hosts:agentTools,runs,capabilities,skills:capabilities.skills,connections});
   agentTools.remoteChat=remoteChat;
-  const remoteAgentTools=new RemoteAgentTools({store,remoteChat,cardTools,agentTools,runs});
+  capabilities.remoteContacts=user=>remoteChat.list(user);
+  const remoteAgentTools=new RemoteAgentTools({store,remoteChat,cardTools,agentTools,runs,capabilities,skills:capabilities.skills,connections});
   remoteChat.tools=remoteAgentTools;
+  runs.remoteTools=remoteAgentTools;
   const tasks = new AgentTaskService({store,runs});
   const discoverSharedSignIn = !config.public_url && config.shared_service_url ? sharedSignIn(config.shared_service_url, fetchImpl) : null;
   // Warm only the public configuration while the local preview starts.
@@ -200,7 +206,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { unified_capabilities: true, portable_skills: true, workspace_setup: true, note_stats: true, conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -270,6 +276,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     renew();
     const user = session.user_id;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
+    if(await capabilityRoute(capabilities,request,response,{path,method,session,json,data,url,reauth:()=>store.authenticate(supplied)}))return;
     if(await conversationTools.handle(request,response,{path,method,session,json,data,key,cardTools,reauth:()=>store.authenticate(supplied)}))return;
     if(await cardTools.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if(await connections.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
@@ -576,7 +583,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
-        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input));
+        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin));
         return json(response,201,result);
       }
       const result = store.receipt(user, 'messages:withrun', key(request), input, () => {
@@ -592,7 +599,7 @@ export function createApplication({ config = configuration(), store = null, fetc
         if(Object.hasOwn(input,'context_revision'))contexts.checkRevision(input.context_revision,contexts.state(user,conversation.id).revision);
         if(conversation.anchor||conversation.sources?.length)scope(session,'records:read');
         const sources=contexts.sendSources(user,conversation,input.sources);
-        const reply=input.reply_to_message_id?conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,session.kind==='api'?session.scopes:undefined,contexts.state(user,conversation.id)):null;
+        const reply=input.reply_to_message_id?conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,session.kind==='api'?session.scopes:undefined,{...contexts.state(user,conversation.id),agent_id:agent.id,capability_manifest:capabilities.resolve(user,agent.id)}):null;
         const message=store.insertMessage(user,{...input,sources,conversation_id:conversation.id},'user',reply);
         const signedIn=session.kind==='session';
         const canReadSources=signedIn||session.scopes.includes('records:read');
@@ -689,7 +696,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     }
   };
   let closed = false;
-  return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,trashCleanup,
+  return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, capabilities, connections, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,trashCleanup,
     async close() {
       if (closed) return; closed = true; trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
       try { await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }

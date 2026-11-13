@@ -82,14 +82,16 @@ async function request(url, init, options, sideEffect = false) {
   // provider redirects are followed. No request, including 401, is retried.
   if (url !== OAUTH && !url.startsWith(GMAIL + '/')) throw new Error('Invalid Gmail endpoint');
   await guard(options);
-  let result;
+  let result,confirmed=false;
   try {
     const signal = AbortSignal.any([AbortSignal.timeout(15000), ...(options.signal ? [options.signal] : [])]);
     result = await responseJSON(await (options.fetchImpl ?? fetch)(url, { ...init, redirect: 'error', signal }));
+    if(sideEffect&&options.onConfirmedResponse){options.onConfirmedResponse(result);confirmed=true;}
     // A revoked lease after a mail POST cannot establish that Gmail had no
     // effect. Keep this post-dispatch guard inside the uncertainty boundary.
     if (sideEffect) await guard(options);
-  } catch {
+  } catch (error) {
+    if(confirmed)throw error;
     if (sideEffect) fail(502, 'gmail_call_uncertain', 'This mail action may have reached Gmail. Inspect Gmail before approving another action.');
     fail(502, 'gmail_provider_failed', 'Gmail could not complete this request. Reconnect if access was revoked.');
   }
@@ -227,7 +229,11 @@ export async function gmailCall(options) {
   if (name === 'gmail_read_thread') return external(threadData(await request(GMAIL + '/threads/' + args.thread_id + '?format=full', { headers }, options)));
   const message = { raw, ...(review.thread_id ? { threadId: review.thread_id } : {}) };
   const draft = name === 'gmail_create_draft';
-  const result = await request(GMAIL + (draft ? '/drafts' : '/messages/send'), { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(draft ? { message } : message) }, options, true);
-  if (!resourceID(result.id) || (draft && !resourceID(result.message?.id))) fail(502, 'gmail_call_uncertain', 'Gmail may have completed this mail action but did not return an inspectable result. Inspect Gmail before another action.');
-  return external({ id: result.id, status: draft ? 'draft_created' : 'sent', ...(draft ? { message_id: result.message.id } : {}), ...((draft ? result.message.threadId : result.threadId) ? { thread_id: draft ? result.message.threadId : result.threadId } : {}) });
+  const confirmedResult=result=>{
+    if (!resourceID(result.id) || (draft && !resourceID(result.message?.id))) fail(502, 'gmail_call_uncertain', 'Gmail may have completed this mail action but did not return an inspectable result. Inspect Gmail before another action.');
+    return external({ id: result.id, status: draft ? 'draft_created' : 'sent', ...(draft ? { message_id: result.message.id } : {}), ...((draft ? result.message.threadId : result.threadId) ? { thread_id: draft ? result.message.threadId : result.threadId } : {}) });
+  };
+  const requestOptions=typeof options.on_confirmed==='function'?{...options,onConfirmedResponse:result=>options.on_confirmed(confirmedResult(result))}:options;
+  const result = await request(GMAIL + (draft ? '/drafts' : '/messages/send'), { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(draft ? { message } : message) }, requestOptions, true);
+  return confirmedResult(result);
 }

@@ -32,13 +32,14 @@ export class ConversationTools {
    if(generation!==input.expected_generation)fail(409,'tool_permission_changed','History access changed. Reload its grant.');
    const policy={enabled:input.enabled,tools:[...new Set(tools)],auto_approved_tools:[...new Set(auto_approved_tools)]};
    this.db.prepare('INSERT INTO agent_conversation_tool_policies VALUES(?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET generation=excluded.generation,policy=excluded.policy').run(user,agent,generation+1,JSON.stringify(policy));
+   this.capabilities?.legacyOverride(user,agent,'account-conversations');
    return {...policy,generation:generation+1};
   });
  }
  toolPolicy(user,agent,name,frozen){
   const live=this.snapshot(user,agent);
   if(!frozen||live.generation!==frozen.generation)fail(409,'tool_permission_changed','Conversation access changed. Start a new request.');
-  if(!live.enabled||!frozen.enabled||!live.tools.includes(name)||!frozen.tools.includes(name))fail(403,'history_tool_denied','This Agent does not have this history tool.');
+  if(this.capabilities&&!this.capabilities.allowsTool(user,agent,'account-conversations',name)||!live.enabled||!frozen.enabled||!live.tools.includes(name)||!frozen.tools.includes(name))fail(403,'history_tool_denied','This Agent does not have this history tool.');
   return {enabled:true,auto_approved:live.auto_approved_tools.includes(name)&&frozen.auto_approved_tools.includes(name),generation:live.generation,schema_hash:digest(JSON.stringify(conversationDefinitions.find(d=>d.name===name).inputSchema))};
  }
  searchTools(user,agent,query,limit,frozen){

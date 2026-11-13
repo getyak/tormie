@@ -1,3 +1,4 @@
+import {hostCapabilityCatalog,hostCapabilityDescriptors} from './host-capability-catalog.mjs';
 import { randomUUID } from 'node:crypto';
 import { fail, sha, validateID } from './store.mjs';
 import { safeRemoteSettings } from './remote-agent-settings.mjs';
@@ -71,6 +72,7 @@ export class AgentCollaboration {
       CREATE INDEX IF NOT EXISTS collaboration_tasks_parent ON agent_delegations(parent_run_id);`);
     const columns = new Set(store.db.prepare('PRAGMA table_info(agent_delegations)').all().map(item => item.name));
     if(!store.db.prepare('PRAGMA table_info(collaboration_hosts)').all().some(item=>item.name==='installation_id'))store.db.exec('ALTER TABLE collaboration_hosts ADD COLUMN installation_id TEXT');
+    if(!store.db.prepare('PRAGMA table_info(collaboration_hosts)').all().some(item=>item.name==='capability_catalog'))store.db.exec('ALTER TABLE collaboration_hosts ADD COLUMN capability_catalog TEXT');
     for (const column of ['stop_requested', 'stop_acknowledged']) if (!columns.has(column)) store.db.exec(`ALTER TABLE agent_delegations ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
     // An earlier build could already have resumed the parent while its Mac was
     // still executing. Restore only unacknowledged, unconfirmed claimed work.
@@ -111,25 +113,27 @@ export class AgentCollaboration {
   }
   registerHost(user, sessionHash, input) {
     this.session(user, sessionHash);
-    if (!object(input) || Object.keys(input).some(key => !['host_id', 'installation_id', 'name', 'agents'].includes(key))) fail(400, 'invalid_host', 'Register an explicit Mac identity and its local Agents.');
+    if (!object(input) || Object.keys(input).some(key => !['host_id', 'installation_id', 'name', 'agents','capability_catalog'].includes(key))) fail(400, 'invalid_host', 'Register an explicit Mac identity and its local Agents.');
     const installation=validateID(input.installation_id||input.host_id);
     validateID(input.host_id); const name = safeText(text(input.name, 120, 'Mac name')), contacts = this.contacts(input.agents);
     const previous = this.store.db.prepare('SELECT * FROM collaboration_hosts WHERE id=?').get(input.host_id);
     if (previous && previous.user_id !== user) fail(404, 'not_found', 'This Mac identity is unavailable.');
     if (previous?.revoked) fail(403, 'host_revoked', 'This Mac binding was explicitly revoked. Re-enable hosting deliberately before registering another binding.');
     if (previous && previous.session_hash !== sessionHash) fail(403, 'host_session_mismatch', 'Register a new Mac identity for this sign-in.');
+    const catalog=input.capability_catalog===undefined?previous?.capability_catalog??null:JSON.stringify(hostCapabilityCatalog(input.capability_catalog,previous?.capability_catalog?JSON.parse(previous.capability_catalog):undefined));
     // A new sign-in replaces only this installation's transport lease. Contact
     // identity and conversation history remain stable within the same account.
     this.store.db.prepare('UPDATE collaboration_hosts SET revoked=1 WHERE user_id=? AND installation_id=? AND id<>?').run(user,installation,input.host_id);
     this.store.db.prepare('INSERT INTO collaboration_hosts(id,user_id,session_hash,name,agents,last_seen_at,revoked) VALUES(?,?,?,?,?,?,0) ON CONFLICT(id) DO UPDATE SET name=excluded.name,agents=excluded.agents,last_seen_at=excluded.last_seen_at,revoked=0').run(input.host_id, user, sessionHash, name, JSON.stringify(contacts), this.now());
-    this.store.db.prepare('UPDATE collaboration_hosts SET installation_id=? WHERE id=?').run(installation,input.host_id);
+    this.store.db.prepare('UPDATE collaboration_hosts SET installation_id=?,capability_catalog=? WHERE id=?').run(installation,catalog,input.host_id);
     return { host: this.hostView(this.host(user, sessionHash, input.host_id)) };
   }
   heartbeatHost(user, sessionHash, hostID, payload = {}) {
     const row = this.host(user, sessionHash, hostID);
-    if (!object(payload) || Object.keys(payload).some(key => key !== 'agents')) fail(400, 'invalid_host', 'Use a bounded Mac heartbeat.');
+    if (!object(payload) || Object.keys(payload).some(key => !['agents','capability_catalog'].includes(key))) fail(400, 'invalid_host', 'Use a bounded Mac heartbeat.');
     const contacts = payload.agents === undefined ? JSON.parse(row.agents) : this.contacts(payload.agents);
-    this.store.db.prepare('UPDATE collaboration_hosts SET agents=?,last_seen_at=? WHERE id=? AND user_id=?').run(JSON.stringify(contacts), this.now(), hostID, user);
+    const catalog=payload.capability_catalog===undefined?row.capability_catalog:JSON.stringify(hostCapabilityCatalog(payload.capability_catalog,row.capability_catalog?JSON.parse(row.capability_catalog):undefined));
+    this.store.db.prepare('UPDATE collaboration_hosts SET agents=?,last_seen_at=?,capability_catalog=? WHERE id=? AND user_id=?').run(JSON.stringify(contacts),this.now(),catalog,hostID,user);
     this.reconcile();
     const cancel_task_ids = this.store.db.prepare("SELECT t.id FROM agent_delegations t JOIN collaboration_hosts h ON h.id=json_extract(t.target,'$.host_id') WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status='cancel_requested' OR t.stop_requested=1)").all(user, this.installation(user,hostID)).map(item => item.id);
     return { host: this.hostView(this.host(user, sessionHash, hostID)), cancel_task_ids };
@@ -154,6 +158,16 @@ export class AgentCollaboration {
       });
     });
     return [...cloud, ...local];
+  }
+  hostCapabilities(user) {
+    const installations=new Set(),result=[];
+    for(const row of this.store.db.prepare('SELECT * FROM collaboration_hosts WHERE user_id=? ORDER BY revoked,last_seen_at DESC,rowid DESC').all(user)){
+      const installation=row.installation_id||row.id;if(installations.has(installation))continue;installations.add(installation);
+      if(!row.capability_catalog)continue;
+      const host=this.hostView(row);
+      result.push(...hostCapabilityDescriptors({user,installation,host,hostStatus:host.status,catalog:JSON.parse(row.capability_catalog)}));
+    }
+    return result;
   }
   listAgents(user, originAgent = 'tormie') { return this.list(user, originAgent).filter(item=>item.location!=='mac'||item.kind==='pi'); }
   installation(user,id){const row=this.store.db.prepare('SELECT installation_id FROM collaboration_hosts WHERE user_id=? AND id=?').get(user,id);return row?.installation_id||id;}
