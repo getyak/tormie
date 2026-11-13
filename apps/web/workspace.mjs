@@ -20,6 +20,7 @@ import { noteDocument, conversationDocument } from './share-core.mjs';
 import { openShareStudio } from './share-studio.mjs';
 import { mountOnboarding } from './workspace-onboarding.mjs';
 import { createConnections } from './workspace-connections.mjs';
+import {createCapabilitySettings} from './capability-settings.mjs';
 import { createChatTools } from './workspace-chat-tools.mjs';
 import { mountAssistantChat } from './assistant-ui.generated.mjs';
 import { mountChatAttachments } from './workspace-chat-attachments.mjs';
@@ -633,7 +634,7 @@ async function attachWorkspaceCapabilities(epoch) {
     chatTools.replace(state.chatToolRuns || []);
     if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || state.onboarding?.status === 'active' || !!$('#chatToolEvents').children.length;
   }
-  if (state.config.capabilities?.mcp_connections && !connections) connections = createConnections({ request, dialog, sharedAdvertised: () => state.config.capabilities?.shared_connections === true, getDialogRevision: () => dialogRevision, isCurrent });
+  if (state.config.capabilities?.mcp_connections && !connections) connections = state.config.capabilities?.unified_capabilities?createCapabilitySettings({request,getIdentity:()=>isCurrent()?{userId:state.user?.id,epoch:state.epoch}:null}):createConnections({ request, dialog, sharedAdvertised: () => state.config.capabilities?.shared_connections === true, getDialogRevision: () => dialogRevision, isCurrent });
   if (!state.config.capabilities?.onboarding) return;
   if (session.pending) return session.pending;
   session.pending = (async () => {

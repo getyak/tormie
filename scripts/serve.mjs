@@ -13,6 +13,7 @@ const desktopFiles=['record-trash.mjs','record-trash.css','voice-player.mjs','vo
 webFiles.push('assistant-ui.generated.mjs', 'workspace-chat-attachments.mjs');
 webFiles.push('card-citations.mjs', 'card-citations.css', 'card-citation-read.mjs', 'insight-sources.mjs');
 webFiles.push('chat-keyboard.mjs');
+webFiles.push('capability-settings.mjs','capability-settings.css');
 const routes = new Map(webFiles.map(name => ['/' + name, resolve(root, 'apps/web', name)]));
 for (const name of ['share-core.mjs', 'share-studio.mjs']) routes.set('/' + name, resolve(root, 'apps/web', name));
 routes.set('/design/workspace-sharing.css', resolve(root, 'design/workspace-sharing.css'));

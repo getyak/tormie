@@ -61,6 +61,9 @@ struct ServiceConfig: Decodable, Sendable {
     var messageReactions: Bool? = nil
     var onboarding: Bool? = nil
     var mcpConnections: Bool? = nil
+    var unifiedCapabilities: Bool? = nil
+    var portableSkills: Bool? = nil
+    var workspaceSetup: Bool? = nil
     var chatTools: Bool? = nil
     var sharedAgentConversation: Bool? = nil
     var recordTrash: Bool? = nil

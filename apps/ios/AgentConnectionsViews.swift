@@ -12,6 +12,18 @@ struct AgentConnectionsSheet:View {
 struct AgentConnectionsView:View {
  let store:WorkspaceStore
  var agentID="tormie"
+ var body:some View {
+  if store.config?.capabilities.unifiedCapabilities==true{CapabilitySettingsView(store:store,agentID:agentID)}else{LegacyAgentConnectionsView(store:store,agentID:agentID)}
+ }
+}
+struct AccountConnectionsLibraryView:View {
+ let store:WorkspaceStore
+ var body:some View{LegacyAgentConnectionsView(store:store,accountLibrary:true)}
+}
+struct LegacyAgentConnectionsView:View {
+ let store:WorkspaceStore
+ var agentID="tormie"
+ var accountLibrary=false
  @State private var model=AgentConnectionsModel()
  @State private var adding=false
  @State private var selectedPreset:MCPConnectionPreset?
@@ -20,7 +32,7 @@ struct AgentConnectionsView:View {
  var body:some View {
   List {
    Section {
-    Text("Connect a remote service to this agent. Connecting discovers tools; it does not read your history or run them.").font(.subheadline).foregroundStyle(.secondary)
+    Text(accountLibrary ? "Connect once to your account, then choose exact tools in Connections & Skills. Connecting discovers tools; it does not enable Agent access or run tools.":"Connect a remote service to this agent. Connecting discovers tools; it does not read your history or run them.").font(.subheadline).foregroundStyle(.secondary)
     Button("Add remote MCP server",systemImage:"plus"){adding=true}.accessibilityIdentifier("mcp-add")
    }
    if !model.presets.isEmpty {
@@ -40,7 +52,7 @@ struct AgentConnectionsView:View {
    ForEach(model.connections){connection in
     Section {
      VStack(alignment:.leading,spacing:6){Text(connection.name).font(.headline);Text(connection.url).font(.caption).foregroundStyle(.secondary).textSelection(.enabled);Label(connection.isEnabled ? connection.statusLabel:"Disabled in Chat",systemImage:connection.isConnected ? "checkmark.circle":"exclamationmark.circle").font(.subheadline).foregroundStyle(connection.isConnected ? liveGreen:Color.secondary)}
-     if connection.isConnected {
+     if connection.isConnected && !accountLibrary {
       if connection.tools.isEmpty{Text("No tools are available through this grant.").font(.footnote).foregroundStyle(.secondary)}
       DisclosureGroup("Advanced tools and permissions") {
        if connection.enabled != nil{NavigationLink("Chat permissions"){MCPConnectionPermissions(model:model,connection:connection)}}
@@ -62,13 +74,13 @@ struct AgentConnectionsView:View {
     }
    }
    if !model.loading && model.connections.isEmpty && model.error==nil {Section{Text("No remote services connected. You can use Tormie without adding one.").foregroundStyle(.secondary)}}
-  }.navigationTitle("Remote services").navigationBarTitleDisplayMode(.inline)
+  }.navigationTitle(accountLibrary ? "Account connections":"Remote services").navigationBarTitleDisplayMode(.inline)
    .disabled(model.busy)
    .refreshable{await model.reload()}
    .toolbar{ToolbarItem(placement:.primaryAction){Button("Refresh",systemImage:"arrow.clockwise"){Task{await model.reload()}}.disabled(model.loading||model.busy)}}
    .sheet(isPresented:$adding){MCPConnectionForm(model:model,onAuthorization:authorize)}
    .sheet(item:$selectedPreset){preset in MCPPresetForm(model:model,preset:preset,onAuthorization:authorize)}
-   .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID)}
+   .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID,accountLibrary:accountLibrary)}
    .onChange(of:phase){_,next in if next == .active{Task{await model.reload()}}}
  }
  private func authorize(_ response:MCPConnectionResponse) {

@@ -148,7 +148,7 @@ private struct AgentSpaceWorkspace:View {
     Divider().padding(.leading,56)
     Button{editor = .prompt}label:{SpaceRowLabel(symbol:"text.alignleft",title:"Prompt",detail:"How this agent responds")}
     Divider().padding(.leading,56)
-    NavigationLink{AgentSkillList(model:model)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:"Skills",detail:"\(model.document.skills.filter(\.enabled).count) enabled · instruction-only")}
+    if store.config?.capabilities.unifiedCapabilities == true {NavigationLink{CapabilitySettingsView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:"Skills",detail:"Review selected versions and resources")}}else{NavigationLink{AgentSkillList(model:model)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:"Skills",detail:"\(model.document.skills.filter(\.enabled).count) enabled · instruction-only")}}
    }.buttonStyle(.plain).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20))
    NavigationLink{AgentSpaceVersions(model:model)}label:{HStack{Text("Space version \(model.baseline.version)");Spacer();Text("History");Image(systemName:"chevron.right").font(.caption)}}
     .font(.caption).foregroundStyle(.secondary).frame(minHeight:44)
@@ -160,19 +160,21 @@ private struct AgentSpaceWorkspace:View {
  }
  private var connections:some View {
   VStack(alignment:.leading,spacing:18) {
-   if !isRemoteSpace && store.config?.capabilities.mcpConnections == true {
+   if store.config?.capabilities.unifiedCapabilities == true {
+    NavigationLink { CapabilitySettingsView(store:store,agentID:agentID) } label: { SpaceRowLabel(symbol:"link",title:"Connections & Skills",detail:"Review effective access and customize setup") }.buttonStyle(.plain).accessibilityIdentifier("agent-capabilities")
+   }else if !isRemoteSpace && store.config?.capabilities.mcpConnections == true {
     NavigationLink { AgentConnectionsView(store: store, agentID: agentID) } label: {
       SpaceRowLabel(symbol: "link", title: "Connected services", detail: "Review remote tools and permissions")
     }.buttonStyle(.plain)
    }
-   NavigationLink {AgentNoteAccessView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"doc.text.magnifyingglass",title:"Your notes",detail:"Review this Agent’s note access and tools")}.buttonStyle(.plain).accessibilityIdentifier("agent-note-access")
+   if store.config?.capabilities.unifiedCapabilities != true {NavigationLink {AgentNoteAccessView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"doc.text.magnifyingglass",title:"Your notes",detail:"Review this Agent’s note access and tools")}.buttonStyle(.plain).accessibilityIdentifier("agent-note-access")}
    Text("Agent runtime").font(.headline)
    VStack(spacing:12) {
     LabeledContent("AI",value:model.runtime?.configured==true ? "Configured":"Not configured")
     if let runtime=model.runtime {LabeledContent("Provider",value:runtime.provider);LabeledContent("Model",value:runtime.model ?? "Not configured");LabeledContent("Behavior version",value:runtime.behaviorVersion)}
     LabeledContent("External services",value:isRemoteSpace ? "Managed on Mac":model.runtime.map{$0.externalTools ? "Configured tools available":"No external tools"} ?? "Not connected")
    }.font(.subheadline).padding(16).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:18))
-   if isRemoteSpace {Text("Tools, skills and files are managed on this Mac.").font(.footnote).foregroundStyle(.secondary)}else{
+   if store.config?.capabilities.unifiedCapabilities == true {Text("Account tools and portable Skills use the setup above. Device-local files stay on their Mac.").font(.footnote).foregroundStyle(.secondary)}else if isRemoteSpace {Text("Tools, skills and files are managed on this Mac.").font(.footnote).foregroundStyle(.secondary)}else{
    HStack{Text("Links").font(.headline);Spacer();Button("Add",systemImage:"plus"){editor = .link(AgentSpaceLink())}.accessibilityIdentifier("agent-add-link")}
    if model.document.links.isEmpty {Text("Keep useful links beside this agent. Links open only when you tap them.").font(.subheadline).foregroundStyle(.secondary)}
    ForEach(model.document.links){item in
