@@ -150,3 +150,23 @@
 #application[data-shared-navigation=true] input[type=checkbox]{accent-color:#51684c}
 #application[data-shared-navigation=true] .capture:focus-within{border-color:#83977a;box-shadow:0 0 0 1px #83977a}
 #application[data-shared-navigation=true] #captureInput:focus-visible{outline:none!important;box-shadow:none}
+
+/* Small Mac windows keep writing and saving together; search has its own row. */
+@media (max-width:600px) {
+  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] { --capture-min-height:48px; }
+  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .records-pane { padding:12px 12px 10px; scrollbar-gutter:auto; }
+  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .feed-column { gap:12px; }
+  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .capture { padding:14px 14px 10px; border-radius:12px; }
+  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .capture-footer { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; margin-top:6px; padding-top:4px; }
+  :is(.desktop-surface,#application.desktop-surface).shell .capture-footer .capture-tools { grid-column:1; grid-row:1; gap:2px; }
+  :is(.desktop-surface,#application.desktop-surface).shell .capture-footer .capture-tools button { width:28px; height:30px; color:#718068; }
+  :is(.desktop-surface,#application.desktop-surface).shell .capture-footer .capture-save { grid-column:2; grid-row:1; width:auto; min-width:48px; height:30px; min-height:30px; margin:0; padding:0 10px; font-size:12px; }
+  :is(.desktop-surface,#application.desktop-surface).shell .capture-footer #capture-routing:not(:empty) { grid-column:1 / -1; grid-row:2; }
+  :is(.desktop-surface,#application.desktop-surface).shell .capture-footer #capture-routing:has(.mention-recipients:empty) { display:none; }
+  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-position="pinned"] .capture-footer .search { grid-column:1 / -1; grid-row:auto; width:100%; max-width:none; min-width:0; height:30px; margin:0; padding:7px 0 0; border-top:1px solid #edf0e9; border-radius:0; }
+  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-position="pinned"] .capture-footer .search input { font-size:12px; }
+  :is(.desktop-surface,#application.desktop-surface).shell .record { padding:16px; border-radius:12px; }
+  :is(.desktop-surface,#application.desktop-surface).shell .record-top { margin-bottom:12px; }
+  :is(.desktop-surface,#application.desktop-surface).shell .record-scroll { margin-inline:0; padding-inline:0; }
+  :is(.desktop-surface,#application.desktop-surface).shell.quick-note .capture-footer .search { display:none; }
+}
