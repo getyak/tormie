@@ -53,6 +53,11 @@ export class TormieClient {
   }
   feedback(input, key, { sourceReadAllowed = false } = {}) { return this.request('/feedback', { method: 'POST', body: input, key, headers: { 'X-Tormie-Surface': 'mcp', 'X-Tormie-Feedback-Source-Read': sourceReadAllowed ? 'yes' : 'no' } }); }
   config() { return this.request('/config'); }
+  connectionCatalog() { return this.request('/connection-tools/catalog'); }
+  connections(agent='tormie',input={}) { return this.request('/connection-tools?'+query({agent_id:agent,...input})); }
+  proposeConnection(input,key) { return this.request('/connection-requests',{method:'POST',body:input,key}); }
+  connectionRequest(id) { return this.request('/connection-requests/'+encodeURIComponent(id)); }
+  proposeTool(input,key) { return this.request('/connection-tool-requests',{method:'POST',body:input,key}); }
   session() { return this.request('/auth/session'); }
   login(email, password) { return this.request('/auth/email/login', { method: 'POST', body: { email, password, client: 'cli' } }); }
   notes({ q, limit = 60, cursor } = {}) { return this.request(`/records?${query({ q, limit, cursor })}`); }

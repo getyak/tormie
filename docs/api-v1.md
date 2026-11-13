@@ -1,5 +1,48 @@
 # Tormie API v1 implementation contract
 
+## Agent connection setup and external tool reviews
+
+Service and scoped external Agents share the owned connection library. The
+service model loop and Pi/Codex/Claude capability bridges expose metadata-only
+catalog/list/propose/status operations when the Agent is not conversation-only.
+These operations never create a connection, authorize OAuth, or grant tools.
+
+| Route | API scope | Behavior |
+| --- | --- | --- |
+| `GET /connection-tools/catalog` | `connections:read` | Supported setup entrances and actual configured availability |
+| `GET /connection-tools?agent_id=ID&query=TEXT&offset=N&limit=N` | `connections:read` | Owned connection metadata and bounded selected tool schemas; optional `connection_id`, follow `next_offset` |
+| `POST /connection-requests` | `connections:write` | Durable setup proposal; exact `agent_id`, `preset_id` or `name`/`url`/`auth_type`; no credentials |
+| `POST /connection-tool-requests` | `connections:read`, `tools:run` | Freeze one selected tool, argument object, generation, schema and Agent grant |
+| `GET /connection-requests/:id` | `connections:read`; also `tools:run` for a call | Owner-scoped actual status and confirmed result when current authority still permits it |
+
+Both proposal routes require a stable `Idempotency-Key`; the same key and input
+reuse the saved request, and different input conflicts. Responses contain
+`request.id`, `request.status`, `request.revision`, expiry, recognizable
+requester/Agent identity and a stable `review_url`. Setup expires after 24 hours;
+call reviews expire after 10 minutes. Token/session revocation blocks pending
+requests. Credentials and Connect session tokens are absent from model/API
+proposal receipts. Default token scopes and the default MCP read allowlist do
+not include the three new scopes.
+
+The review URL opens a dedicated Tormie page that signs in, verifies the current
+account and reads the durable request. Only an active interactive owner session
+may post `/connection-requests/:id/decision`, `/connect` or `/grant`. The review
+uses expected request revisions and connection generations. Creation reuses
+`/connections`, and the person separately selects exact current tool schemas
+for the named Agent. This saves a Custom Agent setup while preserving its other
+selected connections, Skills and links; it does not change workspace defaults
+or add automatic approvals. API tokens cannot provide `approved:true` as a
+substitute for this human action.
+
+External tool proposals require an existing exact Agent tool selection. Human
+approval uses the existing session-bound durable `connection_calls` executor;
+Gmail sends retain their full-message digest confirmation. The request can be
+reopened after reload, confirmed results can be read through its status route,
+and uncertain outcomes cannot be automatically retried. Changes to the exact
+connection schema/generation, grant or Agent selection invalidate pending
+dispatch and withhold stale results. Existing service/local tool executors and
+their separately reviewed automatic grants retain their own approval policies.
+
 ## November 12 card discussions and conversation reads
 
 Use the service's advertised `conversation_contexts`, `conversation_context_management` and `conversation_tools` capabilities. Paths below are relative to `/api/v1`. The original unfiltered conversation export and the daily primary ID stay available to existing clients.

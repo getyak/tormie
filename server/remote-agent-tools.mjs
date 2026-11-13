@@ -5,6 +5,7 @@ import {capabilityToolAlias} from '../packages/capabilities/tool-alias.mjs';
 import {confirmEmailReview} from './gmail.mjs';
 import {randomUUID} from 'node:crypto';
 import {conversationDefinitions,resultReferences} from './conversation-tools.mjs';
+import {connectionManagementDefinitions,connectionManagementNames} from './connection-management.mjs';
 
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const readNames=new Set(['tormie_notes_stats','tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_eval']);
@@ -81,7 +82,7 @@ export class RemoteAgentTools{
   if(unique.size>100)fail(413,'remote_evidence_limit','This turn reached its exact-source budget. Start a new bounded question.');
   for(const ref of unique.values()){const checked=this.store.validateSources(row.user_id,[ref])[0];if(ref.source_hash&&checked.source_hash!==ref.source_hash)fail(409,'source_hash_mismatch','The inspected source version changed.');}
   this.runs.requireAllowed(input,[...unique.values()],input.conversation_sources);
-  return {tool_errors:all.filter(call=>call.status==='tool_error'||call.result&&JSON.parse(call.result)?.isError===true).length,history_results:calls.filter(call=>historyNames.has(call.name)&&resultReferences(JSON.parse(call.result)).length).length,metadata_results:calls.filter(call=>call.name==='tormie_notes_stats').length,refs:[...unique.values()],retrieved:calls.some(call=>readNames.has(call.name)||historyNames.has(call.name)),external_results:calls.filter(call=>!readNames.has(call.name)&&!historyNames.has(call.name)&&call.name!=='tormie_agents_list'&&!skillTools.some(tool=>tool.name===call.name)).length};
+  return {tool_errors:all.filter(call=>call.status==='tool_error'||call.result&&JSON.parse(call.result)?.isError===true).length,history_results:calls.filter(call=>historyNames.has(call.name)&&resultReferences(JSON.parse(call.result)).length).length,metadata_results:calls.filter(call=>call.name==='tormie_notes_stats').length,refs:[...unique.values()],retrieved:calls.some(call=>readNames.has(call.name)||historyNames.has(call.name)),external_results:calls.filter(call=>!readNames.has(call.name)&&!historyNames.has(call.name)&&call.name!=='tormie_agents_list'&&!skillTools.some(tool=>tool.name===call.name)&&!connectionManagementNames.has(call.name)).length};
  }
  discover(user,session,hostID,id,payload){
   const context=this.authorize(user,session,hostID,id,payload,['lease_id']),{row,grant}=context;
@@ -89,6 +90,7 @@ export class RemoteAgentTools{
   for(const definition of cardToolDefinitions){if(!readNames.has(definition.name)||!this.builtinAllowed(context,'tormie-cards',definition.name))continue;try{const policy=this.cardTools.toolPolicy(user,row.agent_id,definition.name,grant);tools.push({...definition,generation:policy.generation,schema_hash:policy.schema_hash});}catch(error){if(error.code!=='card_tool_denied')throw error;}}
   if(!grant.capability_manifest)tools.push(agentToolDefinitions.find(item=>item.name==='tormie_agents_list'));
   const selected=this.selected(context);tools.push(...selected.tools);
+  if(this.connectionManagement&&grant.capability_manifest?.mode!=='none')tools.push(...connectionManagementDefinitions);
   if(selected.skills.length)this.recordCapabilityEvidence(context,{skills:selected.skills.map(({id,version,hash})=>({id,version,hash}))});
   if(selected.skills.length)tools.push(...skillTools);
   const evidence=this.evidence(context);
@@ -101,6 +103,7 @@ export class RemoteAgentTools{
   let context=this.authorize(user,session,hostID,id,payload,['lease_id','call_id','name','arguments','defer_dispatch']);
   const {row,grant}=context;
   if(typeof payload.call_id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(payload.call_id)||typeof payload.name!=='string'||!object(payload.arguments)||Buffer.byteLength(JSON.stringify(payload.arguments))>24000)fail(400,'invalid_remote_tool','Use a bounded call identity, tool name and argument object.');
+  if(connectionManagementNames.has(payload.name))return this.invokeConnectionManagement(user,session,hostID,id,payload,context);
   if(this.selected(context).tools.some(tool=>tool.name===payload.name)||skillTools.some(tool=>tool.name===payload.name))return this.invokeAccount(user,session,hostID,id,payload,context);
   if((readNames.has(payload.name)&&!this.builtinAllowed(context,'tormie-cards',payload.name))||(payload.name==='tormie_agents_list'&&grant.capability_manifest)||!readNames.has(payload.name)&&payload.name!=='tormie_agents_list')fail(403,'remote_tool_denied','This remote conversation has no authority for that action.');
   const hash=sha(JSON.stringify(canonical({name:payload.name,arguments:payload.arguments}))),prior=this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND call_id=?').get(user,id,payload.call_id);
@@ -120,6 +123,20 @@ export class RemoteAgentTools{
    this.recordCapabilityEvidence(context,{name:payload.name});
    return {result,evidence_refs:this.evidence(context).refs.slice(0,20).map(({quote,...ref})=>ref)};
   }catch(error){this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='failed' WHERE user_id=? AND task_id=? AND call_id=? AND status IN ('executing','preparing_review')").run(user,id,payload.call_id);throw error;}
+ }
+ async invokeConnectionManagement(user,session,hostID,id,payload,context){
+  if(!this.connectionManagement||context.grant.capability_manifest?.mode==='none')fail(403,'remote_tool_denied','Connection setup is unavailable for this conversation.');
+  const hash=sha(JSON.stringify(canonical({name:payload.name,arguments:payload.arguments}))),prior=this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND call_id=?').get(user,id,payload.call_id);
+  if(prior){if(prior.input_hash!==hash)fail(409,'remote_tool_call_conflict','This call identity belongs to different arguments.');if(prior.status!=='complete')fail(409,'remote_tool_call_uncertain','Inspect the saved request before retrying.');return {status:'complete',result:JSON.parse(prior.result)};}
+  if(this.store.db.prepare('SELECT count(*) n FROM remote_agent_tool_calls WHERE user_id=? AND task_id=?').get(user,id).n>=12)fail(429,'remote_tool_limit','This conversation reached its bounded tool-call limit.');
+  this.store.db.prepare("INSERT INTO remote_agent_tool_calls(user_id,task_id,call_id,name,input_hash,status,result,created_at) VALUES(?,?,?,?,?,'executing',NULL,?)").run(user,id,payload.call_id,payload.name,hash,new Date().toISOString());
+  try{
+   const result=await this.connectionManagement.invokeTool({user,agent:context.row.agent_id,name:payload.name,arguments:payload.arguments,key:'remote:'+id+':'+payload.call_id,session_hash:context.input.tool_session_hash,origin:context.input.tool_origin});
+   this.authorize(user,session,hostID,id,payload,['lease_id','call_id','name','arguments','defer_dispatch']);
+   if(Buffer.byteLength(JSON.stringify(result))>24000)fail(413,'remote_tool_result_limit','Narrow the connection discovery request.');
+   this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='complete',result=? WHERE user_id=? AND task_id=? AND call_id=?").run(JSON.stringify(result),user,id,payload.call_id);
+   return {status:'complete',result};
+  }catch(error){this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='failed' WHERE user_id=? AND task_id=? AND call_id=?").run(user,id,payload.call_id);throw error;}
  }
  builtinAllowed(context,id,name){const manifest=context.grant.capability_manifest;return !manifest||manifest.mode!=='none'&&(manifest.connections||[]).some(connection=>connection.id===id&&connection.tools.some(tool=>tool.name===name));}
  policy(context,tool){

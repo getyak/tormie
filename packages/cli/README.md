@@ -27,6 +27,24 @@ For repeatable writes, pass `--idempotency-key KEY` and reuse the exact same
 input/key after a lost response. CLI writes retain their earlier optional-key
 behavior; the MCP interface requires callers to provide the key.
 
+Connection discovery is separate from record reading. `connections catalog`
+and `connections list --agent-id ID --q TEXT` require `connections:read`.
+Selected tools include their exact input schemas; follow `next_offset` using
+`--offset` to inspect more tools. `connections propose --preset-id notion
+--idempotency-key KEY` requires `connections:write` and returns a durable review
+URL. Custom endpoints use `--name`, `--url` and `--auth-type`. Enter service
+credentials only in the signed-in Tormie review page. A proposal never creates
+a connection or Agent tool grant by itself.
+
+`tools propose --connection-id UUID --name TOOL --arguments JSON
+--idempotency-key KEY` requires both `connections:read` and `tools:run` and
+accepts only a tool already selected for the chosen Agent. The account owner
+reviews the exact arguments in their browser; scoped API tokens cannot approve
+themselves. `connections status --id UUID` reads the saved status and confirmed
+result, with `tools:run` additionally required for call receipts. Lost call
+outcomes remain uncertain and are never automatically repeated. Default read
+tokens do not receive these additional scopes.
+
 ## Import and export
 
 `import flomo --input PATH` defaults to dry-run. It validates the complete ZIP

@@ -1,0 +1,43 @@
+# Customer connections through Nango
+
+GET-537. The owner requested Nango integration and working discovery, connection creation and connected-tool execution for Tormie and third-party Agents. This record separates implementation, actual synthetic OAuth/provider evidence and publication.
+
+## Delivered behavior
+
+Tormie, local Pi/Codex/Claude and leased remote Mac Agents receive four bounded setup tools: `tormie_connections_catalog`, `tormie_connections_list`, `tormie_connection_propose` and `tormie_connection_status`. A proposal creates an account-owned durable review entrance. The review identifies the requester, service and Agent; signing in and deliberately accepting creates the connection. OAuth happens in a separate browser surface. The person then reviews exact tool schemas and selects access for that Agent. New connections never silently enroll Agents or change workspace defaults.
+
+Third-party MCP and CLI/API clients use explicit `connections:read`, `connections:write` and `tools:run` scopes. Ordinary existing tokens do not gain these scopes. `tormie_tool_propose` stages one exact call to an already-selected tool. A signed-in human reviews it, and the existing durable executor owns dispatch, outcome and replay. Neither an API token nor an Agent can approve its own proposal. Confirmed results are withheld when the requester, source grant, tool schema or local scope ceiling no longer permits access.
+
+New remote OAuth connections use Nango when configured. Existing direct OAuth, bearer, public and managed connections retain their paths. Nango stores and refreshes credentials; Tormie persists only encrypted connection/session references. Full product, account, connection, generation, request, provider, endpoint and broker environment bindings are verified before reading a current access token into backend invocation memory. That token is never persisted or sent to the model. Calls use the existing DNS-pinned transport and reject redirects. The shared Nango proxy allows upstream redirects, so tool execution deliberately does not use that proxy.
+
+Disconnect immediately removes local access and queues encrypted credential/session cleanup in the same transaction. Revoked pending initiators are swept without the UI. Cleanup retries and late-grant watches survive restart and account erasure; they retain only the encrypted information needed to delete outstanding broker resources. A successful session deletion or an empty poll alone cannot prove that an earlier OAuth callback has closed. The original connection encryption key remains mandatory for startup, backup and restore while these tombstones exist.
+
+## Operator configuration
+
+Use a dedicated `tormie-mcp-generic` integration backed by Nango's `mcp-generic` provider. Configure the exact API origin, Connect UI origin, integration, environment and Tormie service key with the `TORMIE_NANGO_*` variables in [the environment example](../.env.example). Only the operator can select trusted broker origins. The key needs exactly:
+
+- `environment:connect_sessions:write`
+- `environment:connections:list`
+- `environment:connections:read`
+- `environment:connections:read_credentials`
+- `environment:connections:delete`
+
+The pinned self-hosted runtime requires `read_credentials` for current-token reads and refresh. Its public DELETE endpoint accepts only `provider_config_key`; environment authority comes from the key. Dashboard credentials, key values, Connect tokens and account-specific links stay outside Git, logs and model results. The existing Talent Signal integration/key is separate and was not modified.
+
+The observed Mac Nango API and Connect UI are private Tailnet services. Local/tailnet success does not establish public customer reachability. A production activation needs the real backend's independent broker reachability and browser authorization route; this implementation does not open a public tunnel or alter DNS.
+
+## Actual acceptance
+
+The real self-hosted Nango completed authorization-code consent against the [official MCP remote example](https://github.com/modelcontextprotocol/example-remote-server), using its explicit synthetic mock identity. SDK initialization discovered nine tools and a real `echo` call returned the supplied marker. Session and connection deletion were confirmed, exact-binding readback returned zero connections and subsequent use was denied before any target request. This proves the actual OAuth protocol and installed broker; it does not claim a personal Notion, Linear or Google grant or universal provider-side revocation.
+
+A second isolated actual Tormie service ran the complete customer flow through its own HTTP APIs and an official SDK MCP client: external discovery and proposal, human review, real Nango browser consent, successful tool discovery, exact schema grant, external call proposal/approval/result, then real configured DeepSeek `deepseek-flash` discovery, exact-call approval, execution and confirmed reply. The workspace contained zero original records. Its disposable account was erased, the connection was removed, no broker cleanup remained pending and the browser profile was removed. Synthetic-only receipts are retained outside Git.
+
+The dedicated review page was exercised in Chromium at desktop and 390px phone sizes, including sign-in, refresh, tool selection and reload continuity. Both layouts had no observed page/console errors or overflow. This is browser evidence, not native distribution or physical-device acceptance.
+
+## Regression evidence and release boundary
+
+Tests cover cross-account and cross-product bindings, original/current session revocation, stale schemas and grants, transient-secret reflection, reauthorization, authority changes, late grants, account deletion, backup/restore key preservation, external local scope ceilings and approval replay. Independent review reproduced the failed reauthorization path, incorrect public DELETE query, broker authority drift and list/shutdown lifecycle issues before their corrections.
+
+The first integrated full run reported 1,419 tests: 1,405 passed, five failed and nine skipped. Two failures exposed a deterministic provider fixture that selected the first non-search definition instead of the actual discovered counter tool; its explicit discovery contract was corrected and the real browser regression passed. Two voice fixtures used an unavailable decoder path; the unchanged tests passed when configured with the installed decoder. One existing transcript-menu click detached during that run and did not reproduce in isolation or its complete service file; it remains a recorded first-run flaky result, not a claimed product fix. Final integrated results and PR/publication state are recorded in the linked issue and PR.
+
+Source implementation, local actual acceptance, CI, merge, public service activation and installed client distribution are distinct evidence states. No App Store/TestFlight release or physical-device result is implied here.

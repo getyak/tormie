@@ -25,6 +25,11 @@ messages create --text TEXT [--conversation-id UUID] [--request-ai]
 agent run --text TEXT [--conversation-id UUID]
 agent status [--expected-user-id UUID] [--expected-email ADDRESS]
 runs read --id UUID
+connections catalog | connections list [--agent-id ID] [--q TEXT] [--offset N]
+connections propose --preset-id ID [--agent-id ID] --idempotency-key KEY
+connections propose --name NAME --url HTTPS_ENDPOINT --auth-type oauth --idempotency-key KEY
+connections status --id UUID
+tools propose --connection-id UUID --name TOOL --arguments JSON [--agent-id ID] --idempotency-key KEY
 tokens list | tokens create --name NAME [--scopes records:read,messages:read]
 tokens revoke --id UUID
 import flomo --input ZIP [--timezone Asia/Shanghai] [--dry-run | --apply] [--batch-size 100]
@@ -89,6 +94,15 @@ export async function runCli(args, { client, stdin = process.stdin } = {}) {
   if (group === 'messages' && command === 'create') return client.createMessage({ text: required(flags, 'text'), conversation_id: flags['conversation-id'], request_ai: Boolean(flags['request-ai']) }, key);
   if (group === 'agent' && command === 'run') return client.agentRun({ text: required(flags, 'text'), conversation_id: flags['conversation-id'], sources: [] }, key);
   if (group === 'runs' && command === 'read') return client.run(required(flags, 'id'));
+  if(group==='connections'&&command==='catalog')return client.connectionCatalog();
+  if(group==='connections'&&command==='list')return client.connections(flags['agent-id']||'tormie',Object.fromEntries([['query',flags.q],['connection_id',flags['connection-id']],['offset',flags.offset===undefined?undefined:Number(flags.offset)],['limit',flags.limit===undefined?undefined:integer(flags.limit,10)]].filter(([,value])=>value!==undefined)));
+  if(group==='connections'&&command==='status')return client.connectionRequest(required(flags,'id'));
+  if(group==='connections'&&command==='propose')return client.proposeConnection(Object.fromEntries([['agent_id',flags['agent-id']],['preset_id',flags['preset-id']],['name',flags.name],['url',flags.url],['auth_type',flags['auth-type']]].filter(([,value])=>value!==undefined)),required(flags,'idempotency-key'));
+  if(group==='tools'&&command==='propose'){
+    let args;try{args=JSON.parse(required(flags,'arguments'));}catch{throw new Error('Provide a JSON argument object.');}
+    if(!args||typeof args!=='object'||Array.isArray(args))throw new Error('Provide a JSON argument object.');
+    return client.proposeTool({agent_id:flags['agent-id']||'tormie',connection_id:required(flags,'connection-id'),name:required(flags,'name'),arguments:args},required(flags,'idempotency-key'));
+  }
   if (group === 'sync') return client.sync({ cursor: flags.cursor ?? '0', limit: integer(flags.limit, 100) });
   if (group === 'tokens' && command === 'list') return client.request('/tokens');
   if (group === 'tokens' && command === 'create') return client.request('/tokens', { method: 'POST', body: { name: required(flags, 'name'), scopes: flags.scopes?.split(',') ?? ['records:read', 'messages:read'], expires_in_days: Number(flags.days ?? 30) }, key });
