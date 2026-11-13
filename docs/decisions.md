@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-14 — Owner-authorized test note corpus
+
+The owner requested copying their notes into the dedicated production assistant test account for representative testing. This is a separate copy of notes and their original attachments with independent destination IDs, not an account merge or a transfer of conversations, credentials or processing authority. The copied corpus remains private, and new provider checks continue to use synthetic inputs. See [the operation and actual verification](test-account-note-copy-2026-11-14.md).
+
 ## 2026-11-13 — Fresh public production and formal iPhone release
 
 The owner selected the existing Singapore server for production and subsequently chose a new empty database instead of migrating the offline Mac preview. Preserve the old database, originals and recovery archives separately. Production uses a fresh account namespace at `https://api.tormie.com`, with processing off until separately granted and permanent account deletion available. Formal release candidates use an explicitly App Store eligible export; TestFlight testing and App Review can use that same eligible binary. Worldwide availability was requested, while Apple's review and regional compliance remain external gates. See [delivery evidence](production-delivery-2026-11-13.md).
