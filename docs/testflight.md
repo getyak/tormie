@@ -4,6 +4,8 @@
 
 The new production release uses a fresh Singapore database at `https://api.tormie.com`. Legacy preview data remains separate. For a release candidate intended for formal App Review, explicitly export with `TORMIE_DISTRIBUTION=app-store`, test that eligible binary in the existing internal group, and select the same build for submission. The tag workflow below retains its internal-only default. Do not assume an older internal-only upload can be promoted, or that uploading establishes Apple approval. See [the production delivery record](production-delivery-2026-11-13.md) for the current evidence and gates.
 
+Version **1.0.0 (1030)** was delivered locally, processed `VALID` with audience `APP_STORE_ELIGIBLE`, and reached `IN_BETA_TESTING` in the unchanged Private Preview group. The same binary was formally submitted on November 13 at 23:17 Singapore time; official readback is `WAITING_FOR_REVIEW` with automatic release after approval. It is free for 174 countries/regions outside mainland China. No release tag or hosted Actions run was used for this delivery. Local candidates consumed build numbers 1029 and 1030; subsequent release operators must choose a new increasing build number above 1030 rather than reusing them. Public approval and physical-device acceptance remain separate.
+
 Push an annotated semantic-version tag, such as `v0.1.0`, to publish an internal iPhone preview. The `Publish TestFlight` workflow validates native behavior, prepares the brand assets, signs an archive, uploads it, waits for Apple processing, updates the testing notes and verifies that the build is installable in **Private Preview**.
 
 ```sh
