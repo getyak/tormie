@@ -2,6 +2,7 @@
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const id = `(?:${uuid}|tormie)`;
 const routes = [
+  ['GET|PUT', /^privacy$/],
   ['GET', /^capability-library$/],
   ['GET|PATCH', /^workspace-setup$/],
   ['GET|POST', /^skills$/],

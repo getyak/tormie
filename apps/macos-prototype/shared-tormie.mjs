@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { requestFailure } from './service-transport.mjs';
 import { replyLanguageInstruction } from './web/preferences.mjs';
 import { sourceCitationInstructions } from './pi-environment.mjs';
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -144,17 +145,30 @@ export class SharedTormie {
   }
   this.assert(store,epoch);
   if(run.status==='cancel_requested'||run.status==='cancelled'){run.status='cancelled';return;}
-  this.activity(run,'Shared with Tormie',thread.direct?'Direct conversation · account setup selected by the service':'Original · version '+thread.recordVersion+' · account setup selected by the service');this.publish(store);
+  const checking=!!run.remoteRunId;
   let admitted;
-  try {admitted=await this.account.signedInRequest(run.remoteEndpoint||'messages',{method:'POST',body:run.remoteRequest,receipt:(feedback?'mac-tormie-feedback-':'mac-tormie-message-')+run.id,chatTools:!feedback&&(agent.accountToolsAvailable===true||agent.capabilities?.connections.some(grant=>grant.tools.length&&store.data.capabilityLibrary?.connections.some(row=>row.id===grant.id&&row.accountOwned&&row.status==='connected'))||agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true||agent.historyToolsAvailable===true&&agent.accountHistoryGrant?.enabled===true)},epoch);}
-  catch(error){if(!this.current(store,epoch)){run.status='interrupted';throw fail('The account changed. The account request may still finish remotely.');}if(error.status===409)throw fail('The reviewed context changed. Review this note before sending again.');run.status='interrupted';throw fail('The request was not confirmed. Check the account conversation before asking again; it has not been retried.');}
+  try {
+   // A closed permission during recovery is a read, not another admission attempt.
+   if(!checking&&run.admissionUncertain&&this.account.configuration?.capabilities?.privacy_consent===true){
+    const permission=await this.account.signedInRequest('privacy',{},epoch);this.assert(store,epoch);
+    if(permission?.user_id!==this.account.session?.user?.id||typeof permission.ai_processing!=='boolean')throw Object.assign(fail('The account processing permission could not be verified.',502),{code:'invalid_response'});
+    if(!permission.ai_processing)throw Object.assign(fail('AI processing is off.',403),{code:'ai_consent_required'});
+   }
+   if(run.status==='cancel_requested'||run.status==='cancelled'||!store.data.agents.find(x=>x.id==='tormie')?.enabled){run.status='cancelled';return;}
+   this.activity(run,checking?'Checking original request':'Shared with Tormie',checking?'Previously accepted request · status only':thread.direct?'Direct conversation · account setup selected by the service':'Original · version '+thread.recordVersion+' · account setup selected by the service');this.publish(store);
+   admitted=checking?{run:(await this.account.signedInRequest('runs/'+run.remoteRunId,{},epoch)).run}:await this.account.signedInRequest(run.remoteEndpoint||'messages',{method:'POST',body:run.remoteRequest,receipt:(feedback?'mac-tormie-feedback-':'mac-tormie-message-')+run.id,chatTools:!feedback&&(agent.accountToolsAvailable===true||agent.capabilities?.connections.some(grant=>grant.tools.length&&store.data.capabilityLibrary?.connections.some(row=>row.id===grant.id&&row.accountOwned&&row.status==='connected'))||agent.cardToolsAvailable===true&&agent.accountCardGrant?.enabled===true||agent.historyToolsAvailable===true&&agent.accountHistoryGrant?.enabled===true)},epoch);
+  }
+  catch(error){
+   if(!this.current(store,epoch)){run.status='interrupted';throw fail('The account changed. The account request may still finish remotely.');}
+   throw this.requestFailed(run,error);
+  }
   this.assert(store,epoch);
   const cid=run.remoteConversationId||run.remoteRequest.conversation_id||(feedback?admitted.run?.conversation_id:admitted.conversation?.id);
   if(!uuid(cid))throw fail('The account conversation could not be verified.');
-  if(!feedback && (admitted.message?.id!==run.remoteRequest.id||admitted.message?.conversation_id!==cid))throw fail('The sent message could not be verified.');
+  if(!feedback && !checking && (admitted.message?.id!==run.remoteRequest.id||admitted.message?.conversation_id!==cid))throw fail('The sent message could not be verified.');
   this.verify(admitted.run,{...run,remoteConversationId:cid});
   if(!feedback && !thread.remoteConversationId)thread.remoteConversationId=cid;
-  run.remoteConversationId=cid;run.remoteRunId=admitted.run.id;this.publish(store);
+  run.remoteConversationId=cid;run.remoteRunId=admitted.run.id;delete run.requestError;delete run.admissionUncertain;this.publish(store);
   if(run.status==='cancel_requested'||!store.data.agents.find(x=>x.id==='tormie')?.enabled){await this.cancel(run,store,epoch);return;}
   let remote=admitted.run;
   while(true){
@@ -168,8 +182,20 @@ export class SharedTormie {
    run.status=run.status==='cancel_requested'?'cancel_requested':remote.status==='pending'?'starting':remote.status==='awaiting_approval'?'awaiting_approval':remote.status==='waiting_for_agent'?'waiting_for_agent':'running';if(previous!==run.status+'\n'+run.text)this.publish(store);
    if(Date.now()-began>this.timeoutMs){run.status='interrupted';throw fail('Tormie is still working in your account. Check the conversation before requesting another reply.');}
    await this.wait();this.assert(store,epoch);
-   try{remote=(await this.account.signedInRequest('runs/'+run.remoteRunId,{},epoch)).run;}catch(error){run.status='interrupted';throw fail('Tormie’s status could not be confirmed. It may still finish in your account; check the conversation before asking again.');}
+   try{remote=(await this.account.signedInRequest('runs/'+run.remoteRunId,{},epoch)).run;}catch(error){if(!this.current(store,epoch)){run.status='interrupted';throw fail('The account changed. The account request may still finish remotely.');}throw this.requestFailed(run,error);}
   }
+ }
+ requestFailed(run,error){
+  let {message,...diagnostic}=requestFailure(error);
+  if(run.remoteRunId||run.admissionUncertain){
+   if(diagnostic.kind==='rejected'){
+    diagnostic={...diagnostic,kind:'uncertain',attemptKind:'rejected'};
+    message+=' '+(run.remoteRunId?'The original request was already accepted.':'An earlier attempt was not confirmed.')+' Check the original request before sending again.';
+   }
+  }
+  if(diagnostic.kind==='uncertain'&&!run.remoteRunId)run.admissionUncertain=true;
+  run.requestError=diagnostic;run.status=diagnostic.kind==='rejected'?'failed':'interrupted';
+  return Object.assign(fail(error.status===409&&!error.code?'The reviewed context changed. Review this note before sending again.':message,error.status||503),{code:diagnostic.code});
  }
  applyReply(remote,run,store){
   run.toolRequests=(Array.isArray(remote.tool_requests)?remote.tool_requests:[]).map(item=>({id:item.id,connectionId:item.connection_id,connectionName:item.service,name:item.tool,arguments:item.arguments,review:structuredClone(item.review),reviewDigest:item.review_digest,status:item.status==='complete'?'completed':item.status,result:item.result,error:item.error,remote:true}));

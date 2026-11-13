@@ -11,3 +11,20 @@ test('failed transcription retains only safe saved-asset metadata for recovery',
  const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',owner='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';const server=http.createServer((req,res)=>{res.writeHead(502,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{code:'transcription_failed',message:'private provider detail'},asset:{id,user_id:owner,filename:'synthetic.webm',mime_type:'audio/webm',sha256:'a'.repeat(64),byte_size:4,path:'/private/original',secret:'never-forward'}}));});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>server.close());
  await assert.rejects(serviceRequest('http://127.0.0.1:'+server.address().port,'voice/transcribe',{method:'POST',body:Buffer.from([1,2,3,4]),owner,contentType:'audio/webm'}),error=>{assert.equal(error.code,'transcription_failed');assert.equal(error.asset.id,id);assert.equal(error.asset.path,undefined);assert.equal(error.asset.secret,undefined);assert.ok(!error.message.includes('private provider'));return true;});
 });
+
+test('privacy rejection exposes the safe concrete cause and confirmed response, never raw error text', async t => {
+ const server=http.createServer((req,res)=>{res.writeHead(403,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{code:'ai_consent_required',message:'PRIVATE_PROVIDER_SECRET do not reflect'}}));});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>server.close());
+ await assert.rejects(serviceRequest('http://127.0.0.1:'+server.address().port,'messages',{method:'POST',body:{request_ai:true}}),error=>{
+  assert.equal(error.status,403);assert.equal(error.code,'ai_consent_required');assert.equal(error.responseReceived,true);
+  assert.match(error.message,/AI processing is off/);assert.match(error.message,/Privacy/);assert.ok(!error.message.includes('PRIVATE_PROVIDER_SECRET'));return true;
+ });
+});
+
+test('only a confirmed client-error response proves rejection; truncated responses and server failures remain uncertain',async()=>{
+ const {requestFailure}=await import('../service-transport.mjs');
+ for(const error of [{status:413,code:'too_large'},{status:500,code:'internal_error',responseReceived:true},{status:408,code:'request_timeout',responseReceived:true}])assert.equal(requestFailure(error).kind,'uncertain');
+ assert.equal(requestFailure({status:403,code:'ai_consent_required',responseReceived:true}).kind,'rejected');
+ assert.equal(typeof requestFailure({status:403,code:'constructor',responseReceived:true}).message,'string');
+ assert.ok(!requestFailure({code:'SECRET_TOKEN <script>'}).message.includes('SECRET_TOKEN'));
+});

@@ -22,7 +22,7 @@ import { validateMentionEnvelope, findMentionQuery, selectMention, reconcileMent
 import { agentReadiness, harnessPresentation, localConnection, capabilityReadiness } from './agent-readiness.mjs';
 import { libraryPage, abilitiesPage, capabilityModal } from './capabilities-ui.mjs';
 import { tormieProfile, agentIdentity } from './tormie-agent-ui.mjs';
-import { workCard, workIdentity, sourceSnapshot, workSources } from './work-card.mjs';
+import { workCard, workIdentity, sourceSnapshot, workSources, requestErrorDetails, requestRecovery } from './work-card.mjs';
 import { cardInsightTarget } from './card-insight.mjs';
 import { createChatKeyboard } from '/chat-keyboard.mjs';
 import {createCapabilitySettings} from '/capability-settings.mjs';
@@ -697,8 +697,8 @@ function messageMarkup(message, thread) {
   const approval = run?.toolRequests?.find(item => item.status === 'awaiting_approval');
   const approvalMarkup = approval ? '<div class="cap-pending-call"><p><strong>' + esc(approval.connectionName) + '</strong> · ' + esc(approval.name) + '</p><button class="button primary" data-cap-action="review-tool" data-run-id="' + run.id + '" data-request-id="' + approval.id + '">Review tool call</button><p class="small muted">Waiting for your decision. This tool call has not been sent.</p></div>' : '';
   const memory = run?.memorySources?.length ? '<button class="text-button" data-action="account-memory-sources" data-run-id="'+run.id+'">Account Memory · '+run.memorySources.length+' sources</button>' : run?.memorySourcesRedacted ? '<p class="small muted">Account Memory sources are unavailable in this session.</p>' : '';
-  const details = run ? '<details class="message-details" data-keep="message-details-'+esc(run.id)+'"><summary id="discussion-details-'+esc(run.id)+'">Details'+icon('right',12)+'</summary><div>'+accountVersion+memory+serviceReceipts(run)+activityMarkup(run)+'</div></details>' : '';
-  return '<article class="message" aria-label="Reply from '+esc(author?.name||'Agent')+'" data-reply-run="'+esc(message.runId||'')+'" data-citation-run="'+esc(message.runId||'')+'"><div class="message-head"><time>'+esc(label(run?.status)||'Reply')+' · '+time(message.at)+'</time></div>'+status+approvalMarkup+'<div class="markdown">'+(message.text?markdown(message.text,{sources:insightSources(run,thread)}):active(run)?'<p class="muted small">'+esc(author?.name||'The Agent')+' has this record. Its reply will appear here.</p>':'')+'</div>'+(run?.error?'<div class="notice error">'+esc(run.error)+(author?.kind==='tormie'&&run.status==='interrupted'&&run.remoteRequest?button('reconcile-account','Check original request','subtle','data-id="'+esc(run.id)+'"'):'')+'</div>':'')+(run?.status==='cancelled'?'<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>':'')+(run?.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+file.id+'"><span class="file-icon">'+icon('file',24)+'</span><div><strong>'+esc(file.name)+'</strong><span>Saved in '+esc(file.workspaceLabel)+'</span></div><span class="arrow">'+icon('open',17)+'</span></button>').join('')+details+'</article>';
+  const details = run ? '<details class="message-details" data-keep="message-details-'+esc(run.id)+'"><summary id="discussion-details-'+esc(run.id)+'">Details'+icon('right',12)+'</summary><div>'+requestErrorDetails(run)+accountVersion+memory+serviceReceipts(run)+activityMarkup(run)+'</div></details>' : '';
+  return '<article class="message" aria-label="Reply from '+esc(author?.name||'Agent')+'" data-reply-run="'+esc(message.runId||'')+'" data-citation-run="'+esc(message.runId||'')+'"><div class="message-head"><time>'+esc(label(run?.status)||'Reply')+' · '+time(message.at)+'</time></div>'+status+approvalMarkup+'<div class="markdown">'+(message.text?markdown(message.text,{sources:insightSources(run,thread)}):active(run)?'<p class="muted small">'+esc(author?.name||'The Agent')+' has this record. Its reply will appear here.</p>':'')+'</div>'+(run?.error?'<div class="notice error">'+esc(run.error)+requestRecovery(run,author)+'</div>':'')+(run?.status==='cancelled'?'<p class="notice">Stopped. Any partial reply and verified files are kept below.</p>':'')+(run?.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+file.id+'"><span class="file-icon">'+icon('file',24)+'</span><div><strong>'+esc(file.name)+'</strong><span>Saved in '+esc(file.workspaceLabel)+'</span></div><span class="arrow">'+icon('open',17)+'</span></button>').join('')+details+'</article>';
 }
 
 function serviceReceipts(run, expanded = false, scope = '') {
@@ -1401,6 +1401,7 @@ document.addEventListener('click', async event => {
     if (action === 'ask-again') await inviteAgent(currentThread().agentId, true);
     if (action === 'stop') { app.state = await api('runs/' + control.dataset.id + '/cancel', {}); render(); }
     if(action==='reconcile-account'){app.state=await api('runs/'+control.dataset.id+'/reconcile',{});render();return;}
+    if(action==='review-request-privacy'){await openAccountWorkspace('settings',{section:'privacy'});return;}
     if(action==='archive-local'){const t=currentThread();app.state=await api('threads/'+t.id+'/archive',{archived:!t.archived});render();return;}
     if(action==='review-draft-conflict'||action==='review-earlier-draft'){await reviewReplyDraft(action==='review-earlier-draft');return;}
     if(action==='use-saved-draft'||action==='keep-reply-draft'){resolveReplyDraft(action==='keep-reply-draft');return;}
