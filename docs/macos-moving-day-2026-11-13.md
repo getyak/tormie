@@ -25,15 +25,20 @@ The native lifecycle credential is removed from the runtime's inherited environm
 - Native production build and Swift installation policy, custom-root migration, handoff and destination-race checks passed.
 - The final Mac suite passed 722/722 tests.
 - The root suite passed 1,334 tests, skipped one optional private-overlay check and had three browser timeouts. The two affected browser files passed their independent 20-test rerun. These results are reported separately; the full root run was not wholly green.
-- `npm run check` passed before the final delivery-document update; it is rerun for final delivery.
+- `npm run check` passed. After native acceptance exposed the original Keychain consent timeout, the wait was increased from fifteen seconds to two minutes. The twenty-three affected account/vault tests passed, including a real child process returning after the former cutoff.
 - Real bundled-runtime/browser proof used synthetic content, no external runtime PATH, actual local Three.js and zero model runs.
 - Real AppKit/WKWebView on this Mac covered intro autoplay to sign-in, isolated synthetic sign-in, explicit first-note saving, native export cancellation/success, native destructive-confirmation cancellation, app-only uninstall through the helper, native Finder Trash verification and reinstall restoring the same synthetic account, original and unsent draft without replaying the intro.
-- Real mounted Finder image layout was inspected at 2×. Existing app/runtime metadata and local originals were backed up outside Git before preparation. Earlier local runtime settings were migrated and verified without changing the existing app bundle.
+- Real mounted Finder image layout was inspected at 2×. Existing app/runtime metadata and local originals were backed up outside Git before preparation. Earlier local runtime settings were migrated and verified. The old app was moved to recoverable Trash, the signed app was actually dragged from the final image into Applications, and the existing account restored after the owner completed the expected macOS Keychain authorization. Original content/version hashes and ownership matched the pre-installation baseline. The final build 3 then completed automatic replacement and source-to-installed-process handoff, with no temporary installer bundles left behind.
 
 No iOS or physical-iPhone acceptance is claimed by this Mac installation work. Remote service deployment and the earlier unified-capabilities rollout retain their separate delivery records.
 
 ## Apple acceptance
 
-Developer ID signing and strict nested-code verification passed. The final app archive is submitted to Apple with an artifact-hash-bound resumable receipt. Notarization, stapling, Gatekeeper acceptance and replacement of the owner's installed app remain pending until the actual Accepted receipt is returned. Earlier candidate receipts are not acceptance for the final artifact.
+Tormie 0.2.0 (3), arm64, is installed at `/Applications/Tormie.app`. The final App archive and DMG both received Apple's actual **Accepted** status. Their tickets were stapled and validated; system distribution assessments accepted both as **Notarized Developer ID**. The final image also passed a read-only mounted check of its contained app with strict nested-code verification and ticket validation. Per-file Finder extension metadata is not added to the signed app, preserving strict verification after drag-copy.
 
-The public release pipeline records an accepted receipt for both app archive and final DMG, staples both and checks them with the system distribution policy before writing `RELEASE.json`. It retries timestamp signing failures without weakening verification or treating an in-progress submission as success.
+App submission: `f1ea4765-6a50-448b-938d-0ff65f7070a9`.
+DMG submission: `5e16503c-c71c-4d87-9810-eba86da9df17`.
+Final DMG: `Tormie-0.2.0-3-arm64.dmg`.
+SHA-256: `fe36bf6bdccff9ac1ce7cff1e012061e6ac9f95d390b9eef5a95803b17000908`.
+
+The release script preserves hash-bound Apple receipts, resumes acknowledged submissions, retries transient timestamp/info failures and writes `RELEASE.json` only after final validation. Earlier candidate receipts are not acceptance for the final artifact. No public hosting, service deployment or iPhone release is implied.

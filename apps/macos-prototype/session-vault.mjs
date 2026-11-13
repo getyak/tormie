@@ -7,7 +7,8 @@ export class SessionVault {
     if (!this.executable || !existsSync(this.executable)) return Promise.reject(new Error('The secure session helper is unavailable. Open the rebuilt Mac app.'));
     return new Promise((resolve, reject) => {
       const child = spawn(this.executable, [], { stdio: ['pipe', 'pipe', 'pipe'] }); let output = ''; let ended = false;
-      const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error('The system Keychain did not respond.')); }, 15000);
+      // System consent can require time to read and enter a Mac login password.
+      const timer = setTimeout(() => { ended = true; child.kill('SIGTERM'); reject(new Error('The system Keychain did not respond. Retry when you are ready.')); }, 120000);
       child.stdout.setEncoding('utf8'); child.stdout.on('data', chunk => { output += chunk; if (output.length > 128 * 1024) child.kill('SIGTERM'); });
       child.stderr.on('data', () => {});
       child.stdin.on('error', () => {});

@@ -80,7 +80,16 @@ def notarize(path,receipt_dir):
 def dmg_settings(app,background):
     return {'format':'UDZO','filesystem':'HFS+','files':[str(app)],'symlinks':{'Applications':'/Applications'},'badge_icon':str(app/'Contents/Resources/Tormie.icns'),'background':str(background),
             'window_rect':((200,160),(680,518)),'default_view':'icon-view','icon_locations':{'Tormie.app':(164,222),'Applications':(508,222)},'icon_size':112,'text_size':13,
-            'hide_extensions':['Tormie.app'],'show_toolbar':False,'show_status_bar':False,'show_pathbar':False,'show_sidebar':False,'include_icon_view_settings':True}
+            'show_toolbar':False,'show_status_bar':False,'show_pathbar':False,'show_sidebar':False,'include_icon_view_settings':True}
+def verify_image_app(image):
+    # Finder metadata must not invalidate the signed app inside the image.
+    with tempfile.TemporaryDirectory(prefix='tormie-image-check-') as temporary:
+        mount=Path(temporary)/'volume';mount.mkdir()
+        run(['hdiutil','attach','-readonly','-nobrowse','-mountpoint',mount,image],stdout=subprocess.DEVNULL)
+        try:
+            run(['codesign','--verify','--deep','--strict',mount/'Tormie.app'])
+            run(['xcrun','stapler','validate',mount/'Tormie.app'],stdout=subprocess.DEVNULL)
+        finally:run(['hdiutil','detach',mount],stdout=subprocess.DEVNULL)
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--app',type=Path,required=True);parser.add_argument('--output',type=Path,required=True);parser.add_argument('--image-only',action='store_true',help='Package an already signed/stapled app; still requires notarization before release.')
     args=parser.parse_args();app=args.app.resolve();out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
@@ -100,9 +109,10 @@ def main():
         run(['swiftc','-framework','Cocoa',ROOT/'scripts/release/macos/BackgroundImage.swift','-o',tool])
         run([tool,art/'background.png',art/'background@2x.png',art/'background.tiff'])
     import dmgbuild
-    dmg=out/('Tormie-'+info['CFBundleShortVersionString']+'-arm64.dmg')
+    dmg=out/('Tormie-'+info['CFBundleShortVersionString']+'-'+info['CFBundleVersion']+'-arm64.dmg')
     if dmg.exists():raise RuntimeError('Choose a new output directory; release artifacts are immutable.')
     dmgbuild.build_dmg(str(dmg),'Tormie',settings=dmg_settings(app,art/'background.tiff'))
+    verify_image_app(dmg)
     run(['codesign','--force','--sign',identity,'--timestamp',dmg])
     notarize(dmg,receipts)
     run(['xcrun','stapler','staple',dmg]);run(['xcrun','stapler','validate',dmg])

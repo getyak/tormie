@@ -9,7 +9,7 @@ class ReleaseTests(unittest.TestCase):
   s=release.dmg_settings(Path('/fixture/Tormie.app'),Path('/fixture/background.tiff'))
   self.assertEqual(s['symlinks'],{'Applications':'/Applications'})
   self.assertEqual(s['window_rect'][1],(680,518));self.assertEqual(s['icon_locations']['Applications'],(508,222))
-  self.assertEqual(s['default_view'],'icon-view');self.assertFalse(s['show_toolbar'])
+  self.assertEqual(s['default_view'],'icon-view');self.assertFalse(s['show_toolbar']);self.assertNotIn('hide_extensions',s)
  def test_invalid_apple_receipt_is_not_accepted(self):
   with tempfile.TemporaryDirectory() as tmp:
    p=Path(tmp);(p/'app.zip').write_bytes(b'synthetic signed archive')

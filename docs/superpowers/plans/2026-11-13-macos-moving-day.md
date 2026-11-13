@@ -30,38 +30,40 @@
 ## Task 1 — standalone bundle and transactional native relocation
 
 Files: build.sh, package-runtime.mjs, InstallationLifecycle.swift, TormieMac.swift, tests/InstallationLifecycleTests.swift, tests/package-runtime.test.mjs.
-- [ ] Write failing runtime and install-policy tests; observe red.
-- [ ] Package validated self-contained Node; resolve optional Agent binaries at runtime; preserve data/env compatibility.
-- [ ] Implement guarded location/copy/replace/launch with no helper/profile writes before relocation and no unrelated process termination.
-- [ ] Run targeted tests and native build.
+- [x] Write failing runtime and install-policy tests; observe red.
+- [x] Package validated self-contained Node; resolve optional Agent binaries at runtime; preserve data/env compatibility.
+- [x] Implement guarded location/copy/replace/launch with no helper/profile writes before relocation and no unrelated process termination.
+- [x] Run targeted tests and native build.
 
 ## Task 2 — actual Three.js first-open theatre
 
 Files: web/moving-day.mjs/.css, web/paper-theatre.mjs, onboarding-state.mjs, package-scenes.mjs, web/app.mjs, server.mjs, tests/moving-day*.test.mjs.
-- [ ] Write failing state-policy tests for existing desk, new desk, skipped intro, autoplay and restoration.
-- [ ] Package pinned Three.js and original brand art locally; fold a lit 3D box, paper note, path and room props with shadows; finite render loop, interruption, reduced motion and context-loss fallback.
-- [ ] Integrate one-time automatic scene → actual sign-in/sample/workspace, first-note hint, explicit save and existing source-linked conversation.
-- [ ] Test UI interactions, WebGL fallback and stale state.
+- [x] Write failing state-policy tests for existing desk, new desk, skipped intro, autoplay and restoration.
+- [x] Package pinned Three.js and original brand art locally; fold a lit 3D box, paper note, path and room props with shadows; finite render loop, interruption, reduced motion and context-loss fallback.
+- [x] Integrate one-time automatic scene → actual sign-in/sample/workspace, first-note hint, explicit save and existing source-linked conversation.
+- [x] Test UI interactions, WebGL fallback and stale state.
 
 ## Task 3 — safe lifecycle inventory/export/reinstall
 
 Files: lifecycle.mjs, native lifecycle bridge, web/moving-day-settings.mjs, server.mjs, tests/lifecycle*.test.mjs.
-- [ ] Write failing owned-path, symlink, manifest, stale-export, pending-work and account-boundary tests.
-- [ ] Implement actual inventory and verified native chosen-folder export of every app-owned local item; preserve originals, receipts and configuration.
-- [ ] Implement preserve-first preparation and native Quit & reveal. Clean reset must remain blocked until all supported local data and remote authority/work receipts are safely acknowledged; never invent completion.
-- [ ] Test cancelled/failed export, offline preserve, unknown category, and fresh/kept return.
+- [x] Write failing owned-path, symlink, manifest, stale-export, pending-work and account-boundary tests.
+- [x] Implement actual inventory and verified native chosen-folder export of every app-owned local item; preserve originals, receipts and configuration.
+- [x] Implement preserve-first preparation and native Quit & reveal. Clean reset must remain blocked until all supported local data and remote authority/work receipts are safely acknowledged; never invent completion.
+- [x] Test cancelled/failed export, offline preserve, unknown category, and fresh/kept return.
 
 ## Task 4 — DMG and signing/notarization
 
 Files: scripts/release/macos.py, macOS entitlements, DMG background generator and packaging tests.
-- [ ] Test release validation, safe file set and no absolute runtime/data paths.
-- [ ] Build native Finder DMG with Applications alias and branded static paper-theatre background; preserve native drag-copy.
-- [ ] Sign nested executables inside-out with hardened runtime; submit, retrieve actual notary status/log, staple, assess.
-- [ ] Perform mounted-image, install/replace/relaunch, no-external-runtime, existing-state-preservation and synthetic local UI tests.
+- [x] Test release validation, safe file set and no absolute runtime/data paths.
+- [x] Build native Finder DMG with Applications alias and branded static paper-theatre background; preserve native drag-copy.
+- [x] Sign nested executables inside-out with hardened runtime; submit, retrieve actual notary status/log, staple, assess.
+- [x] Perform mounted-image, install/replace/relaunch, no-external-runtime, existing-state-preservation and synthetic local UI tests.
 
 ## Task 5 — verification and delivery
 
-- [ ] npm run check and npm test; full Mac Node suite and native policy tests/build.
-- [ ] Real Mac WKWebView scene and DMG Finder visual/interaction evidence, synthetic identity.
-- [ ] One fresh review of the complete branch, fix material findings and rerun affected checks.
-- [ ] Record exact executed/blocked signing, notarization and physical-machine checks; deliver app/DMG and update local app only after safe copy/backup.
+- [x] npm run check and npm test; full Mac Node suite and native policy tests/build.
+- [x] Real Mac WKWebView scene and DMG Finder visual/interaction evidence, synthetic identity.
+- [x] One fresh review of the complete branch, fix material findings and rerun affected checks.
+- [x] Record exact executed/blocked signing, notarization and physical-machine checks; deliver app/DMG and update local app only after safe copy/backup.
+
+Acceptance is recorded in [the delivery record](../../macos-moving-day-2026-11-13.md). The root full test run had three browser timeouts; the affected files passed their independent rerun, reported separately from the all-green Mac suite.
