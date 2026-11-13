@@ -277,3 +277,11 @@ The owner clarified that even long content should adapt to the card, asked for t
 ## November 13, 2026 — Direct Mac Insight and inline originals
 
 The owner requested that card Insight open directly without first choosing Agents, that chat Enter send while Shift+Enter inserts a line, and that pasted/dropped images appear in the existing writer. Ordinary capture defaults to Save only; opening Insight does not create model work. Exact source versions, original/transcript layers, original bytes, account permissions and existing request receipts remain authoritative. The owner also requested a recurring 30-minute synthetic desktop experience audit. See the [implementation and verification record](macos-flow-polish-2026-11-13.md). Local Mac activation is in scope; service and Apple distribution remain separate.
+
+### November 13, 2026 — Account configuration with independent device ceilings
+
+Confirmed by the owner: workspace Connections, portable Skills and passive reference links are account-level configuration shared by Mac, Web and iPhone. Each Agent explicitly inherits defaults, uses a Custom setup or has conversation-only access. Existing grants are preserved as Custom; saving defaults does not enroll an Agent. A reviewed schema/version and expected setup revision define the granted access.
+
+Implementation: account selections project transactionally into existing source-aware tool policies. Mac-local endpoints, credentials and file grants remain separate device ceilings. Phone execution requires the same canonical Mac, a pinned catalog, exact approval and a live dispatch check. An immutable outcome outbox may recover receipts, never a lost vendor runtime or another effect. Pi, Codex, Claude and service Tormie share portable instruction/resource reads; unsupported script dependencies remain unavailable.
+
+Verification and release boundaries are recorded in [the dated acceptance record](unified-capabilities-2026-11-13.md). Source implementation does not imply private-service deployment or distribution.

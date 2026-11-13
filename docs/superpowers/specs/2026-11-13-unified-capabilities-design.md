@@ -166,3 +166,7 @@ Run `npm run check` and `npm test` for shared server/Web/tooling work; run affec
 ## Design review record
 
 A fresh builder review identified two material ambiguities: the revocation guarantee inside vendor-owned model loops, and whether remote approvals implied checkpoint recovery after runtime loss. This revision specifies invocation-lease validation and cancellation for vendor loops, and durable receipts with bounded live suspension rather than vendor checkpoint/resumption. A second read reported no remaining material planning questions. This is design review only; no implementation, provider, service, simulator or physical-device acceptance is claimed.
+
+## Implementation record
+
+The owner-approved implementation is complete in source. [The dated verification record](../../unified-capabilities-2026-11-13.md) separates synthetic service tests, real installed CLI providers, simulator acceptance and unperformed release/physical-device steps. The original design and review text above remains the decision history.
