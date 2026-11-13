@@ -60,7 +60,7 @@ export class AccountSync {
   }
   saveSettings() { mkdirSync(this.directory, { recursive: true, mode: 0o700 }); writeFileSync(this.settingsPath, JSON.stringify(this.settings), { mode: 0o600 }); }
   get workspaceKey() { return this.status === 'demo' ? 'demo' : this.session && this.store ? 'account:' + createHash('sha256').update(this.origin + '\n' + this.session.user.id).digest('hex').slice(0, 32) : 'signed-out'; }
-  public() { return { origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities: this.configuration?.capabilities || {}, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, configurationLoading: this.configurationLoading,
+  public() { return { origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities: this.configuration?.capabilities || {}, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
     syncStatus: this.syncStatus, error: this.error, total: this.store?.data.cloudSync?.total || 0, loaded: this.store?.data.records.length || 0,
     pendingUploads: this.store?.data.outbox?.filter(item => item.status !== 'conflict').length || 0, needsReview: this.store?.data.outbox?.filter(item => item.status === 'conflict').length || 0, lastSyncedAt: this.store?.data.cloudSync?.lastSyncedAt || null };
   }
@@ -77,7 +77,7 @@ export class AccountSync {
     this.vaultQueue = operation.catch(() => {}); return operation;
   }
   async begin(status) {
-    this.epoch++; this.controller.abort(); this.controller = new AbortController(); this.oauthAttempt = null;
+    this.restoreBlocked=false;this.epoch++; this.controller.abort(); this.controller = new AbortController(); this.oauthAttempt = null;
     this.status = status; this.session = null; this.store = null; this.error = null; this.syncStatus = 'idle';
     this.settings.mode = status === 'demo' ? 'demo' : 'signed_out'; this.settings.requiresSignIn = true; this.saveSettings();
     const epoch = this.epoch; await this.activate(null, epoch); if (epoch === this.epoch) this.notify(); return epoch;
@@ -102,12 +102,14 @@ export class AccountSync {
           this.syncStatus = 'offline'; this.error = 'Showing saved records. Sync will resume when the connection returns.'; this.notify();
         }
       });
-    } catch {
+    } catch (error) {
       if (!this.current(epoch)) return;
+      if(error.status!==401){this.restoreBlocked=true;this.status='signed_out';this.error='Your saved account could not be opened. Your local desk is kept; retry or sign in again.';this.notify();return;}
       this.settings.requiresSignIn = true; this.settings.mode = 'signed_out'; this.saveSettings(); this.status = 'signed_out'; this.error = 'Sign in to open your saved workspace.'; this.notify();
     }
   }
   async accept(session, epoch, offline = false, synchronize = true, persistSession = true) {
+    this.restoreBlocked=false;
     if (!this.current(epoch)) return;
     if (persistSession) await this.vaultAction('save', session, epoch); if (!this.current(epoch)) return;
     const cacheKey = createHash('sha256').update(this.origin + '\n' + session.user.id).digest('hex');

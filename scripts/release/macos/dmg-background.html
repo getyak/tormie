@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Tormie installer artwork</title>
+<style>*{box-sizing:border-box}html,body{margin:0;width:680px;height:430px;overflow:hidden;background:#f8f9ef;color:#2e4235;font-family:-apple-system,BlinkMacSystemFont,sans-serif}canvas{position:absolute;inset:0}h1{position:absolute;top:42px;left:0;width:100%;text-align:center;font-size:26px;line-height:1.2;letter-spacing:-1px;font-weight:600;margin:0}p{position:absolute;top:86px;left:0;width:100%;text-align:center;font-size:13px;color:#687a61;margin:0}.footer{top:auto;bottom:36px;font-size:12px}.mascot{position:absolute;width:98px;height:98px;left:291px;top:160px;transform:rotate(-7deg)}.note{position:absolute;left:286px;top:288px;background:#fffdf7;border:1px solid #d6dfcb;padding:9px 12px;font-size:10px;line-height:1.5;color:#768766;transform:rotate(-6deg);box-shadow:0 3px 10px -8px #263f24}</style>
+<canvas aria-hidden="true"></canvas><h1>Tormie is moving in.</h1><p>Drag Tormie into Applications.</p><img class="mascot" src="/wave.png" alt=""><div class="note">a little room<br>for your thoughts.</div><p class="footer">Then open Tormie from Applications.</p>
+<script type="module">
+import * as T from '/three.module.js';
+const scene=new T.Scene(),camera=new T.OrthographicCamera(-3.4,3.4,2.15,-2.15,.1,40);camera.position.set(0,0,10);camera.lookAt(0,0,0);
+const renderer=new T.WebGLRenderer({canvas:document.querySelector('canvas'),antialias:true,alpha:true});renderer.setSize(680,430);renderer.setPixelRatio(devicePixelRatio);renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
+scene.add(new T.HemisphereLight(0xfffbed,0xb8cbb0,2.0));const sun=new T.DirectionalLight(0xfff9e9,2.0);sun.position.set(-3,5,8);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-4;sun.shadow.camera.right=4;sun.shadow.camera.top=3;sun.shadow.camera.bottom=-3;sun.shadow.bias=-.001;sun.shadow.intensity=.16;sun.shadow.radius=4;scene.add(sun);
+const material=c=>new T.MeshStandardMaterial({color:c,roughness:.94});
+const paper=material('#fffdf7'),sage=material('#b7c9a5'),kraft=material('#dfc8a2'),blue=material('#c2d7da');
+function mesh(g,m,x,y,z){const o=new T.Mesh(g,m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;scene.add(o);return o;}
+mesh(new T.PlaneGeometry(8,6),material('#f8f9ef'),0,0,-.55).castShadow=false;
+const left=mesh(new T.BoxGeometry(1.25,.35,.25),kraft,-1.76,-.72,0);left.rotation.z=-.055;
+const tape=mesh(new T.BoxGeometry(.15,.35,.27),material('#eee1c6'),-1.63,-.72,.02);tape.rotation.z=-.055;
+const right=mesh(new T.BoxGeometry(1.40,.09,.22),sage,1.68,-.76,.03);right.rotation.z=.045;
+for(let i=0;i<3;i++){const p=mesh(new T.BoxGeometry(.55,.22,.03),paper,-2.72+i*.08,-1.33+i*.035,.15+i*.03);p.rotation.z=.15-i*.12;}
+for(let i=0;i<7;i++){const arrow=mesh(new T.BoxGeometry(.12,.025,.035),sage,-.82+i*.25,-.20+Math.sin(i*.6)*.09,.12);arrow.rotation.z=Math.cos(i*.6)*.08;}
+const a=mesh(new T.BoxGeometry(.18,.025,.04),sage,.89,-.14,.12);a.rotation.z=-.65;const b=mesh(new T.BoxGeometry(.18,.025,.04),sage,.89,-.25,.12);b.rotation.z=.65;
+const pot=mesh(new T.CylinderGeometry(.18,.14,.28,20),material('#e1b79b'),2.72,-1.31,.15);pot.rotation.x=.3;
+for(let i=0;i<4;i++){const leaf=mesh(new T.SphereGeometry(.12,16,10),sage,2.72+Math.sin(i*2)*.13,-1.02+i*.045,.14);leaf.scale.set(.65,2,.3);leaf.rotation.z=Math.sin(i*2)*.55;}
+await Promise.all([...document.images].map(i=>i.decode()));renderer.render(scene,camera);window.artworkReady=true;
+</script></html>

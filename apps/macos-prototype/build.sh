@@ -1,15 +1,19 @@
 #!/bin/bash
 set -euo pipefail
+export MACOSX_DEPLOYMENT_TARGET=14.0
 source_root="$(cd "$(dirname "$0")" && pwd)"
 bundle_path="${1:-$source_root/../../outputs/Tormie Pi Prototype.app}"
 node_path="$(command -v node)"
 # An explicit command permits an account-only verification bundle when the optional local Harness is unavailable.
-pi_path="${TORMIE_PI_BIN:-$(command -v pi || true)}"
+pi_path=""
 mkdir -p "$bundle_path/Contents/MacOS" "$bundle_path/Contents/Resources/prototype"
 "$node_path" "$source_root/package-connections.mjs" "$bundle_path/Contents/Resources/prototype/node_modules"
+"$node_path" "$source_root/package-runtime.mjs" "$bundle_path/Contents/Resources/runtime"
+"$node_path" "$source_root/package-scenes.mjs" "$bundle_path/Contents/Resources/prototype/web/vendor/three"
 "$node_path" "$source_root/package-editor.mjs" "$bundle_path/Contents/Resources/prototype/vendor/vditor"
-swiftc -swift-version 5 -O -framework Cocoa -framework WebKit -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/TormieMac.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
+swiftc -swift-version 5 -O -framework Cocoa -framework WebKit -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/MacLifecycleActions.swift" "$source_root/InstallationLifecycle.swift" "$source_root/TormieMac.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
 swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift" -o "$bundle_path/Contents/Resources/TormieSessionVault"
+swiftc -swift-version 5 -O -parse-as-library -framework Cocoa "$source_root/UninstallHelper.swift" -o "$bundle_path/Contents/Resources/TormieUninstall"
 cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"
 mkdir -p "$bundle_path/Contents/packages/capabilities"
 cp "$source_root/../../packages/capabilities/tool-alias.mjs" "$bundle_path/Contents/packages/capabilities/"
@@ -24,7 +28,7 @@ cp "$source_root/../../design/workspace-sharing.css" "$bundle_path/Contents/Reso
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/design/fonts"
 cp "$source_root/../../design/fonts/"*.woff2 "$source_root/../../design/fonts/"*-OFL.txt "$bundle_path/Contents/Resources/prototype/web/design/fonts/"
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/design/assets/tormie"
-cp "$source_root/../../design/assets/tormie/idle.png" "$source_root/../../design/assets/tormie/scan-seal.png" "$bundle_path/Contents/Resources/prototype/web/design/assets/tormie/"
+cp "$source_root/../../design/assets/tormie/"{idle,wave,saved,thinking,rest,scan-seal}.png "$bundle_path/Contents/Resources/prototype/web/design/assets/tormie/"
 cp "$source_root/../../design/assets/tormie/macos-icon.png" "$bundle_path/Contents/Resources/TormieIcon.png"
 python3 - "$bundle_path" <<'PYICON'
 from pathlib import Path
@@ -47,16 +51,11 @@ import json, plistlib, sys
 from pathlib import Path
 bundle=Path(sys.argv[1])
 import shutil, os
-runtime={'node':sys.argv[2],'pi':sys.argv[3]}
-for kind in ('codex','claude'):
-    executable=shutil.which(kind)
-    if executable: runtime[kind]=executable
-if os.environ.get('TORMIE_PI_MODEL_KEY'): runtime['piModelKey']=os.environ['TORMIE_PI_MODEL_KEY']
-if sys.argv[4]: runtime['data']=sys.argv[4]
+runtime={'node':'runtime/node','pi':''}
 runtime['service']=sys.argv[5]
 (bundle/'Contents/Resources/runtime.json').write_text(json.dumps(runtime))
 with (bundle/'Contents/Info.plist').open('wb') as f:
-    plistlib.dump({'CFBundleName':'Tormie','CFBundleDisplayName':'Tormie','CFBundleIconFile':'Tormie.icns','CFBundleExecutable':'TormiePiPrototype','CFBundleIdentifier':'com.cubxxw.tormie.pi-prototype','CFBundleURLTypes':[{'CFBundleURLName':'com.cubxxw.tormie.records','CFBundleURLSchemes':['tormie']}],'CFBundleVersion':'1','CFBundleShortVersionString':'0.1.0','CFBundlePackageType':'APPL','LSMinimumSystemVersion':'14.0','NSHighResolutionCapable':True,'NSMicrophoneUsageDescription':'Record original audio when you choose voice capture.','NSCameraUsageDescription':'Record original video when you choose video capture.','NSLocationUsageDescription':'Add your current location to a note when you choose to.','NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}},f)
+    plistlib.dump({'CFBundleName':'Tormie','CFBundleDisplayName':'Tormie','CFBundleIconFile':'Tormie.icns','CFBundleExecutable':'TormiePiPrototype','CFBundleIdentifier':'com.cubxxw.tormie.pi-prototype','CFBundleURLTypes':[{'CFBundleURLName':'com.cubxxw.tormie.records','CFBundleURLSchemes':['tormie']}],'CFBundleVersion':os.environ.get('TORMIE_MAC_BUILD','2'),'CFBundleShortVersionString':os.environ.get('TORMIE_MAC_VERSION','0.2.0'),'CFBundlePackageType':'APPL','LSMinimumSystemVersion':'14.0','LSMultipleInstancesProhibited':True,'NSHighResolutionCapable':True,'NSMicrophoneUsageDescription':'Record original audio when you choose voice capture.','NSCameraUsageDescription':'Record original video when you choose video capture.','NSLocationUsageDescription':'Add your current location to a note when you choose to.','NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}},f)
 PY
 codesign --force --deep --sign - "$bundle_path" >/dev/null 2>&1
 echo "$bundle_path"

@@ -10,6 +10,7 @@ final class WindowDragRegion: NSView {
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, ASWebAuthenticationPresentationContextProviding {
     var window: NSWindow!
     var webView: WKWebView!
+    let nativeLifecycleSecret=UUID().uuidString+UUID().uuidString
     var helper: Process?
     var origin: URL?
     var output = Data()
@@ -38,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         if let iconURL = Bundle.main.url(forResource: "Tormie", withExtension: "icns") ?? Bundle.main.url(forResource: "TormieIcon", withExtension: "png"), let icon = NSImage(contentsOf: iconURL) { NSApp.applicationIconImage = icon }
+        guard InstallationLifecycle.prepareLaunch() else { return }
         buildMenu()
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "tormie")
@@ -92,9 +94,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowRoot.submenu = windowMenu; main.addItem(windowRoot)
+        let helpRoot=NSMenuItem();helpRoot.title="Help"
+        let help=NSMenu(title:"Help");help.addItem(withTitle:"Welcome to Tormie",action:#selector(replayWelcome),keyEquivalent:"")
+        help.addItem(withTitle:"Prepare for Reinstall…",action:#selector(prepareReinstall),keyEquivalent:"")
+        helpRoot.submenu=help;main.addItem(helpRoot)
         NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu
     }
 
+    @objc func replayWelcome() { window.makeKeyAndOrderFront(nil); webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-replay-welcome'))") }
+    @objc func prepareReinstall() { window.makeKeyAndOrderFront(nil); webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-prepare-reinstall'))") }
     @objc func quickNote() { setWindowMode("quick", focus: true) }
     @objc func openSettings() {
         window.makeKeyAndOrderFront(nil)
@@ -148,21 +156,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     func startHelper() {
         guard let resource = Bundle.main.resourceURL,
               let bytes = try? Data(contentsOf: resource.appendingPathComponent("runtime.json")),
-              let settings = try? JSONSerialization.jsonObject(with: bytes) as? [String: String],
-              let node = settings["node"], let pi = settings["pi"] else { fail("The local runtime could not be found. Rebuild this prototype on your Mac."); return }
+              let packagedSettings = try? JSONSerialization.jsonObject(with: bytes) as? [String: String],
+              let configuredNode = packagedSettings["node"] else { fail("The local runtime could not be found. Install a fresh Tormie download; your desk is kept."); return }
+        let settings=packagedSettings.merging(InstallationLifecycle.preservedRuntimeSettings()){_,kept in kept}
+        let node = configuredNode.hasPrefix("/") ? configuredNode : resource.appendingPathComponent(configuredNode).path
+        guard FileManager.default.isExecutableFile(atPath: node) else { fail("The bundled runtime is unavailable. Install a fresh Tormie download; your desk is kept."); return }
+        let pi = optionalExecutable("pi", settings: settings)
         let process = Process(); process.executableURL = URL(fileURLWithPath: node)
         process.arguments = [resource.appendingPathComponent("prototype/server.mjs").path]
         var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = URL(fileURLWithPath: node).deletingLastPathComponent().path + ":" + URL(fileURLWithPath: pi).deletingLastPathComponent().path + ":/opt/homebrew/bin:/usr/bin:/bin"
+        environment["PATH"] = URL(fileURLWithPath: node).deletingLastPathComponent().path + ":" + URL(fileURLWithPath: pi.isEmpty ? "/usr/bin/pi" : pi).deletingLastPathComponent().path + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         environment["TORMIE_PI_BIN"] = pi
         for kind in ["codex", "claude"] {
-            if let executable = settings[kind] { environment["TORMIE_\(kind.uppercased())_BIN"] = executable }
+            let executable = optionalExecutable(kind, settings: settings)
+            if !executable.isEmpty { environment["TORMIE_\(kind.uppercased())_BIN"] = executable }
         }
-        if let model = settings["piModelKey"] { environment["TORMIE_PI_MODEL_KEY"] = model }
+        if let model = settings["piModelKey"], environment["TORMIE_PI_MODEL_KEY"] == nil { environment["TORMIE_PI_MODEL_KEY"] = model }
         environment["PI_TELEMETRY"] = "0"
-        if let dataRoot = settings["data"] { environment["TORMIE_PROTO_DATA"] = dataRoot }
+        environment["TORMIE_NATIVE_SECRET"] = nativeLifecycleSecret
+        if let dataRoot = settings["data"], environment["TORMIE_PROTO_DATA"] == nil { environment["TORMIE_PROTO_DATA"] = dataRoot }
         environment["TORMIE_KEYCHAIN_HELPER"] = resource.appendingPathComponent("TormieSessionVault").path
-        if let service = settings["service"] { environment["TORMIE_SERVICE_URL"] = service; remoteService = URL(string: service) }
+        if let service = environment["TORMIE_SERVICE_URL"] ?? settings["service"] { environment["TORMIE_SERVICE_URL"] = service; remoteService = URL(string: service) }
         process.environment = environment
         let pipe = Pipe(); process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
@@ -188,7 +202,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         process.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async { if NSApp.isRunning, self?.origin == nil { self?.fail("The local connection did not start. Your saved originals remain in the prototype’s data folder.") } }
         }
-        do { try process.run(); helper = process } catch { fail("The local runtime could not start. Check that Node and Pi are installed.") }
+        do { try process.run(); helper = process } catch { fail("The bundled runtime could not start. Your saved desk has not been removed.") }
+    }
+
+    func optionalExecutable(_ name: String, settings: [String: String]) -> String {
+        let fm=FileManager.default,env=ProcessInfo.processInfo.environment,home=fm.homeDirectoryForCurrentUser.path
+        var candidates=[env["TORMIE_"+name.uppercased()+"_BIN"],settings[name]].compactMap{$0}.filter{!$0.isEmpty}
+        let paths=(env["PATH"] ?? "").split(separator:":").map(String.init)+[home+"/.local/bin",home+"/.bun/bin","/opt/homebrew/bin","/usr/local/bin"]
+        candidates += paths.map{$0+"/"+name}
+        let nvm=home+"/.nvm/versions/node"
+        candidates += ((try? fm.contentsOfDirectory(atPath:nvm)) ?? []).sorted{ $0.compare($1,options:.numeric) == .orderedDescending }.map{nvm+"/"+$0+"/bin/"+name}
+        return candidates.first{fm.isExecutableFile(atPath:$0)} ?? ""
     }
 
     func fail(_ text: String) { let alert = NSAlert(); alert.messageText = "Tormie couldn’t open"; alert.informativeText = text; alert.runModal() }
@@ -258,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
         }
+        if sender === self.webView, handleLifecycle(kind,body:body,key:key,epoch:epoch,isCurrent:isCurrent,respond:respond) { return }
         scopedRequest("api/account/context", key: key, epoch: epoch) { context in
             guard isCurrent(), context != nil else { respond(["cancelled": true]); return }
             if kind == "openRecordWindow" {

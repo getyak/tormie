@@ -1,3 +1,6 @@
+import {MacLifecycleAPI} from './mac-lifecycle-api.mjs';
+import {timingSafeEqual} from 'node:crypto';
+import {MovingDayState} from './onboarding-state.mjs';
 import {proxyAccountAsset} from './asset-proxy.mjs';
 import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, setRecordMutationBarrier, localTrash, restoreLocalTrash, cleanupLocalTrash, cardState, commonEditDraftRecordID } from './card-state.mjs';
 import { normalizeRecord, mergeRemoteRecord } from './account-sync.mjs';
@@ -44,6 +47,7 @@ import { readTagCatalog, readTagPage } from './tag-reader.mjs';
 const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
 const dataRoot = resolve(process.env.TORMIE_PROTO_DATA || join(homedir(), 'Library/Application Support/Tormie Pi Prototype'));
+const movingDay = new MovingDayState(dataRoot, existsSync(join(dataRoot,'workspace.json')) || existsSync(join(dataRoot,'account-state.json')));
 const demoStore = new LocalStore(dataRoot);
 const trashCleanup=setInterval(()=>{if(cleanupLocalTrash(demoStore))demoStore.save();},60000);trashCleanup.unref();
 let store = demoStore;
@@ -76,13 +80,23 @@ const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) =
 const sharedTormie = new SharedTormie({account,publish});
 const agentHost = new AgentHost({flushOutcomes:(store,epoch,run)=>flushHostLocalOutcomes({account,store,epoch,run}),account,getStore:()=>store,getHost:()=>host,getHarnesses:()=>harnesses,remoteReady:agent=>agent.kind!=='pi'||remotePiSupport({provider:agent.provider,model:agent.model}).supported,admit:admitDelegation,admitChat:admitRemoteChat,cancel});
 
+let lifecycleBusy=false,lifecycleFinalized=false;
+const nativeSecret=process.env.TORMIE_NATIVE_SECRET||'';
+const validNative=req=>Boolean(nativeSecret)&&timingSafeEqual(createHash('sha256').update(String(req.headers['x-tormie-native']||'')).digest(),createHash('sha256').update(nativeSecret).digest());
+const macLifecycle=new MacLifecycleAPI({root:dataRoot,account,getStore:()=>store,freeze:busy=>{
+ lifecycleBusy=busy;
+ if(busy){agentHost.close();clearInterval(account.timer);}
+ else if(!lifecycleFinalized&&account.session){agentHost.closed=false;agentHost.timer=null;agentHost.start();account.timer=setInterval(()=>void account.synchronize(),20000);account.timer.unref();}
+},returning:kind=>movingDay.markReturn(kind),finalize:()=>{movingDay.markReturn('fresh');lifecycleFinalized=true;capabilityRuntime.close();account.close();}});
+
 function snapshot() {
   initializeCapabilities(store); installCardConnection(store,cardDefinitions); installConversationConnections(store,{accountAvailable:account.status==='signed_in'&&account.configuration?.capabilities?.conversation_tools===true});
   const visible = account.status === 'demo' || (account.status === 'signed_in' && account.store === store);
   const base = visible ? store.snapshot(withPreferredPiModel(host,process.env.TORMIE_PI_MODEL_KEY,store.data.runs)) : { localPrototype: false, host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
-  return { ...base, harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError }) => ({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError })), account: account.public(), workspaceKey: account.workspaceKey };
+  return { ...base, reinstallDraft:visible?structuredClone(store.data.reinstallDraft||null):null, movingDay: movingDay.public(), harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError }) => ({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError })), account: account.public(), workspaceKey: account.workspaceKey };
 }
 function publish(targetStore = store, { persist = true } = {}) {
+  if(lifecycleFinalized)return;
   if (persist) targetStore.save();
   if (targetStore !== store) return;
   const data = snapshot();
@@ -506,8 +520,12 @@ async function verifyMissingMutationSeq(store,id,result,epoch,kind) {
 
 async function route(method, path, input, query, context) {
   const store = context.store;
+  if(path.startsWith('/api/lifecycle/'))return macLifecycle.handle(method,path,input,context);
   if (method === 'GET' && path === '/api/account/status') return { account: account.public(), host };
+  if (method === 'POST' && path === '/api/account/moving-day/return') return {movingDay:movingDay.acknowledgeReturn()};
+  if (method === 'POST' && path === '/api/account/moving-day') return {movingDay:movingDay.complete(input.reason)};
   if (method === 'GET' && path === '/api/account/context') return { workspaceKey: account.workspaceKey, epoch: account.epoch };
+  if (method === 'POST' && path === '/api/account/restore') { if(!account.restoreBlocked)throw error('The saved account is not waiting for Keychain access.',409);await account.start();return {account:account.public()};}
   if (method === 'POST' && path === '/api/account/discover') { await account.discover(); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/login') { await account.login(input); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/logout') { await account.signOut(); return { account: account.public() }; }
@@ -706,6 +724,7 @@ async function route(method, path, input, query, context) {
     const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false };
     if(authored)record.authoredEnvelope=structuredClone(authored.envelope);
     store.data.records.unshift(record);
+    if(store.data.reinstallDraft?.text===input.text)delete store.data.reinstallDraft;
     // queueCapture commits the original and outbox before notifying. A local
     // capture needs that same durable boundary, once, before any Agent runs.
     if (account.status === 'signed_in') account.queueCapture(record); else publish();
@@ -927,13 +946,14 @@ const server = http.createServer(async (req, res) => {
   if (path === '/' && req.method === 'GET') res.setHeader('Set-Cookie', 'tormie_proto=' + cookie + '; HttpOnly; SameSite=Strict; Path=/');
   else if (!authorized) { res.writeHead(401); res.end('Open the local app first.'); return; }
   if (path.startsWith('/api/') && !['GET', 'HEAD'].includes(req.method) && (req.headers.origin !== origin || req.headers['x-tormie-prototype'] !== '1')) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Open this action in Tormie.' })); return; }
+  if(lifecycleFinalized||lifecycleBusy&&!path.startsWith('/api/lifecycle/')){res.writeHead(409,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'This Mac is preparing to quit. Your archive and account are kept.'}));return;}
   const bootstrap = path === '/api/account/status';
   const retainedDraft = req.method === 'PUT' && /^\/api\/client-drafts\/retained(?:\/assets\/[a-f\d-]{36})?$/i.test(path);
   const requestEpoch = account.epoch; const requestStore = store;
   const expected = req.headers['x-tormie-workspace'] || (path === '/api/events' || path.startsWith('/api/account/assets/') ? requestURL.searchParams.get('workspace') : null);
   const expectedEpoch = req.headers['x-tormie-epoch'] ?? requestURL.searchParams.get('epoch');
   if (path.startsWith('/api/') && !bootstrap && !retainedDraft && (expected !== account.workspaceKey || String(expectedEpoch) !== String(account.epoch))) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'The workspace changed. Reopen it before continuing.', code: 'workspace_changed' })); return; }
-  if (path.startsWith('/api/') && !retainedDraft && !path.startsWith('/api/account/') && !['/api/state', '/api/events', '/api/discover'].includes(path) && !['demo', 'signed_in'].includes(account.status)) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Sign in to open your workspace.' })); return; }
+  if (path.startsWith('/api/') && !retainedDraft && !path.startsWith('/api/account/') && !['/api/state', '/api/events', '/api/discover','/api/lifecycle/inventory','/api/lifecycle/prepare'].includes(path) && !['demo', 'signed_in'].includes(account.status)) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Sign in to open your workspace.' })); return; }
   if (path === '/api/events' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
     res.write('event: state\ndata: ' + JSON.stringify(snapshot()) + '\n\n');
@@ -1007,8 +1027,8 @@ const server = http.createServer(async (req, res) => {
       for await (const chunk of req) { size += chunk.length; if (size > 256 * 1024) throw error('This input is too large.', 413); chunks.push(chunk); }
       let input = {}; try { if (size) input = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw error('This input could not be read.'); }
       if (!bootstrap && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request was received.', 409);
-      const result = await route(req.method, path, input, requestURL.searchParams, { store: requestStore, epoch: requestEpoch });
-      const transition = /^\/api\/account\/(?:login|logout|demo|sign-in|oauth\/)/.test(path);
+      const result = await route(req.method, path, input, requestURL.searchParams, { store: requestStore, epoch: requestEpoch, native:validNative(req) });
+      const transition = /^\/api\/account\/(?:login|logout|demo|sign-in|restore|oauth\/)/.test(path) || path==='/api/lifecycle/reset'&&result?.cleared===true;
       if (!bootstrap && !transition && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request finished.', 409);
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } else {
@@ -1023,7 +1043,12 @@ const server = http.createServer(async (req, res) => {
         const packaged = join(here, 'web', path.slice(1)), source = existsSync(packaged) ? packaged : join(here, '../..', path.slice(1));
         res.writeHead(200, {'Content-Type':path.endsWith('.woff2')?'font/woff2':'text/plain'});res.end(readFileSync(source));return;
       }
-      if (['/design/assets/tormie/idle.png', '/design/assets/tormie/scan-seal.png'].includes(path)) {
+      if (['/vendor/three/three.module.mjs','/vendor/three/three.core.mjs'].includes(path)) {
+        const name=path.split('/').at(-1),packaged=join(here,'web/vendor/three',name),source=existsSync(packaged)?packaged:join(here,'../../node_modules/three/build',name.replace('.mjs','.js'));
+        const text=readFileSync(source,'utf8').replaceAll('./three.core.js','./three.core.mjs');
+        res.writeHead(200,{'Content-Type':'text/javascript'});res.end(text);return;
+      }
+      if (['/design/assets/tormie/idle.png', '/design/assets/tormie/scan-seal.png', '/design/assets/tormie/wave.png', '/design/assets/tormie/saved.png', '/design/assets/tormie/thinking.png', '/design/assets/tormie/rest.png'].includes(path)) {
         const packaged = join(here, 'web', path.slice(1)), source = existsSync(packaged) ? packaged : join(here, '../..', path.slice(1));
         res.writeHead(200, {'Content-Type':'image/png'});res.end(readFileSync(source));return;
       }
@@ -1043,7 +1068,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
+      const files = { '/moving-day-settings.mjs':'moving-day-settings.mjs','/moving-day.mjs':'moving-day.mjs','/moving-day.css':'moving-day.css','/moving-day-policy.mjs':'moving-day-policy.mjs','/paper-theatre.mjs':'paper-theatre.mjs', '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);
@@ -1064,7 +1089,7 @@ function shutdown() {
   agentHost.close();
   capabilityRuntime.close();
   for (const run of store.data.runs.filter(run => activeStates.has(run.status))) { run.status = 'interrupted'; run.error = 'The app closed before this result was confirmed.'; }
-  store.save(); for (const rpc of sessions.values()) void rpc.terminate(); for (const peer of peers) peer.response.end(); account.close(); server.close();
+  if(!lifecycleFinalized)store.save(); for (const rpc of sessions.values()) void rpc.terminate(); for (const peer of peers) peer.response.end(); account.close(); server.close();
   setTimeout(() => process.exit(0), 3500).unref();
 }
 process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);

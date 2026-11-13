@@ -1,3 +1,5 @@
+import {createReinstallPanel} from './moving-day-settings.mjs';
+import {createMovingDay} from './moving-day.mjs';
 import {createRecordTrash} from '/record-trash.mjs';
 import {workTarget} from './workspace-conversations.mjs';
 import {localRows,rowKey} from './conversation-directory.mjs';
@@ -106,6 +108,10 @@ const capabilityDrafts = new Map(); let capabilitySequence = 0; let capabilityMo
 app.libraryView = {tab:'skills',search:''}; app.capabilityBusy = false;
 let composing = false; let compositionSession = null; let deferredRender = false;
 const native = new URLSearchParams(location.search).get('native') === '1';
+const movingDay=createMovingDay({request:api,getState:()=>app.state,onContinue:()=>render()});
+window.addEventListener('tormie-replay-welcome',()=>movingDay.replay());
+const reinstallPanel=createReinstallPanel({request:api,nativeRequest,getState:()=>app.state,isNative:native,prepareDraft:prepareReinstallDraft});
+window.addEventListener('tormie-prepare-reinstall',()=>void reinstallPanel.open());
 
 let sharedWorkspaceHost=null;
 let inlineMediaBinding=null,inlineMediaOwner=null;
@@ -120,6 +126,20 @@ function accountWorkspace() {
     onSignOut:async()=>{const owner=cardOwner(),result=await api('account/logout',{});const acknowledged=JSON.stringify([result.account.workspaceKey,result.account.generation]);if(owner===cardOwner()||result.account.status==='signed_out'&&acknowledged===cardOwner())await adoptWorkspace(result.account);},
     onError:error=>toast(error.message||'This draft could not be kept. Keep the editor open.')});
   return sharedWorkspaceHost;
+}
+async function prepareReinstallDraft(){
+ const owner=cardOwner(),text=app.capture,envelope=structuredClone(app.captureEnvelope);
+ if(app.state?.account?.status==='signed_in'){
+  await accountWorkspace().keepWritingDraft(text,envelope);
+  await accountWorkspace().prepareBoundary();
+  const kept=await accountWorkspace().restoreWritingDraft();
+  if(owner!==cardOwner()||kept?.text!==text)throw new Error('The writing draft could not be verified. Keep Tormie open and try again.');
+  const deadline=Date.now()+6000;
+  while([...replyDraftWrites.values()].some(x=>x.writing||x.pending)&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,50));
+  if([...replyDraftWrites.values()].some(x=>x.writing||x.pending||x.conflict))throw new Error('A reply draft still needs saving. Keep Tormie open.');
+ }
+ if(owner!==cardOwner())throw new Error('The account changed. Reopen this Mac’s settings.');
+ return {text,envelope};
 }
 async function openAccountWorkspace(kind,detail={}){try{return await accountWorkspace().open(kind,detail);}catch(error){toast(error.message);}}
 let unifiedSettings,deviceCapabilities;
@@ -426,7 +446,7 @@ function sidebar() {
   const symbols={conversations:'conversation',trash:'trash',conversation:'conversation','account-agent':'agentSpace',tags:'hash'};
   let navigation=pages.map(page=>desktopNavItem({id:'sidebar-nav-'+page,label:names[page],symbol:icon(symbols[page]||page,18),selected:selected===page,count:page==='records'?app.state.recordsTotal:null,attributes:'data-action="nav" data-page="'+page+'"',expanded:page==='tags'?tagNavigation.state.open:undefined,after:page==='tags'?tagNavigation.markup():''})).join('');
   const secondary=['conversations',...(app.state.account.status==='signed_in'?['account-agent']:[]),'agents','library','activity','trash'];
-  navigation+=`<div class="sidebar-more"><button id="sidebar-more-toggle" data-action="toggle-sidebar-more" aria-label="More" title="More" aria-haspopup="menu" aria-controls="sidebar-more-menu" aria-expanded="${Boolean(app.sidebarMoreOpen)}">${icon('more',18)}<span>More</span></button><div id="sidebar-more-menu" class="sidebar-more-menu" role="menu" aria-label="More workspace options" ${app.sidebarMoreOpen?'':'hidden'}>${secondary.map(page=>`<button id="sidebar-more-${page}" role="menuitem" data-action="nav" data-page="${page}">${icon(symbols[page]||page,17)}<span>${names[page]}</span></button>`).join('')}<button id="sidebar-more-assistant" role="menuitem" data-action="assistant-settings" aria-label="Tormie assistant settings">${icon('agentSpace',17)}<span>Assistant settings</span></button><div role="separator"></div><button id="sidebar-more-host" role="menuitem" data-action="host">${icon('laptop',17)}<span>On this Mac</span></button><button id="sidebar-more-settings" role="menuitem" data-action="account">${icon('settings',17)}<span>Settings</span></button></div></div>`;
+  navigation+=`<div class="sidebar-more"><button id="sidebar-more-toggle" data-action="toggle-sidebar-more" aria-label="More" title="More" aria-haspopup="menu" aria-controls="sidebar-more-menu" aria-expanded="${Boolean(app.sidebarMoreOpen)}">${icon('more',18)}<span>More</span></button><div id="sidebar-more-menu" class="sidebar-more-menu" role="menu" aria-label="More workspace options" ${app.sidebarMoreOpen?'':'hidden'}>${secondary.map(page=>`<button id="sidebar-more-${page}" role="menuitem" data-action="nav" data-page="${page}">${icon(symbols[page]||page,17)}<span>${names[page]}</span></button>`).join('')}<button id="sidebar-more-assistant" role="menuitem" data-action="assistant-settings" aria-label="Tormie assistant settings">${icon('agentSpace',17)}<span>Assistant settings</span></button><div role="separator"></div><button id="sidebar-more-reinstall" role="menuitem" data-action="prepare-reinstall"><span>Prepare for reinstall…</span></button><button id="sidebar-more-host" role="menuitem" data-action="host">${icon('laptop',17)}<span>On this Mac</span></button><button id="sidebar-more-settings" role="menuitem" data-action="account">${icon('settings',17)}<span>Settings</span></button></div></div>`;
   const contacts=app.state.agents.map(item=>{
     const work=app.state.runs.findLast(run=>run.agentId===item.id&&active(run));
     const subtitle=!item.enabled?'Paused':work?agentReadiness(item,localConnection(item,app.state),app.state.runs).text:item.kind==='tormie'?'Your account':'On this Mac';
@@ -801,8 +821,10 @@ function runsTable(runs) {
 }
 
 function render() {
+  reinstallPanel.observe();
   if (composing || document.querySelector('.shell')?.dataset?.sidebarDragging==='true' || document.querySelector('.workspace')?.dataset?.discussionDragging==='true') { deferredRender = true; return; }
   if (!app.state) { $('#app').innerHTML = '<div class="loading">Opening your local workspace…</div>'; return; }
+  if(native) movingDay.present(app.state);
   if (workspaceGate || !['demo', 'signed_in'].includes(app.state.account?.status)) {
     cardCitations.reset();
     const password = document.querySelector('#auth-password')?.value || '';
@@ -1283,6 +1305,7 @@ document.addEventListener('click', async event => {
     if(action==='ask-separately'){app[control.dataset.composer+'Envelope'].dispatch_mode='separate';if(control.dataset.composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
     if(action==='remove-mention'){const composer=control.dataset.composer;app[composer+'Envelope']=removeMentionRecipient(app[composer+'Envelope'],control.dataset.id);if(composer==='capture'&&!app.captureEnvelope.recipient_agent_ids.length)app.recipient='none';if(composer==='reply')retainReply(currentThread(),app.reply,app.replyEnvelope);refreshRouting();return;}
     if(action==='save-only'){app.captureEnvelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};app.recipient='none';app.mentionQuery=null;refreshRouting();refreshMentionPicker();return;}
+    if(action==='prepare-reinstall'){app.sidebarMoreOpen=false;render();void reinstallPanel.open();return;}
     if(action==='assistant-settings'){app.modal={type:'assistant-settings',returnFocus:control.id};renderModal();document.querySelector('#overlay [data-action=close-modal]')?.focus({preventScroll:true});return;}
     if(action==='nav'&&control.dataset.page==='conversations'){
       const owner=cardOwner(),choice=++directoryChoice;app.page='conversations';app.hideInspector=true;await loadDirectory();
@@ -1328,6 +1351,7 @@ document.addEventListener('click', async event => {
     if (action === 'show-discussion') { app.discussionOpener=control.id; app.selectedRecord = control.dataset.id; app.selectedThread = control.dataset.thread; app.hideInspector = false; render(); }
     if (action === 'invite-from-card') { app.selectedRecord = control.dataset.id; app.selectedThread = null; app.hideInspector = false; app.modal = {type:app.state.agents.some(item=>item.enabled)?'invite':'discover'}; render(); }
     if (action === 'toggle-register') { auth.register = !auth.register; auth.showEmail = true; auth.error = null; render(); }
+    if(action==='retry-restore'){const result=await api('account/restore',{});await adoptWorkspace(result.account);return;}
     if (action === 'retry-account') { const result = await api('account/discover', {}); app.state.account = result.account; render(); }
     if (action === 'account') {control.focus({preventScroll:true});if(app.state.account.status==='signed_in')await openAccountWorkspace('settings',{section:'account'});else openSettings();}
     if (action === 'review-sync') { const result = await api('records/review'); app.reviewMode = true; app.search = ''; app.searchResult = result.records; app.searchNext = null; app.modal = null; app.page = 'records'; render(); }
@@ -1615,6 +1639,7 @@ async function adoptWorkspace(account) {
   }
   if(!opened)throw new Error('The workspace is still opening. Reopen Tormie to retry.');
   if(app.state.account.status==='signed_in'&&!app.capture){try{const saved=await accountWorkspace().restoreWritingDraft();if(saved&&!app.capture){app.capture=saved.text||'';if(saved.envelope)app.captureEnvelope=saved.envelope;}}catch(error){toast(error.message);}}
+  if(!app.capture&&app.state.reinstallDraft?.text){app.capture=app.state.reinstallDraft.text;app.captureEnvelope=app.state.reinstallDraft.envelope||app.captureEnvelope;}
   if(initialSearch&&['signed_in','demo'].includes(app.state.account.status)){app.search=initialSearch;initialSearch='';}
   connectEvents();render();if(app.search)void searchRecords();
 }
