@@ -1,6 +1,6 @@
 # Fresh production public API acceptance
 
-Status: actual public-service and provider checks completed November 13, 2026. Core API acceptance passed; Google sign-in is blocked by callback configuration and Apple entry remains unverified. This is not evidence of a completed real-account social sign-in, physical-device acceptance or App Store submission/approval.
+Status: actual public-service and provider checks completed November 13, 2026. Core API, generated-audio processing and anonymous Google/Apple login-entry acceptance passed. Google is published for production use. These checks do not establish completed real-account social sign-in, physical-device acceptance or App Store submission/approval.
 
 All requests used `https://api.tormie.com` with `User-Agent: TormieReleaseAcceptance/1.0`. The test created random `@example.invalid` accounts with passwords and bearer credentials held only in memory. It did not use the owner, existing QA/reviewer credentials, the old Mac, SSH or a database console. All records, media, prompts and generated speech were synthetic. Temporary accounts were deleted; credentials, flow URLs, passwords and bearer tokens were not placed in logs or Git. Detailed receipts remain outside Git in the task-private output directory.
 
@@ -29,9 +29,9 @@ A separate generated-PCM WebSocket run passed seven checks against the public pr
 
 Both public OAuth starts returned 302 with callback origin `https://api.tormie.com`. No owner login, identity binding, consent submission or token callback exchange was attempted, and no state/nonce/flow URL was retained.
 
-Google’s provider page explicitly returned `redirect_uri_mismatch`. The production callback `https://api.tormie.com/api/v1/auth/callback` needs operator verification in the relevant OAuth client registration before Google sign-in can be accepted. A server `/config` enabled flag alone is insufficient evidence.
+The initial Google entry returned `redirect_uri_mismatch`. After the owner confirmed saving the new callback, the relevant OAuth client retained its old Mac return URL and added `https://api.tormie.com/api/v1/auth/callback`. The public homepage and application privacy URLs were saved. After a separate action-time confirmation, the Audience was published and persistently read back as `In production`, External. The existing basic identity scopes and keys were retained. Anonymous HTTP navigation subsequently reached Google's 200 sign-in page, identified Tormie and displayed its email input without the earlier configuration error.
 
-Apple’s authorize entry redirected to a generic homepage rather than reaching its login page. This happened with both the release-acceptance and normal Safari user agents; no explicit OAuth error code was returned. Apple sign-in is therefore unverified, not declared successful or diagnosed as a particular client error. The operator should verify the Web Sign in Services ID, domain and return-URL registration and then repeat the entry/real-account acceptance separately.
+The initial Apple entry reached a generic homepage without an explicit OAuth error. After the owner confirmed the registration changes, the existing Web Sign in service retained its primary app and old website URLs while adding the public API domain and callback. An independent anonymous browser then displayed Apple's sign-in page specifically for Tormie, using Services ID `com.tormie.web`, without `invalid_request` or `invalid_client`. This is entry/configuration evidence; no Apple account was signed in and no callback token exchange or real credential revocation is claimed.
 
 ## Evidence limits
 
