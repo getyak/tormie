@@ -914,8 +914,10 @@ async function route(method, path, input, query, context) {
   const reconcile=path.match(/^\/api\/runs\/([^/]+)\/reconcile$/);
   if(method==='POST'&&reconcile){
     const run=store.require('runs',reconcile[1]);
-    if(run.profile?.kind!=='tormie'||run.status!=='interrupted'||!run.remoteRequest||account.status!=='signed_in'||account.store!==store)throw error('This account request cannot be reconciled.',409);
+    const rejected=run.status==='failed'&&run.requestError?.kind==='rejected'&&!run.remoteRunId&&!run.admissionUncertain;
+    if(run.profile?.kind!=='tormie'||run.status!=='interrupted'&&!rejected||!run.remoteRequest||account.status!=='signed_in'||account.store!==store)throw error('This account request cannot be reconciled.',409);
     if(store.data.runs.some(r=>r.threadId===run.threadId&&activeStates.has(r.status)))throw error('A request is still in progress.',409);
+    if(run.status==='interrupted'&&!run.remoteRunId)run.admissionUncertain=true;
     run.status='queued';run.error=null;queue.push({id:run.id,store});publish();void drain();return snapshot();
   }
   const stop = path.match(/^\/api\/runs\/([^/]+)\/cancel$/);

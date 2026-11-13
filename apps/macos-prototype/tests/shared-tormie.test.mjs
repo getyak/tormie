@@ -354,3 +354,66 @@ test('a pending legacy creation survives LocalStore restart with its original re
  assert.equal(f.calls.filter(call=>call.path==='messages').length,1);
  assert.equal(f.store.data.threads.find(item=>item.id===thread.id).legacyCardConversation.mode,'legacy_card');
 });
+
+test('a confirmed AI-permission denial is a concrete failure, with original request and safe recovery retained',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run}=runFixture(f);
+ const original=f.account.signedInRequest.bind(f.account);
+ f.account.signedInRequest=async(path,input)=>{if(path==='messages'){f.calls.push({path,...structuredClone(input)});throw Object.assign(new Error('PRIVATE_RESPONSE must not be shown'),{status:403,code:'ai_consent_required',responseReceived:true});}return original(path,input);};
+ await assert.rejects(f.bridge.execute(run,f.store,1),error=>{assert.match(error.message,/AI processing is off/);assert.ok(!error.message.includes('PRIVATE_RESPONSE'));return true;});
+ assert.equal(run.status,'failed');assert.deepEqual(run.requestError,{kind:'rejected',status:403,code:'ai_consent_required',recovery:'privacy'});
+ assert.ok(run.remoteRequest.id);assert.equal(run.remoteRunId,undefined);assert.equal(f.calls.filter(c=>c.path==='messages').length,1);
+});
+
+test('a lost connection keeps a specific safe cause without converting uncertain admission to rejection',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run}=runFixture(f);const original=f.account.signedInRequest.bind(f.account);
+ f.account.signedInRequest=async(path,input)=>{if(path==='messages'){f.calls.push({path,...structuredClone(input)});throw Object.assign(new Error('PRIVATE_HOST'),{code:'ECONNRESET'});}return original(path,input);};
+ await assert.rejects(f.bridge.execute(run,f.store,1),error=>{assert.match(error.message,/connection|Connection/);assert.ok(!error.message.includes('PRIVATE_HOST'));return true;});
+ assert.equal(run.status,'interrupted');assert.equal(run.requestError.kind,'uncertain');assert.equal(run.requestError.code,'connection_lost');assert.equal(run.requestError.status,null);
+ assert.equal(f.calls.filter(c=>c.path==='messages').length,1);
+});
+
+test('explicitly retrying a rejected request keeps its exact body and receipt and clears obsolete diagnostics on acceptance',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run}=runFixture(f);const original=f.account.signedInRequest.bind(f.account);
+ f.account.signedInRequest=async(path,input)=>{if(path==='messages'){f.calls.push({path,...structuredClone(input)});throw Object.assign(new Error('synthetic denied'),{status:403,code:'ai_consent_required',responseReceived:true});}return original(path,input);};
+ await assert.rejects(f.bridge.execute(run,f.store,1));const frozen=JSON.stringify(run.remoteRequest),receipt=f.calls.find(c=>c.path==='messages').receipt;
+ assert.equal(f.calls.filter(c=>c.path==='messages').length,1);
+ f.account.signedInRequest=original;run.status='queued';await f.bridge.execute(run,f.store,1);
+ const retry=f.calls.filter(c=>c.path==='messages').at(-1);assert.equal(JSON.stringify(retry.body),frozen);assert.equal(retry.receipt,receipt);
+ assert.equal(run.status,'completed');assert.equal(run.requestError,undefined);
+});
+
+test('a later permission rejection cannot erase an earlier uncertain admission',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run}=runFixture(f);const original=f.account.signedInRequest.bind(f.account);let attempts=0;
+ f.account.signedInRequest=async(path,input)=>{if(path==='messages'){f.calls.push({path,...structuredClone(input)});attempts++;if(attempts===1)throw Object.assign(new Error('lost acknowledgement'),{code:'ECONNRESET'});throw Object.assign(new Error('permission off'),{status:403,code:'ai_consent_required',responseReceived:true});}return original(path,input);};
+ await assert.rejects(f.bridge.execute(run,f.store,1));run.status='queued';await assert.rejects(f.bridge.execute(run,f.store,1));
+ assert.equal(run.status,'interrupted');assert.equal(run.requestError.kind,'uncertain');assert.equal(run.requestError.attemptKind,'rejected');assert.equal(run.requestError.code,'ai_consent_required');assert.equal(run.admissionUncertain,true);
+});
+
+test('checking an admitted request reads its original run instead of resending after a polling failure',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run}=runFixture(f);const original=f.account.signedInRequest.bind(f.account);let failedPoll=false;
+ f.account.signedInRequest=async(path,input)=>{if(path==='runs/'+f.remoteID&&!failedPoll){failedPoll=true;throw Object.assign(new Error('lost status'),{code:'ECONNRESET'});}return original(path,input);};
+ await assert.rejects(f.bridge.execute(run,f.store,1));assert.equal(run.remoteRunId,f.remoteID);
+ f.account.signedInRequest=async(path,input)=>{if(path==='messages')throw Object.assign(new Error('permission off'),{status:403,code:'ai_consent_required',responseReceived:true});return original(path,input);};
+ run.status='queued';await f.bridge.execute(run,f.store,1);
+ assert.equal(run.status,'completed');assert.equal(f.calls.filter(c=>c.path==='messages').length,1);assert.equal(run.requestError,undefined);
+});
+
+test('recovering a legacy uncertain request with AI permission off only reads privacy and never posts again',async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run}=runFixture(f);const original=f.account.signedInRequest.bind(f.account);const user=randomUUID();
+ f.account.session={user:{id:user}};f.account.configuration.capabilities.privacy_consent=true;
+ run.remoteRequest={id:randomUUID(),conversation_id:f.conversation,text:'Synthetic original request',sources:[],request_ai:true};run.admissionUncertain=true;
+ f.account.signedInRequest=async(path,input)=>{if(path==='privacy'){f.calls.push({path,...input});return {user_id:user,ai_processing:false};}if(path==='messages')throw new Error('Original request must not be posted');return original(path,input);};
+ await assert.rejects(f.bridge.execute(run,f.store,1),/AI processing is off/);
+ assert.equal(run.status,'interrupted');assert.equal(run.requestError.code,'ai_consent_required');assert.equal(run.requestError.status,null);
+ assert.equal(f.calls.filter(c=>c.path==='privacy').length,1);assert.equal(f.calls.filter(c=>c.path==='messages').length,0);
+});
+
+for(const change of ['stop','disable'])test(`a delayed privacy check cannot post after ${change}`,async()=>{
+ const f=fixture();await f.bridge.refresh(f.store,1);const {run}=runFixture(f),user=randomUUID();const original=f.account.signedInRequest.bind(f.account);let release,entered;
+ const reached=new Promise(resolve=>{entered=resolve;});f.account.session={user:{id:user}};f.account.configuration.capabilities.privacy_consent=true;
+ run.remoteRequest={id:randomUUID(),conversation_id:f.conversation,text:'Synthetic pending recovery',sources:[],request_ai:true};run.admissionUncertain=true;
+ f.account.signedInRequest=async(path,input)=>{if(path==='privacy'){entered();return new Promise(resolve=>{release=()=>resolve({user_id:user,ai_processing:true});});}return original(path,input);};
+ const pending=f.bridge.execute(run,f.store,1);await reached;
+ if(change==='stop')await f.bridge.cancel(run,f.store,1);else f.store.data.agents.find(a=>a.id==='tormie').enabled=false;
+ release();await pending;assert.equal(run.status,'cancelled');assert.equal(f.calls.filter(c=>c.path==='messages').length,0);
+});

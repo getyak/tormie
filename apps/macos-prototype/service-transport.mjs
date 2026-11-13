@@ -3,8 +3,32 @@ import http from 'node:http';
 
 export const defaultServiceOrigin = 'https://api.tormie.com';
 export class ServiceError extends Error {
-  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+  constructor(status, code, message, {responseReceived = false, responseStatus = status} = {}) { super(message); this.status = status; this.code = code; this.responseReceived = responseReceived; this.responseStatus = responseReceived ? responseStatus : null; }
   get authenticationLost() { return this.status === 401 || ['user_context_mismatch', 'user_context_required'].includes(this.code); }
+}
+
+const knownCauses = {
+  ai_consent_required: 'AI processing is off. Review AI processing in Settings > Privacy & account before requesting a reply.',
+  voice_consent_required: 'Audio transcription is off. Review audio transcription in Settings > Privacy & account.',
+  privacy_request_expired: 'Processing permissions changed after this request. Review the message and send it again explicitly.',
+  privacy_disclosure_changed: 'The processing disclosure changed. Review Settings > Privacy & account before allowing access.',
+  context_revision_conflict: 'The conversation context changed. Review it before sending again.',
+  card_context_changed: 'The source note changed. Review it before sending again.',
+  space_version_conflict: 'The Agent settings changed. Review them before sending again.',
+  version_conflict: 'This record changed on another device. Your edit is kept for review.',
+  idempotency_mismatch: 'The original request identity was used for different content. Review the original conversation before sending again.',
+  ai_unavailable: 'AI replies are unavailable on this service. Check the service configuration.',
+};
+const networkCodes = {ECONNRESET:'connection_lost',ECONNREFUSED:'connection_refused',ENOTFOUND:'host_unreachable',EAI_AGAIN:'host_unreachable',ETIMEDOUT:'connection_timeout'};
+const ownValue = (values, key) => Object.hasOwn(values, key) ? values[key] : undefined;
+export function requestFailure(error) {
+  const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : null;
+  const code = ownValue(networkCodes,error?.code) || (typeof error?.code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(error.code) ? error.code : 'request_unconfirmed');
+  const rejected = error?.responseReceived === true && status !== null && status < 500 && status !== 408;
+  const privacy = ['ai_consent_required','voice_consent_required','privacy_disclosure_changed'].includes(code);
+  const network = {connection_lost:'The connection was interrupted.',connection_refused:'The connection to the service was refused.',host_unreachable:'The service address could not be reached.',connection_timeout:'The connection timed out.',invalid_response:'The service returned an unreadable response.',redirect_rejected:'The service unexpectedly redirected the request.'};
+  const cause = ownValue(knownCauses,code) || ownValue(network,code) || (status === 401 ? 'Your session expired. Sign in again.' : status === 403 ? 'This action is not allowed for this account.' : status === 429 ? 'The service is busy or its request limit was reached.' : status ? `The service returned HTTP ${status}.` : 'The request was not confirmed.');
+  return {kind:rejected?'rejected':'uncertain',status:error?.responseReceived === true ? (error.responseStatus ?? status) : null,code,recovery:privacy?'privacy':rejected?'review':'reconcile',message:rejected?cause:cause+' The request outcome is not confirmed. Check the original request before sending again.'};
 }
 export function serviceOrigin(value) {
   const url = new URL(value);
@@ -42,8 +66,9 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
         if (response.statusCode >= 300 && response.statusCode < 400) { reject(new ServiceError(502, 'redirect_rejected', 'The service unexpectedly redirected this request.')); return; }
         if (response.statusCode < 200 || response.statusCode >= 300) {
           let code, asset; try { const parsed = JSON.parse(data.toString()); code = parsed.error?.code; if (path.split('?')[0] === 'voice/transcribe') asset = recoveryAsset(parsed.asset, owner); } catch { /* Never expose a provider response body. */ }
-          const message = response.statusCode === 401 ? 'Your session expired. Sign in again.' : code === 'version_conflict' ? 'This record changed on another device. Your edit is kept for review.' : response.statusCode === 409 ? 'The account or record changed. Your local original is kept.' : response.statusCode === 403 ? 'This action is not available for this account.' : 'The service could not finish this request. Try again.';
-          const error = new ServiceError(response.statusCode, code, message);if(response.statusCode===416&&/^bytes \*\/\d+$/.test(response.headers['content-range']||''))error.contentRange=response.headers['content-range']; if (asset) error.asset = asset;
+          code = typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : undefined;
+          const message = ownValue(knownCauses,code) || (response.statusCode === 401 ? 'Your session expired. Sign in again.' : response.statusCode === 409 ? 'The account or record changed. Your local original is kept.' : response.statusCode === 403 ? 'This action is not available for this account.' : 'The service could not finish this request. Try again.');
+          const error = new ServiceError(response.statusCode, code, message, {responseReceived:true});if(response.statusCode===416&&/^bytes \*\/\d+$/.test(response.headers['content-range']||''))error.contentRange=response.headers['content-range']; if (asset) error.asset = asset;
           reject(error); return;
         }
         if (binary) { resolve({ bytes: data, type: response.headers['content-type'] || 'application/octet-stream' }); return; }
