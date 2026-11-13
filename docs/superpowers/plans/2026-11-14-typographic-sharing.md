@@ -13,3 +13,10 @@
 3. Apply equivalent options and typography in iOS, bundle the existing Latin font as native TTF, preserve Chinese fallback and remove studio icons.
 4. Run check/full host tests, native selection tests and a serialized simulator renderer build. Inspect synthetic desktop/mobile/native proofs, review independently, link GET-536 in a PR and follow normal gates.
 5. Record local checks, CI, merge, runtime and distribution separately. Close the issue only when its acceptance is met.
+
+## Owner correction pass
+
+1. Restructure Web/Mac and iOS around a centered proof, content miniatures, collapsed Customize and More ways. Preserve existing selected-content and export adapters.
+2. Refine the eight automatic compositions, matching native/browser geometry and short-card minimums. Reflow all layout-changing controls and preserve exact long text.
+3. Check default phone/desktop paths without opening customization, then exercise advanced controls, recovery, pagination and native rendering. Inspect real synthetic screenshots before installing the refinement.
+4. Update the existing GET-536 / PR #84, keeping CI, installation and distribution evidence separate.

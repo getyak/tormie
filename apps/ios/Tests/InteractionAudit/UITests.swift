@@ -710,10 +710,10 @@ import XCTest
     app.buttons["record-focus-copy"].tap()
     XCTAssertTrue(app.staticTexts["Copied"].exists)
     app.buttons["record-focus-share"].tap()
-    XCTAssertTrue(app.navigationBars["Share a moment"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.navigationBars["Share"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.images["share-card-preview"].waitForExistence(timeout: 5) || app.otherElements["share-card-preview"].waitForExistence(timeout: 5))
     snapshot("focused-record-share")
-    let closeShare = app.navigationBars["Share a moment"].buttons["Done"]
+    let closeShare = app.navigationBars["Share"].buttons["Done"]
     XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
     closeShare.tap()
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["record-focus-edit"])
@@ -1052,8 +1052,9 @@ import XCTest
     app.buttons["record-more-" + firstID].tap()
     XCTAssertTrue(app.buttons["record-focus-share"].waitForExistence(timeout: 5))
     app.buttons["record-focus-share"].tap()
-    let studio = app.navigationBars["Share a moment"]
+    let studio = app.navigationBars["Share"]
     XCTAssertTrue(studio.waitForExistence(timeout: 8))
+    app.buttons["share-card-customize"].tap()
     for format in ["Square · 1:1", "Story · 9:16", "Portrait · 4:5"] {
       let picker = app.buttons["share-card-format"]
       for _ in 0..<4 {

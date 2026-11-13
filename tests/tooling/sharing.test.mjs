@@ -18,7 +18,7 @@ test('share colophons use only selected source metadata and no fabricated dates 
 test('font and alignment are independent of theme, and metadata reflows into a small footer', () => {
   const document = module.noteDocument('Synthetic words', { date:'2026-11-14T02:30:00Z' });
   const geometry = module.cardSettings({style:'midnight',font:'cursive',alignment:'center',showsCount:true},document);
-  assert.equal(geometry.style.paper, '#25312d');
+  assert.equal(geometry.style.paper, '#28303b');
   assert.match(geometry.font, /Tormie Cursive/);
   assert.equal(geometry.alignment, 'center');
   assert.ok(geometry.footerHeight < 250);
@@ -53,7 +53,7 @@ test('measured pagination preserves every grapheme, blank line and long token', 
   for (const [i, block] of blocks.entries()) {
     assert.equal(pages.flatMap(p => p.lines).filter(l => l.block === i).map(l => l.raw).join(''), block.text);
   }
-  assert.ok(pages.every(p => p.lines.length > 0 && p.lines.every(l => l.y + l.height <= 1080 - 140)));
+  assert.ok(pages.every(p => p.lines.length > 0 && p.lines.every(l => l.y + l.height <= p.geometry.height - p.geometry.footerHeight)));
   assert.equal(module.SHARE_STYLES.length, 8);
   assert.equal(module.SHARE_FORMATS.length, 4);
 });
@@ -63,8 +63,8 @@ test('a short note uses the card space as a composition', () => {
   assert.equal(pages.length, 1);
   assert.ok(pages[0].lines[0].y > 96, 'short words sit in the open page without a decorative title');
   const fitted = module.layoutCards(document, { format: 'auto' }, value => value.length * 24);
-  assert.ok(fitted[0].geometry.height < 1080);
-  assert.equal(fitted[0].geometry.fontSize, 64);
+  assert.ok(fitted[0].geometry.height === 1080);
+  assert.equal(fitted[0].geometry.fontSize, 72);
 });
 
 test('the shared synthetic contract excludes internal roles and keeps exact selected words', async () => {

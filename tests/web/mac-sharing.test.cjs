@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { workspace } = require('./helpers/workspace.cjs');
+const { customizeSharing } = require('./helpers/sharing.cjs');
 
 async function macSharing(t) {
   const fixture = await workspace(t, { count: 1 });
@@ -32,7 +33,7 @@ test('Mac cursive image sharing retains the preview after cancellation and faile
     });
     window.macSharing.shareNote({ text: 'Synthetic cursive words. 合成手写示例。' });
   });
-  const studio = page.locator('.share-studio');
+  const studio = await customizeSharing(page);
   await studio.getByRole('button', { name: 'Letter style', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
   const preview = await studio.locator('canvas').evaluate(c => c.toDataURL());
@@ -72,6 +73,7 @@ test('a retired native export cannot close a newer share studio', async t => {
     window.macSharing.shareNote({text:'First synthetic share'});
   });
   await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  await customizeSharing(page);
   await page.locator('[data-save]').click();
   await page.waitForFunction(()=>typeof window.finishOldExport==='function');
   await page.evaluate(()=>window.macSharing.shareNote({text:'New synthetic share stays open'}));
@@ -89,7 +91,7 @@ test('Mac uses the common studio, exact text, PNG host sharing and explicit save
     window.macSharing = createMacSharing({ getIdentity: () => window.shareIdentity, nativeRequest: async (kind, payload) => { window.hostExports.push({ kind, ...payload }); return { ok: true }; } });
     window.macSharing.shareNote({ text: '  Exact synthetic 👩🏽‍🚀\n\n# words  ', kind: 'audio', meta: { text_layer: 'derived_transcript' }, captured_at: '2026-11-05T00:00:00Z', sources: [{ quote: 'PRIVATE' }] });
   });
-  const studio = page.locator('.share-studio');
+  const studio = await customizeSharing(page);
   assert.equal(await studio.locator('pre').textContent(), '  Exact synthetic 👩🏽‍🚀\n\n# words  ');
   assert.equal(await studio.locator('[data-style]').count(), 8);
   assert.equal(await studio.getByLabel('Format', { exact: true }).locator('option').count(), 4);
@@ -149,7 +151,7 @@ test('Mac exports all pages in order and keeps cancelled or failed host exports 
     } });
     window.macSharing.shareNote({ text: 'Synthetic full pagination 👩🏽‍🚀 中文. '.repeat(200) });
   });
-  const studio = page.locator('.share-studio');
+  const studio = await customizeSharing(page);
   await page.waitForFunction(() => !document.querySelector('[data-all]').disabled);
   const pages = Number((await studio.locator('output').textContent()).split('/')[1]);
   assert.ok(pages > 1);
@@ -188,7 +190,7 @@ test('an excluded photo finishing during a Mac share cannot retire the preview o
     });
     window.macSharing.shareNote({ text: 'Synthetic text without the pending photo.', assets: [{ id: 'synthetic-photo', mime_type: 'image/png' }] });
   });
-  const studio = page.locator('.share-studio');
+  const studio = await customizeSharing(page);
   await studio.getByLabel('Include photos', { exact: true }).uncheck();
   await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
   const before = await studio.locator('canvas').evaluate(c => c.toDataURL());

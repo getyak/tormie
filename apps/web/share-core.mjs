@@ -4,11 +4,11 @@ const cursiveFonts = [
 ];
 const cursiveFamily = '"Tormie Cursive", "Tormie Letter", cursive';
 export const SHARE_STYLES = [
-  { id: 'paper', title: 'Paper', paper: '#fffdf8', ink: '#282d29', accent: '#56644f', leading: 1.65 },
-  { id: 'editorial', title: 'Book', paper: '#fbf7ed', ink: '#302d29', accent: '#776a56', serif: true, leading: 1.76, left: 108, right: 108, top: 108, sizes: [68, 58, 50], fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
+  { id: 'paper', title: 'Paper', paper: '#fffdf8', ink: '#282d29', accent: '#71796a', leading: 1.55, left: 128, right: 128, top: 140, sizes: [72, 60, 50] },
+  { id: 'editorial', title: 'Book', paper: '#fbf7ed', ink: '#302d29', accent: '#776a56', serif: true, leading: 1.7, left: 140, right: 140, top: 152, sizes: [68, 58, 50], fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
   { id: 'botanical', title: 'Marker', paper: '#f9fbf3', ink: '#2e3529', accent: '#66744f', marker: '#e5edc9', leading: 1.7 },
-  { id: 'midnight', title: 'Night', paper: '#25312d', ink: '#eeeee5', accent: '#bbc8b6', leading: 1.78, left: 108, right: 108 },
-  { id: 'terracotta', title: 'Letter', paper: '#fff5ed', ink: '#583f35', accent: '#8c6753', cursive: true, leading: 1.88, left: 108, right: 108, top: 112, sizes: [68, 60, 52], fonts: cursiveFonts, family: cursiveFamily },
+  { id: 'midnight', title: 'Night', paper: '#28303b', ink: '#f1efe9', accent: '#abb6c5', serif: true, leading: 1.7, left: 140, right: 140, top: 152, fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
+  { id: 'terracotta', title: 'Letter', paper: '#fff5ed', ink: '#583f35', accent: '#8c6753', cursive: true, leading: 1.7, left: 132, right: 132, top: 140, sizes: [72, 64, 54], fonts: cursiveFonts, family: cursiveFamily },
   { id: 'postcard', title: 'Field notes', paper: '#edf2ef', ink: '#2b3e37', accent: '#657b6b', cursive: true, leading: 1.72, left: 72, right: 72, top: 72, photoHeight: 840, photoGap: 36, fonts: cursiveFonts, family: cursiveFamily },
   { id: 'journal', title: 'Margin', paper: '#ffffff', ink: '#313832', accent: '#75806f', leading: 1.85, left: 160, right: 90, top: 104, family: '"Avenir Next", "PingFang SC", sans-serif', margin: true },
   { id: 'typewriter', title: 'Typewriter', paper: '#f1f2ed', ink: '#303735', accent: '#68745f', leading: 1.7, left: 104, right: 104, sizes: [62, 54, 48], family: 'Menlo, "SFMono-Regular", "PingFang SC", monospace' },
@@ -32,6 +32,10 @@ export function conversationDocument(messages, selected) {
 export function noteDocument(body, { derived = false, date, assets = [] } = {}) {
   return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, blocks: [{ text: body, images: shareImages(assets) }] };
 }
+export function defaultShareStyle(document) {
+  if (document.blocks.some(block => block.images?.length)) return 'postcard';
+  return document.kind === 'note' && Array.from(documentText(document)).length <= 180 ? 'editorial' : 'paper';
+}
 export function documentText(document) {
   return document.blocks.map(block => (block.author ? block.author + '\n' : '') + block.text).join('\n\n');
 }
@@ -46,7 +50,7 @@ export function shareMetadata(document, options = {}) {
     const noun = document.kind === 'conversation' ? 'message' : 'record';
     parts.push(`${count} ${noun}${count === 1 ? '' : 's'}`);
   }
-  return parts.join('   /   ');
+  return parts.join('   ');
 }
 export function shareTemplate(styleID, font = 'theme') {
   const style = SHARE_STYLES.find(style => style.id === styleID) || SHARE_STYLES[0];
@@ -148,7 +152,7 @@ export function layoutCards(document, options = {}, measure) {
   if (occupied()) pages.push(current);
   for (const page of pages) {
     const bottom = Math.max(geometry.top, ...page.lines.map(l => l.y + l.height), ...page.images.map(i => i.y + i.height));
-    const height = geometry.format.id === 'auto' ? Math.min(geometry.height, Math.max(720, Math.ceil((bottom + geometry.footerHeight) / 2) * 2)) : geometry.height;
+    const height = geometry.format.id === 'auto' ? Math.min(geometry.height, Math.max(1080, Math.ceil((bottom + geometry.footerHeight) / 2) * 2)) : geometry.height;
     page.geometry = { ...geometry, height, bottom: height - geometry.footerHeight };
     if (pages.length === 1 && !page.images.length && document.blocks.length === 1 && !page.labels.length) {
       const offset = Math.max(0, (page.geometry.bottom - bottom) / 2);

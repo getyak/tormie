@@ -6,11 +6,11 @@ enum ShareCardStyle: String, CaseIterable, Identifiable, Sendable {
   var title: String { switch self { case .editorial: "Book"; case .botanical: "Marker"; case .midnight: "Night"; case .terracotta: "Letter"; case .postcard: "Field notes"; case .journal: "Margin"; default: rawValue.capitalized } }
   var typography: ShareCardTypography {
     switch self {
-    case .paper: ShareCardTypography()
-    case .editorial: ShareCardTypography(left: 108, right: 108, top: 108, leading: 1.76, sizes: [68, 58, 50], fonts: ["TormieBook-Regular"])
+    case .paper: ShareCardTypography(left: 128, right: 128, top: 140, leading: 1.55, sizes: [72, 60, 50])
+    case .editorial: ShareCardTypography(left: 140, right: 140, top: 152, leading: 1.7, sizes: [68, 58, 50], fonts: ["TormieBook-Regular"])
     case .botanical: ShareCardTypography(leading: 1.7)
-    case .midnight: ShareCardTypography(left: 108, right: 108, leading: 1.78)
-    case .terracotta: ShareCardTypography(left: 108, right: 108, top: 112, leading: 1.88, sizes: [68, 60, 52], fonts: ["TormieCursive-Regular", "TormieLetter-Regular"])
+    case .midnight: ShareCardTypography(left: 140, right: 140, top: 152, leading: 1.7, fonts: ["TormieBook-Regular"])
+    case .terracotta: ShareCardTypography(left: 132, right: 132, top: 140, leading: 1.7, sizes: [72, 64, 54], fonts: ["TormieCursive-Regular", "TormieLetter-Regular"])
     case .postcard: ShareCardTypography(left: 72, right: 72, top: 72, leading: 1.72, fonts: ["TormieCursive-Regular", "TormieLetter-Regular"], photoHeight: 840, photoGap: 36)
     case .journal: ShareCardTypography(left: 160, leading: 1.85, fonts: ["AvenirNext-Regular"])
     case .typewriter: ShareCardTypography(left: 104, right: 104, leading: 1.7, sizes: [62, 54, 48], fonts: ["Menlo-Regular"])
@@ -105,9 +105,9 @@ struct ShareCardDocument: Identifiable, Sendable {
       let noun = title == "Conversation" ? "message" : "record"
       parts.append("\(count) \(noun)\(count == 1 ? "" : "s")")
     }
-    return parts.joined(separator: "   /   ")
+    return parts.joined(separator: "   ")
   }
-  var automaticTextSize: Double { let count = copyText.count; return count <= 56 ? 64 : count <= 180 ? 56 : 48 }
+  var automaticTextSize: Double { ShareCardOptions().resolvedTextSize(for: self) }
   var hasWords: Bool { blocks.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
   static func record(_ record: ServiceRecord) -> Self {
     Self(title: record.bodyIsDerivedTranscript ? "Derived transcript" : "Note",

@@ -30,7 +30,7 @@ import Foundation
     metadataOptions.font = .cursive
     precondition(metadataOptions.typography.fonts == ["TormieCursive-Regular", "TormieLetter-Regular"])
     precondition(metadataOptions.footerHeight < 250)
-    precondition(ShareCardDocument.record(record).automaticTextSize == 64)
+    precondition(ShareCardDocument.record(record).automaticTextSize == 72)
     var photoRecord = record
     photoRecord.text = ""
     photoRecord.assets = [ServiceAsset(id: "photo", mimeType: "image/png"), ServiceAsset(id: "audio", mimeType: "audio/mp4")]

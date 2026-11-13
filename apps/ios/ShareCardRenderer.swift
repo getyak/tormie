@@ -8,10 +8,10 @@ struct ShareCardPalette {
   init(_ style: ShareCardStyle) {
     let values: (UInt32, UInt32, UInt32)
     switch style {
-    case .paper: values = (0xFFFDF8, 0x282D29, 0x56644F)
+    case .paper: values = (0xFFFDF8, 0x282D29, 0x71796A)
     case .editorial: values = (0xFBF7ED, 0x302D29, 0x776A56)
     case .botanical: values = (0xFBFCF7, 0x282D29, 0x56644F)
-    case .midnight: values = (0x25312D, 0xF5F3EB, 0xC3CFBE)
+    case .midnight: values = (0x28303B, 0xF1EFE9, 0xABB6C5)
     case .terracotta: values = (0xFFF5ED, 0x583F35, 0x8C6753)
     case .postcard: values = (0xEDF2EF, 0x2B3E37, 0x657B6B)
     case .journal: values = (0xFFFFFF, 0x313832, 0x75806F)
@@ -170,7 +170,7 @@ final class ShareCardLayout: @unchecked Sendable {
           CGSize(width: metrics.width, height: CGFloat.greatestFiniteMagnitude), nil)
         usedBottom = max(usedBottom, top + ceil(fit.height))
       }
-      let height = options.format == .auto ? min(maxHeight, max(720, ceil((usedBottom + footerHeight) / 2) * 2)) : maxHeight
+      let height = options.format == .auto ? min(maxHeight, max(1080, ceil((usedBottom + footerHeight) / 2) * 2)) : maxHeight
       if selectedPhotos.isEmpty && document.blocks.count == 1 && document.blocks.first?.author == nil && range.location == 0 && offset == text.length {
         content.origin.y += max(0, (height - footerHeight - usedBottom) / 2)
       }
@@ -232,7 +232,7 @@ final class ShareCardLayout: @unchecked Sendable {
         draw(metadata, x: centered ? (1080 - metadataWidth) / 2 : metrics.left, y: footerY, font: smallFont, color: palette.accent)
       }
       if options.showsSignature {
-        let font = UIFont.systemFont(ofSize: 25, weight: .medium)
+        let font = options.typography.fonts.compactMap { UIFont(name: $0, size: 26) }.first ?? UIFont.systemFont(ofSize: 24)
         let width = ("Tormie" as NSString).size(withAttributes: [.font: font]).width
         draw("Tormie", x: centered ? (1080 - width) / 2 : metrics.left + metrics.width - width,
           y: centered && !metadata.isEmpty ? footerY + 42 : footerY, font: font, color: palette.accent)

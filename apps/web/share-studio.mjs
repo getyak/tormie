@@ -1,4 +1,4 @@
-import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText, shareMetadata, shareTemplate } from './share-core.mjs';
+import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText, shareMetadata, shareTemplate, defaultShareStyle } from './share-core.mjs';
 
 const fontLoads = new Map(), readyFonts = new Set();
 const templateReady = style => (style.fonts || []).every(font => readyFonts.has(font.name));
@@ -50,7 +50,7 @@ export function renderCard(canvas, document, options, pages, index) {
   ctx.textAlign = centered ? 'center' : 'left';
   if (metadata) ctx.fillText(metadata, centered ? 540 : g.left, footerY);
   if (options.showsSignature !== false) {
-    ctx.font = '500 25px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.font = style.cursive || style.serif ? g.font.replace(/^\d+px/, '26px') : '400 24px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = centered ? 'center' : 'right';
     ctx.fillText('Tormie', centered ? 540 : g.left + g.contentWidth, centered && metadata ? footerY + 42 : footerY);
   }
@@ -90,16 +90,20 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     const style=doc.createElement('link');style.rel='stylesheet';style.href='/design/workspace-sharing.css';doc.head.append(style);
   }
   const dialog = doc.createElement('dialog'); dialog.className = 'share-studio'; dialog.setAttribute('aria-labelledby', 'shareStudioTitle');
-  dialog.innerHTML = `<header class="share-heading"><div><h2 id="shareStudioTitle">Share a moment</h2><p>Your words, ready to share.</p></div><button type="button" class="quiet-button" data-close aria-label="Close sharing">Close</button></header>
-    <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><div class="share-canvas-scroll"><canvas role="img" aria-label="Selected words as a share card"></canvas></div><div class="share-pages"><button class="quiet-button" data-previous aria-label="Previous card page">Previous</button><output aria-live="polite"></output><button class="quiet-button" data-next aria-label="Next card page">Next</button></div><details class="share-readable"><summary>Read selected text</summary><pre></pre></details></section>
-    <section class="share-settings" aria-label="Share design"><fieldset><legend>Theme</legend><div class="share-styles"></div></fieldset>
-    <div class="share-type-controls"><label>Font<select data-font aria-label="Font"><option value="theme">Theme default</option><option value="serif">Serif</option><option value="sans">Sans serif</option><option value="mono">Mono</option><option value="cursive">Cursive</option></select></label><label>Alignment<select data-alignment aria-label="Alignment"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label></div><label>Format<select data-format aria-label="Format"></select></label><label class="share-toggle"><input type="checkbox" data-auto-size checked>Automatic text size</label><label>Text size<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="Text size"></label>
-    <label class="share-toggle" data-images-label hidden><input type="checkbox" data-images checked>Include photos</label><button type="button" class="quiet-button" data-retry hidden>Retry photos</button><details class="share-details"><summary>Details</summary><label class="share-toggle"><input type="checkbox" data-date checked>Record date</label><label class="share-toggle"><input type="checkbox" data-time>Record time</label><label class="share-toggle"><input type="checkbox" data-count>Selection count</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><p class="share-scope">Date and time belong to the selected original. Count includes only the records or messages you share.</p></details>
-    <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry-preview hidden>Retry preview</button></section></div><footer class="share-actions"><button class="solid-button" data-share>Share image</button><button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button></footer>`;
+  dialog.innerHTML = `<header class="share-heading"><h2 id="shareStudioTitle">Share</h2><button type="button" class="quiet-button" data-close aria-label="Close sharing">Done</button></header>
+    <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><div class="share-canvas-scroll"><canvas role="img" aria-label="Selected words as a share card"></canvas></div><div class="share-pages"><button class="quiet-button" data-previous aria-label="Previous card page">Previous</button><output aria-live="polite"></output><button class="quiet-button" data-next aria-label="Next card page">Next</button></div></section>
+    <section class="share-settings" aria-label="Share design"><fieldset class="share-theme-picker"><legend class="share-visually-hidden">Theme</legend><div class="share-styles"></div></fieldset>
+    <details class="share-refinements"><summary>Customize</summary><div class="share-customize-grid"><label>Font<select data-font aria-label="Font"><option value="theme">Theme default</option><option value="serif">Serif</option><option value="sans">Sans serif</option><option value="mono">Mono</option><option value="cursive">Cursive</option></select></label><label>Alignment<select data-alignment aria-label="Alignment"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+    <label>Format<select data-format aria-label="Format"></select></label><div><label class="share-toggle"><input type="checkbox" data-auto-size checked>Automatic text size</label><label class="share-size-label">Text size<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="Text size"></label></div>
+    <label class="share-toggle" data-images-label hidden><input type="checkbox" data-images checked>Include photos</label>
+    <details class="share-details"><summary>Information</summary><label class="share-toggle"><input type="checkbox" data-date checked>Record date</label><label class="share-toggle"><input type="checkbox" data-time>Record time</label><label class="share-toggle"><input type="checkbox" data-count>Selection count</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><p class="share-scope">Only the selected original’s date, time and count.</p></details>
+    <details class="share-readable"><summary>Read selected text</summary><pre></pre></details></div></details>
+    <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry hidden>Retry photos</button><button type="button" class="quiet-button" data-text-only hidden>Share text only</button><button type="button" class="quiet-button" data-retry-preview hidden>Retry preview</button></section></div>
+    <footer class="share-actions"><details class="share-export-options"><summary>More ways</summary><div class="share-export-menu"><button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button></div></details><button class="solid-button" data-share>Share image</button></footer>`;
   doc.body.append(dialog);
   const $ = selector => dialog.querySelector(selector), canvas = $('canvas');
   let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null, layoutDirty = false;
-  let options = { style: 'paper', font: 'theme', alignment: 'left', format: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true };
+  let options = { style: defaultShareStyle(document), font: 'theme', alignment: 'left', format: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true };
   let loadingImages = false, imageError = false, loadingFont = false;
   const abort = new AbortController(), attachments = document.blocks.flatMap(block => block.images || []);
   $('[data-images-label]').hidden = !attachments.length;
@@ -121,8 +125,13 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     const button = doc.createElement('button'); button.type = 'button'; button.dataset.style = style.id;
     button.className = 'share-style'; button.setAttribute('aria-label', style.title + ' style');
     button.style.setProperty('--share-font', cardSettings({ style: style.id }).font.split("px ").slice(1).join("px "));
+    button.style.setProperty('--share-sample-size', String(cardSettings({ style: style.id }, document).fontSize * 64 / 1080) + 'px');
     button.style.setProperty('--share-paper', style.paper); button.style.setProperty('--share-ink', style.ink);
-    button.innerHTML = `<span class="share-style-sample" aria-hidden="true">Aa</span><span>${style.title}</span>${style.cursive ? '<small>Cursive</small>' : ''}`;
+    const sample = doc.createElement('span'); sample.className = 'share-style-sample'; sample.setAttribute('aria-hidden', 'true');
+    const excerpt = document.blocks.find(block => block.text.trim())?.text || 'Tormie';
+    sample.textContent = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(excerpt), item => item.segment).slice(0, 48).join('');
+    const title = doc.createElement('span'); title.textContent = style.title;
+    button.append(sample, title);
     button.onclick = () => { options.style = style.id; update(true); }; $('.share-styles').append(button);
   }
   for (const format of SHARE_FORMATS) { const option = doc.createElement('option'); option.value = format.id; option.textContent = format.title; $('[data-format]').append(option); }
@@ -131,6 +140,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
   for (const key of ['font', 'alignment']) $('[data-' + key + ']').onchange = event => { options[key] = event.target.value; update(true); };
   $('[data-images]').onchange = event => { options.includesImages = event.target.checked; update(true); };
   $('[data-retry]').onclick = prepareImages;
+  $('[data-text-only]').onclick = () => { options.includesImages = false; $('[data-images]').checked = false; update(true); };
   $('[data-retry-preview]').onclick = () => update(true);
   $('[data-format]').onchange = event => { options.format = event.target.value; update(true); };
   $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); $('[data-auto-size]').checked = false; layoutDirty = true; currentBlob = null; revision++; clearTimeout(timer); controls(true); timer = setTimeout(() => update(true), 100); };
@@ -143,7 +153,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     $('[data-copy]').disabled = !documentText(document).trim();
     $('[data-previous]').disabled = disabled || index === 0;
     $('[data-next]').disabled = disabled || index + 1 >= pages.length;
-    for (const input of dialog.querySelectorAll('.share-settings input, .share-settings select, .share-style, [data-retry], [data-retry-preview]')) input.disabled = busy;
+    for (const input of dialog.querySelectorAll('.share-settings input, .share-settings select, .share-style, [data-retry], [data-retry-preview], [data-text-only]')) input.disabled = busy;
   }
   function update(reflow = false) {
     if (!alive()) { dispose(); return; }
@@ -151,6 +161,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
       revision++; clearTimeout(timer);
       currentBlob = null; controls();
       $('[data-retry-preview]').hidden = true;
+      $('[data-text-only]').hidden = !imageError || !options.includesImages || !documentText(document).trim();
       for (const button of dialog.querySelectorAll('[data-style]')) button.setAttribute('aria-pressed', String(button.dataset.style === options.style));
       const selectedStyle = shareTemplate(options.style, options.font);
       if (!templateReady(selectedStyle)) {

@@ -133,7 +133,9 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       if(page===web){await page.locator('[data-card-nav="records"]').click();await page.locator('[data-record="'+note.id+'"]').locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();}
       else await page.locator('[data-record="'+note.id+'"]').getByRole('button',{name:'Share card',exact:true}).click();
       const studio=page.locator('.share-studio');await studio.waitFor();
-      await page.waitForFunction(()=>getComputedStyle(document.querySelector('.share-workspace')).display==='grid');
+      await studio.locator('.share-refinements > summary').click();
+      await studio.locator('.share-export-options > summary').click();
+      await page.waitForFunction(()=>getComputedStyle(document.querySelector('.share-workspace')).display==='flex');
       assert.equal(await studio.locator('.share-style').count(),8);assert.equal(await studio.locator('[data-format] option').count(),4);
       await studio.getByRole('button',{name:'Book style',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
       assert.ok(await page.evaluate(()=>Array.from(document.fonts).some(face=>face.family.includes('Tormie Book')&&face.status==='loaded')));
