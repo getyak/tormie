@@ -1,0 +1,35 @@
+# Fresh Singapore production and App Store candidate
+
+Status: production service enabled; 1.0.0 (1029) processed VALID and available in the existing internal TestFlight group. App Review submission, approval and effective country availability remain separate states.
+
+## Data and release boundaries
+
+The owner authorized the existing Singapore server for production and then explicitly selected a new database. The public service is `https://api.tormie.com`. No legacy account, record, session, media or per-user encryption key initialized production. The original Mac database and its recovery archives remain separate. Fresh assistant and reviewer workspaces have distinct canonical identities and contain only synthetic examples.
+
+The iPhone release uses the public origin by default. Its one-time upgrade changes only the exact legacy default address, explains the new workspace and requires fresh sign-in; it preserves custom origins and origin-bound credentials, caches and queues. Development can select its own service explicitly. A new production database must never be replaced with a legacy preview database after it accepts writes.
+
+An App Store eligible candidate can be tested through the existing internal TestFlight group, then submitted as that same binary. The normal tag workflow retains its internal-only default. An operator must explicitly set `TORMIE_DISTRIBUTION=app-store` for a formally eligible export; an already uploaded internal-only binary cannot become the formal candidate by changing its listing. No public TestFlight link or additional tester audience was created.
+
+## Service and processing
+
+The dedicated service has one SQLite WAL writer, private original-file storage, a dedicated service user, a loopback listener and a Cloudflare connector for the API hostname. Existing website routing and unrelated services retain their own configuration. The website's application privacy and support pages are public and separate from its signup privacy policy.
+
+Both account-level cloud-processing permissions default off. Named disclosures, independent audio/AI grants, current-disclosure admission checks, cancellation, encrypted Apple revocation credentials and permanent account deletion are implemented. The current production providers were exercised only with generated examples. See [the public API acceptance](production-public-acceptance-2026-11-13.md) and [permission/deletion behavior](privacy-production-2026-11-13.md).
+
+The production snapshot job verifies SQLite, original bytes and required encryption keys. Recognized complete and interrupted new production snapshots expire through a daily 28-day cleanup, inside the disclosed 30-day ceiling. Cleanup precedes the next backup so a failed new backup cannot defer expiration. Unknown historical directories and symbolic links are preserved. Restore operators must reapply the current deletion ledger before restored data is opened.
+
+## Actual acceptance
+
+- Final complete service/Web/tooling check: `npm run check` and `npm test`, 1,277 passes, one existing conditional private-overlay skip, no failures.
+- Complete iOS host suite passed. Watch host checks passed 127 assertions and the device SDK typecheck. These are not Watch hardware execution.
+- Full iPhone/Widget/Share/Watch Simulator build passed. Dedicated native QA verified the new public account through real email/password entry, account readback, warm reuse and app relaunch. No physical iPhone or Watch acceptance is claimed.
+- Public synthetic API/provider acceptance passed 61 checks, including exact original text/binary readback, separate accounts, default-off/current grants, a real source-cited DeepSeek reply, WAV and native-like M4A transcription through server FFmpeg/Doubao, revocation and permanent account deletion. Every disposable account was removed.
+- The source payload records 238 regular source files with SHA-256. The dependency graph and transported source equality were independently checked; dependency installation remains locked and separate. Only task-owned transport metadata was removed before activation.
+- Version **1.0.0 (1029)** archived and exported with four matching App Store profiles using the existing distribution identity. The signed App, Widget, Share and Watch identities, versions, embedded layout, privacy manifest and source-input equality passed independent inspection. The iPhone-only target has `UIDeviceFamily=[1]`.
+- IPA SHA-256: `9f2e19881483bdc3414dbb15dc80453c35bb8008a2e99e1e2024263ca4fc820b`; 35,865,668 bytes. Apple validation and upload both completed with no errors. Export explicitly set `testFlightInternalTestingOnly=false`; Apple subsequently reported processing `VALID`, and the unchanged internal group reached `IN_BETA_TESTING`. Apple explicitly reported `APP_STORE_ELIGIBLE`; formal App Review is still separate.
+
+Hosted Actions were not used as evidence for these local results. Credentials, review phone/password, account UUIDs, tunnel credentials, signing profiles, private configuration and detailed operational receipts remain outside Git.
+
+## Remaining publication gates
+
+Google's new callback registration and Apple's Web Sign in domain/return URL must be configured and verified before their entries are offered as working production sign-in options. A configuration flag is not completed OAuth acceptance. App privacy declarations, age rating, price, worldwide availability, any required regional compliance, screenshots and the processed eligible build must be read back before formal submission. Only Apple's actual review state can establish submission, approval or public availability.

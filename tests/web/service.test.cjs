@@ -62,6 +62,7 @@ test('browser cookies persist real service records and messages across clients w
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText('Saved to your account.', { exact: true }).first().waitFor();
   const owner = app.store.db.prepare('SELECT id FROM users WHERE email=?').get('synthetic-owner@example.test');
+  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,owner.id);
   assert.equal(app.store.listRecords(owner.id).records[0].text, original);
   assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n, 0, 'opt-out creates no AI run');
   await page.reload();
@@ -186,6 +187,7 @@ test('native transcript bodies keep derived labels and original audio while type
   const browser = await chromium.launch({ headless: true }), context = await legacyContext(browser,{ acceptDownloads: true });
   t.after(async () => { await browser.close(); await new Promise(resolve => server.close(resolve)); await app.close(); await rm(directory, { recursive: true, force: true }); });
   const user = app.store.createUser('synthetic-provenance@example.test', 'synthetic-provenance-password');
+  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user);
   const login = await context.request.post(origin + '/api/v1/auth/email/login', { data: { email: user.email, password: 'synthetic-provenance-password', client: 'native' } });
   assert.equal(login.status(), 200);
   await skipGuide(context, origin, user.id);

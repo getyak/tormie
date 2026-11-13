@@ -47,6 +47,7 @@ export function readLiveResult(input) {
 export function createVoiceBridge({ voice, authenticate, acquire, Provider = WebSocket }) {
   const server = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 12800 });
   const sessions = new Set();
+  const sessionOwners = new Map();
   const replacements = new Map();
   const attempts = new Map();
   let closed = false;
@@ -75,7 +76,7 @@ export function createVoiceBridge({ voice, authenticate, acquire, Provider = Web
         // Only the same authenticated owner AND capture-controller instance
         // may hand over. Another device/account cannot evict an active stream.
         if (key) replacements.get(key)?.();
-        const release = acquire();
+        const release = acquire(user);
         if (!release) { client.terminate(); return; }
         if (key) attempts.set(key, { sequence, until: performance.now() + 60000 });
         connect(client, user, release, () => authenticate(request) === user, key);
@@ -93,7 +94,7 @@ export function createVoiceBridge({ voice, authenticate, acquire, Provider = Web
     };
     const cleanup = () => {
       if (released) return;
-      released = true; clearTimeout(closeTimer); sessions.delete(end); release();
+      released = true; clearTimeout(closeTimer); sessions.delete(end);sessionOwners.delete(end); release();
       if (key && replacements.get(key) === force) replacements.delete(key);
     };
     const end = (message = null, immediate = false) => {
@@ -116,7 +117,7 @@ export function createVoiceBridge({ voice, authenticate, acquire, Provider = Web
         if (!valid() || now - activity > 8000 || now - started > 600000) end('Live captions paused. Your recording is safe.');
       } catch { end(); }
     }, 2000);
-    timeout.unref(); watchdog.unref(); sessions.add(end);
+    timeout.unref(); watchdog.unref(); sessions.add(end);sessionOwners.set(end,user);
     if (key) replacements.set(key, force);
     client.on('error', () => force()); client.on('close', () => force());
     client.on('message', (bytes, binary) => {
@@ -156,5 +157,5 @@ export function createVoiceBridge({ voice, authenticate, acquire, Provider = Web
       upstream.on('close', () => end());
     } catch { end('Live captions are unavailable. Your recording is safe.'); }
   }
-  return { upgrade, enabled: liveConfigured(voice), close() { closed = true; for (const end of [...sessions]) end(null, true); for (const client of server.clients) client.terminate(); server.close(); } };
+  return { upgrade, stopUser(user){for(const [end,owner] of sessionOwners)if(owner===user)end(null,true);}, enabled: liveConfigured(voice), close() { closed = true; for (const end of [...sessions]) end(null, true); for (const client of server.clients) client.terminate(); server.close(); } };
 }

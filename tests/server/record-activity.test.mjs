@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -12,6 +13,7 @@ async function fixture(t) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { await new Promise(resolve => server.close(resolve)); await app.close(); rmSync(directory, { recursive: true, force: true }); });
   const user = app.store.createUser('synthetic-activity@example.test', 'synthetic-password');
+  grantSyntheticProcessing(app,user);
   const session = app.store.issueSession(user.id, { kind: 'session' });
   const read = async (ids, token = session.token, bearer = false) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/record-activity?ids=${encodeURIComponent(ids)}`, { headers: { [bearer ? 'Authorization' : 'Cookie']: (bearer ? 'Bearer ' : 'tormie_session=') + token, 'X-Tormie-User-ID': user.id } });

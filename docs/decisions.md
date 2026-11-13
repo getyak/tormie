@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-13 — Fresh public production and formal iPhone release
+
+The owner selected the existing Singapore server for production and subsequently chose a new empty database instead of migrating the offline Mac preview. Preserve the old database, originals and recovery archives separately. Production uses a fresh account namespace at `https://api.tormie.com`, with processing off until separately granted and permanent account deletion available. Formal release candidates use an explicitly App Store eligible export; TestFlight testing and App Review can use that same eligible binary. Worldwide availability was requested, while Apple's review and regional compliance remain external gates. See [delivery evidence](production-delivery-2026-11-13.md).
+
 ## 2026-11-12 — Inline card citations and hover previews
 
 The owner requested many source-card links throughout insight replies, with elegant hover previews. The implementation reuses exact original/transcript versions, trusted source metadata and the existing source reader; it adds no Agent access or automatic save authority. Short inline labels keep prose readable, previews load on demand, and keyboard/touch retain source access. See [the design and actual verification](card-citation-previews-2026-11-12.md). Shared-service/Web publication and native iOS behavior remain separately reported.

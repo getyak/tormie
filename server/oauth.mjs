@@ -1,3 +1,4 @@
+import {AppleCredentials} from './apple-credentials.mjs';
 import { createHash, createPrivateKey, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRemoteJWKSet, customFetch, importPKCS8, jwtVerify, SignJWT } from 'jose';
 import { Fault, fail, sha, validateID } from './store.mjs';
@@ -31,6 +32,20 @@ export class OAuthBroker {
     this.fetch = fetchImpl;
     this.diagnostic = diagnostic;
     this.keysets = new Map();
+    this.appleCredentials=new AppleCredentials(store);
+  }
+  retainApple(user,tokens,clientID){this.appleCredentials.retain(user,tokens,clientID);}
+  async revokeApple(user){
+    if(!this.store.db.prepare("SELECT 1 FROM identities WHERE user_id=? AND provider='apple'").get(user))return;
+    const credential=this.appleCredentials.read(user);
+    if(!this.isConfigured('apple')||credential.client_id!==this.config.apple.client_id)fail(503,'apple_revocation_unavailable','Apple authorization cannot be revoked on this service. Contact support before deleting your account.');
+    try{
+      const secret=await this.appleSecret(this.config.apple);
+      const body=new URLSearchParams({client_id:credential.client_id,client_secret:secret,token:credential.token,token_type_hint:credential.type});
+      const response=await this.fetch('https://appleid.apple.com/auth/revoke',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:body.toString(),redirect:'error',signal:AbortSignal.timeout(10000)});
+      if(response.status!==200){response.body?.cancel().catch(()=>{});throw new Error('Apple refused revocation');}
+      response.body?.cancel().catch(()=>{});
+    }catch{fail(502,'apple_revocation_failed','Apple authorization revocation was not confirmed. Your account has not been deleted. Try again later.');}
   }
   isConfigured(provider) {
     const descriptor = PROVIDERS[provider], value = this.config[provider];
@@ -105,10 +120,11 @@ export class OAuthBroker {
         const session = this.store.db.prepare("SELECT hash FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(flow.linkSessionHash, flow.linkUserId, new Date().toISOString());
         if (!session) fail(401, 'link_session_expired', 'The account session ended before linking finished. Sign in and start again.');
       }
-      // Only signed ID-token claims reach identity resolution. Access/refresh
-      // tokens, a callback's user JSON and unverified profile data are discarded.
+      // Only signed ID-token claims reach identity resolution. Apple revocation
+      // credentials are retained encrypted only after successful account resolution.
       stage = 'identity_resolution';
       const user = this.store.resolveIdentity({ provider: flow.provider, subject: payload.sub, email: payload.email, email_verified: verified, realm: descriptor.realm }, flow.linkUserId);
+      if(flow.provider==='apple')this.retainApple(user.id,tokens,flow.clientId);
       return { user, provider:flow.provider, client: flow.client, nativeRedirect: flow.nativeRedirect, ...(flow.linkSessionHash ? { linkSessionHash: flow.linkSessionHash } : {}) };
     } catch (cause) {
       // Preserve intentionally scoped conflicts while redacting fetch/JWT details,

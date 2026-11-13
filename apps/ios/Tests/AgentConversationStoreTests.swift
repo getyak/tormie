@@ -1,5 +1,15 @@
 import Foundation
 
+// These disposable fixtures deliberately exercise AI/ASR after account permission.
+@MainActor private func grantSyntheticProcessing(_ store: WorkspaceStore) {
+  guard let user = store.session?.user.id else { preconditionFailure("Synthetic processing requires a bound account") }
+  store.processingPrivacy = ProcessingPrivacy(userId: user, aiProcessing: true, voiceTranscription: true,
+    disclosure: .init(version: "synthetic-permission-v1",
+      ai: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test text."),
+      voice: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test audio."),
+      terms: "Synthetic local fixture; no real provider calls.", policyUrl: "https://tormie.com/app-privacy/"))
+}
+
 // Disposable loopback routes, generated text, temporary files, no providers.
 private extension WorkspaceDisk {
   func hold(ready: AsyncStream<Void>.Continuation, release: DispatchSemaphore) { ready.yield(); release.wait() }
@@ -85,6 +95,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if p=='/api/v1/sync':
    sync_reads+=1;cursor=int(q.get('cursor',['0'])[0]);return self.reply(dict(changes=changes[cursor:],cursor=str(len(changes)),has_more=False))
   if p=='/api/v1/config':return self.reply(dict(auth=dict(mode='synthetic-loopback',providers={}),capabilities=dict(ai=False,voice=False,sync=True)))
+  if p=='/api/v1/privacy':return self.reply(dict(user_id=self.headers.get('X-Tormie-User-ID'),ai_processing=True,voice_transcription=True,disclosure=dict(version='synthetic-permission-v1',ai=dict(provider='Synthetic fixture',model='synthetic',description='Only explicit synthetic test text.'),voice=dict(provider='Synthetic fixture',model='synthetic',description='Only explicit synthetic test audio.'),terms='Synthetic local fixture; no real provider calls.',policy_url='https://tormie.com/app-privacy/')))
   if p=='/api/v1/auth/session':return self.reply({'user':{'id':'12345678-1234-4234-8234-123456789012','email':'synthetic@example.test'}})
   if p=='/api/v1/records':return self.reply(dict(records=[],total=0,next_cursor=None))
   return self.reply({'error':{'message':'Unexpected synthetic route'}},404)
@@ -141,6 +152,7 @@ print(server.server_port,flush=True);server.serve_forever()
     let media = ChatMediaStore(root: root.appendingPathComponent("media"))
     let store = WorkspaceStore(cache: disk, chatFiles: media)
     store.serverAddress = fixture.baseURL.absoluteString; store.session = session
+    grantSyntheticProcessing(store)
     store.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
     store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: true, voice: false, sync: true, chatTools: true))
     store.setChatVoiceActive(true)
@@ -238,6 +250,7 @@ print(server.server_port,flush=True);server.serve_forever()
     // A primary refresh and a different Agent acknowledgement can cross safely.
     let completing = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("completion-cache"))))
     completing.serverAddress = fixture.baseURL.absoluteString; completing.session = session
+    grantSyntheticProcessing(completing)
     completing.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
     completing.config = store.config
     await completing.refreshConversationAgents()
@@ -297,6 +310,7 @@ print(server.server_port,flush=True);server.serve_forever()
     // A request-specific delivery rejection belongs to the admitted queue target.
     let delivery = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("delivery-failure-cache"))))
     delivery.serverAddress = fixture.baseURL.absoluteString; delivery.session = session
+    grantSyntheticProcessing(delivery)
     delivery.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
     delivery.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: false, voice: false, sync: true))
     await delivery.refreshConversationAgents()
@@ -419,6 +433,7 @@ print(server.server_port,flush=True);server.serve_forever()
     let raceFiles = ChatMediaStore(root: raceRoot.appendingPathComponent("media"))
     let handoff = WorkspaceStore(cache: raceDisk, chatFiles: raceFiles)
     handoff.serverAddress = fixture.baseURL.absoluteString; handoff.session = session
+    grantSyntheticProcessing(handoff)
     handoff.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
     await handoff.refreshConversationAgents()
     check(await handoff.selectConversationAgent(beta), "Account handoff opens the outgoing secondary recipient")
@@ -473,6 +488,7 @@ print(server.server_port,flush=True);server.serve_forever()
     let refreshDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("history-refresh")))
     let reload = WorkspaceStore(cache: refreshDisk)
     reload.serverAddress = fixture.baseURL.absoluteString; reload.session = session
+    grantSyntheticProcessing(reload)
     reload.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
     await reload.refreshConversationAgents()
     check(await reload.selectConversationAgent(beta), "Secondary refresh test opens Beta")
@@ -518,6 +534,7 @@ print(server.server_port,flush=True);server.serve_forever()
       "An HTTP 401 retires the session before contacting Alpha and retains both queued messages")
     let correctionStore = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("correction-cache"))))
     correctionStore.serverAddress = fixture.baseURL.absoluteString; correctionStore.session = session
+    grantSyntheticProcessing(correctionStore)
     correctionStore.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
     await correctionStore.refreshConversationAgents()
     correctionStore.messageDraft = "Primary correction draft"
@@ -539,6 +556,7 @@ print(server.server_port,flush=True);server.serve_forever()
     let remote = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("remote-cache"))),
       chatFiles: ChatMediaStore(root: root.appendingPathComponent("remote-media")))
     remote.serverAddress = fixture.baseURL.absoluteString; remote.session = session
+    grantSyntheticProcessing(remote)
     remote.state = CachedWorkspace(identity: owner, primaryConversationID: primary)
     remote.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: false, voice: false, sync: true))
     remote.setChatVoiceActive(true)
@@ -585,6 +603,7 @@ print(server.server_port,flush=True);server.serve_forever()
       "Stable Mac identity restores its own independent draft")
     let resumedRemote = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("remote-resumed-cache"))))
     resumedRemote.serverAddress = fixture.baseURL.absoluteString; resumedRemote.session = session
+    grantSyntheticProcessing(resumedRemote)
     resumedRemote.state = CachedWorkspace(identity: owner, primaryConversationID: primary); resumedRemote.config = remote.config
     await resumedRemote.refreshConversationAgents()
     check(await resumedRemote.selectConversationAgent(beta) && resumedRemote.conversationActiveRuns.contains(remoteRun),
@@ -618,6 +637,7 @@ print(server.server_port,flush=True);server.serve_forever()
     try await control("/qa/remote?status=online")
     let recoveryStore = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("remote-recovery-cache"))))
     recoveryStore.serverAddress = fixture.baseURL.absoluteString; recoveryStore.session = session
+    grantSyntheticProcessing(recoveryStore)
     recoveryStore.state = CachedWorkspace(identity: owner, primaryConversationID: primary); recoveryStore.config = remote.config
     await recoveryStore.refreshConversationAgents()
     check(await recoveryStore.selectConversationAgent(beta), "Recovery admission opens the owned Mac conversation")

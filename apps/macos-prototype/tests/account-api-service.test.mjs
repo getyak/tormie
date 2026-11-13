@@ -1,8 +1,9 @@
+import {grantSyntheticProcessing} from '../../../tests/helpers/privacy.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createServer} from 'node:http';import {createHash} from 'node:crypto';
 import {createApplication} from '../../../server/http.mjs';import {configuration} from '../../../server/config.mjs';import {AccountSync} from '../account-sync.mjs';import {handleAccountAPI} from '../account-api.mjs';
 test('native adapter round-trips real service originals, metadata, versions, exact sources and reactions without model dispatch',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-adapter-service-')),app=createApplication({config:configuration({TORMIE_DATA_DIR:join(directory,'service')})}),server=createServer(app.handle);
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;app.store.createUser('synthetic@example.test','synthetic-pass');
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;const user=app.store.createUser('synthetic@example.test','synthetic-pass');grantSyntheticProcessing(app,user);
  let saved;const account=new AccountSync({directory:join(directory,'client'),origin,vault:{async read(){return saved;},async save(value){saved=structuredClone(value);},async clear(){saved=null;}},activate:async()=>{},changed:()=>{}});
  t.after(async()=>{account.close();await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
  await account.login({email:'synthetic@example.test',password:'synthetic-pass'});while(account.syncing)await new Promise(resolve=>setTimeout(resolve,5));
@@ -37,6 +38,7 @@ test('Mac shared admission preserves primary and owned synthetic originals acros
  }});
  const server=createServer(app.handle);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port,user=app.store.createUser('mac-card@example.invalid','synthetic-password');
+ grantSyntheticProcessing(app,user);
  const primary=app.store.primaryConversation(user.id),before=app.store.insertMessage(user.id,{conversation_id:primary.id,text:'Synthetic daily history'});
  const account=new AccountSync({directory:join(directory,'client'),origin,vault:{async read(){return null;},async save(){},async clear(){}},activate:async()=>{},changed:()=>{}});
  t.after(async()=>{account.close();await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});

@@ -1,5 +1,9 @@
 # TestFlight releases
 
+## Public production candidate — November 13, 2026
+
+The new production release uses a fresh Singapore database at `https://api.tormie.com`. Legacy preview data remains separate. For a release candidate intended for formal App Review, explicitly export with `TORMIE_DISTRIBUTION=app-store`, test that eligible binary in the existing internal group, and select the same build for submission. The tag workflow below retains its internal-only default. Do not assume an older internal-only upload can be promoted, or that uploading establishes Apple approval. See [the production delivery record](production-delivery-2026-11-13.md) for the current evidence and gates.
+
 Push an annotated semantic-version tag, such as `v0.1.0`, to publish an internal iPhone preview. The `Publish TestFlight` workflow validates native behavior, prepares the brand assets, signs an archive, uploads it, waits for Apple processing, updates the testing notes and verifies that the build is installable in **Private Preview**.
 
 ```sh

@@ -40,7 +40,7 @@ with TemporaryDirectory(prefix='tormie-icon-') as temp:
     subprocess.run(['iconutil','-c','icns',str(iconset),'-o',str(resources/'Tormie.icns')],check=True)
 PYICON
 cp "$source_root/../../design/assets/tormie/wave.png" "$bundle_path/Contents/Resources/prototype/web/wave.png"
-python3 - "$bundle_path" "$node_path" "$pi_path" "${TORMIE_PROTO_DATA:-}" "${TORMIE_SERVICE_URL:-https://smile-m4-minimac-mini.tail25e61f.ts.net:18443}" <<'PY'
+python3 - "$bundle_path" "$node_path" "$pi_path" "${TORMIE_PROTO_DATA:-}" "${TORMIE_SERVICE_URL:-https://api.tormie.com}" <<'PY'
 import json, plistlib, sys
 from pathlib import Path
 bundle=Path(sys.argv[1])

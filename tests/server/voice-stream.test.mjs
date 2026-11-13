@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
@@ -146,6 +147,7 @@ test('application upgrade enforces owner, scopes and origin before exposing live
   const clients = [];
   t.after(async () => { clients.forEach(client => client.terminate()); await app.close(); await new Promise(resolve => server.close(resolve)); rmSync(directory, { recursive: true, force: true }); });
   const user = app.store.createUser('synthetic-live@example.invalid', 'synthetic-password');
+  grantSyntheticProcessing(app,user);
   const auth = app.store.issueSession(user.id);
   const limited = app.store.issueSession(user.id, { kind: 'api', scopes: ['records:write'] });
   const headers = { Authorization: 'Bearer ' + auth.token, 'X-Tormie-User-ID': user.id };

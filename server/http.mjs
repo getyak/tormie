@@ -1,3 +1,4 @@
+import {clientAddress} from './client-address.mjs';
 import {RemoteAgentTools} from './remote-agent-tools.mjs';
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import { NativeLinkTickets } from './native-link.mjs';
@@ -34,6 +35,7 @@ import {RemoteAgentSettings} from './remote-agent-settings.mjs';
 import { requireIdentityContext, assertIdentityEmailIntegrity } from './identity-context.mjs';
 import {TrashCleanupService,TRASH_RETENTION_DAYS} from './record-trash.mjs';
 import { recordReplySummaries, recordReplies } from './record-replies.mjs';
+import {AccountPrivacy} from './privacy.mjs';
 import {deviceMetadata} from './session-devices.mjs';
 
 const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read'];
@@ -45,6 +47,7 @@ async function body(request, max = 4 * 1024 * 1024) {
   if (Number(request.headers['content-length']) > max) fail(413, 'too_large', 'This upload exceeds the request limit.');
   let size = 0; const chunks = [];
   for await (const chunk of request) { size += chunk.length; if (size > max) fail(413, 'too_large', 'This upload exceeds the request limit.'); chunks.push(chunk); }
+  request.assertActive?.();
   return Buffer.concat(chunks);
 }
 async function data(request) {
@@ -58,10 +61,11 @@ const cookies = request => Object.fromEntries((request.headers.cookie || '').spl
 const bearer = request => request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : cookies(request)[cookieName];
 const key = request => request.headers['idempotency-key'] || null;
 
-export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
+export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, oauth = null, runs = null, voiceProvider = undefined, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata)) } = {}) {
   const releaseInstance = acquireInstance(config.directory);
   let agents;
   try { store ||= new Store(config.directory); assertIdentityEmailIntegrity(store); agents=new AgentModule(store); } catch (error) { try { store?.close(); } catch {} releaseInstance(); throw error; }
+  const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
   const feedback = new FeedbackService({ store, config: config.feedback, fetchImpl });
   oauth ||= new OAuthBroker({ store, config, fetchImpl });
   const nativeLinks = new NativeLinkTickets({ store, oauth });
@@ -86,34 +90,40 @@ export function createApplication({ config = configuration(), store = null, fetc
   if (discoverSharedSignIn) void discoverSharedSignIn();
   const rates = new Map(); const metrics = [];
   const voiceActive = new Set();
+  const voiceOwners = new Map();
   const voiceShutdown = new AbortController();
-  function acquireVoice(kind = 'file') {
+  const voiceControllers = new Map();
+  function acquireVoice(kind = 'file', user) {
     if (voiceActive.has(kind)) return null;
-    voiceActive.add(kind);
+    voiceActive.add(kind); if(user)voiceOwners.set(user,(voiceOwners.get(user)||0)+1);
     let released = false;
-    return () => { if (!released) { released = true; voiceActive.delete(kind); } };
+    return () => { if (!released) { released = true; voiceActive.delete(kind);if(user)voiceOwners.set(user,Math.max(0,(voiceOwners.get(user)||0)-1)); } };
   }
   async function recognize(user, asset, { signal } = {}) {
-    const allowed = () => !voiceShutdown.signal.aborted && !signal?.aborted;
-    const requireActive = () => { if (!allowed()) fail(503, 'voice_unavailable', 'Transcription stopped. The original is retained.', true); };
+    const controller = new AbortController();
+    const activeControllers=voiceControllers.get(user)||new Set();
+    const allowed = () => !voiceShutdown.signal.aborted && !signal?.aborted && !controller.signal.aborted;
+    const requireActive = () => { privacy.require(user,'voice_transcription'); if (!allowed()) fail(503, 'voice_unavailable', 'Transcription stopped. The original is retained.', true); };
     requireActive();
-    const release = acquireVoice();
+    const release = acquireVoice('file',user);
     if (!release) fail(429, 'voice_busy', 'Another recording is being transcribed. Try again shortly.', true);
     try {
+      activeControllers.add(controller);voiceControllers.set(user,activeControllers);
       const original = store.asset(user, asset.id);
       const bytes = await readFile(original.path);
       requireActive();
       const providerFetch = (url, options = {}) => {
         requireActive();
-        return fetchImpl(url, { ...options, signal: AbortSignal.any([voiceShutdown.signal, signal, options.signal].filter(Boolean)) });
+        return fetchImpl(url, { ...options, signal: AbortSignal.any([voiceShutdown.signal, controller.signal, signal, options.signal].filter(Boolean)) });
       };
-      return await transcribeAudio({ bytes, filename: asset.filename, mime: asset.mime_type, userId: user }, config.voice, providerFetch);
-    } finally { release(); }
+      const result = await transcribeAudio({ bytes, filename: asset.filename, mime: asset.mime_type, userId: user }, config.voice, providerFetch);
+      requireActive();return result;
+    } finally { activeControllers.delete(controller);if(!activeControllers.size)voiceControllers.delete(user);release(); }
   }
   const voiceJobs = new VoiceJobService({ store, recognize });
-  const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path });
+  const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path, autoStart:startBackgroundWork });
   const trashCleanup=new TrashCleanupService(store);
-  try { trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start(); } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
+  try { if(startBackgroundWork){trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();} } catch (error) { remoteChat.close(); agentTools.close(); trashCleanup.close(); void voiceJobs.close(); void waveforms.close(); store.close(); releaseInstance(); throw error; }
   const originOf = request => {
     if (config.public_url) return new URL(config.public_url).origin;
     const host = request.headers.host || '127.0.0.1';
@@ -122,7 +132,7 @@ export function createApplication({ config = configuration(), store = null, fetc
   };
   const scope = (session, required) => { if (session.kind === 'api' && !session.scopes.includes(required)) fail(403, 'scope_denied', 'This token does not allow that action.'); };
   const sessionOnly = session => { if (session.kind !== 'session') fail(403, 'session_required', 'Use an interactive sign-in for account administration.'); };
-  const voiceBridge = createVoiceBridge({ voice: config.voice, acquire: () => acquireVoice('live'), Provider: voiceProvider,
+  const voiceBridge = createVoiceBridge({ voice: config.voice, acquire: user => acquireVoice('live',user), Provider: voiceProvider,
     authenticate: request => {
       const origin = originOf(request);
       if (request.headers.origin && request.headers.origin !== origin) fail(403, 'invalid_origin', 'Use the signed-in service.');
@@ -132,10 +142,14 @@ export function createApplication({ config = configuration(), store = null, fetc
       if(!bearer&&session.kind!=='session') fail(403,'session_required','Open an interactive workspace before recording.');
       const expected=bearer?request.headers['x-tormie-user-id']:new URL(request.url,origin).searchParams.get('owner');
       if (expected !== session.user_id) fail(409, 'user_context_mismatch', 'Sign in again before recording.');
-      scope(session, 'records:write'); scope(session, 'agent:run');
+      scope(session, 'records:write'); scope(session, 'agent:run'); privacy.require(session.user_id,'voice_transcription');
       return session.user_id;
     },
   });
+  privacy.onRevoke=(user,{ai,voice})=>{
+    if(ai){for(const {id} of store.db.prepare("SELECT id FROM runs WHERE user_id=? AND status IN ('pending','running','awaiting_approval','waiting_for_agent')").all(user))runs.cancel(user,id);remoteChat.reconcile();}
+    if(voice){for(const controller of voiceControllers.get(user)||[])controller.abort('consent_revoked');voiceBridge.stopUser(user);for(const row of store.db.prepare("SELECT * FROM record_voice_jobs WHERE user_id=? AND status='queued'").all(user))voiceJobs.change(row,'failed',{code:'voice_consent_required',message:'Transcription permission was turned off. The original is retained.',retryable:false});}
+  };
   const provenanceView=(session,value)=>{
     if(value?.reply_to_message_id && session.kind==='session'){
       const quoted=store.db.prepare('SELECT role,text FROM messages WHERE user_id=? AND conversation_id=? AND id=?')
@@ -165,7 +179,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     return { user, session: { expires_at: token.expires_at, realm: origin }, ...(['native', 'cli'].includes(client) ? { access_token: token.token, expires_at: token.expires_at } : {}) };
   }
   function limitRate(request, namespace, max = 20) {
-    const id = namespace + ':' + (request.socket.remoteAddress || 'local'); const previous = rates.get(id);
+    const id = namespace + ':' + clientAddress(request,config.trust_cloudflare_proxy); const previous = rates.get(id);
     const bucket = previous && previous.until > Date.now() ? previous : { count: 0, until: Date.now() + 60000 };
     if (++bucket.count > max) fail(429, 'rate_limited', 'Too many attempts. Wait a minute and try again.', true);
     rates.set(id, bucket);
@@ -179,9 +193,9 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (expected && (!/^[0-9a-f]{64}$/.test(expected) || expected !== hash)) fail(422, 'asset_hash_mismatch', 'Original bytes do not match their checksum.');
     const previous = store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?').get(user, hash, filename);
     if (previous) { const asset = store.asset(user, previous.id); store.recordTrash.holdUpload(user,asset.id); delete asset.path; return asset; }
-    const directory = join(config.directory, 'assets', user); await mkdir(directory, { recursive: true, mode: 0o700 });
+    const directory = join(config.directory, 'assets', user); await mkdir(directory, { recursive: true, mode: 0o700 });request.assertActive?.();
     const target = join(directory, hash); const temporary = target + '.' + randomUUID() + '.tmp';
-    await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' });
+    try { await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' });request.assertActive?.(); } catch(error) { await unlink(temporary).catch(()=>{});throw error; }
     const concurrent=store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?').get(user,hash,filename);
     if(concurrent){store.recordTrash.holdUpload(user,concurrent.id);await unlink(temporary);const asset=store.asset(user,concurrent.id);delete asset.path;return asset;}
     renameSync(temporary, target);
@@ -200,7 +214,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const start = performance.now();
     response.once('finish', () => { metrics.push({ route: path.replace(/[0-9a-f-]{36}/g, ':id'), status: response.statusCode, duration_ms: performance.now() - start }); if (metrics.length > 2000) metrics.splice(0, 1000); });
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', voice: { provider: config.voice.provider, record_transcript: true, live_captions: voiceBridge.enabled }, auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, capabilities: { conversation_contexts: true, conversation_context_management: true, conversation_tools: true, message_evidence: true, typed_replies: true, feedback_run_retry: true, privacy_consent: true, account_deletion: true, session_devices: true, record_trash: true, voice_jobs: true, voice_waveforms: true, record_deletion: true, capture_context: true, shared_workspace: true, message_reactions: true, agent_space: true, agent_module: true, scheduled_tasks: true, identity_context: true, record_tags: true, record_activity: true, message_context: true, chat_tools: true, card_tools: true, agent_collaboration: true, remote_agent_chat: true, shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true, web_search: webTools.available, onboarding: true, mcp_connections: true, shared_connections: true, chat_media: true, ai: !!config.ai.enabled, vision: !!config.ai.vision, voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key, sync: true }, limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -208,6 +222,7 @@ export function createApplication({ config = configuration(), store = null, fetc
     const publicAuth = ['/auth/link/native/start', '/auth/session', '/auth/email/login', '/auth/email/register', '/auth/exchange', '/auth/callback'].includes(path)
       || (/^\/auth\/(google|apple)\/start$/.test(path) && url.searchParams.get('link') !== 'true');
     if (supplied) { try { session = store.authenticate(supplied); } catch (error) { if (error.status !== 401 || !publicAuth) throw error; } }
+    if(session){ privacy.assertOpen(session.user_id); request.assertActive=()=>{store.authenticate(supplied);privacy.assertOpen(session.user_id);}; if(path!=='/auth/account')request.releasePrivacy=privacy.track(session.user_id,response); }
     const renew = (browser = false) => {
       if (!session) return;
       store.renewSession(session);
@@ -277,6 +292,8 @@ export function createApplication({ config = configuration(), store = null, fetc
     if (path === '/auth/link/native' && method === 'POST') { sessionOnly(session); limitRate(request, 'oauth'); return json(response, 201, nativeLinks.issue(session, await data(request), origin)); }
     if(path==='/onboarding'&&method==='GET') {sessionOnly(session);return json(response,200,{onboarding:onboarding.get(user)});}
     if(path==='/onboarding'&&method==='PUT') {sessionOnly(session);return json(response,200,{onboarding:onboarding.save(user,await data(request),key(request))});}
+    if(path==='/privacy'&&['GET','PUT'].includes(method)){sessionOnly(session);return json(response,200,method==='GET'?privacy.read(user):privacy.update(user,await data(request)));}
+    if(path==='/auth/account'&&method==='DELETE'){sessionOnly(session);const input=await data(request);if(input.confirmation!=='DELETE')fail(400,'deletion_confirmation_required','Type DELETE to permanently delete this account.');privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});privacy.deleting.add(user);try{await oauth.revokeApple(user);store.authenticate(supplied);privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});const result=privacy.erase(user);setCookie(response,origin,'',new Date(0).toISOString());return json(response,200,result);}finally{privacy.deleting.delete(user);}}
     if (method === 'POST' && path === '/auth/logout') { store.revoke(supplied); store.db.prepare("DELETE FROM oauth_flows WHERE json_extract(data,'$.linkUserId')=?").run(user); setCookie(response, origin, '', new Date(0).toISOString()); return json(response, 200, { ok: true }); }
     if (method === 'POST' && path === '/auth/refresh') { sessionOnly(session); const input=await data(request);const token=store.transaction(()=>{store.authenticate(supplied);const value=store.issueSession(user,{previousHash:session.hash});store.db.prepare('DELETE FROM sessions WHERE hash=?').run(session.hash);return value;});setCookie(response,origin,token.token,token.expires_at);return json(response,200,sessionResult(session.user,token,origin,input.client)); }
     if (method === 'GET' && path === '/auth/devices') {sessionOnly(session);return json(response,200,store.sessionDevices.list(user,session.hash));}
@@ -365,7 +382,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (method === 'GET') return json(response, 200, voiceJobs.get(user, id));
       scope(session, 'records:write'); scope(session, 'agent:run');
       const input = await data(request);
-      return json(response, 202, voiceJobs.submit(user, id, input, key(request)));
+      privacy.require(user,'voice_transcription'); return json(response, 202, voiceJobs.submit(user, id, input, key(request)));
     }
     const transcriptPath = path.match(/^\/records\/([0-9a-f-]+)\/transcript$/i);
     if (transcriptPath && method === 'POST') {
@@ -567,7 +584,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       return json(response,200,result);
     }
     if (['/messages', '/agent/run'].includes(path) && method === 'POST') {
-      scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false;
+      scope(session, 'messages:write'); const input = await data(request); const useAI = path === '/agent/run' || input.request_ai !== false; if(useAI)privacy.require(user,'ai_processing');
       if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
       if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
       const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
@@ -632,6 +649,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (method === 'DELETE' || (method === 'POST' && path.endsWith('/cancel'))) return json(response, 200, { run: runs.cancel(user, id) });
     }
     if (path === '/voice/transcribe' && method === 'POST') {
+      privacy.require(user,'voice_transcription');
       scope(session, 'records:write'); scope(session, 'agent:run');
       let asset;
       if ((request.headers['content-type'] || '').startsWith('application/json')) {
@@ -686,7 +704,7 @@ export function createApplication({ config = configuration(), store = null, fetc
       if (response.headersSent) { response.destroy(); return; }
       if (error instanceof Fault) json(response, error.status, { error: { code: error.code, message: error.message, retryable: error.retryable }, request_id: response.getHeader('X-Request-ID') });
       else json(response, 500, { error: { code: 'internal_error', message: 'The service could not complete this request.', retryable: true }, request_id: response.getHeader('X-Request-ID') });
-    }
+    } finally {request.releasePrivacy?.();}
   };
   let closed = false;
   return { handle, upgrade: voiceBridge.upgrade, store, config, agents, runs, tasks, onboarding, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,trashCleanup,

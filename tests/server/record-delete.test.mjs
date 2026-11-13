@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -38,6 +39,7 @@ test('deletion waits for record-scoped transcription and completed deletion bloc
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{finish();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
  const user=app.store.createUser('synthetic-asr-delete@example.test','synthetic-pass'),session=app.store.issueSession(user.id),origin='http://127.0.0.1:'+server.address().port+'/api/v1';
+ grantSyntheticProcessing(app,user);
  const send=(path,method,body,key)=>fetch(origin+path,{method,headers:{Authorization:'Bearer '+session.token,'X-Tormie-User-ID':user.id,'Content-Type':Buffer.isBuffer(body)?'audio/wav':'application/json','Idempotency-Key':key},body:Buffer.isBuffer(body)?body:JSON.stringify(body)});
  const wave=Buffer.alloc(64);wave.write('RIFF');wave.write('WAVE',8);
  const asset=(await (await send('/assets','POST',wave,'asr-asset')).json()).asset;

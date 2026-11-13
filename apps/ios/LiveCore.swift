@@ -360,11 +360,17 @@ actor WorkspaceDisk {
     self.cache = cache; chatDraftRoot = cache.root.appendingPathComponent("chat-drafts")
   }
   private var revisions: [String: Int] = [:]
+  private var erased: Set<String> = []
+  func erase(identity: WorkspaceIdentity) throws {
+    erased.insert(identity.storageKey)
+    let file=cache.root.appendingPathComponent(identity.storageKey + ".json")
+    if FileManager.default.fileExists(atPath:file.path) { try FileManager.default.removeItem(at:file) }
+  }
   func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
     try cache.load(identity: identity)
   }
   func save(_ value: CachedWorkspace, revision: Int) throws {
-    guard revision > (revisions[value.identity.storageKey] ?? -1) else { return }
+    guard !erased.contains(value.identity.storageKey), revision > (revisions[value.identity.storageKey] ?? -1) else { return }
     try cache.save(value)
     revisions[value.identity.storageKey] = revision
   }
@@ -417,5 +423,50 @@ enum RecordTimestamp {
       format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
       locale: Locale(identifier: "en_US_POSIX"), timeZone: timeZone,
       calendar: Calendar(identifier: .gregorian)))
+  }
+}
+
+struct ProductionEndpointSelection: Equatable {
+  var address: String
+  var switchedFromLegacy: Bool
+  var showWorkspaceNotice: Bool
+}
+
+// This changes only a server preference. Credentials, caches, original records,
+// UUIDs and queues remain in their existing origin-bound stores.
+enum ProductionEndpoint {
+  static let production = "https://api.tormie.com"
+  static let legacyDefault = "https://smile-m4-minimac-mini.tail25e61f.ts.net:18443"
+  static let serverKey = "tormie.live.server"
+  static let appliedKey = "tormie.production.endpoint-selection.v1"
+  static let previousKey = "tormie.production.previous-server.v1"
+  static let noticeKey = "tormie.production.workspace-notice.v1"
+
+  static func select(bundleID: String?, environmentOverride: String?, defaults: UserDefaults) -> ProductionEndpointSelection {
+    // An explicit process setting is not a persisted user choice. QA/development
+    // overrides must not consume the production app's one-time selection.
+    if let environmentOverride {
+      return ProductionEndpointSelection(address: environmentOverride, switchedFromLegacy: false, showWorkspaceNotice: false)
+    }
+    var address = defaults.string(forKey: serverKey) ?? production
+    var switched = false
+    if bundleID == "com.tormie.app", !defaults.bool(forKey: appliedKey) {
+      if address == legacyDefault {
+        defaults.set(address, forKey: previousKey)
+        defaults.set(production, forKey: serverKey)
+        defaults.set(true, forKey: noticeKey)
+        address = production
+        switched = true
+      }
+      // Consume this once for every real production startup, including clean
+      // installs and custom origins. A later manual legacy recovery choice wins.
+      defaults.set(true, forKey: appliedKey)
+    }
+    let showNotice = bundleID == "com.tormie.app" && address == production && defaults.bool(forKey: noticeKey)
+    return ProductionEndpointSelection(address: address, switchedFromLegacy: switched, showWorkspaceNotice: showNotice)
+  }
+
+  static func acknowledgeNotice(defaults: UserDefaults) {
+    defaults.set(false, forKey: noticeKey)
   }
 }

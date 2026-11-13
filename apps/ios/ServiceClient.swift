@@ -1139,3 +1139,28 @@ extension ServiceClient {
     let _: EmptyResponse = try await request("auth/devices/sign-out-others", method:"POST", body:Data("{}".utf8), timeout:15)
   }
 }
+
+// Account permissions are server-owned and bound to the displayed disclosure.
+struct ProcessingPrivacy: Decodable, Sendable {
+  struct Disclosure: Decodable, Sendable {
+    struct Provider: Decodable, Sendable { var provider: String; var model: String?; var description: String }
+    var version: String; var ai: Provider; var voice: Provider; var terms: String; var policyUrl: String
+  }
+  var userId: UUID; var aiProcessing: Bool; var voiceTranscription: Bool; var disclosure: Disclosure
+  func validate(owner: UUID) throws { guard userId == owner, !disclosure.version.isEmpty else { throw WorkspaceError.invalidResponse } }
+}
+extension ServiceClient {
+  func processingPrivacy() async throws -> ProcessingPrivacy {
+    let response: ProcessingPrivacy = try await request("privacy", timeout:15)
+    guard let expectedUserID else { throw WorkspaceError.invalidResponse }; try response.validate(owner:expectedUserID); return response
+  }
+  func updateProcessingPrivacy(ai: Bool, voice: Bool, disclosureVersion: String) async throws -> ProcessingPrivacy {
+    let response: ProcessingPrivacy = try await request("privacy", method:"PUT", body:json(["ai_processing":ai,"voice_transcription":voice,"disclosure_version":disclosureVersion]), timeout:15)
+    guard let expectedUserID else { throw WorkspaceError.invalidResponse }; try response.validate(owner:expectedUserID); return response
+  }
+  func deleteAccount(confirmation: String) async throws {
+    struct Deleted: Decodable, Sendable { var deleted: Bool }
+    let response: Deleted = try await request("auth/account", method:"DELETE", body:json(["confirmation":confirmation]), timeout:30)
+    guard response.deleted else { throw WorkspaceError.invalidResponse }
+  }
+}

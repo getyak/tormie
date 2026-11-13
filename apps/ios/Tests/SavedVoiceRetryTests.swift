@@ -1,5 +1,15 @@
 import Foundation
 
+// These disposable fixtures deliberately exercise AI/ASR after account permission.
+@MainActor private func grantSyntheticProcessing(_ store: WorkspaceStore) {
+  guard let user = store.session?.user.id else { preconditionFailure("Synthetic processing requires a bound account") }
+  store.processingPrivacy = ProcessingPrivacy(userId: user, aiProcessing: true, voiceTranscription: true,
+    disclosure: .init(version: "synthetic-permission-v1",
+      ai: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test text."),
+      voice: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test audio."),
+      terms: "Synthetic local fixture; no real provider calls.", policyUrl: "https://tormie.com/app-privacy/"))
+}
+
 @main @MainActor struct SavedVoiceRetryTests {
   static func main() async throws {
     var checks = 0
@@ -12,6 +22,7 @@ import Foundation
     let store = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root)))
     store.serverAddress = origin.absoluteString
     store.session = ServiceSession(user: user, accessToken: "synthetic-only")
+    grantSyntheticProcessing(store)
     store.state = CachedWorkspace(identity: owner)
     store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: false, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
     let audio = ServiceAsset(id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", filename: "synthetic.m4a", mimeType: "audio/mp4")

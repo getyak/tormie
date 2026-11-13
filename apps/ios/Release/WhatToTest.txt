@@ -1,18 +1,17 @@
-Tormie 0.1.27 — Private Preview
+Tormie 1.0.0 — Production release candidate
 
-One conversation, several Agents:
-• Tap the conversation avatar to open that Agent’s Space directly. The persistent Agent row supports scrolling; offline Agents stay visible in gray.
-• Inspect another Agent, then choose Continue. Your conversation, draft, quoted notes and reading position should remain. Earlier replies keep their actual author.
-• A running reply stays assigned to the Agent selected when sending. Later sends wait for that turn; changing settings does not redirect an in-flight request.
-• Previous conversation keeps older Agent histories separate. Existing per-Agent drafts remain recoverable rather than being merged.
-• On Mac and Web, open the settings inspector beside the conversation. Check narrow windows, keyboard navigation and draft recovery after relaunch.
+Public service and a fresh workspace:
+• Sign in at the public production service without a private network. This release starts with a new production database. Earlier private-preview records and accounts are not imported.
+• An existing installation changes the exact legacy default service once. Custom service addresses remain available. Sign in again to create or open your production account; old local drafts remain associated with their original service and account.
+• Capture synthetic text, photos, files and voice originals. Check original readback, offline recovery, account switching and relaunch before using private data.
 
-Mac settings and note tools:
-• Use the same account on Mac and iPhone to see its Mac Agents. Separate accounts remain separate workspaces.
-• Mac Agent name and instructions can be edited from Space when supported. A save remains pending until that Mac acknowledges it. Check offline and revision-conflict recovery.
-• In Tools, deliberately select note permissions. Listing, date reads, related-word retrieval and exact-version reads respect those grants. Adding an Agent does not grant library access.
-• Use newly created synthetic notes to test code calculations. Results show exact source versions and supplied-snapshot coverage; a small batch is not the whole library. Related-note retrieval currently uses lexical matching.
-• With no supporting notes or no note access, a personal-history answer must say so. Confirmed connected-tool results and declined actions remain visible without fabricated note citations.
-• Phone-originated Pi/Codex turns use scoped account tools, without native file, terminal or local Skill access. Pi remote chat requires supported API-key authentication; ordinary Mac delegation retains its existing sign-in behavior.
+Explicit processing and account controls:
+• Open App settings > Privacy & account. AI replies and cloud transcription start off and have separate, named provider disclosures. Allowing them does not process older notes automatically.
+• Request a reply or transcription deliberately. Check source references, cancellation and changing permission while work is pending. Original notes and audio remain separate from derived replies and transcripts.
+• Delete only a disposable account from Privacy & account. Read the permanent deletion confirmation and verify that other accounts remain unaffected.
 
-Check large text, offline status, interrupted sends, consent, account switching and relaunch. Preserve original notes and media. Existing Private Preview internal group and private-network service only; no new testers, public link, external review or App Store submission.
+Native capture and conversations:
+• Check scrolling, large text, keyboard navigation, microphone/speaker behavior, widgets, the Share extension and optional Apple Watch capture.
+• Switch Agents and reopen a cited note. Conversations, drafts and source versions should retain their actual author and account. Mac Agents require a newly registered, online host in this production account.
+
+This eligible binary is intended for App Store review after release acceptance. The existing Private Preview internal group remains unchanged; no public TestFlight link or additional tester audience is created.

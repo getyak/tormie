@@ -1,5 +1,15 @@
 import Foundation
 
+// These disposable fixtures deliberately exercise AI/ASR after account permission.
+@MainActor private func grantSyntheticProcessing(_ store: WorkspaceStore) {
+  guard let user = store.session?.user.id else { preconditionFailure("Synthetic processing requires a bound account") }
+  store.processingPrivacy = ProcessingPrivacy(userId: user, aiProcessing: true, voiceTranscription: true,
+    disclosure: .init(version: "synthetic-permission-v1",
+      ai: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test text."),
+      voice: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test audio."),
+      terms: "Synthetic local fixture; no real provider calls.", policyUrl: "https://tormie.com/app-privacy/"))
+}
+
 @main @MainActor struct VoiceFlowTests {
   static func main() async throws {
     var checks = 0
@@ -13,6 +23,7 @@ import Foundation
     let files = ChatMediaStore(root: root.appendingPathComponent("files"))
     let store = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache"))), chatFiles: files)
     store.serverAddress = url.absoluteString; store.session = ServiceSession(user: user, accessToken: "synthetic-session")
+    grantSyntheticProcessing(store)
     store.state = CachedWorkspace(identity: owner); store.aiAfterCapture = false
     store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: false, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
     let input = root.appendingPathComponent("synthetic.wav")
@@ -21,6 +32,7 @@ import Foundation
     let waitingFiles = ChatMediaStore(root: root.appendingPathComponent("waiting-files"))
     let waiting = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("waiting-cache"))), chatFiles: waitingFiles)
     waiting.serverAddress = url.absoluteString; waiting.session = ServiceSession(user: user, accessToken: "synthetic-session")
+    grantSyntheticProcessing(waiting)
     waiting.state = CachedWorkspace(identity: owner); waiting.aiAfterCapture = false
     // This fixture's /config lacks capabilities. A temporary discovery failure
     // must retain both capture and conversation transcription obligations.

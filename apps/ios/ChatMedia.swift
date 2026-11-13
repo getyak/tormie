@@ -130,7 +130,14 @@ actor ChatMediaStore {
   init(root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Tormie-Chat-Drafts")) { self.root = root }
   private func folder(_ owner: WorkspaceIdentity) -> URL { root.appendingPathComponent(owner.storageKey) }
+  private var erased: Set<String> = []
+  func erase(owner: WorkspaceIdentity) throws {
+    erased.insert(owner.storageKey)
+    let directory=folder(owner)
+    if FileManager.default.fileExists(atPath:directory.path) { try FileManager.default.removeItem(at:directory) }
+  }
   func stage(_ input: URL, owner: WorkspaceIdentity, mime: String, createdAt: String? = nil, timezone: String? = nil) throws -> ChatMediaDraft {
+    guard !erased.contains(owner.storageKey) else { throw ChatMediaError.wrongOwner }
     let access = input.startAccessingSecurityScopedResource()
     defer { if access { input.stopAccessingSecurityScopedResource() } }
     let info = try input.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -167,6 +174,7 @@ actor ChatMediaStore {
     return data
   }
   func saveViewingCopy(_ data: Data, mime: String, media: ChatMediaDraft, owner: WorkspaceIdentity) throws -> ChatMediaDraft {
+    guard !erased.contains(owner.storageKey) else { throw ChatMediaError.wrongOwner }
     _ = try url(media, owner: owner)
     guard data.count > 0, data.count <= 8 * 1024 * 1024, ["image/jpeg", "image/png"].contains(mime) else { throw ChatMediaError.unsupported }
     let file = folder(owner).appendingPathComponent(media.id.uuidString.lowercased() + ".view")
@@ -190,6 +198,7 @@ actor ChatMediaStore {
     return "draft-agent-" + hash + ".json"
   }
   func save(_ draft: ChatDraftSnapshot, revision: Int) throws {
+    guard !erased.contains(draft.owner.storageKey) else { return }
     guard draft.media.allSatisfy({ $0.owner == draft.owner }) else { throw ChatMediaError.wrongOwner }
     let filename = draftFilename(agentID: draft.agentID)
     let key = draft.owner.storageKey + ":" + filename

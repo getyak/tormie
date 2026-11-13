@@ -13,9 +13,11 @@ import subprocess
 import sys
 import tempfile
 from ios_signing import validate_profile, profile_settings, validate_watch_app
+from ios_distribution import internal_testing_only
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 env = os.environ.copy()
+internal_only = internal_testing_only(env.get('TORMIE_DISTRIBUTION'))
 version = env.get('RELEASE_VERSION', '')
 number = env.get('RELEASE_BUILD', '')
 if not re.fullmatch(r'\d+\.\d+\.\d+', version) or not re.fullmatch(r'\d+', number):
@@ -109,7 +111,7 @@ with tempfile.TemporaryDirectory(prefix='tormie-signing-', dir=env.get('RUNNER_T
             raise RuntimeError('The archive does not contain the expected capture extensions.')
         validate_watch_app(app, version, number)
         run(['codesign', '--verify', '--deep', '--strict', str(app)])
-        options = {'method': 'app-store-connect', 'destination': 'export', 'teamID': '6RG2F8YY59', 'signingStyle': 'manual', 'signingCertificate': certificate, 'provisioningProfiles': profile_settings(profiles), 'uploadSymbols': True, 'manageAppVersionAndBuildNumber': False, 'testFlightInternalTestingOnly': True}
+        options = {'method': 'app-store-connect', 'destination': 'export', 'teamID': '6RG2F8YY59', 'signingStyle': 'manual', 'signingCertificate': certificate, 'provisioningProfiles': profile_settings(profiles), 'uploadSymbols': True, 'manageAppVersionAndBuildNumber': False, 'testFlightInternalTestingOnly': internal_only}
         options_file = temp / 'ExportOptions.plist'; options_file.write_bytes(plistlib.dumps(options))
         run(['xcodebuild', '-exportArchive', '-archivePath', str(archive), '-exportPath', str(output / 'export'), '-exportOptionsPlist', str(options_file)], cwd=ROOT)
         ipa = output / 'export/Tormie.ipa'
