@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import patch, mock_open
 
 spec = importlib.util.spec_from_file_location('shared_native', Path(__file__).with_name('shared_native.py'))
 native = importlib.util.module_from_spec(spec)
@@ -27,6 +28,59 @@ class SummaryTests(unittest.TestCase):
     def test_watch_cannot_skip_or_omit_a_case(self):
         with self.assertRaises(ValueError):
             native.validate_summary({**self.iphone(), 'totalTestCount': 4, 'passedTests': 3, 'skippedTests': 1}, 'watch')
+
+
+class ArtifactTests(unittest.TestCase):
+    artifact = '/Volumes/DataSSD/BuildArtifacts/managed/ai-test-tormie-native-ci.synthetic'
+
+    def child(self, candidate, expected, directory=True):
+        env = {'RUNNER_ENVIRONMENT': 'self-hosted', 'GITHUB_REPOSITORY': 'getyak/tormie',
+               'TORMIE_LOCAL_CI_HEAD': 'reviewed-head', 'TORMIE_LOCAL_CI_BASE': 'reviewed-base',
+               'TORMIE_LOCAL_CI_REASON': 'Synthetic path validation'}
+        if expected is not None: env['TORMIE_NATIVE_ARTIFACT'] = expected
+        with patch.dict(native.os.environ, env, clear=True), patch.object(native.sys, 'argv', ['shared_native.py', '--phone', candidate]), \
+             patch.object(native.subprocess, 'check_output', return_value='reviewed-head\n'), patch.object(native, 'command'), \
+             patch.object(Path, 'is_dir', return_value=directory), patch.object(native, 'phone') as phone:
+            native.main()
+            phone.assert_called_once_with(Path(candidate).resolve())
+
+    def test_parent_registered_datassd_artifact_reaches_the_guarded_phone_stage(self):
+        try:
+            self.child(self.artifact, self.artifact)
+        except SystemExit as error:
+            self.fail('The parent-registered DataSSD artifact was rejected: ' + str(error))
+
+    def test_other_or_missing_parent_artifact_cannot_select_a_child_output_directory(self):
+        for expected in [None, '', self.artifact + '-other']:
+            with self.subTest(expected=expected), self.assertRaises(SystemExit):
+                self.child(self.artifact, expected)
+
+    def test_legacy_tmp_other_tasks_nested_paths_and_files_are_rejected(self):
+        for candidate in ['/private/tmp/ai-test-tormie-native-ci.synthetic',
+                          '/Volumes/DataSSD/BuildArtifacts/managed/ai-test-other-ci.synthetic',
+                          self.artifact + '/nested',
+                          '/Volumes/DataSSD/BuildArtifacts/managed-other/ai-test-tormie-native-ci.synthetic',
+                          '/Volumes/DataSSD/BuildArtifacts/managed/ai-test-tormie-native-ci.']:
+            with self.subTest(candidate=candidate), self.assertRaises(SystemExit):
+                self.child(candidate, candidate)
+        with self.assertRaises(SystemExit):
+            self.child(self.artifact, self.artifact, directory=False)
+
+    def test_parent_passes_its_allocated_artifact_to_both_guarded_children(self):
+        env = {'RUNNER_ENVIRONMENT': 'self-hosted', 'GITHUB_REPOSITORY': 'getyak/tormie',
+               'TORMIE_LOCAL_CI_HEAD': 'reviewed-head', 'TORMIE_LOCAL_CI_BASE': 'reviewed-base',
+               'TORMIE_LOCAL_CI_REASON': 'Synthetic path validation', 'GITHUB_RUN_ID': '123', 'GITHUB_ENV': '/synthetic/github-env'}
+        with patch.dict(native.os.environ, env, clear=True), patch.object(native.sys, 'argv', ['shared_native.py']), \
+             patch.object(native.subprocess, 'check_output', side_effect=['reviewed-head\n', self.artifact + '\n']), \
+             patch.object(native.subprocess, 'run'), patch.object(native.shutil, 'disk_usage') as usage, \
+             patch.object(Path, 'exists', return_value=False), patch.object(Path, 'is_symlink', return_value=False), \
+             patch.object(Path, 'mkdir'), patch.object(Path, 'symlink_to'), patch('builtins.open', mock_open()), \
+             patch.object(native, 'command') as command:
+            usage.return_value.free = 20 * 1024**3
+            native.main()
+        children = [call for call in command.call_args_list if 'env' in call.kwargs]
+        self.assertEqual(len(children), 2)
+        self.assertEqual([call.kwargs['env'].get('TORMIE_NATIVE_ARTIFACT') for call in children], [self.artifact, self.artifact])
 
 
 if __name__ == '__main__': unittest.main()
