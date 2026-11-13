@@ -1040,7 +1040,7 @@ const server = http.createServer(async (req, res) => {
         if(!existsSync(source))throw error('Not found.',404);
         res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'});res.end(readFileSync(source));return;
       }
-      if (['/design/fonts/TormieBook-Regular.woff2', '/design/fonts/TormieLetter-Regular.woff2', '/design/fonts/Noto-OFL.txt', '/design/fonts/WenKai-OFL.txt'].includes(path)) {
+      if (['/design/fonts/TormieBook-Regular.woff2', '/design/fonts/TormieLetter-Regular.woff2', '/design/fonts/TormieCursive-Regular.woff2', '/design/fonts/Noto-OFL.txt', '/design/fonts/WenKai-OFL.txt', '/design/fonts/Caveat-OFL.txt'].includes(path)) {
         const packaged = join(here, 'web', path.slice(1)), source = existsSync(packaged) ? packaged : join(here, '../..', path.slice(1));
         res.writeHead(200, {'Content-Type':path.endsWith('.woff2')?'font/woff2':'text/plain'});res.end(readFileSync(source));return;
       }

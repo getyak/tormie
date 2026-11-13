@@ -3,16 +3,19 @@ import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText } 
 // CoreImage QR, correction M. Four quiet modules are added at draw time.
 const downloadQR = ["11111110101101110111101111111", "10000010110011001010001000001", "10111010001010001000101011101", "10111010110000110100101011101", "10111010001110101001001011101", "10000010010001011011101000001", "11111110101010101010101111111", "00000000111010011101000000000", "10110111010111010110001001011", "01001100110011110111111110001", "00010111001101001010101000110", "11001001101010001011111110001", "10111011001010110100000001100", "11001001000110101101001000111", "00101010110001011001111010111", "01011000001100101001100010010", "01001110000000111011100011010", "01100001001110101000000101110", "10101010110011111000101100100", "00001100011101100100001010100", "01101010001011101100111111100", "00000000101110011110100011111", "11111110110000110011101011010", "10000010101101110010100011001", "10111010000010001010111110101", "10111010101100000001010111010", "10111010100100100110100100101", "10000010011000010110110011010", "11111110100101000111111001010"];
 const fontLoads = new Map(), readyFonts = new Set();
+const templateReady = style => (style.fonts || []).every(font => readyFonts.has(font.name));
 export async function prepareShareTemplate(styleID) {
   const style = SHARE_STYLES.find(style => style.id === styleID);
-  if (!style?.fontAsset || readyFonts.has(style.id)) return;
-  if (!fontLoads.has(style.id)) {
-    const promise = new FontFace(style.fontName, `url("${style.fontAsset}")`).load().then(face => {
-      window.document.fonts.add(face); readyFonts.add(style.id);
-    }).catch(error => { fontLoads.delete(style.id); throw error; });
-    fontLoads.set(style.id, promise);
-  }
-  await fontLoads.get(style.id);
+  await Promise.all((style?.fonts || []).map(font => {
+    if (readyFonts.has(font.name)) return;
+    if (!fontLoads.has(font.name)) {
+      const promise = new FontFace(font.name, `url("${font.asset}")`).load().then(face => {
+        window.document.fonts.add(face); readyFonts.add(font.name);
+      }).catch(error => { fontLoads.delete(font.name); throw error; });
+      fontLoads.set(font.name, promise);
+    }
+    return fontLoads.get(font.name);
+  }));
 }
 export function renderCard(canvas, document, options, pages, index, companion, scanSeal) {
   const page = pages[index];
@@ -105,7 +108,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     <section class="share-settings" aria-label="Share design"><fieldset><legend>Style</legend><div class="share-styles"></div></fieldset>
     <label>Format<select data-format aria-label="Format"></select></label><label class="share-toggle"><input type="checkbox" data-auto-size checked>Automatic text size</label><label>Text size<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="Text size"></label>
     <label class="share-toggle" data-images-label hidden><input type="checkbox" data-images checked>Include photos</label><button type="button" class="quiet-button" data-retry hidden>Retry photos</button><details><summary>Details</summary><label class="share-toggle"><input type="checkbox" data-date>Include date</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><label class="share-toggle"><input type="checkbox" data-download checked>Download QR code</label><p class="share-scope">Selected words and photos only. The QR code opens Tormie’s download page.</p></details>
-    <p data-status role="status" class="share-status"></p></section></div><footer class="share-actions"><button class="solid-button" data-share>Share image</button><button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button></footer>`;
+    <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry-preview hidden>Retry preview</button></section></div><footer class="share-actions"><button class="solid-button" data-share>Share image</button><button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button></footer>`;
   doc.body.append(dialog);
   const $ = selector => dialog.querySelector(selector), canvas = $('canvas');
   let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null, layoutDirty = false;
@@ -132,7 +135,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     button.className = 'share-style'; button.setAttribute('aria-label', style.title + ' style');
     button.style.setProperty('--share-font', cardSettings({ style: style.id }).font.split("px ").slice(1).join("px "));
     button.style.setProperty('--share-paper', style.paper); button.style.setProperty('--share-ink', style.ink);
-    button.innerHTML = `<span class="share-style-sample${style.serif ? ' share-serif' : ''}" aria-hidden="true">字</span><span>${style.title}</span>`;
+    button.innerHTML = `<span class="share-style-sample" aria-hidden="true">${style.cursive ? 'Aa' : '字'}</span><span>${style.title}</span>${style.cursive ? '<small>Cursive</small>' : ''}`;
     button.onclick = () => { options.style = style.id; update(true); }; $('.share-styles').append(button);
   }
   for (const format of SHARE_FORMATS) { const option = doc.createElement('option'); option.value = format.id; option.textContent = format.title; $('[data-format]').append(option); }
@@ -141,28 +144,34 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
   $('[data-download]').onchange = event => { options.showsDownload = event.target.checked; update(); };
   $('[data-images]').onchange = event => { options.includesImages = event.target.checked; update(true); };
   $('[data-retry]').onclick = prepareImages;
+  $('[data-retry-preview]').onclick = () => update(true);
   $('[data-format]').onchange = event => { options.format = event.target.value; update(true); };
-  $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); $('[data-auto-size]').checked = false; layoutDirty = true; revision++; clearTimeout(timer); controls(true); timer = setTimeout(() => update(true), 100); };
+  $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); $('[data-auto-size]').checked = false; layoutDirty = true; currentBlob = null; revision++; clearTimeout(timer); controls(true); timer = setTimeout(() => update(true), 100); };
   $('[data-date]').onchange = event => { options.showsDate = event.target.checked; update(); };
   $('[data-signature]').onchange = event => { options.showsSignature = event.target.checked; update(); };
   $('[data-previous]').onclick = () => { index--; update(); };
   $('[data-next]').onclick = () => { index++; update(); };
   function controls(disabled = busy) {
-    for (const action of dialog.querySelectorAll('.share-actions button')) action.disabled = disabled || loadingFont || ((loadingSeal || sealError) && options.showsSignature && options.showsDownload) || loadingImages || (imageError && options.includesImages) || !pages.length || !currentBlob;
+    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy])')) action.disabled = disabled || loadingFont || ((loadingSeal || sealError) && options.showsSignature && options.showsDownload) || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob;
+    $('[data-copy]').disabled = !documentText(document).trim();
     $('[data-previous]').disabled = disabled || index === 0;
     $('[data-next]').disabled = disabled || index + 1 >= pages.length;
-    for (const input of dialog.querySelectorAll('.share-settings input, .share-settings select, .share-style, [data-retry]')) input.disabled = busy;
+    for (const input of dialog.querySelectorAll('.share-settings input, .share-settings select, .share-style, [data-retry], [data-retry-preview]')) input.disabled = busy;
   }
   function update(reflow = false) {
     if (!alive()) { dispose(); return; }
     try {
       revision++; clearTimeout(timer);
+      currentBlob = null; controls();
+      $('[data-retry-preview]').hidden = true;
+      for (const button of dialog.querySelectorAll('[data-style]')) button.setAttribute('aria-pressed', String(button.dataset.style === options.style));
       const selectedStyle = SHARE_STYLES.find(style => style.id === options.style);
-      if (selectedStyle.fontAsset && !readyFonts.has(selectedStyle.id)) {
+      if (!templateReady(selectedStyle)) {
         loadingFont = true; currentBlob = null; controls(); status('Preparing template…');
+        const requestedRevision = revision;
         void prepareShareTemplate(selectedStyle.id).then(() => {
-          if (alive() && options.style === selectedStyle.id) { loadingFont = false; update(true); }
-        }).catch(() => { if (alive() && options.style === selectedStyle.id) status('Template font didn’t load. Choose another template or select this one to retry.'); });
+          if (alive() && revision === requestedRevision) { loadingFont = false; update(true); }
+        }).catch(() => { if (alive() && revision === requestedRevision) { loadingFont = false; $('[data-retry-preview]').hidden = false; status('Template font didn’t load. Choose another template or select this one to retry.'); controls(); } });
         return;
       }
       loadingFont = false;
@@ -179,14 +188,13 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
       png(canvas).then(blob => {
         if (!alive() || revision !== encodingRevision) return;
         currentBlob = blob; controls();
-      }).catch(error => { if (alive() && revision === encodingRevision) status(error.message); });
+      }).catch(error => { if (alive() && revision === encodingRevision) { $('[data-retry-preview]').hidden = false; status(error.message); controls(); } });
       $('.share-proof').classList.toggle('is-long', canvas.height > 2000);
       $('.share-pages').hidden = pages.length < 2;
       $('.share-pages output').textContent = `${index + 1} / ${pages.length}`;
       $('[data-all]').hidden = pages.length < 2; $('[data-all]').textContent = `Save all ${pages.length} pages`;
-      for (const button of dialog.querySelectorAll('[data-style]')) button.setAttribute('aria-pressed', String(button.dataset.style === options.style));
-      status(sealError && options.showsSignature && options.showsDownload ? 'Signature artwork didn’t load. Turn off Tormie signature to export the QR code.' : loadingSeal ? 'Preparing Tormie signature…' : loadingImages ? 'Preparing photos…' : imageError && options.includesImages ? 'Photos didn’t load. Retry or turn off Include photos to share text only.' : ''); controls();
-    } catch (error) { pages = []; controls(); status(error.message + ' Change a style or format to try again.'); }
+      status(sealError && options.showsSignature && options.showsDownload ? 'Signature artwork didn’t load. Turn off Tormie signature to export the QR code.' : loadingSeal && options.showsSignature && options.showsDownload ? 'Preparing Tormie signature…' : loadingImages && options.includesImages ? 'Preparing photos…' : imageError && options.includesImages ? 'Photos didn’t load. Retry or turn off Include photos to share text only.' : ''); controls();
+    } catch (error) { pages = []; currentBlob = null; $('[data-retry-preview]').hidden = false; controls(); status(error.message + ' Change a style or format to try again.'); }
   }
   function download(blob, page) {
     const url = URL.createObjectURL(blob); urls.add(url);
@@ -196,11 +204,11 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
   }
   async function exportImage({ share = false, all = false } = {}) {
     if (!alive()) { dispose(); return; }
-    if (busy || loadingFont || ((loadingSeal || sealError) && options.showsSignature && options.showsDownload) || loadingImages || (imageError && options.includesImages) || !pages.length) return;
+    if (busy || loadingFont || ((loadingSeal || sealError) && options.showsSignature && options.showsDownload) || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob) return;
     busy = true; controls(); const expected = revision;
+    const output = all ? doc.createElement('canvas') : canvas;
     try {
       const indices = all ? pages.map((_, i) => i) : [index];
-      const output = all ? doc.createElement('canvas') : canvas;
       for (const page of indices) {
         if (all) { status(`Saving image ${page + 1} of ${pages.length}…`); renderCard(output, document, options, pages, page, companion, scanSeal); }
         // Current-page PNG is already encoded before the gesture, preserving
@@ -213,18 +221,19 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
           const result = await exportFile({ blob, filename: file.name, share, isCurrent: () => alive() && expected === revision });
           if (!alive() || expected !== revision) { dispose(); return; }
           if (result?.cancelled) { status(''); return; }
+          status(share ? '' : 'Image saved.');
         } else if (share && navigator.canShare?.({ files: [file] }) && navigator.share) {
           // Some browsers lose transient activation while encoding. Their error
           // remains visible and Save image is always a usable separate action.
           await navigator.share({ files: [file] });
-        } else { download(blob, page); }
+        } else { download(blob, page); status(share ? 'Image prepared for download. File sharing isn’t available in this browser.' : 'Image prepared for download.'); }
         await new Promise(resolve => setTimeout(resolve, 0));
       }
-      if (all) { output.width = output.height = 1; status(exportFile ? 'Images saved.' : 'Images prepared for download. Allow multiple downloads if your browser asks.'); }
+      if (all) status(exportFile ? 'Images saved.' : 'Images prepared for download. Allow multiple downloads if your browser asks.');
     } catch (error) {
       if (error.name === 'AbortError') status('');
       else status('Sharing didn’t finish. Try again or choose Save image.');
-    } finally { if (alive()) { busy = false; controls(); } }
+    } finally { if (all) output.width = output.height = 1; if (alive()) { busy = false; controls(); } }
   }
   $('[data-share]').onclick = () => exportImage({ share: true });
   $('[data-save]').onclick = () => exportImage();
@@ -245,7 +254,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
         Object.assign(asset, loaded);
       }
     } catch { if (alive()) imageError = true; }
-    finally { if (alive()) { loadingImages = false; $('[data-retry]').hidden = !imageError; update(true); } }
+    finally { if (alive()) { loadingImages = false; $('[data-retry]').hidden = !imageError; if (options.includesImages) update(true); else controls(); } }
   }
   const artwork = new Image();
   artwork.onload = () => { if (alive()) { companion = artwork; if (pages.length) update(); } };

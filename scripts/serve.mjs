@@ -29,7 +29,7 @@ routes.set('/companion/', resolve(root, 'apps/web/companion-preview.html'));
 for (const name of ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo', 'scan-seal']) {
   routes.set(`/design/assets/tormie/${name}.png`, resolve(root, `design/assets/tormie/${name}.png`));
 }
-for (const name of ['TormieBook-Regular.woff2', 'TormieLetter-Regular.woff2', 'Noto-OFL.txt', 'WenKai-OFL.txt']) routes.set('/design/fonts/' + name, resolve(root, 'design/fonts', name));
+for (const name of ['TormieBook-Regular.woff2', 'TormieLetter-Regular.woff2', 'TormieCursive-Regular.woff2', 'Noto-OFL.txt', 'WenKai-OFL.txt', 'Caveat-OFL.txt']) routes.set('/design/fonts/' + name, resolve(root, 'design/fonts', name));
 const specimen = resolve(homedir(), '.gstack/projects/github-com-getyak-tormie/designs/2026-10-30-foundation/preview.html');
 routes.set('/brand/', specimen);
 const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', png: 'image/png', woff2: 'font/woff2', txt: 'text/plain' };

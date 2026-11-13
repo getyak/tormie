@@ -193,6 +193,9 @@ test('failed photos block export until retry succeeds or photos are explicitly e
   const studio=page.locator('.share-studio');
   await studio.getByText('Photos didn’t load. Retry or turn off Include photos to share text only.',{exact:true}).waitFor();
   assert.equal(await studio.getByRole('button',{name:'Save image',exact:true}).isDisabled(),true);
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.syntheticCopiedShare = text; } } }));
+  await studio.getByRole('button', { name: 'Copy text', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.syntheticCopiedShare), records[0].text);
   await studio.getByLabel('Include photos',{exact:true}).uncheck();
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   await studio.locator('details').filter({has:page.locator('[data-signature]')}).locator('summary').click();
@@ -230,8 +233,90 @@ test('a template font failure blocks stale exports and another template recovers
   await studio.getByRole('button',{name:'Book style',exact:true}).click();
   await studio.getByText('Template font didn’t load. Choose another template or select this one to retry.',{exact:true}).waitFor();
   assert.equal(await studio.locator('[data-save]').isDisabled(),true);
+  assert.equal(await studio.locator('[data-copy]').isDisabled(),false, 'selected text stays available when template images fail');
   await studio.getByRole('button',{name:'Paper style',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+});
+
+test('cursive Letter and Field notes load both bundled faces and preserve selected text', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  records[0].text = 'Synthetic: A little room to wander.\n合成示例：慢慢记下今天。 👩🏽‍🚀';
+  await page.reload(); await page.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  const studio = page.locator('.share-studio');
+  for (const name of ['Letter', 'Field notes']) {
+    await studio.getByRole('button', { name: name + ' style', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+    const fonts = await page.evaluate(() => [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family));
+    assert.ok(fonts.some(name => name.replaceAll('\"', '') === 'Tormie Cursive'), 'the Latin cursive face is actually loaded: ' + JSON.stringify(fonts));
+    assert.ok(fonts.some(name => name.replaceAll('\"', '') === 'Tormie Letter'), 'Chinese uses the bundled handwriting face');
+    assert.match(await studio.locator('[data-style][aria-pressed="true"]').textContent(), /Cursive/);
+    assert.equal(await studio.locator('pre').textContent(), records[0].text);
+    if (process.env.TORMIE_SHARE_EVIDENCE) {
+      const key = name.toLowerCase().replaceAll(' ', '-');
+      await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'cursive-' + key + '-desktop.png') });
+      if (name === 'Field notes') {
+        await page.setViewportSize({ width: 375, height: 812 });
+        assert.equal(await studio.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+        await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'cursive-narrow.png') });
+      }
+    }
+  }
+});
+
+test('a pending PNG immediately blocks image export while selected text remains usable', async t => {
+  const { page } = await workspace(t, { count: 1 });
+  await page.locator('[data-card-menu]').click(); await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  const pending = await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+      window.finishShareEncoding = () => { HTMLCanvasElement.prototype.toBlob = encode; encode.call(this, callback, ...args); };
+    };
+    document.querySelector('[data-style="midnight"]').click();
+    return { share: document.querySelector('[data-share]').disabled, save: document.querySelector('[data-save]').disabled, copy: document.querySelector('[data-copy]').disabled };
+  });
+  assert.deepEqual(pending, { share: true, save: true, copy: false });
+  await page.evaluate(() => {
+    window.syntheticPendingExports = 0;
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async () => { window.syntheticPendingExports++; } });
+    document.querySelector('[data-share]').dispatchEvent(new MouseEvent('click'));
+  });
+  assert.equal(await page.evaluate(() => window.syntheticPendingExports), 0, 'the export handler also rejects an unfinished PNG');
+  await page.evaluate(() => window.finishShareEncoding());
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+});
+
+test('failed cursive preparation offers direct retry without blocking text copy', async t => {
+  const { page } = await workspace(t, { count: 1 });
+  let failed = true;
+  await page.route('**/design/fonts/TormieCursive-Regular.woff2', route => failed ? route.fulfill({ status: 503, body: '' }) : route.continue());
+  await page.locator('[data-card-menu]').click(); await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  const studio = page.locator('.share-studio');
+  await studio.getByRole('button', { name: 'Letter style', exact: true }).click();
+  await studio.getByText('Template font didn’t load. Choose another template or select this one to retry.', { exact: true }).waitFor();
+  assert.equal(await studio.locator('[data-copy]').isDisabled(), false);
+  assert.equal(await studio.locator('[data-save]').isDisabled(), true);
+  failed = false;
+  await studio.getByRole('button', { name: 'Retry preview', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('[data-style="terracotta"]').getAttribute('aria-pressed'), 'true');
+});
+
+test('failed PNG encoding can be retried without losing the chosen template', async t => {
+  const { page } = await workspace(t, { count: 1 });
+  await page.locator('[data-card-menu]').click(); await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback) { HTMLCanvasElement.prototype.toBlob = encode; callback(null); };
+    document.querySelector('[data-style="midnight"]').click();
+  });
+  const studio = page.locator('.share-studio');
+  await studio.getByRole('button', { name: 'Retry preview', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('[data-style="midnight"]').getAttribute('aria-pressed'), 'true');
 });
 
 
