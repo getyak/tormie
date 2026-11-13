@@ -91,7 +91,7 @@ struct WatchJournal: Sendable {
       let capacity = try FileManager.default.attributesOfFileSystem(forPath: root.path)[.systemFreeSize] as? NSNumber
       guard let capacity, capacity.int64Value >= minimumFreeBytes else { throw WatchCaptureError.tooLarge }
       let value = WatchCaptureManifest(id: id, binding: approved, createdAt: now,
-        timezone: TimeZone.current.identifier, liveText: liveText && approved.liveTextAllowed)
+        timezone: TimeZone.current.identifier, liveText: liveText && approved.isLiveTextAuthorized)
       let staging = root.appendingPathComponent(".preparing-" + value.id.uuidString, isDirectory: true)
       try secureFolder(staging)
       defer { try? FileManager.default.removeItem(at: staging) }

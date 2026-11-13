@@ -16,11 +16,11 @@ import Foundation
     check(try phone.connect(context: context, paired: true, installed: false) == nil)
     check(try phone.binding(context: context) == nil)
     let automatic = try phone.connect(context: context, paired: true, installed: true)!
-    check(automatic.liveTextAllowed)
+    check(!automatic.liveTextAllowed)
     check(try phone.connect(context: context, paired: true, installed: true)?.id == automatic.id)
     let previousOff = try phone.approve(context: context, liveTextAllowed: false)
     let migrated = try phone.connect(context: context, paired: true, installed: true)!
-    check(migrated.liveTextAllowed && migrated.id != previousOff.id)
+    check(!migrated.liveTextAllowed && migrated.id == previousOff.id)
     let expired = SystemCaptureContext(account: account, generation: context.generation, expiresAt: .distantPast)
     rejects { _ = try phone.connect(context: expired, paired: true, installed: true) }
     check(WatchPhoneConnectionState(supported: true, activated: true, paired: false, installed: false, signedIn: true, reachable: false) == .unpaired)

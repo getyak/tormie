@@ -158,20 +158,36 @@ struct WatchPhoneStore: Sendable {
   }
   /// Only the verified phone account and its paired, installed companion may
   /// create an automatic approval. Existing capture manifests keep their consent.
-  func connect(context: SystemCaptureContext, paired: Bool, installed: Bool) throws -> WatchBinding? {
+  func connect(context: SystemCaptureContext, paired: Bool, installed: Bool, liveTextAllowed: Bool = false) throws -> WatchBinding? {
     guard paired && installed else { return nil }
-    return try approve(context: context, liveTextAllowed: true)
+    let previous = try binding(context: context)
+    let next = try approve(context: context, liveTextAllowed: liveTextAllowed)
+    if previous?.id != next.id {
+      for item in try originals(context: context)
+        where item.phase == .synced && [.queued, .transcribing].contains(item.textPhase) {
+        if try !allowsText(for: item.capture, context: context) {
+          try setText(id: item.id, context: context, phase: .off)
+        }
+      }
+    }
+    return next
   }
   func approve(context: SystemCaptureContext, liveTextAllowed: Bool, at now: Date = Date()) throws -> WatchBinding {
     guard context.expiresAt > now else { throw WatchCaptureError.connect }
     var value = try approvals()
     if let active = value.active, active.account == context.account, active.generation == context.generation,
-      active.expiresAt.timeIntervalSince(now) > 2 * 86400, active.liveTextAllowed == liveTextAllowed { return active }
+      active.expiresAt.timeIntervalSince(now) > 2 * 86400,
+      active.liveTextPolicyVersion == WatchBinding.currentLiveTextPolicyVersion, active.liveTextAllowed == liveTextAllowed { return active }
     let next = WatchBinding(id: UUID(), account: context.account, generation: context.generation,
       approvedAt: now, liveTextAllowed: liveTextAllowed)
     guard value.known.count < 4096 else { throw WatchCaptureError.tooLarge }
     value.known.append(next); value.active = next
     try write(value, to: approvalsURL); return next
+  }
+  /// Text authority is the exact current permission period, not a historical
+  /// original's immutable liveText intention. Original intake remains separate.
+  func allowsText(for capture: WatchCaptureManifest, context: SystemCaptureContext) throws -> Bool {
+    try current(context).allowsLiveText(for: capture)
   }
   func deactivate() throws {
     var value = try approvals(); value.active = nil; try write(value, to: approvalsURL)
@@ -267,7 +283,14 @@ struct WatchPhoneStore: Sendable {
     try mutate(id, context: context) { item in
       guard item.phase == .staged || item.phase == .synced else { throw WatchCaptureError.damaged }
       item.phase = .synced; item.version = version
-      if item.capture.liveText, !item.capture.wasRecovered, item.textPhase == .off { item.textPhase = .queued; item.textRevision += 1 }
+      if item.textPhase == .off {
+        if try allowsText(for: item.capture, context: context) { item.textPhase = .queued; item.textRevision += 1 }
+        else if item.capture.liveText, !item.capture.wasRecovered, item.textRevision == 0 {
+          // Watch saved its initial queued intent at revision 0. The phone's
+          // denied first-sync receipt must supersede it without queuing work.
+          item.textRevision += 1
+        }
+      }
     }
   }
   func setText(id: UUID, context: SystemCaptureContext, phase: WatchTextPhase, text: String? = nil, version: Int? = nil) throws {

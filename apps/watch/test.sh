@@ -9,3 +9,6 @@ xcrun swiftc apps/ios/SystemCaptureCore.swift apps/watch/WatchProtocol.swift app
 "$TORMIE_WATCH_TEST_OUT/phone"
 xcrun swiftc apps/ios/SystemCaptureCore.swift apps/watch/WatchProtocol.swift apps/watch/WatchMessages.swift apps/watch/Tests/WatchRelayTests.swift -o "$TORMIE_WATCH_TEST_OUT/relay"
 "$TORMIE_WATCH_TEST_OUT/relay"
+
+xcrun swiftc apps/ios/SystemCaptureCore.swift apps/watch/WatchProtocol.swift apps/watch/WatchMessages.swift apps/watch/WatchCaptureJournal.swift apps/ios/WatchPhoneStore.swift apps/watch/Tests/WatchPrivacyTests.swift -o "$TORMIE_WATCH_TEST_OUT/privacy"
+"$TORMIE_WATCH_TEST_OUT/privacy"

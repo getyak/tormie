@@ -30,7 +30,12 @@ import WatchConnectivity
     session.delegate = self; session.activate()
   }
   func bind(_ store: WorkspaceStore, context: SystemCaptureContext) {
+    if self.store !== store { self.store?.onVoiceProcessingPermissionChange = nil }
     self.store = store
+    store.onVoiceProcessingPermissionChange = { [weak self, weak store] in
+      guard let self, let store, self.store === store else { return }
+      self.refreshConnection()
+    }
     let changed = self.context != context
     if changed { stopCaption(); error = nil; notice = nil; pendingCount = 0; retryCount = 0; sentReceipts = [:] }
     self.context = context
@@ -38,17 +43,24 @@ import WatchConnectivity
     if changed { Task { await resume() } }
   }
   func refreshConnection() {
+    if store?.canUseLiveCaptions != true { stopCaption() }
     guard WCSession.isSupported() else { connected = false; connectionState = .unsupported; return }
     let session = WCSession.default
     let signedIn = context.map(accepts) ?? false
     let state = WatchPhoneConnectionState(supported: true, activated: session.activationState == .activated,
       paired: session.isPaired, installed: session.isWatchAppInstalled, signedIn: signedIn, reachable: session.isReachable)
-    guard signedIn, session.activationState == .activated else { connected = false; connectionState = state; return }
+    guard signedIn, session.activationState == .activated else { stopCaption(); connected = false; connectionState = state; return }
     do {
       let expected = try current()
-      guard let binding = try inbox.connect(context: expected, paired: session.isPaired, installed: session.isWatchAppInstalled)
-      else { connected = false; connectionState = state; return }
+      guard let binding = try inbox.connect(context: expected, paired: session.isPaired, installed: session.isWatchAppInstalled,
+        liveTextAllowed: store?.canUseLiveCaptions == true)
+      else { stopCaption(); connected = false; connectionState = state; return }
+      if let caption, !binding.allowsLiveText(for: caption.gate.capture) { stopCaption() }
       connected = true; connectionState = state; error = nil; publish(binding)
+      // Retired queued text is an updated receipt, never a new provider request.
+      for item in try inbox.originals(context: expected) where item.phase == .synced {
+        sendReceipt(item, context: expected)
+      }
     } catch { connected = false; connectionState = .needsAttention; self.error = "Watch connection could not be refreshed. Existing recordings are kept." }
   }
   func retryConnection() {
@@ -57,6 +69,7 @@ import WatchConnectivity
     Task { await resume() }
   }
   func invalidate() {
+    store?.onVoiceProcessingPermissionChange = nil
     context = nil; store = nil; connected = false; connectionState = .signedOut; pendingCount = 0
     stopCaption(); retry?.cancel(); retry = nil; notice = nil
     do { try inbox.deactivate(); publish(nil) }
@@ -135,7 +148,7 @@ import WatchConnectivity
         try inbox.markSynced(id: item.id, context: expected, version: record.version)
         sendReceipt(item, context: expected)
         guard item.capture.liveText, !item.capture.wasRecovered else { continue }
-        guard (try inbox.binding(context: expected))?.liveTextAllowed == true else {
+        guard store.canUseLiveCaptions, try inbox.allowsText(for: item.capture, context: expected) else {
           try inbox.setText(id: item.id, context: expected, phase: .off)
           sendReceipt(item, context: expected); continue
         }
@@ -147,12 +160,17 @@ import WatchConnectivity
           do {
             let transcribed = try await client.transcribe(record: record, id: item.id)
             guard accepts(expected) else { return }
+            guard store.canUseLiveCaptions, try inbox.allowsText(for: item.capture, context: expected) else {
+              try inbox.setText(id: item.id, context: expected, phase: .off)
+              sendReceipt(item, context: expected); continue
+            }
             guard transcribed.record.id == record.id, transcribed.record.bodyIsDerivedTranscript else { throw WatchCaptureError.damaged }
             try inbox.setText(id: item.id, context: expected, phase: .ready,
               text: Self.preview(transcribed.record.text), version: transcribed.record.version)
           } catch {
             guard accepts(expected) else { return }
-            try inbox.setText(id: item.id, context: expected, phase: .failed)
+            let stillAllowed = store.canUseLiveCaptions && ((try? inbox.allowsText(for: item.capture, context: expected)) == true)
+            try inbox.setText(id: item.id, context: expected, phase: stillAllowed ? .failed : .off)
           }
         }
         sendReceipt(item, context: expected)
@@ -187,7 +205,7 @@ import WatchConnectivity
   }
   private func startCaption(_ request: WatchRequest, expected: SystemCaptureContext) throws -> WatchCaptionUpdate {
     guard let binding = try inbox.binding(context: expected), let capture = request.capture, let attempt = request.attempt,
-      let store, store.canUseLiveCaptions, let client = store.client,
+      let store, store.canUseLiveCaptions, try inbox.allowsText(for: capture, context: expected), let client = store.client,
       let owner = store.identity, try inbox.backgroundBinding()?.account == capture.binding.account,
       capture.binding.generation == expected.generation else { throw WatchCaptureError.unavailable }
     if let caption, caption.gate.capture.id == capture.id, caption.gate.attempt == attempt { return caption.update }
@@ -205,12 +223,12 @@ import WatchConnectivity
       do {
         try await session.run(onReady: {
           Task { @MainActor in
-            guard let self, let relay, self.caption === relay, self.accepts(expected) else { return }
+            guard let self, let relay, self.caption === relay, self.accepts(expected), self.store?.canUseLiveCaptions == true else { return }
             relay.phase = .listening; relay.revision += 1
           }
         }) { words in
           Task { @MainActor in
-            guard let self, let relay, self.caption === relay, self.accepts(expected) else { return }
+            guard let self, let relay, self.caption === relay, self.accepts(expected), self.store?.canUseLiveCaptions == true else { return }
             relay.text = Self.preview(words); relay.phase = .live; relay.revision += 1
           }
         }
@@ -223,7 +241,7 @@ import WatchConnectivity
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(2))
         guard let self, let relay, self.caption === relay else { return }
-        if !self.accepts(expected) || Date().timeIntervalSince(relay.lastPacket) > 8 || Date().timeIntervalSince(capture.createdAt) > 305 { self.stopCaption(); return }
+        if !self.accepts(expected) || self.store?.canUseLiveCaptions != true || Date().timeIntervalSince(relay.lastPacket) > 8 || Date().timeIntervalSince(capture.createdAt) > 305 { self.stopCaption(); return }
       }
     }
     return relay.update
@@ -247,6 +265,9 @@ import WatchConnectivity
       case .startText: reply.caption = try startCaption(request, expected: expected)
       case .audio:
         guard let caption else { throw WatchCaptureError.unavailable }
+        guard store?.canUseLiveCaptions == true, try inbox.allowsText(for: caption.gate.capture, context: expected) else {
+          stopCaption(); throw WatchCaptureError.unavailable
+        }
         caption.buffer.append(try caption.gate.accept(request, current: binding))
         caption.lastPacket = Date(); reply.caption = caption.update
         if caption.buffer.overflowed { throw WatchCaptureError.unavailable }
