@@ -1,0 +1,511 @@
+import SwiftUI
+import OSLog
+
+
+private enum AgentSpaceSection:String,CaseIterable {case overview="Overview",connections="Tools",activity="Activity"}
+enum AgentSpaceEditor:Identifiable {
+ case profile,soul,prompt,memory(AgentSpaceMemory),skill(AgentSpaceSkill),link(AgentSpaceLink),task(AgentTaskDraft),newAgent
+ var id:String {
+  switch self {case .profile:"profile";case .soul:"soul";case .prompt:"prompt";case .newAgent:"new-agent";case .memory(let x):"memory:"+x.id;case .skill(let x):"skill:"+x.id;case .link(let x):"link:"+x.id;case .task(let x):"task:"+x.id}
+ }
+}
+
+struct TormieAgentSpace:View {
+ @Bindable var store:WorkspaceStore
+ var agentID:String="tormie"
+ var body:some View {
+  AgentSpaceWorkspace(store:store,initialAgentID:agentID).id((store.identity?.storageKey ?? "signed-out")+":"+agentID)
+ }
+}
+
+private struct AgentSpaceWorkspace:View {
+ @Bindable var store:WorkspaceStore
+ @State private var model=AgentSpaceModel()
+ @State private var agentID="tormie"
+ @State private var section=AgentSpaceSection.overview
+ @State private var editor:AgentSpaceEditor?
+ @Environment(\.dismiss) private var dismiss
+ @Environment(\.dynamicTypeSize) private var typeSize
+ @ScaledMetric(relativeTo:.body) private var readingSize=16.0
+ init(store:WorkspaceStore,initialAgentID:String){self.store=store;_agentID=State(initialValue:initialAgentID)}
+ var body:some View {
+  NavigationStack {
+   ScrollView {
+    VStack(spacing:24) {
+     hero
+     Picker("Space section",selection:$section){ForEach(AgentSpaceSection.allCases,id:\.self){Text($0.rawValue).tag($0)}}
+      .pickerStyle(.segmented).accessibilityIdentifier("agent-space-sections")
+     status
+     switch section {
+     case .overview: overview
+     case .connections: connections
+     case .activity:
+      if isRemoteSpace {Text("Conversation work stays in your conversation. Scheduled tasks are managed on this Mac.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
+      else{AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)})}
+     }
+    }.disabled(model.loading||model.busy).padding(.horizontal,20).padding(.top,12).padding(.bottom,32).frame(maxWidth:720)
+     .frame(maxWidth:.infinity)
+   }.safeAreaInset(edge:.top,spacing:0) {
+    VStack(spacing:0){roster;Divider()}.background(Color(.systemBackground))
+   }.background(Color(.systemBackground)).navigationTitle("Agent Space").navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+     ToolbarItem(placement:.topBarLeading){Button("New Agent",systemImage:"plus"){editor = .newAgent}.labelStyle(.iconOnly).disabled(model.busy)}
+     ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.disabled(model.busy)}
+    }
+    .sheet(item:$editor){target in
+     AgentSpaceEditorSheet(target:target,model:model,store:store,onCreated:{agentID=$0})
+    }
+    .safeAreaInset(edge:.bottom){continueAction}
+    .refreshable{await model.reload();await store.refreshConversationAgents()}
+    .interactiveDismissDisabled(model.busy)
+  }.tint(liveInk)
+   .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID)}
+   .task {
+    while !Task.isCancelled {
+     store.updateConversationPresence();await store.refreshConversationAgents()
+     if model.isRemote && model.pendingUpdate?.awaitingAcknowledgement == true && !model.busy {await model.reload()}
+     do{try await Task.sleep(for:.seconds(8))}catch{return}
+    }
+   }
+   .onDisappear{model.deactivate()}
+ }
+ private var isRemoteSpace:Bool {inspectedAgent?.isMac == true || model.isRemote}
+ private var inspectedAgent:AgentIdentity? {store.conversationAgents.first{$0.id==agentID}}
+ private var inspectedName:String {model.hasLocalCopy || model.serviceAvailable ? model.document.profile.name : inspectedAgent?.name ?? "Agent"}
+ private var inspectedAvailability:ConversationAgentAvailability {inspectedAgent.map(store.conversationAvailability) ?? .unavailable}
+ private var roster:some View {
+  ScrollView(.horizontal) {
+   HStack(alignment:.top,spacing:10) {
+    ForEach(store.conversationAgents){agent in
+     AgentSpaceRosterItem(agent:agent,availability:store.conversationAvailability(agent),selected:agent.id==agentID) {agentID=agent.id;section = .overview}
+      .disabled(model.busy)
+    }
+   }.padding(.horizontal,20).padding(.vertical,12)
+    .background(AgentSpaceRosterInsets())
+  }.contentMargins(.vertical,0,for:.scrollContent)
+   .scrollIndicators(.hidden).fixedSize(horizontal:false,vertical:true)
+   .accessibilityIdentifier("agent-space-roster")
+ }
+ private var continueAction:some View {
+  VStack(spacing:8) {
+   Button {
+    Task{if await store.selectConversationAgent(agentID){dismiss()}}
+   }label:{HStack{Spacer();Text("Continue with "+inspectedName).font(.body.weight(.semibold));Image(systemName:"arrow.right");Spacer()}.frame(minHeight:48)}
+    .foregroundStyle(.white).background(liveGreen,in:RoundedRectangle(cornerRadius:14)).buttonStyle(TormiePressStyle())
+    .disabled(!inspectedAvailability.canSend || !store.canSwitchConversationAgent || model.busy || model.loading)
+    .accessibilityIdentifier("agent-space-continue")
+   Text(inspectedAvailability.canSend ? (store.config?.capabilities.sharedAgentConversation == true ? "Your conversation, draft and notes stay here.":"Opens this Agent’s existing conversation."):inspectedAvailability.reason ?? "This Agent is unavailable.")
+    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+   if let error=store.conversationAgentError {Text(error).font(.footnote).foregroundStyle(.secondary)}
+  }.padding(.horizontal,20).padding(.vertical,12).background(.background)
+ }
+ private var hero:some View {
+  HStack(alignment:.top,spacing:16) {
+   ConversationAgentMark(agentID:agentID,name:inspectedName,size:64,muted:inspectedAgent?.isMac == true && !inspectedAvailability.canSend)
+   VStack(alignment:.leading,spacing:6) {
+    Text(inspectedName).font(.title2.weight(.semibold)).textSelection(.enabled)
+    Text([inspectedAvailability.label,inspectedAgent?.hostName].compactMap{$0}.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
+    if !model.document.profile.tagline.isEmpty {Text(model.document.profile.tagline).font(.subheadline).foregroundStyle(.secondary)}
+    Text(statusText).font(.caption).foregroundStyle(.secondary)
+   }.frame(maxWidth:.infinity,alignment:.leading)
+   if !isRemoteSpace || model.runtime?.editableFields?.contains("profile.name") == true {Button{editor = .profile}label:{Image(systemName:"pencil").frame(width:44,height:44)}.accessibilityLabel("Edit agent profile")}
+  }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
+ }
+ private var statusText:String {
+  if model.loading{return "Opening space…"}
+  if let pending=model.pendingStatus{return pending}
+  if model.dirty{return "Edits on this device"}
+  if model.serviceAvailable{return (model.isRemote ? "Last acknowledged · v":"Shared space · v")+String(model.baseline.version)}
+  return model.hasLocalCopy ? "On this device":"Not connected"
+ }
+ @ViewBuilder private var status:some View {
+  if let pending=model.pendingStatus {Text(pending).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
+  if let incoming=model.incoming {
+   NavigationLink{AgentSpaceConflict(model:model)}label:{SpaceRowLabel(symbol:"arrow.triangle.2.circlepath",title:"Review newer version",detail:"The service has v\(incoming.version). Your draft is still here.")}.buttonStyle(.plain)
+  } else if model.dirty && model.pendingUpdate?.awaitingAcknowledgement != true {
+   VStack(alignment:.leading,spacing:8){Text("Unsynced edits").font(.subheadline.weight(.medium));Button(model.busy ? "Saving…":"Save again"){Task{_=await model.save()}}.disabled(model.busy)}
+    .frame(maxWidth:.infinity,alignment:.leading).padding(14).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:14))
+  }
+  if let error=model.error {VStack(alignment:.leading,spacing:8){Text(error).font(.footnote).foregroundStyle(.secondary);Button("Try again"){Task{await model.reload()}}.font(.footnote.weight(.medium))}.frame(maxWidth:.infinity,alignment:.leading)}
+ }
+ private var overview:some View {
+  VStack(spacing:16) {
+   if isRemoteSpace {
+    VStack(alignment:.leading,spacing:12) {
+     HStack{Text("Instructions").font(.subheadline).foregroundStyle(.secondary);Spacer();if model.runtime?.editableFields?.contains("prompt") == true{Button("Edit"){editor = .prompt}.frame(minHeight:44)}}
+     Text(model.document.prompt.isEmpty ? "No shared instructions.":model.document.prompt).font(.system(size:readingSize)).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
+     Text("Changes wait for acknowledgement from this Mac. New replies use its acknowledged settings.").font(.footnote).foregroundStyle(.secondary)
+    }
+   }else{
+   LazyVGrid(columns:typeSize.isAccessibilitySize ? [GridItem(.flexible())]:[GridItem(.adaptive(minimum:148),spacing:12)],spacing:12) {
+    Button{editor = .soul}label:{SpaceMindCard(title:"Soul",symbol:"sparkle",detail:model.document.soul.isEmpty ? "The character behind the conversation.":String(model.document.soul.prefix(86)),footer:model.document.soul.isEmpty ? "Write what matters":"Space v\(model.document.version)",color:Color(red:0.95,green:0.93,blue:0.90))}
+     .buttonStyle(.plain).accessibilityIdentifier("agent-soul")
+    NavigationLink{AgentMemoryList(store:store,model:model)}label:{SpaceMindCard(title:"Memory",symbol:"square.stack",detail:"\(model.document.memory.count) curated \(model.document.memory.count==1 ? "note":"notes")",footer:"Sources & corrections",color:Color(red:0.91,green:0.94,blue:0.95))}
+     .buttonStyle(.plain).accessibilityIdentifier("agent-memory")
+   }
+   VStack(spacing:0) {
+    Button{editor = .profile}label:{SpaceRowLabel(symbol:"person.crop.circle",title:"Agent",detail:"Name, role & companion")}
+    Divider().padding(.leading,56)
+    Button{editor = .prompt}label:{SpaceRowLabel(symbol:"text.alignleft",title:"Prompt",detail:"How this agent responds")}
+    Divider().padding(.leading,56)
+    if store.config?.capabilities.unifiedCapabilities == true {NavigationLink{CapabilitySettingsView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:"Skills",detail:"Review selected versions and resources")}}else{NavigationLink{AgentSkillList(model:model)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:"Skills",detail:"\(model.document.skills.filter(\.enabled).count) enabled · instruction-only")}}
+   }.buttonStyle(.plain).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20))
+   NavigationLink{AgentSpaceVersions(model:model)}label:{HStack{Text("Space version \(model.baseline.version)");Spacer();Text("History");Image(systemName:"chevron.right").font(.caption)}}
+    .font(.caption).foregroundStyle(.secondary).frame(minHeight:44)
+   }
+   if store.config?.capabilities.sharedAgentConversation == true {
+    NavigationLink{AgentPreviousConversationView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"clock.arrow.circlepath",title:"Previous conversation",detail:"Read this Agent’s earlier messages")}.buttonStyle(.plain).accessibilityIdentifier("agent-previous-conversation")
+   }
+  }
+ }
+ private var connections:some View {
+  VStack(alignment:.leading,spacing:18) {
+   if store.config?.capabilities.unifiedCapabilities == true {
+    NavigationLink { CapabilitySettingsView(store:store,agentID:agentID) } label: { SpaceRowLabel(symbol:"link",title:"Connections & Skills",detail:"Review effective access and customize setup") }.buttonStyle(.plain).accessibilityIdentifier("agent-capabilities")
+   }else if !isRemoteSpace && store.config?.capabilities.mcpConnections == true {
+    NavigationLink { AgentConnectionsView(store: store, agentID: agentID) } label: {
+      SpaceRowLabel(symbol: "link", title: "Connected services", detail: "Review remote tools and permissions")
+    }.buttonStyle(.plain)
+   }
+   if store.config?.capabilities.unifiedCapabilities != true {NavigationLink {AgentNoteAccessView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"doc.text.magnifyingglass",title:"Your notes",detail:"Review this Agent’s note access and tools")}.buttonStyle(.plain).accessibilityIdentifier("agent-note-access")}
+   Text("Agent runtime").font(.headline)
+   VStack(spacing:12) {
+    LabeledContent("AI",value:model.runtime?.configured==true ? "Configured":"Not configured")
+    if let runtime=model.runtime {LabeledContent("Provider",value:runtime.provider);LabeledContent("Model",value:runtime.model ?? "Not configured");LabeledContent("Behavior version",value:runtime.behaviorVersion)}
+    LabeledContent("External services",value:isRemoteSpace ? "Managed on Mac":model.runtime.map{$0.externalTools ? "Configured tools available":"No external tools"} ?? "Not connected")
+   }.font(.subheadline).padding(16).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:18))
+   if store.config?.capabilities.unifiedCapabilities == true {Text("Account tools and portable Skills use the setup above. Device-local files stay on their Mac.").font(.footnote).foregroundStyle(.secondary)}else if isRemoteSpace {Text("Tools, skills and files are managed on this Mac.").font(.footnote).foregroundStyle(.secondary)}else{
+   HStack{Text("Links").font(.headline);Spacer();Button("Add",systemImage:"plus"){editor = .link(AgentSpaceLink())}.accessibilityIdentifier("agent-add-link")}
+   if model.document.links.isEmpty {Text("Keep useful links beside this agent. Links open only when you tap them.").font(.subheadline).foregroundStyle(.secondary)}
+   ForEach(model.document.links){item in
+    HStack {
+     if AgentSpaceLink.allowed(item.url),let url=URL(string:item.url){Link(destination:url){SpaceRowLabel(symbol:"link",title:item.label.isEmpty ? (url.host ?? "Link"):item.label,detail:url.host ?? "HTTPS link",chevron:false)}}
+     Button{editor = .link(item)}label:{Image(systemName:"pencil").frame(width:44,height:44)}.accessibilityLabel("Edit link")
+    }.background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:16))
+   }
+   }
+  }.frame(maxWidth:.infinity,alignment:.leading)
+ }
+}
+
+/// The existing conversation remains mounted behind this native selection sheet.
+/// Only owned, service-registered Agents and Mac contacts appear.
+struct ConversationAgentPicker:View {
+ @Bindable var store:WorkspaceStore
+ var onSelected:()->Void
+ var onOpenSpace:()->Void
+ @State private var selectionTask:Task<Void,Never>?
+ @State private var pendingAgentID:String?
+ @Environment(\.dismiss) private var dismiss
+ var body:some View {
+  NavigationStack {
+   List {
+    if store.loadingConversationAgents, !store.conversationAgents.isEmpty {
+     HStack(spacing:10){ProgressView();Text("Refreshing Agents…").font(.subheadline).foregroundStyle(.secondary)}
+      .frame(minHeight:44).listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+    if !store.conversationAgents.isEmpty {
+     Section {
+      ForEach(store.conversationAgents){agent in
+       Button {
+        selectionTask?.cancel();pendingAgentID=agent.id
+        selectionTask=Task {
+         let selected=await store.selectConversationAgent(agent.id)
+         guard !Task.isCancelled else{return}
+         pendingAgentID=nil
+         if selected {onSelected();dismiss()}
+        }
+       }label:{
+        HStack(spacing:14){
+         ConversationAgentMark(agentID:agent.id,name:agent.name,size:42,
+           muted:agent.isMac && !store.conversationAvailability(agent).canSend)
+         VStack(alignment:.leading,spacing:3) {
+          Text(agent.name).font(.body.weight(.medium)).foregroundStyle(liveInk)
+           .fixedSize(horizontal:false,vertical:true)
+          if agent.isMac {
+           Text([agent.hostName,store.conversationAvailability(agent).label].compactMap{$0}.joined(separator:" · "))
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+          }
+         }
+         Spacer(minLength:8)
+         if pendingAgentID==agent.id {ProgressView().tint(liveGreen)}
+         else if store.selectedConversationAgentID==agent.id {
+          Image(systemName:"checkmark").font(.body.weight(.semibold)).foregroundStyle(liveGreen)
+         }
+        }.frame(maxWidth:.infinity,minHeight:48,alignment:.leading).contentShape(Rectangle())
+       }.buttonStyle(.plain)
+        .disabled(store.changingConversationAgent || !store.canSwitchConversationAgent)
+        .accessibilityLabel(agent.name)
+        .accessibilityValue((store.selectedConversationAgentID==agent.id ? "Selected. ":"") + (agent.isMac ? store.conversationAvailability(agent).label : ""))
+        .accessibilityIdentifier("conversation-agent-option-"+agent.id)
+        .listRowInsets(EdgeInsets(top:10,leading:20,bottom:10,trailing:20))
+        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+      }
+     }footer:{Text("Agents from this account. Mac conversations run on their Mac.").font(.footnote)}
+    } else if store.loadingConversationAgents {
+     ProgressView("Opening Agents…").frame(maxWidth:.infinity,minHeight:90)
+      .listRowSeparator(.hidden).listRowBackground(Color.clear)
+    } else if store.conversationAgentError==nil {
+     Text("No Agents are available in this account.").font(.subheadline).foregroundStyle(.secondary)
+      .listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+    if let error=store.conversationAgentError {
+     Section {
+      Text(error).font(.subheadline).foregroundStyle(.secondary)
+      Button("Try again"){Task{await store.refreshConversationAgents()}}
+       .accessibilityIdentifier("conversation-agents-retry")
+     }.listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+    if store.selectedAgentSettings != nil { Section {
+     Button {onOpenSpace()}label:{Label("Agent settings",systemImage:"slider.horizontal.3").frame(minHeight:44)}
+      .disabled(store.changingConversationAgent)
+      .accessibilityIdentifier("conversation-agent-settings")
+    }.listRowSeparator(.hidden).listRowBackground(Color.clear) }
+   }.listStyle(.plain).scrollContentBackground(.hidden).background(Color(.systemBackground))
+    .navigationTitle("Choose Agent").navigationBarTitleDisplayMode(.inline)
+    .toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){dismiss()}}}
+    .refreshable{await store.refreshConversationAgents()}
+  }.tint(liveGreen).task{
+    while !Task.isCancelled {
+     store.updateConversationPresence();await store.refreshConversationAgents()
+     do {try await Task.sleep(for:.seconds(8))} catch {return}
+    }
+   }
+   .onDisappear{selectionTask?.cancel()}
+   .accessibilityIdentifier("conversation-agent-sheet")
+ }
+}
+
+struct ConversationAgentMark:View {
+ let agentID:String
+ let name:String
+ var size:CGFloat=42
+ var muted=false
+ var body:some View {
+  Group {
+   if agentID=="tormie" {TormieMark(size:size)}
+   else {
+    Text(String(name.trimmingCharacters(in:.whitespacesAndNewlines).prefix(1)).uppercased())
+     .font(size>50 ? .largeTitle.weight(.medium):.headline.weight(.medium))
+     .foregroundStyle(liveGreen).frame(width:size,height:size)
+     .background(liveSurface,in:RoundedRectangle(cornerRadius:size*0.32))
+   }
+  }.saturation(muted ? 0:1).opacity(muted ? 0.6:1).accessibilityHidden(true)
+ }
+}
+
+// Navigation can automatically inset an embedded horizontal UIScrollView as
+// though it were the page scroller. Only this roster owns the override.
+private struct AgentSpaceRosterInsets:UIViewRepresentable {
+ func makeUIView(context:Context)->AgentSpaceRosterInsetView {AgentSpaceRosterInsetView()}
+ func updateUIView(_ view:AgentSpaceRosterInsetView,context:Context){view.resolve()}
+}
+private final class AgentSpaceRosterInsetView:UIView {
+ private weak var roster:UIScrollView?
+ private var scheduled=false
+ private let log=Logger(subsystem:"com.tormie.app",category:"AgentSpaceRosterLayout")
+ override init(frame:CGRect){super.init(frame:frame);isUserInteractionEnabled=false;isAccessibilityElement=false}
+ required init?(coder:NSCoder){nil}
+ override func didMoveToWindow(){super.didMoveToWindow();resolve()}
+ override func layoutSubviews(){super.layoutSubviews();resolve()}
+ func resolve(){
+  guard !scheduled else{return};scheduled=true
+  DispatchQueue.main.async{[weak self] in
+   guard let self else{return};self.scheduled=false
+   guard self.window != nil else{return}
+   var ancestor=self.superview
+   while let view=ancestor {
+    if let scroll=view as? UIScrollView {
+     let first=self.roster !== scroll
+     if first {self.roster=scroll;self.describe(scroll,phase:"before")}
+     if scroll.contentInsetAdjustmentBehavior != .never {scroll.contentInsetAdjustmentBehavior = .never}
+     if scroll.contentInset != .zero {scroll.contentInset = .zero}
+     if scroll.contentOffset.y != 0 {scroll.setContentOffset(CGPoint(x:scroll.contentOffset.x,y:0),animated:false)}
+     if first {DispatchQueue.main.async{[weak self,weak scroll] in if let scroll {self?.describe(scroll,phase:"after")}}}
+     return
+    }
+    ancestor=view.superview
+   }
+  }
+ }
+ private func describe(_ scroll:UIScrollView,phase:String){
+  log.debug("roster \(phase,privacy:.public) inset=\(String(describing:scroll.contentInset),privacy:.public) adjusted=\(String(describing:scroll.adjustedContentInset),privacy:.public) offset=\(String(describing:scroll.contentOffset),privacy:.public) bounds=\(String(describing:scroll.bounds),privacy:.public)")
+ }
+}
+
+private struct AgentSpaceRosterItem:View {
+ let agent:AgentIdentity
+ let availability:ConversationAgentAvailability
+ let selected:Bool
+ let inspect:()->Void
+ var body:some View {
+  Button(action:inspect) {
+   VStack(spacing:7) {
+    ConversationAgentMark(agentID:agent.id,name:agent.name,size:36,muted:agent.isMac && !availability.canSend)
+    Text(agent.name).font(.subheadline.weight(selected ? .semibold:.medium)).foregroundStyle(liveInk).lineLimit(2).fixedSize(horizontal:false,vertical:true)
+    Text(availability.label).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+   }.frame(minWidth:62,maxWidth:110,minHeight:84).padding(10)
+    .background(selected ? liveSurface:Color.clear,in:RoundedRectangle(cornerRadius:18))
+    .overlay(RoundedRectangle(cornerRadius:18).stroke(selected ? liveGreen.opacity(0.45):Color.clear,lineWidth:1))
+    .contentShape(RoundedRectangle(cornerRadius:18))
+  }.buttonStyle(.plain)
+   .accessibilityLabel(agent.name+", "+availability.label)
+   .accessibilityValue(selected ? "Inspecting":"")
+   .accessibilityAddTraits(selected ? .isSelected:[])
+   .accessibilityHint("Inspect Agent settings. Continue changes who replies next.")
+   .accessibilityIdentifier("agent-space-roster-"+agent.id)
+ }
+}
+
+struct SpaceMindCard:View {
+ let title:String,symbol:String,detail:String,footer:String
+ let color:Color
+ var body:some View {
+  VStack(alignment:.leading,spacing:12){HStack{Text(title).font(.title3.weight(.semibold));Spacer();Image(systemName:symbol).font(.body)};Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(3).frame(maxWidth:.infinity,alignment:.leading);Spacer(minLength:18);Text(footer).font(.caption).foregroundStyle(.secondary)}
+   .padding(18).frame(maxWidth:.infinity,minHeight:168,alignment:.leading).background(color,in:RoundedRectangle(cornerRadius:22)).contentShape(RoundedRectangle(cornerRadius:22))
+ }
+}
+struct SpaceRowLabel:View {
+ let symbol:String,title:String,detail:String
+ var chevron=true
+ var body:some View {
+  HStack(spacing:12){Image(systemName:symbol).font(.body).frame(width:24);VStack(alignment:.leading,spacing:4){Text(title).font(.subheadline.weight(.medium));Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)};Spacer(minLength:4);if chevron{Image(systemName:"chevron.right").font(.caption).foregroundStyle(.tertiary)}}
+   .foregroundStyle(liveInk).padding(16).frame(maxWidth:.infinity,minHeight:64,alignment:.leading).contentShape(Rectangle())
+ }
+}
+
+struct AgentMemoryList:View {
+ let store:WorkspaceStore
+ @Bindable var model:AgentSpaceModel
+ @State private var editor:AgentSpaceEditor?
+ @State private var source:SourcePresentation?
+ var body:some View {
+  List {
+   Section{Text("Added and corrected by you. These notes stay separate from your original records.").font(.footnote).foregroundStyle(.secondary)}
+   if model.document.memory.isEmpty{Text("No curated memories yet.").foregroundStyle(.secondary)}
+   ForEach(model.document.memory){item in
+    VStack(alignment:.leading,spacing:10){Button{editor = .memory(item)}label:{VStack(alignment:.leading,spacing:6){Text(item.title.isEmpty ? "Memory":item.title).font(.headline);Text(item.text).font(.body).lineLimit(4);Text(item.sourceAvailable==false ? "Source needs review":(item.enabled ? "Used in conversations":"Not used in conversations")).font(.caption).foregroundStyle(.secondary)}}.buttonStyle(.plain)
+     ForEach(item.sources){reference in Button{source=SourcePresentation(reference:reference,originID:"memory:"+item.id)}label:{Label("Original · version \(reference.version)",systemImage:"doc.text").font(.caption).frame(minHeight:44)}}
+    }.padding(.vertical,8)
+   }
+  }.navigationTitle("Memory").toolbar{ToolbarItem(placement:.primaryAction){Button("Add memory",systemImage:"plus"){editor = .memory(AgentSpaceMemory())}}}
+   .sheet(item:$editor){AgentSpaceEditorSheet(target:$0,model:model,store:store,onCreated:{_ in})}
+   .sheet(item:$source){LiveSourceSheet(store:store,source:$0.reference)}
+ }
+}
+struct AgentSkillList:View {
+ @Bindable var model:AgentSpaceModel
+ @State private var selected:AgentSpaceEditor?
+ var body:some View {
+  List {
+   Section{Text("Instruction skills shape replies. They do not install code, grant tools or connect external accounts.").font(.footnote).foregroundStyle(.secondary)}
+   if model.document.skills.isEmpty{Text("No instruction skills yet.").foregroundStyle(.secondary)}
+   ForEach(model.document.skills){item in Button{selected = .skill(item)}label:{VStack(alignment:.leading,spacing:6){HStack{Text(item.name).font(.headline);Spacer();Text(item.enabled ? "Enabled":"Off").font(.caption).foregroundStyle(.secondary)};Text(item.instructions).font(.subheadline).lineLimit(3).foregroundStyle(.secondary)}.padding(.vertical,6)}.buttonStyle(.plain)}
+  }.navigationTitle("Skills").toolbar{ToolbarItem(placement:.primaryAction){Button("Add skill",systemImage:"plus"){selected = .skill(AgentSpaceSkill())}}}
+   .sheet(item:$selected){AgentSpaceEditorSheet(target:$0,model:model,store:nil,onCreated:{_ in})}
+ }
+}
+
+private struct AgentNoteAccessView:View {
+ let store:WorkspaceStore
+ let agentID:String
+ @State private var grant:AgentNoteGrant?
+ @State private var loadedOwner:WorkspaceIdentity?
+ @State private var baseline:AgentNoteGrant?
+ @State private var tools:[AgentNoteTool]=[]
+ @State private var selectedRefs:[AgentNoteScope.Reference]=[]
+ @State private var error:String?
+ @State private var busy=false
+ @State private var request=UUID()
+ @State private var operationKey=UUID().uuidString
+ var body:some View {
+  Form {
+   if grant != nil {
+    Section {
+     Toggle("Allow note tools",isOn:Binding(get:{grant?.enabled ?? false},set:{grant?.enabled=$0}))
+     Text("This permission belongs only to this Agent. Changes apply to future requests.").font(.footnote).foregroundStyle(.secondary)
+    }
+    Section("Which notes") {
+     Picker("Access",selection:Binding(get:{grant?.scope.kind ?? "selected"},set:{grant?.scope=AgentNoteScope(kind:$0,refs:$0 == "selected" ? selectedRefs:nil)})) {
+      Text("Selected note versions").tag("selected")
+      Text("Your entire note library").tag("library")
+     }.pickerStyle(.inline)
+     Text(grant?.scope.kind == "library" ? "This Agent may retrieve notes across your library when you ask it to work. Originals stay unchanged.":selectedRefs.isEmpty ? "Only exact note versions attached to the request. Other notes stay outside this grant.":"Only the \(selectedRefs.count) saved note versions already selected for this Agent.").font(.footnote).foregroundStyle(.secondary)
+    }
+    Section("Available tools") {
+     ForEach(tools){tool in
+      Toggle(isOn:Binding(get:{grant?.tools.contains(tool.name) == true},set:{value in
+       grant?.tools.removeAll{$0==tool.name};if value{grant?.tools.append(tool.name)}
+      })) {VStack(alignment:.leading,spacing:4){Text(tool.title);Text(tool.description).font(.footnote).foregroundStyle(.secondary)}}
+     }
+    }
+    if tools.contains(where:{$0.name=="tormie_collection_save"}) {
+     Section {Toggle("Allow reviewed collection saves",isOn:Binding(get:{grant?.allowCollectionSave ?? false},set:{grant?.allowCollectionSave=$0}));Text("Saving a derived collection still requires review. This does not permit changing or deleting originals.").font(.footnote).foregroundStyle(.secondary)}
+    }
+   }else if busy{ProgressView("Opening note access…")}
+   if let error {Section{Text(error).font(.footnote).foregroundStyle(.secondary);Button("Reload permissions"){Task{await load()}}}}
+  }.navigationTitle("Note access").navigationBarTitleDisplayMode(.inline).disabled(busy)
+   .toolbar{ToolbarItem(placement:.confirmationAction){Button(busy ? "Saving…":"Save"){Task{await save()}}.disabled(busy || grant==nil || grant==baseline)}}
+   .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await load()}
+   .onDisappear{request=UUID();loadedOwner=nil}
+ }
+ private func load()async {
+  guard let owner=store.identity,let client=store.client else{return}
+  if loadedOwner != owner {grant=nil;baseline=nil;tools=[];selectedRefs=[];loadedOwner=nil}
+  let stamp=UUID();request=stamp;busy=true;error=nil
+  defer{if request==stamp{busy=false}}
+  do {
+   let result=try await client.agentNoteAccess(agentID:agentID)
+   guard !Task.isCancelled,request==stamp,store.identity==owner else{return}
+   loadedOwner=owner;grant=result.grant;baseline=result.grant;tools=result.tools ?? [];selectedRefs=result.grant.scope.refs ?? [];operationKey=UUID().uuidString
+  }catch{if request==stamp,store.identity==owner{self.error="Note access couldn’t be reached. No permissions changed."}}
+ }
+ private func save()async {
+  guard let owner=store.identity,loadedOwner==owner,let client=store.client,let grant,!busy else{return}
+  let stamp=request;busy=true;error=nil
+  defer{if request==stamp{busy=false}}
+  do {
+   let saved=try await client.saveAgentNoteAccess(grant,agentID:agentID,key:operationKey)
+   guard !Task.isCancelled,request==stamp,store.identity==owner else{return}
+   self.grant=saved;baseline=saved;operationKey=UUID().uuidString
+  }catch{if request==stamp,store.identity==owner{self.error="Permission changes weren’t confirmed. Your choices stay here. Reload to review the current grant."}}
+ }
+}
+
+private struct AgentPreviousConversationView:View {
+ let store:WorkspaceStore
+ let agentID:String
+ @State private var model=AgentPreviousConversationModel()
+ @State private var source:SourceReference?
+ private var current:Bool {model.owner != nil && model.owner==store.identity}
+ var body:some View {
+  ScrollView {
+   LazyVStack(alignment:.leading,spacing:20) {
+    Text("Earlier messages · read only").font(.subheadline).foregroundStyle(.secondary)
+    Text("Your current conversation and draft stay open.").font(.footnote).foregroundStyle(.secondary)
+    if current {
+     ForEach(model.messages){message in
+      VStack(alignment:.leading,spacing:8) {
+       Text(store.messageAuthor(message)).font(.subheadline.weight(.semibold))
+       if message.role=="assistant"{AssistantMarkdown(text:message.text)}else{Text(message.text).font(.body).textSelection(.enabled)}
+       ForEach(message.sources ?? []){ref in
+        Button{source=ref}label:{Label("Original · version \(ref.version)",systemImage:"doc.text").font(.footnote).frame(minHeight:44)}.buttonStyle(.plain)
+       }
+      }.frame(maxWidth:.infinity,alignment:.leading)
+      Divider()
+     }
+     if model.loading {ProgressView("Opening earlier messages…")}
+     else if let error=model.error {Text(error).font(.footnote).foregroundStyle(.secondary);Button("Try again"){Task{if model.messages.isEmpty{await open()}else{await model.loadEarlier()}}}.frame(minHeight:44)}
+     else if model.nextCursor != nil {Button("Earlier messages"){Task{await model.loadEarlier()}}.frame(minHeight:44)}
+     else if model.messages.isEmpty {Text("No earlier messages for this Agent.").font(.body).foregroundStyle(.secondary)}
+    }
+   }.padding(20).frame(maxWidth:720).frame(maxWidth:.infinity)
+  }.navigationTitle("Previous conversation").navigationBarTitleDisplayMode(.inline)
+   .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await open()}
+   .onChange(of:store.identity){_,_ in model.deactivate();source=nil}
+   .navigationDestination(isPresented:Binding(get:{source != nil},set:{if !$0{source=nil}})) {
+    if let source,current{LiveSourceSheet(store:store,source:source,referencedAssets:source.assets ?? store.referenceAssets(for:source))}
+   }
+ }
+ private func open()async {await model.activate(owner:store.identity,client:store.client,agentID:agentID,sharedConversationID:store.state?.sharedConversationID)}
+}

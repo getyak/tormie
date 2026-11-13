@@ -1,0 +1,114 @@
+import {randomUUID} from 'node:crypto';
+import {Fault,fail,validateID} from './store.mjs';
+
+const days={Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6,Sun:7};
+function formatter(timezone) {
+  try { return new Intl.DateTimeFormat('en-US',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}); }
+  catch { fail(400,'invalid_timezone','Choose a valid time zone.'); }
+}
+const local=(format,date)=>Object.fromEntries(format.formatToParts(date).map(x=>[x.type,x.value]));
+const slotOf=parts=>`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+export function nextOccurrence(task,after,lastSlot=null) {
+  const format=formatter(task.timezone);const began=Date.parse(after);
+  if(!Number.isFinite(began)) fail(400,'invalid_schedule','Choose a valid schedule time.');
+  for(let at=Math.floor(began/60000)*60000+60000,end=at+22*86400000;at<end;at+=60000) {
+    const parts=local(format,new Date(at));const slot=slotOf(parts);
+    if(Number(parts.hour)===task.hour&&Number(parts.minute)===task.minute&&task.weekdays.includes(days[parts.weekday])&&slot!==lastSlot) return {at:new Date(at).toISOString(),slot};
+  }
+  fail(400,'invalid_schedule','No future occurrence was found.');
+}
+
+export class AgentTaskService {
+  constructor({store,runs}) {
+    this.store=store;this.runs=runs;this.timer=null;
+    store.db.exec(`CREATE TABLE IF NOT EXISTS agent_tasks(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),body TEXT NOT NULL,version INTEGER NOT NULL,enabled INTEGER NOT NULL,next_run_at TEXT,last_slot TEXT,updated_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS agent_tasks_due ON agent_tasks(enabled,next_run_at);
+      CREATE TABLE IF NOT EXISTS agent_task_occurrences(task_id TEXT NOT NULL,user_id TEXT NOT NULL,slot TEXT NOT NULL,run_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(task_id,slot));`);
+  }
+  start() { if(!this.timer) { this.timer=setInterval(()=>{try{this.tick();}catch{/* Retry from durable state; never log task text. */}},15000);this.timer.unref(); } }
+  close() { if(this.timer) clearInterval(this.timer);this.timer=null; }
+  get(user,id) {
+    validateID(id);const row=this.store.db.prepare('SELECT * FROM agent_tasks WHERE id=? AND user_id=?').get(id,user);
+    if(!row) fail(404,'not_found','Task not found.');
+    return {...JSON.parse(row.body),version:row.version,enabled:!!row.enabled,next_run_at:row.next_run_at,updated_at:row.updated_at,last_run:this.history(user,id,1)[0]||null};
+  }
+  list(user,agentID='tormie') { return this.store.db.prepare("SELECT id FROM agent_tasks WHERE user_id=? ORDER BY updated_at DESC,id").all(user).map(row=>this.get(user,row.id)).filter(task=>(task.agent_id||'tormie')===agentID&&!task.archived); }
+  history(user,id,limit=20) {
+    if(!this.store.db.prepare('SELECT id FROM agent_tasks WHERE id=? AND user_id=?').get(id,user)) fail(404,'not_found','Task not found.');
+    return this.store.db.prepare('SELECT * FROM agent_task_occurrences WHERE task_id=? AND user_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?').all(id,user,limit)
+      .map(row=>({slot:row.slot,created_at:row.created_at,run:this.runs.get(user,row.run_id)}));
+  }
+  save(user,input,key,at=new Date().toISOString()) {
+    return this.store.receipt(user,'agent-tasks:save',key,input,()=>{
+      const id=validateID(input.id||randomUUID());
+      const existing=this.store.db.prepare('SELECT * FROM agent_tasks WHERE id=?').get(id);
+      if(existing&&existing.user_id!==user) fail(404,'not_found','Task not found.');
+      if(existing&&input.expected_version!==existing.version) fail(409,'version_conflict','This task has a newer version. Reload it before saving.');
+      if(!existing&&this.store.db.prepare('SELECT count(*) n FROM agent_tasks WHERE user_id=?').get(user).n>=20) fail(400,'task_limit','Keep at most 20 scheduled tasks.');
+      this.runs.agents.resolve(user,input.agent_id||'tormie');
+      if(existing&&(JSON.parse(existing.body).agent_id||'tormie')!==(input.agent_id||'tormie')) fail(400,'agent_task_mismatch','A task cannot move between agents.');
+      const title=typeof input.title==='string'?input.title.trim():'';
+      if(!title||title.length>100||typeof input.prompt!=='string'||!input.prompt.trim()||Buffer.byteLength(input.prompt)>8000) fail(400,'invalid_task','Give the task a short title and a bounded prompt.');
+      formatter(input.timezone);
+      const weekdays=input.weekdays;
+      if(!Number.isInteger(input.hour)||input.hour<0||input.hour>23||!Number.isInteger(input.minute)||input.minute<0||input.minute>59||!Array.isArray(weekdays)||!weekdays.length||weekdays.length>7||weekdays.some(x=>!Number.isInteger(x)||x<1||x>7)) fail(400,'invalid_schedule','Choose a time and at least one weekday.');
+      // Creation is always paused. Enable is a separate intentional edit.
+      const enabled=!!existing&&input.enabled===true;
+      const task={id,agent_id:input.agent_id||'tormie',title,prompt:input.prompt,timezone:input.timezone,hour:input.hour,minute:input.minute,weekdays:[...new Set(weekdays)].sort(),created_at:existing?JSON.parse(existing.body).created_at:at};
+      const next=enabled?nextOccurrence(task,at,existing.last_slot):null;
+      this.store.db.prepare('INSERT INTO agent_tasks VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,version=excluded.version,enabled=excluded.enabled,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at').run(id,user,JSON.stringify(task),(existing?.version||0)+1,enabled?1:0,next?.at||null,existing?.last_slot||null,at);
+      return this.get(user,id);
+    });
+  }
+  remove(user,id,key) {
+    return this.store.receipt(user,'agent-tasks:remove:'+id,key,{id},()=>{
+      this.get(user,id);
+      // Keep past occurrence records for inspection, stop future dispatch.
+      const task=this.get(user,id);
+      this.store.db.prepare('UPDATE agent_tasks SET enabled=0,next_run_at=NULL,body=? WHERE id=? AND user_id=?').run(JSON.stringify({...task,archived:true}),id,user);
+      return {ok:true};
+    });
+  }
+  insertRun(user,task,slot,at) {
+    const run=this.runs.insert(user,{kind:'scheduled',task_id:task.id,task_title:task.title,task_prompt:task.prompt,agent_id:task.agent_id||'tormie',include_space:true,space_sources_authorized:true});
+    this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,run.id,at);
+    return run;
+  }
+  skipRun(user,task,slot,at) {
+    // A terminal receipt is visible in history, but can never enter the provider
+    // queue if this account grants processing permission again later.
+    const id=randomUUID(),input={task_id:task.id,agent_id:task.agent_id||'tormie'};
+    const error={code:'ai_consent_required',message:'This scheduled occurrence was skipped because AI processing permission is off. Review Privacy & account before a future scheduled run.',retryable:false};
+    this.store.db.prepare("INSERT INTO runs(id,user_id,kind,input,status,error,created_at,updated_at) VALUES(?,?,'scheduled',?,'failed',?,?,?)").run(id,user,JSON.stringify(input),JSON.stringify(error),at,at);
+    this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,id,at);
+    this.store.event(user,'run',id,this.runs.get(user,id));
+  }
+  runNow(user,id,key) {
+    const result=this.store.receipt(user,'agent-tasks:run:'+id,key,{id},()=>{
+      const task=this.get(user,id);
+      const active=this.store.db.prepare("SELECT 1 FROM agent_task_occurrences o JOIN runs r ON r.id=o.run_id WHERE o.task_id=? AND o.user_id=? AND r.status IN ('pending','running')").get(id,user);
+      if(active) fail(409,'task_active','This task already has an active run. Wait for it or cancel it before running again.');
+      return this.insertRun(user,task,'manual:'+key,new Date().toISOString());
+    });
+    this.runs.wake();return result;
+  }
+  tick(at=new Date().toISOString()) {
+    if(!this.runs.config.ai?.enabled) return;
+    const due=this.store.db.prepare('SELECT * FROM agent_tasks WHERE enabled=1 AND next_run_at<=? ORDER BY next_run_at LIMIT 10').all(at);
+    let dispatched=false;
+    for(const row of due) this.store.transaction(()=>{
+      const current=this.store.db.prepare('SELECT * FROM agent_tasks WHERE id=? AND user_id=? AND enabled=1 AND version=? AND next_run_at=?').get(row.id,row.user_id,row.version,row.next_run_at);
+      if(!current) return;
+      const task=JSON.parse(current.body);const slot=slotOf(local(formatter(task.timezone),new Date(current.next_run_at)));
+      const already=this.store.db.prepare('SELECT 1 FROM agent_task_occurrences WHERE task_id=? AND slot=?').get(task.id,slot);
+      const active=this.store.db.prepare("SELECT 1 FROM agent_task_occurrences o JOIN runs r ON r.id=o.run_id WHERE o.task_id=? AND r.status IN ('pending','running')").get(task.id);
+      if(!already&&!active&&Date.parse(at)-Date.parse(current.next_run_at)<=300000) {
+        try {this.insertRun(row.user_id,task,slot,at);dispatched=true;}
+        catch(error) {if(!(error instanceof Fault)||error.code!=='ai_consent_required')throw error;this.skipRun(row.user_id,task,slot,at);}
+      }
+      const next=nextOccurrence(task,at,slot);
+      this.store.db.prepare('UPDATE agent_tasks SET next_run_at=?,last_slot=? WHERE id=? AND user_id=? AND enabled=1').run(next.at,slot,task.id,row.user_id);
+    });
+    if(dispatched) this.runs.wake();
+  }
+}

@@ -133,7 +133,7 @@
 .connected-app .connected-workspace .connected-date { margin-top: 0; margin-bottom: 18px; }
 .connected-app .connected-workspace .connected-date:not(:first-child) { margin-top: 32px; }
 .connected-app .connected-workspace .record-row { margin-bottom: 24px; }
-.connected-app .connected-workspace .record-body p { font-size: 16px; line-height: 1.65; }
+.connected-app .connected-workspace .record-body p { font-size: var(--tormie-text-body); line-height: var(--tormie-leading-body); }
 .connected-app .connected-workspace .connected-record-actions { margin-top: 2px; gap: 6px; }
 .connected-app .connected-workspace .connected-record-actions .record-time-button {
   display: inline-flex;

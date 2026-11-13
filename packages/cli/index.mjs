@@ -5,20 +5,25 @@ import { TormieClient } from './client.mjs';
 import { importFlomo } from '../importer/index.mjs';
 import { exportWorkspace } from './export.mjs';
 import { runHarness } from './harness.mjs';
+import { workspaceStatus } from './workspace.mjs';
 
 const HELP = `Tormie CLI — local and remote account-scoped API client
 
 Set TORMIE_API_URL and TORMIE_TOKEN in the process environment.
 Global options: --base-url ORIGIN and --token-stdin (never a token argument).
+Writes: --idempotency-key KEY (1–200 visible ASCII characters, no whitespace).
 auth login --email ADDRESS [--password-stdin] [--token-stdout]
 auth session | auth logout
 notes list [--limit 60] [--cursor VALUE] [--q TEXT]
 notes read --id UUID | notes create --text TEXT [--tags TAG,TAG]
 notes search --q TEXT
-conversations list | conversations create [--title TEXT]
+conversations list [--limit 10] [--cursor VALUE] | conversations search --q TEXT
+conversations read --conversation-id UUID [--message-id UUID] [--offset N]
+conversations create [--title TEXT]
 messages list --conversation-id UUID [--cursor VALUE]
 messages create --text TEXT [--conversation-id UUID] [--request-ai]
 agent run --text TEXT [--conversation-id UUID]
+agent status [--expected-user-id UUID] [--expected-email ADDRESS]
 runs read --id UUID
 tokens list | tokens create --name NAME [--scopes records:read,messages:read]
 tokens revoke --id UUID
@@ -54,6 +59,7 @@ export async function runCli(args, { client, stdin = process.stdin } = {}) {
   client ??= new TormieClient({ baseUrl: flags['base-url'], token });
   const key = flags['idempotency-key'];
   if (group === 'config') return client.config();
+  if (group === 'agent' && command === 'status') return workspaceStatus(client, { expectedUserId: flags['expected-user-id'], expectedEmail: flags['expected-email'] });
   if (group === 'auth' && command === 'session') return client.session();
   if (group === 'auth' && command === 'logout') return client.request('/auth/logout', { method: 'POST', body: {}, key });
   if (group === 'auth' && command === 'login') {
@@ -68,7 +74,16 @@ export async function runCli(args, { client, stdin = process.stdin } = {}) {
   if (group === 'notes' && ['list', 'search'].includes(command)) return client.notes({ q: command === 'search' ? required(flags, 'q') : flags.q, cursor: flags.cursor, limit: integer(flags.limit, 60) });
   if (group === 'notes' && command === 'read') return client.note(required(flags, 'id'));
   if (group === 'notes' && command === 'create') return client.createNote({ text: required(flags, 'text'), tags: flags.tags?.split(',') ?? [] }, key);
-  if (group === 'conversations' && command === 'list') return client.conversations();
+  if(group==='conversations'&&['list','search','read'].includes(command)){
+    const args={cursor:flags.cursor,limit:integer(flags.limit,10)};
+    if(command==='search')args.query=required(flags,'q');
+    if(command==='read')Object.assign(args,{conversation_id:required(flags,'conversation-id'),message_id:flags['message-id'],offset:flags.offset===undefined?undefined:Number(flags.offset)});
+    try{return (await client.callConversationTool('tormie_conversations_'+command,args)).result;}
+    catch(error){
+      if(error.status===404&&command==='list'&&flags.cursor===undefined&&flags.limit===undefined)return client.conversations();
+      throw error;
+    }
+  }
   if (group === 'conversations' && command === 'create') return client.createConversation(flags.title, key);
   if (group === 'messages' && command === 'list') return client.messages({ conversation_id: required(flags, 'conversation-id'), cursor: flags.cursor, limit: integer(flags.limit, 60) });
   if (group === 'messages' && command === 'create') return client.createMessage({ text: required(flags, 'text'), conversation_id: flags['conversation-id'], request_ai: Boolean(flags['request-ai']) }, key);

@@ -1,0 +1,147 @@
+import Cocoa
+import WebKit
+
+@main struct RecordWindowsTests {
+    static func main() {
+        let id = "12345678-1234-4234-9234-123456789abc"
+        let valid = "tormie://record/\(id)?version=2"
+        let target = RecordWindowTarget(deepLink: URL(string: valid)!)!
+        precondition(target.recordID == id && target.version == 2)
+        for value in [
+            "https://record/\(id)?version=2", "tormie://foreign/\(id)?version=2",
+            "tormie://record/\(id)?version=2&version=3", "tormie://record/\(id)?version=2&token=secret",
+            "tormie://record/\(id)?version=2#fragment", "tormie://record:80/\(id)?version=2",
+            "tormie://user@record/\(id)?version=2", "tormie://record/\(id)/?version=2",
+            "tormie://record/\(id)?version=0", "tormie://record/\(id)?version=-1",
+            "tormie://record/\(id)?version=01", "tormie://record/\(id)?version=1.5",
+            "tormie://record/\(id)?version=9007199254740992", "tormie://record/not-a-uuid?version=1",
+            "tormie://record/%31\(id.dropFirst())?version=2", "tormie://auth-callback?code=one-use"
+        ] { precondition(RecordWindowTarget(deepLink: URL(string: value)!) == nil, value) }
+        precondition(RecordWindowTarget(recordID: id, version: true) == nil)
+        precondition(RecordWindowTarget(recordID: id, version: 1.5) == nil)
+        precondition(RecordWindowTarget(recordID: id, version: "1") == nil)
+        precondition(RecordWindowTarget(recordID: id, version: 1)?.version == 1)
+        let owner = RecordWindowOwner(key: "synthetic-owner", generation: 4)
+        let next = RecordWindowOwner(key: "synthetic-owner", generation: 5)
+        var pending = PendingRecordLinks()
+        pending.enqueue(target, owner: nil)
+        pending.enqueue(target, owner: nil)
+        precondition(pending.take(readyOwner: nil).isEmpty)
+        precondition(pending.take(readyOwner: owner) == [target])
+        precondition(pending.take(readyOwner: owner).isEmpty)
+        pending.enqueue(target, owner: owner)
+        precondition(pending.take(readyOwner: next).isEmpty)
+        pending.enqueue(target, owner: owner)
+        pending.invalidate()
+        precondition(pending.take(readyOwner: owner).isEmpty)
+        let origin = URL(string: "http://127.0.0.1:12345")!
+        let document = target.documentURL(origin: origin, owner: owner)!
+        let parts = URLComponents(url: document, resolvingAgainstBaseURL: false)!
+        precondition(parts.path == "/record-window.html")
+        precondition(Dictionary(uniqueKeysWithValues: parts.queryItems!.map { ($0.name, $0.value!) }) == ["record": id, "version": "2", "workspace": owner.key, "epoch": "4", "native": "1"])
+        precondition(target.documentURL(origin: URL(string: "https://example.com")!, owner: owner) == nil)
+        print("Native record link validation and pending owner lifecycle passed")
+        if ProcessInfo.processInfo.environment["TORMIE_NATIVE_WINDOW_TEST"] == "1" {
+            _ = NSApplication.shared
+            NSApp.setActivationPolicy(.prohibited)
+            let handler = Handler()
+            let main = WKWebView(frame: .zero)
+            let manager = RecordWindows()
+            let first = manager.open(target, owner: owner, origin: origin, floating: false, mainWebView: main, handler: handler, navigationDelegate: nil, uiDelegate: nil)!
+            precondition(manager.count == 1)
+            precondition(first.configuration.websiteDataStore === main.configuration.websiteDataStore)
+            precondition(manager.open(target, owner: owner, origin: origin, floating: false, mainWebView: main, handler: handler, navigationDelegate: nil, uiDelegate: nil) === first)
+            precondition(manager.count == 1)
+            precondition(manager.contains(first, owner: owner) && !manager.contains(first, owner: next))
+            precondition(manager.setFloating(true, for: first, owner: owner))
+            precondition(first.window?.level == .floating)
+            precondition(!manager.setFloating(false, for: first, owner: next))
+            manager.replaceOwner(next)
+            precondition(manager.count == 0 && !manager.contains(first, owner: owner))
+            let second = manager.open(target, owner: next, origin: origin, floating: false, mainWebView: main, handler: handler, navigationDelegate: nil, uiDelegate: nil)!
+            precondition(manager.close(second, owner: next))
+            precondition(manager.count == 0)
+            precondition(!manager.close(main, owner: next))
+            print("Real AppKit window deduplication, shared store, floating, close and generation retirement passed")
+            if let bridgeOrigin = ProcessInfo.processInfo.environment["TORMIE_NATIVE_BRIDGE_ORIGIN"].flatMap(URL.init(string:)) {
+                bridgeChecks(origin: bridgeOrigin, target: target)
+            }
+        }
+    }
+    static func bridgeChecks(origin: URL, target: RecordWindowTarget) {
+        let delegate = AppDelegate()
+        delegate.origin = origin
+        delegate.workspaceKey = "synthetic-owner"; delegate.workspaceGeneration = 4
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(delegate, name: "tormie")
+        delegate.webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 500), configuration: configuration)
+        delegate.webView.navigationDelegate = delegate
+        delegate.window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        delegate.window.contentView = delegate.webView
+        delegate.webView.load(URLRequest(url: origin.appendingPathComponent("/")))
+        let owner = delegate.recordWindowOwner
+        let child = delegate.recordWindows.open(target, owner: owner, origin: origin, floating: true, mainWebView: delegate.webView, handler: delegate, navigationDelegate: delegate, uiDelegate: delegate)!
+        func javascript(_ view: WKWebView, _ script: String) -> Any? {
+            var done = false, value: Any?
+            view.evaluateJavaScript(script) { result, error in value = result; done = true }
+            wait { done }; return value
+        }
+        wait { (javascript(delegate.webView, "typeof window.results") as? String) == "object" && (javascript(child, "typeof window.results") as? String) == "object" }
+        wait { (javascript(child, "window.recordWindowStates.at(-1)?.floating") as? Bool) == true }
+        precondition((javascript(delegate.webView, "window.recordWindowStates.length") as? Int) == 0)
+        func post(_ view: WKWebView, _ kind: String, extra: String = "", id: String = UUID().uuidString) {
+            _ = javascript(view, "window.webkit.messageHandlers.tormie.postMessage({id:'\(id)',kind:'\(kind)',workspaceKey:'synthetic-owner',generation:4\(extra)})")
+        }
+        post(delegate.webView, "unsupported-main", id: "main-request")
+        post(child, "unsupported-child", id: "child-request")
+        wait { (javascript(delegate.webView, "window.results.length") as? Int) == 1 && (javascript(child, "window.results.length") as? Int) == 1 }
+        precondition((javascript(delegate.webView, "window.results[0].id") as? String) == "main-request")
+        precondition((javascript(child, "window.results[0].id") as? String) == "child-request")
+        post(delegate.webView, "openRecordWindow", extra: ",recordID:'\(target.recordID)',version:2,floating:false")
+        wait { (javascript(delegate.webView, "window.results.length") as? Int) == 2 }
+        precondition((javascript(delegate.webView, "window.results[1].ok") as? Bool) == true && delegate.recordWindows.count == 1)
+        wait { (javascript(child, "window.recordWindowStates.at(-1)?.floating") as? Bool) == false }
+        post(child, "workspaceChanged", extra: ",workspaceKey:'foreign-owner',generation:9")
+        precondition(delegate.recordWindowOwner == owner && delegate.recordWindows.count == 1)
+        post(child, "setRecordFloating", extra: ",floating:true")
+        wait { child.window?.level == .floating && (javascript(child, "window.recordWindowStates.at(-1)?.floating") as? Bool) == true }
+        precondition((javascript(delegate.webView, "window.recordWindowStates.length") as? Int) == 0)
+        // Model a module that installs its listener after didFinish: the early
+        // event is lost, so the native query must recover the actual level.
+        _ = javascript(child, "removeEventListener('tormie-record-window-state',window.recordWindowStateListener);window.recordWindowStates=[]")
+        delegate.recordWindows.reportState(for: child, owner: owner)
+        _ = javascript(child, "addEventListener('tormie-record-window-state',window.recordWindowStateListener)")
+        precondition((javascript(child, "window.recordWindowStates.length") as? Int) == 0)
+        post(child, "getRecordWindowState", id: "child-state-query")
+        post(delegate.webView, "getRecordWindowState", id: "main-state-query")
+        wait { (javascript(child, "window.results.some(r=>r.id==='child-state-query')") as? Bool) == true && (javascript(delegate.webView, "window.results.some(r=>r.id==='main-state-query')") as? Bool) == true }
+        precondition((javascript(child, "window.results.find(r=>r.id==='child-state-query').ok") as? Bool) == true)
+        precondition((javascript(child, "window.results.find(r=>r.id==='child-state-query').floating") as? Bool) == true)
+        precondition((javascript(delegate.webView, "typeof window.results.find(r=>r.id==='main-state-query').error") as? String) == "string")
+        precondition((javascript(delegate.webView, "'floating' in window.results.find(r=>r.id==='main-state-query')") as? Bool) == false)
+        var opened: [String: Any]?
+        let unavailable = RecordWindowTarget(recordID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", version: 1)!
+        delegate.openRecordWindow(unavailable, floating: false, owner: owner, epoch: delegate.nativeEpoch) { opened = $0 }
+        wait { opened != nil }
+        precondition(opened?["error"] != nil && delegate.recordWindows.count == 1)
+        // A real late helper response cannot create a window after a generation replacement.
+        let delayed = RecordWindowTarget(recordID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", version: 1)!
+        opened = nil
+        delegate.openRecordWindow(delayed, floating: false, owner: owner, epoch: delegate.nativeEpoch) { opened = $0 }
+        delegate.nativeEpoch += 1; delegate.workspaceGeneration += 1
+        delegate.recordWindows.replaceOwner(delegate.recordWindowOwner)
+        wait { opened != nil }
+        precondition(opened?["cancelled"] as? Bool == true && delegate.recordWindows.count == 0)
+        delegate.window.close()
+        print("Real WK bridge originating replies, child authority rejection, unavailable source and late generation gate passed")
+    }
+    static func wait(_ predicate: () -> Bool) {
+        let deadline = Date().addingTimeInterval(10)
+        while !predicate() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        precondition(predicate(), "Timed out waiting for native bridge")
+    }
+    final class Handler: NSObject, WKScriptMessageHandler {
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {}
+    }
+}

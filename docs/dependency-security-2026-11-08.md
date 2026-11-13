@@ -1,0 +1,15 @@
+# Bounded collection validation — November 8, 2026
+
+The release dependency audit identified the existing Zod 3.25.76 pin under [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5). The reviewed advisory marks versions below 4.6.6 affected by resource exhaustion during oversized collection validation. This was not introduced by the Reference gesture change.
+
+Pin Zod exactly to 4.6.6 and its official npm integrity value. The existing MCP SDK 1.32.2 explicitly supports `^3.25 || ^4.0`, and its compatibility code handles Zod 4. No MCP SDK, provider, framework, hosting, license or database change is selected. The [upstream fix](https://github.com/colinhacks/zod/commit/a0ebf970f2d752e5f58527cd2942ff48be4f46bd) rejects an over-limit bounded collection before validating its elements; unbounded collections still require their own limits.
+
+Three deterministic regressions exercise the current MCP-style bounds 0, 20 and 100. All three fail with the previously installed dependency and pass with 4.6.6: an oversized array performs zero element validation, while in-bounds input retains ordinary checks. An isolated fresh installation then passed the complete canonical suite: 472 tests, 470 passed, two explicit skips and no failures. Official-registry audit reported zero vulnerabilities. No account, private record, model or ASR call was used.
+
+The resident source package includes the same exact package/lock change. With the isolated new dependency tree, its host suite passed 274/275 with one optional FFmpeg skip, all 209 browser cases passed and the synthetic migration/rollback/independent-backup drill passed again. The previously active dependency directory was not mutated. Keep that original dependency directory with its old source for rollback; install the new release from the committed lockfile and record the resulting source/dependency identity separately. Actual CI and live activation remain recorded in the service/release delivery documents.
+
+## Actual CI and resident deployment
+
+Actual Check attempt 4 executed the exact amended resident source and dependency contract successfully before merge. The fresh persistent locked installation contains **3,851** files/links and has SHA-256 `273bb4dd2afd424814c4831729b97e0638cd72c4b4087fc170a82b43d6b0a0d6`, identical to the tested CI installation. All 98 installed package tarballs passed their recorded integrity checks, `npm ls` passed and the three bounded-collection regressions passed.
+
+The isolated installation is now attached to active release `20261108-main-c28062fad4e0-zod466-overlay`; its source, dependency bytes, configuration and healthy process were independently read back. The old source and complete dependency graph remain preserved. The zero-vulnerability audit applies to this API's npm dependency tree; it does not establish the security of the separate pinned MCP gateway, Docker images or external services. That gateway does not load the changed Node tree and was not restarted. See [the activation record](private-service-source-sync-2026-11-08.md).

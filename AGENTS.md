@@ -32,3 +32,5 @@ The domain is registered. DNS, email and deployment changes are separate operati
 The assistant testing account and the owner's private account are distinct accounts. Different email addresses must not be linked or merged. Multiple sign-in methods may share an account only when their verified email matches that account. A previous cross-email binding is an error, not authorization to use private data.
 
 Routine testing uses the dedicated assistant test workspace and synthetic content. Private-account operations require the owner's specific authorization. Never use a workspace with unresolved account ownership for testing; limit necessary boundary audits to identity metadata.
+
+The legacy mixed binding was separated and verified on November 1, 2026; see [the dated isolation record](docs/account-isolation-2026-11-01.md). Resolve the dedicated test email against the intended service before data operations, and verify that its UUID differs from the private account. Do not reuse legacy shared-identity UUIDs, import plans or token tools.

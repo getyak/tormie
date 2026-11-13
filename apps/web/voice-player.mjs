@@ -1,0 +1,182 @@
+// Shared Web/WebKit voice controls. Rendering never decodes or downloads originals.
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
+const clock=value=>{const seconds=Math.max(0,Math.floor(value||0));return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');};
+const owner=value=>JSON.stringify(value||null);
+let activeAudio=null;
+const audioAssets=record=>[...new Map((record.assets||[]).filter(asset=>asset&&typeof asset==='object'&&/^(audio|video)\//.test(String(asset.mime_type||asset.mimeType||''))).map(asset=>[asset.id,asset])).values()];
+export function voiceRecordMarkup(record){
+ const transcript=record.meta?.text_layer!=='derived_transcript'&&!record.derivedTranscript&&typeof record.meta?.transcript?.text==='string'?record.meta.transcript.text:'';
+ return (transcript?'<section class="voice-transcript" aria-label="Derived transcript"><span class="voice-layer">Derived transcript</span><div>'+esc(transcript)+'</div></section>':'')+audioAssets(record).map(asset=>'<div data-voice-slot="'+esc(record.id+'/'+asset.id)+'" data-voice-record="'+esc(record.id)+'" data-voice-asset="'+esc(asset.id)+'"></div>').join('');
+}
+export function voiceStateLabel(job){return ({queued:'Transcription queued',processing:'Transcribing…',complete:'',failed:'Transcription did not finish.',needs_review:'Transcript needs review. Saved words retained.'})[job?.status]||'';}
+
+/** Patch in place so playing media never leave their connected ancestors. */
+export function reconcileVoiceDOM(root,markup){
+ const template=root.ownerDocument.createElement('template');template.innerHTML=markup;
+ const key=node=>node.nodeType===1?(node.hasAttribute('data-inline-editor')?'inline:'+node.dataset.inlineEditor:node.hasAttribute('data-inline-slot')?'inline:'+node.dataset.inlineSlot:node.classList.contains('capture-editor')?'id:capture-slot':node.id?'id:'+node.id:node.hasAttribute('data-record')?'record:'+node.dataset.record:node.hasAttribute('data-voice-slot')?'voice:'+node.dataset.voiceSlot:node.hasAttribute('data-asset')?'asset:'+node.dataset.asset:''):'';
+ function children(current,next){
+  const old=[...current.childNodes],keyed=new Map(old.map(node=>[key(node),node]).filter(([id])=>id));let cursor=current.firstChild;
+  for(const fresh of [...next.childNodes]){
+   const id=key(fresh);let node=id?keyed.get(id):cursor&&!key(cursor)&&cursor.nodeType===fresh.nodeType&&cursor.nodeName===fresh.nodeName?cursor:null;
+   if(!node||node.nodeName!==fresh.nodeName){node=fresh;current.insertBefore(node,cursor);}else{
+    if(node!==cursor)current.insertBefore(node,cursor);
+    if(node.nodeType===3){if(node.nodeValue!==fresh.nodeValue)node.nodeValue=fresh.nodeValue;}
+    else if(node.nodeType===1&&!node.classList.contains('capture-editor')&&!node.hasAttribute('data-inline-editor')){
+     if((node.matches('textarea')||node.matches('input')&&fresh.hasAttribute('value'))&&node.value!==fresh.value)node.value=fresh.value;
+     if(node.matches('select')&&node.value!==fresh.value)node.value=fresh.value;
+     for(const attr of [...node.attributes])if(!fresh.hasAttribute(attr.name))node.removeAttribute(attr.name);
+     for(const attr of [...fresh.attributes])if(node.getAttribute(attr.name)!==attr.value)node.setAttribute(attr.name,attr.value);
+     if(!node.hasAttribute('data-voice-slot')&&!node.matches('textarea,input,[contenteditable=true]')&&!node.isEqualNode(fresh))children(node,fresh);
+    }
+   }cursor=node.nextSibling;
+  }
+  while(cursor){const next=cursor.nextSibling;cursor.remove();cursor=next;}
+ }
+ children(root,template.content);
+}
+
+export function createVoicePlayer({asset,request,loadAudio,audio=document.createElement('audio'),isCurrent=()=>true,observe=true,waveformEnabled=true,durationHint=0}={}){
+ const element=document.createElement('div');element.className='voice-player';
+ element.innerHTML='<div class="voice-controls"><button type="button" class="voice-play" aria-label="Play original audio">▶</button><div class="voice-timeline" role="slider" aria-label="Audio position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-disabled="true" tabindex="-1"><canvas class="voice-wave-unplayed" aria-hidden="true"></canvas><canvas class="voice-wave-played" aria-hidden="true"></canvas><span class="voice-hoverhead" aria-hidden="true" hidden></span><span class="voice-playhead" aria-hidden="true"></span><output class="voice-preview" hidden></output></div><span class="voice-time">—:—</span><button type="button" class="voice-zoom" hidden aria-label="Magnify audio around current position">＋</button></div><p class="voice-media-status" role="status"></p><button type="button" class="voice-wave-retry" hidden>Retry waveform</button>';
+ audio.preload='none';audio.setAttribute('aria-label','Original audio');element.append(audio);audio.hidden=true;
+ const button=element.querySelector('.voice-play'),slider=element.querySelector('[role=slider]'),canvas=element.querySelector('canvas'),head=element.querySelector('.voice-playhead'),time=element.querySelector('.voice-time'),preview=element.querySelector('output'),status=element.querySelector('[role=status]'),zoom=element.querySelector('.voice-zoom'),hoverhead=element.querySelector('.voice-hoverhead'),waveRetry=element.querySelector('.voice-wave-retry');
+ let lastPositionPaint='',waveform=null,duration=Number.isFinite(durationHint)&&durationHint>0?durationHint:0,rangeStart=0,rangeEnd=duration,visible=false,disposed=false,loading=null,gesture=null,timer=null,frame=null,requestController=new AbortController(),waveAttempts=0;
+ const valid=()=>!disposed&&isCurrent();
+ function position(){return Number.isFinite(audio.currentTime)?audio.currentTime:0;}
+ function update(){if(!valid()||document.hidden)return;const current=position(),signature=JSON.stringify([current,duration,rangeStart,rangeEnd,audio.paused]);if(signature===lastPositionPaint)return;lastPositionPaint=signature;slider.setAttribute('aria-valuemax',String(duration));slider.setAttribute('aria-valuenow',String(Math.round(current)));slider.setAttribute('aria-valuetext',duration>0?clock(current)+' of '+clock(duration):'Duration unavailable');slider.setAttribute('aria-disabled',String(duration<=0));slider.tabIndex=duration>0?0:-1;head.hidden=duration<=0;head.style.left=(clamp((current-rangeStart)/(rangeEnd-rangeStart||1),0,1)*100)+'%';time.textContent=duration>0?clock(current)+' / '+clock(duration):'—:—';button.textContent=audio.paused?'▶':'Ⅱ';button.setAttribute('aria-label',audio.paused?'Play original audio':'Pause original audio');element.style.setProperty('--voice-progress',clamp((current-rangeStart)/(rangeEnd-rangeStart||1),0,1)*100+'%');}
+ function draw(){
+  if(!waveform||!valid()||document.hidden)return;const width=Math.max(1,Math.floor(slider.clientWidth)),scale=Math.min(devicePixelRatio||1,2),style=getComputedStyle(element);
+  for(const [layer,color] of [[canvas,style.getPropertyValue('--voice-wave-muted').trim()||'#a1aaa1'],[element.querySelector('.voice-wave-played'),style.getPropertyValue('--voice-wave-played').trim()||'#375a4b']]){
+   layer.width=width*scale;layer.height=24*scale;const ctx=layer.getContext('2d');if(!ctx)continue;ctx.scale(scale,scale);ctx.clearRect(0,0,width,24);ctx.fillStyle=color;const bins=waveform.peaks;
+   for(let i=0;i<bins.length;i++){const h=clamp(bins[i],0,1)*22;ctx.fillRect(i*width/bins.length,12-h/2,Math.max(1,width/bins.length-1),Math.max(1,h));}
+  }update();
+ }
+ async function loadWave(start,end){if(!valid()||!request||!waveformEnabled)return;try{const suffix=start===undefined?'':'?start='+start+'&end='+end;const result=await request('/assets/'+encodeURIComponent(asset.id)+'/waveform'+suffix,{signal:requestController.signal});if(!valid())return;const value=result.waveform;if(value?.status==='queued'||value?.status==='processing'){status.textContent='Preparing waveform…';if(visible&&waveAttempts++<30)timer=setTimeout(()=>{timer=null;loadWave(start,end);},2000);else{status.textContent='Waveform is still pending. Check again when ready.';waveRetry.hidden=false;}return;}if(value?.status!=='complete'||!Number.isFinite(value.duration_seconds)||!Array.isArray(value.peaks)||!value.peaks.length||value.peaks.length>256||value.peaks.some(n=>!Number.isFinite(n)||n<0||n>1))throw new Error();waveform=value;duration=value.duration_seconds;rangeStart=value.start_seconds||0;rangeEnd=value.end_seconds??duration;status.textContent='';waveRetry.hidden=true;zoom.hidden=duration<120;slider.dataset.waveform='complete';draw();}catch{if(valid()){status.textContent='Waveform unavailable. Original audio is still playable.';waveRetry.hidden=false;fallback();}}}
+ waveRetry.onclick=()=>{waveAttempts=0;waveRetry.hidden=true;slider.hidden=false;audio.hidden=true;void loadWave();};
+ function fallback(){audio.hidden=false;audio.controls=true;slider.hidden=true;button.hidden=false;zoom.hidden=true;}
+ async function ready(){if(!loading)loading=Promise.resolve().then(loadAudio).then(url=>{if(!valid()){if(url?.startsWith('blob:'))URL.revokeObjectURL(url);return;}if(url)audio.src=url;}).catch(error=>{loading=null;throw error;});await loading;}
+ async function seek(value,play=true){if(!valid())return;try{await ready();if(!valid())return;const target=clamp(value,0,duration||audio.duration||0);if(audio.readyState===0&&typeof audio.load==='function')audio.load();audio.currentTime=target;update();if(play)await audio.play();}catch{if(valid())status.textContent='Audio did not play. Try again.';}}
+ button.onclick=async()=>{if(!valid())return;if(!audio.paused){audio.pause();update();return;}await seek(position());};
+ audio.addEventListener('pointerdown',()=>{if(!audio.src)void seek(position());});
+ audio.addEventListener('play',()=>{if(activeAudio&&activeAudio!==audio)activeAudio.pause();activeAudio=audio;update();animate();});audio.addEventListener('pause',()=>{if(activeAudio===audio)activeAudio=null;cancelAnimationFrame(frame);frame=null;update();});audio.addEventListener('timeupdate',update);audio.addEventListener('ended',update);audio.addEventListener('loadedmetadata',()=>{if(!duration&&Number.isFinite(audio.duration)){duration=audio.duration;rangeEnd=duration;update();}});audio.addEventListener('error',()=>{if(valid())status.textContent='Original audio could not play in this browser.';});
+ function animate(){if(frame!==null||!visible||document.hidden||audio.paused||!valid())return;frame=requestAnimationFrame(()=>{frame=null;if(!visible||document.hidden||audio.paused||!valid())return;update();animate();});}
+ const showPreview=event=>{if(duration<=0){preview.hidden=true;hoverhead.hidden=true;return;}const rect=slider.getBoundingClientRect(),ratio=clamp((event.clientX-rect.left)/rect.width,0,1);preview.hidden=false;hoverhead.hidden=false;preview.style.left=clamp(ratio*100,8,92)+'%';hoverhead.style.left=(ratio*100)+'%';preview.textContent=clock(point(event));};
+ const point=event=>{const rect=slider.getBoundingClientRect();return rangeStart+clamp((event.clientX-rect.left)/rect.width,0,1)*(rangeEnd-rangeStart||duration);};
+ slider.addEventListener('pointerdown',event=>{if(event.button!==0||duration<=0)return;gesture={id:event.pointerId,x:event.clientX,y:event.clientY,touch:event.pointerType==='touch',horizontal:false,cancelled:false};});
+ slider.addEventListener('pointermove',event=>{if(!gesture){if(event.pointerType==='touch')return;showPreview(event);return;}if(event.pointerId!==gesture.id)return;const dx=Math.abs(event.clientX-gesture.x),dy=Math.abs(event.clientY-gesture.y);if(!gesture.horizontal&&dy>8&&dy>dx){gesture.cancelled=true;return;}if(dx>8&&dx>dy&&!gesture.cancelled){gesture.horizontal=true;try{slider.setPointerCapture?.(event.pointerId);}catch{}}if(gesture.horizontal){event.preventDefault();showPreview(event);}});
+ slider.addEventListener('pointerup',event=>{const saved=gesture;gesture=null;preview.hidden=true;hoverhead.hidden=true;if(!saved||saved.id!==event.pointerId||saved.cancelled)return;void seek(point(event));});
+ slider.addEventListener('pointercancel',()=>{gesture=null;preview.hidden=true;hoverhead.hidden=true;});slider.addEventListener('lostpointercapture',()=>{gesture=null;preview.hidden=true;hoverhead.hidden=true;});slider.addEventListener('pointerleave',()=>{if(!gesture){preview.hidden=true;hoverhead.hidden=true;}});
+ slider.addEventListener('keydown',event=>{if(duration<=0)return;const moves={ArrowLeft:-5,ArrowDown:-5,ArrowRight:5,ArrowUp:5,PageDown:-30,PageUp:30};if(Object.hasOwn(moves,event.key)||['Home','End'].includes(event.key)){event.preventDefault();void seek(event.key==='Home'?0:event.key==='End'?duration:position()+moves[event.key]);}else if(event.key===' '||event.key==='Enter'){event.preventDefault();button.click();}});
+ zoom.onclick=()=>{if(rangeStart||rangeEnd<duration){void loadWave();zoom.setAttribute('aria-label','Magnify audio around current position');return;}const center=position(),start=clamp(center-15,0,Math.max(0,duration-30));void loadWave(start,Math.min(duration,start+30));zoom.setAttribute('aria-label','Show complete audio waveform');};
+ const resize=new ResizeObserver(draw);resize.observe(slider);const theme=new MutationObserver(draw);theme.observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme']});
+ const observer=observe&&globalThis.IntersectionObserver?new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible&&!document.hidden&&!waveform&&!timer)void loadWave();if(visible)animate();else{cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}},{rootMargin:'160px'}):null;
+ if(observer)observer.observe(element);else{visible=true;void loadWave();}
+ const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}else if(visible){if(!waveform)void loadWave();animate();}};document.addEventListener('visibilitychange',visibility);
+ update();
+ return {element,audio,update,enableWaveform(){if(waveformEnabled)return;waveformEnabled=true;slider.hidden=false;audio.hidden=true;if(visible&&!document.hidden&&!waveform)void loadWave();},dispose(){if(disposed)return;disposed=true;requestController.abort();observer?.disconnect();resize.disconnect();theme.disconnect();clearTimeout(timer);cancelAnimationFrame(frame);audio.pause();if(audio.src?.startsWith('blob:'))URL.revokeObjectURL(audio.src);audio.removeAttribute('src');document.removeEventListener('visibilitychange',visibility);},fallback(){fallback();},setDuration(value){if(!Number.isFinite(value)||value<=0)return;duration=value;rangeEnd=value;update();}};
+}
+
+export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),loadAudio,onRecord=()=>{},drafts,onError=()=>{}}){
+ const entries=new Map(),waveCache=new Map();let identity=null,disposed=false;
+ const outside=event=>{for(const entry of entries.values())if(entry.options?.open&&!entry.options.contains(event.target))entry.options.open=false;};document.addEventListener('pointerdown',outside);
+ const cachedRequest=async(path,options)=>{const key=identity+path;if(waveCache.has(key))return waveCache.get(key);const response=await request(path,options);if(response.waveform?.status==='complete'){if(waveCache.size>=128)waveCache.delete(waveCache.keys().next().value);waveCache.set(key,response);}return response;};
+ const current=bound=>!disposed&&bound===owner(getIdentity());
+ async function openTranscriptEditor(entry,actions,options,root,records,bound){
+  if(!current(bound)||actions.querySelector('form'))return;
+  options.open=false;
+  const saved=structuredClone(entry.record),storage=drafts?.forIdentity?.(getIdentity())||drafts,storageKey='voice-transcript-edit:'+saved.id;
+  let draft;
+  try{draft=await storage?.read(storageKey)||{text:saved.meta.transcript.text,expected_version:saved.version,baseline_text:saved.text,key:crypto.randomUUID()};}
+  catch(error){if(current(bound)){entry.error='This transcript draft could not be opened. Try again.';sync(root,records);onError(error);}return;}
+  if(!current(bound))return;
+  if(typeof draft.text!=='string'||!Number.isSafeInteger(draft.expected_version)||!draft.key){entry.error='This retained transcript draft could not be verified.';sync(root,records);return;}
+  if(draft.expected_version!==saved.version)draft.conflict=true;
+  if(draft.baseline_text===undefined&&draft.expected_version===saved.version)draft.baseline_text=saved.text;
+  const form=document.createElement('form');form.className='voice-transcript-editor';
+  form.innerHTML='<label>Your transcript draft<textarea aria-label="Transcript text" rows="4"></textarea></label><button type="submit">Save transcript</button><button type="button" data-review-latest hidden>Review latest version</button><button type="button" data-discard-transcript>Discard transcript draft</button><button type="button" data-cancel-edit>Cancel</button><section class="voice-transcript-comparison" hidden></section><span role="status"></span>';
+  const input=form.querySelector('textarea'),submit=form.querySelector('[type=submit]'),message=form.querySelector('[role=status]'),reviewButton=form.querySelector('[data-review-latest]'),comparison=form.querySelector('section');
+  input.value=draft.text;let writes=Promise.resolve(),submittedText=null,saving=false,latest=null;
+  const controls=()=>{submit.disabled=saving||!!draft.conflict;input.disabled=saving;reviewButton.hidden=!draft.conflict;reviewButton.disabled=saving;};
+  const persistDraft=()=>{const snapshot=structuredClone(draft);writes=writes.catch(()=>{}).then(()=>storage?.save(storageKey,snapshot));void writes.catch(()=>{if(current(bound))message.textContent='Device storage did not confirm this transcript draft. Keep the editor open.';});return writes;};
+  input.oninput=()=>{if(submittedText!==null&&input.value!==submittedText)draft.key=crypto.randomUUID();draft.text=input.value;persistDraft();};
+  form.querySelector('[data-cancel-edit]').onclick=async()=>{await writes.catch(()=>{});if(current(bound)){form.remove();sync(root,records);}};
+  form.querySelector('[data-discard-transcript]').onclick=async()=>{try{await writes;await storage?.remove(storageKey,{expectedKey:draft.key});if(current(bound)){form.remove();sync(root,records);}}catch{if(current(bound))message.textContent='The retained draft could not be removed. Try again.';}};
+  async function save(){
+   if(saving||draft.conflict||!current(bound))return;
+   saving=true;submittedText=draft.text;const sent=structuredClone(draft);controls();
+   try{
+    await writes;await storage?.save(storageKey,sent);if(!current(bound))return;
+    const result=await request('/records/'+encodeURIComponent(saved.id),{method:'PATCH',body:{expected_version:sent.expected_version,transcript_text:sent.text},idempotencyKey:sent.key});if(!current(bound))return;
+    if(result.record?.id!==saved.id||result.record.version!==sent.expected_version+1||result.record.text!==sent.baseline_text||result.record.meta?.transcript?.text!==sent.text)throw new Error('Transcript correction was not confirmed.');
+    await storage?.remove(storageKey,{expectedKey:sent.key});if(!current(bound))return;
+    const index=records.findIndex(item=>item.id===saved.id);if(index>=0&&records[index].version<=result.record.version)records[index]=result.record;
+    entry.record=result.record;form.remove();onRecord(result.record);sync(root,records);
+   }catch(error){
+    if(current(bound)){
+     if(error.status===409){draft.conflict=true;latest=null;comparison.hidden=true;await persistDraft().catch(()=>{});message.textContent='The saved version changed. Your draft is kept. Review the latest version before saving again.';}
+     else message.textContent='Transcript save was not confirmed. Your draft is kept; retry uses the same request.';
+    }
+   }finally{if(current(bound)){saving=false;controls();}}
+  }
+  form.onsubmit=event=>{event.preventDefault();void save();};
+  reviewButton.onclick=async()=>{
+   if(saving||!current(bound))return;saving=true;controls();
+   try{
+    await writes;const result=await request('/records/'+encodeURIComponent(saved.id));if(!current(bound))return;
+    if(result.record?.id!==saved.id||!Number.isSafeInteger(result.record.version)||result.record.version<draft.expected_version)throw new Error('Latest version was not confirmed.');
+    latest=structuredClone(result.record);comparison.replaceChildren();comparison.hidden=false;
+    for(const [label,text] of [['Latest saved transcript · version '+latest.version,latest.meta?.transcript?.text||'No attached transcript remains.'],['Latest caption',latest.text||'']]){const heading=document.createElement('h4'),body=document.createElement('pre');heading.textContent=label;body.textContent=text;comparison.append(heading,body);}
+    const apply=document.createElement('button');apply.type='button';apply.textContent='Save my draft as a new version';apply.disabled=typeof latest.meta?.transcript?.text!=='string';
+    apply.onclick=()=>{if(saving||!latest||!current(bound))return;draft.expected_version=latest.version;draft.baseline_text=latest.text;draft.key=crypto.randomUUID();draft.conflict=false;comparison.hidden=true;controls();void save();};comparison.append(apply);
+    if(entry.record.version<=latest.version)entry.record=latest;onRecord(latest);message.textContent='Your draft is unchanged. Review the latest saved words before applying it.';
+   }catch{if(current(bound))message.textContent='The latest version did not load. Your draft is kept. Try again.';}
+   finally{if(current(bound)){saving=false;controls();}}
+  };
+  if(draft.conflict)message.textContent='Your retained draft needs review against the latest saved version.';
+  actions.hidden=false;actions.append(form);controls();input.focus();
+ }
+ function sync(root,records){
+  const bound=owner(getIdentity());if(bound!==identity){for(const entry of entries.values())entry.player.dispose();entries.clear();waveCache.clear();identity=bound;}
+  const values=typeof capabilities==='function'?capabilities():capabilities;
+  const active=new Set();
+  for(const slot of root.querySelectorAll('[data-voice-slot]')){
+   let record=records.find(item=>item.id===slot.dataset.voiceRecord);const asset=record&&audioAssets(record).find(item=>item.id===slot.dataset.voiceAsset);if(!asset)continue;
+   const key=slot.dataset.voiceSlot;active.add(key);let entry=entries.get(key);
+   if(!entry){const player=createVoicePlayer({asset,request:cachedRequest,waveformEnabled:values.voice_waveforms===true,durationHint:record.meta?.audio_duration_seconds||asset.duration_seconds,loadAudio:()=>loadAudio(asset,record),isCurrent:()=>current(bound)});entry={player,record,busy:false,key:null};entries.set(key,entry);}
+   if(entry.record?.version>record.version)record=entry.record;
+   entry.record=record;if(slot.firstChild!==entry.player.element)slot.replaceChildren(entry.player.element);
+   let options=entry.player.element.querySelector('.voice-options');
+   if(!options){options=document.createElement('details');options.className='voice-options';options.innerHTML='<summary role="button" aria-expanded="false" aria-label="Audio options" title="Audio options">⋯</summary><div class="voice-options-actions"></div>';options.addEventListener('toggle',()=>options.querySelector('summary').setAttribute('aria-expanded',String(options.open)));options.addEventListener('keydown',event=>{if(event.key==='Escape'&&options.open){event.preventDefault();event.stopPropagation();options.open=false;options.querySelector('summary').focus();}});entry.player.element.querySelector('.voice-controls').append(options);}
+   entry.options=options;
+   const optionActions=options.querySelector('.voice-options-actions');
+   let actions=entry.player.element.querySelector('.voice-processing');if(!actions){actions=document.createElement('div');actions.className='voice-processing';actions.innerHTML='<span role="status"></span><button type="button"></button><pre hidden></pre>';entry.player.element.append(actions);}
+   let sourceLabel=entry.player.element.querySelector('.voice-source-label');if(!sourceLabel){sourceLabel=document.createElement('span');sourceLabel.className='voice-source-label voice-layer';entry.player.element.prepend(sourceLabel);}sourceLabel.hidden=audioAssets(record).length<2;sourceLabel.textContent=asset.filename||'Original recording';entry.player.element.setAttribute('role','group');entry.player.element.setAttribute('aria-label','Original recording: '+(asset.filename||'audio'));
+   const job=record.voice_processing,label=actions.querySelector('span'),action=entry.action||actions.querySelector('button'),review=entry.review||actions.querySelector('pre');entry.action=action;entry.review=review;
+   const jobSelected=!job?false:job.asset_ids?job.asset_ids.includes(asset.id):job.asset_id?job.asset_id===asset.id:audioAssets(record).length===1;
+   const hasTranscript=!!record.meta?.transcripts?.[asset.id]||record.meta?.transcript?.original_asset_id===asset.id||audioAssets(record).length===1&&(!!record.meta?.transcript||record.meta?.text_layer==='derived_transcript'||record.derivedTranscript);
+   const secondary=jobSelected&&job?.status==='needs_review'||!['failed','queued','processing'].includes(job?.status)&&(hasTranscript||jobSelected&&job?.status==='complete');
+   if(action.parentNode!==(secondary?optionActions:actions))(secondary?optionActions:actions).append(action);if(review.parentNode!==optionActions)optionActions.append(review);options.hidden=!secondary&&!record.meta?.transcript;label.textContent=(jobSelected?voiceStateLabel(job):['queued','processing'].includes(job?.status)?'Another original is being transcribed.':'')||entry.error||'';review.hidden=!jobSelected||job?.status!=='needs_review'||!job.result_text;review.textContent=jobSelected&&job?.status==='needs_review'?(job.asset_ids?.length>1?'Proposed transcript for selected originals\n':'')+(job.result_text||''):'';
+   action.textContent=jobSelected&&job?.status==='failed'?'Retry transcription':hasTranscript||jobSelected&&job?.status==='needs_review'?'Transcribe again':'Transcribe';action.disabled=entry.busy||['queued','processing'].includes(job?.status);action.hidden=['queued','processing'].includes(job?.status)||values.voice_jobs!==true&&asset.id!==audioAssets(record)[0]?.id||values.voice_jobs!==true&&(values.voice!==true||!!record.text&&record.meta?.text_layer!=='derived_transcript'&&!record.derivedTranscript);
+   action.onclick=async()=>{if(entry.busy||!current(bound))return;entry.busy=true;entry.error='';sync(root,records);const saved=structuredClone(entry.record),storage=drafts?.forIdentity?.(getIdentity())||drafts,storageKey='voice-job:'+saved.id+':'+asset.id;try{
+    let intent=await storage?.read(storageKey);if(!current(bound))return;
+    if(!intent){intent={expected_version:saved.version,asset_id:asset.id,key:crypto.randomUUID()};await storage?.save(storageKey,intent);}entry.key=intent.key;
+    const result=await request('/records/'+encodeURIComponent(saved.id)+(values.voice_jobs===true?'/transcription':'/transcript'),{method:'POST',body:{expected_version:intent.expected_version,asset_id:intent.asset_id},idempotencyKey:intent.key});if(!current(bound))return;
+    if(result.record?.id!==saved.id||result.record.version<intent.expected_version||values.voice_jobs===true&&!result.job?.id)throw new Error('Transcription request was not confirmed.');
+    await storage?.remove(storageKey);if(!current(bound))return;entry.key=null;entry.record=result.record;const index=records.findIndex(item=>item.id===saved.id);if(index>=0&&records[index].version<=result.record.version)records[index]=result.record;onRecord(result.record);
+   }catch(error){if(current(bound)){entry.error=error.status===409?'Saved words changed. Inspect the latest version before transcribing.':'Transcription request did not finish. Retry uses the same request.';if(error.status===409)await storage?.remove(storageKey);onError(error);}}finally{if(current(bound)){entry.busy=false;sync(root,records);}}};
+   let editAction=optionActions.querySelector('[data-edit-transcript]');
+   const attached=asset.id===audioAssets(record)[0]?.id&&values.voice_jobs===true&&record.meta?.text_layer!=='derived_transcript'&&!record.derivedTranscript&&typeof record.meta?.transcript?.text==='string';
+   if(attached&&!editAction){
+    editAction=document.createElement('button');editAction.type='button';editAction.dataset.editTranscript='';editAction.textContent='Edit transcript';optionActions.append(editAction);
+    editAction.onclick=()=>openTranscriptEditor(entry,actions,options,root,records,bound);
+   }else if(editAction)editAction.hidden=!attached;
+   options.hidden=!secondary&&!attached;
+   actions.hidden=!label.textContent&&secondary&&!actions.querySelector('form');
+   if(values.voice_waveforms===true)entry.player.enableWaveform();else entry.player.fallback();entry.player.update();
+  }
+  for(const [key,entry] of entries)if(!active.has(key)){entry.player.dispose();entries.delete(key);}
+ }
+ function reset(){for(const entry of entries.values())entry.player.dispose();entries.clear();waveCache.clear();identity=null;}
+ return {sync,reset,dispose(){disposed=true;document.removeEventListener('pointerdown',outside);reset();}};
+}

@@ -1,0 +1,52 @@
+{
+  "format": "tormie-resident-source-overlay-v1",
+  "canonical_source": "e832fdd35790f7c6ff38f487ec2b00bbb41794db",
+  "baseline": "20261111-record-trash-7f5fa9b",
+  "accepted": "20261112-devices-af57a09",
+  "before": {
+    "apps/web/account-devices.css": null,
+    "apps/web/account-devices.mjs": null,
+    "apps/web/account-settings-view.mjs": "5e087d10ec0ffedb6cb28c3e2cac4bb59348f938b84f3bb34f620a70bd33331c",
+    "apps/web/account-settings.css": "3f7f8f9251c80080c77ae8c146e94b1ed46886023d1cf6fe0f900407ded4ff70",
+    "apps/web/account-settings.mjs": "710c105d19fb57b1bb35fa7d8e59e0bc087c4c9e08ecd562a4ec4eb8de5aa28a",
+    "apps/web/sw.js": "b150c0555710bf4bc6fa034eb6b1d78bc34edb570fd6676321669c1734bfac9b",
+    "scripts/serve.mjs": "c12acdf32fbf8ecb3dd2272806f4a0d845a7308f3a6b8a2aa7ca0de5244fb2a8",
+    "server/http.mjs": "f5c0e408d3ef7fdf074f159a2671e5921b3df204658d2d0885f3c9d8404d04b7",
+    "server/oauth.mjs": "d5567db7a04996e259619053abaf35480ed7afcf941e3b79b5f7db791714829c",
+    "server/session-devices.mjs": null,
+    "server/store.mjs": "8973075b5ae390d6e3b5c97a52dab23826e734e7ddb4bf1809c98b7df60ff0ae"
+  },
+  "after": {
+    "apps/web/account-devices.css": "0f95c5803fcbbd074f3c16a9ec46b744eb51e19eef1eac5eace3cb16d6bb4722",
+    "apps/web/account-devices.mjs": "04d14195f941e77e003f5273d86e3d7402309d122599cc9d95ec502e719b623d",
+    "apps/web/account-settings-view.mjs": "b4e79ca8d321894da553c311357f4b5e617ce8efeb982ca379d11bfb1c4eef71",
+    "apps/web/account-settings.css": "d2044f96d726fa5e6dd326dac3d34cba33e620adb38f47b3e3fd4c1a992c1532",
+    "apps/web/account-settings.mjs": "c6f3a6be64a6dc2a94db4ac1f21d115d5ecb7d65882815e4250f1ced822ffde6",
+    "apps/web/sw.js": "3dc48059a0016ee5ea951db58cc3be3dea4064903fc9733dd55f4eb1c866e589",
+    "scripts/serve.mjs": "c05331ea2d3227cd91744ff02120e00b6e8edb519963e313ec163ae05231d5de",
+    "server/http.mjs": "8f5e50eac6c63231ce6f0e0e5466b8977ee42a9873a03cc79385b92958ebe5c2",
+    "server/oauth.mjs": "dac4e539dcbe27f5ff56434cfeee9c06e053cc5b22e52d0375104dd7092c8775",
+    "server/session-devices.mjs": "2eb6bde6126ede5965ad7482d2cc0d354e949ad74d2f0105545c371ccfacb525",
+    "server/store.mjs": "9c33744ff0df3b16430a3429a8e6aca178d94a2ef046a409ef8a41b781b91edc"
+  },
+  "preserved": [
+    "resident recovery and tool behavior",
+    "private configuration and dependency links",
+    "account identities and pre-existing sessions",
+    "originals and revision history",
+    "encrypted connection key",
+    "independent MCP service"
+  ],
+  "verification": {
+    "resident_device_cases_passed": 17,
+    "online_backup_and_independent_restore_verified": true,
+    "prior_revisions_unchanged": true,
+    "original_assets_verified": 424,
+    "sqlite_integrity": "ok",
+    "foreign_keys": "ok",
+    "https_device_assets_verified": 5,
+    "live_dedicated_account_device_smoke": true,
+    "existing_other_sessions_preserved": true
+  },
+  "publication": "Private shared service and Web; native distribution is recorded separately in docs/testflight.md."
+}

@@ -1,0 +1,242 @@
+{
+  "status": "proposal_not_implemented",
+  "version": "mori.v1-draft",
+  "auth": {
+    "tenant": "derive from server verified subject and configured backend realm; never trust body owner",
+    "transport": "HTTPS",
+    "mutations": "Idempotency-Key required; same key and different canonical payload hash => 409",
+    "cas": "If-Match accepted revision required for edit/delete",
+    "integer_encoding": "all 64-bit revisions/sequences/epochs are decimal strings"
+  },
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/sync/push",
+      "request": {
+        "ops": "SyncOperation[] max 100"
+      },
+      "response": {
+        "results": "per-op accepted/conflict/rejected + stable receipt + accepted revision + payload hash"
+      },
+      "atomicity": "per operation; record head + immutable revision + event + receipt in one transaction",
+      "errors": [
+        "409 idempotency_mismatch",
+        "409 revision_conflict",
+        "403 realm_or_policy",
+        "410 record_withdrawn"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/sync/pull?cursor=...&limit=...&snapshot=...",
+      "response": {
+        "changes": "tenant scoped record/artifact/message/grant/deletion changes",
+        "next_cursor": "opaque tenant-bound cursor",
+        "has_more": "boolean",
+        "snapshot": "fixed high watermark"
+      },
+      "errors": [
+        "410 cursor_expired => full snapshot then replay pending local ops"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/assets/reservations",
+      "request": {
+        "asset_id": "uuid",
+        "sha256": "hex",
+        "size_bytes": "integer",
+        "mime_type": "string"
+      },
+      "response": {
+        "reservation_id": "uuid",
+        "upload_endpoint": "validated ephemeral private endpoint",
+        "expires_at": "timestamp"
+      },
+      "rules": [
+        "quota checked atomically",
+        "no public URL",
+        "no upsert originals",
+        "credentials not returned in document/logs"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/assets/{id}/verify",
+      "response": {
+        "state": "pending or verified",
+        "job_id": "uuid"
+      },
+      "rules": [
+        "server streamed sha256 and byte length verified",
+        "manifest cannot declare durability before verified"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sources/{id}/corrections",
+      "request": {
+        "base_revision_id": "uuid",
+        "corrected_content": "text",
+        "reason": "user text"
+      },
+      "response": {
+        "source_revision_id": "uuid",
+        "invalidation_event": "uuid"
+      },
+      "rules": [
+        "append version and correction audit",
+        "mark reverse dependency closure stale in same visibility boundary"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/conversations/{id}/references",
+      "request": {
+        "record_revision_id": "uuid"
+      },
+      "response": {
+        "reference_id": "uuid",
+        "existing_message_id": "optional uuid",
+        "draft": "reference only"
+      },
+      "rules": [
+        "unique owner+conversation+revision+intent",
+        "must not emit user_sent"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/conversations/{id}/messages",
+      "request": {
+        "client_message_id": "uuid",
+        "text": "text",
+        "reference_ids": "uuid[]"
+      },
+      "response": {
+        "message_id": "uuid",
+        "run_id": "optional uuid"
+      },
+      "rules": [
+        "persist user message once",
+        "no cloud generation without disclosure grant"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/memory/{claimId}/confirm",
+      "request": {
+        "claim_version": "decimal string"
+      },
+      "response": {
+        "status": "confirmed"
+      },
+      "rules": [
+        "confirm exact version",
+        "record.confirmed is not inferred from response.saved"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/grants",
+      "request": "Grant scope; owner derived server side",
+      "response": {
+        "grant_id": "uuid",
+        "epoch": "decimal string"
+      },
+      "rules": [
+        "recipient/purpose/exact source scope; no model created authorization"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/grants/{id}",
+      "response": {
+        "revoked": "true",
+        "policy_epoch": "decimal string"
+      },
+      "rules": [
+        "linearize before new execution starts",
+        "started requests may be irreversible; return state"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tool-intents/{id}/approve",
+      "request": {
+        "tool_version": "string",
+        "args_hash": "sha256",
+        "connection_id": "uuid",
+        "expiry": "timestamp"
+      },
+      "response": {
+        "approved_intent_id": "uuid"
+      },
+      "rules": [
+        "server policy may require separate disclosure grant",
+        "change args => new approval"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/records/{id}",
+      "request": {
+        "mode": "withdraw or purge",
+        "expected_revision": "decimal string"
+      },
+      "response": {
+        "deletion_request_id": "uuid",
+        "visibility": "withdrawn",
+        "purge_state": "queued"
+      },
+      "rules": [
+        "tombstone+epoch+outbox transaction",
+        "no automatic external compensation",
+        "unknown offline devices remain pending"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/deletions/{id}",
+      "response": {
+        "stages": "records/assets/transcripts/indexes/messages/derivatives/backups",
+        "device_acks": "known/expired",
+        "external_copies": "outside_control"
+      }
+    }
+  ],
+  "event_envelope_schema": "schema.json#/$defs/Event",
+  "event_transport": {
+    "delivery": "at least once",
+    "consumer_dedup": "unique tenant+consumer+event_id",
+    "ordering": "causation and resource revision; not wall clock",
+    "payload": "IDs and revisions only; source content resolved under current policy",
+    "publish": "transactional outbox; notifications only wake pull"
+  },
+  "worker_commit_contract": {
+    "preconditions": [
+      "all input versions still eligible",
+      "tenant matches all dependency owners",
+      "policy epoch current",
+      "deletion epoch current",
+      "grant not expired or revoked",
+      "lease fencing token current"
+    ],
+    "transaction": [
+      "insert artifacts",
+      "insert source spans and dependency edges",
+      "switch current pointer",
+      "emit event"
+    ],
+    "failure": "no partial publication; retry attempt preserves prior audit"
+  },
+  "business_validation": [
+    "SourceSpan end > start and within exact source byte/time bounds",
+    "bbox required iff coordinate page_bbox; 0<=x1<x2<=1 etc",
+    "record manifest assets verified and owner matches",
+    "dependency graph acyclic",
+    "parent references immutable same tenant",
+    "tool grants bind exact argument hash and connection",
+    "server normalizes canonical JSON before hashing"
+  ]
+}

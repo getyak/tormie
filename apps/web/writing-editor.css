@@ -1,0 +1,183 @@
+/* One quiet content treatment for editing, saved originals and Agent replies. */
+:root {
+  --writing-size: 15px;
+  --writing-leading: 1.65;
+  --writing-ink: #373b35;
+  --writing-muted: #62685e;
+  --writing-rule: #e3e6df;
+  --writing-gap: .7em;
+}
+.capture-live.vditor {
+  --ir-link-color: var(--writing-muted);
+  --ir-bracket-color: var(--writing-ink);
+}
+
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: var(--writing-size);
+  font-weight: 400;
+  line-height: var(--writing-leading);
+  letter-spacing: normal;
+  color: var(--writing-ink);
+  overflow-wrap: anywhere;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) p {
+  margin: 0 0 var(--writing-gap);
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) :is(h1,h2,h3,h4,h5,h6) {
+  font: inherit;
+  font-weight: 550;
+  letter-spacing: normal;
+  color: inherit;
+  margin: 1.15em 0 .4em;
+  padding: 0;
+  border: 0;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) h1 {
+  font-size: 1.0625em;
+  font-weight: 600;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) strong { font-weight: 600; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) > :first-child { margin-top: 0; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) > :last-child { margin-bottom: 0; }
+.capture-live .vditor-ir .vditor-reset > :is(h1,h2,h3,h4,h5,h6)::before { display: none; }
+
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) :is(ul,ol) {
+  padding-inline-start: 1.3em;
+  margin: .55em 0 var(--writing-gap);
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) li { margin: .1em 0; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) li::marker { color: #7b8275; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) li :is(ul,ol) { margin-block: .1em; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) li > p { margin-block: .25em; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) :is(.task-list-item,.vditor-task) { list-style: none; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) input[type=checkbox] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-block;
+  position: relative;
+  width: 13px;
+  height: 13px;
+  border: 1px solid #89937f;
+  border-radius: 3px;
+  background: transparent;
+  box-shadow: none;
+  vertical-align: -1px;
+  margin: 0 7px 0 -20px;
+  opacity: 1;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) input[type=checkbox]:checked::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 4px;
+  top: 2px;
+  left: 2px;
+  border: solid #727c69;
+  border-width: 0 0 1.5px 1.5px;
+  transform: rotate(-45deg);
+}
+
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) blockquote {
+  font: inherit;
+  color: var(--writing-muted);
+  background: transparent;
+  border: 0;
+  border-inline-start: 1px solid #d6dbcf;
+  border-radius: 0;
+  margin: var(--writing-gap) 0;
+  padding: 0 0 0 13px;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) blockquote > :last-child { margin-bottom: 0; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: #b8c0b0;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) a:hover { text-decoration-color: #6c7862; }
+.capture-live .vditor-ir__link {
+  color: var(--writing-ink);
+  text-decoration-color: #b8c0b0;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+:is(.note-markdown, .markdown) .markdown-table {
+  width: fit-content;
+  max-width: 100%;
+  overflow: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  margin: var(--writing-gap) 0;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) table {
+  display: table;
+  border-collapse: collapse;
+  border-spacing: 0;
+  table-layout: auto;
+  width: auto;
+  max-width: 100%;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  margin: 0;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) :is(th,td) {
+  padding: 6px 18px 6px 0;
+  border: 0;
+  border-bottom: 1px solid var(--writing-rule);
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  line-height: 1.65;
+  vertical-align: top;
+  text-align: start;
+  white-space: normal;
+  min-width: 64px;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) th { font-weight: 550; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) tr { background: transparent; border: 0; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) tr:nth-child(2n) { background: transparent; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) tr:last-child td { border-bottom: 1px solid var(--writing-rule); }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) :is(th,td):last-child { padding-inline-end: 0; }
+
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) code:not(.hljs):not(.highlight-chroma) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .9em;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .9em;
+  line-height: 1.65;
+  color: inherit;
+  background: #f8f9f6;
+  border: 0;
+  border-inline-start: 1px solid var(--writing-rule);
+  border-radius: 0;
+  padding: 8px 12px;
+  margin: var(--writing-gap) 0;
+  overflow: auto;
+}
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) pre code:not(.hljs):not(.highlight-chroma) { font-size: inherit; line-height: inherit; padding: 0; }
+:is(.note-markdown, .markdown, .capture-live .vditor-reset) hr {
+  border: 0;
+  border-top: 1px solid var(--writing-rule);
+  margin: 1.2em 0;
+}
+.capture-live .vditor-ir__marker { color: #929b89; }
+
+@media(max-width:600px) {
+  :root { --writing-size: 15px; }
+}
+
+.capture textarea,
+.reply-composer textarea { font-size: var(--writing-size); line-height: var(--writing-leading); }

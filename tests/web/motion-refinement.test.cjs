@@ -171,10 +171,10 @@ test('app companion feedback is finite and its reserved slot keeps short-window 
     const controls = ['#voiceButton', '#saveCapture', '.ask-option'].map(selector => document.querySelector(selector));
     const geometry = () => controls.map(node => { const r = node.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; });
     companion.setState('idle');
-    const idle = geometry(), idleHidden = getComputedStyle(companion).visibility;
+    const idle = geometry(), idleHidden = companion.checkVisibility()?'visible':'hidden';
     companion.setState('listening', { motion: 'once' });
     await new Promise(requestAnimationFrame);
-    const active = geometry(), listening = getComputedStyle(companion).visibility;
+    const active = geometry(), listening = companion.checkVisibility()?'visible':'hidden';
     const iterations = companion.querySelector('img').getAnimations().map(animation => animation.effect.getTiming().iterations);
     companion.setState('idle', { motion: 'loop' });
     await new Promise(requestAnimationFrame);
@@ -182,7 +182,7 @@ test('app companion feedback is finite and its reserved slot keeps short-window 
     return { idle, active, idleHidden, listening, iterations, appLoop, height: innerHeight, width: innerWidth };
   });
   assert.equal(result.idleHidden, 'hidden');
-  assert.equal(result.listening, 'visible');
+  assert.equal(result.listening, 'hidden','the shared writing toolbar keeps its decorative companion hidden');
   assert.deepEqual(result.active, result.idle);
   assert.equal(result.appLoop, false);
   assert.ok(result.iterations.every(value => value === 1));

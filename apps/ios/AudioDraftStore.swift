@@ -8,6 +8,7 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var phase: String
   var pendingCapture: QueuedCapture?
   var linkedRecordID: String?
+  var transcript: String? = nil
 }
 enum AudioDraftError: LocalizedError {
   case wrongOwner, invalidManifest, pendingMismatch, missingAudio
@@ -31,6 +32,9 @@ struct AudioDraftStore: Sendable {
     root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
       .first!.appendingPathComponent("Tormie-Account-Audio")
   ) { self.root = root }
+  func erase(identity: WorkspaceIdentity) throws {
+    let directory=folder(identity);if FileManager.default.fileExists(atPath:directory.path) { try FileManager.default.removeItem(at:directory) }
+  }
   func begin(identity: WorkspaceIdentity) throws -> AudioDraft {
     let draft = AudioDraft(
       id: UUID(), identity: identity, createdAt: ISO8601DateFormatter().string(from: Date()),
@@ -89,6 +93,11 @@ struct AudioDraftStore: Sendable {
       throw AudioDraftError.missingAudio
     }
     draft.phase = "ready"
+    try write(draft)
+  }
+  func keepTranscript(identity: WorkspaceIdentity, id: UUID, text: String) throws {
+    var draft = try load(identity: identity, id: id)
+    draft.transcript = text
     try write(draft)
   }
   func keepPending(identity: WorkspaceIdentity, id: UUID, capture: QueuedCapture) throws {

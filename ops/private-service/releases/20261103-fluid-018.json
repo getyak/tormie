@@ -1,0 +1,106 @@
+{
+  "base_runtime": "20261102-feedback-GET359-02ca01c3c25e",
+  "upstream_runtime_source": "7319ad6",
+  "changes": [
+    {
+      "path": "apps/web/workspace-cards.mjs",
+      "baseline_sha256": "f89d6416cc99315fba1a6ba5c6eed462102f9cc6b111e2b38a28f3713101101b",
+      "candidate_sha256": "48717c0c006786bc63a5b20dc5840e5bb44cb8e5a634ce6c2af91089d4f445fb",
+      "equals_main_7319ad6": true
+    },
+    {
+      "path": "server/agent-space.mjs",
+      "baseline_sha256": "5f8194e75471e7653ef97066f63c80f7b9d82f15531607a3520e196268611023",
+      "candidate_sha256": "009fd10902d39225408784f0f070ad7da01d458379653efa499fe346ef5386be",
+      "equals_main_7319ad6": true
+    },
+    {
+      "path": "server/agent-tasks.mjs",
+      "baseline_sha256": "16e7a48bce194dc7ef3169b4f693097790d04cb5929cd2d8ba563adc80c8ecb4",
+      "candidate_sha256": "b8d05fa0d403f066b5c528e577790d28a2d56d78ae73f2ecd5bf13712ec251d0",
+      "equals_main_7319ad6": true
+    },
+    {
+      "path": "server/agents.mjs",
+      "baseline_sha256": "5c5fa8a5f44556949db337e37413e28d1b4b293300a4dc86a9569e1901d95458",
+      "candidate_sha256": "27ca84857d89aae7b569debe875eb25a7bb8aabdbd1a7e5fd2d80c961b4fb0fd",
+      "equals_main_7319ad6": true
+    },
+    {
+      "path": "server/context.mjs",
+      "baseline_sha256": "29c7b1729eebc0141ac8230e5250f6884397087fba1413aa59e1872563beae65",
+      "candidate_sha256": "f1bc8fd73da2b05bff2f6e84f6af3ce59221085ea60e22d55326fd91129abd6f",
+      "equals_main_7319ad6": false
+    },
+    {
+      "path": "server/http.mjs",
+      "baseline_sha256": "8828d971e772a16329c5e93e2a3e6cee83c10245f74c2098cb0d0b5f50c9844f",
+      "candidate_sha256": "7372511058058a6c0e6922ad5df308dae6cfc28d44459aae52396cc85873c429",
+      "equals_main_7319ad6": false
+    },
+    {
+      "path": "server/runs.mjs",
+      "baseline_sha256": "68b0e2197aac13fe30419242852935f635882a5ac8a6492784026ea16b87ffdc",
+      "candidate_sha256": "ebef751af76a27664914590d547244c9020137d05ccbd7933d3c815ce9a85d62",
+      "equals_main_7319ad6": false
+    },
+    {
+      "path": "server/store.mjs",
+      "baseline_sha256": "7ac4af38b22e2e3c6f6e131cda3c523562c9232f24c5adadf80b1ec95de30dae",
+      "candidate_sha256": "3a9ca509e0dd798f0f35f4847fede334612c502b8a22d89536f5daeb8e1e5009",
+      "equals_main_7319ad6": true
+    },
+    {
+      "path": "tests/server/agent-space-http.test.mjs",
+      "baseline_sha256": "b7340f2598de52478973ac752de9181da3127e8e370c9e933565c6155e1923e9",
+      "candidate_sha256": "1921401c407dd165571122759e5a9c9705e334f310e2357caa848c03a443024e",
+      "equals_main_7319ad6": true
+    },
+    {
+      "path": "tests/server/agent-space.test.mjs",
+      "baseline_sha256": "f8d366e172f5b647621449e1d0aea6665b730503f64beff6cbf1985411160c63",
+      "candidate_sha256": "a47fc44370d69e94cdc61096d16b8afdbfe0776e674bc777b5a4c7ca01569f55",
+      "equals_main_7319ad6": true
+    },
+    {
+      "path": "tests/server/agent-tasks.test.mjs",
+      "baseline_sha256": "74e344ec14088100dbab21463d20266ea1ecfadc7a0152d30f69bb9c8f391705",
+      "candidate_sha256": "a49450c0f2b21bf33e32c42721f13eb6cf57b6044da3367f080b49ad29e77e57",
+      "equals_main_7319ad6": true
+    },
+    {
+      "path": "tests/server/agents.test.mjs",
+      "baseline_sha256": "e12ecc5798a6aaa05f4022c9d497babeed6038d62d781ff6c8aa0c7a8eb244bd",
+      "candidate_sha256": "79b4eb0fc1d49240f83a49059185522a1879c52e658932817d893eeafdb11f8b",
+      "equals_main_7319ad6": true
+    },
+    {
+      "path": "tests/web/helpers/ui.cjs",
+      "baseline_sha256": "6a6bb65f002b7a09b7b1239294b5253a45b3f246581829ad2bae67e2f7a5140d",
+      "candidate_sha256": "22e4c8368f3d50929419b5cc87a6b833d0e6dbb9fa61dd561095f75ece910aac",
+      "equals_main_7319ad6": true
+    },
+    {
+      "path": "tests/web/layout-polish.test.cjs",
+      "baseline_sha256": "b47ff297d3c928ae44a3216faec3e9851d240adc7f789d042f6bb5bc1c888d38",
+      "candidate_sha256": "9aacd94d7a025469ab7850d8e2781d0f22e89c69eda7dfa23258491e3e989a5d",
+      "equals_main_7319ad6": true
+    }
+  ],
+  "patch": "20261103-fluid-018.patch",
+  "patch_sha256": "819cba77788e978c5455befa30e14fce79924779559205e35417d7bd2e1aba8f",
+  "upstream_release_commit": "1305a6ed62588c1a3b7fdb40d67b2e44e96e2b9a",
+  "application": "Apply only to the named resident runtime after verifying every baseline file hash; this is a reviewed integration overlay, not a full deployment of the upstream checkout.",
+  "additional_upstream_document": {
+    "path": "apps/ios/README.md",
+    "source_commit": "7319ad66fa9dc6ca8e41a8086bb96efdec873458",
+    "candidate_sha256": "3fd9187e08573d3f23f8fc2582bca49a156c5f8f109ad6aae506c6de4980c5b9",
+    "absent_from_actual_resident_release": true
+  },
+  "actual_payload_comparison": {
+    "changed_existing_files": 14,
+    "added_document_files": 1,
+    "unchanged_files": 210,
+    "source_files": 225
+  }
+}

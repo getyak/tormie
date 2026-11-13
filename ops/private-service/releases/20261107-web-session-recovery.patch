@@ -1,0 +1,1327 @@
+diff --git a/apps/web/sw.js b/apps/web/sw.js
+--- a/apps/web/sw.js
++++ b/apps/web/sw.js
+@@ -1,5 +1,5 @@
+ const PREFIX='tormie-web-v1:'+new URL(self.registration.scope).pathname+':';
+-const CACHE=PREFIX+'20261102-feedback-GET359-02ca01c3c25e';
++const CACHE=PREFIX+'20261107-persistent-session-private-v1';
+ const ASSETS=['./','./index.html','./style.css','./shell.css','./brand-shell.css','./components.css','./finishing.css','./boot.js','./app.js','./api.mjs','./workspace.mjs','./outbox.mjs','./companion.js','./companion.css','/design/tokens.css','/design/workspace.css','/design/assets/tormie/app-icon.png','/design/assets/tormie/idle.png'];
+ ASSETS.push('./workspace-onboarding.mjs','./workspace-connections.mjs','./workspace-chat-tools.mjs','/design/workspace-onboarding.css','./workspace-cards.mjs','/design/workspace-cards.css','./workspace-motion.mjs','./workspace-feedback.mjs','/design/workspace-auth.css','/design/workspace-demo.css','/design/workspace-motion.css','/design/workspace-feedback.css','./workspace-quiet.mjs','/design/workspace-quiet.css','./workspace-layout.mjs','./workspace-composer.mjs','/design/workspace-layout.css','/design/workspace-records.css','/design/workspace-composer.css');
+ ASSETS.push('./product-feedback.mjs');
+diff --git a/apps/web/workspace-onboarding.mjs b/apps/web/workspace-onboarding.mjs
+--- a/apps/web/workspace-onboarding.mjs
++++ b/apps/web/workspace-onboarding.mjs
+@@ -2,7 +2,7 @@
+ 
+ // The guide is account-owned service progress, separate from conversation messages.
+ // Its unsaved text lives only in this mounted tab. Ordinary chat never saves a note.
+-export function mountOnboarding({ root, progress, request, isCurrent, onView, onSaved, onMedia, onConnections, onProgress = () => {} }) {
++export function mountOnboarding({ root, progress, request, isCurrent, onView, onSaved, onMedia, onConnections, onProgress = () => {}, initialFocus = true }) {
+   let current = progress, disposed = false, busy = false, draft = '', mutation = null, acknowledged = null, progressMutation = null;
+   const host = document.createElement('section');
+   host.id = 'onboardingGuide'; host.className = 'onboarding-guide'; host.setAttribute('aria-label', 'Getting started with Tormie');
+@@ -55,7 +55,8 @@
+       await saveProgress({ status: action === 'skip' ? 'skipped' : 'completed', step: 'finish', ...(acknowledged ? { first_record_id: acknowledged } : {}) });
+       if (valid() && action === 'records' && current.status === 'completed') onView('records');
+     }));
+-    if (!busy && !saved && current.step === 'record') host.querySelector('#firstRecordInput')?.focus({ preventScroll: true });
++    if (initialFocus && !busy && !saved && current.step === 'record') host.querySelector('#firstRecordInput')?.focus({ preventScroll: true });
++    initialFocus = true;
+   }
+   async function act(operation) {
+     if (busy || !valid()) return;
+diff --git a/apps/web/workspace.mjs b/apps/web/workspace.mjs
+--- a/apps/web/workspace.mjs
++++ b/apps/web/workspace.mjs
+@@ -17,7 +17,8 @@
+ let composerControls;
+ let quietWorkspace;
+ let cardWorkspace;
+-let onboardingGuide, connections, chatTools;
++let onboardingGuide, connections, chatTools, sessionFeatures;
++let configurationSerial = 0, configurationRetryAt = 0, configurationNeedsRetry = false, configurationFlight = null;
+ const $ = selector => document.querySelector(selector);
+ const state = { user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
+ let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
+@@ -108,6 +109,7 @@
+   });
+ }
+ let pendingAuthAttempt = null;
++let bootNeedsRetry = false;
+ function beginAuthAttempt() {
+   pendingAuthAttempt?.stop('superseded');
+   pendingAuthAttempt?.finish();
+@@ -116,9 +118,11 @@
+   const interrupted = new Promise((_, reject) => { rejectStopped = reject; });
+   const attempt = {
+     reason: '',
++    signal: controller.signal,
+     owns: () => pendingAuthAttempt === attempt && state.epoch === epoch,
+     current: () => attempt.owns() && !controller.signal.aborted,
+     request: (path, options = {}) => Promise.race([api.request(path, { ...options, signal: controller.signal }), interrupted]),
++    wait: promise => Promise.race([promise, interrupted]),
+     stop(reason) {
+       if (finished || attempt.reason) return;
+       attempt.reason = reason;
+@@ -135,14 +139,19 @@
+   return attempt;
+ }
+ function authGate(message = '', unavailable = false) {
++  bootNeedsRetry = false;
++  sessionFeatures?.controller.abort(); sessionFeatures = null;
++  configurationFlight?.controller.abort(); configurationFlight = null;
++  configurationNeedsRetry = false;
+   state.epoch++;
++  state.saving = false; state.sending = false; state.refreshing = false;
+   api.bindUser(null);
+   state.outboxFlushing?.controller?.abort();
+   clearInterval(refreshTimer); clearTimeout(searchTimer);
+   state.runTimers.forEach(clearTimeout); state.runTimers.clear();
+   clearSelectedFiles(); discardVoice();
+   state.user = null; state.records = []; state.messages = []; state.contexts = []; state.queued = [];
+-  state.captureMutation = null; state.messageMutation = null;
++  state.captureMutation = null; state.messageMutation = null; state.toolRuns = [];
+   onboardingGuide?.dispose(); onboardingGuide = null;
+   connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
+   pendingAuthAttempt?.stop('superseded'); pendingAuthAttempt?.finish();
+@@ -153,6 +162,9 @@
+   if ($('#accountDialog').open) $('#accountDialog').close();
+   $('#dialogBody').replaceChildren();
+   document.body.classList.remove('conversation-open');
++  if (!state.config.auth && !state.config.providers) {
++    bootRecovery('Connecting to sign-in…'); boot(); return;
++  }
+   const providers = providersMarkup();
+   const emailAvailable = authProviderEnabled('email');
+   const sharedProviders = sharedSignInMarkup(emailAvailable);
+@@ -262,8 +274,21 @@
+     }
+   };
+ }
++// Public capabilities use a separate transport: binding a verified account
++// must not invalidate this response, and no account data is cached here.
++function configurationRequest(signal) {
++  const controller = new AbortController();
++  const abort = () => controller.abort();
++  if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, { once: true });
++  const deadline = setTimeout(abort, 20_000);
++  return new TormieAPI().request('/config', { signal: controller.signal })
++    .finally(() => { clearTimeout(deadline); signal?.removeEventListener('abort', abort); });
++}
+ async function boot() {
+   const attempt = beginAuthAttempt(), application = $('#application');
++  const configVersion = ++configurationSerial;
++  let configuration;
++  bootNeedsRetry = false;
+   if (application.classList.contains('app-loading')) {
+     application.removeAttribute('role');
+     application.innerHTML = '<span role="status">Opening Tormie…</span><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">Cancel</button>';
+@@ -273,64 +298,161 @@
+   if (retry) { retry.disabled = true; retry.textContent = 'Connecting…'; retry.parentElement.setAttribute('aria-busy', 'true'); }
+   if (cancel) { cancel.hidden = false; cancel.onclick = () => attempt.stop('cancelled'); }
+   try {
+-    const config = await attempt.request('/config');
++    let loadedConfig;
++    configuration = configurationRequest(attempt.signal).then(value => {
++      loadedConfig = value; return { value };
++    }, error => ({ error }));
++    const result = await attempt.request('/auth/session');
++    if (!(result.user || result.account)) {
++      const outcome = await attempt.wait(configuration);
++      if (outcome.error) throw outcome.error;
++    }
+     if (!attempt.current()) return;
+-    const result = await attempt.request('/auth/session');
+-    if (!attempt.current()) return;
+-    state.config = config;
++    state.config = loadedConfig || {};
+     application.removeAttribute('aria-busy');
+     attempt.finish();
+-    if (result.user || result.account) await openSession(result);
+-    else authGate();
++    if (result.user || result.account) {
++      const opening = openSession(result), epoch = state.epoch, owner = state.user?.id;
++      configuration.then(outcome => {
++        if (configVersion !== configurationSerial || state.epoch !== epoch || state.user?.id !== owner) return;
++        if (outcome.value) {
++          state.config = outcome.value; configurationNeedsRetry = false;
++          hydrateSessionFeatures(sessionFeatures);
++        } else {
++          configurationNeedsRetry = true; configurationRetryAt = Date.now() + 30_000;
++        }
++      });
++      await opening;
++    } else authGate();
+   } catch (error) {
+     if (!attempt.owns()) return;
+     application.removeAttribute('aria-busy');
++    if (error.status === 401 && configuration) {
++      // A confirmed missing session still needs real provider configuration.
++      // A pending config must not start a sign-in/reboot loop.
++      const outcome = await attempt.wait(configuration).catch(problem => ({ error: problem }));
++      if (!attempt.current()) return;
++      if (outcome.value) state.config = outcome.value;
++      attempt.finish();
++      if (outcome.error) bootRecovery('Sign-in could not be reached. Your queued originals remain on this device. Try again.');
++      else authGate();
++      return;
++    }
+     attempt.finish();
+     if (error.name === 'AbortError') {
+-      authGate(attempt.reason === 'timeout' ? 'Tormie did not respond in time. Opening your session was not confirmed. Try again.' : 'Opening Tormie was stopped. Try again when you’re ready.', true);
++      bootRecovery(attempt.reason === 'timeout' ? 'Tormie did not respond in time. Opening your session was not confirmed. Try again.' : 'Opening Tormie was stopped. Try again when you’re ready.');
+       return;
+     }
+-    if (error.status === 401) authGate();
+-    else authGate(navigator.onLine ? 'Tormie could not be reached. Try again when you’re ready.' : 'You are offline. Queued notes and messages remain on this device. Reconnect, then sign in to sync them.', true);
++    bootRecovery(navigator.onLine ? 'Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.' : 'You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.');
+   } finally { attempt.finish(); }
++}
++function bootRecovery(message) {
++  bootNeedsRetry = true;
++  const application = $('#application');
++  application.className = 'app-loading'; application.removeAttribute('aria-busy');
++  application.innerHTML = `<main><p role="alert">${esc(message)}</p><button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button></main>`;
++  $('#retryBoot').onclick = boot;
++}
++function featuresCurrent(features) {
++  return features && sessionFeatures === features && state.epoch === features.epoch && state.user?.id === features.owner;
++}
++function retrySessionConfiguration() {
++  if (!state.user || !configurationNeedsRetry || configurationFlight || Date.now() < configurationRetryAt) return;
++  const features = sessionFeatures, version = ++configurationSerial;
++  const flight = { controller: new AbortController() }; configurationFlight = flight;
++  configurationRequest(flight.controller.signal).then(value => {
++    if (!featuresCurrent(features) || version !== configurationSerial) return;
++    state.config = value; configurationNeedsRetry = false; hydrateSessionFeatures(features);
++  }, () => {
++    if (featuresCurrent(features) && version === configurationSerial) configurationRetryAt = Date.now() + 30_000;
++  }).finally(() => { if (configurationFlight === flight) configurationFlight = null; });
++}
++function hydrateSessionFeatures(features) {
++  if (!featuresCurrent(features) || !features.ready) return;
++  const isCurrent = () => featuresCurrent(features);
++  const label = $('#aiAvailability'); if (label) label.hidden = !!state.config.capabilities?.ai;
++  composerControls?.update();
++  if (state.config.capabilities?.chat_tools && !chatTools) {
++    chatTools = createChatTools({ root: $('#chatToolEvents'), request, isCurrent, onRun: run => watchRun(run) });
++    chatTools.replace(state.toolRuns || []);
++  }
++  if (state.config.capabilities?.mcp_connections && !connections) connections = createConnections({ request, dialog, getDialogRevision: () => dialogRevision, isCurrent });
++  if (state.onboarding && !onboardingGuide) {
++    onboardingGuide = mountOnboarding({ root: $('#application'), progress: state.onboarding, request, isCurrent, initialFocus: false,
++      onProgress: progress => { state.onboarding = progress; if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || progress.status === 'active'; },
++      onView: view => { workspaceLayout?.setView(view, { focus: false }); quietWorkspace?.update(); cardWorkspace?.update(); },
++      onSaved: () => loadRecords(),
++      onMedia: kind => { workspaceLayout?.setView('records'); quietWorkspace?.update(); cardWorkspace?.update(); $('#askAfterSave').checked = false; if (kind === 'voice') recordVoice(); else $('#attachmentInput').click(); },
++      onConnections: connections ? () => connections.open() : null
++    });
++    // A record acknowledged before this optional guide finished loading still
++    // advances the existing first-record flow, without creating another record.
++    const firstSavedRecordID = features.firstSavedRecordID;
++    features.firstSavedRecordID = null;
++    if (firstSavedRecordID && featuresCurrent(features)) void onboardingGuide.recordSaved(firstSavedRecordID);
++    // Optional first-use guidance may choose its initial surface only before
++    // the person has interacted; retained account preferences and drafts win.
++    if (state.onboarding.status === 'active' && !features.interacted && !features.hadLayoutPreference && !$('#captureInput')?.value && !$('#chatInput')?.value && !state.contexts.length && !selectedMedia.length && !voiceBlob) {
++      workspaceLayout?.setView('chat', { focus: false }); quietWorkspace?.update(); cardWorkspace?.update();
++    }
++  }
++  if (state.config.capabilities?.onboarding && !state.onboarding && !features.onboardingFlight) loadLateOnboarding(features);
++}
++async function loadLateOnboarding(features) {
++  if (!featuresCurrent(features) || !features.ready || features.onboardingFlight) return;
++  const controller = new AbortController(), abort = () => controller.abort();
++  features.controller.signal.addEventListener('abort', abort, { once: true });
++  const deadline = setTimeout(abort, 20_000), flight = {}; features.onboardingFlight = flight;
++  try {
++    const response = await request('/onboarding', { signal: controller.signal });
++    if (!featuresCurrent(features)) return;
++    state.onboarding = response.onboarding;
++    $('#onboardingEntryError')?.remove();
++    hydrateSessionFeatures(features);
++  } catch (error) {
++    if (!featuresCurrent(features)) return;
++    let feedback = $('#onboardingEntryError');
++    if (!feedback) { feedback = document.createElement('div'); feedback.id = 'onboardingEntryError'; feedback.className = 'inline-error'; feedback.setAttribute('role', 'alert'); $('.workspace-alerts').append(feedback); }
++    feedback.innerHTML = '<p>Getting started could not be loaded. Your workspace is still open.</p><button type="button" class="quiet-button">Try getting started again</button>';
++    feedback.querySelector('button').onclick = () => loadLateOnboarding(features);
++  } finally {
++    clearTimeout(deadline); features.controller.signal.removeEventListener('abort', abort);
++    if (features.onboardingFlight === flight) features.onboardingFlight = null;
++  }
+ }
+ async function openSession(result) {
+   state.outboxFlushing?.controller?.abort();
+   clearInterval(refreshTimer);
++  sessionFeatures?.controller.abort();
++  configurationFlight?.controller.abort(); configurationFlight = null;
+   state.epoch++;
+   const epoch = state.epoch;
++  state.saving = false; state.sending = false; state.refreshing = false;
+   onboardingGuide?.dispose(); onboardingGuide = null;
+   connections?.dispose(); connections = null; chatTools?.dispose(); chatTools = null;
+   state.user = result.user || result.account;
++  state.sessionVerifiedAt = Date.now();
+   if (!state.user) { await boot(); return; }
+   api.bindUser(state.user.id);
++  let hadLayoutPreference = false;
++  try { hadLayoutPreference = !!JSON.parse(sessionStorage.getItem('tormie:workspace-layout:v1:' + encodeURIComponent(state.user.id)))?.view; } catch { /* Optional account layout storage. */ }
++  const features = { epoch, owner: state.user.id, controller: new AbortController(), ready: false, interacted: false, hadLayoutPreference, onboardingFlight: null, firstSavedRecordID: null };
++  sessionFeatures = features;
++  state.toolRuns = [];
+   clearSelectedFiles(); discardVoice();
+   state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
+   state.onboarding = null;
+-  if (state.config.capabilities?.onboarding) {
+-    $('#application').className = 'app-loading';
+-    $('#application').innerHTML = '<p role="status">Opening your workspace…</p>';
+-    try { const response = await request('/onboarding', { signal: AbortSignal.timeout(20_000) }); if (epoch !== state.epoch) return; state.onboarding = response.onboarding; }
+-    catch (error) {
+-      if (epoch !== state.epoch) return;
+-      $('#application').innerHTML = '<p role="alert">Your workspace entry could not be loaded.</p><button type="button" id="retryOnboardingEntry" class="solid-button">Try again</button>';
+-      $('#retryOnboardingEntry').onclick = () => openSession(result);
+-      return;
+-    }
+-  }
++  // Guide progress is optional account context. A slow or unavailable guide
++  // cannot block verified records, conversation or this session's drafts.
+   if (epoch !== state.epoch) return;
+   shell();
+   enhanceWorkspace();
+-  const isCurrent = () => epoch === state.epoch && !!state.user;
+-  if (state.config.capabilities?.chat_tools) chatTools = createChatTools({ root: $('#chatToolEvents'), request, isCurrent, onRun: run => watchRun(run) });
+-  if (state.config.capabilities?.mcp_connections) connections = createConnections({ request, dialog, getDialogRevision: () => dialogRevision, isCurrent });
+-  if (state.onboarding) onboardingGuide = mountOnboarding({ root: $('#application'), progress: state.onboarding, request, isCurrent,
+-    onProgress: progress => { state.onboarding = progress; if ($('.companion-empty')) $('.companion-empty').hidden = !!state.contexts.length || progress.status === 'active'; },
+-    onView: view => { workspaceLayout?.setView(view, { focus: false }); quietWorkspace?.update(); cardWorkspace?.update(); },
+-    onSaved: () => loadRecords(),
+-    onMedia: kind => { workspaceLayout?.setView('records'); quietWorkspace?.update(); cardWorkspace?.update(); $('#askAfterSave').checked = false; if (kind === 'voice') recordVoice(); else $('#attachmentInput').click(); },
+-    onConnections: connections ? () => connections.open() : null
+-  });
++  features.ready = true;
++  const noteInteraction = () => { if (featuresCurrent(features)) features.interacted = true; };
++  $('#application').addEventListener('pointerdown', noteInteraction, { signal: features.controller.signal });
++  $('#application').addEventListener('keydown', noteInteraction, { signal: features.controller.signal });
++  $('#application').addEventListener('input', noteInteraction, { signal: features.controller.signal });
++  hydrateSessionFeatures(features);
+   await Promise.all([loadRecords(), loadMessages()]);
+   await refreshOutbox();
+   await flushOutbox();
+@@ -388,7 +510,7 @@
+       <section class="capture" aria-label="Capture a record"><form id="captureForm"><label class="visually-hidden" for="captureInput">Record text</label><textarea id="captureInput" placeholder="Leave a thought…" rows="1" maxlength="100000"></textarea><div id="voicePreview" hidden></div><div id="attachmentPreview" class="attachment-preview" hidden></div><input id="attachmentInput" type="file" multiple hidden><div class="capture-controls"><tormie-companion id="liveCaptureCompanion" state="idle"></tormie-companion><button id="voiceButton" class="quiet-button" type="button">Record voice</button><button id="addFiles" class="quiet-button" type="button">Add files</button><label class="ask-option"><input id="askAfterSave" type="checkbox" checked> Brief response to text</label><button id="saveCapture" class="solid-button" type="submit">Save</button></div><div id="captureStatus" class="capture-note" role="status"></div></form></section>
+     </section>
+     <div id="splitter" class="connected-divider" role="separator" tabindex="0" aria-label="Resize records and conversation" aria-orientation="vertical" aria-controls="recordsPane conversationPane" aria-valuemin="40" aria-valuemax="76" aria-valuenow="61" hidden></div>
+-    <aside id="conversationPane" class="companion-pane" aria-label="Conversation" hidden><div class="companion-heading"><div class="companion-identity"><div><h2>With Tormie</h2>${state.config.capabilities?.ai ? '' : '<span class="secondary">AI replies unavailable · messages still save</span>'}</div></div><button id="closeConversation" class="quiet-button" aria-label="Close conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
++    <aside id="conversationPane" class="companion-pane" aria-label="Conversation" hidden><div class="companion-heading"><div class="companion-identity"><div><h2>With Tormie</h2><span id="aiAvailability" class="secondary" ${state.config.capabilities?.ai ? 'hidden' : ''}>AI replies unavailable · messages still save</span></div></div><button id="closeConversation" class="quiet-button" aria-label="Close conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+       <div id="messageScroller" class="message-scroller"><div id="messagePageControls" class="page-controls"></div><div id="messagesError" class="inline-error" role="alert" hidden></div><div id="messageList"></div><div id="chatToolEvents" aria-label="Connected service activity"></div></div>
+       <form id="messageForm" class="chat-input-wrap"><div id="contextTray" class="context-tray" hidden></div><div class="chat-input"><label class="visually-hidden" for="chatInput">Conversation input</label><textarea id="chatInput" placeholder="Talk with Tormie…" rows="1" maxlength="30000"></textarea><div class="chat-input-bottom"><div class="companion-input-cue"><tormie-companion id="liveConversationCompanion" state="idle"></tormie-companion><div id="chatStatus" role="status"></div></div><button id="sendButton" class="solid-button" type="submit">Send</button></div></div></form>
+     </aside>
+@@ -407,13 +529,18 @@
+     if (event.isComposing || event.keyCode === 229) return;
+     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); id === 'captureInput' ? saveCapture() : sendMessage(); }
+   });
+-  workspaceLayout = mountWorkspaceLayout({ root: $('#application'), ...(state.config.capabilities?.onboarding ? { accountID: state.user.id, initialView: state.onboarding?.status === 'active' ? 'chat' : 'records', entryView: new URLSearchParams(location.search).get('view') === 'chat' ? 'chat' : null } : {}) });
++  workspaceLayout = mountWorkspaceLayout({ root: $('#application'), accountID: state.user.id, initialView: state.onboarding?.status === 'active' ? 'chat' : 'records', entryView: new URLSearchParams(location.search).get('view') === 'chat' ? 'chat' : null });
+   setStatus();
+ }
+ function toggleConversation(open) { workspaceLayout?.openConversation(open); quietWorkspace?.update(); cardWorkspace?.update(); }
+ async function request(path, options) {
+   const epoch = state.epoch;
+-  try { const result = await api.request(path, options); if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.'); return result; }
++  try {
++    const result = await api.request(path, options);
++    if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.');
++    if (path === '/auth/session' && state.user && (result.user || result.account)?.id !== state.user.id) throw new APIError('Your session ended. Sign in to continue.', 401);
++    return result;
++  }
+   catch (error) {
+     if ((error.status === 401 || (error.status === 409 && ['user_context_required', 'user_context_mismatch'].includes(error.code))) && state.user && epoch === state.epoch) {
+       clearInterval(refreshTimer);
+@@ -602,7 +729,7 @@
+   try {
+     const params = new URLSearchParams({ limit: '50' }); if (cursor) params.set('cursor', cursor);
+     const result = await request('/messages?' + params); if (!state.user || generation !== state.messageRequest) return;
+-    if (Array.isArray(result.runs)) chatTools?.replace(result.runs);
++    if (Array.isArray(result.runs)) { state.toolRuns = result.runs; chatTools?.replace(result.runs); }
+     const incoming = list(result).slice(-50);
+     const changed = state.messageCursor !== cursor || JSON.stringify(state.messages) !== JSON.stringify(incoming);
+     const nextCursor = result.next_cursor || null;
+@@ -725,6 +852,7 @@
+ }
+ function watchRun(run, attempts = 0, origin = {}) {
+   if (!run || !state.user) return;
++  state.toolRuns = [...(state.toolRuns || []).filter(item => item.id !== run.id), run].slice(-50);
+   chatTools?.update(run);
+   const feedback = origin.kind === 'capture';
+   function status(message, viewResponse = false) {
+@@ -759,10 +887,21 @@
+   refreshTimer = setInterval(() => refresh({ silent: true }), 1500);
+ }
+ async function refresh({ silent = false } = {}) {
+-  if (!state.user || !navigator.onLine || document.visibilityState !== 'visible' || state.busy || state.messageLoading || state.refreshing || state.saving || state.sending || state.transcribing || cardWorkspace?.menuOpen || $('#accountDialog').open) return;
++  if (!state.user || !navigator.onLine || document.visibilityState !== 'visible') return;
++  retrySessionConfiguration();
++  if (state.busy || state.messageLoading || state.refreshing || state.saving || state.sending || state.transcribing || cardWorkspace?.menuOpen || $('#accountDialog').open) return;
++  const epoch = state.epoch;
+   state.refreshing = true;
+-  try { await flushOutbox(); if (state.user) await Promise.all([loadRecords(state.cursor, { silent }), loadMessages()]); }
+-  finally { state.refreshing = false; }
++  try {
++    if (Date.now() - state.sessionVerifiedAt >= 86400000) {
++      await request('/auth/session', { headers: { 'X-Tormie-User-ID': state.user.id } });
++      if (epoch !== state.epoch || !state.user) return;
++      state.sessionVerifiedAt = Date.now();
++    }
++    await flushOutbox();
++    if (state.user && epoch === state.epoch) await Promise.all([loadRecords(state.cursor, { silent }), loadMessages()]);
++  } catch (error) { if (state.user && epoch === state.epoch) setStatus(error.message); }
++  finally { if (epoch === state.epoch) state.refreshing = false; }
+ }
+ async function refreshOutbox() {
+   if (!state.user) return;
+@@ -802,7 +941,11 @@
+           const result = await request(item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: waiting.body, idempotencyKey: item.key, signal: flight.controller.signal, expectedUserID: owner });
+           if ((item.kind === 'record' ? result.record?.id : result.message?.id) !== item.id) throw new APIError('The service did not confirm this queued item. Its device original is retained.', 502, 'sync_ack_invalid');
+           accountAcknowledged = true;
+-          if (item.kind === 'record') { recordsChanged = true; onboardingGuide?.recordSaved(item.id); } else messagesChanged = true;
++          if (item.kind === 'record') {
++            recordsChanged = true;
++            if (onboardingGuide) void onboardingGuide.recordSaved(item.id);
++            else if (featuresCurrent(sessionFeatures) && sessionFeatures.owner === owner && sessionFeatures.epoch === epoch) sessionFeatures.firstSavedRecordID ||= item.id;
++          } else messagesChanged = true;
+           waiting = await outbox.acknowledge(owner, item.id);
+           if (item.id === state.lastCapturedId && $('#captureStatus')) $('#captureStatus').textContent = 'Saved to your account.' + ($('#captureInput').value ? ' Your newer words are still a draft.' : '');
+           if (item.id === state.lastMessageId && $('#chatStatus')) $('#chatStatus').textContent = 'Message saved to your account.';
+@@ -1002,8 +1145,8 @@
+   dialog('Connection details', `<div class="dialog-row"><span>Storage</span><span class="muted">Tormie account service</span></div><div class="dialog-row"><span>Account record cache</span><span class="muted">Not used</span></div><div class="dialog-row"><span>Explicitly saved offline notes, messages and media</span><span class="muted">Device outbox · pending account sync</span></div><div class="dialog-row"><span>Unsaved drafts and unqueued originals</span><span class="muted">Open tab only</span></div><p class="dialog-note">An account save is confirmed only after the service acknowledges it. Queued items use separate device storage until then. Cross-device updates need a connection. Timing measurements contain operation names and durations only.</p>${timings.map(item => `<div class="dialog-row"><span>${esc(item.operation)}</span><span class="muted">${item.durationMs} ms</span></div>`).join('')}`);
+ }
+ window.addEventListener('offline', () => { startPolling(); setStatus(); });
+-window.addEventListener('online', () => { startPolling(); setStatus(); refresh({ silent: true }); });
+-document.addEventListener('visibilitychange', () => { startPolling(); if (document.visibilityState === 'visible') refresh({ silent: true }); });
++window.addEventListener('online', () => { if (bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } configurationRetryAt = 0; startPolling(); setStatus(); refresh({ silent: true }); });
++document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } startPolling(); if (document.visibilityState === 'visible') { configurationRetryAt = 0; refresh({ silent: true }); } });
+ window.addEventListener('beforeunload', event => {
+   if ($('#captureInput')?.value || $('#chatInput')?.value || selectedMedia.length || voiceBlob || mediaRecorder?.state === 'recording' || state.saving || state.sending) { event.preventDefault(); event.returnValue = ''; }
+ });
+diff --git a/design/workspace-auth.css b/design/workspace-auth.css
+--- a/design/workspace-auth.css
++++ b/design/workspace-auth.css
+@@ -45,6 +45,7 @@
+ .auth-screen #cancelAuth { margin-top: -7px; }
+ .auth-service-feedback .auth-cancel { display: flex; margin: 4px auto 0; }
+ .app-loading .auth-cancel { display: inline-flex; margin-left: 16px; }
++.app-loading #retryBoot { min-height: 44px; min-width: 88px; padding-inline: 16px; }
+ .auth-feedback { display: grid; grid-template-rows: 0fr; margin-block: -7px; transition: grid-template-rows 180ms ease, margin 180ms ease; }
+ .auth-feedback > div { min-height: 0; overflow: hidden; }
+ .auth-feedback[data-visible="true"] { grid-template-rows: 1fr; margin-block: 0; }
+diff --git a/tests/web/auth-refinement.test.cjs b/tests/web/auth-refinement.test.cjs
+--- a/tests/web/auth-refinement.test.cjs
++++ b/tests/web/auth-refinement.test.cjs
+@@ -154,15 +154,19 @@
+ });
+ 
+ test('account linking retains explicit link intent and filters unconfigured choices', async t => {
+-  const { page } = await workspace(t, { count: 0 });
++  const { page, user } = await workspace(t, { count: 0 });
+   await page.route('**/api/v1/config', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { providers: ['email', 'google'] }, capabilities: {} }) }));
+   await page.reload();
+   await page.getByRole('button', { name: 'Open account', exact: true }).click();
+   await page.locator('#accountDetails summary').click();
+   assert.equal(await page.locator('#accountDetails [data-provider]').count(), 1);
+-  await page.route('**/api/v1/auth/google/start?link=true', route => route.fulfill({ contentType: 'text/html', body: '<p>Synthetic explicit link entrance</p>' }));
++  const origin = new URL(page.url()).origin;
++  const intendedLink = url => url.origin === origin && url.pathname === '/api/v1/auth/google/start'
++    && url.searchParams.get('link') === 'true' && url.searchParams.get('owner') === user.id
++    && [...url.searchParams].length === 2;
++  await page.route(intendedLink, route => route.fulfill({ contentType: 'text/html', body: '<p>Synthetic explicit link entrance</p>' }));
+   await page.getByRole('button', { name: 'Link Google', exact: true }).click();
+-  await page.waitForURL('**/api/v1/auth/google/start?link=true');
++  await page.waitForURL(intendedLink);
+ });
+ 
+ test('registration confirmation is a status and returns to sign-in without clearing details', async t => {
+diff --git a/tests/web/chat-tools-integration.test.cjs b/tests/web/chat-tools-integration.test.cjs
+--- a/tests/web/chat-tools-integration.test.cjs
++++ b/tests/web/chat-tools-integration.test.cjs
+@@ -6,12 +6,13 @@
+ const {resolve}=require('node:path');
+ 
+ test('real chat discovers a local MCP tool and resumes only after visible consent',async t=>{
+- const {chatToolsFixture}=await import('../../apps/ios/Tests/chat-tools-fixture.mjs');const fixture=await chatToolsFixture();
+- const browser=await chromium.launch({headless:true});t.after(async()=>{await browser.close();await fixture.close()});
++ const {chatToolsFixture}=await import('./helpers/chat-tools-fixture.mjs');const fixture=await chatToolsFixture();let browser;
++ t.after(async()=>{try{await browser?.close();}finally{await fixture.close()}});
++ browser=await chromium.launch({headless:true});
+  const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
+  const signed=await context.request.post(fixture.origin+'/api/v1/auth/email/register',{data:{email:'synthetic-live-chat@example.invalid',password:'synthetic-password',client:'web'}});assert.equal(signed.status(),201);
+  const user=(await signed.json()).user;
+- const connected=await context.request.post(fixture.origin+'/api/v1/agents/tormie/connections',{data:{name:'Synthetic counter',url:fixture.remoteURL,auth:{type:'none'}},headers:{'Idempotency-Key':randomUUID()}});assert.equal(connected.status(),201);
++ const connected=await context.request.post(fixture.origin+'/api/v1/agents/tormie/connections',{data:{name:'Synthetic counter',url:fixture.remoteURL,auth:{type:'none'}},headers:{'Idempotency-Key':randomUUID(),'X-Tormie-User-ID':user.id}});assert.equal(connected.status(),201);
+  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(fixture.origin+'/?view=chat');await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+  await page.locator('#chatInput').fill('Add seven to the synthetic counter.');
+diff --git a/tests/web/helpers/chat-tools-fixture.mjs b/tests/web/helpers/chat-tools-fixture.mjs
+new file mode 100644
+--- /dev/null
++++ b/tests/web/helpers/chat-tools-fixture.mjs
+@@ -0,0 +1,100 @@
++import { createServer } from 'node:http';
++import { mkdtemp, rm } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { randomUUID } from 'node:crypto';
++import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
++import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
++import { z } from 'zod';
++import { createApplication } from '../../../server/http.mjs';
++import { configuration } from '../../../server/config.mjs';
++import { createPreviewServer } from '../../../scripts/serve.mjs';
++
++// Shared Web acceptance fixture, reconstructed from the resident connection and
++// RunService fixtures. The real application, SQLite store, connection client and
++// preview routes run here; the model is deterministic and MCP stays loopback.
++// Never load a workspace .env or borrow the owner's service/session/storage.
++export async function chatToolsFixture() {
++  const directory = await mkdtemp(join(tmpdir(), 'tormie-web-chat-tools-'));
++  let app, preview, remoteOrigin, closePromise;
++  let calls = 0, total = 0;
++  const providerURL = 'https://synthetic-chat-tools.invalid/v1/chat/completions';
++  const listen = server => new Promise((resolve, reject) => {
++    const failed = error => { server.removeListener('listening', ready); reject(error); };
++    const ready = () => { server.removeListener('error', failed); resolve(`http://127.0.0.1:${server.address().port}`); };
++    server.once('error', failed); server.once('listening', ready); server.listen(0, '127.0.0.1');
++  });
++  const remote = createServer(async (request, response) => {
++    if (request.url !== '/mcp') { response.writeHead(404).end(); return; }
++    if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }).end(); return; }
++    const mcp = new McpServer({ name: 'synthetic-counter', version: '1.0.0' });
++    mcp.registerTool('add', {
++      description: 'Add an integer to the synthetic counter.',
++      inputSchema: { amount: z.number().int().min(1).max(100) }
++    }, async ({ amount }) => {
++      calls++; total += amount;
++      return { content: [{ type: 'text', text: JSON.stringify({ total }) }] };
++    });
++    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
++    response.once('close', () => { void transport.close().catch(() => {}); void mcp.close().catch(() => {}); });
++    try { await mcp.connect(transport); await transport.handleRequest(request, response); }
++    catch { if (!response.headersSent) response.writeHead(500).end(); else response.destroy(); }
++  });
++  const closeServer = async server => {
++    if (!server?.listening) return;
++    server.closeAllConnections();
++    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
++  };
++  const close = () => closePromise ||= (async () => {
++    try { await app?.close(); }
++    finally {
++      try { await Promise.all([closeServer(preview), closeServer(remote)]); }
++      finally { await rm(directory, { recursive: true, force: true }); }
++    }
++  })();
++  try {
++    remoteOrigin = await listen(remote);
++    const fetchImpl = async (input, options = {}) => {
++      const url = new URL(input instanceof Request ? input.url : input);
++      if (url.href === providerURL) {
++        if (options.method !== 'POST') throw new Error('Synthetic model accepts only chat POSTs.');
++        const body = JSON.parse(String(options.body));
++        const results = body.messages.filter(message => message.role === 'tool');
++        let message;
++        if (!results.length) {
++          message = { content: null, tool_calls: [{ id: randomUUID(), type: 'function', function: {
++            name: 'search_tools', arguments: JSON.stringify({ query: 'synthetic counter add' })
++          } }] };
++        } else {
++          const latest = JSON.parse(results.at(-1).content);
++          if (latest.discovery_only) {
++            const tool = latest.tools.find(item => item.name !== 'search_tools');
++            if (!tool || !body.tools.some(item => item.function?.name === tool.name)) throw new Error('The synthetic counter was not discovered.');
++            message = { content: null, tool_calls: [{ id: randomUUID(), type: 'function', function: {
++              name: tool.name, arguments: JSON.stringify({ amount: 7 })
++            } }] };
++          } else if (latest.status === 'denied') {
++            message = { content: 'The synthetic request was declined; no tool was run.' };
++          } else if (latest.external_data === true && latest.status === 'complete') {
++            const result = latest.result?.content?.find(item => item.type === 'text');
++            if (JSON.parse(result?.text || '{}').total !== total) throw new Error('Synthetic tool acknowledgement did not match its result.');
++            message = { content: `The connected synthetic counter is now ${total}.` };
++          } else throw new Error('Unexpected synthetic tool result.');
++        }
++        return new Response(JSON.stringify({ choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] }), {
++          headers: { 'Content-Type': 'application/json' }
++        });
++      }
++      if (url.origin === remoteOrigin && url.pathname === '/mcp' && !url.search && !url.hash) return fetch(url, options);
++      throw new Error('The synthetic fixture refused a non-loopback external request.');
++    };
++    const config = configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'none' });
++    config.ai = { ...config.ai, enabled: true, provider: 'synthetic', base_url: 'https://synthetic-chat-tools.invalid/v1',
++      key: 'synthetic-only-provider-key', model: 'synthetic', input_budget: 36000, concurrency: 1, timeout_ms: 5000 };
++    config.connections = { timeout_ms: 2000, test_network: { allow_loopback: true } };
++    app = createApplication({ config, fetchImpl });
++    preview = createPreviewServer({ application: app });
++    const origin = await listen(preview);
++    return { origin, remoteURL: remoteOrigin + '/mcp', app, get calls() { return calls; }, close };
++  } catch (error) { await close(); throw error; }
++}
+diff --git a/tests/web/helpers/persistent-overlay.cjs b/tests/web/helpers/persistent-overlay.cjs
+new file mode 100644
+--- /dev/null
++++ b/tests/web/helpers/persistent-overlay.cjs
+@@ -0,0 +1,119 @@
++'use strict';
++const { before, after } = require('node:test');
++const assert = require('node:assert/strict');
++const { readFile, mkdir } = require('node:fs/promises');
++const path = require('node:path');
++const { randomUUID, createHash } = require('node:crypto');
++const { chromium, webkit } = require('playwright');
++
++// Browser transport acceptance only. Fixtures are synthetic and never contact an AI provider.
++let server, browser, baseURL;
++const sourceRoot = process.env.TORMIE_WEB_SOURCE_ROOT || path.resolve(__dirname, '../../..');
++const artifacts = process.env.TORMIE_WEB_TEST_ARTIFACTS || path.resolve(__dirname, '../../../.local/web-tests');
++before(async () => {
++  const { createPreviewServer } = await import(require('node:url').pathToFileURL(path.join(sourceRoot, 'scripts/serve.mjs')).href);
++  server = createPreviewServer();
++  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
++  baseURL = `http://127.0.0.1:${server.address().port}`;
++  browser = await (process.env.TORMIE_TEST_BROWSER === 'webkit' ? webkit : chromium).launch({ headless: true, ...(process.env.TORMIE_TEST_BROWSER === 'webkit' ? {} : { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] }) });
++  await mkdir(artifacts, { recursive: true });
++});
++after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)); });
++
++async function workspace(t, { signedIn = true, count = 12, ai = true, voice = true, timezoneId = 'Asia/Singapore', viewport = { width: 1440, height: 960 } } = {}) {
++  // Route-backed fixtures must stay synthetic after reload; real worker/offline
++  // behavior is covered separately against the actual local application.
++  const context = await browser.newContext({ viewport, timezoneId, serviceWorkers: 'block' });
++  t.after(() => context.close());
++  const page = await context.newPage();
++  page.setDefaultTimeout(8000);
++  const scriptErrors = [];
++  page.on('pageerror', error => scriptErrors.push(error.message));
++  t.after(() => assert.deepEqual(scriptErrors, []));
++  const user = { id: randomUUID(), email: 'synthetic@example.test', providers: ['email'] };
++  const records = Array.from({ length: count }, (_, index) => ({ id: randomUUID(), user_id: user.id, text: `Synthetic imported note ${index + 1}.`, kind: 'text', captured_at: new Date(Date.UTC(2026, 9, 30, 12) - index * 60000).toISOString(), created_at: '2026-10-30T12:00:00Z', version: 1, assets: [], tags: [], meta: { source: 'flomo' } }));
++  const messages = [], uploads = [], calls = [], versions = new Map(), mutations = new Map(), uploadBytes = new Map();
++  let onboarding = { status: 'active', step: 'welcome', version: 1, first_record_id: null };
++  const externalRequests = [];
++  await context.route('**/*', route => {
++    if (new URL(route.request().url()).origin !== baseURL) { externalRequests.push(new URL(route.request().url()).origin); return route.abort('blockedbyclient'); }
++    return route.fallback();
++  });
++  t.after(() => assert.deepEqual(externalRequests, [], 'Synthetic transport must never contact another service'));
++  let failSave = false, ambiguousSave = false, failTranscription = false;
++  const fixture = { page, context, records, messages, uploads, uploadBytes, calls, user,
++    failNextSave() { failSave = true; }, ambiguousNextSave() { ambiguousSave = true; }, failNextTranscription() { failTranscription = true; } };
++  // Fixed module files are intercepted only to keep this test independent of server packaging.
++  for (const file of ['boot.js', 'api.mjs', 'workspace.mjs']) await context.route('**/' + file, async route => route.fulfill({ contentType: 'text/javascript', body: await readFile(path.join(sourceRoot, 'apps/web', file), 'utf8') }));
++  await context.route('**/api/v1/**', async route => {
++    const request = route.request(), url = new URL(request.url()), endpoint = url.pathname.replace('/api/v1', '');
++    const method = request.method();
++    let body; try { body = request.postDataJSON(); } catch {}
++    calls.push({ endpoint, method, body, key: request.headers()['idempotency-key'], headers: request.headers() });
++    const reply = (data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
++    if (endpoint === '/config') return reply({ auth: { mode: 'server', providers: { email: true, google: false, apple: false } }, capabilities: { ai, voice, sync: true } });
++    if (endpoint === '/auth/session') return reply({ user: signedIn ? user : null });
++    if (endpoint === '/auth/email/login' || endpoint === '/auth/email/register') { signedIn = true; return reply({ user }); }
++    if (endpoint === '/auth/logout') { signedIn = false; return reply({ ok: true }); }
++    if (!signedIn) return reply({ error: { message: 'Sign in to continue.' } }, 401);
++    if (endpoint === '/onboarding') {
++      if (method === 'PUT') onboarding = { ...onboarding, ...body, version: onboarding.version + 1 };
++      return reply({ onboarding });
++    }
++    if (endpoint === '/agents/tormie/connections') return reply({ connections: [] });
++    if (endpoint === '/agents/tormie/connection-presets') return reply({ presets: [] });
++    if (endpoint === '/auth/email/password') return reply({ ok: true });
++    if (/^\/assets\/[0-9a-f-]+$/.test(endpoint) && method === 'GET') {
++      const asset = uploads.find(item => item.id === endpoint.split('/')[2]);
++      if (asset) return route.fulfill({ contentType: asset.mime_type, headers: { 'Content-Disposition': 'attachment; filename="synthetic-voice.webm"' }, body: uploadBytes.get(asset.id) });
++    }
++    if (endpoint === '/assets' && method === 'GET') {
++      const unattached = uploads.filter(asset => !records.some(record => (record.assets || []).some(item => (typeof item === 'string' ? item : item.id) === asset.id)));
++      const cursor = url.searchParams.get('cursor'), start = cursor ? unattached.findIndex(item => item.id === cursor) + 1 : 0, limit = Math.min(50, Number(url.searchParams.get('limit') || 50));
++      const page = unattached.slice(start, start + limit);
++      return reply({ assets: page, next_cursor: unattached.length > start + limit ? page.at(-1).id : null });
++    }
++    if ((endpoint === '/assets' || endpoint === '/voice/transcribe') && method === 'POST') {
++      const bytes = request.postDataBuffer();
++      const asset = { id: randomUUID(), mime_type: request.headers()['content-type'].split(';')[0], filename: 'synthetic-voice.webm', size_bytes: bytes?.length || 0, sha256: createHash('sha256').update(bytes || '').digest('hex'), created_at: '2026-10-30T12:00:00Z' };
++      uploads.push(asset);
++      uploadBytes.set(asset.id, bytes);
++      if (endpoint === '/voice/transcribe' && failTranscription) { failTranscription = false; return reply({ error: { code: 'transcription_failed', message: 'The original audio is saved. Transcription did not complete.' }, asset: { ...asset, path: '/synthetic-private-storage/sentinel', private_payload: 'DO_NOT_RETAIN' } }, 502); }
++      return reply({ asset, ...(endpoint === '/voice/transcribe' ? { transcript: { text: 'Synthetic derived transcript.', derived: true, provider: 'fixture' } } : {}) });
++    }
++    if (endpoint === '/records' && method === 'GET') {
++      const filtered = records.filter(record => record.text.toLowerCase().includes((url.searchParams.get('q') || '').toLowerCase()));
++      const start = Number(url.searchParams.get('cursor') || 0), limit = Number(url.searchParams.get('limit') || 50);
++      return reply({ records: filtered.slice(start, start + limit), total: filtered.length, next_cursor: start + limit < filtered.length ? String(start + limit) : null });
++    }
++    if (endpoint === '/records' && method === 'POST') {
++      if (failSave) { failSave = false; return route.abort('failed'); }
++      if (!mutations.has(request.headers()['idempotency-key'])) {
++        const record = { ...body, user_id: user.id, version: 1, created_at: new Date().toISOString(), captured_at: new Date().toISOString() };
++        records.unshift(record); mutations.set(request.headers()['idempotency-key'], record);
++      }
++      if (ambiguousSave) { ambiguousSave = false; return route.abort('failed'); }
++      return reply({ record: mutations.get(request.headers()['idempotency-key']) });
++    }
++    if (/^\/records\/[^/]+\/feedback$/.test(endpoint)) return reply({ run: { id: randomUUID(), status: 'failed', error: { message: 'Synthetic provider unavailable.' } } });
++    if (endpoint.startsWith('/records/')) {
++      const id = endpoint.split('/')[2], record = records.find(item => item.id === id);
++      if (method === 'PATCH') { versions.set(id, [...(versions.get(id) || []), { ...record }]); record.text = body.text; record.version++; }
++      return reply({ record, versions: versions.get(id) || [] });
++    }
++    if (endpoint === '/messages' && method === 'GET') return reply({ messages });
++    if (endpoint === '/messages' && method === 'POST') {
++      const message = { ...body, role: 'user' }; messages.push(message);
++      messages.push({ id: randomUUID(), role: 'assistant', text: 'Synthetic reply for browser transport testing.', sources: body.sources });
++      return reply({ message, run: { id: randomUUID(), status: 'complete' } });
++    }
++    return reply({ error: { message: 'Synthetic fixture does not implement this endpoint.' } }, 404);
++  });
++  await page.goto(baseURL);
++  await page.locator(signedIn ? '#recordList' : '#authForm').waitFor();
++  if (signedIn && count) await page.locator('[data-record]').first().waitFor();
++  return fixture;
++}
++
++
++module.exports = { workspace };
+diff --git a/tests/web/layout-polish.test.cjs b/tests/web/layout-polish.test.cjs
+--- a/tests/web/layout-polish.test.cjs
++++ b/tests/web/layout-polish.test.cjs
+@@ -135,17 +135,19 @@
+ });
+ 
+ test('session preference remembers only layout and browse records returns to visible search', async t => {
+-  const { page } = await workspace(t, { count: 0 });
++  const { page, user } = await workspace(t, { count: 0 });
++  const preferenceKey = 'tormie:workspace-layout:v1:' + encodeURIComponent(user.id);
+   await chooseView(page, 'split');
+   await openWorkspaceOptions(page); await page.getByLabel('Records width', { exact: true }).selectOption('70');
+-  const chosen = await page.evaluate(() => JSON.parse(sessionStorage.getItem('tormie:workspace-layout:v1')));
++  const chosen = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), preferenceKey);
+   assert.ok(chosen.ratio >= .5 && chosen.ratio <= .7, 'the stored preference respects actual minimum pane widths');
+   await page.reload();
+   await page.locator('#recordList').waitFor();
+   assert.equal(await visibleView(page), 'split');
+   const stored = await page.evaluate(() => ({ local: localStorage.length, session: Object.fromEntries(Object.entries(sessionStorage)) }));
+   assert.equal(stored.local, 0);
+-  assert.deepEqual(JSON.parse(stored.session['tormie:workspace-layout:v1']), chosen);
++  assert.deepEqual(JSON.parse(stored.session[preferenceKey]), chosen);
++  assert.equal(stored.session['tormie:workspace-layout:v1'], undefined, 'Verified accounts never write an unscoped layout preference');
+   await chooseView(page, 'chat');
+   await page.getByRole('button', { name: 'Browse records', exact: true }).click();
+   assert.equal(await visibleView(page), 'records');
+diff --git a/tests/web/onboarding.test.cjs b/tests/web/onboarding.test.cjs
+--- a/tests/web/onboarding.test.cjs
++++ b/tests/web/onboarding.test.cjs
+@@ -4,6 +4,7 @@
+ const {tmpdir}=require('node:os');
+ const {join,resolve}=require('node:path');
+ const {chromium}=require('playwright');
++const {chooseView}=require('./helpers/ui.cjs');
+ 
+ async function fixture(t, {connections,fetchImpl} = {}) {
+  const [{createApplication},{configuration},{createPreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
+@@ -38,7 +39,7 @@
+  assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);
+  await page.getByRole('button',{name:'Keep chatting',exact:true}).click();
+  assert.equal(await page.locator('#workspace').getAttribute('data-view'),'chat');
+- assert.equal((await (await context.request.get(origin+'/api/v1/onboarding')).json()).onboarding.status,'completed');
++ assert.equal((await (await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}})).json()).onboarding.status,'completed');
+  await page.reload();
+  await page.locator('#workspace[data-view="chat"]').waitFor();
+  const fresh=await context.newPage();await fresh.goto(origin);
+@@ -53,7 +54,7 @@
+  await page.goto(origin);await page.locator('#onboardingGuide').waitFor();
+  await page.setViewportSize({width:390,height:844});await mkdir(resolve('.local/onboarding'),{recursive:true});await page.screenshot({path:resolve('.local/onboarding/mobile-welcome.png')});
+  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+- const result=await (await context.request.get(origin+'/api/v1/onboarding')).json();
++ const result=await (await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}})).json();
+  assert.equal(result.onboarding.status,'skipped');
+  assert.equal(app.store.listRecords(user.id).records.length,0);
+  await page.getByRole('button',{name:'Browse records',exact:true}).waitFor();
+@@ -86,16 +87,20 @@
+  assert.equal(writes,2);assert.equal(app.store.listRecords(user.id).records.length,1);
+ });
+ 
+-test('entry failure offers a retry before mounting and an explicit chat link overrides an established default',async t=>{
++test('entry failure keeps the verified workspace open with an inline retry and an explicit chat link overrides an established default',async t=>{
+  const {page,origin,context}=await fixture(t);
+  let reads=0;
+  await page.route('**/api/v1/onboarding',async route=>{
+   if(route.request().method()==='GET'&&reads++===0)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{message:'Synthetic interrupted entry'}})});
+   return route.continue();
+  });
+- await page.goto(origin);await page.getByRole('button',{name:'Try again',exact:true}).waitFor();
+- assert.equal(await page.locator('#workspace').count(),0);
+- await page.getByRole('button',{name:'Try again',exact:true}).click();await page.locator('#onboardingGuide').waitFor();
++ await page.goto(origin);await page.locator('#workspace').waitFor({timeout:3000});
++ await page.getByRole('button',{name:'Try getting started again',exact:true}).waitFor();
++ await page.locator('#recordList').evaluate(node=>{node.dataset.retained='optional-guide-retry';});
++ assert.equal(await page.locator('#onboardingGuide').count(),0);
++ await page.getByRole('button',{name:'Try getting started again',exact:true}).click();await page.locator('#onboardingGuide').waitFor({state:'attached'});
++ assert.equal(await page.locator('#recordList').getAttribute('data-retained'),'optional-guide-retry');
++ await chooseView(page,'chat');await page.locator('#onboardingGuide').waitFor();
+  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+  const next=await context.newPage();await next.goto(origin+'/?view=chat');
+  await next.locator('#workspace[data-view="chat"]').waitFor();
+@@ -155,7 +160,7 @@
+  await page.getByText(/This tool call was already submitted/).waitFor();assert.equal(calls,2);assert.equal(invocationKeys[0],invocationKeys[1]);
+  await page.screenshot({path:resolve('.local/onboarding/desktop-connections.png')});
+  await page.getByRole('button',{name:'Disconnect',exact:true}).click();await page.locator('.connection-status').filter({hasText:'Disconnected'}).waitFor();
+- const listed=await(await context.request.get(origin+'/api/v1/agents/tormie/connections')).json();assert.equal(listed.connections[0].status,'disconnected');assert.deepEqual(listed.connections[0].tools,[]);
++ const listed=await(await context.request.get(origin+'/api/v1/agents/tormie/connections',{headers:{'X-Tormie-User-ID':user.id}})).json();assert.equal(listed.connections[0].status,'disconnected');assert.deepEqual(listed.connections[0].tools,[]);
+  await page.getByRole('button',{name:'Close dialog',exact:true}).click();
+  assert.equal(await page.locator('#workspace').getAttribute('data-view'),'chat');
+  await page.getByRole('button',{name:'Keep chatting',exact:true}).click();
+@@ -167,26 +172,26 @@
+  assert.equal(await page.locator('#workspace').getAttribute('data-view'),'chat');
+  const other=app.store.createUser('synthetic-layout-peer@example.invalid','synthetic-peer-password');
+  const signed=await context.request.post(origin+'/api/v1/auth/email/login',{data:{email:other.email,password:'synthetic-peer-password',client:'web'}});assert.equal(signed.status(),200);
+- const progress=(await(await context.request.get(origin+'/api/v1/onboarding')).json()).onboarding;
+- const skipped=await context.request.put(origin+'/api/v1/onboarding',{data:{expected_version:progress.version,status:'skipped'},headers:{'Idempotency-Key':crypto.randomUUID()}});assert.equal(skipped.status(),200);
++ const progress=(await(await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':other.id}})).json()).onboarding;
++ const skipped=await context.request.put(origin+'/api/v1/onboarding',{data:{expected_version:progress.version,status:'skipped'},headers:{'Idempotency-Key':crypto.randomUUID(),'X-Tormie-User-ID':other.id}});assert.equal(skipped.status(),200);
+  await page.reload();await page.locator('#workspace[data-view="records"]').waitFor();
+  const restored=await context.request.post(origin+'/api/v1/auth/email/login',{data:{email:user.email,password:'synthetic-password',client:'web'}});assert.equal(restored.status(),200);
+  await page.reload();await page.locator('#workspace[data-view="chat"]').waitFor();
+  await page.getByRole('button',{name:'Open account',exact:true}).click();await page.getByRole('button',{name:'Open getting started guide',exact:true}).click();
+  await page.locator('#accountDialog').waitFor({state:'hidden'});await page.locator('#onboardingGuide').waitFor();
+- assert.equal((await(await context.request.get(origin+'/api/v1/onboarding')).json()).onboarding.status,'active');
++ assert.equal((await(await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}})).json()).onboarding.status,'active');
+  assert.equal(app.store.listRecords(user.id).records.length,0);
+ });
+ 
+ test('a concurrent skip refreshes progress without rewinding the account or forcing a mounted page',async t=>{
+- const {page,origin,context}=await fixture(t);
++ const {page,origin,context,user}=await fixture(t);
+  await page.goto(origin);await page.locator('#onboardingGuide').waitFor();
+- const progress=(await(await context.request.get(origin+'/api/v1/onboarding')).json()).onboarding;
+- const skipped=await context.request.put(origin+'/api/v1/onboarding',{data:{expected_version:progress.version,status:'skipped'},headers:{'Idempotency-Key':crypto.randomUUID()}});assert.equal(skipped.status(),200);
++ const progress=(await(await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}})).json()).onboarding;
++ const skipped=await context.request.put(origin+'/api/v1/onboarding',{data:{expected_version:progress.version,status:'skipped'},headers:{'Idempotency-Key':crypto.randomUUID(),'X-Tormie-User-ID':user.id}});assert.equal(skipped.status(),200);
+  await page.getByRole('button',{name:'Write my first note',exact:true}).click();
+  await page.locator('#onboardingGuide').waitFor({state:'detached'});
+  assert.equal(await page.locator('#workspace').getAttribute('data-view'),'chat');
+- assert.equal((await(await context.request.get(origin+'/api/v1/onboarding')).json()).onboarding.status,'skipped');
++ assert.equal((await(await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}})).json()).onboarding.status,'skipped');
+ });
+ 
+ test('OAuth remains pending after cancellation and rejects an unrelated authorization URL',async t=>{
+diff --git a/tests/web/outbox.test.cjs b/tests/web/outbox.test.cjs
+--- a/tests/web/outbox.test.cjs
++++ b/tests/web/outbox.test.cjs
+@@ -46,11 +46,11 @@
+     await page.locator('#workspace').waitFor();
+     // These tests start from an established workspace. Explicitly skip the
+     // first-use guide through the real API instead of inferring it from records.
+-    const progress = await context.request.get(origin + '/api/v1/onboarding');
++    const progress = await context.request.get(origin + '/api/v1/onboarding', { headers: { 'X-Tormie-User-ID': account.id } });
+     assert.equal(progress.status(), 200);
+     const { onboarding } = await progress.json();
+     if (onboarding.status === 'active') {
+-      const skipped = await context.request.put(origin + '/api/v1/onboarding', { headers: { 'Idempotency-Key': randomUUID() }, data: { expected_version: onboarding.version, status: 'skipped', step: 'finish' } });
++      const skipped = await context.request.put(origin + '/api/v1/onboarding', { headers: { 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': account.id }, data: { expected_version: onboarding.version, status: 'skipped', step: 'finish' } });
+       assert.equal(skipped.status(), 200);
+       await page.reload();
+       await chooseView(page, 'records');
+@@ -82,14 +82,17 @@
+   assert.equal(app.store.listRecords(a.id).records.length, 1);
+   assert.equal(app.store.listMessages(a.id).messages.length, 0);
+   await page.reload();
+-  await page.getByText(/You are offline. Queued notes and messages remain on this device/).waitFor();
++  await page.getByText('You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.', { exact: true }).waitFor();
+   assert.equal(await page.getByText('Synthetic durable offline note.', { exact: true }).count(), 0);
+   assert.equal(await page.locator('[data-record]').count(), 0);
+   const cached = await page.evaluate(async () => { const names = await caches.keys(); return (await Promise.all(names.map(async name => (await (await caches.open(name)).keys()).map(request => new URL(request.url).pathname)))).flat(); });
+   assert.ok(!cached.some(path => path.startsWith('/api/')), 'the offline shell must never cache authenticated API responses');
++  // End A's server session before reconnecting. Automatic recovery must not
++  // race this deliberate account switch and legitimately drain A's queue first.
++  const loggedOut = await context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin, 'Idempotency-Key': 'synthetic-logout-a', 'X-Tormie-User-ID': a.id }, data: {} });
++  assert.equal(loggedOut.status(), 200);
+   await context.setOffline(false);
+-  await context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin, 'Idempotency-Key': 'synthetic-logout-a' }, data: {} });
+-  await page.getByRole('button', { name: 'Try again', exact: true }).click();
++  await page.locator('#authForm').waitFor();
+   await f.signIn(b);
+   await page.getByText('A place for your first note.', { exact: true }).waitFor();
+   await new Promise(resolve => setTimeout(resolve, 1800));
+@@ -199,7 +202,7 @@
+   for (const [name, bytes] of [['synthetic-image.png', image], ['synthetic-original.txt', file]]) {
+     const asset = records[0].assets.find(item => item.filename === name);
+     assert.equal(asset.sha256, createHash('sha256').update(bytes).digest('hex'));
+-    assert.deepEqual(await (await f.context.request.get(f.origin + asset.url)).body(), bytes);
++    assert.deepEqual(await (await f.context.request.get(f.origin + asset.url, { headers: { 'X-Tormie-User-ID': f.a.id } })).body(), bytes);
+   }
+   assert.equal(f.assetWrites.length, 2, 'record retry reuses durably acknowledged asset identities');
+   assert.equal(f.writes.length, 2); assert.equal(f.writes[0], f.writes[1]);
+@@ -222,9 +225,10 @@
+   assert.equal(exported.items[0].askFeedback, false, 'unread media without a typed caption never requests an interpretation');
+   await f.page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+   await f.page.reload(); await f.page.getByText(/You are offline/).waitFor();
++  const loggedOut = await f.context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin, 'X-Tormie-User-ID': f.a.id }, data: {} });
++  assert.equal(loggedOut.status(), 200);
+   await f.context.setOffline(false);
+-  await f.context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin }, data: {} });
+-  await f.page.getByRole('button', { name: 'Try again', exact: true }).click(); await f.signIn(f.b);
++  await f.page.locator('#authForm').waitFor(); await f.signIn(f.b);
+   await new Promise(resolve => setTimeout(resolve, 1700));
+   assert.equal(f.assetWrites.length, 0); assert.equal(f.app.store.listRecords(f.a.id).records.length, 0); assert.equal(f.app.store.listRecords(f.b.id).records.length, 0);
+   assert.ok(!(await f.page.locator('body').innerText()).includes('synthetic-offline.bin'));
+@@ -232,7 +236,7 @@
+   await f.page.waitForFunction(() => document.querySelector('#outboxSummary').hidden, { timeout: 10000 });
+   const record = f.app.store.listRecords(f.a.id).records[0];
+   assert.equal(record.text, ''); assert.equal(record.kind, 'file'); assert.equal(record.assets.length, 1);
+-  assert.deepEqual(await (await f.context.request.get(f.origin + record.assets[0].url)).body(), bytes);
++  assert.deepEqual(await (await f.context.request.get(f.origin + record.assets[0].url, { headers: { 'X-Tormie-User-ID': f.a.id } })).body(), bytes);
+   assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM assets WHERE user_id=?').get(f.a.id).n, 1);
+   assert.equal(f.assetWrites.length, 2); assert.equal(f.assetWrites[0], f.assetWrites[1]); assert.equal(f.writes.length, 1);
+   assert.equal(f.asrCalls(), 0); assert.equal(f.app.store.db.prepare('SELECT count(*) AS n FROM runs WHERE user_id=?').get(f.a.id).n, 0);
+diff --git a/tests/web/persistent-session.test.cjs b/tests/web/persistent-session.test.cjs
+new file mode 100644
+--- /dev/null
++++ b/tests/web/persistent-session.test.cjs
+@@ -0,0 +1,362 @@
++'use strict';
++const { test } = require('node:test');
++const assert = require('node:assert/strict');
++const { workspace } = require('./helpers/persistent-overlay.cjs');
++const { referenceRecord, chooseView } = require('./helpers/ui.cjs');
++const { mkdir } = require('node:fs/promises');
++const path = require('node:path');
++const { randomUUID } = require('node:crypto');
++
++const artifacts = process.env.TORMIE_WEB_TEST_ARTIFACTS || path.resolve(__dirname, '../../.local/persistent-session');
++const featureConfiguration = {
++  auth: { providers: { email: true, google: false, apple: false } },
++  capabilities: { ai: false, voice: false, sync: true, onboarding: true, mcp_connections: true, chat_tools: true },
++};
++async function capture(page, name) {
++  await mkdir(artifacts, { recursive: true });
++  await page.screenshot({ path: path.join(artifacts, name + '.png'), fullPage: true, animations: 'disabled' });
++}
++async function nextDayOnline(page) {
++  await page.evaluate(() => {
++    const originalNow = Date.now;
++    Date.now = () => originalNow() + 86400001;
++    window.dispatchEvent(new Event('online'));
++  });
++}
++
++test('returning Web users discover their session while configuration is still pending', async t => {
++  const { page } = await workspace(t);
++  let release, started;
++  const held = new Promise(resolve => { release = resolve; });
++  const discovered = new Promise(resolve => { started = resolve; });
++  t.after(() => release());
++  await page.route('**/api/v1/config', async route => { await held; await route.fallback(); }, { times: 1 });
++  await page.route('**/api/v1/auth/session', async route => { started(); await route.fallback(); });
++  await page.reload({ waitUntil: 'domcontentloaded' });
++  await Promise.race([discovered, new Promise((_, reject) => { const deadline = setTimeout(() => reject(new Error('Session discovery was blocked by the held configuration request.')), 3000); discovered.finally(() => clearTimeout(deadline)); })]);
++  assert.equal(await page.locator('#authForm').count(), 0);
++  await page.locator('[data-record]').first().waitFor();
++  release();
++  assert.equal(await page.locator('#authForm').count(), 0);
++});
++
++test('temporary startup failure keeps sign-in recovery separate and retries when online', async t => {
++  const { page } = await workspace(t);
++  await page.route('**/api/v1/auth/session', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic service restart.' } }) }), { times: 1 });
++  await page.reload();
++  await page.getByRole('button', { name: 'Try again', exact: true }).waitFor();
++  assert.equal(await page.locator('#authForm').count(), 0);
++  assert.equal(await page.locator('.auth-card').count(), 0);
++  await page.evaluate(() => window.dispatchEvent(new Event('online')));
++  await page.locator('[data-record]').first().waitFor();
++  assert.equal(await page.locator('#authForm').count(), 0);
++});
++
++test('verified Web sessions can open through a configuration failure without a login detour', async t => {
++  const { page } = await workspace(t);
++  await page.route('**/api/v1/config', route => route.abort('failed'), { times: 1 });
++  await page.reload();
++  await page.locator('[data-record]').first().waitFor();
++  assert.equal(await page.locator('#authForm').count(), 0);
++});
++
++test('a long-open Web workspace renews through an account-bound session check', async t => {
++  const { page, user } = await workspace(t);
++  const renewed = page.waitForRequest(request => request.url().endsWith('/api/v1/auth/session'));
++  await page.evaluate(() => {
++    const now = Date.now;
++    Date.now = () => now() + 86400001;
++    window.dispatchEvent(new Event('online'));
++  });
++  assert.equal((await renewed).headers()['x-tormie-user-id'], user.id);
++  assert.equal(await page.locator('#authForm').count(), 0);
++});
++
++test('sign-out during deferred configuration rediscovers usable provider entrances', async t => {
++  const { page } = await workspace(t);
++  let release, calls = 0;
++  const held = new Promise(resolve => { release = resolve; });
++  t.after(() => release());
++  await page.route('**/api/v1/config', async route => {
++    if (++calls === 1) await held;
++    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { providers: { email: false, google: true, apple: true } }, capabilities: {} }) }).catch(() => {});
++  });
++  await page.reload();
++  await page.locator('[data-record]').first().waitFor();
++  await page.getByRole('button', { name: 'Open account', exact: true }).click();
++  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
++  await page.getByRole('button', { name: 'Continue with Google', exact: true }).waitFor();
++  assert.equal(await page.getByRole('button', { name: 'Continue with Apple', exact: true }).isVisible(), true);
++  assert.equal(await page.locator('#authForm').count(), 0);
++  release();
++});
++
++test('startup retry remains separate from sign-in on mobile and preserves a recoverable entrance', async t => {
++  const { page } = await workspace(t, { viewport: { width: 390, height: 844 } });
++  await page.route('**/api/v1/auth/session', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic service restart.' } }) }), { times: 1 });
++  await page.reload();
++  await page.getByRole('button', { name: 'Try again', exact: true }).waitFor();
++  assert.equal(await page.locator('#authForm,.auth-card').count(), 0);
++  const retryBounds = await page.getByRole('button', { name: 'Try again', exact: true }).boundingBox();
++  assert.ok(retryBounds && retryBounds.height >= 44 && retryBounds.width >= 88, 'The mobile recovery action has a reachable touch target');
++  await capture(page, 'mobile-session-retry');
++  await page.getByRole('button', { name: 'Try again', exact: true }).click();
++  await page.locator('[data-record]').first().waitFor();
++  assert.equal(await page.locator('#authForm').count(), 0);
++  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
++  await capture(page, 'mobile-session-recovered');
++});
++
++test('offline startup keeps recovery available and an online event reopens the verified workspace', async t => {
++  const { page } = await workspace(t);
++  await page.addInitScript(() => {
++    window.syntheticOnline = false;
++    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => window.syntheticOnline });
++  });
++  await page.route('**/api/v1/auth/session', route => route.abort('internetdisconnected'), { times: 1 });
++  await page.reload();
++  await page.getByRole('button', { name: 'Try again', exact: true }).waitFor();
++  assert.equal(await page.locator('#authForm,.auth-card').count(), 0);
++  await page.evaluate(() => { window.syntheticOnline = true; window.dispatchEvent(new Event('online')); });
++  await page.locator('[data-record]').first().waitFor();
++  assert.equal(await page.locator('#authForm').count(), 0);
++});
++
++test('a transient renewal failure preserves the mounted workspace and typed draft until reconnect succeeds', async t => {
++  const { page, user } = await workspace(t);
++  await page.locator('#captureInput').fill('Synthetic unsaved renewal draft.');
++  await page.locator('#recordList').evaluate(node => { node.dataset.retained = 'renewal-workspace'; });
++  await page.route('**/api/v1/auth/session', async route => {
++    assert.equal(route.request().headers()['x-tormie-user-id'], user.id);
++    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic temporary renewal failure.' } }) });
++  }, { times: 1 });
++  const failed = page.waitForResponse(response => response.url().endsWith('/auth/session') && response.status() === 503);
++  await nextDayOnline(page); await failed;
++  assert.equal(await page.locator('#recordList').getAttribute('data-retained'), 'renewal-workspace');
++  assert.equal(await page.locator('#captureInput').inputValue(), 'Synthetic unsaved renewal draft.');
++  assert.equal(await page.locator('#authForm,.auth-card').count(), 0);
++  const recovered = page.waitForResponse(response => response.url().endsWith('/auth/session') && response.status() === 200);
++  await page.evaluate(() => window.dispatchEvent(new Event('online'))); await recovered;
++  assert.equal(await page.locator('#recordList').getAttribute('data-retained'), 'renewal-workspace');
++  assert.equal(await page.locator('#captureInput').inputValue(), 'Synthetic unsaved renewal draft.');
++});
++
++for (const failure of ['wrong-account', 'true-401']) test(`confirmed ${failure} renewal clears the old workspace without admitting another account`, async t => {
++  const { page, user } = await workspace(t);
++  const peer = { id: randomUUID(), email: 'synthetic-other-owner@example.invalid', providers: ['email'] };
++  await page.route('**/api/v1/auth/session', async route => {
++    assert.equal(route.request().headers()['x-tormie-user-id'], user.id);
++    await route.fulfill({ status: failure === 'true-401' ? 401 : 200, contentType: 'application/json', body: JSON.stringify(failure === 'true-401' ? { error: { code: 'session_expired', message: 'Synthetic session ended.' } } : { user: peer }) });
++  }, { times: 1 });
++  await nextDayOnline(page);
++  await page.locator('#authForm').waitFor();
++  assert.equal(await page.locator('#recordList,[data-record]').count(), 0);
++  assert.equal(await page.getByText(peer.email, { exact: true }).count(), 0);
++});
++
++test('late configuration mounts onboarding and Connections while preserving drafts, reference and chosen view', async t => {
++  const { page } = await workspace(t);
++  let release;
++  const held = new Promise(resolve => { release = resolve; });
++  t.after(() => release());
++  await page.route('**/api/v1/config', async route => {
++    await held;
++    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(featureConfiguration) }).catch(() => {});
++  }, { times: 1 });
++  await page.route('**/api/v1/onboarding', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ onboarding: { status: 'active', step: 'record', version: 1, first_record_id: null } }) }), { times: 1 });
++  await page.reload({ waitUntil: 'domcontentloaded' });
++  await page.locator('[data-record]').first().waitFor();
++  await page.locator('#captureInput').fill('Synthetic capture kept across late configuration.');
++  await referenceRecord(page);
++  await page.locator('#chatInput').fill('Synthetic conversation kept across late configuration.');
++  await page.locator('#chatInput').evaluate(node => node.setSelectionRange(10, 22));
++  const reference = await page.locator('#contextTray').textContent();
++  await page.locator('#recordList').evaluate(node => { node.dataset.retained = 'late-config-workspace'; });
++  release();
++  await page.locator('#onboardingGuide').waitFor({ state: 'attached' });
++  assert.equal(await page.locator('#recordList').getAttribute('data-retained'), 'late-config-workspace');
++  assert.equal(await page.locator('#captureInput').inputValue(), 'Synthetic capture kept across late configuration.');
++  assert.equal(await page.locator('#chatInput').inputValue(), 'Synthetic conversation kept across late configuration.');
++  assert.equal(await page.locator('#contextTray').textContent(), reference);
++  assert.equal(await page.locator('#conversationPane').isVisible(), true);
++  assert.equal(await page.evaluate(() => document.activeElement?.id), 'chatInput');
++  assert.deepEqual(await page.locator('#chatInput').evaluate(node => [node.selectionStart, node.selectionEnd]), [10, 22]);
++  assert.equal(await page.locator('#onboardingGuide').count(), 1);
++  await page.getByRole('button', { name: 'Open account', exact: true }).click();
++  assert.equal(await page.getByRole('button', { name: 'Open getting started guide', exact: true }).isVisible(), true);
++  await page.getByRole('button', { name: 'Tormie’s connections', exact: true }).click();
++  await page.locator('#connectionsList').waitFor();
++  await page.getByText('No services connected. Add a service when you have a task for it.', { exact: true }).waitFor();
++  await capture(page, 'desktop-late-config-connections');
++});
++
++test('slow configuration restores the verified account layout and never writes the global preference', async t => {
++  const { page, user } = await workspace(t);
++  const key = 'tormie:workspace-layout:v1';
++  await page.evaluate(({ key, owner }) => {
++    sessionStorage.setItem(key, JSON.stringify({ view: 'records', ratio: 0.5 }));
++    sessionStorage.setItem(key + ':' + encodeURIComponent(owner), JSON.stringify({ view: 'chat', ratio: 0.7 }));
++  }, { key, owner: user.id });
++  let release;
++  const held = new Promise(resolve => { release = resolve; });
++  t.after(() => release());
++  await page.route('**/api/v1/config', async route => {
++    await held;
++    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(featureConfiguration) }).catch(() => {});
++  }, { times: 1 });
++  await page.reload({ waitUntil: 'domcontentloaded' });
++  await page.locator('#workspace[data-view="chat"]').waitFor();
++  release();
++  await page.locator('#onboardingGuide').waitFor({ state: 'attached' });
++  assert.equal(await page.locator('#workspace').getAttribute('data-view'), 'chat');
++  await chooseView(page, 'records');
++  const preferences = await page.evaluate(({ key, owner }) => ({
++    global: JSON.parse(sessionStorage.getItem(key)), own: JSON.parse(sessionStorage.getItem(key + ':' + encodeURIComponent(owner))),
++  }), { key, owner: user.id });
++  assert.deepEqual(preferences.global, { view: 'records', ratio: 0.5 });
++  assert.equal(preferences.own.view, 'records');
++  assert.equal(preferences.own.ratio, 0.7);
++});
++
++test('failed configuration retries after reconnect and enables preserved modules without rebuilding the workspace', async t => {
++  const { page } = await workspace(t);
++  let unavailable = true;
++  await page.route('**/api/v1/config', route => unavailable ? route.abort('failed') : route.fulfill({ contentType: 'application/json', body: JSON.stringify(featureConfiguration) }));
++  await page.reload();
++  await page.locator('[data-record]').first().waitFor();
++  await page.locator('#captureInput').fill('Synthetic draft retained while feature configuration recovers.');
++  await page.locator('#recordList').evaluate(node => { node.dataset.retained = 'config-retry-workspace'; });
++  unavailable = false;
++  await page.evaluate(() => window.dispatchEvent(new Event('online')));
++  await page.locator('#onboardingGuide').waitFor({ state: 'attached' });
++  assert.equal(await page.locator('#recordList').getAttribute('data-retained'), 'config-retry-workspace');
++  assert.equal(await page.locator('#captureInput').inputValue(), 'Synthetic draft retained while feature configuration recovers.');
++  assert.equal(await page.locator('#recordsPane').isVisible(), true);
++  await page.getByRole('button', { name: 'Open account', exact: true }).click();
++  assert.equal(await page.getByRole('button', { name: 'Tormie’s connections', exact: true }).isVisible(), true);
++});
++
++test('sign-out wins over a renewal response that ignores cancellation and resolves late', async t => {
++  const { page, user } = await workspace(t);
++  await page.evaluate(user => {
++    const originalFetch = window.fetch;
++    let held = false;
++    window.fetch = (url, options) => String(url).endsWith('/auth/session') && !held ? (held = true, new Promise(resolve => {
++      window.finishSyntheticRenewal = () => {
++        const response = Response.json({ user });
++        const originalJSON = response.json.bind(response);
++        response.json = async () => { const value = await originalJSON(); window.syntheticLateRenewalRead = true; return value; };
++        resolve(response);
++      };
++    })) : originalFetch(url, options);
++  }, user);
++  await nextDayOnline(page);
++  await page.waitForFunction(() => typeof window.finishSyntheticRenewal === 'function');
++  await page.getByRole('button', { name: 'Open account', exact: true }).click();
++  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
++  await page.locator('#authForm').waitFor();
++  await page.evaluate(() => window.finishSyntheticRenewal());
++  await page.waitForFunction(() => window.syntheticLateRenewalRead);
++  assert.equal(await page.locator('#authForm').isVisible(), true);
++  assert.equal(await page.locator('#recordList,[data-record]').count(), 0);
++});
++
++test('cancelling a boot attempt ignores its late session after a later deliberate sign-in', async t => {
++  const { page, user } = await workspace(t, { signedIn: false });
++  await page.addInitScript(oldUser => {
++    const originalFetch = window.fetch;
++    let held = false;
++    window.fetch = (url, options) => String(url).endsWith('/auth/session') && !held ? (held = true, new Promise(resolve => {
++      window.finishSyntheticBoot = () => {
++        const response = Response.json({ user: oldUser });
++        const originalJSON = response.json.bind(response);
++        response.json = async () => { const value = await originalJSON(); window.syntheticLateBootRead = true; return value; };
++        resolve(response);
++      };
++    })) : originalFetch(url, options);
++  }, { id: randomUUID(), email: 'synthetic-late-owner@example.invalid', providers: ['email'] });
++  await page.reload({ waitUntil: 'domcontentloaded' });
++  await page.waitForFunction(() => typeof window.finishSyntheticBoot === 'function');
++  await page.getByRole('button', { name: 'Cancel opening Tormie', exact: true }).click();
++  await page.getByRole('button', { name: 'Try again', exact: true }).click();
++  await page.locator('#authForm').waitFor();
++  await page.getByLabel('Email', { exact: true }).fill(user.email);
++  await page.getByLabel('Password', { exact: true }).fill('synthetic-only-password');
++  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
++  await page.locator('[data-record]').first().waitFor();
++  await page.locator('#recordList').evaluate(node => { node.dataset.retained = 'deliberate-sign-in'; });
++  await page.evaluate(() => window.finishSyntheticBoot());
++  await page.waitForFunction(() => window.syntheticLateBootRead);
++  assert.equal(await page.locator('#recordList').getAttribute('data-retained'), 'deliberate-sign-in');
++  await page.getByRole('button', { name: 'Open account', exact: true }).click();
++  assert.equal(await page.getByText(user.email, { exact: true }).isVisible(), true);
++  assert.equal(await page.getByText('synthetic-late-owner@example.invalid', { exact: true }).count(), 0);
++});
++
++test('optional onboarding never blocks verified records and its failure retries without replacing typed drafts', async t => {
++  const { page, records, calls } = await workspace(t);
++  let release, configured, retryArrived, releaseRetry, reads = 0;
++  const held = new Promise(resolve => { release = resolve; });
++  const configurationDelivered = new Promise(resolve => { configured = resolve; });
++  const retryStarted = new Promise(resolve => { retryArrived = resolve; });
++  const retryHeld = new Promise(resolve => { releaseRetry = resolve; });
++  t.after(() => { release(); releaseRetry(); });
++  await page.route('**/api/v1/config', async route => {
++    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(featureConfiguration) });
++    configured();
++  }, { times: 1 });
++  await page.route('**/api/v1/auth/session', async route => {
++    await configurationDelivered; await route.fallback();
++  }, { times: 1 });
++  await page.route('**/api/v1/onboarding', async route => {
++    if (route.request().method() !== 'GET') return route.fallback();
++    reads++;
++    if (reads !== 1) { retryArrived(); await retryHeld; return route.fallback(); }
++    await held;
++    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic optional guide unavailable.' } }) }).catch(() => {});
++  });
++  await page.reload({ waitUntil: 'domcontentloaded' });
++  await page.locator('[data-record]').first().waitFor({ timeout: 3000 });
++  assert.equal(reads, 1, 'The guide request remains pending while verified records are already usable');
++  await page.locator('#recordList').evaluate(node => { node.dataset.retained = 'optional-guide-shell'; });
++  const previousCount = records.length, savedText = 'Synthetic first note saved before optional guide arrives.';
++  await page.locator('#captureInput').fill(savedText);
++  await page.getByRole('button', { name: 'Save', exact: true }).click();
++  await page.getByText(savedText, { exact: true }).waitFor();
++  const savedID = records.find(record => record.text === savedText)?.id;
++  assert.ok(savedID); assert.equal(records.length, previousCount + 1);
++  await page.locator('#captureInput').fill('Synthetic capture survives optional guide failure.');
++  await referenceRecord(page);
++  await page.locator('#chatInput').fill('Synthetic chat survives optional guide failure.');
++  const reference = await page.locator('#contextTray').textContent();
++  release();
++  await page.getByRole('button', { name: 'Try getting started again', exact: true }).waitFor();
++  assert.equal(await page.locator('#recordList').getAttribute('data-retained'), 'optional-guide-shell');
++  assert.equal(await page.locator('#captureInput').inputValue(), 'Synthetic capture survives optional guide failure.');
++  assert.equal(await page.locator('#chatInput').inputValue(), 'Synthetic chat survives optional guide failure.');
++  assert.equal(await page.locator('#contextTray').textContent(), reference);
++  assert.equal(await page.locator('#authForm,.auth-card').count(), 0);
++  const progressSaved = page.waitForResponse(response => response.url().endsWith('/api/v1/onboarding') && response.request().method() === 'PUT');
++  await page.getByRole('button', { name: 'Try getting started again', exact: true }).click();
++  await retryStarted;
++  await page.locator('#chatInput').focus();
++  await page.locator('#chatInput').evaluate(node => node.setSelectionRange(5, 15));
++  releaseRetry();
++  await progressSaved;
++  await page.getByText('Your first note is saved.', { exact: true }).waitFor();
++  assert.equal(reads, 2);
++  assert.equal(await page.locator('#recordList').getAttribute('data-retained'), 'optional-guide-shell');
++  assert.equal(await page.locator('#captureInput').inputValue(), 'Synthetic capture survives optional guide failure.');
++  assert.equal(await page.locator('#chatInput').inputValue(), 'Synthetic chat survives optional guide failure.');
++  assert.equal(await page.locator('#contextTray').textContent(), reference);
++  assert.equal(await page.locator('#onboardingEntryError').count(), 0);
++  assert.equal(await page.evaluate(() => document.activeElement?.id), 'chatInput');
++  assert.deepEqual(await page.locator('#chatInput').evaluate(node => [node.selectionStart, node.selectionEnd]), [5, 15]);
++  const progressWrites = calls.filter(call => call.endpoint === '/onboarding' && call.method === 'PUT');
++  assert.equal(progressWrites.length, 1, 'The first acknowledged record reaches guide progress exactly once');
++  assert.equal(progressWrites[0].body.first_record_id, savedID);
++  assert.equal(progressWrites[0].body.step, 'connections');
++  assert.equal(records.length, previousCount + 1);
++  assert.equal(calls.filter(call => call.endpoint === '/records' && call.method === 'POST').length, 1);
++  assert.equal(calls.some(call => /\/feedback$|\/runs$|\/voice\/transcribe$/.test(call.endpoint)), false);
++});
+diff --git a/tests/web/service.test.cjs b/tests/web/service.test.cjs
+--- a/tests/web/service.test.cjs
++++ b/tests/web/service.test.cjs
+@@ -10,12 +10,12 @@
+ const { chromium } = require('playwright');
+ 
+ // These acceptance cases exercise the established workspace, after an explicit skip.
+-async function skipGuide(context, origin) {
+-  const response = await context.request.get(origin + '/api/v1/onboarding');
++async function skipGuide(context, origin, ownerID) {
++  const response = await context.request.get(origin + '/api/v1/onboarding', { headers: { 'X-Tormie-User-ID': ownerID } });
+   assert.equal(response.status(), 200);
+   const { onboarding } = await response.json();
+   if (onboarding.status === 'active') {
+-    const skipped = await context.request.put(origin + '/api/v1/onboarding', { headers: { 'Idempotency-Key': randomUUID() }, data: { expected_version: onboarding.version, status: 'skipped', step: 'finish' } });
++    const skipped = await context.request.put(origin + '/api/v1/onboarding', { headers: { 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': ownerID }, data: { expected_version: onboarding.version, status: 'skipped', step: 'finish' } });
+     assert.equal(skipped.status(), 200);
+   }
+ }
+@@ -46,7 +46,7 @@
+     await view.getByLabel('Password', { exact: true }).fill(password);
+     await view.getByRole('button', { name: register ? 'Create account' : 'Sign in', exact: true }).click();
+     await view.locator('#workspace').waitFor();
+-    await skipGuide(view.context(), origin);
++    await skipGuide(view.context(), origin, app.store.db.prepare('SELECT id FROM users WHERE email=?').get(email).id);
+     await view.reload();
+     await chooseView(view, 'records');
+     await view.locator('#captureForm').waitFor();
+@@ -83,7 +83,7 @@
+   assert.equal(await otherPage.locator('.message.user').count(), 0);
+   // A failed ASR call retained this synthetic original before a note existed.
+   const originalAudio = Buffer.from('RIFF\u0004\u0000\u0000\u0000WAVE-SYNTHETIC-RECOVERY-TEST');
+-  const failedASR = await first.request.post(origin + '/api/v1/voice/transcribe', { headers: { Origin: origin, 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-recovery.wav', 'Idempotency-Key': 'synthetic-asr-recovery' }, data: originalAudio });
++  const failedASR = await first.request.post(origin + '/api/v1/voice/transcribe', { headers: { Origin: origin, 'X-Tormie-User-ID': owner.id, 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-recovery.wav', 'Idempotency-Key': 'synthetic-asr-recovery' }, data: originalAudio });
+   assert.equal(failedASR.status(), 503);
+   const partial = await failedASR.json();
+   assert.ok(partial.asset?.id);
+@@ -145,7 +145,7 @@
+   await page.getByLabel('Password', { exact: true }).fill('synthetic-sync-password');
+   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+   await page.locator('#workspace').waitFor();
+-  await skipGuide(viewing, origin);
++  await skipGuide(viewing, origin, owner.id);
+   await chooseView(page, 'records');
+   await page.locator('[data-record]').first().waitFor();
+   await openSearch(page); await page.getByLabel('Search all your records').fill('SYNC_ARRIVAL_SYNTHETIC');
+@@ -157,7 +157,7 @@
+   for (let i = 1; i <= 3; i++) {
+     const content = 'SYNC_ARRIVAL_SYNTHETIC_' + i;
+     const start = performance.now();
+-    const saved = await peer.request.post(origin + '/api/v1/records', { headers: { Origin: origin, 'Idempotency-Key': randomUUID() }, data: { text: content, meta: { source: 'cli' } } });
++    const saved = await peer.request.post(origin + '/api/v1/records', { headers: { Origin: origin, 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': owner.id }, data: { text: content, meta: { source: 'cli' } } });
+     assert.equal(saved.status(), 201);
+     await page.getByText(content, { exact: true }).waitFor({ state: 'visible', timeout: 3000 });
+     const elapsed = performance.now() - start; samples.push(Math.round(elapsed));
+@@ -187,9 +187,9 @@
+   const user = app.store.createUser('synthetic-provenance@example.test', 'synthetic-provenance-password');
+   const login = await context.request.post(origin + '/api/v1/auth/email/login', { data: { email: user.email, password: 'synthetic-provenance-password', client: 'native' } });
+   assert.equal(login.status(), 200);
+-  await skipGuide(context, origin);
++  await skipGuide(context, origin, user.id);
+   const originalAudio = Buffer.from('RIFF\u0000\u0000\u0000\u0000WAVE-SYNTHETIC-ORIGINAL-AUDIO');
+-  const upload = await context.request.post(origin + '/api/v1/assets', { headers: { 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-native-original.wav', 'Idempotency-Key': randomUUID() }, data: originalAudio });
++  const upload = await context.request.post(origin + '/api/v1/assets', { headers: { 'X-Tormie-User-ID': user.id, 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-native-original.wav', 'Idempotency-Key': randomUUID() }, data: originalAudio });
+   const asset = (await upload.json()).asset;
+   const definitions = [
+     { text: 'Synthetic native derived body.', meta: { source: 'ios', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'synthetic-ASR', original_asset_id: asset.id } } },
+@@ -198,7 +198,7 @@
+     { text: 'Synthetic explicit original native caption.', meta: { source: 'ios', text_layer: 'original_text', transcript: { derived: true, provider: 'synthetic-ASR' } } }
+   ];
+   for (const record of definitions) {
+-    const saved = await context.request.post(origin + '/api/v1/records', { headers: { 'Idempotency-Key': randomUUID() }, data: { ...record, kind: 'audio', assets: [asset] } });
++    const saved = await context.request.post(origin + '/api/v1/records', { headers: { 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': user.id }, data: { ...record, kind: 'audio', assets: [asset] } });
+     assert.equal(saved.status(), 201);
+   }
+   const page = await context.newPage(), errors = []; page.on('pageerror', error => errors.push(error.message));

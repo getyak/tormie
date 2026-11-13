@@ -1,0 +1,148 @@
+import Foundation
+
+@main struct SystemCaptureTests {
+  static func check(_ value: Bool) { precondition(value) }
+  // Each expectation is a received-original contract, not a value rebuilt by the assembler.
+  static func sharedTextPreservesOriginalOccurrences() throws {
+    let cases: [(String, [SystemShareTextItem], [String], String)] = [
+      ("one provider and its description alias", [.init(attributedText: "A", providerTexts: ["A"])], [], "A"),
+      ("two intentional provider occurrences", [.init(attributedText: "A", providerTexts: ["A", "A"])], [], "A\n\nA"),
+      ("separate items retain identical originals", [.init(attributedText: "A", providerTexts: ["A"]), .init(attributedText: "A", providerTexts: ["A"])], [], "A\n\nA"),
+      ("provider order survives one description alias", [.init(attributedText: "A", providerTexts: ["B", "A", "C"])], [], "B\n\nA\n\nC"),
+      ("different description is original content", [.init(attributedText: "A", providerTexts: ["B"])], [], "A\n\nB"),
+      ("item order is preserved", [.init(attributedText: "A", providerTexts: ["B"]), .init(attributedText: "C", providerTexts: ["D"])], [], "A\n\nB\n\nC\n\nD"),
+      ("metadata-only input", [.init(attributedText: "A", providerTexts: [])], [], "A"),
+      ("provider-only input", [.init(attributedText: nil, providerTexts: ["A"])], [], "A"),
+      ("whitespace is not normalized", [.init(attributedText: " A ", providerTexts: ["A"])], [], " A \n\nA"),
+      ("line endings are not normalized", [.init(attributedText: "A\r\nB", providerTexts: ["A\nB"])], [], "A\r\nB\n\nA\nB"),
+      ("NFC does not erase an NFD original", [.init(attributedText: "\u{e9}", providerTexts: ["e\u{301}"])], [], "\u{e9}\n\ne\u{301}"),
+      ("NFD does not erase an NFC original", [.init(attributedText: "e\u{301}", providerTexts: ["\u{e9}"])], [], "e\u{301}\n\n\u{e9}"),
+      ("identical emoji providers are independent", [.init(attributedText: nil, providerTexts: ["👩🏽‍💻", "👩🏽‍💻"])], [], "👩🏽‍💻\n\n👩🏽‍💻"),
+      ("source URL role stays separate", [.init(attributedText: "https://example.invalid/a", providerTexts: [])], ["https://example.invalid/a"], "https://example.invalid/a\n\nhttps://example.invalid/a"),
+      ("mixed share retains selection once and URL", [.init(attributedText: "Original selection", providerTexts: ["Original selection"])], ["https://example.invalid/a"], "Original selection\n\nhttps://example.invalid/a"),
+    ]
+    for (name, items, urls, expected) in cases {
+      let actual = try SystemShareText.assemble(items, sourceURLs: urls)
+      guard actual.utf8.elementsEqual(expected.utf8) else {
+        FileHandle.standardError.write(Data("FAIL shared text: \(name); expected \(expected.utf8.count) bytes, got \(actual.utf8.count)\n".utf8))
+        exit(1)
+      }
+    }
+    let selection = String(repeating: "x", count: 130_000)
+    let once = try SystemShareText.assemble([.init(attributedText: selection, providerTexts: [selection])])
+    check(once.utf8.elementsEqual(selection.utf8))
+    let exact = try SystemShareText.assemble([.init(attributedText: nil, providerTexts: [String(repeating: "p", count: 127_999), String(repeating: "q", count: 127_999)])])
+    check(exact.utf8.count == 256_000 && exact.hasPrefix("pp") && exact.hasSuffix("qq"))
+    do {
+      _ = try SystemShareText.assemble([.init(attributedText: String(repeating: "a", count: 130_000), providerTexts: [String(repeating: "b", count: 130_000)])])
+      FileHandle.standardError.write(Data("FAIL shared text: independent originals exceeded the unchanged budget\n".utf8)); exit(1)
+    } catch SystemCaptureError.tooLarge {}
+    do {
+      _ = try SystemShareText.assemble([.init(attributedText: selection, providerTexts: [selection])], sourceURLs: ["https://example.invalid/" + String(repeating: "u", count: 130_000)])
+      FileHandle.standardError.write(Data("FAIL shared text: source URL escaped the combined budget\n".utf8)); exit(1)
+    } catch SystemCaptureError.tooLarge {}
+    do {
+      _ = try SystemShareText.assemble([.init(attributedText: nil, providerTexts: [String(repeating: "x", count: 256_001)])])
+      FileHandle.standardError.write(Data("FAIL shared text: oversized provider accepted\n".utf8)); exit(1)
+    } catch SystemCaptureError.tooLarge {}
+  }
+  static func main() throws {
+    try sharedTextPreservesOriginalOccurrences()
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let journal = SystemCaptureJournal(root: root)
+    let a = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
+    let b = try SystemCaptureAccount(origin: "https://example.com", userID: UUID())
+    let context = try journal.activate(a)
+    let privateContext = root.appendingPathComponent("active.json")
+    let inaccessible = root.appendingPathComponent("locked-account.json")
+    try FileManager.default.moveItem(at: privateContext, to: inaccessible)
+    check(journal.generationIsActive(context))
+    do { _ = try journal.currentContext(); fatalError("Missing protected account file was readable") } catch SystemCaptureError.signIn {}
+    try FileManager.default.moveItem(at: inaccessible, to: privateContext)
+    var navigation = SystemCaptureRouteBuffer()
+    let cold = SystemCaptureRoute(mode: .write, context: context)
+    try navigation.enqueue(cold)
+    // No receiver is ready during restoration; only the verified context drains it.
+    check(navigation.count == 1)
+    check(navigation.next(context: context)?.id == cold.id)
+    try navigation.enqueue(cold)
+    let foreign = SystemCaptureContext(account: b, generation: context.generation, expiresAt: context.expiresAt)
+    check(navigation.next(context: foreign) == nil)
+    let id = UUID()
+    let saved = try journal.stage(id: id, context: context, text: "  Original\nwords  ")
+    precondition(saved.text == "  Original\nwords  ")
+    check(try journal.pending(account: a).count == 1)
+    _ = try journal.stage(id: id, context: context, text: "  Original\nwords  ")
+    check(try journal.pending(account: a).count == 1)
+    do { _ = try journal.stage(id: id, context: context, text: "changed"); fatalError("Retry overwrote an original") } catch SystemCaptureError.conflict {}
+    do { _ = try journal.stage(context: context, text: " \n"); fatalError("Blank capture acknowledged") } catch SystemCaptureError.empty {}
+    try journal.deactivate()
+    check(!journal.generationIsActive(context))
+    do { _ = try journal.stage(context: context, text: "late"); fatalError("Logout did not revoke capture") } catch SystemCaptureError.signIn {}
+    _ = try journal.activate(b)
+    do { _ = try journal.stage(context: context, text: "wrong account"); fatalError("Stale owner accepted") } catch SystemCaptureError.signIn {}
+    check(try journal.pending(account: b).isEmpty)
+    let restored = try journal.activate(a)
+    precondition(restored.generation != context.generation)
+    check(try journal.pending(account: a).first?.id == id)
+    var frozen = saved; frozen.frozenBody = Data("frozen-original".utf8)
+    try journal.checkpoint(frozen, context: restored)
+    check(try SystemCaptureJournal(root: root).pending(account: a).first?.frozenBody == Data("frozen-original".utf8))
+    let file = root.appendingPathComponent("input.txt")
+    try Data([0, 1, 2, 255]).write(to: file)
+    let shareFolder = root.appendingPathComponent("share-copy")
+    try FileManager.default.createDirectory(at: shareFolder, withIntermediateDirectories: true)
+    guard case .file(let sharedFile) = try SystemSharedContent.decode(file as NSURL, mime: "text/plain", into: shareFolder) else {
+      fatalError("A file-backed plain-text provider lost its original bytes")
+    }
+    check(try Data(contentsOf: sharedFile.url) == Data([0, 1, 2, 255]))
+    check(sharedFile.filename == "input.txt" && sharedFile.url != file)
+    guard case .text(let selection) = try SystemSharedContent.decode("file:///literal-selection" as NSString, mime: "text/plain", into: shareFolder) else {
+      fatalError("A selected string was treated as a file")
+    }
+    check(selection == "file:///literal-selection")
+    let media = try journal.stage(context: restored, text: "", files: [.init(url: file, filename: "original.txt", mime: "application/octet-stream")])
+    check(try journal.bytes(media.files[0], receipt: media) == Data([0, 1, 2, 255]))
+    do { _ = try journal.stage(context: restored, text: String(repeating: "x", count: 256_001)); fatalError("Oversize text accepted") } catch SystemCaptureError.tooLarge {}
+    do { _ = try journal.stage(context: restored, text: "", files: Array(repeating: .init(url: file, filename: "x", mime: "text/plain"), count: 21)); fatalError("Too many files accepted") } catch SystemCaptureError.tooLarge {}
+    let oversized = root.appendingPathComponent("large.bin")
+    FileManager.default.createFile(atPath: oversized.path, contents: nil)
+    let handle = try FileHandle(forWritingTo: oversized)
+    try handle.truncate(atOffset: 26 * 1024 * 1024); try handle.close()
+    do { _ = try journal.stage(context: restored, text: "", files: [.init(url: oversized, filename: "large.bin", mime: "application/octet-stream")]); fatalError("Oversize file accepted") } catch SystemCaptureError.tooLarge {}
+    let supplied = try SystemShareText.assemble([.init(attributedText: "Original selection", providerTexts: ["Original selection"])])
+    let shared = try journal.stage(context: restored, text: "Human edit", suppliedText: supplied, sourceURLs: ["https://example.com/path"], channel: "share")
+    check(shared.suppliedText == "Original selection" && shared.text == "Human edit")
+    let body = try JSONSerialization.jsonObject(with: shared.recordBody()) as! [String: Any]
+    check(body["text"] as? String == "Human edit" && body["id"] as? String == shared.id.uuidString.lowercased())
+    let meta = body["meta"] as! [String: Any], provenance = meta["system_capture"] as! [String: Any]
+    check(provenance["supplied_text"] as? String == "Original selection")
+    check(provenance["source_urls"] as? [String] == ["https://example.com/path"])
+    check(meta["text_layer"] as? String == "original_text")
+    // Accepted UTF-8 budgets must survive JSON escaping and the frozen retry body.
+    let escaped = String(repeating: "\\", count: 256_000)
+    var largest = try journal.stage(context: restored, text: escaped, suppliedText: escaped, channel: "share")
+    largest.frozenBody = try largest.recordBody()
+    try journal.checkpoint(largest, context: restored)
+    let replay = try SystemCaptureJournal(root: root).pending(account: a).first { $0.id == largest.id }
+    check(replay?.text == escaped && replay?.frozenBody == largest.frozenBody)
+    let unsupportedMetadata = String(repeating: "\u{0}", count: 256_000)
+    do { _ = try journal.stage(context: restored, text: "Synthetic control characters", suppliedText: unsupportedMetadata, channel: "share"); fatalError("An unsyncable metadata payload was acknowledged") }
+    catch SystemCaptureError.tooLarge {}
+    var oversizedCheckpoint = try journal.stage(context: restored, text: "Synthetic checkpoint budget")
+    oversizedCheckpoint.frozenBody = Data(repeating: 0, count: SystemCaptureJournal.maximumManifestBytes)
+    do { try journal.checkpoint(oversizedCheckpoint, context: restored); fatalError("Oversize checkpoint replaced a readable receipt") }
+    catch SystemCaptureError.tooLarge {}
+    check(try journal.pending(account: a).first { $0.id == oversizedCheckpoint.id }?.frozenBody == nil)
+    do { _ = try journal.stage(context: restored, text: "unsafe", sourceURLs: ["javascript:alert(1)"]); fatalError("Unsafe source accepted") } catch SystemCaptureError.unsupported {}
+    let symlink = root.appendingPathComponent("alias.txt")
+    try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: file)
+    do { _ = try journal.stage(context: restored, text: "", files: [.init(url: symlink, filename: "x", mime: "text/plain")]); fatalError("Symlink accepted") } catch SystemCaptureError.unsupported {}
+    precondition(SystemCaptureMode(url: URL(string: "tormie://capture?mode=write")!) == .write)
+    for raw in ["tormie://auth-callback?mode=voice", "tormie://capture?mode=voice&text=private", "tormie://capture?mode=voice&mode=write", "https://capture?mode=write"] {
+      precondition(SystemCaptureMode(url: URL(string: raw)!) == nil)
+    }
+    print("System capture: owner revocation, durable originals, retry/frozen replay, byte retention, limits and safe routes passed.")
+  }
+}

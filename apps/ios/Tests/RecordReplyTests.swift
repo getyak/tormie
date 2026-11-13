@@ -1,0 +1,105 @@
+import Foundation
+
+@main @MainActor struct RecordReplyTests {
+  static func main() async throws {
+    var checks = 0
+    func check(_ value: Bool, _ label: String) { checks += 1; if !value { print("FAIL \(label)"); exit(1) } }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("synthetic-record-reply-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let origin = URL(string: "https://synthetic.example.invalid")!
+    let user = ServiceUser(id: UUID(), email: "synthetic@example.invalid")
+    let owner = try WorkspaceIdentity(baseURL: origin, userID: user.id)
+    let store = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root)))
+    store.serverAddress = origin.absoluteString
+    store.session = ServiceSession(user: user, accessToken: "synthetic-only")
+    store.state = CachedWorkspace(identity: owner)
+    let record = ServiceRecord(id: UUID().uuidString.lowercased(), text: "Synthetic original", kind: "text", capturedAt: "2026-11-11T00:00:00Z", version: 2)
+    store.state?.records = [record]
+    store.state?.primaryConversationID = "primary"
+    let message = ServiceMessage(id: UUID().uuidString.lowercased(), conversationID: "primary", role: "assistant", text: "Saved synthetic reply",
+      sources: [SourceReference(recordID: record.id, version: 1, quote: "Synthetic earlier original")], createdAt: "2026-11-11T00:01:00Z", status: "complete")
+    let context = RecordReplyContext(record: record, owner: owner, sessionID: store.writingSessionID)
+    store.messageDraft = "A newer unsent draft"
+    store.reference = SourceReference(recordID: "another-record", version: 3, quote: "Existing draft reference")
+    check(await store.continueRecordReply(message, context: context), "An owned saved reply can reopen its existing conversation")
+    check(store.conversationTargetMessageID == message.id && store.messages.count == 1,
+      "The actual reply is available as the conversation scroll target without a fabricated human message")
+    check(store.messageDraft == "A newer unsent draft" && store.reference?.recordID == "another-record" && store.pendingMessages.isEmpty,
+      "Continue preserves the current draft and reference and never queues a send")
+    var foreign = message; foreign.conversationID = "other-agent"
+    check(!(await store.continueRecordReply(foreign, context: context)), "Another conversation cannot replace the live primary conversation")
+    var unrelated = message; unrelated.sources = []
+    check(!(await store.continueRecordReply(unrelated, context: context)), "An unrelated reply cannot claim a record association")
+    store.state?.recordReplySummaries = [record.id: RecordReplySummary(recordID: record.id, count: 2, latestMessageID: message.id)]
+    await store.markRecordReplyRead(messageID: "older", context: context)
+    check(store.state?.recordReplyReadIDs?[record.id] == nil, "Displaying an older reply does not clear the newest unread dot")
+    await store.markRecordReplyRead(messageID: message.id, context: context)
+    let cached = try WorkspaceCache(root: root).load(identity: owner)
+    check(cached?.recordReplyReadIDs?[record.id] == message.id, "Read state is durably stored in the account cache")
+    store.receiveRecordReplySummaries([RecordReplySummary(recordID: record.id, count: 1, latestMessageID: "older")], recordIDs: [record.id])
+    check(store.recordReplyIndex[record.id]?.count == 2 && store.recordReplyIndex[record.id]?.latestMessageID == message.id,
+      "A late historical page cannot regress an already known completed reply summary")
+    check(store.cachedRecordReplies(context).map(\.id) == [message.id],
+      "A newer-service summary never hides verified cached reply text when offline")
+    var newest = message; newest.id = UUID().uuidString.lowercased(); newest.createdAt = "2026-11-11T00:02:00Z"
+    store.state?.messages.append(newest)
+    store.state?.recordReplySummaries?[record.id]?.latestCreatedAt = message.createdAt
+    check(store.recordReplyIndex[record.id]?.count == 3 && store.recordReplyIndex[record.id]?.latestMessageID == newest.id,
+      "A newly completed local message updates the icon before a delayed summary request finishes")
+    store.state?.messages.removeAll { $0.id == newest.id }
+    store.state?.recordReplyMessages = [record.id: [newest], "another-cache-entry": [newest]]
+    check(store.recordReplyIndex[record.id]?.count == 3 && store.recordReplyIndex[record.id]?.latestMessageID == newest.id,
+      "Newly fetched reply pages update unread identity before sync, without counting duplicated cache entries")
+    await store.markRecordReplyRead(messageID: newest.id, context: context)
+    check(store.state?.recordReplyReadIDs?[record.id] == newest.id,
+      "A newly displayed reply is read even before its summary arrives")
+    let timeline = RecordReplyTimeline.merging([message], with: [newest, message])
+    check(timeline.map(\.id) == [newest.id, message.id], "A fresh reply precedes older cached pages and overlapping page identities stay unique")
+    let otherOwner = try WorkspaceIdentity(baseURL: origin, userID: UUID())
+    let wrongContext = RecordReplyContext(record: record, owner: otherOwner, sessionID: store.writingSessionID)
+    check(!(await store.continueRecordReply(message, context: wrongContext)), "A callback from another account has no authority")
+    await store.logout(revoke: false)
+    store.session = ServiceSession(user: user, accessToken: "synthetic-new-session")
+    store.state = CachedWorkspace(identity: owner); store.state?.primaryConversationID = "primary"
+    check(!(await store.continueRecordReply(message, context: context)), "A same-account relogin does not revive old sheet callbacks")
+    check(try WorkspaceCache(root: root).load(identity: otherOwner) == nil, "A separate owner cannot load these read receipts")
+    if CommandLine.arguments.count > 1 {
+      let fixture = URL(string: CommandLine.arguments[1])!
+      let unauthenticated = try ServiceClient(baseURL: fixture)
+      let signedIn = try await unauthenticated.signIn(email: "synthetic-reply-ui@example.invalid", password: "synthetic-reply-preview")
+      guard let fixtureUser = signedIn.user, let token = signedIn.accessToken else { throw WorkspaceError.invalidResponse }
+      check(fixtureUser.email == "synthetic-reply-ui@example.invalid", "Delayed-response acceptance verifies its separate synthetic identity")
+      let fixtureOwner = try WorkspaceIdentity(baseURL: fixture, userID: fixtureUser.id)
+      let client = try ServiceClient(baseURL: fixture, token: token, expectedUserID: fixtureUser.id)
+      let page = try await client.records()
+      let chat = try await client.messages()
+      let original = page.records.first!
+      let live = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("delayed"))))
+      live.serverAddress = fixture.absoluteString; live.session = ServiceSession(user: fixtureUser, accessToken: token)
+      live.state = CachedWorkspace(identity: fixtureOwner); live.state?.primaryConversationID = chat.conversationID
+      live.receiveRecordReplySummaries(page.replySummaries, recordIDs: page.records.map(\.id))
+      let delayedContext = RecordReplyContext(record: original, owner: fixtureOwner, sessionID: live.writingSessionID)
+      _ = try await URLSession.shared.data(from: fixture.appendingPathComponent("qa/gate"))
+      let delayed = Task { try await live.loadRecordReplies(delayedContext) }
+      struct Probe: Decodable { var reply_started: Bool; var writes: Int; var ai_runs: Int }
+      var started = false
+      for _ in 0..<100 {
+        let bytes = try await URLSession.shared.data(from: fixture.appendingPathComponent("qa/status")).0
+        if try JSONDecoder().decode(Probe.self, from: bytes).reply_started { started = true; break }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      check(started, "The owner switch occurs while the actual reply read is held by the service")
+      await live.logout(revoke: false)
+      live.state = CachedWorkspace(identity: otherOwner)
+      _ = try await URLSession.shared.data(from: fixture.appendingPathComponent("qa/release"))
+      var cancelled = false
+      do { _ = try await delayed.value } catch is CancellationError { cancelled = true }
+      check(cancelled && live.state?.recordReplyMessages == nil && live.messages.isEmpty,
+        "An old in-flight response cannot publish or cache a reply in another owner's workspace")
+      let bytes = try await URLSession.shared.data(from: fixture.appendingPathComponent("qa/status")).0
+      let probe = try JSONDecoder().decode(Probe.self, from: bytes)
+      check(probe.writes == 0 && probe.ai_runs == 0, "Reading and continuing issue no message write or AI request")
+    }
+    print("\(checks) record reply checks, 0 failures")
+  }
+}

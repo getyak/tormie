@@ -8,7 +8,7 @@ case "$TORMIE_SIMULATOR_ARCH" in
 esac
 TORMIE_SIMULATOR_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 TORMIE_ASSET_SOURCE="../../design/assets/tormie"
-for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo; do
+for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo scan-seal; do
   if [ ! -f "$TORMIE_ASSET_SOURCE/$TORMIE_ASSET.png" ]; then
     printf 'Missing companion artwork: %s/%s.png\n' "$TORMIE_ASSET_SOURCE" "$TORMIE_ASSET" >&2
     exit 1
@@ -27,18 +27,23 @@ cat > build/simulator-entitlements.plist <<EOF
 EOF
 xcrun --sdk iphonesimulator swiftc -parse-as-library \
   -target "$TORMIE_SIMULATOR_ARCH-apple-ios26.0-simulator" \
-  -sdk "$TORMIE_SIMULATOR_SDK" -Onone -module-name TormiePrototype \
+  -sdk "$TORMIE_SIMULATOR_SDK" -Onone -whole-module-optimization -module-name TormiePrototype \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker build/simulator-entitlements.plist \
-  Tormie.swift TormieCompanion.swift InteractionCore.swift LiveCore.swift ChatMedia.swift RecordFeed.swift LiveRecordCard.swift ChatMarkdown.swift AssistantMarkdown.swift RecordSwipePriority.swift ServiceClient.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift NativeOAuth.swift VoiceCapture.swift MediaPreviewCore.swift LiveMedia.swift PhotoViewer.swift NativeCaptureCore.swift NativeCaptureControls.swift VideoDiaryStore.swift VideoDiaryCapture.swift LiveWorkspace.swift LiveChatComposer.swift ChatComposerMedia.swift LiveSheets.swift -o build/Tormie.app/Tormie
+  RecordReminderCore.swift RecordReminders.swift RecordReminderViews.swift SystemRecordingCore.swift SystemRecording.swift SystemRecordingIntents.swift RecordingActivity.swift SystemRecordingViews.swift SystemCaptureCore.swift SystemCaptureBridge.swift SystemCaptureIntents.swift SystemCaptureViews.swift SystemAppDelegate.swift Tormie.swift TormieCompanion.swift InteractionCore.swift LiveCore.swift ChatMedia.swift RecordFeed.swift LiveRecordCard.swift RecordReplyViews.swift ShareCardCore.swift ShareCardRenderer.swift ShareCardStudio.swift ChatMarkdown.swift MarkdownEditor.swift CaptureLocation.swift AssistantMarkdown.swift RecordSwipePriority.swift ServiceClient.swift AgentConnectionsCore.swift AgentConnectionsModel.swift AgentConnectionsViews.swift CapabilityCore.swift CapabilitySetupModel.swift CapabilitySettingsView.swift ChatToolCard.swift ConversationOnboarding.swift OnboardingGuidance.swift RecordTags.swift RecordTagScope.swift RecordTaggedText.swift AgentSpaceCore.swift AgentSpaceModel.swift AgentSpaceViews.swift AgentSpaceEditors.swift AgentSpaceActivity.swift SecureSession.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift NativeOAuth.swift VoiceCapture.swift LiveCaptionCore.swift LiveCaptionAudio.swift MediaPreviewCore.swift LiveMedia.swift PhotoViewer.swift NativeCaptureCore.swift NativeCaptureControls.swift VideoDiaryStore.swift VideoDiaryCapture.swift WorkspacePager.swift CaptureDelivery.swift ChatAttachmentPicker.swift LiveWorkspace.swift LiveChatComposer.swift ChatComposerVoice.swift ChatComposerEmoji.swift ChatMessageActions.swift ChatMessagePan.swift ChatComposerMedia.swift VoiceWaveform.swift RecordTrashViews.swift DeviceSettings.swift LiveSheets.swift WatchPhoneStore.swift WatchPhoneBridge.swift WatchSettings.swift ../watch/WatchProtocol.swift ../watch/WatchCaptureJournal.swift ../watch/WatchMessages.swift -o build/Tormie.app/Tormie
 cp Info.plist build/Tormie.app/Info.plist
+/usr/libexec/PlistBuddy -c 'Add :DTPlatformName string iphonesimulator' build/Tormie.app/Info.plist
+/usr/libexec/PlistBuddy -c 'Add :CFBundleSupportedPlatforms array' build/Tormie.app/Info.plist
+/usr/libexec/PlistBuddy -c 'Add :CFBundleSupportedPlatforms:0 string iPhoneSimulator' build/Tormie.app/Info.plist
 if [ -n "${TORMIE_BUNDLE_IDENTIFIER:-}" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $TORMIE_BUNDLE_IDENTIFIER" build/Tormie.app/Info.plist
 fi
 cp Resources/bookshop.png Resources/window.mp4 Resources/photobook-notes.txt build/Tormie.app/
 mkdir -p build/Tormie.app/TormieAssets
-for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo; do
+for TORMIE_ASSET in app-icon idle wave listening thinking saved rest photo scan-seal; do
   cp "$TORMIE_ASSET_SOURCE/$TORMIE_ASSET.png" "build/Tormie.app/TormieAssets/$TORMIE_ASSET.png"
 done
+mkdir -p build/Tormie.app/TormieAssets/Fonts
+cp ../../design/fonts/*.ttf ../../design/fonts/*-OFL.txt build/Tormie.app/TormieAssets/Fonts/
 # Derive simulator icon sizes from the approved master, without changing source artwork.
 sips -z 120 120 "$TORMIE_ASSET_SOURCE/app-icon.png" --out build/Tormie.app/AppIcon60x60@2x.png >/dev/null
 sips -z 180 180 "$TORMIE_ASSET_SOURCE/app-icon.png" --out build/Tormie.app/AppIcon60x60@3x.png >/dev/null

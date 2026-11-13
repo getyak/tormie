@@ -1,0 +1,239 @@
+import XCTest
+
+/// Opt-in simulator UI acceptance against a separate synthetic service. Never
+/// configure this runner with an imported archive or an owner's private account.
+final class WorkspaceInteractionUITests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    continueAfterFailure = false
+    addUIInterruptionMonitor(withDescription: "Known synthetic fixture prompts") { alert in
+      if alert.staticTexts["Save Password?"].exists, alert.buttons["Not Now"].exists {
+        alert.buttons["Not Now"].tap(); return true
+      }
+      // Some simulator runtimes re-prompt despite the Photos pregrant. This
+      // navigation-only flow explicitly exercises denial; image picking has
+      // its own device acceptance gate. Never rely on XCTest's default handler.
+      if alert.label == "“Tormie” would like full access to your Photo Library.",
+        alert.buttons["Don’t Allow"].exists {
+        alert.buttons["Don’t Allow"].tap(); return true
+      }
+      XCTFail("Unexpected system alert in the synthetic fixture: \(alert.label)")
+      return false
+    }
+  }
+  private func workspace() -> XCUIApplication {
+    let app = XCUIApplication(bundleIdentifier: "com.tormie.prototype")
+    app.launchEnvironment["TORMIE_SERVICE_URL"] = "http://127.0.0.1:4197"
+    app.launch()
+    if app.buttons["Continue with email"].waitForExistence(timeout: 2) {
+      app.buttons["Continue with email"].tap()
+    }
+    // Email-only fixtures show the form directly; provider-enabled services
+    // offer the email entrance first. Both paths use the real sign-in form.
+    let email = app.textFields["auth-email"]
+    if email.waitForExistence(timeout: 3) {
+      email.tap(); email.typeText("fluid-simulator@example.invalid")
+      let password = app.secureTextFields["auth-password"]
+      password.tap(); password.typeText("synthetic-fluid-preview")
+      app.buttons["auth-submit"].tap()
+      // iOS can present this after the workspace has already appeared. Handle
+      // only the synthetic credential offer; unexpected system alerts fail.
+      // Password AutoFill owns a separate SafariViewService window, rather
+      // than a SpringBoard alert. It can cover a successful first navigation.
+      let credentials = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
+      let later = credentials.buttons["Not Now"]
+      if later.waitForExistence(timeout: 5), credentials.staticTexts["Save Password?"].exists {
+        later.tap()
+      }
+    }
+    XCTAssertTrue(identity(app).waitForExistence(timeout: 15))
+    return app
+  }
+  private func identity(_ app: XCUIApplication) -> XCUIElement {
+    app.buttons.matching(NSPredicate(format: "identifier IN %@",
+      ["tormie-account-settings", "tormie-agent-space", "conversation-agent-picker"])).firstMatch
+  }
+  private func drag(_ app: XCUIApplication, _ start: CGVector, _ end: CGVector) {
+    app.coordinate(withNormalizedOffset: start).press(forDuration: 0.05,
+      thenDragTo: app.coordinate(withNormalizedOffset: end))
+  }
+  private func expectPage(_ app: XCUIApplication, _ value: String) {
+    let condition = NSPredicate(format: "value == %@", value)
+    let settled = XCTNSPredicateExpectation(predicate: condition, object: identity(app))
+    let result = XCTWaiter.wait(for: [settled], timeout: 4)
+    if result != .completed { retainFailure(app) }
+    XCTAssertEqual(result, .completed, "Expected page: \(value)")
+  }
+  private func retainFailure(_ app: XCUIApplication) {
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.lifetime = .keepAlways; add(screenshot)
+    let hierarchy = XCTAttachment(string: app.debugDescription)
+    hierarchy.lifetime = .keepAlways; add(hierarchy)
+  }
+  private func focusComposer(_ field: XCUIElement, app: XCUIApplication) {
+    field.tap()
+    let ready = app.keyboards.firstMatch.waitForExistence(timeout: 3)
+    if !ready { retainFailure(app) }
+    XCTAssertTrue(ready, "The software keyboard must appear before the next input or paging action")
+  }
+  private func expectDraft(_ expected: String, field: XCUIElement, app: XCUIApplication) {
+    let actual = field.value as? String
+    if actual != expected {
+      retainFailure(app)
+    }
+    XCTAssertEqual(actual, expected)
+  }
+  func testReadingAndInteractivePaging() {
+    let app = workspace()
+    expectPage(app, "Records")
+    // Native touch gestures exercise the scroll phase callback as well as offset.
+    drag(app, CGVector(dx: 0.5, dy: 0.8), CGVector(dx: 0.5, dy: 0.3))
+    XCTAssertFalse(identity(app).isHittable, "Reading hides the floating header")
+    drag(app, CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.7))
+    XCTAssertTrue(identity(app).waitForExistence(timeout: 4))
+    // Cancel a slow, short adjustment. A short fast flick is deliberately left
+    // to UIKit's velocity-based page settling, rather than a pixel threshold.
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.55)).press(forDuration: 0.05,
+      thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.55)),
+      withVelocity: XCUIGestureVelocity(rawValue: 40), thenHoldForDuration: 0.3)
+    expectPage(app, "Records")
+    drag(app, CGVector(dx: 0.85, dy: 0.55), CGVector(dx: 0.15, dy: 0.55))
+    expectPage(app, "Conversation")
+    drag(app, CGVector(dx: 0.15, dy: 0.55), CGVector(dx: 0.85, dy: 0.55))
+    expectPage(app, "Records")
+    for _ in 0..<3 {
+      drag(app, CGVector(dx: 0.5, dy: 0.8), CGVector(dx: 0.5, dy: 0.3))
+      drag(app, CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.7))
+    }
+    XCTAssertTrue(identity(app).waitForExistence(timeout: 4))
+  }
+  func testAgentSpaceAndAccountSettingsRemainDistinct() {
+    let app = workspace()
+    let title = app.buttons["tormie-agent-space"]
+    XCTAssertTrue(title.waitForExistence(timeout: 4))
+    title.tap()
+    let space = app.navigationBars["Agent space"]
+    guard space.waitForExistence(timeout: 5) else {
+      XCTFail("The Tormie title must present its Agent space before testing its controls")
+      return
+    }
+    XCTAssertTrue(app.buttons["agent-soul"].exists)
+    XCTAssertTrue(app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Skills")).firstMatch.exists)
+    XCTAssertTrue(app.buttons["Connections"].exists)
+    XCTAssertTrue(app.buttons["Activity"].exists)
+
+    let soul = "Synthetic calm character with explicit source boundaries."
+    let soulCard = app.buttons["agent-soul"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: soulCard)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+    soulCard.tap()
+    let soulEditor = app.textViews["agent-instruction-editor"]
+    XCTAssertTrue(soulEditor.waitForExistence(timeout: 4))
+    soulEditor.tap(); soulEditor.typeText(soul)
+    app.buttons["agent-editor-save"].tap()
+    XCTAssertTrue(space.waitForExistence(timeout: 5))
+    app.buttons["agent-soul"].tap()
+    XCTAssertTrue(soulEditor.waitForExistence(timeout: 4))
+    XCTAssertEqual(soulEditor.value as? String, soul)
+    app.navigationBars["Soul"].buttons["Cancel"].tap()
+
+    let skills = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Skills")).firstMatch
+    if !skills.isHittable { app.swipeUp() }
+    skills.tap()
+    XCTAssertTrue(app.navigationBars["Skills"].waitForExistence(timeout: 4))
+    app.buttons["Add skill"].tap()
+    app.textFields["Skill name"].tap(); app.textFields["Skill name"].typeText("Synthetic clarity")
+    app.textViews["Skill instructions"].tap()
+    app.textViews["Skill instructions"].typeText("Use concise synthetic examples and retain source references.")
+    app.buttons["agent-editor-save"].tap()
+    XCTAssertTrue(app.navigationBars["Skills"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Synthetic clarity")).firstMatch.exists)
+    app.navigationBars["Skills"].buttons.element(boundBy: 0).tap()
+
+    if !app.buttons["Connections"].isHittable { app.swipeDown() }
+    app.buttons["Connections"].tap()
+    app.buttons["agent-add-link"].tap()
+    app.textFields["Name"].tap(); app.textFields["Name"].typeText("Synthetic reference")
+    app.textFields["https://"].tap(); app.textFields["https://"].typeText("https://example.com/")
+    app.buttons["agent-editor-save"].tap()
+    XCTAssertTrue(space.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Synthetic reference")).firstMatch.exists)
+
+    if !app.buttons["Activity"].isHittable { app.swipeDown() }
+    app.buttons["Activity"].tap()
+    app.buttons["agent-add-task"].tap()
+    app.textFields["Task name"].tap(); app.textFields["Task name"].typeText("Synthetic paused task")
+    app.textViews["Task prompt"].tap(); app.textViews["Task prompt"].typeText("A synthetic task that must remain paused.")
+    app.buttons["agent-task-save"].tap()
+    XCTAssertTrue(space.waitForExistence(timeout: 5))
+    let task = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Synthetic paused task")).firstMatch
+    XCTAssertTrue(task.waitForExistence(timeout: 5))
+    XCTAssertTrue(task.label.contains("Paused"))
+
+    app.navigationBars["Agent space"].buttons["Done"].tap()
+    app.buttons["tormie-agent-space"].tap()
+    XCTAssertTrue(space.waitForExistence(timeout: 5))
+    app.buttons["agent-soul"].tap()
+    XCTAssertTrue(soulEditor.waitForExistence(timeout: 4))
+    XCTAssertEqual(soulEditor.value as? String, soul)
+    app.navigationBars["Soul"].buttons["Cancel"].tap()
+    app.navigationBars["Agent space"].buttons["Done"].tap()
+    app.buttons["workspace-menu"].tap()
+    app.buttons["App settings"].tap()
+    XCTAssertTrue(app.navigationBars["App settings"].waitForExistence(timeout: 5))
+    app.navigationBars["App settings"].buttons["Done"].tap()
+    expectPage(app, "Records")
+  }
+  func testScrollingPerformance() {
+    let app = workspace()
+    let options = XCTMeasureOptions()
+    options.iterationCount = 5
+    measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+      for _ in 0..<2 {
+        drag(app, CGVector(dx: 0.5, dy: 0.8), CGVector(dx: 0.5, dy: 0.3))
+        drag(app, CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.7))
+      }
+    }
+  }
+  func testPagingAndComposerDuringSync() {
+    let app = workspace()
+    expectPage(app, "Records")
+    var draft = "Synthetic typing while 5000 notes synchronize."
+    for iteration in 0..<3 {
+      drag(app, CGVector(dx: 0.85, dy: 0.55), CGVector(dx: 0.15, dy: 0.55))
+      expectPage(app, "Conversation")
+      let field = app.descendants(matching: .any).matching(identifier: "message-draft").firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 3))
+      focusComposer(field, app: app)
+      if iteration == 0 {
+        field.typeText(draft)
+        expectDraft(draft, field: field, app: app)
+        app.buttons["chat-emoji"].tap()
+        XCTAssertTrue(app.buttons["chat-emoji-choice-2"].waitForExistence(timeout: 3))
+        app.buttons["chat-emoji-choice-2"].tap()
+        app.buttons["chat-emoji-done"].tap()
+        draft += "😂"
+      }
+      expectDraft(draft, field: field, app: app)
+      let attach = app.buttons["chat-attach"]
+      attach.tap()
+      let panel = app.navigationBars["Add to message"]
+      XCTAssertTrue(panel.waitForExistence(timeout: 3))
+      panel.buttons["Done"].tap()
+      // Keep the draft through a page round trip, including keyboard dismissal.
+      drag(app, CGVector(dx: 0.15, dy: 0.40), CGVector(dx: 0.85, dy: 0.40))
+      expectPage(app, "Records")
+      drag(app, CGVector(dx: 0.85, dy: 0.55), CGVector(dx: 0.15, dy: 0.55))
+      expectPage(app, "Conversation")
+      expectDraft(draft, field: field, app: app)
+      // Preserve the same original draft across every round trip. A tap after
+      // re-entry chooses a caret position; it is not a command to move to end.
+      // Repeated backspaces there would not reliably clear a native field.
+      focusComposer(field, app: app)
+      drag(app, CGVector(dx: 0.15, dy: 0.40), CGVector(dx: 0.85, dy: 0.40))
+      expectPage(app, "Records")
+    }
+  }
+}

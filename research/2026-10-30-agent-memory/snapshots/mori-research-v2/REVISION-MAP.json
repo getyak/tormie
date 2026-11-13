@@ -1,0 +1,72 @@
+[
+  {
+    "finding_id": "R1",
+    "priority": "P1",
+    "design_response": "ARCHITECTURE-v2.md / CACHE-SPEC.md / schema-v2.json / contracts-v2.json",
+    "implementation_status": "not_implemented",
+    "runtime_validation": "pending"
+  },
+  {
+    "finding_id": "R2",
+    "priority": "P1",
+    "design_response": "ARCHITECTURE-v2.md / CACHE-SPEC.md / schema-v2.json / contracts-v2.json",
+    "implementation_status": "not_implemented",
+    "runtime_validation": "pending"
+  },
+  {
+    "finding_id": "R3",
+    "priority": "P1",
+    "design_response": "ARCHITECTURE-v2.md / CACHE-SPEC.md / schema-v2.json / contracts-v2.json",
+    "implementation_status": "not_implemented",
+    "runtime_validation": "pending"
+  },
+  {
+    "finding_id": "R4",
+    "priority": "P1",
+    "design_response": "ARCHITECTURE-v2.md / CACHE-SPEC.md / schema-v2.json / contracts-v2.json",
+    "implementation_status": "not_implemented",
+    "runtime_validation": "pending"
+  },
+  {
+    "finding_id": "R5",
+    "priority": "P1",
+    "design_response": "ARCHITECTURE-v2.md / CACHE-SPEC.md / schema-v2.json / contracts-v2.json",
+    "implementation_status": "not_implemented",
+    "runtime_validation": "pending"
+  },
+  {
+    "finding_id": "R6",
+    "priority": "P1",
+    "design_response": "ARCHITECTURE-v2.md / CACHE-SPEC.md / schema-v2.json / contracts-v2.json",
+    "implementation_status": "not_implemented",
+    "runtime_validation": "pending"
+  },
+  {
+    "finding_id": "R7",
+    "priority": "P1",
+    "design_response": "ARCHITECTURE-v2.md / CACHE-SPEC.md / schema-v2.json / contracts-v2.json",
+    "implementation_status": "not_implemented",
+    "runtime_validation": "pending"
+  },
+  {
+    "finding_id": "R8",
+    "priority": "P1",
+    "design_response": "ARCHITECTURE-v2.md / CACHE-SPEC.md / schema-v2.json / contracts-v2.json",
+    "implementation_status": "not_implemented",
+    "runtime_validation": "pending"
+  },
+  {
+    "finding_id": "R9",
+    "priority": "P1",
+    "design_response": "ARCHITECTURE-v2.md / CACHE-SPEC.md / schema-v2.json / contracts-v2.json",
+    "implementation_status": "not_implemented",
+    "runtime_validation": "pending"
+  },
+  {
+    "finding_id": "R10",
+    "priority": "P2",
+    "design_response": "ARCHITECTURE-v2.md / CACHE-SPEC.md / schema-v2.json / contracts-v2.json",
+    "implementation_status": "not_implemented",
+    "runtime_validation": "pending"
+  }
+]

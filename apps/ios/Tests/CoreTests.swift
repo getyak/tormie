@@ -16,10 +16,17 @@ import Foundation
   check(restored.next()?.0=="第二句。" && restored.isEmpty,"Restart resumes pending reply parts without repeating completed parts")
   var chat=ChatFollowPolicy();chat.geometry(distance:140)
   check(chat.mayFollow,"Content growth does not disable an existing bottom-follow state")
+  check(chat.shouldSettleViewport(from:800,to:500),"Keyboard viewport changes may settle a reader who is following")
+  check(!chat.shouldSettleViewport(from:800,to:800),"Lazy content estimates alone cannot request another bottom scroll")
+  check(!chat.shouldSettleViewport(from:800,to:799.75),"Subpixel viewport noise cannot request another bottom scroll")
   chat.userPhase(scrolling:true);chat.geometry(distance:200);chat.userPhase(scrolling:false)
   check(!chat.mayFollow,"New replies do not steal scroll after the user leaves the bottom")
+  check(!chat.shouldSettleViewport(from:800,to:500),"Keyboard transitions preserve a paused historical reader")
   chat.userPhase(scrolling:true);chat.geometry(distance:0);chat.userPhase(scrolling:false)
   check(chat.mayFollow,"Returning to the bottom restores follow")
+  check(!chat.shouldSettleViewport(from:500,to:800),"An already settled bottom never issues a duplicate viewport scroll")
+  var unsettled=ChatFollowPolicy();unsettled.geometry(distance:140)
+  check(!unsettled.shouldSettleViewport(from:Double.nan,to:800) && !unsettled.shouldSettleViewport(from:500,to:Double.infinity) && !unsettled.shouldSettleViewport(from:500,to:0),"Invalid viewport measurements cannot initiate settlement")
   var explicitPause=ChatFollowPolicy();explicitPause.pause();explicitPause.geometry(distance:0);explicitPause.userPhase(scrolling:false)
   check(!explicitPause.mayFollow,"Programmatic scrolling cannot undo an old-reference pause")
   check(OriginalText.validate("  导入摘记\n")=="  导入摘记\n" && OriginalText.validate(" \n")==nil,"Original validation preserves whitespace and rejects blank input")
@@ -87,26 +94,36 @@ import Foundation
   check(!heldDock.collapsed, "Finishing recording restores normal dock behavior")
   check(CaptureDraft.merge(existing:"已写好的想法",capture:"新语音")=="已写好的想法\n新语音","Saving voice merges with the existing conversation draft")
   check(RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: false),
-    "A deliberate rightward swipe belongs to the record")
+    "A deliberate rightward swipe opens the native leading Reference action")
   check(!RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: false),
-    "A leftward swipe can page when no record action is open")
+    "A closed card releases leftward motion to conversation paging")
+  check(RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: true),
+    "An already revealed action retains a continued leading swipe")
   check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: true),
-    "An open record action keeps the closing swipe instead of paging to chat")
+    "An already revealed action retains its reverse closing swipe")
   check(!RecordSwipeDirection.prioritizesRow(x: 30, y: 120, revealed: true),
     "Vertical and diagonal reading gestures remain with the list")
-  var cardSwipe = RecordSwipeDirection()
-  let opened = cardSwipe.begin(x: 120, y: 5)
-  let closed = cardSwipe.begin(x: -120, y: 5)
-  check(opened && closed && !cardSwipe.begin(x: -120, y: 5),
-    "A closing swipe consumes reveal priority even when UIKit cancels the observer pan")
-  check(RecordSwipeDirection.opensConversation(x: -90, y: 4, closing: false),
-    "A completed deliberate left pan can enter the adjacent conversation")
-  check(!RecordSwipeDirection.opensConversation(x: -90, y: 4, closing: true),
-    "Closing a revealed action never becomes a conversation navigation")
-  check(!RecordSwipeDirection.opensConversation(x: -20, y: 4, closing: false),
-    "A short horizontal adjustment cannot switch pages")
-  check(!RecordSwipeDirection.opensConversation(x: -90, y: 120, closing: false),
-    "A diagonal reading movement cannot switch pages")
+  check(!RecordSwipeDirection.prioritizesRow(x: -120, y: 100, revealed: false),
+    "A diagonal opening motion cannot steal vertical reading")
+  check(!RecordSwipeDirection.prioritizesRow(x: 0, y: 0, revealed: true),
+    "A revealed row cannot claim stationary motion")
+  check(!RecordSwipeDirection.prioritizesRow(x: -.infinity, y: 0, revealed: false)
+      && !RecordSwipeDirection.prioritizesRow(x: -100, y: .nan, revealed: true),
+    "Nonfinite direction cannot claim either row state")
+  check(RecordSwipeDirection.prioritizesRow(x: 120, y: 5, revealed: false)
+      && !RecordSwipeDirection.prioritizesRow(x: -120, y: 5, revealed: false),
+    "A direction decision cannot manufacture reveal state for the next native touch")
+  check(RecordSwipeDirection.prioritizesRow(x: -120, y: 5, revealed: true)
+      && !RecordSwipeDirection.prioritizesRow(x: -120, y: 5, revealed: false),
+    "A native close resamples the next touch rather than retaining reveal priority")
+  check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: false, rightToLeft: true)
+      && !RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: false, rightToLeft: true),
+    "RTL mirrors native leading Reference instead of keeping a contradictory physical direction")
+  check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: true, rightToLeft: true)
+      && RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: true, rightToLeft: true),
+    "An RTL revealed action retains both closing and continuing horizontal motion")
+  check(!RecordSwipeDirection.prioritizesRow(x: 120, y: 100, revealed: true, rightToLeft: true),
+    "RTL revealed actions still yield diagonal reading")
   var editIntent = RecordEditIntent()
   check(editIntent.mayEdit(at: 10), "A resting card accepts deliberate double tap")
   editIntent.scrollActivity(true, at: 10)
@@ -114,6 +131,55 @@ import Foundation
   editIntent.scrollActivity(false, at: 12)
   check(!editIntent.mayEdit(at: 12.1) && editIntent.mayEdit(at: 12.3), "A short settling interval separates momentum stopping from editing")
   check(!editIntent.mayEdit(at: .nan), "Invalid gesture times cannot authorize an editor")
+  var paging = RecordPagingPolicy()
+  check(!paging.request(cursor: "a", loading: false, offset: 0, previousOffset: 0, viewport: 700, content: 1400, bottomInset: 0), "Opening a feed never prefetches an earlier page")
+  check(paging.request(cursor: "a", loading: false, offset: 750, previousOffset: 700, viewport: 700, content: 1800, bottomInset: 88), "Downward travel near the end requests one page")
+  check(!paging.request(cursor: "a", loading: false, offset: 800, previousOffset: 750, viewport: 700, content: 1800, bottomInset: 88), "A cursor cannot cascade through row remounts")
+  check(!paging.request(cursor: "b", loading: false, offset: 800, previousOffset: 850, viewport: 700, content: 1800, bottomInset: 88), "Upward reading does not load more")
+  var swipe = ChatSwipeReplyState()
+  func move(_ travel: Double, _ phase: ChatSwipePhase = .changed, context: String = "owner-a|message-a", eligible: Bool = true) -> Bool {
+    swipe.update(travel: travel, phase: phase, context: context, canReply: eligible)
+  }
+  check(!move(0, .began) && !move(40) && swipe.timeOpacity == 1 && swipe.replyOpacity == 0,
+    "A short chat drag reveals time before offering Reply")
+  check(!move(72) && swipe.replyOpacity > 0 && !swipe.armed,
+    "Continuing a chat drag discovers Reply without preparing it early")
+  check(!move(112) && swipe.armed, "Crossing the full chat threshold only prepares Reply")
+  check(!move(100) && swipe.armed, "Small touch jitter does not repeatedly disarm a prepared reply")
+  check(!move(95) && !swipe.armed, "Retreating below the preparation range cancels Reply")
+  check(!move(95, .ended), "A reversed chat drag cannot quote on release")
+  _ = move(0, .began); _ = move(130)
+  check(move(130, .ended) && swipe.travel == 0 && !swipe.armed,
+    "Normal full release consumes one reply and restores the bubble")
+  check(!move(130, .ended) && !move(140), "Duplicate end and late change cannot reply twice")
+  _ = move(0, .began); _ = move(130)
+  check(!move(0, .ended), "The final release position can disarm an earlier prepared reply")
+  _ = move(0, .began)
+  check(move(120, .ended), "The final release position can prepare Reply without a preceding change callback")
+  _ = move(0, .began); _ = move(130)
+  check(!move(130, .cancelled) && !move(130, .ended) && swipe.travel == 0,
+    "System cancellation never commits even after full preparation")
+  _ = move(0, .began); _ = move(130); swipe.reset()
+  check(!move(130, .ended), "Inactivation or row detach clears a prepared sequence")
+  _ = move(0, .began); _ = move(130)
+  check(!move(130, .ended, context: "owner-b|message-a") && swipe.travel == 0,
+    "A changed account cancels rather than retargeting a gesture")
+  _ = move(0, .began); _ = move(130)
+  check(!move(130, .ended, context: "owner-a|message-b"), "Row reuse cannot quote the replacement message")
+  _ = move(0, .began, eligible: false); _ = move(150, eligible: false)
+  check(!swipe.armed && !move(150, .ended, eligible: false), "Pending and streaming messages cannot prepare or commit Reply")
+  _ = move(0, .began); _ = move(150)
+  check(!move(150, .ended, eligible: false), "Losing reply eligibility before release cancels the prepared action")
+  _ = move(0, .began); _ = move(150); _ = move(-20)
+  check(!swipe.armed && swipe.travel == 0 && !move(-20, .ended), "Returning past the origin disarms without translating the bubble right")
+  for invalid in [Double.nan, .infinity, -.infinity] {
+    _ = move(0, .began); _ = move(130)
+    check(!move(invalid, .ended) && swipe.offset.isFinite && swipe.travel == 0,
+      "Nonfinite chat travel cannot commit or poison presentation")
+  }
+  _ = move(0, .began); _ = move(1_000_000)
+  check(swipe.offset.isFinite && swipe.offset <= 128 && swipe.offset > 0,
+    "Extreme chat travel remains visually bounded")
   print("\(checks) checks, \(failures) failures")
   if failures>0{exit(1)}
  }

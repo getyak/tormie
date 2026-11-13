@@ -1,0 +1,11 @@
+# Continuous scroll film
+
+The owner rejected the published chapter-switching presentation as static. The requested interaction is a fluid, reversible film controlled by scrolling, starting with import and guiding visitors through what an Agent does with their notes. Existing publication authorization remains in effect. This supersedes the six discrete scene panels in the earlier playground design.
+
+Use one full-viewport stage through seven continuous beats: two earlier notes arrive from an import tray; a new thought is written; the same note objects connect; a separate context packet forms; a grounded reply grows into a three-shot outline; the selected context reaches an illustrative ChatGPT caption draft; an illustrative Codex gallery unfolds from that material. Persistent DOM objects move through space rather than replacing complete screen panels. Scroll drives translation, rotation, scale, typing, line drawing and artifact assembly. A lightweight progressive Three.js paper field gives camera depth behind readable DOM text. No wheel interception, autoplay wait or chapter clicks.
+
+Desktop and phone both use the continuous stage, with separately composed coordinates and typography. Short landscape windows, animation pause and reduced motion expose the complete semantic sequence in ordinary document flow. Guidance is a small scroll cue and progress trace; the rejected memory-companion footer and mode controls are removed. The existing device chapter, private service separation, standalone gallery download and independent Web/Mac sample routes remain.
+
+All records remain fictional and exact originals remain separate from interpretation/output. External-agent scenes are illustrative, not real dispatch or integration claims. Do not access private accounts or call models. Keep early-access intake unchanged.
+
+Validate intermediate frames, not just chapter endpoints. Check reversible and continuous pose sampling, native wheel motion, real viewport screenshots, mobile composition, reduced motion, keyboard reachability, WebGL fallback, bfcache lifecycle, zero case API requests and the actual HTML artifact. Test locally without paid CI, then publish and verify the exact public runtime.

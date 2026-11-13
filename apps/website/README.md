@@ -1,0 +1,65 @@
+# Tormie public website
+
+An independent public marketing website for Tormie’s TestFlight stage. The application’s private service, identities, records and release audience are separate.
+
+## Run and verify
+
+```sh
+npm ci
+npm run dev
+npm test
+npm run build
+```
+
+The Vite development server shows the experience; the built Cloudflare assets/Worker are authoritative for directory URLs, response headers and the application endpoint. `src/film-world.js` progressively loads the original Three.js paper companion behind the continuous DOM film. `src/memory-field.js` renders five edge cards: multilingual text, a static voice waveform, a photograph, a video poster and a place. `src/memory-motion.mjs` drives their position, angle, size and emphasis from the same reversible scroll position as the foreground. The writing/connection chapters show an exact preview of their synthetic original; the picture chapter highlights the same photograph as its foreground print. The focused card stays stable while other cards update every 1.55–1.95 seconds during idle, with a 160 ms exit and 240 ms entrance (280 ms spatial settling). Main-film scroll travel is 460svh (4.6 viewport heights), reduced from 720svh; the full semantic sequence remains intact. These authored synthetic examples reuse only the public generated Kyoto photographs; they play no media and request no location or account data. Hidden/offscreen work pauses and pending replacements are cancelled on teardown. Interrupted chapter selections resume when visible. The DOM cards and foreground story work without WebGL. The existing visible motion control and system reduced-motion preference select the static story layout. The audio sample is synthetic system speech; all note/conversation examples are fictional and local.
+
+## Platform access
+
+`/download/` is the public platform overview. It groups Mac/Web and iPhone/Apple Watch, links to the existing browser demos and iPhone invitation request, and distinguishes private preview, sample workspace and paired-device access. Windows, Linux and Android have no native installer advertised. This static page works without JavaScript and does not create an account, collect additional fields or change release availability. See [the design](../../docs/superpowers/specs/2026-11-12-platform-download-design.md).
+
+## App privacy and support
+
+`/app-privacy/` and `/support/` are public, script-free static documents copied intact from `public/` by the website build. They use the existing website privacy typography and colors, work without sign-in, and do not call the application service. `/privacy/` continues to cover only the website demonstration and TestFlight invitation form, with a link to the separate app policy.
+
+The app documents describe the production 1.0 privacy/account controls and owner-managed Singapore service. Verify matching app behavior, production backup policy and public HTTPS reachability before publication. See [the App Store materials and release gates](../../docs/app-store-listing-2026-11-13.md). Adding these documents does not establish Apple approval or public availability; the marketing site’s TestFlight copy remains unchanged.
+
+## Interactive case and sandbox
+
+The homepage is one continuous, reversible scroll film, starting with two imported notes and continuing through a new thought, source connections, selected context, Tormie’s reply, illustrative ChatGPT captions and an illustrative Codex gallery. The same foreground objects move through the sequence. Scroll drives position, perspective, scale, writing, source threads and gallery assembly rather than switching complete static panels. A small cue and progress trace guide reading. No chapter clicks, autoplay wait or wheel interception is required.
+
+`src/playground.js` exposes the controller in `src/scroll-story.js`. `src/film-motion.mjs` samples continuous numeric tracks independently of the renderer; its tests check continuity, reversibility and valid desktop/phone coordinates. `src/film-world.js` owns the progressive WebGL depth field and resource lifecycle. Desktop and phones animate with distinct compositions; phone sources take turns in the foreground. Short landscape windows, reduced motion and global pause show the full sequence inline. Returning to animation restores the nearest reading chapter. The rejected memory-companion footer and former hero mode controls are removed.
+
+`src/creative-package.mjs` owns the source/context/caption/gallery package and standalone HTML export. Exact fictional originals still come from `src/playground/story-data.mjs`. Desktop and phone visuals are decorative; complete source/reply/caption text remains in semantic order. The artifact link is outside hidden decorative content and keyboard focus reveals the final gallery. ChatGPT and Codex remain authored handoff examples, with no real provider execution or automatic integration claim.
+
+The former timed four-chapter case remains at `/playground/?story=1`, independently of the homepage. The instruction footer, redundant record-list headings and duplicate static conversation remain removed. See [continuous-film acceptance](../../docs/website-continuous-film-2026-11-11.md).
+
+The independent `/playground/?platform=web` sandbox still builds `apps/web/workspace.mjs`; `vite.config.js` adapts only public-sample presentation, original asset references and the outbox namespace. `/playground/?platform=mac` is the labeled browser recreation of the local Mac prototype. Neither is an installable public Mac release. `sample-api.mjs` replaces fetch before any client loads, keeps bounded in-memory records/messages with immutable versions and idempotent mutations, and rejects unsupported/external requests. It reuses the service's pure tag parser. No service worker or real account is initialized. Session records reset on reload; transient outbox data uses a website-specific IndexedDB namespace.
+
+Only `/playground/` and `/playground/index.html` allow same-origin framing. Their production CSP forbids network connections and form submissions. Other documents retain frame denial. The invitation form remains outside the case and submits only consented contact fields to the separate website intake.
+
+## Deploy on Cloudflare
+
+Use the existing authorized Wrangler login. Copy `wrangler.example.jsonc` to the ignored `wrangler.local.jsonc`, select the intended account outside Git and replace the D1 database ID with the separate website database. Keep those operational values out of source control. `WAITLIST_DB` must point only to this website database.
+
+Create the database and apply `migrations/0001_early_access.sql` with Wrangler D1 migrations. Set `WAITLIST_SALT` through `wrangler secret put` using stdin; do not pass it as a command argument or commit it. It must contain at least 32 characters. Build the exact reviewed commit, deploy using the ignored configuration, then connect the root and `www` Custom Domains after checking for DNS/route conflicts. Static assets must use `run_worker_first: true` so canonical redirects and security headers apply. Root/www are the only intended domain changes; preserve unrelated DNS and mail configuration.
+
+The example configuration is a template, not an instruction to deploy into an arbitrary account. Resource names and the public domains are not credentials. Confirm actual free-plan limits before changing capacity; this workflow does not create a paid plan or rely on GitHub-hosted deployment.
+
+## TestFlight applications
+
+The browser sends only `{email, consent:true, website:''}` to `POST /api/early-access`. The original examples and local corrections never enter this request. A successful response means the application was durably stored or already exists; no invitation or confirmation email is sent automatically. All active database administration remains private to the Cloudflare owner. There is no public application listing endpoint.
+
+Stored fields are normalized email, creation time and consent version. Hourly anti-abuse buckets store only a keyed HMAC and count/expiry; duplicate requests count toward the five-per-hour limit. Later valid submissions delete at most 100 expired buckets at a time. Runtime SQL uses prepared statements and atomic D1 batches. Database/secret failure does not acknowledge successful storage. See `/privacy/` for the public explanation.
+
+The owner can review applications or honor a privately verified removal request through their Cloudflare D1 administration, outside Git. Do not print or commit applicant exports, account-specific management URLs, secrets or application rows. Synthetic verification rows should be removed by exact test identifier after acceptance; never run bulk cleanup against real applicants.
+
+## References
+
+- [Cloudflare static assets](https://developers.cloudflare.com/workers/static-assets/)
+- [Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+- [D1 transactional batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)
+- [Three.js](https://threejs.org/)
+- [GSAP](https://gsap.com/)
+- [Product-template reference](https://www.framer.com/marketplace/templates/cofounder/)
+
+A source build, local synthetic API result, public domain/TLS result, actual applicant use and TestFlight invitation are distinct evidence.

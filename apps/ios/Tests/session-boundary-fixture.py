@@ -25,10 +25,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/v1/config":
             return self.reply(200, {"auth": {"mode": "server", "providers": {"email": True}}, "capabilities": {"ai": False, "voice": False, "sync": True}})
         if self.path == "/api/v1/auth/session":
+            if token in ("synthetic-slow-valid", "synthetic-slow-drift"):
+                time.sleep(0.8)
+            if token == "synthetic-service-restart":
+                return self.reply(503, {"error": {"code": "unavailable", "message": "Synthetic service restart."}})
             if token == "synthetic-missing-user":
                 return self.reply(200, {"user": None})
-            email = "owner@example.test" if token == "synthetic-email-drift" else "synthetic@example.test"
-            return self.reply(200, {"user": {"id": USER, "email": email, "providers": ["email"]}})
+            email = "owner@example.test" if token in ("synthetic-email-drift", "synthetic-slow-drift") else "synthetic@example.test"
+            return self.reply(200, {"user": {"id": USER, "email": email, "providers": ["email"]}, "session": {"expires_at": "2030-01-01T00:00:00.000Z"}})
         if token == "synthetic-late-401":
             time.sleep(0.25)
         if token in ("synthetic-401", "synthetic-late-401"):

@@ -1,0 +1,103 @@
+{
+  "base_runtime": "20261107-sessions-reactions-d7c7ad0-overlay",
+  "baseline_manifest_sha256": "9811ffb3aec67041c675346f5ab6194e0b5639837de6f289cbf48c167941c12e",
+  "upstream_runtime_source": "33b9a1f7bfd6fbc69cfed05e0884fa52fd60f8dc",
+  "canonical_prs": {
+    "GET-378": 21
+  },
+  "backend_integration_pr": 45,
+  "source_files_before": 235,
+  "source_files_after": 238,
+  "changes": [
+    {
+      "path": "apps/web/sw.js",
+      "baseline_sha256": "060a0766855915fa3009fc24d0a6702dae1404bc8e2c0160b0f14f5a47580012",
+      "candidate_sha256": "d43df79f9271ca96195d25179a002cc82c3a81da9e0bf9c7fe9db6f1b38d31be",
+      "integration": "resident-session-integration"
+    },
+    {
+      "path": "apps/web/workspace-onboarding.mjs",
+      "baseline_sha256": "dda7a453e6e10b0a3c755e47aa255d24bb504e0c298d0f86dccf2be0ad9bb827",
+      "candidate_sha256": "84db0cd583fdddbd361e8ea805a5a60e57e5aab541b7a8beee5f440b6796d4c8",
+      "integration": "resident-session-integration"
+    },
+    {
+      "path": "apps/web/workspace.mjs",
+      "baseline_sha256": "845daa129c2ae1dd9f87182d530e4c20e51e2ce9e0efe5d08fcac7c1551ad192",
+      "candidate_sha256": "31d31f5c9a1706231152b386dbcb90355a8e88c3be2082fa742d94364aaa7e2c",
+      "integration": "resident-session-integration"
+    },
+    {
+      "path": "design/workspace-auth.css",
+      "baseline_sha256": "fb74202683b888c07c79b1e2ee42d311c9ee0a1f06c7be66f4193cc4379e90e5",
+      "candidate_sha256": "c3f852e68843eb88f2ee89575c517cdccbeb704ac1dca18286ae0cc0f4843edc",
+      "integration": "resident-session-integration"
+    },
+    {
+      "path": "tests/web/auth-refinement.test.cjs",
+      "baseline_sha256": "f0be35cb2110a8199f1b2889b383d7d211b56625abe9c7766cbb66aed5302642",
+      "candidate_sha256": "9764f24b7109643aecc901403717ee6d81c116cb95e1fdb030794263fbe9c00c",
+      "integration": "regression-and-owner-scoped-fixture"
+    },
+    {
+      "path": "tests/web/chat-tools-integration.test.cjs",
+      "baseline_sha256": "280394684d26e2cd166d6e00901cd8676a53b4bfded2b565b8f3d205e7e06bff",
+      "candidate_sha256": "aaf06ff433754cc03c855471254bfa00cb7ea69ef6e8946f4c4ffdfe4a6664d5",
+      "integration": "regression-and-owner-scoped-fixture"
+    },
+    {
+      "path": "tests/web/helpers/chat-tools-fixture.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "e91acf6d7e3489ec0c834bf317a2ac14fdf386bf64f44854aa59e09834aef099",
+      "integration": "regression-and-owner-scoped-fixture"
+    },
+    {
+      "path": "tests/web/helpers/persistent-overlay.cjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "41cc7965fac5d7aef09dfb1102ccdbeda20dc4a06ae666bfa289df8f15f1f3b6",
+      "integration": "regression-and-owner-scoped-fixture"
+    },
+    {
+      "path": "tests/web/layout-polish.test.cjs",
+      "baseline_sha256": "9aacd94d7a025469ab7850d8e2781d0f22e89c69eda7dfa23258491e3e989a5d",
+      "candidate_sha256": "53839af9b851aa834b9ac45dd57da31e922690c613702d4ddeb1446a3e9e5a0e",
+      "integration": "regression-and-owner-scoped-fixture"
+    },
+    {
+      "path": "tests/web/onboarding.test.cjs",
+      "baseline_sha256": "fefb7e2ba3643914f32edade32872e01c3d93fb3f7f01701bbc82802bca58dd6",
+      "candidate_sha256": "3091cb3a4cccd0e434e2940c4b9cc06dd11203a2aedeb27a9e694ff4788420f6",
+      "integration": "regression-and-owner-scoped-fixture"
+    },
+    {
+      "path": "tests/web/outbox.test.cjs",
+      "baseline_sha256": "9d2a6a5c6e1493195656c6847d5915752d42e665f118d67ce842c13400646900",
+      "candidate_sha256": "759d6f2299709af5cdc577dc3ffd0a20fbf5bfce0ec3fa42354aee78e13750b5",
+      "integration": "regression-and-owner-scoped-fixture"
+    },
+    {
+      "path": "tests/web/persistent-session.test.cjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "cf4662f5e18231c70b86e49b7be2c6996aafc5b2a997e22dbac84bda217da559",
+      "integration": "regression-and-owner-scoped-fixture"
+    },
+    {
+      "path": "tests/web/service.test.cjs",
+      "baseline_sha256": "a335ad33ec0011b4c8207c5bff869656d56af4a3dc84733145b445eb2c4bfec1",
+      "candidate_sha256": "3b0b5b985fe4340884b5a8f0ecee86cd2882e9a26abf8e0d05b9f6fc5e9ca747",
+      "integration": "regression-and-owner-scoped-fixture"
+    }
+  ],
+  "patch": "20261107-web-session-recovery.patch",
+  "patch_sha256": "c810877420865cebcc5fefead830fbac4fcac516256e3178a3af23b4d6de2824",
+  "candidate_manifest_sha256": "7d2303e98ba0fba7a82899d8e99ccc0a2de4744f0ccd58eeea873056de010e7f",
+  "acceptance": {
+    "host_tests": 239,
+    "host_minimum_pass": 238,
+    "host_maximum_optional_ffmpeg_skips": 1,
+    "browser_tests": 177,
+    "browser_pass": 177,
+    "browser_skips": 0
+  },
+  "private_configuration_data_or_dependencies_included": false
+}

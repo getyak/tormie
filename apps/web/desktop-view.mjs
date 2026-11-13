@@ -1,0 +1,31 @@
+import {markdown} from './workspace-markdown.mjs';
+import {tagSpans} from './record-tags.mjs';
+// Shared desktop presentation only. Hosts retain account authority and mounted writers.
+const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+export function desktopNavItem({id,label,symbol='',selected=false,count,attributes='',after='',expanded}){
+ return `<button id="${esc(id)}" class="${selected?'selected':''}" ${attributes} aria-label="${esc(label)}${count==null?'':' '+Number(count).toLocaleString()}" title="${esc(label)}" aria-current="${selected?'page':'false'}" ${expanded==null?'':`aria-expanded="${Boolean(expanded)}"`}>${symbol}<span>${esc(label)}</span>${count==null?'':`<span class="nav-count">${Number(count).toLocaleString()}</span>`}</button>${after}`;
+}
+export function desktopSidebar({navigation='',utilities='',contacts='',footer='',addition='',classes=''}){
+ return `<aside class="sidebar ${esc(classes)}" aria-label="Workspace sidebar"><div id="sidebar-navigation" class="sidebar-scroll" role="region" aria-label="Workspace navigation" tabindex="0"><section class="sidebar-section"><h2 class="sidebar-title">Workspace</h2><nav class="nav" aria-label="Main navigation">${navigation}</nav>${utilities}</section>${contacts||addition?`<section class="agent-group"><h2 class="sidebar-title">Your agents</h2>${contacts}${addition}</section>`:''}</div><footer class="sidebar-bottom">${footer}</footer></aside>`;
+}
+export function desktopCard({id,label,classes='',attributes='',timestamp,stampLabel,stampTitle,badges='',actions='',content=''}){
+ return `<article class="record ${esc(classes)}" tabindex="0" data-record="${esc(id)}" aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header"><time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>${badges}<div class="record-actions">${actions}</div></div>${content}</article>`;
+}
+export function desktopCaptureFooter({format='',tools='',search='',routing='',recipient='',save=''}){
+ return `<div class="capture-footer">${format}<div class="capture-tools" role="toolbar" aria-label="Note tools">${tools}</div>${search}${routing}${recipient}${save}</div>`;
+}
+export function desktopAccountContents({email,status='Up to date',initial}){
+ const letter=initial||String(email||'T').trim().charAt(0).toLocaleUpperCase();
+ return `<span class="account-avatar">${esc(letter)}</span><span class="account-row-copy"><strong>${esc(email||'Your account')}</strong><span><i class="account-status-dot" aria-hidden="true"></i>${esc(status)}</span></span><span class="account-caret" aria-hidden="true">⌄</span>`;
+}
+
+export function desktopMarkdown(source,{id,tags=[]}={}){
+ const html=markdown(source,{preserveLineBreaks:true});
+ if(typeof document==='undefined')return html;
+ const template=document.createElement('template');template.innerHTML=html;
+ const walker=document.createTreeWalker(template.content,NodeFilter.SHOW_TEXT),nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+ for(const node of nodes){if(node.parentElement?.closest('a,button,code,pre'))continue;const spans=tagSpans(node.data,tags);if(!spans.length)continue;const fragment=document.createDocumentFragment();let offset=0;for(const span of spans){fragment.append(document.createTextNode(node.data.slice(offset,span.start)));const button=document.createElement('button');button.type='button';button.setAttribute('aria-label','Filter by '+span.tag);button.className='record-tag';button.dataset.action='record-tag';button.dataset.recordTag=span.tag;if(id)button.dataset.tagRecord=id;button.textContent=node.data.slice(span.start,span.end);fragment.append(button);offset=span.end;}fragment.append(document.createTextNode(node.data.slice(offset)));node.replaceWith(fragment);}
+ return template.innerHTML;
+}
+
+export function desktopTimestamp(value){const date=new Date(value);if(!Number.isFinite(date.getTime()))return 'Saved note';return date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' · '+date.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});}

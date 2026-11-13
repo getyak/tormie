@@ -1,0 +1,26 @@
+{
+  "format": "tormie-private-configuration-change-v1",
+  "date": "2026-11-10",
+  "source_release": "20261110-card-tools-accepted",
+  "source_unchanged": true,
+  "change": {
+    "key": "TORMIE_AI_OUTPUT_TOKENS",
+    "before_default": 768,
+    "after_explicit": 4096,
+    "capture_feedback_cap_unchanged": 256
+  },
+  "verification": {
+    "active_cloud_runs_before_restart": 0,
+    "private_configuration_backup": true,
+    "standalone_online_database_backup_verified": true,
+    "healthy_after_graceful_restart": true,
+    "database_integrity": "ok",
+    "prior_revision_hashes_retained": 20106,
+    "additional_revisions_observed": 2,
+    "Tormie_Chinese_analysis_and_English_followup": true,
+    "Pi_Chinese_analysis_and_English_followup": true,
+    "effective_remote_budget_readback": 4096
+  },
+  "rollback": "Restore the saved private runtime configuration and gracefully restart the same service after active work finishes. No database restore is required.",
+  "publication": "Private configuration activation only; no provider switch, service source deployment, Apple distribution or public release."
+}

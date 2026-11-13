@@ -1,19 +1,18 @@
-Tormie — Private Preview
+Tormie 1.0.0 — Production release candidate
 
-New in 0.1.6:
-• Safer account restoration: the app verifies the saved account identity before opening its cached workspace. Existing sessions need one online check after this update; verified accounts can still reopen their own saved originals offline.
-• Expired or changed sessions return to sign-in and hide the previous workspace. Original recordings, cached notes and pending saves stay on this device, bound to their original account.
-• Signing out remains effective if the device cannot confirm credential removal. Only an intentional sign-in restores access. A delayed request from a previous session cannot sign out the next account.
+Public service and a fresh workspace:
+• Sign in at the public production service without a private network. This release starts with a new production database. Earlier private-preview records and accounts are not imported.
+• An existing installation changes the exact legacy default service once. Custom service addresses remain available. Sign in again to create or open your production account; old local drafts remain associated with their original service and account.
+• Capture synthetic text, photos, files and voice originals. Check original readback, offline recovery, account switching and relaunch before using private data.
 
-Using synthetic content, please try signing out and reopening the app, signing into two different accounts in turn, returning after session expiry, and reopening a previously verified account while offline. Confirm that each account sees only its own originals and pending saves. These checks do not import, transcribe or analyze historical records.
+Explicit processing and account controls:
+• Open App settings > Privacy & account. AI replies and cloud transcription start off and have separate, named provider disclosures. Allowing them does not process older notes automatically.
+• Request a reply or transcription deliberately. Check source references, cancellation and changing permission while work is pending. Original notes and audio remain separate from derived replies and transcripts.
+• Delete only a disposable account from Privacy & account. Read the permanent deletion confirmation and verify that other accounts remain unaffected.
+• Connect Apple Watch while audio processing is off: originals remain available and live text stays off. Allow or revoke audio on iPhone and verify the Watch follows immediately. Reconnecting or allowing it again must not replay old pending recordings for transcription.
 
-New in 0.1.5:
-• Record immediately from the bottom microphone. Tap to keep recording, tap again to cancel; hold and release to finish. Slide up to cancel a held recording.
-• A smaller recording review with local playback and a clear original-audio save action. Transcription stays a separate choice. Closing the review keeps the original on this device.
-• More stable cancellation near the gesture boundary, distinct tap/hold hints and restrained recording feedback. Larger text expands the review; failed saves keep the original available for retry.
-• Smoother card-editor dismissal: the background list keeps its height while the editor and keyboard close. The editor now has a visible grabber.
-• Compact configurable capture shortcuts, original photo fitting/viewing and recoverable front-camera video diaries support the native capture workspace.
+Native capture and conversations:
+• Check scrolling, large text, keyboard navigation, microphone/speaker behavior, widgets, the Share extension and optional Apple Watch capture.
+• Switch Agents and reopen a cited note. Conversations, drafts and source versions should retain their actual author and account. Mac Agents require a newly registered, online host in this production account.
 
-Please try card double-tap → keyboard → drag to close, quick tap/cancel, hold/release, slide-up cancellation, recording playback, larger text and interrupted saves. Physical microphone/speaker, haptics and finger feel still need device testing.
-
-This is an internal preview for the existing Private Preview group. Connect to the approved private network before signing in. No external beta review or public link is included.
+This eligible binary is intended for App Store review after release acceptance. The existing Private Preview internal group remains unchanged; no public TestFlight link or additional tester audience is created.

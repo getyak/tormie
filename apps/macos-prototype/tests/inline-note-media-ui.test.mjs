@@ -1,0 +1,193 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { chromium, webkit } from 'playwright';
+import { fixture } from './helpers/mac-surface.mjs';
+
+const output = process.env.TORMIE_FLOW_AUDIT_OUTPUT;
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+
+async function mediaRoutes(f) {
+  const local = new Map(), shared = new Map(), operations = [], delivered = [];
+  let explicitSave = false;
+  // WebKit's intercepted request omits Blob postData. Observe that same real
+  // Blob before fetch without replacing or converting its outgoing body.
+  await f.page.evaluate(() => {
+    const fetch = window.fetch.bind(window); window.syntheticBinaryBodies = new Map();
+    window.fetch = async (input, options) => {
+      if (options?.body instanceof Blob) window.syntheticBinaryBodies.set(new URL(input, location.href).pathname, [...new Uint8Array(await options.body.arrayBuffer())]);
+      return fetch(input, options);
+    };
+  });
+  const binaryBody = async request => request.postDataBuffer() || Buffer.from(await f.page.evaluate(path => window.syntheticBinaryBodies.get(path), new URL(request.url()).pathname));
+  await f.page.route('**/api/**', async route => {
+    const request = route.request(), url = new URL(request.url()), path = url.pathname;
+    const method = request.method(), headers = request.headers();
+    operations.push({ path, method, headers, explicitSave });
+    const localMatch = path.match(/^\/api\/client-drafts\/assets\/([^/]+)$/);
+    if (localMatch) {
+      const id = localMatch[1];
+      if (method === 'PUT') {
+        const bytes = await binaryBody(request), type = headers['content-type'];
+        local.set(id, { bytes, type });
+        return route.fulfill({ json: { id, type, size: bytes.length, sha256: digest(bytes) } });
+      }
+      if (local.has(id)) return route.fulfill({ body: local.get(id).bytes, contentType: local.get(id).type });
+      return route.fulfill({ status: 404, json: { error: 'Synthetic original unavailable.' } });
+    }
+    if (path === '/api/shared/assets' && method === 'POST') {
+      const bytes = await binaryBody(request), id = `20000000-0000-4000-8000-${String(shared.size + 1).padStart(12, '0')}`;
+      const asset = { id, filename: decodeURIComponent(headers['x-filename']), mime_type: headers['content-type'], size_bytes: bytes.length, sha256: digest(bytes), url: `/api/v1/assets/${id}` };
+      shared.set(id, { bytes, asset });
+      return route.fulfill({ json: { asset } });
+    }
+    if (path === '/api/shared/records' && method === 'POST') {
+      const body = request.postDataJSON(); delivered.push({ body, headers });
+      const record = { ...body, user_id: f.state.account.userId, version: 1, created_at: body.captured_at };
+      f.state.records.unshift({ ...record, createdAt: record.created_at, synthetic: true, cloud: true }); f.state.recordsTotal++; f.state.recordsRevision = 'synthetic-inline-saved';
+      return route.fulfill({ json: { record } });
+    }
+    const assetMatch = path.match(/^\/api\/(?:account|shared)\/assets\/([^/]+)$/);
+    if (assetMatch && shared.has(assetMatch[1])) {
+      const value = shared.get(assetMatch[1]); return route.fulfill({ body: value.bytes, contentType: value.asset.mime_type });
+    }
+    if (path === '/api/account/sync') return route.fulfill({ json: f.state });
+    if (path.startsWith('/api/shared/')) return route.fulfill({ status: 400, json: { error: 'Unexpected synthetic shared action.' } });
+    return route.fallback();
+  });
+  return { local, shared, operations, delivered, markSave: () => { explicitSave = true; } };
+}
+
+async function imageTransfer(page, mode, filename, clipboard = {}) {
+  return page.getByRole('textbox', { name: 'New record', exact: true }).evaluate(async (writer, { mode, filename, clipboard }) => {
+    const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 160;
+    const context = canvas.getContext('2d'); context.fillStyle = '#e8eee2'; context.fillRect(0, 0, 320, 160);
+    context.fillStyle = '#42533d'; context.font = '20px sans-serif'; context.fillText('Synthetic image', 24, 56);
+    context.font = '14px sans-serif'; context.fillText(mode === 'paste' ? 'Clipboard original' : 'Dropped original', 24, 88);
+    context.fillStyle = '#93a985'; context.fillRect(24, 112, 88, 8); context.fillRect(122, 112, 54, 8);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    const bytes = [...new Uint8Array(await blob.arrayBuffer())];
+    const data = new DataTransfer(); data.items.add(new File([blob], filename, { type: 'image/png' }));
+    if (clipboard.text) data.setData('text/plain', clipboard.text);
+    if (clipboard.html) data.setData('text/html', clipboard.html);
+    const event = mode === 'paste' ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true });
+    writer.dispatchEvent(event);
+    const images = [...document.querySelectorAll('#inline-note-media img')];
+    return { bytes, prevented: event.defaultPrevented, immediateCount: images.length, local: images.every(image => image.src.startsWith('blob:')) };
+  }, { mode, filename, clipboard });
+}
+
+for (const engine of [chromium, webkit]) {
+  test(`${engine.name()}: mixed rich clipboard keeps caption formatting and one original without fetching its duplicate image URL`, async t => {
+    const f = await fixture(t, engine, { signedIn: true, timeout: 15000 }), routes = await mediaRoutes(f), fetched = [];
+    await f.page.route('https://clipboard-image.example.invalid/**', async route => { fetched.push(route.request().url()); await route.abort(); });
+    await f.page.waitForLoadState('networkidle');
+    const writer = f.page.getByRole('textbox', { name:'New record', exact:true });
+    await writer.fill('Synthetic existing caption.'); await writer.press('End');
+    const original = await imageTransfer(f.page, 'paste', 'Synthetic mixed.png', {
+      text: 'Synthetic mixed caption with @Pi as literal text. Reference. Synthetic attachment.',
+      html: '<p>Synthetic <strong>mixed caption</strong> with @Pi as literal text. <a href="https://caption.example.invalid/reference">Reference</a>.</p><img src="https://clipboard-image.example.invalid/duplicate.png" alt="Synthetic attachment">',
+    });
+    await f.page.locator('#inline-note-media img').evaluate(image => image.decode());
+    await waitForDraft(f, 1); await f.page.waitForLoadState('networkidle');
+    assert.deepEqual(fetched, [], 'the captured original must not be fetched again through its clipboard HTML');
+    assert.equal(await f.page.locator('.capture-editor img').count(), 0, 'image previews belong to the retained originals');
+    assert.equal(await f.page.locator('#capture-routing [data-action="remove-mention"]').count(), 0, 'pasted mentions cannot select an Agent');
+    if (output) { await mkdir(output, {recursive:true}); await f.page.screenshot({path:join(output, `mixed-rich-clipboard-${engine.name()}.png`)}); }
+    await f.page.getByRole('button', {name:'Markdown source', exact:true}).click();
+    const text = await f.page.locator('#capture').inputValue();
+    assert.ok(text.includes('Synthetic existing caption.'));
+    assert.ok(text.includes('**mixed caption**'));
+    assert.ok(text.includes('@Pi as literal text.'));
+    assert.ok(text.includes('[Reference](https://caption.example.invalid/reference)'));
+    assert.ok(text.includes('Synthetic attachment'));
+    assert.ok(!text.includes('clipboard-image.example.invalid'));
+    assert.equal(retainedMedia(f.drafts).length, 1); assert.equal(routes.shared.size, 0);
+    routes.markSave();
+    const saved = f.page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/shared/records');
+    await f.page.locator('[data-action="save-record"]').click(); await saved;
+    const record = routes.delivered[0].body;
+    assert.equal(record.text, text); assert.equal(record.assets.length, 1);
+    assert.deepEqual([...routes.shared.values()][0].bytes, Buffer.from(original.bytes));
+    assert.equal(record.assets[0].sha256, digest(Buffer.from(original.bytes)));
+    assert.deepEqual(f.errors, []);
+  });
+}
+
+function retainedMedia(drafts) {
+  return [...drafts.entries()].find(([key]) => JSON.parse(key)[3] === 'mac-inline-note-media')?.[1]?.attachments || [];
+}
+
+async function waitForDraft(f, count) {
+  if (retainedMedia(f.drafts).length === count) return;
+  await f.page.waitForResponse(response => response.request().method() === 'PUT' && decodeURIComponent(response.url()).includes('mac-inline-note-media') && retainedMedia(f.drafts).length === count);
+}
+
+for (const engine of [chromium, webkit]) {
+  test(`${engine.name()}: inline clipboard and drop preview without a dialog or processing and survive shell refresh`, async t => {
+    const f = await fixture(t, engine, { signedIn: true, timeout: 15000 }), routes = await mediaRoutes(f);
+    await f.page.waitForLoadState('networkidle');
+    const writer = f.page.getByRole('textbox', { name: 'New record', exact: true }), text = 'Synthetic unsent caption. Keep these exact words.';
+    await writer.fill(text);
+    const clipboard = await imageTransfer(f.page, 'paste', 'Synthetic clipboard.png');
+    assert.deepEqual({ prevented: clipboard.prevented, count: clipboard.immediateCount, local: clipboard.local }, { prevented: true, count: 1, local: true });
+    await f.page.locator('#inline-note-media img').evaluate(image => image.decode());
+    const dropped = await imageTransfer(f.page, 'drop', 'Synthetic drop.png');
+    assert.deepEqual({ prevented: dropped.prevented, count: dropped.immediateCount, local: dropped.local }, { prevented: true, count: 2, local: true });
+    await f.page.waitForFunction(() => [...document.querySelectorAll('#inline-note-media img')].every(image => image.complete && image.naturalWidth === 320));
+    await waitForDraft(f, 2);
+    assert.equal(routes.local.size, 2); assert.equal(routes.shared.size, 0); assert.equal(routes.delivered.length, 0);
+    assert.equal(retainedMedia(f.drafts).length, 2);
+    for (const [index, original] of retainedMedia(f.drafts).entries()) {
+      const bytes = index === 0 ? Buffer.from(clipboard.bytes) : Buffer.from(dropped.bytes);
+      assert.equal(original.filename, index === 0 ? 'Synthetic clipboard.png' : 'Synthetic drop.png'); assert.equal(original.mime, 'image/png'); assert.equal(original.sha256, digest(bytes));
+      assert.deepEqual(routes.local.get(original.blob.id).bytes, bytes);
+    }
+    assert.equal(await f.page.getByRole('dialog').count(), 0);
+    assert.equal(await f.page.locator('#inline-note-media button').filter({ hasText: /upload|record|transcrib/i }).count(), 0);
+    assert.equal(await f.page.locator('#inline-note-media .capture-media-controls').count(), 0);
+    await f.page.evaluate(() => { window.syntheticInlinePreview = document.querySelector('#inline-note-media img'); });
+    f.state.recordsRevision = 'synthetic-inline-refresh'; f.state.runs[1].text = 'Synthetic background refresh.';
+    await f.page.evaluate(state => window.emitSyntheticState(state), f.state);
+    await f.page.waitForFunction(() => document.querySelector('#inline-note-media img') === window.syntheticInlinePreview);
+    assert.equal(await writer.evaluate(node => node.value ?? node.innerText), text);
+    if (output) {
+      await mkdir(output, { recursive: true });
+      await f.page.screenshot({ path: join(output, `inline-note-media-${engine.name()}-wide.png`) });
+    }
+    await f.page.setViewportSize({ width: 640, height: 600 });
+    assert.equal(await f.page.locator('#inline-note-media img').first().evaluate(image => image === window.syntheticInlinePreview), true);
+    assert.equal(await writer.evaluate(node => node.value ?? node.innerText), text);
+    if (output) await f.page.screenshot({ path: join(output, `inline-note-media-${engine.name()}-narrow.png`) });
+    await f.page.getByRole('button', { name: 'Remove Synthetic drop.png', exact: true }).click();
+    assert.equal(await f.page.locator('#inline-note-media img').count(), 1);
+    assert.equal(await writer.evaluate(node => node.value ?? node.innerText), text);
+    assert.equal(routes.operations.some(operation => operation.path.startsWith('/api/shared/')), false);
+    assert.deepEqual(f.errors, []);
+  });
+
+  test(`${engine.name()}: image-only Save uses durable local drafts and only then delivers original bytes without model work`, async t => {
+    const f = await fixture(t, engine, { signedIn: true, timeout: 15000 }), routes = await mediaRoutes(f);
+    await f.page.waitForLoadState('networkidle');
+    const original = await imageTransfer(f.page, 'paste', 'Synthetic image-only.png');
+    await f.page.locator('#inline-note-media img').evaluate(image => image.decode());
+    await waitForDraft(f, 1);
+    assert.equal(routes.local.size, 1); assert.equal(routes.shared.size, 0); assert.equal(routes.delivered.length, 0);
+    const button = f.page.locator('[data-action="save-record"]'); assert.equal(await button.isEnabled(), true);
+    const saved = f.page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/shared/records');
+    routes.markSave(); await button.click(); await saved;
+    await f.page.waitForFunction(() => document.querySelectorAll('#inline-note-media img').length === 0);
+    assert.equal(routes.shared.size, 1); assert.equal(routes.delivered.length, 1);
+    const { body, headers } = routes.delivered[0], [asset] = [...routes.shared.values()];
+    assert.equal(body.text.trim(), ''); assert.equal(body.kind, 'image'); assert.equal(body.meta.source, 'macos'); assert.equal(body.assets.length, 1);
+    assert.equal(body.assets[0].filename, 'Synthetic image-only.png'); assert.equal(body.assets[0].sha256, digest(Buffer.from(original.bytes)));
+    assert.deepEqual(asset.bytes, Buffer.from(original.bytes)); assert.ok(headers['idempotency-key']);
+    const remote = routes.operations.filter(operation => operation.path.startsWith('/api/shared/'));
+    assert.deepEqual(remote.map(operation => [operation.method, operation.path]), [['POST', '/api/shared/assets'], ['POST', '/api/shared/records']]);
+    assert.ok(remote.every(operation => operation.explicitSave));
+    assert.ok(routes.operations.filter(operation => operation.path.startsWith('/api/client-drafts/')).every(operation => operation.headers['x-tormie-workspace'] === f.state.account.workspaceKey && operation.headers['x-tormie-epoch'] === String(f.state.account.generation)));
+    assert.equal(await f.page.getByRole('dialog').count(), 0); assert.deepEqual(f.errors, []);
+  });
+}

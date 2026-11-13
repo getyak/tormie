@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,writeFileSync,chmodSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {SessionVault} from '../session-vault.mjs';
+test('a person can complete a system Keychain prompt after the former fifteen-second cutoff',{timeout:22000},async()=>{
+ const root=mkdtempSync(join(tmpdir(),'tormie-keychain-wait-')),helper=join(root,'vault');try{writeFileSync(helper,'#!/usr/bin/env node\nprocess.stdin.resume();process.stdin.on("end",()=>setTimeout(()=>process.stdout.write(JSON.stringify({ok:true,value:{synthetic:true}})),16000));');chmodSync(helper,0o700);const v=await new SessionVault(helper,'synthetic.wait').read();assert.deepEqual(v,{synthetic:true});}finally{rmSync(root,{recursive:true,force:true});}
+});

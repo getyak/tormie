@@ -1,0 +1,344 @@
+import SwiftUI
+import UIKit
+import ObjectiveC
+import AVFAudio
+
+@MainActor enum QAMetrics {
+  static var events: [[String: Any]] = []
+  static var chatVoiceStandIn: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_CHAT_VOICE"] == "1" }
+  static var chatVoiceAttempt: UUID?
+  static func voiceReviewEntry(_ capture: VoiceCapture, active: Bool) {
+    let id = capture.selectedID?.uuidString ?? ""
+    let bytes = capture.savedURL.flatMap { try? Data(contentsOf: $0) }
+    mark("chat-voice-review-entry", ["id": id, "active": active, "recording": capture.recording,
+      "starting": capture.starting, "hasOriginal": capture.savedURL != nil,
+      "phase": capture.selected?.phase ?? "missing",
+      "bytesRetained": !id.isEmpty && bytes == Data(("SYNTHETIC recorder stand-in " + id).utf8)])
+  }
+  static func chatVoicePermission() async -> Bool {
+    guard chatVoiceStandIn else { return await AVAudioApplication.requestRecordPermission() }
+    mark("chat-voice-permission", ["synthetic": true])
+    defer { mark("chat-voice-permission-returned", ["cancelled": Task.isCancelled]) }
+    if ProcessInfo.processInfo.environment["TORMIE_QA_CHAT_VOICE_DELAY"] == "1" {
+      try? await Task.sleep(for: .seconds(10))
+    }
+    return true
+  }
+
+  static var link: CADisplayLink?
+  static var timer: Timer?
+  static weak var pager: UIScrollView?
+  static var previous: CFTimeInterval = 0
+  static var lastChatGeometry: CFTimeInterval = 0
+  static var completedReplies: Set<String> = []
+  static var playheadTicks = 0
+  static var playheadSamples = 0
+  static var playheadFirst: Double?
+  static var playheadLast: Double?
+  static func playheadSample(_ seconds: Double) {
+    playheadSamples += 1
+    if playheadFirst == nil { playheadFirst = seconds }
+    playheadLast = seconds
+  }
+  static func probePlayhead() {
+    mark("voice-playhead-probe", ["ticks": playheadTicks, "samples": playheadSamples,
+      "first": playheadFirst ?? 0, "last": playheadLast ?? 0])
+  }
+  static let root = "__AUDIT_ROOT__"
+  static var run: String { ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] ?? "manual" }
+  static func mark(_ name: String, _ fields: [String: Any] = [:]) {
+    var row = fields; row["event"] = name; row["time"] = CACurrentMediaTime(); events.append(row)
+    if name != "frame" { flush() }
+  }
+  static func microphoneLevel(_ measured: Double) -> Double {
+    guard ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" else { return measured }
+    // Deterministic presentation data for the clearly labeled synthetic scene.
+    // All ordinary recording scenes retain the actual microphone measurement.
+    let time = CACurrentMediaTime()
+    return max(0, min(1, 0.45 + 0.30 * sin(time * 7) + 0.18 * sin(time * 13)))
+  }
+  static func chatGeometry(distance: Double, height: Double) {
+    let now = CACurrentMediaTime()
+    guard now - lastChatGeometry >= 0.1 else { return }
+    lastChatGeometry = now
+    mark("chat-geometry", ["distance": distance, "height": height])
+  }
+  static func completedReply(_ message: ServiceMessage?) {
+    guard let message, message.role == "assistant",
+      let range = message.text.range(of: "TAIL-[0-9A-Fa-f-]{36}", options: .regularExpression) else { return }
+    let marker = String(message.text[range])
+    guard completedReplies.insert(marker).inserted else { return }
+    mark("chat-reply-complete", ["marker": marker])
+    Task { @MainActor in
+      for probe in 1...3 {
+        try? await Task.sleep(for: .milliseconds(300))
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+          for window in scene.windows where !window.isHidden {
+            if let scroll = visibleConversationScroll(window, window: window) {
+              let distance = max(0, scroll.contentSize.height - scroll.contentOffset.y
+                - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+              mark("chat-reply-viewport", ["marker": marker, "probe": probe, "distance": distance,
+                "class": String(describing: type(of: scroll)), "window": String(describing: type(of: window)),
+                "contentHeight": scroll.contentSize.height, "offset": scroll.contentOffset.y,
+                "height": scroll.bounds.height, "bottomInset": scroll.adjustedContentInset.bottom])
+            }
+          }
+        }
+      }
+    }
+  }
+  static func visibleConversationScroll(_ view: UIView, window: UIWindow) -> UIScrollView? {
+    guard !view.isHidden, view.alpha > 0.01 else { return nil }
+    if let scroll = view as? UIScrollView, !scroll.isPagingEnabled,
+      scroll.bounds.height > 150, scroll.contentSize.height > scroll.bounds.height {
+      let visible = scroll.convert(scroll.bounds, to: window).intersection(window.bounds)
+      if visible.width > window.bounds.width / 2, visible.height > 150 { return scroll }
+    }
+    for child in view.subviews {
+      if let scroll = visibleConversationScroll(child, window: window) { return scroll }
+    }
+    return nil
+  }
+  static func start() {
+    guard link == nil else { return }
+    if let original = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.sendEvent(_:))),
+       let replacement = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.qa_sendEvent(_:))) { method_exchangeImplementations(original, replacement) }
+    let display = CADisplayLink(target: QAFrameTarget.shared, selector: #selector(QAFrameTarget.frame(_:)))
+    display.add(to: .main, forMode: .common); link = display
+    timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Task { @MainActor in
+      if pager == nil { for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) { for window in scene.windows { pager = findPager(window); if pager != nil { break } } } }
+      flush()
+    } }
+    mark("launch", ["optimized": true]); flush()
+  }
+  static func findPager(_ view: UIView) -> UIScrollView? {
+    if let scroll = view as? UIScrollView, scroll.isPagingEnabled, scroll.contentSize.width > scroll.bounds.width { return scroll }
+    for child in view.subviews { if let scroll = findPager(child) { return scroll } }
+    return nil
+  }
+  static func flush() {
+    guard !events.isEmpty else { return }
+    let path = root + "/events-" + run + ".jsonl"
+    var bytes = Data()
+    for row in events { if let line = try? JSONSerialization.data(withJSONObject: row) { bytes.append(line); bytes.append(10) } }
+    events.removeAll(keepingCapacity: true)
+    if !FileManager.default.fileExists(atPath: path) { _ = FileManager.default.createFile(atPath: path, contents: nil) }
+    if let handle = FileHandle(forWritingAtPath: path) { _ = try? handle.seekToEnd(); try? handle.write(contentsOf: bytes); try? handle.close() }
+  }
+}
+@MainActor final class QAFrameTarget: NSObject {
+  static let shared = QAFrameTarget()
+  @objc func frame(_ display: CADisplayLink) {
+    if QAMetrics.previous > 0 {
+      let delta = display.timestamp - QAMetrics.previous
+      var fields: [String: Any] = ["interval": delta, "expected": display.targetTimestamp - display.timestamp]
+      if let pager = QAMetrics.pager { fields["pagerX"] = pager.contentOffset.x; fields["pagerWidth"] = pager.bounds.width; fields["pagerDragging"] = pager.isDragging }
+      QAMetrics.mark("frame", fields)
+    }
+    QAMetrics.previous = display.timestamp
+  }
+}
+extension UIApplication {
+  @objc func qa_sendEvent(_ event: UIEvent) {
+    if event.type == .touches {
+      for touch in event.allTouches ?? [] {
+        if touch.phase == .began || touch.phase == .ended || touch.phase == .cancelled {
+          var ancestors: [String] = []
+          var view = touch.view
+          while let current = view { ancestors.append(String(describing: type(of: current))); view = current.superview }
+          let point = touch.location(in: touch.window)
+          QAMetrics.mark("touch", ["phase": touch.phase.rawValue, "eventTime": touch.timestamp,
+            "x": point.x, "y": point.y, "views": ancestors])
+        }
+      }
+    }
+    self.qa_sendEvent(event)
+  }
+}
+@main struct QAHost: App {
+  init() {
+    let env = ProcessInfo.processInfo.environment
+    if let path = env["TORMIE_QA_AUTH"], let bytes = try? Data(contentsOf: URL(fileURLWithPath: path)),
+      let origin = env["TORMIE_SERVICE_URL"] {
+      let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+      if let auth = try? decoder.decode(AuthResponse.self, from: bytes), let user = auth.user, let token = auth.accessToken {
+        try? SessionVault(origin: origin).save(ServiceSession(user: user, accessToken: token, expiresAt: auth.expiresAt, verifiedEmail: user.email))
+        UserDefaults.standard.set(false, forKey: "tormie.live.capture-ai")
+      }
+    }
+    if QAMetrics.chatVoiceStandIn {
+      UserDefaults.standard.set(false, forKey: "tormie.voice.transcribe")
+      UserDefaults.standard.set(false, forKey: "tormie.voice.live-captions.doubao")
+    }
+    DispatchQueue.main.async { QAMetrics.start() }
+  }
+  var body: some Scene {
+    WindowGroup {
+      Group {
+        if ProcessInfo.processInfo.environment["TORMIE_QA_SHARED_VOICE"] == "1" { QASharedVoiceScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_RECORD_TRANSCRIPTION"] == "1" { QARecordTranscriptionScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
+        else { LiveWorkspace() }
+      }
+        .overlay(alignment: .top) {
+          if QAMetrics.chatVoiceStandIn {
+            Text("Synthetic voice recorder · no microphone or ASR").font(.system(size: 11))
+              .padding(4).background(.yellow.opacity(0.85)).allowsHitTesting(false)
+              .accessibilityIdentifier("qa-synthetic-chat-voice")
+          }
+        }
+        .preferredColorScheme(ProcessInfo.processInfo.environment["TORMIE_QA_DARK"] == "1" ? .dark : .light)
+        .environment(\.dynamicTypeSize, ProcessInfo.processInfo.environment["TORMIE_QA_ACCESSIBILITY_TEXT"] == "1" ? .accessibility3 : (ProcessInfo.processInfo.environment["TORMIE_QA_LARGE_TEXT"] == "1" ? .xxxLarge : .large))
+    }
+  }
+}
+
+// The production store, row, pager, transport, waveform and player against the
+// disposable service. Only the generated audio and loopback ASR are synthetic.
+private struct QASharedVoiceScene: View {
+  @State private var store = WorkspaceStore()
+  @State private var page = 0
+  @State private var hidePlayer = false
+  private let recordID = "51100000-0000-4000-8000-000000000001"
+  private var record: ServiceRecord? { store.records.first { $0.id == recordID } }
+  var body: some View {
+    WorkspacePager(selection: $page, reduceMotion: true, records: {
+      List {
+        Text("SYNTHETIC · Shared voice acceptance. Generated tone and silence; no private audio or real ASR.").font(.caption)
+        if let record {
+          if !hidePlayer {
+          LiveRecordRow(item: RecordCardItem(record), client: store.client, identity: store.state?.identity,
+            onReference: {}, onOpen: {}, onRetryTranscription: { await store.transcribeSavedVoice(record, requestID: $0) },
+            transcriptionState: store.voiceTextState(for: record))
+            .swipeActions(edge: .leading, allowsFullSwipe: true) { Button("Reference", systemImage: "quote.bubble") {} }
+          }
+          Button("Request shared text") { Task { _ = await store.transcribeSavedVoice(record, requestID: UUID()) } }
+            .disabled(store.voiceTextState(for: record) == .inProgress).accessibilityIdentifier("qa-shared-transcribe")
+          Text("Version \(record.version)").accessibilityIdentifier("qa-shared-version")
+          Button("Read playhead stats") { QAMetrics.probePlayhead() }.accessibilityIdentifier("qa-playhead-probe")
+          Button(hidePlayer ? "Show player" : "Hide player") { hidePlayer.toggle() }.accessibilityIdentifier("qa-playhead-toggle")
+        }
+        ForEach(0..<30, id: \.self) { Text("SYNTHETIC scroll row \($0)") }
+      }.accessibilityIdentifier("qa-shared-records")
+    }, conversation: {
+      Text("SYNTHETIC conversation page").accessibilityIdentifier("qa-shared-conversation")
+    })
+    .overlay(alignment: .topTrailing) { Text(page == 0 ? "Records" : "Conversation").accessibilityIdentifier("qa-shared-page").padding(8) }
+    .environment(\.voiceWaveformsEnabled, true)
+    .environment(\.sharedVoiceJobsEnabled, true)
+    .task {
+      await store.configure()
+      guard let response = try? await store.client?.record(recordID) else { return }
+      // Snapshot before opening the observable state's modifying accessor.
+      let merged = RecordMerge.apply(existing: store.records, incoming: [response.record])
+      store.state?.records = merged
+      QAMetrics.mark("shared-voice-record-ready", ["version": response.record.version,
+        "audioAssets": response.record.assets?.filter { $0.mimeType?.hasPrefix("audio/") == true }.count ?? 0])
+    }
+  }
+}
+
+// Presentation-only synthetic failure/retry. Production store/request behavior
+// is exercised separately by SavedVoiceRetryTests; this scene calls no provider.
+private struct QARecordTranscriptionScene: View {
+  @State private var record = ServiceRecord(id: "39700000-0000-4000-8000-000000000001",
+    text: "SYNTHETIC previous recognized words 中文", kind: "audio", capturedAt: "2026-11-05T00:00:00Z", version: 2,
+    assets: [ServiceAsset(id: "39700000-0000-4000-8000-000000000002", filename: "synthetic.m4a", mimeType: "audio/mp4")],
+    meta: RecordMetadata(textLayer: "derived_transcript"))
+  @State private var focused = false
+  @State private var textState: SavedVoiceTextState = .idle
+  @State private var attempts = 0
+  @State private var page = 0
+  var body: some View {
+    // Production row holds coordinate with the native pager's recognizer.
+    // Retain that actual ancestor instead of testing a standalone List.
+    WorkspacePager(selection: $page, reduceMotion: true, records: {
+      List {
+        Text("SYNTHETIC · Speech-to-text actions. No microphone or provider is active.").font(.caption)
+        LiveRecordRow(item: RecordCardItem(record), onReference: {}, onOpen: {},
+          onFocus: { focused = true }, onRetryTranscription: retry, transcriptionState: textState)
+      }
+    }, conversation: { Color.clear }).overlay {
+      if focused {
+        FocusedRecordView(item: RecordCardItem(record), client: nil, identity: nil,
+          onClose: { focused = false }, onReference: {}, onOpen: {}, onEdit: {},
+          onRetryTranscription: retry, transcriptionState: textState, onShare: { _ in })
+      }
+    }
+  }
+  @MainActor private func retry(_ request: UUID) async -> Bool {
+    guard textState != .inProgress else { return false }
+    attempts += 1; textState = .inProgress
+    try? await Task.sleep(for: .seconds(2))
+    if attempts == 1 { textState = .failed; return false }
+    record.text = "SYNTHETIC revised recognized words 中文"; record.version += 1
+    textState = .idle; return true
+  }
+}
+
+// Explicit synthetic injection exercises delivery controls without a microphone,
+// real media library, provider, or private account. Only this QA host can seed it.
+private struct QACaptureRecoveryScene: View {
+  @State private var store = WorkspaceStore()
+  var body: some View {
+    Group {
+      if store.session != nil { AccountWorkspace(store: store) }
+      else { ProgressView() }
+    }.task {
+      await store.configure()
+      guard let owner = store.state?.identity else { return }
+      let id = UUID(uuidString: "deead372-0000-4000-8000-000000000001")!
+      guard !store.captureDrafts.contains(where: { $0.id == id }), !store.pending.contains(where: { $0.id == id }),
+        !store.records.contains(where: { $0.id == id.uuidString.lowercased() }) else { return }
+      let file = URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("SYNTHETIC-recovery.wav")
+      // Generated 1.6 s silence: actual decodable media, never private audio.
+      var wave = Data()
+      func word<T: FixedWidthInteger>(_ value: T) { var little = value.littleEndian; withUnsafeBytes(of: &little) { wave.append(contentsOf: $0) } }
+      wave.append(Data("RIFF".utf8)); word(UInt32(51_236)); wave.append(Data("WAVEfmt ".utf8))
+      word(UInt32(16)); word(UInt16(1)); word(UInt16(1)); word(UInt32(16_000)); word(UInt32(32_000)); word(UInt16(2)); word(UInt16(16))
+      wave.append(Data("data".utf8)); word(UInt32(51_200)); wave.append(Data(repeating: 0, count: 51_200))
+      try? wave.write(to: file)
+      // Seed a recent capture once, then retain that same timestamp through
+      // draft recovery. A fixed calendar date eventually leaves the first page.
+      _ = await store.queueMediaCapture(file, owner: owner, mime: "audio/wav", id: id,
+        createdAt: ISO8601DateFormatter().string(from: Date()), timezone: "UTC", undoWindow: 30)
+      _ = await store.undoCapture(id)
+
+    }
+  }
+}
+
+// Pure presentation fixture: no engine, socket, account or provider is started.
+private struct QAVoiceFocusScene: View {
+  @State private var capture = VoiceCapture()
+  @State private var store = WorkspaceStore()
+  @State private var closed = false
+  var body: some View {
+    GeometryReader { geometry in
+      ZStack(alignment: .bottom) {
+        Color(.systemGroupedBackground).ignoresSafeArea()
+        VStack(alignment: .leading, spacing: 18) {
+          Text("SYNTHETIC · Voice design preview").font(.caption).foregroundStyle(.secondary)
+          Text("A place for a passing thought.").font(.title2)
+          Text("Generated text and meter. No microphone or speech recognition is active.").font(.body)
+          Spacer()
+        }.padding(24)
+        if closed { Text("Synthetic recording closed").padding(40) }
+        else {
+          VoiceRecordingModule(capture: capture, store: store, cancelArmed: false, holding: false,
+            locked: true, maximumHeight: geometry.size.height - 72,
+            finish: { closed = true; capture.recording = false }, cancel: { closed = true; capture.recording = false })
+            .padding(16).padding(.bottom, 20)
+        }
+      }
+    }.task {
+      store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+        capabilities: .init(ai: false, voice: true, sync: true), voice: .init(provider: "doubao", recordTranscript: true))
+      store.transcribeNewVoice = true
+      capture.recording = true; capture.startedAt = Date()
+      capture.liveCaptionsAvailable = true; capture.liveCaptions = true
+      capture.liveTranscript = "明天下午去图书馆，把今天的想法留下来。 Then review the design together."
+    }.onDisappear { capture.recording = false }
+  }
+}

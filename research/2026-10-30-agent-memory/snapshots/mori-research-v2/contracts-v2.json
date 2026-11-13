@@ -1,0 +1,341 @@
+{
+  "status": "proposal_not_implemented",
+  "version": "mori.v2-draft",
+  "auth": {
+    "tenant": "derive from server verified subject and configured backend realm; never trust body owner",
+    "transport": "HTTPS",
+    "mutations": "Idempotency-Key + canonical payload hash scoped by tenant/device/operation; receipt stable; same key different payload 409",
+    "cas": "If-Match accepted revision required for edit/delete",
+    "integer_encoding": "all 64-bit revisions/sequences/epochs are decimal strings"
+  },
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v2/sync/push",
+      "request": {
+        "ops": "SyncOperation[] max 100"
+      },
+      "response": {
+        "results": "per-op accepted/conflict/rejected + stable receipt + accepted revision + payload hash"
+      },
+      "atomicity": "per operation; record head + immutable revision + event + receipt in one transaction",
+      "errors": [
+        "409 idempotency_mismatch",
+        "409 revision_conflict",
+        "403 realm_or_policy",
+        "410 record_withdrawn"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/sync/pull?cursor=...&limit=...&snapshot=...",
+      "response": {
+        "events": "append-only event envelopes referencing immutable revision IDs",
+        "next_cursor": "tenant and schema bound opaque cursor",
+        "has_more": "boolean",
+        "high_watermark": "committed per-tenant counter, fixed across pages"
+      },
+      "errors": [
+        "410 cursor_expired => full snapshot then replay pending local ops"
+      ],
+      "rules": [
+        "every writer locks same tenant_barrier before incrementing transactional last_seq",
+        "do not use nextval as commit order",
+        "do not read mutable heads as past event contents",
+        "expired/purged snapshot returns 410; no content restoration after deletion"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/assets/reservations",
+      "request": {
+        "asset_id": "uuid",
+        "sha256": "hex",
+        "size_bytes": "integer",
+        "mime_type": "string"
+      },
+      "response": {
+        "reservation_id": "uuid",
+        "upload_endpoint": "validated ephemeral private endpoint",
+        "expires_at": "timestamp"
+      },
+      "rules": [
+        "quota checked atomically",
+        "no public URL",
+        "no upsert originals",
+        "credentials not returned in document/logs"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/assets/{id}/verify",
+      "response": {
+        "state": "pending or verified",
+        "job_id": "uuid"
+      },
+      "rules": [
+        "server streamed sha256 and byte length verified",
+        "manifest cannot declare durability before verified"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sources/{id}/corrections",
+      "request": {
+        "base_revision_id": "uuid",
+        "corrected_content": "text",
+        "reason": "user text"
+      },
+      "response": {
+        "source_revision_id": "uuid",
+        "invalidation_event": "uuid"
+      },
+      "rules": [
+        "append correction source revision with same physical asset parent plus supersedes/correction_id/author_kind",
+        "barrier bump makes prior leaf eligibility invalid immediately; dependency traversal and recompilation are asynchronous"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/conversations/{id}/references",
+      "request": {
+        "record_revision_id": "uuid"
+      },
+      "response": {
+        "reference_id": "uuid",
+        "existing_message_id": "optional uuid",
+        "draft": "reference only"
+      },
+      "rules": [
+        "unique owner+conversation+revision+intent",
+        "must not emit user_sent",
+        "reference draft may cite historical source only in explicit audit mode",
+        "no generation until user message sent"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/conversations/{id}/messages",
+      "request": {
+        "client_message_id": "uuid",
+        "text": "text",
+        "reference_ids": "uuid[]"
+      },
+      "response": {
+        "message_id": "uuid",
+        "run_id": "optional uuid"
+      },
+      "rules": [
+        "persist user message once",
+        "no cloud generation without disclosure grant"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/memory/{claimId}/confirm",
+      "request": {
+        "schema": "ClaimConfirmation"
+      },
+      "response": {
+        "status": "confirmed"
+      },
+      "rules": [
+        "confirm exact version",
+        "record.confirmed is not inferred from response.saved"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/grants",
+      "request": {
+        "schema": "Grant",
+        "note": "server sets tenant/id/epoch; include_future_records requires explicit UI choice"
+      },
+      "response": {
+        "grant_id": "uuid",
+        "epoch": "decimal string"
+      },
+      "rules": [
+        "recipient/purpose/exact source scope; no model created authorization"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/grants/{id}",
+      "response": {
+        "revoked": "true",
+        "policy_epoch": "decimal string"
+      },
+      "rules": [
+        "linearize before new execution starts",
+        "started requests may be irreversible; return state"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/tool-intents/{id}/approve",
+      "request": {
+        "tool_version": "string",
+        "args_hash": "sha256",
+        "connection_id": "uuid",
+        "expiry": "timestamp"
+      },
+      "response": {
+        "approved_intent_id": "uuid"
+      },
+      "rules": [
+        "server policy may require separate disclosure grant",
+        "change args => new approval"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/records/{id}",
+      "request": {
+        "mode": "withdraw or purge",
+        "expected_revision": "decimal string",
+        "scope": "forget_understanding | occurrence | content_everywhere"
+      },
+      "response": {
+        "deletion_request_id": "uuid",
+        "visibility": "withdrawn",
+        "purge_state": "queued"
+      },
+      "rules": [
+        "tombstone+epoch+outbox transaction",
+        "no automatic external compensation",
+        "unknown offline devices remain pending"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/deletions/{id}",
+      "response": {
+        "stages": "records/assets/transcripts/indexes/messages/derivatives/backups",
+        "device_acks": "known/expired",
+        "external_copies": "outside_control"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v2/sync/snapshots",
+      "response": {
+        "schema": "SnapshotManifest"
+      },
+      "rules": [
+        "materialize resource→immutable revision list under consistent DB snapshot with H",
+        "paginate exact same list then consume events after H",
+        "permission overrides snapshot availability"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/exports",
+      "request": {
+        "mode": "readable or restorable",
+        "scope": "explicit selector"
+      },
+      "response": {
+        "job_id": "uuid",
+        "state": "queued"
+      },
+      "rules": [
+        "snapshot manifest + hashes + schema",
+        "no credentials or access-bearing links",
+        "download gateway requires fresh auth"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/tool-intents/{id}",
+      "response": {
+        "schema": "ToolIntent"
+      },
+      "rules": [
+        "unknown never exposed as success",
+        "succeeded distinguishes provider accepted from readback verified"
+      ]
+    }
+  ],
+  "event_envelope_schema": "schema-v2.json#/$defs/Event",
+  "event_transport": {
+    "delivery": "at least once",
+    "consumer_dedup": "unique tenant+consumer+event_id",
+    "ordering": "causation and resource revision; not wall clock",
+    "payload": "IDs and revisions only; source content resolved under current policy",
+    "publish": "transactional outbox; notifications only wake pull"
+  },
+  "worker_commit_contract": {
+    "preconditions": [
+      "all input versions still eligible",
+      "tenant matches all dependency owners",
+      "policy epoch current",
+      "deletion epoch current",
+      "grant not expired or revoked",
+      "lease fencing token current",
+      "tenant barrier lock acquired first",
+      "exact source heads eligible and not legacy_unverified",
+      "all leaf dependencies are tenant-scoped",
+      "claim confirmation does not transfer to a new claim version"
+    ],
+    "transaction": [
+      "insert artifacts",
+      "insert source spans and dependency edges",
+      "switch current pointer",
+      "emit event",
+      "increment transactional tenant counter",
+      "emit immutable revision pointer event"
+    ],
+    "failure": "no partial publication; retry attempt preserves prior audit"
+  },
+  "business_validation": [
+    "exactly one parent exists and belongs to same tenant",
+    "raw_utf8 bytes against original source; nfc_utf8 only normalized source",
+    "start < end and within exact source; bbox x1<x2,y1<y2 and page exists",
+    "normalization parent/hash immutable",
+    "claim confirmation source_set_hash and version exact",
+    "artifact closure contains full leaf dependencies, DAG acyclic",
+    "all cross-table edges use composite tenant FK",
+    "server-derived owner regardless of input JSON tenant",
+    "external action grant binds tool_version,args_hash,connection,recipient,expiry",
+    "every write adapter uses same tenant transaction barrier",
+    "read-your-writes uses min_visible_seq and primary/qualified replica",
+    "purge applies to content-bearing audit, messages and export artifacts too",
+    "all disclosed artifacts/messages/arguments expanded to source leaves; leaf_set subset of resolved allowed set",
+    "GC and new asset reference serialize on asset identity/version plus GC lease",
+    "record source_kind constrains parent kind; legacy_utf16 kept only with proven old text",
+    "response preferences separate from episodic claims; open_loop rechecked before notify",
+    "corrected transcript preserves physical asset parent and has supersedes/correction lineage in same tenant; author_kind distinguishes human vs machine",
+    "SourceSpan UTF8 bounds must align code-point boundaries, not only byte count",
+    "permission checks and final body resolution use a single consistent DB read snapshot"
+  ],
+  "schema": "schema-v2.json",
+  "state_recovery": {
+    "expired_dispatch_lease": "sweeper changes dispatching to unknown/reconciling; no automatic reset to pending",
+    "provider_idempotent": "reconcile or replay same key only",
+    "provider_non_idempotent": "read back first; absent proof remains unknown",
+    "local_journal": "hash old/new/foreign triage; foreign content preserved as conflict",
+    "cache_fill": "capture generation then compare current at install; no stale fill after correction/logout/delete"
+  },
+  "integer_encoding": "64-bit epochs/sequences use decimal strings; compare numerically, never lexical",
+  "draft_breaking_changes": [
+    "SourceSpan is coordinate union; legacy UTF16 offsets require exact old source binding",
+    "ClaimRevision carries version required by confirm API",
+    "Grant selector static or human-approved versioned future rule",
+    "Event carries immutable revision_id",
+    "Sync snapshot materialized not mutable-head pagination"
+  ],
+  "limits": {
+    "sync_batch_ops": 100,
+    "sync_batch_bytes": 2097152,
+    "saved_body_bytes": 2097152,
+    "model_source_bytes": 65536,
+    "tool_args_bytes": 65536,
+    "tool_json_depth": 16,
+    "run_steps": 12,
+    "run_seconds": 120,
+    "source_leaves_auto_publish": 1000,
+    "dependency_depth_auto_publish": 8,
+    "exceed_behavior": "preserve raw, pause/split processing with explicit coverage; never silently drop evidence"
+  }
+}

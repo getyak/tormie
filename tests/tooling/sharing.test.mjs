@@ -1,0 +1,97 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+const module = await import('../../apps/web/share-core.mjs').catch(() => ({}));
+test('shared conversation cards retain the actual historical assistant author', () => {
+  const doc=module.conversationDocument([{id:'a',role:'assistant',agent_id:'synthetic-pi',agent_name:'Pi',text:'Synthetic Pi reply'},{id:'b',role:'assistant',agent_id:'synthetic-codex',agent_name:'Codex',text:'Synthetic Codex reply'},{id:'c',role:'assistant',agent_id:'unknown',text:'Synthetic unnamed reply'}],new Set(['a','b','c']));
+  assert.deepEqual(doc.blocks.map(block=>block.author),['Pi','Codex','Agent']);
+});
+test('sharing selects only requested saved message bodies in display order', () => {
+  assert.equal(typeof module.conversationDocument, 'function');
+  const messages = [
+    { id: 'a', role: 'user', text: '  Synthetic original\n👩🏽‍🚀 中文  ' },
+    { id: 'b', role: 'assistant', text: '**Synthetic reply**', sources: [{ quote: 'PRIVATE', assets: [{ filename: 'PRIVATE.png' }] }] },
+    { id: 'c', role: 'user', text: 'PRIVATE' },
+  ];
+  const doc = module.conversationDocument(messages, new Set(['b', 'a']));
+  assert.deepEqual(doc.blocks.map(b => b.text), [messages[0].text, messages[1].text]);
+  assert.deepEqual(doc.blocks.map(b => b.author), ['You', 'Tormie']);
+  assert.ok(!JSON.stringify(doc).includes('PRIVATE'));
+  assert.equal(module.conversationDocument(messages, new Set()).blocks.length, 0);
+});
+test('measured pagination preserves every grapheme, blank line and long token', () => {
+  assert.equal(typeof module.layoutCards, 'function');
+  const text = '  Synthetic 中文\n\n' + '👩🏽‍🚀é长'.repeat(300) + '\n' + 'unbrokentoken'.repeat(150) + '\n  ';
+  const blocks = [{ text, author: 'You' }, { text: 'Second message', author: 'Tormie' }];
+  const pages = module.layoutCards({ kind: 'conversation', blocks }, { format: 'square', textSize: 48 }, s => [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(s)].length * 24);
+  assert.ok(pages.length > 2);
+  for (const [i, block] of blocks.entries()) {
+    assert.equal(pages.flatMap(p => p.lines).filter(l => l.block === i).map(l => l.raw).join(''), block.text);
+  }
+  assert.ok(pages.every(p => p.lines.length > 0 && p.lines.every(l => l.y + l.height <= 1080 - 140)));
+  assert.equal(module.SHARE_STYLES.length, 8);
+  assert.equal(module.SHARE_FORMATS.length, 4);
+});
+test('a short note uses the card space as a composition', () => {
+  const document = module.noteDocument('A synthetic short thought.');
+  const pages = module.layoutCards(document, { format: 'portrait', textSize: 44 }, value => value.length * 22);
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].lines[0].y, 96, 'words lead the card without a decorative title');
+  const fitted = module.layoutCards(document, { format: 'auto' }, value => value.length * 24);
+  assert.ok(fitted[0].geometry.height < 1080);
+  assert.equal(fitted[0].geometry.fontSize, 64);
+});
+
+test('the shared synthetic contract excludes internal roles and keeps exact selected words', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const fixture = JSON.parse(await readFile(new URL('../fixtures/share-contract.json', import.meta.url)));
+  const document = module.conversationDocument(fixture.messages, new Set(fixture.selected));
+  assert.equal(module.documentText(document), fixture.expectedText);
+  for (const format of fixture.formats) for (const style of fixture.styles) {
+    const geometry = module.cardSettings({ format: format.id, style });
+    assert.equal(geometry.width, 1080); assert.equal(geometry.height, format.height);
+    const pages = module.layoutCards(document, { format: format.id, style }, text => text.length * 22);
+    assert.equal(pages.flatMap(page => page.lines).filter(line => line.block === 0).map(line => line.raw).join(''), fixture.messages[0].text);
+  }
+});
+
+test('Chinese punctuation wraps with its sentence and exact originals survive pagination', () => {
+  const text = '今天去散步，看见一棵树。它的叶子很绿，风吹过来，才发现夏天还没有走远。';
+  const lines = module.wrapText(text, 200, value => Array.from(value).length * 20);
+  assert.equal(lines.map(line => line.raw).join(''), text);
+  assert.ok(lines.every(line => !/^[，。！？；：、）】》」』]/u.test(line.text)));
+  assert.ok(lines.every(line => Array.from(line.text).length <= 10));
+});
+
+test('selected record photos retain order and aspect ratios without source URLs or filenames', () => {
+  const doc = module.noteDocument('照片旁的一句话。', { assets: [
+    { id: 'one', mime_type: 'image/png', filename: 'PRIVATE', url: 'https://private.invalid' },
+    { id: 'audio', mime_type: 'audio/mp4' }, { id: 'two', mime_type: 'image/jpeg' },
+  ] });
+  assert.ok(!JSON.stringify(doc).includes('PRIVATE') && !JSON.stringify(doc).includes('private.invalid'));
+  Object.assign(doc.blocks[0].images[0], { bitmap: {}, width: 1200, height: 600 });
+  Object.assign(doc.blocks[0].images[1], { bitmap: {}, width: 600, height: 1200 });
+  const pages = module.layoutCards(doc, { format: 'auto' }, value => value.length * 56);
+  const images = pages.flatMap(page => page.images);
+  assert.deepEqual(images.map(image => image.id), ['one', 'two']);
+  assert.equal(images[0].width / images[0].height, 2);
+  assert.equal(images[1].width / images[1].height, .5);
+  assert.ok(pages.every(page => [...page.images, ...page.lines].every(item => item.y + item.height <= page.geometry.height - page.geometry.footerHeight)));
+  assert.equal(module.layoutCards(doc, { includesImages: false }, value => value.length * 56).flatMap(page => page.images).length, 0);
+});
+
+
+test('automatic cards grow with long content and only continue at the bitmap budget', () => {
+  const text = '今天沿着河边散步，慢慢记下看见的事情。'.repeat(90);
+  const document = module.noteDocument(text);
+  const measure = value => Array.from(value).length * 48;
+  const pages = module.layoutCards(document, { format: 'auto' }, measure);
+  assert.equal(pages.length, 1);
+  assert.ok(pages[0].geometry.height > 1920);
+  assert.equal(pages[0].lines.map(line => line.raw).join(''), text);
+  const huge = text.repeat(10);
+  const continued = module.layoutCards(module.noteDocument(huge), { format: 'auto' }, measure);
+  assert.ok(continued.length > 1);
+  assert.ok(continued.every(page => page.geometry.height <= 12000));
+  assert.equal(continued.flatMap(page => page.lines).map(line => line.raw).join(''), huge);
+});

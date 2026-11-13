@@ -15,6 +15,34 @@ import Foundation
     }
     let url = URL(string: CommandLine.arguments[1])!
     let signedOut = try ServiceClient(baseURL: url)
+    struct TransportEcho: Decodable, Sendable {
+      var connection: Int
+      var authorization: String
+      var owner: String
+      var cookie: String
+    }
+    let firstOwner = UUID(), secondOwner = UUID()
+    let firstClient = try ServiceClient(baseURL: url, token: "synthetic-first", expectedUserID: firstOwner)
+    let secondClient = try ServiceClient(baseURL: url, token: "synthetic-second", expectedUserID: secondOwner)
+    let firstTransport: TransportEcho = try await firstClient.request("transport/probe")
+    let repeatedTransport: TransportEcho = try await firstClient.request("transport/probe")
+    check(firstTransport.connection == repeatedTransport.connection,
+      "Sequential API reads reuse their live connection")
+    let secondTransport: TransportEcho = try await secondClient.request("transport/probe")
+    let anonymousTransport: TransportEcho = try await signedOut.request("transport/probe")
+    check(secondTransport.authorization == "Bearer synthetic-second"
+      && secondTransport.owner == secondOwner.uuidString.lowercased()
+      && firstTransport.owner == firstOwner.uuidString.lowercased()
+      && anonymousTransport.authorization.isEmpty && anonymousTransport.owner.isEmpty,
+      "Pooled transport never caches another account's response or authorization")
+    check([firstTransport, repeatedTransport, secondTransport, anonymousTransport].allSatisfy { $0.cookie.isEmpty },
+      "Pooled requests cannot save or replay session cookies")
+    let cancelledRead = Task { () throws -> TransportEcho in try await firstClient.request("transport/slow") }
+    try await Task.sleep(for: .milliseconds(30))
+    cancelledRead.cancel()
+    _ = try? await cancelledRead.value
+    let survivor: TransportEcho = try await secondClient.request("transport/probe")
+    check(survivor.authorization == "Bearer synthetic-second", "Cancelling one read preserves other account requests")
     let config = try await signedOut.config()
     check(
       config.auth.mode == "server" && config.capabilities.sync && !config.capabilities.ai,
@@ -24,6 +52,8 @@ import Foundation
       auth.user?.id.uuidString.lowercased() == "12345678-1234-4234-8234-123456789012"
         && auth.accessToken != nil, "Email login preserves password and requests native session")
     let client = try ServiceClient(baseURL: url, token: auth.accessToken)
+    let readingPage = try await client.records(query: "synthetic-page-size")
+    check(readingPage.records.first?.text == "30", "Record requests use thirty-record batches over real HTTP")
     let page = try await client.records()
     check(
       page.records[0].meta?.sourceID == "synthetic-flomo-1"

@@ -5,12 +5,7 @@ async function openWorkspaceOptions(page) {
   if (!await options.evaluate(node => node.open)) await options.locator('summary').click();
 }
 async function chooseView(page, view) {
-  if (view === 'chat' && await page.locator('.card-workspace').count()) {
-    if (!await page.locator('[data-card-nav="conversation"]').isVisible()) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-    await page.locator('[data-card-nav="conversation"]').click();
-    return;
-  }
-  if (view !== 'chat') await openWorkspaceOptions(page);
+  await openWorkspaceOptions(page);
   await page.locator(`[data-workspace-view="${view}"]`).click();
 }
 async function refreshRecords(page) {
@@ -28,13 +23,14 @@ async function openSearch(page) {
 async function referenceRecord(page, index = 0) {
   if (!await page.locator('#recordsPane').isVisible()) await chooseView(page, 'records');
   await page.locator('[data-record]').nth(index).locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'Reference', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Reference in conversation', exact: true }).click();
   await page.locator('#conversationPane').waitFor({ state: 'visible' });
 }
 async function openOriginal(page, index = 0) {
   if (!await page.locator('#recordsPane').isVisible()) await chooseView(page, 'records');
   await page.locator('[data-record]').nth(index).locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'Open original', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
   await page.locator('#accountDialog').waitFor({ state: 'visible' });
 }
 module.exports = { openWorkspaceOptions, chooseView, refreshRecords, openSearch, referenceRecord, openOriginal };

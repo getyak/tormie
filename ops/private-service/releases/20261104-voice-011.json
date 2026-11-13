@@ -1,0 +1,76 @@
+{
+  "base_runtime": "20261103-fluid-018-7319ad6-overlay",
+  "upstream_runtime_source": "f89fdd68da6406176df542808b071c255d21b3a6",
+  "changes": [
+    {
+      "path": "package-lock.json",
+      "baseline_sha256": "85ed720cca58e0df36710d8daf7e920178797d1ce18890eff49849a901dd4362",
+      "candidate_sha256": "81e908cc55c3d0019604e6be2dc443d979b21bab4deaab8dd1fd53fdc6c01720",
+      "integration": "upstream"
+    },
+    {
+      "path": "package.json",
+      "baseline_sha256": "299bc359548794ff452797db29e993720c9c4ff10ed0944a3b34915d7f1c8417",
+      "candidate_sha256": "49a8a68c27461b2a9994fe85349f874b7e718fb979f43d3c80554e62db47166f",
+      "integration": "upstream"
+    },
+    {
+      "path": "scripts/serve.mjs",
+      "baseline_sha256": "ce26ef18e5e450ae2de76eeeb0ae84745296233ab816da5b8e020e94836d980e",
+      "candidate_sha256": "20b861114ca246fd2d7f2a7928f163f2ffafefad2b06d6c4febbc4856270100a",
+      "integration": "merged-overlay"
+    },
+    {
+      "path": "server/config.mjs",
+      "baseline_sha256": "272032ee00c8a4d0feb7313839a85414c22bcab9427cd759977c88c16899bec2",
+      "candidate_sha256": "f1d92fb41aa7b80e82099bf6443fec4696da39b969bd8a64cc64d260aa43609d",
+      "integration": "merged-overlay"
+    },
+    {
+      "path": "server/http.mjs",
+      "baseline_sha256": "7372511058058a6c0e6922ad5df308dae6cfc28d44459aae52396cc85873c429",
+      "candidate_sha256": "185615dcf2d86bc3f5c554d0ce00a03ff4ae2f5602c0b2928593cfb114b94664",
+      "integration": "reviewed-overlay-resolution"
+    },
+    {
+      "path": "server/store.mjs",
+      "baseline_sha256": "3a9ca509e0dd798f0f35f4847fede334612c502b8a22d89536f5daeb8e1e5009",
+      "candidate_sha256": "bebe5a09c8c7599e5b91d2b7db7856ed6beaab356c8c2b807506e0773909bf58",
+      "integration": "upstream"
+    },
+    {
+      "path": "server/voice-stream.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "404d90f800d6807cabaa33237a8aeea47cab8bdf8ac9089ebde0b11572d4b8fa",
+      "integration": "added"
+    },
+    {
+      "path": "server/voice.mjs",
+      "baseline_sha256": "07263dceb3db0161861db4b62b36b81f4f01b16df4140b6184dcf85f43dd3197",
+      "candidate_sha256": "8e410beb4bb39b3a69b5f9b056b2f94988550f63f4bd1c074b5de11e129928ff",
+      "integration": "upstream"
+    },
+    {
+      "path": "tests/server/voice-flow.test.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "c8b66e25517a07d9549d518e584c2c3a1311e5ae3dd43d74593ee992e9d3c151",
+      "integration": "added"
+    },
+    {
+      "path": "tests/server/voice-stream.test.mjs",
+      "baseline_sha256": null,
+      "candidate_sha256": "b572abe2fe5ab2fc1b600cbe749d624418a0c599118a99d297b2fe7f9040c6fe",
+      "integration": "added"
+    },
+    {
+      "path": "tests/tooling/serve.test.mjs",
+      "baseline_sha256": "5b153830f1ae82044e60685b01af712b58cdf40a2f05bc591240440e9e373764",
+      "candidate_sha256": "fa804c59ac894feb4ff4235ed2f00b9bd87ef98d0f31c8e30a5ec06efa3c0f24",
+      "integration": "upstream"
+    }
+  ],
+  "patch": "20261104-voice-011.patch",
+  "patch_sha256": "c252cd5f243c891da79acbb36f41cc9a7319840aa98d1a0226a3757d875bcac5",
+  "application": "Apply only to the named resident runtime after verifying every baseline file hash. Preserve all other files, managed MCP configuration, account identities and shared data. Requires ws 8.22.1; no runtime environment or account changes.",
+  "verification": "Synthetic voice and upgraded-socket shutdown checks; paired resident/candidate service regressions and final release evidence are recorded in docs/native-voice-refinement-2026-11-04.md."
+}

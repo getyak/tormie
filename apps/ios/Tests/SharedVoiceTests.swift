@@ -1,0 +1,256 @@
+import Foundation
+
+// These disposable fixtures deliberately exercise AI/ASR after account permission.
+@MainActor private func grantSyntheticProcessing(_ store: WorkspaceStore) {
+  guard let user = store.session?.user.id else { preconditionFailure("Synthetic processing requires a bound account") }
+  store.processingPrivacy = ProcessingPrivacy(userId: user, aiProcessing: true, voiceTranscription: true,
+    disclosure: .init(version: "synthetic-permission-v1",
+      ai: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test text."),
+      voice: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test audio."),
+      terms: "Synthetic local fixture; no real provider calls.", policyUrl: "https://tormie.com/app-privacy/"))
+}
+
+@main @MainActor struct SharedVoiceTests {
+  static func main() async throws {
+    var checks = 0
+    func check(_ value: Bool, _ name: String) { checks += 1; if !value { fatalError(name) } }
+    let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let payload = Data(#"{"id":"11111111-1111-4111-8111-111111111111","text":"Synthetic typed caption","kind":"audio","captured_at":"2026-11-11T00:00:00Z","version":1,"assets":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","mime_type":"audio/wav"}],"meta":{"text_layer":"original_text","transcript":{"provider":"synthetic","derived":true,"text":"Synthetic recognized words","original_asset_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}},"voice_processing":{"id":"job-1","record_id":"11111111-1111-4111-8111-111111111111","asset_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","expected_version":1,"status":"processing","attempt":1,"updated_at":"2026-11-11T00:00:01Z"}}"#.utf8)
+    let record = try decoder.decode(ServiceRecord.self, from: payload)
+    let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as! [String: Any]
+    check(encoded["voiceProcessing"] != nil, "Shared processing survives native cache round trips at the same content version")
+    let meta = encoded["meta"] as? [String: Any]
+    check((meta?["transcript"] as? [String: Any])?["text"] as? String == "Synthetic recognized words", "Typed caption and attached recognized words survive decoding together")
+    check(record.reference.quote == "Synthetic typed caption" && record.reference.version == 1, "Derived attached text cannot rewrite exact original references")
+    let failedPayload = Data(String(decoding: payload, as: UTF8.self).replacingOccurrences(of: #""status":"processing""#, with: #""status":"failed","error":{"code":"synthetic_unavailable","message":"Synthetic retry needed","retryable":true}"#).utf8)
+    check((try? decoder.decode(ServiceRecord.self, from: failedPayload)) != nil, "A structured service failure keeps the original and list readable")
+    guard CommandLine.arguments.count > 1 else { print("\(checks) shared voice model checks, 0 failures"); return }
+    let origin = URL(string: CommandLine.arguments[1])!
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("synthetic-shared-voice-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let user = ServiceUser(id: UUID(uuidString: "12345678-1234-4234-8234-123456789012")!)
+    let owner = try WorkspaceIdentity(baseURL: origin, userID: user.id)
+    let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache")))
+    let files = ChatMediaStore(root: root.appendingPathComponent("files"))
+    func makeStore() -> WorkspaceStore {
+      let store = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache"))), chatFiles: files)
+      store.serverAddress = origin.absoluteString; store.session = ServiceSession(user: user, accessToken: "synthetic-only")
+      grantSyntheticProcessing(store)
+      store.state = CachedWorkspace(identity: owner); store.aiAfterCapture = false
+      return store
+    }
+    let store = makeStore(); store.config = try await store.client!.config()
+    let audio = record.assets!.first!
+    let range = try await store.client!.audioRange(asset: audio, owner: owner, start: 3, end: 7)
+    check(range.data == Data("34567".utf8) && range.totalBytes == 10, "Native streaming requests authenticated bounded ranges at exact original byte offsets")
+    let request = try store.client!.audioPlaybackRequest(asset: audio, owner: owner)
+    check(request.url?.query == nil && request.url?.absoluteString.contains("synthetic-only") == false, "Playback URLs never contain bearer tokens")
+    do { _ = try await store.client!.audioRange(asset: audio, owner: owner, start: 0, end: 131_072); check(false, "Oversized reads must be rejected") }
+    catch { check(true, "Native audio buffering is bounded before a request starts") }
+    let other = try WorkspaceIdentity(baseURL: origin, userID: UUID())
+    do { _ = try store.client!.audioPlaybackRequest(asset: audio, owner: other); check(false, "Cross-account streams must be rejected") }
+    catch { check(true, "A stale owner cannot open the authenticated original") }
+    let valid = VoiceWaveform(schemaVersion: 1, status: "complete", durationSeconds: 10, startSeconds: 0, endSeconds: 10, peaks: [0, 1, 0], rms: [0, 0.5, 0])
+    check(valid.isValid, "True quiet intervals retain their static time positions")
+    var tooMany = valid; tooMany.peaks = Array(repeating: 0, count: 257); tooMany.rms = tooMany.peaks
+    check(!tooMany.isValid, "Unbounded waveform responses are rejected")
+    var invalid = valid; invalid.peaks[0] = .nan
+    check(!invalid.isValid, "Nonfinite waveform values cannot reach rendering")
+    var terminal = record; terminal.voiceProcessing?.status = "complete"; terminal.voiceProcessing?.updatedAt = "2026-11-11T00:00:03Z"
+    let ordered = RecordMerge.apply(existing: [terminal], incoming: [record])
+    check(ordered.first?.voiceProcessing?.status == "complete", "An out-of-order same-version progress receipt cannot regress completed shared processing")
+    var tied = record; tied.voiceProcessing?.updatedAt = terminal.voiceProcessing!.updatedAt
+    check(RecordMerge.apply(existing: [terminal], incoming: [tied]).first?.voiceProcessing?.status == "complete",
+      "A same-millisecond receipt from the same job cannot regress terminal shared processing")
+    let input = root.appendingPathComponent("synthetic.wav")
+    try Data("SYNTHETIC transport bytes; waveform test does not decode audio".utf8).write(to: input)
+    let id = UUID()
+    check(await store.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: id,
+      createdAt: "2026-11-11T00:00:00Z", timezone: "UTC", transcribe: true), "Capture originals are journaled before background work")
+    for _ in 0..<200 { if !store.syncing { break }; try await Task.sleep(for: .milliseconds(10)) }
+    await store.flush()
+    struct Counts: Decodable, Sendable { var legacy: Int; var creates: Int; var admissions: Int; var keys: [String]; var selectedAssets: [String?]; var savedBeforeAdmission: Bool; var feedback: Int; var feedbackIncludes: [Bool?] }
+    struct Ack: Decodable, Sendable { var ok: Bool }
+    let counts: Counts = try await store.client!.request("qa-counts")
+    check(counts.legacy == 0 && counts.admissions > 0 && counts.savedBeforeAdmission, "Capability-enabled capture saves its original before any shared ASR admission and never calls legacy ASR")
+    check(counts.selectedAssets == [audio.id], "New capture admission selects exactly its uploaded original")
+    let journal = try await disk.load(identity: owner)!
+    let journalObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(journal)) as! [String: Any]
+    check((journalObject["pendingTranscriptions"] as? [Any])?.count == 1, "An uncertain job acknowledgement remains a durable account-bound admission obligation")
+    check(((journalObject["pendingTranscriptions"] as? [[String: Any]])?.first?["assetID"] as? String) == audio.id, "The exact selected original is frozen in the durable admission receipt")
+    check(journal.pending.items.isEmpty && journal.records.first?.assets?.count == 1, "A saved original is readable while job admission waits")
+    store.pause()
+    let recovered = makeStore(); recovered.state = journal; recovered.config = nil
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "config-unavailable"]))
+    await recovered.flush()
+    check(recovered.state?.pendingTranscriptions?.count == 1, "Restored standalone admission survives unavailable configuration")
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": ""]))
+    await recovered.flush()
+    let retried: Counts = try await recovered.client!.request("qa-counts")
+    check(retried.admissions == counts.admissions + 1 && Set(retried.keys).count == 1 && retried.creates == 1,
+      "Restart reuses the admitted action key without uploading or saving a duplicate original")
+    check(retried.selectedAssets == [audio.id, audio.id], "Restored admission retries preserve the same selected original and body")
+    let retryJournal = try await disk.load(identity: owner)!
+    check(retryJournal.records.first?.voiceProcessing?.assetIDs == [audio.id], "Shared asset_ids selection survives native wire and cache round trips")
+    let retryObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(retryJournal)) as! [String: Any]
+    check((retryObject["pendingTranscriptions"] as? [Any])?.isEmpty == true, "Only confirmed shared admission releases its durable obligation")
+    let saved = recovered.records.first!
+    check(recovered.voiceTextState(for: saved) == .inProgress, "Every native presentation reads the shared queued or processing state")
+    var completed = saved; completed.version = 2; completed.voiceProcessing?.status = "complete"
+    recovered.state?.records = [completed]
+    recovered.state?.pendingTranscriptions = [.init(id: UUID(), recordID: saved.id, expectedVersion: 1, blocked: true)]
+    check(recovered.voiceTextState(for: completed) == .idle, "An obsolete blocked admission cannot hide a later successful shared transcript")
+    recovered.state?.pendingTranscriptions = []; recovered.state?.records = [saved]
+    var changed = saved; changed.version += 1; changed.text = "SYNTHETIC human correction"
+    recovered.state?.records = [changed]
+    check(!(await recovered.transcribeSavedVoice(saved, requestID: UUID())), "A stale card cannot admit transcription over a newer human edit")
+    check(RecordMerge.apply(existing: [changed], incoming: [saved]).first?.text == changed.text, "Out-of-order job records cannot replace human content revisions")
+    check(await recovered.stageChatMedia(input, mime: "audio/wav", transcribe: true), "Conversation audio keeps explicit transcription intent")
+    await recovered.sendMessage()
+    check(recovered.pendingMessages.first?.attachments?.first?.source != nil
+      && recovered.pendingMessages.first?.attachments?.first?.voiceJobID != nil,
+      "A pending voice conversation checkpoints its saved original and admitted shared job before waiting for words")
+    await recovered.flush()
+    check(recovered.pendingMessages.isEmpty && recovered.messages.last?.sources?.last?.version == 2,
+      "Conversation continuation uses the completed exact transcript version without another provider dispatch")
+    let chatCounts: Counts = try await recovered.client!.request("qa-counts")
+    check(chatCounts.legacy == 0 && chatCounts.creates == 2 && chatCounts.admissions == retried.admissions + 1,
+      "Capture and conversation each save once and share durable service jobs")
+    check((chatCounts.selectedAssets.last ?? nil) == audio.id, "Conversation admission selects exactly its saved media original")
+    recovered.aiAfterCapture = true; recovered.config?.capabilities.ai = true
+    check(await recovered.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: UUID(),
+      createdAt: "2026-11-11T00:00:00Z", timezone: "UTC", transcribe: true), "A new capture can explicitly request later AI feedback")
+    for _ in 0..<200 { if !recovered.syncing { break }; try await Task.sleep(for: .milliseconds(10)) }
+    await recovered.flush()
+    let feedbackCounts: Counts = try await recovered.client!.request("qa-counts")
+    check(feedbackCounts.feedback == 1, "The per-capture AI choice survives shared asynchronous transcription without changing ASR consent")
+    check((feedbackCounts.feedbackIncludes.last ?? nil) == true, "A new explicit post-ASR feedback choice includes recognized words with its pinned source version")
+    await recovered.flush()
+    let finalCounts: Counts = try await recovered.client!.request("qa-counts")
+    check(finalCounts.feedback == 1, "Routine synchronization never repeats completed capture feedback")
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "feedback-unavailable"]))
+    check(await recovered.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: UUID(),
+      createdAt: "2026-11-11T00:00:00Z", timezone: "UTC", transcribe: true), "A chosen feedback action can wait durably for its provider")
+    for _ in 0..<200 { if !recovered.syncing { break }; try await Task.sleep(for: .milliseconds(10)) }
+    await recovered.flush()
+    check(recovered.state?.pendingVoiceFeedback?.count == 1, "A transient feedback failure retains the explicit choice")
+    let feedbackJournal = try await WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache"))).load(identity: owner)!
+    let feedbackObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(feedbackJournal)) as! [String: Any]
+    check(((feedbackObject["pendingVoiceFeedback"] as? [[String: Any]])?.first?["includeTranscript"] as? Bool) == true,
+      "The transcript inclusion choice is durable before feedback retry")
+    recovered.config = nil
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": ""]))
+    await recovered.flush()
+    let restoredFeedbackCounts: Counts = try await recovered.client!.request("qa-counts")
+    check(recovered.state?.pendingVoiceFeedback?.isEmpty == true && restoredFeedbackCounts.feedback == 2,
+      "A restored feedback-only outbox rediscovers configuration and finishes its exact authorized source")
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "feedback-conflict"]))
+    check(await recovered.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: UUID(),
+      createdAt: "2026-11-11T00:00:00Z", timezone: "UTC", transcribe: true), "A deferred feedback choice can encounter a changed source at admission")
+    for _ in 0..<200 { if !recovered.syncing { break }; try await Task.sleep(for: .milliseconds(10)) }
+    await recovered.flush()
+    check(recovered.state?.pendingVoiceFeedback?.count == 1, "A feedback version conflict retains its explicit per-capture choice")
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "human-edit"]))
+    await recovered.flush()
+    check(recovered.state?.pendingVoiceFeedback?.count == 1, "Later sync must preserve conflicted feedback for explicit review instead of silently discarding it")
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": ""]))
+    check(await recovered.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A restorable shared voice message can begin admission")
+    await recovered.sendMessage()
+    let waitingID = recovered.pendingMessages.first!.id
+    let availableConfig = recovered.config
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "config-unavailable"]))
+    recovered.config = nil
+    let priorCount = recovered.messages.count
+    await recovered.flush()
+    check(recovered.pendingMessages.first?.id == waitingID && recovered.pendingMessages.first?.attachments?.first?.transcribeOnSend == true && recovered.messages.count == priorCount,
+      "Unknown configuration after a saved-source checkpoint must retain explicit shared ASR intent instead of sending an empty original")
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": ""]))
+    recovered.config = availableConfig
+    await recovered.flush()
+    check(recovered.pendingMessages.isEmpty && recovered.messages.last?.sources?.last?.version == 2, "The same admitted voice message resumes after configuration recovers")
+    for mode in ["other-job", "human-edit", "original-unavailable"] {
+      let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": mode]))
+      let beforeMessages = recovered.messages.count
+      check(await recovered.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A second explicit voice message can wait for its own shared job")
+      await recovered.sendMessage()
+      let pending = recovered.pendingMessages.first!
+      let admittedID = pending.attachments!.first!.voiceJobID
+      await recovered.flush()
+      check(recovered.messages.count == beforeMessages && recovered.pendingMessages.isEmpty,
+        "A newer job or human edit cannot substitute its words into an already queued message")
+      let review = recovered.unsentMessageDrafts.first { $0.id == pending.id }
+      check(review?.attachments?.first?.source?.version == 1 && review?.attachments?.first?.voiceJobID == admittedID,
+        "A changed-source message keeps its original exact-version context and admitted job in a durable review draft")
+      check(try await WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache"))).load(identity: owner)?.messageDrafts?.contains(where: { $0.id == pending.id }) == true,
+        "Required message review survives client closure")
+    }
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": ""]))
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "admission-uncertain"]))
+    check(await recovered.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A new shared message can lose its admission acknowledgement")
+    await recovered.sendMessage()
+    let uncertain = recovered.pendingMessages.first!
+    let uncertainMedia = uncertain.attachments!.first!
+    check(uncertainMedia.source?.version == 1 && uncertainMedia.voiceJobID == nil && uncertainMedia.transcribeOnSend == true,
+      "An uncertain acknowledgement retains its saved original and stable pending admission")
+    await recovered.flush(); await recovered.flush()
+    let uncertainCounts: Counts = try await recovered.client!.request("qa-counts")
+    check(recovered.pendingMessages.isEmpty && uncertainCounts.keys.filter { $0.lowercased() == uncertainMedia.id.uuidString.lowercased() }.count == 2,
+      "A transient shared admission retry preserves the exact action key and continues once")
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "admission-conflict"]))
+    check(await recovered.stageChatMedia(input, mime: "audio/wav", transcribe: true), "A new shared message can encounter an admission version conflict")
+    let conflictMediaID = recovered.chatMedia.first!.id
+    let beforeConflicted = recovered.messages.count
+    await recovered.sendMessage()
+    check(recovered.pendingMessages.isEmpty && recovered.messages.count == beforeConflicted && recovered.unsentMessageDrafts.contains(where: { $0.attachments?.first?.id == conflictMediaID && $0.attachments?.first?.voiceJobID == nil && $0.attachments?.first?.voiceJobExpectedVersion == 1 && $0.attachments?.first?.source?.version == 1 }),
+      "A permanent first-admission conflict becomes a durable review draft instead of blocking chat forever")
+    recovered.messageDraft = "SYNTHETIC independent following message"
+    await recovered.sendMessage()
+    check(recovered.pendingMessages.isEmpty && recovered.messages.contains(where: { $0.text == "SYNTHETIC independent following message" }), "An independent following message can send while the changed original waits for review")
+    check(try await WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache"))).load(identity: owner)?.messageDrafts?.contains(where: { $0.attachments?.first?.id == conflictMediaID && $0.attachments?.first?.source?.version == 1 }) == true,
+      "The permanent admission review preserves its exact original on disk after later chat sends")
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": ""]))
+    let chosenID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    let multiID = UUID().uuidString.lowercased()
+    let multi: RecordResponse = try await recovered.client!.request("records", method: "POST", body: recovered.client!.json([
+      "id": multiID, "text": "", "kind": "audio", "assets": [chosenID, audio.id], "captured_at": "2026-11-11T00:00:00Z"]))
+    recovered.state?.records.append(multi.record)
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": "admission-uncertain"]))
+    check(!(await recovered.transcribeSavedVoice(multi.record, requestID: UUID())), "A displayed saved-record original can retain an uncertain exact-source admission")
+    var reordered = multi.record; reordered.assets?.reverse()
+    recovered.state?.records.removeAll { $0.id == multiID }; recovered.state?.records.append(reordered)
+    await recovered.flush()
+    let selectedRetry: Counts = try await recovered.client!.request("qa-counts")
+    check(Array(selectedRetry.selectedAssets.suffix(2)) == [chosenID, chosenID], "Saved-record retry cannot substitute the record's later first asset for the originally displayed waveform")
+    check(recovered.records.first(where: { $0.id == multiID })?.voiceProcessing?.assetID == chosenID,
+      "The admitted saved-record job remains pinned to its chosen waveform original")
+    let _: Ack = try await recovered.client!.request("qa-mode", method: "POST", body: recovered.client!.json(["mode": ""]))
+    let legacyKey = UUID()
+    let legacyBody = try JSONSerialization.data(withJSONObject: ["id": legacyKey.uuidString, "recordID": saved.id, "expectedVersion": 1])
+    recovered.state?.pendingTranscriptions = [try JSONDecoder().decode(QueuedVoiceTranscription.self, from: legacyBody)]
+    let beforeLegacy: Counts = try await recovered.client!.request("qa-counts")
+    await recovered.flush()
+    let afterLegacy: Counts = try await recovered.client!.request("qa-counts")
+    check(afterLegacy.selectedAssets.count == beforeLegacy.selectedAssets.count + 1 && afterLegacy.selectedAssets[beforeLegacy.selectedAssets.count] == nil,
+      "An older cached receipt preserves its original selector-free retry body instead of changing idempotency input")
+    let oldFeedbackBody = try JSONSerialization.data(withJSONObject: ["id": UUID().uuidString, "recordID": saved.id, "expectedVersion": 1, "jobID": "synthetic-job"])
+    recovered.state?.pendingVoiceFeedback?.append(try JSONDecoder().decode(QueuedVoiceFeedback.self, from: oldFeedbackBody))
+    let oldFeedbackCount = afterLegacy.feedbackIncludes.count
+    await recovered.flush()
+    let oldFeedbackRetry: Counts = try await recovered.client!.request("qa-counts")
+    check(oldFeedbackRetry.feedbackIncludes.count == oldFeedbackCount + 1 && oldFeedbackRetry.feedbackIncludes[oldFeedbackCount] == nil,
+      "An older feedback receipt preserves transcript-flag omission instead of changing its retry body")
+    var failed = saved; failed.voiceProcessing?.status = "failed"
+    recovered.state?.records = [failed]
+    let late = Task { await recovered.transcribeSavedVoice(failed, requestID: UUID(uuidString: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")!) }
+    for _ in 0..<100 {
+      if recovered.voiceTextState(for: failed) == .inProgress { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    check(recovered.voiceTextState(for: failed) == .inProgress, "An explicit retry overrides an older shared failure while admission is pending")
+    await recovered.logout(revoke: false)
+    check(!(await late.value) && recovered.state == nil, "A late shared-job acknowledgement cannot reopen a closed account")
+    check(recovered.voiceTextState(for: saved) == .idle, "Account closure clears shared presentation progress")
+    print("\(checks) shared voice model checks, 0 failures")
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "status": "historical_full_local_import_validation_only",
+  "original_date": "2026-10-30",
+  "publication_date": "2026-11-08",
+  "scope": "The result below describes the complete original 181-snapshot local import before curation and path sanitization. It is not fresh validation or an inventory of the curated Git tree.",
+  "publication_manifest": "PUBLICATION-MANIFEST.json",
+  "original_result": {
+    "status": "passed_import_checks_only",
+    "snapshot_count": 181,
+    "byte_identity_and_hash": true,
+    "portable_entry_local_links": 31,
+    "existing_contract_files_replaced": false,
+    "production_code_changed_by_import": false,
+    "legacy_scripts_executed": false,
+    "notion_page": "https://app.notion.com/p/408a444a6c0081cc8e1fe18161692c97",
+    "knowledge_readback": "passed, no truncation",
+    "limitations": "Research provenance and document checks only; no new product/runtime test.",
+    "independent_review": "passed, no blocking findings; 181 file hashes and 36 local entry links checked",
+    "parallel_work_boundary": "Only this import owned new research paths; this is not a global no-overwrite certification for concurrent project work"
+  }
+}

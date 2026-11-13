@@ -24,10 +24,17 @@ struct ChatMediaDraft: Codable, Identifiable, Equatable, Sendable {
   var viewingSize: Int? = nil
   var visionAsset: ServiceAsset? = nil
   var recordingID: UUID? = nil
+  var videoDiaryID: UUID? = nil
+  var transcribeOnSend: Bool? = nil
+  var transcriptionFailed: Bool? = nil
+  var durationSeconds: Double? = nil
+  var voiceJobID: String? = nil
+  var voiceJobExpectedVersion: Int? = nil
+  var voiceJobAssetID: String? = nil
   var supportsPhotoUnderstanding: Bool {
     kind == "image" && viewingMime != nil
   }
-  var kind: String { mime.hasPrefix("image/") ? "image" : (mime.hasPrefix("audio/") ? "audio" : "file") }
+  var kind: String { mime.hasPrefix("image/") ? "image" : (mime.hasPrefix("audio/") ? "audio" : (mime.hasPrefix("video/") ? "video" : "file")) }
 }
 struct ChatDraftSnapshot: Codable, Sendable {
   let owner: WorkspaceIdentity
@@ -36,8 +43,72 @@ struct ChatDraftSnapshot: Codable, Sendable {
   var referenceRecord: ServiceRecord? = nil
   var media: [ChatMediaDraft] = []
   var analyzeImages: Bool? = nil
+  var agentID: String? = nil
   var isEmpty: Bool { text.isEmpty && reference == nil && media.isEmpty }
 }
+
+/// A palette has independent authority after its intentional voice interruption.
+/// Full original/reference/media snapshots use literal bytes, not canonical ==.
+struct ChatEmojiContext: Equatable {
+  let owner: WorkspaceIdentity
+  let activation: UUID
+  let generation: UUID
+  let sessionFingerprint: Data
+  let draft: Data
+  let reference: Data
+  let media: Data
+  let referenceRevision: Int
+  let replyRevision: Int
+  let analyzeImages: Bool
+}
+
+/// The complete unsent context at the moment voice entry was requested.
+struct ChatVoiceContext: Equatable {
+  let owner: WorkspaceIdentity
+  let activation: UUID
+  let workspaceGeneration: UUID
+  let text: String
+  let reference: SourceReference?
+  let referenceRevision: Int
+  let replyRevision: Int
+  let media: [ChatMediaDraft]
+  let analyzeImages: Bool
+}
+
+@MainActor final class ChatVoiceHandoff {
+  enum Disposition { case none, preserve, cancel }
+  private enum Phase { case starting, recording(UUID), finishing(UUID), submitted, invalidated }
+  let context: ChatVoiceContext
+  private var phase = Phase.starting
+  init(context: ChatVoiceContext) { self.context = context }
+  var permitsStart: Bool { if case .starting = phase { return true }; return false }
+  func didStart(_ id: UUID, owner: WorkspaceIdentity) -> Bool {
+    guard case .starting = phase, owner == context.owner else { return false }
+    phase = .recording(id); return true
+  }
+  func beginFinish(recordingID id: UUID, owner: WorkspaceIdentity) -> Bool {
+    guard case .recording(let recorded) = phase, recorded == id, owner == context.owner else { return false }
+    phase = .finishing(id); return true
+  }
+  func canFinish(recordingID id: UUID, owner: WorkspaceIdentity) -> Bool {
+    guard case .finishing(let recorded) = phase, recorded == id else { return false }
+    return owner == context.owner
+  }
+  func submit() -> Bool {
+    guard case .finishing = phase else { return false }
+    phase = .submitted; return true
+  }
+  @discardableResult func interrupt(explicitCancel: Bool) -> Disposition {
+    switch phase {
+    case .submitted, .invalidated: return .none
+    case .starting: phase = .invalidated; return .preserve
+    case .recording: phase = .invalidated; return explicitCancel ? .cancel : .preserve
+    case .finishing: phase = .invalidated; return .preserve
+    }
+  }
+}
+
+enum ChatVoiceFinishResult: Equatable { case sent, attached, retained }
 enum ChatMediaError: LocalizedError {
   case tooLarge, wrongOwner, missing, unsupported
   var errorDescription: String? {
@@ -59,7 +130,14 @@ actor ChatMediaStore {
   init(root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Tormie-Chat-Drafts")) { self.root = root }
   private func folder(_ owner: WorkspaceIdentity) -> URL { root.appendingPathComponent(owner.storageKey) }
+  private var erased: Set<String> = []
+  func erase(owner: WorkspaceIdentity) throws {
+    erased.insert(owner.storageKey)
+    let directory=folder(owner)
+    if FileManager.default.fileExists(atPath:directory.path) { try FileManager.default.removeItem(at:directory) }
+  }
   func stage(_ input: URL, owner: WorkspaceIdentity, mime: String, createdAt: String? = nil, timezone: String? = nil) throws -> ChatMediaDraft {
+    guard !erased.contains(owner.storageKey) else { throw ChatMediaError.wrongOwner }
     let access = input.startAccessingSecurityScopedResource()
     defer { if access { input.stopAccessingSecurityScopedResource() } }
     let info = try input.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -96,6 +174,7 @@ actor ChatMediaStore {
     return data
   }
   func saveViewingCopy(_ data: Data, mime: String, media: ChatMediaDraft, owner: WorkspaceIdentity) throws -> ChatMediaDraft {
+    guard !erased.contains(owner.storageKey) else { throw ChatMediaError.wrongOwner }
     _ = try url(media, owner: owner)
     guard data.count > 0, data.count <= 8 * 1024 * 1024, ["image/jpeg", "image/png"].contains(mime) else { throw ChatMediaError.unsupported }
     let file = folder(owner).appendingPathComponent(media.id.uuidString.lowercased() + ".view")
@@ -113,22 +192,33 @@ actor ChatMediaStore {
     guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == media.viewingSHA else { throw ChatMediaError.missing }
     return data
   }
+  private func draftFilename(agentID: String?) -> String {
+    guard let agentID, agentID != "tormie" else { return "draft.json" }
+    let hash = SHA256.hash(data: Data(agentID.utf8)).map { String(format: "%02x", $0) }.joined()
+    return "draft-agent-" + hash + ".json"
+  }
   func save(_ draft: ChatDraftSnapshot, revision: Int) throws {
-    let key = draft.owner.storageKey
+    guard !erased.contains(draft.owner.storageKey) else { return }
+    guard draft.media.allSatisfy({ $0.owner == draft.owner }) else { throw ChatMediaError.wrongOwner }
+    let filename = draftFilename(agentID: draft.agentID)
+    let key = draft.owner.storageKey + ":" + filename
     guard revision >= (revisions[key] ?? -1) else { return }
     let directory = folder(draft.owner)
-    let file = directory.appendingPathComponent("draft.json")
+    let file = directory.appendingPathComponent(filename)
     if draft.isEmpty && !FileManager.default.fileExists(atPath: directory.path) { revisions[key] = revision; return }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try JSONEncoder().encode(draft).write(to: file, options: .atomic)
     try protect(file)
     revisions[key] = revision
   }
-  func load(owner: WorkspaceIdentity) throws -> ChatDraftSnapshot? {
-    let file = folder(owner).appendingPathComponent("draft.json")
+  func load(owner: WorkspaceIdentity, agentID: String? = nil) throws -> ChatDraftSnapshot? {
+    let filename = draftFilename(agentID: agentID)
+    let file = folder(owner).appendingPathComponent(filename)
     guard FileManager.default.fileExists(atPath: file.path) else { return nil }
     let draft = try JSONDecoder().decode(ChatDraftSnapshot.self, from: Data(contentsOf: file))
-    guard draft.owner == owner, draft.media.allSatisfy({ $0.owner == owner }) else { throw ChatMediaError.wrongOwner }
+    guard draft.owner == owner, draft.media.allSatisfy({ $0.owner == owner }),
+      draftFilename(agentID: draft.agentID) == filename
+    else { throw ChatMediaError.wrongOwner }
     return draft
   }
   func remove(_ draft: ChatMediaDraft, owner: WorkspaceIdentity) throws {

@@ -1,0 +1,16 @@
+/* Shared Web / WKWebView capture. Inherits the host's typography and palette. */
+.capture-media { min-width: 0; }
+.capture-media-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.capture-media-controls button { min-height: 36px; }
+.capture-media-controls label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.capture-media-status { font-size: 13px; color: var(--muted, #66736b); overflow-wrap: anywhere; }
+.capture-media-originals { display: grid; gap: 12px; padding: 0; list-style: none; }
+.capture-media-originals:empty { display: none; }
+.capture-media-originals li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px; border-radius: 8px; background: var(--surface, #f5f7f5); min-width: 0; }
+.capture-media-filename { flex-basis: 100%; font-size: 13px; overflow-wrap: anywhere; }
+.capture-media-originals img, .capture-media-originals video { display: block; max-width: min(100%, 320px); max-height: 220px; object-fit: contain; }
+.capture-media-originals audio { max-width: 100%; }
+.capture-media-originals a { color: var(--action, #375a4b); font-size: 13px; }
+.capture-media-originals small { flex-basis: 100%; color: var(--muted, #66736b); font-size: 12px; }
+.capture-media-transcript { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.capture-media button:focus-visible, .capture-media a:focus-visible, .capture-media input:focus-visible { outline: 2px solid var(--action, #375a4b); outline-offset: 3px; }

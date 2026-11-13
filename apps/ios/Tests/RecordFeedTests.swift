@@ -27,6 +27,21 @@ import Foundation
       "Absolute dates group into local days and retain an explicit undated section")
     check(first.snapshot.sections.first?.records.first?.record.id == short.id,
       "Newest originals lead the feed")
+    check(first.snapshot.rows.map(\.id) == [short.id, long.id, invalid.id], "Prepared flat rows retain stable chronology including undated originals")
+    let readingRecords = (0..<60).map { i in
+      ServiceRecord(id: "reading-\(i)", text: "Synthetic reading \(i)", kind: "text",
+        capturedAt: Date(timeIntervalSince1970: 1_800_000_000 - Double(i) * 3600).formatted(.iso8601), version: 1)
+    }
+    let readAhead = await RecordFeedBuilder().merge(existing: [], incoming: readingRecords,
+      deleting: [], identity: owner, calendar: calendar).snapshot
+    check(!readAhead.shouldPrefetch(near: "reading-28", total: 90),
+      "Reading with more than thirty records ahead does not fetch another page")
+    check(readAhead.shouldPrefetch(near: "reading-29", total: 90)
+      && readAhead.shouldPrefetch(near: "reading-59", total: 90),
+      "Entering the final thirty cached records prepares the next page")
+    check(!readAhead.shouldPrefetch(near: "reading-59", total: 60)
+      && !readAhead.shouldPrefetch(near: "missing", total: 90),
+      "A complete sync-filled cache or a recycled unknown row cannot start redundant paging")
     let preview = first.snapshot.sections.flatMap(\.records).first { $0.record.id == long.id }!
     check(preview.preview.hasOmittedText && preview.preview.text.count <= 400,
       "Long originals receive a 400-grapheme-safe presentation preview")
@@ -82,6 +97,20 @@ import Foundation
     check(reading.displayText == "  Leading words\nSecond line", "Reading omits only trailing empty lines and keeps leading whitespace")
     check(reading.record.text == whitespace.text && reading.record.reference.quote == whitespace.text,
       "Reading whitespace cleanup never rewrites saved originals or source snapshots")
+    let replySource = SourceReference(recordID: "short", version: 1, quote: "Earlier original")
+    func reply(_ id: String, _ role: String = "assistant", _ conversation: String = "primary", _ status: String = "complete") -> ServiceMessage {
+      ServiceMessage(id: id, conversationID: conversation, role: role, text: "Synthetic saved reply",
+        sources: [replySource, replySource], createdAt: "2026-11-11T00:00:00Z", status: status)
+    }
+    let replyIndex = RecordReplySummary.index(messages: [reply("a"), reply("b"), reply("c", "user"),
+      reply("d", "assistant", "other-agent"), reply("e", "assistant", "primary", "partial")], conversationID: "primary")
+    check(replyIndex["short"]?.count == 2 && replyIndex["short"]?.latestMessageID == "b",
+      "Only complete explicit-source replies in the existing conversation count, even with duplicate references")
+    check(replyIndex["short"]?.hasUnread(lastReadMessageID: "a") == true
+      && replyIndex["short"]?.hasUnread(lastReadMessageID: "b") == false,
+      "Reading an older reply cannot clear a newer reply's dot")
+    check(RecordReplySummary.index(messages: [reply("a")], conversationID: nil).isEmpty,
+      "An unverified conversation cannot supply card reply identity")
     print("\(checks) record feed checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

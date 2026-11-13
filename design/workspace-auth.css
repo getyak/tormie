@@ -45,6 +45,7 @@
 .auth-screen #cancelAuth { margin-top: -7px; }
 .auth-service-feedback .auth-cancel { display: flex; margin: 4px auto 0; }
 .app-loading .auth-cancel { display: inline-flex; margin-left: 16px; }
+.app-loading .solid-button, .app-loading .quiet-button { min-height: 44px; min-width: 88px; padding: 10px 16px; justify-content: center; }
 .auth-feedback { display: grid; grid-template-rows: 0fr; margin-block: -7px; transition: grid-template-rows 180ms ease, margin 180ms ease; }
 .auth-feedback > div { min-height: 0; overflow: hidden; }
 .auth-feedback[data-visible="true"] { grid-template-rows: 1fr; margin-block: 0; }

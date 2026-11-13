@@ -1,0 +1,249 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdir, writeFile } = require('node:fs/promises');
+const { join } = require('node:path');
+const { workspace } = require('./helpers/workspace.cjs');
+const { chooseView } = require('./helpers/ui.cjs');
+
+test('cards preview, export, recover and select conversations without exporting private sources', async t => {
+  const { page, records, messages, calls } = await workspace(t, { count: 3 });
+  const original = 'Synthetic note. 中文与组合 emoji 👩🏽‍🚀\n\n' + 'A quiet, meaningful moment. '.repeat(100);
+  records[0].text = original;
+  messages.push(
+    { id: 'synthetic-one', role: 'user', text: 'Synthetic question about a quiet afternoon.' },
+    { id: 'synthetic-two', role: 'assistant', text: 'Synthetic reply, kept with its author.', sources: [{ record_id: records[0].id, version: 1, quote: 'PRIVATE_SOURCE_SENTINEL' }] },
+    { id: 'synthetic-three', role: 'user', text: 'UNSELECTED_MESSAGE_SENTINEL' },
+  );
+  await page.reload();
+  await page.locator('[data-record]').first().waitFor();
+  await page.locator('#captureInput').fill('Synthetic unsaved draft');
+  await page.locator('[data-card-menu]').first().click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  const studio = page.locator('.share-studio');
+  await studio.getByRole('button', { name: 'Share image', exact: true }).waitFor();
+  assert.equal(await studio.locator('.share-readable pre').textContent(), original);
+  assert.equal(await studio.locator('[data-style]').count(), 8);
+  await studio.getByLabel('Format', { exact: true }).selectOption('portrait');
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.ok(Number((await studio.locator('output').textContent()).split('/')[1]) > 1);
+  const firstImage = await studio.locator('canvas').evaluate(node => node.toDataURL());
+  await studio.getByRole('button', { name: 'Next card page', exact: true }).click();
+  assert.notEqual(await studio.locator('canvas').evaluate(node => node.toDataURL()), firstImage);
+  await studio.getByRole('button', { name: 'Night style', exact: true }).click();
+  await studio.getByLabel('Format', { exact: true }).selectOption('square');
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  const downloading = page.waitForEvent('download');
+  await studio.getByRole('button', { name: 'Save image', exact: true }).click();
+  const download = await downloading, stream = await download.createReadStream(), chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  const bytes = Buffer.concat(chunks);
+  assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.equal(bytes.readUInt32BE(16), 1080); assert.equal(bytes.readUInt32BE(20), 1080);
+  assert.match(download.suggestedFilename(), /^Tormie-001\.png$/);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async ({ files }) => {
+      window.syntheticSharedType = files[0].type; throw new DOMException('Cancelled', 'AbortError');
+    } });
+  });
+  await studio.getByRole('button', { name: 'Share image', exact: true }).click();
+  await page.waitForFunction(() => window.syntheticSharedType === 'image/png' && !document.querySelector('[data-share]').disabled);
+  assert.equal(await studio.isVisible(), true);
+  assert.equal(await studio.locator('[data-status]').textContent(), '');
+  await page.evaluate(() => Object.defineProperty(navigator, 'share', { configurable: true, value: async () => { throw new Error('Synthetic activity failure'); } }));
+  await studio.getByRole('button', { name: 'Share image', exact: true }).click();
+  await studio.getByText('Sharing didn’t finish. Try again or choose Save image.', { exact: true }).waitFor();
+  if (process.env.TORMIE_SHARE_EVIDENCE) {
+    await mkdir(process.env.TORMIE_SHARE_EVIDENCE, { recursive: true });
+    await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'share-desktop.png') });
+    await writeFile(join(process.env.TORMIE_SHARE_EVIDENCE, 'synthetic-share.png'), bytes);
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  assert.equal(await studio.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  const shareButton = await studio.getByRole('button', { name: 'Share image', exact: true }).boundingBox();
+  assert.ok(shareButton.y >= 0 && shareButton.y + shareButton.height <= 812, 'the primary share action stays in the phone viewport');
+  await studio.getByLabel('Format', { exact: true }).selectOption('story');
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('canvas').evaluate(node => node.height), 1920);
+  if (process.env.TORMIE_SHARE_EVIDENCE) await page.screenshot({ path: join(process.env.TORMIE_SHARE_EVIDENCE, 'share-mobile.png') });
+  await page.keyboard.press('Escape');
+  assert.equal(await studio.count(), 0);
+  assert.equal(await page.locator('#captureInput').inputValue(), 'Synthetic unsaved draft');
+  await chooseView(page, 'chat');
+  await page.getByLabel('More message actions', { exact: true }).first().click(); await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+  await page.locator('#shareMessageChoices input').nth(0).check();
+  await page.locator('#shareMessageChoices input').nth(1).check();
+  await page.locator('#shareMessageChoices input').nth(2).uncheck();
+  await page.getByRole('button', { name: 'Preview cards', exact: true }).click();
+  const selected = await studio.locator('.share-readable pre').textContent();
+  assert.match(selected, /You\nSynthetic question/); assert.match(selected, /Tormie\nSynthetic reply/);
+  assert.ok(!selected.includes('PRIVATE_SOURCE_SENTINEL') && !selected.includes('UNSELECTED_MESSAGE_SENTINEL'));
+  assert.equal(calls.filter(call => call.method !== 'GET').length, 0);
+  // Confirmed session loss must tear down the already-open, owner-bound preview.
+  await page.route('**/api/v1/records?*', route => route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic session expired.' } }) }));
+  await page.waitForSelector('#authForm', { timeout: 12000 });
+  assert.equal(await studio.count(), 0);
+});
+
+test('all eight templates produce distinct cards and rapidly changed options keep the latest image', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  records[0].text = 'Synthetic design sample\n\nI kept a little room in the day.\nThe afternoon found its way in.';
+  await page.reload(); await page.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  const studio = page.locator('.share-studio');
+  const rendered = new Set();
+  for (const style of ['Paper', 'Book', 'Marker', 'Night', 'Letter', 'Field notes', 'Margin', 'Typewriter']) {
+    await studio.getByRole('button', { name: style + ' style', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+    const image = await studio.locator('canvas').evaluate(node => node.toDataURL());
+    rendered.add(image);
+    if (process.env.TORMIE_SHARE_EVIDENCE) await writeFile(join(process.env.TORMIE_SHARE_EVIDENCE, style.toLowerCase() + '.png'), Buffer.from(image.split(',')[1], 'base64'));
+  }
+  assert.equal(rendered.size, 8);
+  await studio.locator('[data-size]').evaluate(node => {
+    for (const value of [32, 60, 40, 58, 48]) { node.value = value; node.dispatchEvent(new Event('input', { bubbles: true })); }
+  });
+  await studio.getByRole('button', { name: 'Book style', exact: true }).click();
+  await studio.getByLabel('Format', { exact: true }).selectOption('square');
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('canvas').evaluate(node => node.height), 1080);
+  assert.equal(await studio.locator('[data-style="editorial"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await studio.locator('[data-size]').inputValue(), '48');
+  await studio.getByRole('button', { name: 'Close sharing', exact: true }).click();
+  assert.equal(await studio.count(), 0);
+});
+
+test('media-only records explain the original-file route without inactive share actions', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  records[0].text = ''; records[0].kind = 'audio';
+  await page.reload(); await page.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  const studio = page.locator('.share-studio');
+  await studio.getByText(/This selection has no text to turn into a card/).waitFor();
+  assert.equal(await studio.getByRole('button', { name: 'Share image', exact: true }).isVisible(), false);
+  assert.equal(await studio.getByRole('button', { name: 'Save image', exact: true }).isVisible(), false);
+  await studio.getByRole('button', { name: 'Close sharing', exact: true }).click();
+});
+
+test('a details toggle preserves pending text-size reflow before image export', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  records[0].text = 'Synthetic words must remain inside the exported card. '.repeat(120);
+  await page.reload(); await page.locator('[data-card-menu]').click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  await page.evaluate(() => {
+    const studio = document.querySelector('.share-studio');
+    const context = studio.querySelector('canvas').getContext('2d');
+    const draw = context.fillText.bind(context);
+    window.syntheticBodyWidths = [];
+    context.fillText = function (text, x, y, ...rest) {
+      if (this.font.includes('60px')) window.syntheticBodyWidths.push(this.measureText(text).width);
+      return draw(text, x, y, ...rest);
+    };
+    const size = studio.querySelector('[data-size]');
+    size.value = '60'; size.dispatchEvent(new Event('input', { bubbles: true }));
+    const signature = studio.querySelector('[data-signature]');
+    signature.checked = false; signature.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  const widths = await page.evaluate(() => window.syntheticBodyWidths);
+  assert.ok(widths.length > 0, 'the chosen text size must actually render');
+  assert.ok(Math.max(...widths) <= 900, 'every rendered line must fit the image content width after a rapid details toggle');
+  await page.locator('.share-studio').getByRole('button', { name: 'Close sharing', exact: true }).click();
+});
+
+test('record photos are visible in the real studio, optional, and loaded for the bound owner', async t => {
+  const fixture = await workspace(t, { count: 1 });
+  const { page, records, uploads, uploadBytes, user } = fixture;
+  const photo = await page.evaluate(() => { const c=document.createElement('canvas');c.width=1200;c.height=600;const x=c.getContext('2d');x.fillStyle='#d3dcb4';x.fillRect(0,0,1200,600);x.fillStyle='#384d40';x.fillRect(0,0,80,600);x.fillStyle='#bd694c';x.fillRect(1120,0,80,600);return c.toDataURL(); });
+  const id = '12345678-1234-4234-8234-123456789012';
+  const asset = { id, mime_type: 'image/png', filename: 'PRIVATE_NAME.png' };
+  uploads.push(asset); uploadBytes.set(id, Buffer.from(photo.split(',')[1], 'base64'));
+  records[0].text = '合成示例：窗外下雨了，今天就在这里慢慢写。'; records[0].kind = 'image'; records[0].assets = [asset];
+  const owners = [];
+  page.on('request', request => { if(request.url().includes('/api/v1/assets/'+id)) owners.push(request.headers()['x-tormie-user-id']); });
+  await page.reload(); await page.locator('[data-card-menu]').click(); await page.getByRole('menuitem', {name:'Share',exact:true}).click();
+  const studio = page.locator('.share-studio');
+  await studio.getByLabel('Include photos', {exact:true}).waitFor();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.ok(owners.includes(user.id));
+  assert.equal(await studio.locator('pre').textContent(), records[0].text);
+  const withPhoto = await studio.locator('canvas').evaluate(c => c.toDataURL());
+  assert.ok(!await studio.textContent().then(text => text.includes('PRIVATE_NAME')));
+  await studio.getByLabel('Include photos',{exact:true}).uncheck();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.notEqual(await studio.locator('canvas').evaluate(c=>c.toDataURL()),withPhoto);
+  await studio.getByLabel('Include photos',{exact:true}).check();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  const expected = await studio.locator('canvas').evaluate(c=>c.toDataURL());
+  const downloading = page.waitForEvent('download'); await studio.getByRole('button',{name:'Save image',exact:true}).click();
+  const stream = await (await downloading).createReadStream(), chunks=[];for await(const chunk of stream)chunks.push(chunk);
+  assert.equal(Buffer.concat(chunks).toString('base64'),expected.split(',')[1]);
+  await studio.getByRole('button',{name:'Close sharing',exact:true}).click();
+  records[0].text='';await page.reload();await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('canvas').evaluate(c=>c.height >= 720),true);
+});
+
+test('failed photos block export until retry succeeds or photos are explicitly excluded', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  records[0].text='合成示例：图片还没有准备好。'; records[0].assets=[{id:'12345678-1234-4234-8234-123456789013',mime_type:'image/png'}];
+  await page.reload();await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const studio=page.locator('.share-studio');
+  await studio.getByText('Photos didn’t load. Retry or turn off Include photos to share text only.',{exact:true}).waitFor();
+  assert.equal(await studio.getByRole('button',{name:'Save image',exact:true}).isDisabled(),true);
+  await studio.getByLabel('Include photos',{exact:true}).uncheck();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  await studio.locator('details').filter({has:page.locator('[data-signature]')}).locator('summary').click();
+  const initial=await studio.locator('canvas').evaluate(c=>c.toDataURL());
+  await studio.getByLabel('Download QR code',{exact:true}).uncheck();
+  await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
+  assert.notEqual(await studio.locator('canvas').evaluate(c=>c.toDataURL()),initial);
+});
+
+
+test('long automatic cards keep reading width with a scrollable proof and a loaded scan seal', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  const text = '合成示例：沿着河边多走一站，把今天看见的小事慢慢记下来。'.repeat(75);
+  records[0].text = text;
+  await page.reload();await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const studio=page.locator('.share-studio');await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('[data-format]').inputValue(), 'auto');
+  assert.equal(await studio.locator('output').textContent(),'1 / 1');
+  assert.equal(await studio.locator('pre').textContent(),text);
+  assert.ok(await studio.locator('canvas').evaluate(c=>c.height>1920));
+  assert.ok(await studio.locator('.share-canvas-scroll').evaluate(c=>c.scrollHeight>c.clientHeight));
+  const width=await studio.locator('canvas').evaluate(c=>c.getBoundingClientRect().width);
+  assert.ok(width>300);
+  await page.setViewportSize({width:375,height:812});
+  assert.equal(await studio.evaluate(c=>c.scrollWidth<=c.clientWidth),true);
+  assert.ok(await studio.locator('canvas').evaluate(c=>c.getBoundingClientRect().width>250));
+});
+
+
+test('a template font failure blocks stale exports and another template recovers', async t => {
+  const { page } = await workspace(t, { count: 1 });
+  await page.route('**/design/fonts/TormieBook-Regular.woff2', route => route.fulfill({status:503,body:''}));
+  await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const studio=page.locator('.share-studio');await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  await studio.getByRole('button',{name:'Book style',exact:true}).click();
+  await studio.getByText('Template font didn’t load. Choose another template or select this one to retry.',{exact:true}).waitFor();
+  assert.equal(await studio.locator('[data-save]').isDisabled(),true);
+  await studio.getByRole('button',{name:'Paper style',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+});
+
+
+test('turning off automatic size retains the current template typography', async t => {
+  const { page } = await workspace(t, { count: 1 });
+  await page.locator('[data-card-menu]').click();await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const studio=page.locator('.share-studio');await studio.getByRole('button',{name:'Letter style',exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  const before=await studio.locator('canvas').evaluate(c=>c.toDataURL());
+  const size=await studio.locator('[data-size]').inputValue();
+  assert.equal(size,'68');
+  await studio.getByLabel('Automatic text size',{exact:true}).uncheck();await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('[data-size]').inputValue(),size);
+  assert.equal(await studio.locator('canvas').evaluate(c=>c.toDataURL()),before);
+});

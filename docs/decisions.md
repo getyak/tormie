@@ -1,5 +1,146 @@
 # Decisions
 
+## 2026-11-13 — Fresh public production and formal iPhone release
+
+The owner selected the existing Singapore server for production and subsequently chose a new empty database instead of migrating the offline Mac preview. Preserve the old database, originals and recovery archives separately. Production uses a fresh account namespace at `https://api.tormie.com`, with processing off until separately granted and permanent account deletion available. Formal release candidates use an explicitly App Store eligible export; TestFlight testing and App Review can use that same eligible binary. Worldwide availability was requested, while Apple's review and regional compliance remain external gates. See [delivery evidence](production-delivery-2026-11-13.md).
+
+## 2026-11-12 — Inline card citations and hover previews
+
+The owner requested many source-card links throughout insight replies, with elegant hover previews. The implementation reuses exact original/transcript versions, trusted source metadata and the existing source reader; it adds no Agent access or automatic save authority. Short inline labels keep prose readable, previews load on demand, and keyboard/touch retain source access. See [the design and actual verification](card-citation-previews-2026-11-12.md). Shared-service/Web publication and native iOS behavior remain separately reported.
+
+## 2026-11-12 — Direct Agent Space and one conversation
+
+The owner selected approach A after reviewing a local interactive design: the conversation avatar opens the current Agent Space; its stable roster supports inspection and explicit Continue. Switching responders preserves the shared conversation, draft, sources and historical authors. The owner also requested discoverable Agents, complete scoped note access and code-based note analysis. The implementation preserves legacy histories, explicit per-Agent note grants and acknowledged Mac settings. See [the approved direction](superpowers/specs/2026-11-12-agent-continuity-design.md) and [source behavior and actual acceptance boundaries](agent-continuity-2026-11-12.md). No account merge, automatic archive model sweep or publication is implied by source implementation.
+
+## 2026-11-12 — Local Agents on iPhone
+
+The owner approved displaying the configured Mac Agents on iPhone, gray offline states and swipe switching. Implementation uses the existing account-owned conversations and outbound Mac host: stable installation/contact identity, bounded explicit text context, durable execution leases and confirmed replies. Phone chats retain the configured Agent identity/model while executing without local file tools, Skills or MCP grants. Ordinary local histories/files and credentials stay on the Mac. See [design](superpowers/specs/2026-11-12-mobile-local-agents-design.md) and [actual delivery evidence](mobile-local-agents-2026-11-12.md). Native distribution is a separate gate.
+
+## 2026-11-12 — Quiet tag counts and nested navigation
+
+The owner requested a flomo-inspired tag directory with counts hidden by default and revealed on hover, plus a clearer second level. The shared desktop implementation uses whole-row hover, keyboard-visible counts, parent disclosure in the hash position, single-line child names and subtle hierarchy guides. Full paths remain available in search and accessible labels. Existing scoped reading, original preservation and draft continuity remain unchanged. See [implementation and verification](quiet-tag-hierarchy-2026-11-12.md); this is a local desktop presentation change.
+
+## 2026-11-12 — Quiet Mac navigation and contained collapsed footer
+
+The owner requested fewer persistent navigation controls, removal of Conversation and Account Agent from the main list, and a calmer titlebar and collapsed footer. The Mac implementation keeps capture-related entrances visible and moves secondary destinations into a keyboard-accessible More menu. Long account names cannot widen the collapsed footer, and using More or the account entrance does not expand the rail. Existing destination actions, original records and unsent drafts are retained. See [implementation and verification](macos-quiet-navigation-2026-11-12.md); this is a local Mac presentation change, not a service or iOS release.
+
+## 2026-11-12 — Shared devices and sign-in activity
+
+The owner requested one device/presence/sign-in page and explicitly selected Web, Mac and iOS together. The implementation adds Devices to existing settings, keeps each app/browser session distinct, uses recent authenticated communication for online state, and confirms remote sign-out while keeping the current session. It does not infer location or fabricate missing legacy metadata. See [implementation and verification](devices-2026-11-12.md). Service deployment and app distribution remain separate.
+
+## 2026-11-11 — Shared account connections and confirmed Gmail sends
+
+The owner authorized user-added MCP services, one account connection with independent Tormie/Pi tool grants, and Gmail reading, note-based replies, drafts and sending after confirmation. The implementation keeps credentials in the shared connection broker and preserves separate Agent permissions. Gmail sending always uses a single-use persisted review of the complete message; drafts remain a separate action. Reconnecting a different mailbox requires a new connection and fresh grants. Source originals remain unchanged. See [implementation and actual acceptance boundaries](shared-mcp-gmail-2026-11-11.md); real Google consent, service deployment and distribution are separate evidence.
+
+## 2026-11-12 — Card discussions and access to other conversations
+
+Notes and Conversations are the shared reading destinations. The combined Mac shell retains the owner-selected quiet Notes/Tags rail and opens Conversations and assistant administration through More. Saving a note can request a short response on that note. Discuss opens its exact original version as a draft. The first human Send establishes an independent conversation. The daily conversation retains its identity. Inspecting, archiving or reopening a discussion never requests another reply.
+
+An Agent can retrieve other owned conversations through specifically granted history tools. Its ordinary prompt receives the selected context, then bounded results from approved operations. Each excerpt carries its origin and evidence dependencies. Shared and local Pi histories retain separate identities, search boundaries and grants. See [the API contract](api-v1.md) and [the local delivery record](card-sessions-2026-11-12.md).
+
+## 2026-11-11 — Continuous Mac note browsing
+
+The owner requested automatic continuation instead of the Earlier notes button, with no noticeable break in reading. The Mac feed now starts the next page about one viewport before the end, preserving the visible original, mounted media and writing draft. Ordinary notes, search and service-backed tag scopes use the same continuation trigger. Failed pages wait for deliberate retry; retired searches and accounts cannot admit late results. See [implementation and actual verification](macos-continuous-notes-2026-11-11.md). This local Mac delivery does not claim a Web, iOS or shared-service deployment.
+
+## 2026-11-11 — Text-first voice, real waveforms and shared processing
+
+The owner selected the text-first direction, requested visible real amplitude/quiet regions and drag-to-play positioning, then explicitly authorized implementation across Web, iOS and macOS. Extend the existing shared browser UI and native SwiftUI client rather than creating another desktop product. Original audio remains immutable; typed captions, derived words and human corrections remain distinguishable. A static cached waveform supports navigation without decoding every original in the list. Shared durable transcription jobs expose progress/retry/review across devices, join duplicate work and cannot replace a newer human version. Recording-time captions remain temporary feedback; reads and synchronization do not authorize historical ASR or AI. Implementation details and acceptance boundaries are in [the design](superpowers/specs/2026-11-11-shared-voice-waveform-design.md) and [plan](superpowers/plans/2026-11-11-shared-voice-waveform.md).
+
+## 2026-11-10 — Quiet Web records with contextual work
+
+The owner requested design and implementation of the discussed UI direction. The implementation keeps the existing single-column Records surface, strengthens control hierarchy, places source-linked Agent work beside originals and adds an independent result reader. Cross-record review preparation selects bounded source snapshots and creates an unsent prompt, preserving existing drafts. Save, reference, feedback and conversation remain distinct actions. The supporting interactive activity read restores actual work after reload; version-guarded feedback retries cannot silently switch to a newer original. The [design](superpowers/specs/2026-11-10-record-work-ui-design.md) records implementation choices; native changes and service deployment are separate.
+
+## 2026-11-10 — Structured agent access and verifiable retry
+
+The owner requested better agent operability with API/structured tools ahead of accessibility/DOM and vision fallback. The local implementation extends the existing MCP and CLI with fresh workspace identity/capability inspection, optional expected-account checks and account-pinned requests. MCP writes now require a stable caller-supplied retry key; uncertain errors remain distinct from saved receipts, and original ID/version reads verify results. Existing source, scope and explicit-AI boundaries remain in force. See [implementation and actual verification](agent-interface-2026-11-10.md); local acceptance does not imply service deployment or generic background GUI support.
+## 2026-11-11 — Quiet reply indicators inside iOS card metadata
+
+The owner approved the reviewed top-right conversation symbol and explicitly declined reply previews and explanatory card copy. Reuse the existing metadata row and retain count only for multiple completed replies, with a subtle unread dot. Saved-reply inspection and exact-version sources live in a native sheet; Continue locates the existing primary conversation without sending or replacing drafts. Historical owner-scoped reads, account-bound reply caching and stale-summary protection support the entrance. This preserves the current single-primary-conversation iOS boundary; it does not introduce Agent chat switching. See [design](superpowers/specs/2026-11-11-record-replies-design.md). Local verification, service deployment and distribution remain distinct.
+
+## 2026-11-11 — Agent collaboration and explicit web research
+
+The owner requested Agent availability discovery, bounded delegation with confirmed result return, and DeepSeek Harness search/web access. The source implementation reuses the existing discovery and exact-argument approval runner. Account Agents and session-bound Mac Pi hosts share a durable task ledger; waiting parents own no execution worker, child invocations are visibly delegated work, and uncertain side effects are never automatically repeated. Shared excerpts do not grant access to an entire original or archive. Web research uses the official independent DeepSeek Search/Fetch APIs, a server-only key and a separate explicit enablement flag. This is source implementation, not service deployment or app distribution. See the [tool assessment](tools-exploration-2026-11-11.md) and [design](superpowers/specs/2026-11-11-agent-collaboration-and-web-design.md).
+
+## 2026-11-08 — Separate Reference from conversation paging
+
+The owner identified the conflicting leftward card gestures and requested rightward Reference. Native Notes rows now use the leading action: in LTR, leftward motion on a closed card belongs to interactive conversation paging, while rightward motion reveals Reference or invokes it with a full native swipe. A revealed row still closes before a separate page gesture. Preserve semantic layout-direction handling, exact-version unsent references, typed drafts and menu/accessibility alternatives. This supersedes only the November 6 trailing-action direction; current evidence and remaining acceptance gates are in [the correction record](reference-paging-direction-2026-11-08.md) and [design](superpowers/specs/2026-11-08-reference-paging-direction-design.md).
+
+## 2026-11-06 — Unicode Emoji input and bounded reactions
+
+The owner selected Emoji messages and message reactions. Add a 44 pt smile entry and repeated-choice palette to the existing native composer, retaining the keyboard globe and ordinary multiline input. Emoji insertion preserves exact draft/quote/media bytes and current ownership, and rejects marked composition or stale selection/context. Keep user and assistant reactions separate from original text; reuse the existing capability-gated reaction sheet and optional current-message tool, with its one round and atomic final reply. A versioned core instruction respects fewer/no-Emoji preferences without treating a symbol as emotion or permission. See [the design](superpowers/specs/2026-11-06-chat-emoji-design.md) and [actual verification boundaries](chat-emoji-2026-11-06.md).
+
+## 2026-11-06 — One chat primary and held voice input
+
+The owner requested `Type or hold to talk`, direct held recording and one primary that becomes Send for a draft. Reuse the native multiline field, stable UIKit tracker and original-audio queue. Chat uses 280 ms hold with accessible hands-free entry; Notes retains touch-down. Unknown configuration keeps local capture available, while a known unsupported media capability does not advertise it. Permission release, page/account/origin changes and system interruption revoke pending authority and preserve originals; changed composer context requires explicit Send. Whitespace-only and oversized drafts retain disabled Send. + retains voice access for typed drafts. The existing guarded SwiftUI Cmd-Return handler remains; an optional native keyboard-host extension was withdrawn after unsuccessful physical-key diagnostics. Hardware delivery remains unverified, with no unsupported-device conclusion; visible-primary acceptance retains exact originals, changed drafts and zero dispatch. See [the design](superpowers/specs/2026-11-06-chat-composer-design.md) and [actual verification boundaries](chat-composer-2026-11-06.md).
+
+## 2026-11-06 — Reveal chat time, continue to Reply
+
+The owner requested a short leftward chat drag to reveal time and a continued drag to prepare Reply on normal release. Extend the existing single timestamp recognizer, preserve nested horizontal scrolling and rightward paging, and keep menu/accessibility alternatives. Cancellation, retreat, selection, inactivity, reuse and identity changes cannot quote. Reply attaches the current saved message to the current owner-bound unsent draft; it preserves typed body and attachments and does not send or request AI. See the [design](superpowers/specs/2026-11-06-chat-swipe-reply-design.md) and [actual verification boundaries](chat-swipe-reply-2026-11-06.md).
+
+## 2026-11-06 — Native trailing Reference and full swipe
+
+The owner requested a partial right-to-left Notes swipe to expose Reference and a continued native full swipe to reference directly. Keep SwiftUI trailing swipe actions, mirror semantic trailing in RTL, and prioritize row opening/closing over paging only for card touches. Card-free horizontal paging and explicit navigation remain available. Reference continues to attach an exact-version source without sending, starting AI or replacing typed text; menu and VoiceOver actions remain. See [the design](superpowers/specs/2026-11-06-native-reference-design.md) and [actual verification boundaries](native-reference-2026-11-06.md). This supersedes the earlier leading, tap-only action and leftward card-origin paging direction.
+
+## 2026-11-06 — Save native originals locally before syncing
+
+The owner requested capture without waiting for the network, including offline text, voice and video. The native client extends its existing account-bound outbox: a save receipt follows durable local storage, while uploads and explicit transcription proceed separately. Each new capture retains its own feedback choice; changing the default does not grant permission to older queued or recovered originals. Foreground retry survives initial refresh failure; frozen requests, acknowledgement checkpoints and explicit retry preserve original identity across interruptions. Permanently rejected individual records remain visible without blocking independent notes; conversation messages retain their order. Local retention does not promise uploads after force quit. See the [design and boundary cases](superpowers/specs/2026-11-06-offline-capture-design.md) and [actual verification record](offline-capture-2026-11-06.md).
+
+## 2026-11-05 — Automatic Watch setup and explicit voice retranscription
+
+The owner requested live text on by default, a useful frictionless Watch connection and retranscription from a long-pressed iOS voice module. The signed-in iPhone now automatically connects its paired, installed companion; settings show actual setup/reachability states and recovery rather than mandatory connection/consent controls. New recordings use Doubao when available, while retained/recovered originals preserve their own processing intent. iOS audio record actions offer Transcribe / Transcribe again with shared progress, failure retention and current-version/written-caption guards. See [implementation and verification](watch-voice-simplicity-2026-11-05.md); prior published builds and pending Simulator/device/distribution gates remain separate.
+
+## 2026-11-05 — Request recent-photo access directly from chat
+
+The owner requested removing the extra recent-photo permission button in Chat. Opening Chat's + attachment panel now requests Photos access when authorization is undetermined, then refreshes recent images for full or limited access. Denied or restricted access retains the system Photos picker without repeat permission requests. This applies to Chat; the Records attachment panel retains its explicit opt-in. First-request denial, full access, foreground restoration and denied system-picker/no-repeat checks subsequently passed in Simulator. [0.1.17 publication](testflight.md) has verified Apple internal installability; limited selection, changed Settings authorization and physical-device behavior remain separate.
+
+## 2026-11-05 — Share words as composed image cards
+
+The owner requested artistic, meaningful sharing for records and chat, with more visual styles instead of file-first output. The implementation uses a local preview studio for notes, individual messages and explicitly selected conversations. Six styles and three image formats share full-text pagination, optional dates/signatures and secondary exact-text copying. Source notes, Memory, attachments and filenames are excluded from automatic card composition; explicit original-file recovery remains in inspection. No public hosting or model processing is introduced. See [the design](superpowers/specs/2026-11-05-sharing-design.md) and [delivery evidence](sharing-2026-11-05.md) for actual verification boundaries.
+
+## 2026-11-05 — Configurable native capture and direct voice entry
+
+The owner requested text as one of the three configurable capture actions and voice entry without another Start tap. Preserve chosen shortcut order, remove the extra keyboard control and open a focused text editor only on selection. Explicit new-voice routes start once in the foreground; session inspection never starts a replacement recording. Pending preparation remains request-owned and cancellable, while already-started audio continues when its presentation closes. See [implementation and delivery gates](capture-buttons-2026-11-05.md); source changes and type checks do not establish Simulator, system-surface or TestFlight acceptance.
+
+## 2026-11-05 — Quiet everyday chat and explicit reactions
+
+The owner requested smoother populated entry, minimal bubbles, grouped and swipe-revealed times, richer held-message actions, emoji feedback, native attachment selection and visible writing. The [implementation and review record](everyday-chat-2026-11-04.md) keeps source-design scores distinct from runtime acceptance. Reactions are typed metadata, never rewritten user text or authorization for external actions. A bounded App reaction tool and scoped MCP action are separate capabilities; original records, exact source inspection and owner-bound drafts remain preserved. The later serial local acceptance and 0.1.17 publication are recorded in [TestFlight delivery](testflight.md); deployment of the reaction service capability remains separate.
+
+## 2026-11-04 — Contained native conversation and explicit reply quotes
+
+The owner requested distinct chat bubbles, quotable assistant replies, smoother input/keyboard transitions and stable Markdown replies, with real synthetic sending evidence and an independent experience score above 96. The implementation keeps the existing native and service architecture, preserves quoted excerpts as ordinary unsent message Markdown, and reconciles partial/completed reply identities before display. The [refinement record](fluid-chat-2026-11-04.md) separates local native rendering, real provider calls and independent scoring from hosted CI, distribution and physical-device acceptance. A numerical target is not an accepted result without the required evidence.
+
+## 2026-11-04 — Immersive voice and focused record actions
+
+The owner requested a more refined waveform, Liquid Glass voice capture, live speech-to-text before send, visible recognized text above compact saved audio, no Transcript label/disclosure, quiet retry and whole-card long-press actions. Long text must be fully readable in the held-card preview without Show more. These choices supersede earlier disclosure and hold-to-expand defaults.
+
+Implementation choices: retain the current Doubao bilingual transport; enable live text when no explicit cloud-caption preference exists, preserving opt-out and naming the streaming provider in the control. A custom focused overlay keeps full text in one scroller and Share/Copy/Edit/Reference/Original actions separately reachable. Shared account/version-scoped retry state prevents overlapping actions, and each restarted live stream retains previously recognized text. Original audio and source/version inspection remain separate. See [the implementation and evidence](native-voice-focus-2026-11-04.md); source work does not imply Simulator, service or TestFlight acceptance.
+
+## 2026-11-04 — Persistent sign-in and faster return
+
+The owner requested long-lived Web/iOS sign-in and minimal login detours. Interactive sessions now use a 400-day sliding lifetime with daily-bounded renewal and stable credentials. Returning native users can reopen their previously verified, unexpired owner-bound cache before network checks; legacy identities still need online proof. Web discovery runs configuration and session requests concurrently, and temporary network recovery is separate from confirmed sign-out. Explicit logout, revocation, expected-account checks and fixed scoped-token expiry remain enforced. See [the plan and evidence](persistent-sign-in-2026-11-04.md). Merge, private-service deployment, TestFlight publication and physical-device evidence remain separate.
+
+## 2026-11-04 — Model-owned caption language
+
+The owner explicitly rejected manual Chinese/English caption selection. Use the Doubao bilingual streaming model without a language override, rather than presenting keyboard locale selection as audio-language identification. Remove the extra selector, persisted override and Apple Speech permission. Live cloud preview remains visibly distinct from original recording and final file transcription; the former local-caption preference does not authorize streaming. Same-controller replacement and cancellation must honor the latest recording attempt. See [the follow-up evidence and remaining delivery gates](native-voice-refinement-2026-11-04.md).
+
+## 2026-11-04 — Quiet voice sending and Doubao transcription
+
+The owner requested compact gesture-driven voice input, responsive background sending, Chinese recognition through Doubao, playable voice cards and removal of ordinary creation Undo and technical transcript copy. The native implementation now journals originals before a serial background upload/transcription flow, with a visible new-recording transcription choice. Live captions are derived previews with model-owned language identification; recovered originals only go to a provider after an explicit transcription action. Playback and transcript disclosure stay together, with source/version details inspectable separately.
+
+This supersedes the November 3 five-second creation Undo window and normal review-before-send presentation. Historical drafts and originals remain recoverable. Implementation, one fresh synthetic Chinese Doubao call, local host checks, blocked CI, and unverified Simulator/device/distribution gates are recorded in [the refinement record](native-voice-refinement-2026-11-04.md).
+
+## 2026-11-03 — Direct native capture and continuous navigation
+
+The owner requested viewport-distance return controls, smooth reversible card/chat transitions, direct audio/video sending with a short Undo window, live speech-to-text, and quick chat photo access. Implementation uses a five-second durable local send window, independent recoverable Undo drafts, pre-mounted UIKit pages and optional device-only Speech captions. Generated captions remain derived; Finish sends the original and transcript. Recent Photos access is explicit and limited-library aware; system selection remains available separately. No new provider credential or account linking is introduced. See [the implementation and evidence](native-capture-2026-11-03.md) for local failures, subsequent checks, CI and physical-device limits.
+
+## 2026-11-03 — Fluid native workspace and restored Agent configuration
+
+The owner requested current remote source, smoother reading-chrome collapse and interactive horizontal paging, restoration of the previously selected Soul/Skills/link configuration, deep testing through the dedicated isolated test workspace, and final remote submission/merge. The owner explicitly selected simulator acceptance instead of physical-device testing for this task.
+
+Implementation keeps the existing SwiftUI/UIKit and shared Node/SQLite service. Native chrome state is isolated from the record/page tree; row gestures yield leftward paging to UIKit; the general client reuses a cookie/cache/credential-free connection pool. The top Tormie identity opens its own versioned Agent space, while account settings remain in the left menu. This restores the owner's October 31 direction using one owned Agent module; it does not select a new hosting platform or silently enable tools, tasks or historical model processing.
+
+Other Agents retain separate conversations during account-wide synchronization. Curated Memory provenance is inspectable separately from user-selected sources, with scoped redaction. Original records and immutable versions remain unchanged. The [delivery record](native-fluidity-2026-11-03.md) distinguishes live read-only latency measurements, synthetic regressions, simulator evidence and distribution limits. Merge is authorized; private deployment and TestFlight publication are separate operations.
+
 ## 2026-11-02 — Unified confirmed product feedback
 
 The owner selected Tormie as the first project for one feedback tool/API with local draft, user-confirmed filing and on-demand status checks. Four kinds remain: broken behavior, missing capability, missing integration and positive feedback; improvements use missing-capability and Feature. The owner explicitly selected a threshold of one for execution routing. Local context never goes to Linear; subject dedupe and persistent limits apply to both agents and direct user submission. Runtime destination, actual Linear writes and Symphony pickup remain separate acceptance gates, documented in [feedback.md](feedback.md).
@@ -84,3 +225,67 @@ The owner requested smoother dock merging and card expansion, double-tap editing
 ## 2026-10-31 — Conversation composer and multimedia
 
 The owner requested continued deep refinement of message typography, voice and photos. Implementation reuses the existing original-record/version model: originals are kept in Records and sent as explicitly distinguished attachment sources, rather than introducing another media ownership schema. Draft selection stays local. Sending, ASR and image understanding are separate visible actions. The current DeepSeek Flash configuration supports bounded viewing-copy analysis without choosing another model. Raw images and audio are not interpreted automatically; photo consent applies only to current attachments and is reset across accounts and completed drafts. See [the composer refinement](conversation-composer-2026-10-31.md). This remains local work, not a service/TestFlight release.
+
+
+## 2026-11-05 — Voice-first Apple Watch
+
+The owner approved the GET-390 design and requested implementation, full appropriate testing and real publication to the existing Private Preview TestFlight group. New Watch recordings preserve local original audio first; optional live Doubao text during recording follows explicit phone consent. This selection supersedes the design's deferred live-text proposal. Recovered/historical audio never inherits processing consent. User-requested reminders retain the existing iPhone scheduler and exact-version/account boundary. See [the implementation and acceptance record](apple-watch-2026-11-05.md) for current source, tests and unperformed release/device gates.
+
+## 2026-10-31 — Lazy chat tools and private MCP management
+
+The owner requested real chat MCP execution through `search_tools`, user-configurable services, common presets and recommended MCP management on the Mac mini. Implementation initially exposes only discovery, then loads matching tool definitions. Exact-argument approval is the default; selected-tool automatic grants are explicit and revocable. Tool activity and external results stay separate from original records and human messages. API tokens, feedback, schedules and older clients without approval UI do not silently gain tool authority.
+
+The agent selected an independent Docker MCP Gateway using the host's existing Docker/Colima environment. Its initial managed Time tools have no personal account credentials; other presets use per-user grants. Private staging, verified backup/restore and real-model acceptance preceded service activation. This selects neither a public hosting platform nor a native publication. See the [delivery record](chat-mcp-tools-2026-10-31.md).
+
+## 2026-10-31 — Conversational onboarding and workspace entry
+
+The owner selected Chat for first-use onboarding, with Tormie guiding the first original record and optional third-party/MCP connections. Completed/skipped ordinary new sessions start in Records. Short returns preserve the active page; explicit reply/conversation entry targets that conversation. Finishing the guide does not force a page change.
+
+Local implementation adds account-owned progress and agent-owned remote HTTPS MCP connections. Initial compatibility is Streamable HTTP with no credentials, bearer or compatible dynamic-registration OAuth; reviewed tool calls are deliberate actions in Connections. Automatic model tool invocation, local MCP execution and push delivery remain separate capabilities. See the [delivery and acceptance record](onboarding-and-connections-2026-10-31.md).
+
+## 2026-11-01 — Clickable hierarchical record tags
+
+The owner requested flomo-like clickable tags and a lightweight tag-filtered reading view, explicitly asking for design and implementation. The implementation retains inline `#parent/child` paths, scopes Records to exact paths plus slash descendants, supports text search within that scope and provides an explicit Clear action. Inline clicks remain separate from card expansion/editing.
+
+Agent-selected implementation choices are a shared precise parser, a rebuildable account-owned tag index, a server scope echo to reject older services that silently ignore filters, and small Web/SwiftUI additions. Save/edit synchronizes inline tags while preserving source originals and old versions. This does not activate archive import, a private-service deployment or TestFlight distribution. See the [design](superpowers/specs/2026-11-01-clickable-record-tags-design.md) and [implementation plan](superpowers/plans/2026-11-01-clickable-record-tags.md).
+
+## 2026-11-07 — Public paper-world website and TestFlight applications
+
+The owner requested a complete contemporary official website with interaction, 3D and Tormie’s identity, plus Cloudflare domain connection and deployment. They chose both an operable demonstration and an early-access application, and clarified that the product is already in TestFlight testing. The website therefore describes that stage rather than an unreleased concept or public App Store launch.
+
+Implementation choices: original paper-world 3D storytelling over accessible HTML, an independent Cloudflare Worker and a separate D1 application database. Demonstrations are explicitly synthetic and local; applications require email consent and never access private product records. Invitation handling remains deliberate; the website sends no automatic email and changes no Apple testing audience. Public domain/deployment verification is separate from application and physical-device acceptance.
+
+## 2026-11-08 — Native record writing and deliberate context
+
+The owner requested reachable search, quieter Markdown cards and in-place live Markdown writing with image and current-location input. The native implementation retains exact Markdown as the editable original, uses a restrained reading projection, preserves original files and keeps unsent writing in the account-owned local cache. Location is a deliberate one-shot input with visible coordinates, time and uncertainty; no passive collection or new automatic model authority is granted. Implementation choices, limitations and verification are in [the writing record](native-writing-2026-11-08.md).
+
+## 2026-11-11 — Immediate deletion and seven-day Trash
+
+The owner requested deletion without a confirmation prompt, a bottom Undo notification and a recoverable Trash entry across Web, Mac and iOS/iPadOS. The retention window is seven days per deletion. Restore preserves original identity, files and versions. Old Undo requests are bound to their exact deletion cycle; restoring does not silently enable AI or transcription. The owner separately approved this change for the existing Private Preview TestFlight audience. Implementation, deployed-service acceptance, test limits and client distribution evidence are in [the delivery record](record-trash-2026-11-11.md).
+
+## 2026-11-11 — Mac Agent work hierarchy
+
+The owner approved implementation of the proposed design mechanisms drawn from the locally inspected CrommaCode application: restrained raised selections, adjacent identity and real state, and compact expandable work evidence. Implementation extends the existing Mac Notes/Conversation interface, preserves its typography and folded-paper identity, and groups evidence as Sources, Activity and Results. It reuses exact-argument tool approval and the existing source/result readers; no provider availability or task completion is invented. See [the local implementation and acceptance record](macos-agent-work-refinement-2026-11-11.md). This does not authorize a production release or copying the reference's artwork, branding or code.
+
+
+## November 12, 2026 — Reading-led share cards
+
+The owner requested autonomous redesign of Chinese short and long sharing, elegant photo sharing, and a compact recognizable download QR combined with the existing companion. Implementation defaults are left-aligned content, automatic readable sizes, fitted height, optional marker/serif treatments, full-photo composition, and a footer linking only to the public platform/beta page. Original text copy and complete pagination remain intact. These are local implementation choices under that request; no release or external posting is implied. See [the design](superpowers/specs/2026-11-12-sharing-reading-design.md) and [verification](sharing-reading-2026-11-12.md).
+
+
+## November 12, 2026 — Continuous share cards and eight templates
+
+The owner clarified that even long content should adapt to the card, asked for the QR to look like Tormie and sit within the character, and then requested additional templates with their own font, color and style. Automatic height now grows to a bounded mobile image budget before continuing. Eight templates use distinct typography and geometry, including bundled open Chinese Book/Letter faces. The deterministic code is composited into a new sharing-only paper companion carrier; it does not alter the app icon or other companion states. See [the implementation record](sharing-templates-2026-11-12.md). This supersedes the earlier 1440px automatic cap and separate signature/code footer, without authorizing publication or distribution.
+
+
+## November 13, 2026 — Direct Mac Insight and inline originals
+
+The owner requested that card Insight open directly without first choosing Agents, that chat Enter send while Shift+Enter inserts a line, and that pasted/dropped images appear in the existing writer. Ordinary capture defaults to Save only; opening Insight does not create model work. Exact source versions, original/transcript layers, original bytes, account permissions and existing request receipts remain authoritative. The owner also requested a recurring 30-minute synthetic desktop experience audit. See the [implementation and verification record](macos-flow-polish-2026-11-13.md). Local Mac activation is in scope; service and Apple distribution remain separate.
+
+### November 13, 2026 — Account configuration with independent device ceilings
+
+Confirmed by the owner: workspace Connections, portable Skills and passive reference links are account-level configuration shared by Mac, Web and iPhone. Each Agent explicitly inherits defaults, uses a Custom setup or has conversation-only access. Existing grants are preserved as Custom; saving defaults does not enroll an Agent. A reviewed schema/version and expected setup revision define the granted access.
+
+Implementation: account selections project transactionally into existing source-aware tool policies. Mac-local endpoints, credentials and file grants remain separate device ceilings. Phone execution requires the same canonical Mac, a pinned catalog, exact approval and a live dispatch check. An immutable outcome outbox may recover receipts, never a lost vendor runtime or another effect. Pi, Codex, Claude and service Tormie share portable instruction/resource reads; unsupported script dependencies remain unavailable.
+
+Verification and release boundaries are recorded in [the dated acceptance record](unified-capabilities-2026-11-13.md). Source implementation does not imply private-service deployment or distribution.

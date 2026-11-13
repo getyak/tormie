@@ -1,5 +1,17 @@
 # Private service operation
 
+## Account isolation — November1,2026
+
+The November 1 historical private release was `20261101-email-isolation-b4db3a552bb0`. The assistant test account and owner-private account now have independent UUIDs. Earlier shared-UUID provider/import observations below are historical and superseded. The old private UUID and all original data/provider subjects were retained; a new test UUID received only the authorized archive. Old mixed sessions were revoked. Cookie data/media/link requests now enforce expected account context, and startup rejects a mismatched identity database. See the [delivery and safe recovery record](account-isolation-2026-11-01.md).
+
+Native0.1.6/build1007 is available in the existing internal Private Preview. Reload Web/update the app and authenticate again. Do not restore a pre-split database directly online or use the private identity for assistant testing.
+
+## Chat tools — October 31, 2026
+
+The October 31 historical owner-private release was `20261031-chat-mcp-092c342cb7e8`, superseding the composer release at that time. It adds conversational onboarding, the shared Agent module and configurable chat MCP tools. A separate `com.getyak.tormie-mcp` LaunchAgent runs pinned Docker MCP Gateway on authenticated loopback port 4184, while the existing Tormie service/HTTPS route remain on 4183/18443. User-controlled remote endpoints cannot use that private-network exception. See the [actual acceptance and rollback boundaries](chat-mcp-tools-2026-10-31.md) and [gateway operation](../ops/mcp-gateway/README.md).
+
+Online backup and independent restore passed before source activation. The prior `20261031-composer-0.1.3` source and private environment backup were retained. All prior original revision hashes and asset hash/size metadata survived reconciliation. Only the new managed MCP URL/token settings were added to private configuration; tokens and backups remain outside Git. A live synthetic Chinese DeepSeek request completed search, exact-argument approval, actual gateway invocation and final reply. Legacy clients do not receive tool calls without the explicit new-client capability header. No TestFlight release or public-network operation is included.
+
 The owner selected a Mac mini shared service. The active private entry is [Tormie](https://smile-m4-minimac-mini.tail25e61f.ts.net:18443/). Tailscale access is required. The host's pre-existing HTTPS root and other services are preserved. No public Funnel, domain/DNS, email-domain, team-sharing or paid infrastructure operation was performed.
 
 ## Runtime and data
@@ -8,7 +20,7 @@ The service uses a pinned Node 22 runtime, SQLite WAL with full synchronous comm
 
 The deployment separates source releases from a private `shared/` area containing configuration, database, originals, imports and backups. Secret configuration is permission-restricted and copied over SSH; it is not in Git, client code or URLs. Application logs omit notes, transcripts, tokens and provider response bodies. Temporary acceptance tokens are scoped and expired or revoked independently.
 
-For local development use `npm ci`, copy only the needed blank keys from [.env.example](../.env.example) into an ignored `.env`, then `npm run dev`. There is no default production password or automatic development account. The authorized owner test workspace was provisioned separately without recording its password in repository files.
+For local development use `npm ci`, copy only the needed blank keys from [.env.example](../.env.example) into an ignored `.env`, then `TORMIE_LOCAL_SERVICE=1 npm run dev` for a deliberately independent service. Normal `npm run dev` opens the canonical shared HTTPS workspace without initializing a database. There is no default production password or automatic development account. The authorized owner test workspace was provisioned separately without recording its password in repository files.
 
 The October 30 password-minimum patch is deployed as `20261030-password-six-3a13687d2272`, copied from the previous `20261030-oauth-sealed-5870ac6b58d3` release. Only the Web password validators and service-worker cache version changed. Web registration and password updates now accept six characters, matching the existing server. The previous release remains available for rollback; private configuration and storage retain their separate locations. Local checks passed 222/222 with serial test execution; WebKit auth/workspace checks passed 25 with three platform-specific skips. An earlier concurrent run exposed a navigation resize regression; the local guard now preserves real breakpoint-crossing notifications, and the final complete suite passed.
 
@@ -36,11 +48,17 @@ https://smile-m4-minimac-mini.tail25e61f.ts.net:18443/api/v1/auth/callback
 
 Google uses state, nonce, S256 PKCE and signed OIDC verification. Apple uses its documented confidential-client authorization-code flow, signed ID-token verification and `form_post`; the short-lived flow cookie is Secure/SameSite=None while the normal session cookie remains HTTP-only/SameSite=Lax. Apple metadata does not advertise PKCE, so the implementation does not claim Apple PKCE protection. See [Google OIDC](https://developers.google.com/identity/openid-connect/openid-connect), [Apple authorization requests](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server).
 
-To retain the imported workspace, sign in with its existing email account, then link Google/Apple in Account. Linking preserves the canonical Tormie UUID. New provider identities never silently merge by email, including verified email matches or Apple private-relay addresses. Subsequent sign-ins with the linked subject reuse that UUID. Native first sign-in uses `tormie://auth-callback` with a one-use, one-minute exchange code; permanent tokens never enter the callback URL. Native provider linking currently opens the same-service Web account-management flow.
+Provider linking is now limited to the current account's verified email. Authenticate each different email independently; do not link a private provider to the assistant test account. Same-email linking preserves that account's canonical UUID. New provider identities never silently merge by email, including verified email matches or Apple private-relay addresses. Subsequent sign-ins with the linked subject reuse that UUID. Native first sign-in uses `tormie://auth-callback` with a one-use, one-minute exchange code; permanent tokens never enter the callback URL. Native provider linking currently opens the same-service Web account-management flow.
 
 Actual owner linking and signed-out Web sign-ins have passed for both providers. Synthetic checks separately cover cancellation, expired state and identity isolation. Separate private-relay and physical native OAuth/cross-client acceptance remain open; passing a generated-token test is not that acceptance.
 
 ### Local Web preview entrance
+
+As of November 11, normal local Web startup performs a fixed-origin navigation to the canonical shared HTTPS workspace. The browser uses that service's existing HTTP-only cookie and OAuth callbacks. No credentials or API writes are proxied through localhost. `TORMIE_LOCAL_SERVICE=1` is required for an independent development service unless `TORMIE_PUBLIC_URL` explicitly configures an authoritative service. Existing local databases are retained. `TORMIE_SHARED_SERVICE_URL` overrides the handoff destination with a validated HTTPS origin.
+
+Web/Mac desktop presentation lives in the same `apps/web/desktop-*` sources; Mac compatibility entries import those exports. Browser and native authentication/delivery adapters stay platform-owned. The private frontend staging tool is [prepare-private-web-release.mjs](../scripts/prepare-private-web-release.mjs): it checks the exact resident server hash, rejects write-path symlinks and release-local private data, reserves a fresh candidate, and adds fixed public routes while preserving the resident backend. Activation and rollback are separate operator actions.
+
+The following October 30 record describes the earlier, explicitly isolated preview entrance:
 
 The local preview can set `TORMIE_SHARED_SERVICE_URL` to the shared service's HTTPS origin in its ignored `.env`. Google and Apple entrances then open that service's existing registered OAuth flow. Sign-in finishes in the shared workspace; the local email account and local records remain separate. Account linking is offered only for providers configured on the current service.
 
@@ -69,8 +87,48 @@ node scripts/backup.mjs verify RESTORED_DIRECTORY
 
 Backup uses SQLite's online backup API and verifies every copied original and revision. Restore verification rewrites paths to the copied media, so it cannot accidentally pass by reading the live service's files. The October 30 post-import backup was copied to an independent private directory and verified with all 190 original media and 4,515 records. These checks are not a host-disk loss, off-site recovery or physical power-loss test. See [Node 22 SQLite](https://nodejs.org/docs/latest-v22.x/api/sqlite.html).
 
+When present, the owner-private 32-byte `connections.key` is copied with mode `0600`; the manifest records `connection_key_copied`. Restore verification fails if a required key is missing or invalid. Keep that key with its private database backup, outside Git; a database-only copy cannot recover encrypted connection credentials.
+
 For unsaved uploaded audio/files, Account → Recover unsaved uploads offers original download or an explicit note save. Browser outbox entries remain account/origin-bound; storage quota and private/unsupported storage failures never claim a successful local save. Native audio drafts have their own account-bound recovery manifests and explicit manual retry. Clearing site data or destroying a device can still remove unsynced local-only data; no end-to-end encryption or universal device-loss recovery is claimed.
 
 ## Provider boundaries
 
 Import does not call AI or transcription. New typed captures may request a brief response through their visible preference. Original audio is retained before any conversion/transcription. Doubao uses the documented flash API; WebM/M4A are converted locally to derived WAV using a pinned trusted FFmpeg path, without shell or network protocols. There is no silent switch to another provider. Synthetic WAV, WebM and M4A were tested against the real deployed adapter; real microphone/privacy prompts remain a separate device gate. [Doubao protocol](https://docs.volcengine.com/docs/doubao-voice/large-model-recording-file-lite-recognition-api?lang=zh).
+
+
+## Agent provenance and primary conversation release — November 3, 2026
+
+The remote `~/data/tormie` repository was updated through its existing SSH GitHub identity to main `1305a6ed62588c1a3b7fdb40d67b2e44e96e2b9a`. The active private service is `20261103-fluid-018-7319ad6-overlay`, activated at 01:31:43 UTC. Its runtime integrates the source fixes from merged PR #13 while retaining the resident MCP connections, explicit tool approvals, onboarding, media and feedback modules. Those resident capabilities extend beyond main: this is a reviewed source overlay, not an assertion that the running service equals a clean upstream checkout.
+
+The [exact integration patch](../ops/private-service/releases/20261103-fluid-018.patch) and [before/after source manifest](../ops/private-service/releases/20261103-fluid-018.json) identify all fourteen changed existing paths. A previously absent native README is included from the same upstream commit for document checks; the other 210 packaged files are byte-identical to the actual previous release. All 225 source hashes were verified before activation. The patch must only be applied to the named baseline after checking its before hashes. Configuration and data remain outside source releases. Dependencies reuse the existing pinned installation without a package update.
+
+The new runtime preserves exact curated-Memory references separately from user-selected sources, enforces read dependencies for revision-zero task results, chooses the authoritative primary conversation and returns its identifier to native clients. The database change adds only the `runs_message_owner` lookup index; originals are not rewritten. The existing source/configuration/data separation and private HTTPS entry remain in use.
+
+Before switching `current`, an online backup verified all 395 original assets and revision checksums, followed by an independent restore-path check. The source symlink was changed atomically; the existing LaunchAgent received graceful SIGTERM and restarted through its existing KeepAlive policy. Loopback health returned 200 from a new process. The previous `20261102-feedback-GET359-02ca01c3c25e` source release remains available for rollback; restore its `current` symlink and restart the same service. The additive index is compatible with that rollback.
+
+Validation used isolated synthetic data: 76 focused checks and 17 independent Agent checks passed, including link-only Memory provenance, frozen-version references and deletion invalidation. The final packaged CLI server passed health/configuration, Web/static assets and a synthetic baseline-database upgrade retaining originals, Soul, Skills, links, Memory, onboarding and connection metadata. No provider, ASR or connected-tool call was made by these checks.
+
+The paired full suites report baseline **328 passed, 19 failed, 1 skipped of 348**, and candidate **336 passed, the same 19 failed, 1 skipped of 356**. All eight added checks passed. Failure diagnostics were unchanged except paths/ports/timing and a one-line stack shift for the new index. The historical failures cover obsolete cross-email linking expectations, a Google-link identity-context expectation, a missing native tool fixture, and browser fixtures omitting the existing expected-account context. The resident package also retains its existing missing research-document link; syntax/JSON validation passed before that link check. The updated upstream checkout passes its repository checks. This publication does not claim a fully passing resident suite.
+
+Post-switch acceptance signed into the dedicated test account, verified its UUID against current identity metadata and confirmed zero cross-email bindings. Its record count remained 5,012. HTTPS configuration, Agent space, tasks and messages returned 200; the primary-conversation identifier is now present. The actual native `ServiceClient` decoded the live Agent/list/task/message DTOs and confirmed that external-tool availability remains advertised. Temporary sessions were revoked. No private-account sign-in, private-record acceptance, model or ASR test was performed. Physical-device and host-reboot acceptance remain separate.
+
+## November 10 — Nullable provider reasoning compatibility
+
+The built-in Mac Tormie acceptance exposed a pre-existing provider parser failure on valid optional `reasoning_content: null`. The private service derivative `20261110-tormie-null-reasoning` changes only that parser condition in the previously active source. A live database snapshot and previous release were retained; no shared runs were active at activation. Health, database integrity and the original-revision digest passed. An isolated synthetic reply and follow-up then completed through the native App. The model, private configuration, credentials, account bindings and schema were unchanged. See [the Mac integration evidence](macos-built-in-tormie-2026-11-10.md).
+
+
+## November 10 — Card research tools
+
+The private service now uses the accepted card-tools overlay described in [the source manifest](../ops/private-service/releases/20261110-card-tools.json). It preserves the earlier resident reaction/context/personality overlay and nullable reasoning fix. Independent verified backups precede each activation; source hashes, SQLite integrity, health and original revision digests were checked. The previous immutable releases remain available for rollback. All Agent card grants start disabled; no historical index/model/ASR job follows from activation. Actual checks and remaining native-window/semantic/handoff boundaries are in [the delivery record](card-tools-2026-11-10.md).
+
+## Mac direct analysis and language — November 10
+
+The Mac preview now starts card analysis when an Agent is chosen and saves a workspace-owned preferred reply language for all its Agents. Interface localization remains a disabled placeholder. Real Tormie/Pi bilingual acceptance and the installed/native-window boundaries are in [the delivery record](macos-analysis-language-2026-11-10.md).
+
+That acceptance found a 768-token cloud analysis budget exhausted before visible output. The same private source release now has one explicit configuration addition, `TORMIE_AI_OUTPUT_TOKENS=4096`. Private configuration/standalone online-backup verification preceded graceful activation with no active cloud work. Health, integrity and every prior revision hash were verified; model, secrets, tools, source release and the separate feedback cap stayed as configured. See the [configuration receipt](../ops/private-service/releases/20261110-analysis-budget.json). This is not a service-source deployment or Apple release.
+
+## Shared device management — November 12, 2026
+
+The private service is active as `20261112-devices-af57a09`, retaining the previous `20261111-record-trash-7f5fa9b` source for rollback. Its [11-file source overlay](../ops/private-service/releases/20261112-devices.json) adds interactive-device metadata, activity/history and owner-scoped revocation while preserving the resident service's additional behavior, private configuration, dependencies and independent MCP process. A verified online backup and independent restore precede activation. Prior revision digests, all 424 original files, the encrypted connection key, SQLite integrity and foreign keys passed post-activation checks.
+
+Live HTTPS configuration and five device/settings asset hashes match the active release. The dedicated test-account smoke passed identity separation, two-session device/presence/history reads, current-session protection and targeted revocation; temporary credentials were signed out without revoking existing other sessions. Mac installation and current canonical test results are recorded in [the device delivery record](devices-2026-11-12.md). These checks do not establish physical-device acceptance.

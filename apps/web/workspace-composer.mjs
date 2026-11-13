@@ -14,6 +14,7 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
   const captureArea = capture?.closest('.capture');
   const messageArea = message?.closest('.chat-input-wrap');
   const captureForm = capture?.closest('form');
+  const sharedDesktop=!!captureForm?.closest('.desktop-surface');
   const save = document.getElementById('saveCapture');
   const send = document.getElementById('sendButton');
   const preference = document.getElementById('askAfterSave');
@@ -45,21 +46,23 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     descriptions.add(id);
     attribute(node, 'aria-describedby', [...descriptions].join(' '));
   }
-  for (const input of [capture, message]) attribute(input, 'aria-keyshortcuts', 'Meta+Enter Control+Enter');
+  attribute(capture, 'aria-keyshortcuts', 'Meta+Enter Control+Enter');
+  attribute(message, 'aria-keyshortcuts', 'Enter Meta+Enter Control+Enter');
+  attribute(message, 'title', 'Enter to send. Shift+Enter for a new line.');
   attribute(capture, 'rows', '3');
   attribute(message, 'rows', '1');
-  className(captureArea, 'card-composer');
+  if(!sharedDesktop)className(captureArea,'card-composer');
   // Keep this legacy hook for the finite, reserved companion feedback slot.
-  className(captureArea, 'quiet-composer');
-  className(captureForm, 'card-capture-form');
-  className(captureForm, 'quiet-capture-form');
+  if(!sharedDesktop)className(captureArea,'quiet-composer');
+  if(!sharedDesktop)className(captureForm,'card-capture-form');
+  if(!sharedDesktop)className(captureForm,'quiet-capture-form');
   className(messageArea, 'quiet-message');
-  className(voiceButton, 'composer-mic');
+  if(!sharedDesktop)className(voiceButton,'composer-mic');
   attribute(voiceButton, 'aria-label', 'Record voice');
   attribute(voiceButton, 'title', 'Record voice');
   attribute(addFiles, 'aria-label', 'Add files');
   attribute(addFiles, 'title', 'Add files');
-  if (addFiles) {
+  if (addFiles&&!sharedDesktop) {
     const oldLabel = addFiles.textContent;
     addFiles.textContent = 'Files';
     cleanups.push(() => { addFiles.textContent = oldLabel; });
@@ -67,7 +70,7 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
 
   let preferenceNote, feedback, draftArea;
   const captureControls = captureForm?.querySelector('.capture-controls');
-  if (captureForm && captureControls && capture) {
+  if (captureForm && captureControls && capture&&!sharedDesktop) {
     // Keep the editable originals in their own scroll surface. The action area
     // below it always retains both a typed draft's AI scope and its Save action.
     draftArea = document.createElement('div');
@@ -89,7 +92,10 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     for (const node of [capture, ...['voicePreview', 'attachmentPreview', 'captureStatus'].map(id => document.getElementById(id))]) move(node, draftArea);
     move(captureControls, actions);
   }
-  if (preferenceLabel && captureForm) {
+  if(sharedDesktop&&preferenceLabel){
+    preferenceNote=document.createElement('span');preferenceNote.id='aiPreferenceNote';preferenceNote.className='composer-preference-note';preferenceLabel.after(preferenceNote);describe(preference,preferenceNote.id);cleanups.push(()=>preferenceNote.remove());
+  }
+  if (preferenceLabel && captureForm&&!sharedDesktop) {
     // Move the existing checkbox, never recreate it: its choice survives every
     // focus, media and view transition while scope stays beside typed drafts.
     const parent = preferenceLabel.parentNode;
@@ -122,7 +128,7 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     const captureBusy = !!state.saving || !!state.transcribing || recording;
     const captureFocused = document.activeElement === capture || (captureArea?.dataset.expanded === 'true' && captureArea.contains(document.activeElement));
     const captureExpanded = hasText || hasOriginal || captureBusy || captureFocused;
-    const hasMessage = !!message?.value.trim();
+    const hasMessage = !!message?.value.trim() || !!state.chatAttachmentCount;
     const messageFocused = document.activeElement === message || (messageArea?.dataset.expanded === 'true' && messageArea.contains(document.activeElement));
     // A selected reference is already an active conversation draft. Keep its
     // controls stationary while WebKit moves focus off the textarea on press.
@@ -137,19 +143,20 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     }
     if (send) {
       send.disabled = !hasMessage || !!state.sending;
-      send.hidden = !hasMessage && !state.sending;
+      send.hidden = false;
     }
     if (preference) {
       const available = !!state.config?.capabilities?.ai;
       preference.disabled = !available || !!state.saving;
       // Capability changes never silently reverse a person's explicit opt-out.
       preference.checked = available && wantsFeedback;
-      if (feedback) feedback.hidden = !hasText;
+      if(feedback)feedback.hidden=!hasText;
+      if(sharedDesktop&&preferenceLabel)preferenceLabel.hidden=!hasText;
       if (preferenceNote) {
         preferenceNote.textContent = available
           ? 'Uses only typed text, after saving.'
           : 'AI unavailable. Your original still saves.';
-        preferenceNote.dataset.available = String(available);
+        preferenceNote.dataset.available = String(available);preferenceNote.dataset.hasOriginal=String(hasOriginal);
       }
     }
     // Keep media stable while its current original is being committed or transcribed.

@@ -19,15 +19,18 @@ export function apiOrigin(value = process.env.TORMIE_API_URL ?? 'http://127.0.0.
   return url.origin;
 }
 export class TormieClient {
-  constructor({ baseUrl, token = process.env.TORMIE_TOKEN, fetchImpl = fetch, timeoutMs = 60_000 } = {}) {
+  constructor({ baseUrl, token = process.env.TORMIE_TOKEN, fetchImpl = fetch, timeoutMs = 60_000, expectedUserId } = {}) {
     this.origin = apiOrigin(baseUrl);
     this.token = token;
     this.fetch = fetchImpl;
     this.timeoutMs = timeoutMs;
+    this.expectedUserId = expectedUserId;
   }
   async request(path, { method = 'GET', body, binary, headers = {}, key } = {}) {
     if (!path.startsWith('/') || path.startsWith('//') || path.split('?')[0].split('/').some(segment => ['.', '..'].includes(decodeURIComponent(segment)))) throw new Error('Invalid API path.');
+    if (key !== undefined && (typeof key !== 'string' || !/^[\x21-\x7e]{1,200}$/.test(key))) throw new ApiError(400, 'invalid_idempotency_key');
     const actualHeaders = { Accept: 'application/json', ...headers };
+    if (this.expectedUserId) actualHeaders['X-Tormie-User-ID'] = this.expectedUserId;
     if (this.token) actualHeaders.Authorization = `Bearer ${this.token}`;
     if (body !== undefined) actualHeaders['Content-Type'] = 'application/json';
     if (method !== 'GET' && method !== 'HEAD') actualHeaders['Idempotency-Key'] = key ?? randomUUID();
@@ -54,10 +57,15 @@ export class TormieClient {
   login(email, password) { return this.request('/auth/email/login', { method: 'POST', body: { email, password, client: 'cli' } }); }
   notes({ q, limit = 60, cursor } = {}) { return this.request(`/records?${query({ q, limit, cursor })}`); }
   note(id) { return this.request(`/records/${encodeURIComponent(id)}`); }
+  cardTools(agent = 'tormie') { return this.request(`/agents/${encodeURIComponent(agent)}/card-tools`); }
+  setCardTools(agent, input, key) { return this.request(`/agents/${encodeURIComponent(agent)}/card-tools`, { method: 'PATCH', body: input, key }); }
+  callCardTool(name, args = {}, { scope, key, approved = false, agent } = {}) { return this.request(agent ? `/agents/${encodeURIComponent(agent)}/card-tools/call` : '/card-tools/call', { method: 'POST', body: { name, arguments: args, ...(scope === undefined ? {} : { scope }), ...(approved ? { approved: true } : {}) }, key }); }
   createNote(input, key) { return this.request('/records', { method: 'POST', body: { ...input, meta: { schema_version: 1, source: 'cli', ...input.meta } }, key }); }
+  callConversationTool(name,args={},scopeCeiling) { return this.request('/conversation-tools/call',{method:'POST',body:{name,arguments:args,...(scopeCeiling?{scope_ceiling:scopeCeiling}:{})}}); }
   conversations() { return this.request('/conversations'); }
   createConversation(title, key) { return this.request('/conversations', { method: 'POST', body: { ...(title ? { title } : {}) }, key }); }
-  messages({ conversation_id, limit = 60, cursor } = {}) { return this.request(`/messages?${query({ conversation_id, limit, cursor })}`); }
+  messages({ conversation_id, limit = 60, cursor, scope_ceiling, view } = {}) { return this.request(`/messages?${query({ conversation_id, limit, cursor, scope_ceiling, view })}`); }
+  setMessageReaction(id, emoji, key) { return this.request(`/messages/${id}/reaction`, {method:'PUT', body:{emoji}, key}); }
   createMessage(input, key) { return this.request('/messages', { method: 'POST', body: { request_ai: false, ...input }, key }); }
   agentRun(input, key) { return this.request('/agent/run', { method: 'POST', body: input, key }); }
   run(id) { return this.request(`/runs/${encodeURIComponent(id)}`); }

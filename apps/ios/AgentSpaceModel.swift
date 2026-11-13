@@ -1,0 +1,206 @@
+import Foundation
+import Observation
+
+@MainActor @Observable final class AgentSpaceModel {
+ var document=AgentSpaceDocument.empty
+ var baseline=AgentSpaceDocument.empty
+ var incoming:AgentSpaceDocument?
+ var pendingUpdate:AgentSpacePendingUpdate?
+ var runtime:AgentSpaceRuntime?
+ var agents:[AgentIdentity]=[]
+ var tasks:[AgentSpaceTask]=[]
+ var agentID="tormie"
+ var loading=false
+ var busy=false
+ var serviceAvailable=false
+ var hasLocalCopy=false
+ var error:String?
+ private(set) var client:ServiceClient?
+ private(set) var owner:WorkspaceIdentity?
+ @ObservationIgnored private static let sharedDisk=AgentSpaceDisk()
+ @ObservationIgnored private let disk:any AgentSpacePersistence
+ @ObservationIgnored private var generation=UUID()
+ @ObservationIgnored private var active=false
+ @ObservationIgnored private var lease:UUID?
+ @ObservationIgnored private var revision=0
+ var dirty:Bool {document != baseline}
+ var isRemote:Bool {runtime?.location == "mac"}
+ func canEdit(_ field:String)->Bool { !isRemote || runtime?.editableFields?.contains(field) == true }
+ var pendingStatus:String? {
+  guard let pendingUpdate else{return nil}
+  switch pendingUpdate.status {
+  case "queued":return "Waiting for Mac acknowledgement"
+  case "applying":return "Mac is applying this change"
+  case "conflict":return "Mac settings changed. Review your draft."
+  case "failed":return "Mac couldn’t apply this change. Your draft stays here."
+  case "uncertain":return "Mac acknowledgement is unavailable. Your draft stays here."
+  default:return nil
+  }
+ }
+ init(disk:(any AgentSpacePersistence)?=nil){self.disk=disk ?? Self.sharedDisk}
+ func activate(owner:WorkspaceIdentity?,client:ServiceClient?,agentID:String="tormie")async {
+  let previousOwner=self.owner,previousLease=lease,previousID=self.agentID,previousDraft=document,previousBaseline=baseline,previousRevision=revision+1
+  let preservePrevious=active && (hasLocalCopy || serviceAvailable || dirty)
+  generation=UUID();let stamp=generation
+  active=owner != nil && client != nil
+  self.owner=owner;self.client=client;self.agentID=agentID
+  document = .empty;baseline = .empty;incoming=nil;runtime=nil;pendingUpdate=nil;agents=[];tasks=[];error=nil;hasLocalCopy=false;serviceAvailable=false;revision=0;busy=false;loading=true
+  if preservePrevious,let previousOwner,let previousLease {
+   try? await disk.save(owner:previousOwner,draft:previousDraft,baseline:previousBaseline,revision:previousRevision,agentID:previousID,session:previousLease)
+  }
+  guard generation==stamp,!Task.isCancelled else{return}
+  guard active,let owner else{loading=false;return}
+  lease=await disk.begin(owner:owner,agentID:agentID)
+  guard current(stamp)else{return}
+  do {
+   if let saved=try await disk.load(owner:owner,agentID:agentID),current(stamp){document=saved.draft;baseline=saved.baseline;hasLocalCopy=true}
+  }catch{if current(stamp){self.error="The local space draft couldn’t be opened. Its file has not been removed."}}
+  guard current(stamp)else{return}
+  await reload()
+ }
+ func deactivate(){active=false;generation=UUID();client=nil;owner=nil;document = .empty;baseline = .empty;incoming=nil;runtime=nil;pendingUpdate=nil;agents=[];tasks=[];busy=false;loading=false;error=nil;hasLocalCopy=false;serviceAvailable=false}
+ private func current(_ stamp:UUID)->Bool {active && generation==stamp && !Task.isCancelled}
+ private func keepDraft()async {
+  guard let owner,let lease else{return}
+  revision+=1;let number=revision,stamp=generation,id=agentID,draft=document,saved=baseline
+  do {
+   try await disk.save(owner:owner,draft:draft,baseline:saved,revision:number,agentID:id,session:lease)
+   if current(stamp){hasLocalCopy=true}
+  }catch{if current(stamp){self.error="This draft couldn’t be kept on this device. Keep the editor open and try again."}}
+ }
+ func reload()async {
+  guard let client,owner != nil else{return}
+  let stamp=generation,id=agentID
+  loading=true
+  defer{if current(stamp){loading=false}}
+  do {
+   // Swift 6.3 can corrupt async-let teardown for these large response values
+   // (swiftlang/swift#87481). Keep the settings fetches structured and sequential.
+   let response=try await client.agentSpace(agentID:id)
+   guard current(stamp)else{return}
+   let list=try await client.agents()
+   guard current(stamp)else{return}
+   let taskList=response.runtime?.location == "mac" ? [] : try await client.agentTasks(agentID:id)
+   guard current(stamp)else{return}
+   let acknowledgesDraft=response.pendingUpdate?.status == "applied"
+    && document.prompt == response.space.prompt && document.profile.name == response.space.profile.name
+   if !dirty || acknowledgesDraft {document=response.space;baseline=response.space;incoming=nil}
+   else if response.space.version != baseline.version {incoming=response.space}
+   runtime=response.runtime;pendingUpdate=response.pendingUpdate;agents=list;tasks=taskList;serviceAvailable=true;error=nil
+   await keepDraft()
+  }catch {
+   if current(stamp){serviceAvailable=false;self.error="The agent space couldn’t be reached. Your local edits stay here. Check the service or try again."}
+  }
+ }
+ func commit(_ value:AgentSpaceDocument)async->Bool {
+  guard active,!busy,let client,owner != nil else{return false}
+  let stamp=generation,id=agentID
+  busy=true;document=value;error=nil
+  await keepDraft()
+  guard current(stamp)else{return false}
+  return await push(value,client:client,id:id,stamp:stamp)
+ }
+ func save()async->Bool {
+  guard active,!busy,let client,owner != nil else{return false}
+  let stamp=generation,id=agentID,value=document
+  busy=true;error=nil
+  return await push(value,client:client,id:id,stamp:stamp)
+ }
+ private func push(_ value:AgentSpaceDocument,client:ServiceClient,id:String,stamp:UUID)async->Bool {
+  defer{if generation==stamp{busy=false}}
+  guard current(stamp)else{return false}
+  do {
+   let response=try await client.saveAgentSpace(value,agentID:id)
+   guard current(stamp)else{return false}
+   baseline=response.space;incoming=nil;serviceAvailable=true;runtime=response.runtime;pendingUpdate=response.pendingUpdate
+   if let pending=response.pendingUpdate,pending.status != "applied" {
+    document=value;document.version=response.space.version;document.updatedAt=response.space.updatedAt
+   }else{document=response.space}
+   agents=agents.map{agent in var next=agent;if agent.id==id{next.name=response.space.profile.name};return next}
+   await keepDraft();return current(stamp)
+  }catch {
+   guard current(stamp)else{return false}
+   self.error=error.localizedDescription
+   if let latest=try? await client.agentSpace(agentID:id),current(stamp),latest.space.version != baseline.version {incoming=latest.space}
+   await keepDraft();return false
+  }
+ }
+ func useLatest()async {guard let incoming else{return};document=incoming;baseline=incoming;self.incoming=nil;error=nil;await keepDraft()}
+ func rebaseDraft()async {guard let incoming else{return};baseline=incoming;document.version=incoming.version;document.updatedAt=incoming.updatedAt;self.incoming=nil;error=nil;await keepDraft()}
+ func createAgent(name:String,id:String)async->String? {
+  guard active,!busy,let client else{return nil}
+  let stamp=generation;busy=true;defer{if current(stamp){busy=false}}
+  do {let value=try await client.createAgent(name:name,id:id);guard current(stamp)else{return nil};agents.append(value);return value.id}
+  catch{if current(stamp){self.error=error.localizedDescription};return nil}
+ }
+ func saveTask(_ value:AgentTaskDraft)async->Bool {
+  guard active,!busy,let client,value.agentID==agentID else{return false}
+  let stamp=generation;busy=true;defer{if current(stamp){busy=false}}
+  do {
+   let saved=try await client.saveAgentTask(value)
+   guard current(stamp)else{return false}
+   tasks.removeAll{$0.id==saved.id};tasks.insert(saved,at:0);error=nil;return true
+  }catch{if current(stamp){self.error=error.localizedDescription};return false}
+ }
+ func history(_ id:String)async->[AgentTaskOccurrence] {
+  guard active,let client else{return []};let stamp=generation,agent=agentID
+  do {let rows=try await client.agentTaskHistory(id,agentID:agent);return current(stamp) ? rows:[]}
+  catch{if current(stamp){self.error=error.localizedDescription};return []}
+ }
+ func runTask(_ id:String,key:String)async->Bool {
+  guard active,!busy,let client else{return false};let stamp=generation,agent=agentID
+  busy=true;defer{if current(stamp){busy=false}}
+  do{_=try await client.runAgentTask(id,key:key,agentID:agent);guard current(stamp)else{return false};await reload();return current(stamp)}
+  catch{if current(stamp){self.error=error.localizedDescription};return false}
+ }
+ func cancelRun(_ id:String)async {
+  guard active,let client else{return};let stamp=generation
+  do{try await client.cancelAgentTaskRun(id);if current(stamp){await reload()}}
+  catch{if current(stamp){self.error=error.localizedDescription}}
+ }
+}
+
+@MainActor @Observable final class AgentPreviousConversationModel {
+ private(set) var owner:WorkspaceIdentity?
+ private(set) var messages:[ServiceMessage]=[]
+ private(set) var nextCursor:String?
+ private(set) var loading=false
+ private(set) var error:String?
+ private(set) var conversationID:String?
+ @ObservationIgnored private var client:ServiceClient?
+ @ObservationIgnored private var agentID="tormie"
+ @ObservationIgnored private var generation=UUID()
+ func deactivate(){generation=UUID();owner=nil;client=nil;messages=[];nextCursor=nil;conversationID=nil;loading=false;error=nil}
+ func activate(owner:WorkspaceIdentity?,client:ServiceClient?,agentID:String,sharedConversationID:String?)async {
+  deactivate();self.owner=owner;self.client=client;self.agentID=agentID
+  guard owner != nil,let client else{return}
+  let stamp=generation;loading=true
+  defer{if generation==stamp{loading=false}}
+  do {
+   let conversation=try await client.agentConversation(agentID:agentID)
+   guard generation==stamp,!Task.isCancelled else{return}
+   // The primary alias now names the mounted shared conversation. It is never
+   // presented as an older separate thread or copied into this history view.
+   guard conversation.id != sharedConversationID else{return}
+   conversationID=conversation.id
+   try await page(cursor:nil,stamp:stamp)
+  }catch{if generation==stamp,!Task.isCancelled{self.error="Earlier messages couldn’t be reached."}}
+ }
+ func loadEarlier()async {
+  guard !loading,let nextCursor else{return}
+  let stamp=generation;loading=true;error=nil
+  defer{if generation==stamp{loading=false}}
+  do{try await page(cursor:nextCursor,stamp:stamp)}catch{if generation==stamp,!Task.isCancelled{self.error="Earlier messages couldn’t be reached. Try again."}}
+ }
+ private func page(cursor:String?,stamp:UUID)async throws {
+  guard let client,let conversationID else{return}
+  let page=try await client.messages(cursor:cursor,conversationID:conversationID)
+  guard generation==stamp,!Task.isCancelled else{return}
+  guard page.conversationID==nil || page.conversationID==conversationID,
+   page.messages.allSatisfy({($0.conversationID==nil || $0.conversationID==conversationID) && ($0.agentID==nil || $0.agentID==agentID)}) else{throw WorkspaceError.invalidResponse}
+  var values=Dictionary(uniqueKeysWithValues:messages.map{($0.id,$0)})
+  for message in page.messages{values[message.id]=message}
+  messages=values.values.sorted{$0.createdAt < $1.createdAt || ($0.createdAt==$1.createdAt && $0.id<$1.id)}
+  nextCursor=page.nextCursor;error=nil
+ }
+}

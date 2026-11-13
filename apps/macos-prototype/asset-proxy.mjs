@@ -1,0 +1,29 @@
+import {once} from 'node:events';
+const fail=(message,status=502)=>Object.assign(new Error(message),{status});
+const length=value=>typeof value==='string'&&/^\d+$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
+/** Stream only an owned original through the current native credential boundary. */
+export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKey,assetID}){
+ const session=account.session;
+ const current=()=>account.status==='signed_in'&&account.epoch===epoch&&account.store===store&&account.workspaceKey===workspaceKey&&account.session===session;
+ if(!current()||!store.data.records.some(record=>record.assets?.some(asset=>asset.id===assetID)))throw fail('This original was not found in this workspace.',404);
+ if(req.headers.range!==undefined&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(req.headers.range))throw fail('Choose one valid audio byte range.',416);
+ const controller=new AbortController(),abort=()=>controller.abort();req.once('aborted',abort);res.once('close',abort);let upstream;
+ try{
+  let result;
+  try{result=await account.signedInRequest('assets/'+assetID,{method:req.method,binary:true,streaming:true,range:req.method==='GET'?req.headers.range:undefined,signal:controller.signal},epoch);}catch(error){if(error.status===416&&/^bytes \*\/\d+$/.test(error.contentRange||'')){res.writeHead(416,{'Content-Range':error.contentRange,'Accept-Ranges':'bytes'}).end();return;}throw error;}
+  upstream=result.stream;
+  if(!current()||controller.signal.aborted)throw fail('The workspace changed before this original opened.',409);
+  // Buffered test adapters/older custom transports remain compatible. The live
+  // native service transport always returns the streaming branch below.
+  if(!upstream){if(!Buffer.isBuffer(result.bytes))throw fail('Original bytes were not confirmed.');const safe=/^(?:image\/(?:png|jpeg|webp|gif)|audio\/|video\/)/i.test(result.type);res.writeHead(200,{'Content-Type':safe?result.type:'application/octet-stream','Content-Length':result.bytes.length,'Content-Disposition':safe?'inline':'attachment'}).end(req.method==='HEAD'?undefined:result.bytes);return;}
+  const headers=result.headers||{},size=length(headers['content-length']),status=result.status;
+  if(![200,206].includes(status)||size===null)throw fail('The service did not confirm the original byte length.');
+  const range=headers['content-range'];if(status===206){const match=/^bytes (\d+)-(\d+)\/(\d+)$/.exec(range||'');if(!match||!match.slice(1).every(n=>Number.isSafeInteger(Number(n)))||Number(match[2])<Number(match[1])||Number(match[2])>=Number(match[3])||Number(match[2])-Number(match[1])+1!==size)throw fail('The service did not confirm this original byte range.');}
+  const safe=/^(?:image\/(?:png|jpeg|webp|gif)|audio\/|video\/)/i.test(result.type),forward={'Content-Type':safe?result.type:'application/octet-stream','Content-Length':size,'Content-Disposition':safe?'inline':'attachment','Accept-Ranges':headers['accept-ranges']==='bytes'?'bytes':'none'};
+  if(status===206)forward['Content-Range']=range;if(/^"[a-f\d]{64}"$/i.test(headers.etag||''))forward.ETag=headers.etag;
+  res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");res.writeHead(status,forward);
+  if(req.method==='HEAD'){upstream.destroy();res.end();return;}
+  let sent=0;for await(const chunk of upstream){if(!current()||controller.signal.aborted)throw fail('The workspace changed while this original was playing.',409);sent+=chunk.length;if(sent>size)throw fail('The original response exceeded its confirmed byte length.');if(!res.write(chunk))await once(res,'drain',{signal:controller.signal});}
+  if(sent!==size)throw fail('The original response ended before its confirmed byte length.');res.end();
+ }catch(error){if(res.headersSent){res.destroy();return;}throw error;}finally{upstream?.destroy();controller.abort();req.off('aborted',abort);res.off('close',abort);}
+}

@@ -8,6 +8,19 @@ const { join } = require('node:path');
 const { createServer } = require('node:http');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
+const {legacyContext}=require('./helpers/legacy-capabilities.cjs');
+
+// These acceptance cases exercise the established workspace, after an explicit skip.
+async function skipGuide(context, origin, userID) {
+  const response = await context.request.get(origin + '/api/v1/onboarding', { headers: { 'X-Tormie-User-ID': userID } });
+  assert.equal(response.status(), 200);
+  const { onboarding } = await response.json();
+  if (onboarding.status === 'active') {
+    const skipped = await context.request.put(origin + '/api/v1/onboarding', { headers: { 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': userID }, data: { expected_version: onboarding.version, status: 'skipped', step: 'finish' } });
+    assert.equal(skipped.status(), 200);
+  }
+}
+
 
 test('browser cookies persist real service records and messages across clients with account isolation', async t => {
   const [{ createPreviewServer }, { createApplication }, { configuration }] = await Promise.all([
@@ -22,7 +35,7 @@ test('browser cookies persist real service records and messages across clients w
   const browser = await chromium.launch({ headless: true });
   t.after(async () => { await browser.close(); await new Promise(resolve => server.close(resolve)); await app.close(); await rm(directory, { recursive: true, force: true }); });
   const errors = [];
-  const first = await browser.newContext(), peer = await browser.newContext(), other = await browser.newContext();
+  const first = await legacyContext(browser), peer = await legacyContext(browser), other = await legacyContext(browser);
   const page = await first.newPage(), peerPage = await peer.newPage(), otherPage = await other.newPage();
   for (const view of [page, peerPage, otherPage]) view.on('pageerror', error => errors.push(error.message));
   const password = 'synthetic-service-password';
@@ -33,6 +46,10 @@ test('browser cookies persist real service records and messages across clients w
     await view.getByLabel('Email', { exact: true }).fill(email);
     await view.getByLabel('Password', { exact: true }).fill(password);
     await view.getByRole('button', { name: register ? 'Create account' : 'Sign in', exact: true }).click();
+    await view.locator('#workspace').waitFor();
+    await skipGuide(view.context(), origin, app.store.db.prepare('SELECT id FROM users WHERE email=?').get(email).id);
+    await view.reload();
+    await chooseView(view, 'records');
     await view.locator('#captureForm').waitFor();
   }
   await signIn(page, 'synthetic-owner@example.test', true);
@@ -45,14 +62,15 @@ test('browser cookies persist real service records and messages across clients w
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText('Saved to your account.', { exact: true }).first().waitFor();
   const owner = app.store.db.prepare('SELECT id FROM users WHERE email=?').get('synthetic-owner@example.test');
+  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,owner.id);
   assert.equal(app.store.listRecords(owner.id).records[0].text, original);
   assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n, 0, 'opt-out creates no AI run');
   await page.reload();
   await page.locator('[data-record] .record-body p').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('[data-record] .record-body p').textContent(), original);
+  await page.locator('[data-record] .record-body').dblclick();assert.equal(await page.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),original);await page.getByRole('button',{name:'Cancel editing',exact:true}).click();
   await signIn(peerPage, 'synthetic-owner@example.test');
   await peerPage.locator('[data-record] .record-body p').waitFor({ state: 'visible' });
-  assert.equal(await peerPage.locator('[data-record] .record-body p').textContent(), original);
+  await peerPage.locator('[data-record] .record-body').dblclick();assert.equal(await peerPage.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),original);await peerPage.getByRole('button',{name:'Cancel editing',exact:true}).click();
   await referenceRecord(page);
   await page.getByLabel('Conversation input', { exact: true }).fill('Synthetic service conversation.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -121,13 +139,16 @@ test('foreground polling automatically displays independent peer writes within t
   const origin = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({ headless: true });
   t.after(async () => { await browser.close(); await new Promise(resolve => server.close(resolve)); await app.close(); await rm(directory, { recursive: true, force: true }); });
-  const viewing = await browser.newContext(), peer = await browser.newContext();
+  const viewing = await legacyContext(browser), peer = await legacyContext(browser);
   const page = await viewing.newPage();
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin);
   await page.getByLabel('Email', { exact: true }).fill('synthetic-fast-sync@example.test');
   await page.getByLabel('Password', { exact: true }).fill('synthetic-sync-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('#workspace').waitFor();
+  await skipGuide(viewing, origin, owner.id);
+  await chooseView(page, 'records');
   await page.locator('[data-record]').first().waitFor();
   await openSearch(page); await page.getByLabel('Search all your records').fill('SYNC_ARRIVAL_SYNTHETIC');
   await page.getByText('No matching records.', { exact: true }).waitFor();
@@ -163,11 +184,13 @@ test('native transcript bodies keep derived labels and original audio while type
   const preview = createPreviewServer(), server = createServer((request, response) => request.url.startsWith('/api/v1/') ? app.handle(request, response) : preview.emit('request', request, response));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({ headless: true }), context = await browser.newContext({ acceptDownloads: true });
+  const browser = await chromium.launch({ headless: true }), context = await legacyContext(browser,{ acceptDownloads: true });
   t.after(async () => { await browser.close(); await new Promise(resolve => server.close(resolve)); await app.close(); await rm(directory, { recursive: true, force: true }); });
   const user = app.store.createUser('synthetic-provenance@example.test', 'synthetic-provenance-password');
+  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user);
   const login = await context.request.post(origin + '/api/v1/auth/email/login', { data: { email: user.email, password: 'synthetic-provenance-password', client: 'native' } });
   assert.equal(login.status(), 200);
+  await skipGuide(context, origin, user.id);
   const originalAudio = Buffer.from('RIFF\u0000\u0000\u0000\u0000WAVE-SYNTHETIC-ORIGINAL-AUDIO');
   const upload = await context.request.post(origin + '/api/v1/assets', { headers: { 'Content-Type': 'audio/wav', 'X-Filename': 'synthetic-native-original.wav', 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': user.id }, data: originalAudio });
   const asset = (await upload.json()).asset;
@@ -188,11 +211,13 @@ test('native transcript bodies keep derived labels and original audio while type
   assert.match(await derived.locator('.record-body > .record-origin').textContent(), /^Derived transcript/);
   assert.match(await page.locator('[data-record]').filter({ hasText: 'Synthetic legacy native derived body.' }).locator('.record-body > .record-origin').textContent(), /^Derived transcript/);
   await derived.locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'Open original', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
   await page.getByRole('heading', { name: 'Derived transcript · version 1', exact: true }).waitFor();
   assert.equal(await page.locator('#dialogBody .original-content').first().textContent(), 'Synthetic native derived body.');
   assert.equal(await page.getByRole('link', { name: 'Download original audio', exact: true }).count(), 1);
-  assert.equal(await page.locator('audio[aria-label="Original audio"]').count(), 1);
+  assert.equal(await page.locator('#dialogBody audio[aria-label="Original audio"]').count(), 1);
+  assert.equal(await page.locator('[data-record] .voice-player audio').count(), definitions.length);
+  assert.deepEqual(await page.locator('[data-record] .voice-player audio').evaluateAll(nodes => nodes.map(node => node.getAttribute('src'))), definitions.map(() => null));
   const waiting = page.waitForEvent('download'); await page.getByRole('link', { name: 'Download original audio', exact: true }).click();
   const download = await waiting, stream = await download.createReadStream(), chunks = [];
   for await (const chunk of stream) chunks.push(chunk);
@@ -209,7 +234,7 @@ test('native transcript bodies keep derived labels and original audio while type
   assert.equal(await caption.locator('.record-body > .record-origin').count(), 0, 'typed captions do not inherit a derived-transcript label');
   assert.equal(await page.locator('[data-record]').filter({ hasText: 'Synthetic explicit original native caption.' }).locator('.record-body > .record-origin').count(), 0);
   await caption.locator('[data-card-menu]').click();
-  await page.getByRole('menuitem', { name: 'Open original', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
   await page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
   assert.equal(await page.locator('#dialogBody .original-content').first().textContent(), 'Synthetic typed Web caption.');
   assert.equal(await page.getByRole('heading', { name: 'Original words', exact: true }).count(), 1);

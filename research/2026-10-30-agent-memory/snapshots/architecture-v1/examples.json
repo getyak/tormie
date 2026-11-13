@@ -1,0 +1,129 @@
+{
+  "synthetic": true,
+  "schema_version": "draft1",
+  "objects": [
+    {
+      "schema": "RecordRevision",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000010",
+        "tenant": {
+          "realm_id": "00000000-0000-4000-8000-000000000001",
+          "owner_id": "00000000-0000-4000-8000-000000000002"
+        },
+        "record_id": "00000000-0000-4000-8000-000000000009",
+        "accepted_revision": "1",
+        "parents": [],
+        "body": "我周四去杭州。",
+        "content_hash": "3a9fda79fa08684e3ca9d17fb2ac5aa2a47c0ee492b66e7cebb98071993aa071",
+        "manifest_asset_ids": [],
+        "op_id": "00000000-0000-4000-8000-000000000011",
+        "captured_at": "2026-10-30T08:00:00+08:00",
+        "timezone": "Asia/Singapore",
+        "author_role": "user",
+        "reason": "capture",
+        "policy_epoch": "1"
+      }
+    },
+    {
+      "schema": "SourceRevision",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "tenant": {
+          "realm_id": "00000000-0000-4000-8000-000000000001",
+          "owner_id": "00000000-0000-4000-8000-000000000002"
+        },
+        "record_revision_id": "00000000-0000-4000-8000-000000000010",
+        "kind": "raw_text",
+        "content": "我周四去杭州。",
+        "content_hash": "3a9fda79fa08684e3ca9d17fb2ac5aa2a47c0ee492b66e7cebb98071993aa071",
+        "author_role": "user",
+        "status": "current"
+      }
+    },
+    {
+      "schema": "Claim",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000013",
+        "tenant": {
+          "realm_id": "00000000-0000-4000-8000-000000000001",
+          "owner_id": "00000000-0000-4000-8000-000000000002"
+        },
+        "subject_entity_id": "00000000-0000-4000-8000-000000000014",
+        "predicate": "plans_to_travel",
+        "value": {
+          "place": "杭州",
+          "weekday": "周四",
+          "temporal_resolution": "unresolved"
+        },
+        "kind": "source_statement",
+        "status": "proposed",
+        "confidence": 0.9,
+        "valid_from": null,
+        "valid_to": null,
+        "sources": [
+          {
+            "source_revision_id": "00000000-0000-4000-8000-000000000012",
+            "source_hash": "3a9fda79fa08684e3ca9d17fb2ac5aa2a47c0ee492b66e7cebb98071993aa071",
+            "coordinate": "utf8_bytes_nfc",
+            "start": 0,
+            "end": 21,
+            "quote_hash": "3a9fda79fa08684e3ca9d17fb2ac5aa2a47c0ee492b66e7cebb98071993aa071"
+          }
+        ],
+        "contradicts": [],
+        "supersedes": []
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "offline_audio_resume",
+      "steps": [
+        "device commits audio + journal before UI saved",
+        "reserve upload without processing grant",
+        "PATCH succeeds but reply lost; HEAD determines offset",
+        "finish verification; commit manifest; push receipt replay stable",
+        "Web pulls text and missing media state; download verifies bytes",
+        "ASR blocked until provider+source grant; transcript revision published",
+        "Memory proposal needs confirmation"
+      ],
+      "expected": [
+        "original immutable",
+        "no unconsented ASR",
+        "media_synced distinct from memo_synced"
+      ]
+    },
+    {
+      "name": "human_correction_during_compile",
+      "steps": [
+        "run A pins source revision 12 and epoch1",
+        "user corrects Thursday to Friday; source revision 15 created",
+        "claim13 and dependent summaries marked stale before acknowledgement",
+        "run A returns and fails input eligibility check",
+        "run B reads source15, publishes new claim and daily atomically",
+        "old version accessible only in audit with superseded status"
+      ],
+      "expected": [
+        "raw audio retained",
+        "no fake user chat message",
+        "old inference absent from default retrieval"
+      ]
+    },
+    {
+      "name": "delete_vs_offline_edit",
+      "steps": [
+        "Web deletes revision2; tombstone epoch3 accepted",
+        "iOS offline edit based on revision1 later pushes",
+        "server returns withdrawn + recovery branch reference; does not resurrect",
+        "worker late ASR response epoch2 blocked",
+        "all dependent artifacts/media/indexes purged; minimal deletion receipt retained",
+        "expired device forced full snapshot; local unsent edit preserved in quarantined recovery"
+      ],
+      "expected": [
+        "delete wins visibility",
+        "audit content purged on purge",
+        "external sent side effects not claimed undone"
+      ]
+    }
+  ]
+}

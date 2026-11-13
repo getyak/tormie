@@ -1,0 +1,86 @@
+name: Verify native interaction
+on:
+  pull_request:
+    paths: ["apps/ios/**", "apps/watch/**", "scripts/ci/**", ".github/workflows/native-interaction.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-interaction-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-interaction:
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.TORMIE_LOCAL_CI_HEAD && github.event.pull_request.base.sha == vars.TORMIE_LOCAL_CI_BASE && format('{0}', github.event.number) == vars.TORMIE_LOCAL_CI_PR && vars.TORMIE_LOCAL_NATIVE_RUNNER || '["macos-26"]') }}
+    timeout-minutes: 85
+    env:
+      TORMIE_LOCAL_CI_HEAD: ${{ vars.TORMIE_LOCAL_CI_HEAD }}
+      TORMIE_LOCAL_CI_BASE: ${{ vars.TORMIE_LOCAL_CI_BASE }}
+      TORMIE_LOCAL_CI_REASON: ${{ vars.TORMIE_LOCAL_CI_REASON }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ runner.environment == 'self-hosted' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
+      - run: npm ci
+      - name: Exercise reviewed native source on the shared Mac
+        if: runner.environment == 'self-hosted'
+        run: python3 scripts/ci/shared_native.py
+      - name: Prepare the worker's existing Simulator
+        if: runner.environment != 'self-hosted'
+        # This job owns an isolated GitHub VM. The shared Mac mini, its pause
+        # marker and its dev-ios-session device pool are never involved.
+        run: |
+          command -v xcodegen || brew install xcodegen
+          python3 - <<'PY'
+          import json, os, subprocess
+          devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json']))['devices']
+          choices = [device for runtime, items in devices.items() if 'iOS-26' in runtime for device in items if device.get('isAvailable') and 'iPhone' in device['name']]
+          choices.sort(key=lambda device: ('Pro' not in device['name'], device['name']))
+          if not choices: raise SystemExit('The GitHub worker has no existing iOS 26 iPhone Simulator.')
+          device = choices[0]
+          if device['state'] != 'Booted': subprocess.run(['xcrun', 'simctl', 'boot', device['udid']], check=True)
+          subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True)
+          with open(os.environ['GITHUB_ENV'], 'a') as env: env.write('TORMIE_CI_DEVICE=' + device['udid'] + '\n')
+          PY
+      - name: Verify native logic and Simulator build
+        if: runner.environment != 'self-hosted'
+        run: |
+          bash apps/ios/test.sh
+          sh apps/watch/test.sh
+          sh apps/watch/check-types.sh
+          bash apps/ios/build.sh
+          bash apps/ios/verify-extensions.sh
+      - name: Verify persistent Keychain restoration and session recovery
+        if: runner.environment != 'self-hosted'
+        run: |
+          bash apps/ios/test-keychain.sh "$TORMIE_CI_DEVICE"
+          bash apps/ios/test-markdown-editor.sh "$TORMIE_CI_DEVICE"
+      - name: Exercise the synthetic workspace
+        if: runner.environment != 'self-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/tormie-native-ui"
+          # The CI job has exclusive ownership of the selected worker/device;
+          # --inside-session avoids the Mac-mini-only session wrapper.
+          python3 apps/ios/Tests/InteractionAudit/run.py --artifact "$RUNNER_TEMP/tormie-native-ui" --phase acceptance --device "$TORMIE_CI_DEVICE" --inside-session
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && runner.environment != 'self-hosted'
+        with:
+          name: native-interaction-evidence
+          path: |
+            ${{ runner.temp }}/tormie-native-ui/*-*.log
+            ${{ runner.temp }}/tormie-native-ui/metadata-*.json
+            ${{ runner.temp }}/tormie-native-ui/events-*.jsonl
+            ${{ runner.temp }}/tormie-native-ui/acceptance-*.png
+            ${{ runner.temp }}/tormie-native-ui/acceptance.xcresult
+          retention-days: 14
+      - name: Record private shared-host evidence location
+        if: always() && runner.environment == 'self-hosted'
+        run: |
+          test -n "$TORMIE_NATIVE_ARTIFACT"
+          test -d "$TORMIE_NATIVE_ARTIFACT"
+          printf 'Native evidence retained on the shared Mac in a registered artifact. See this job’s test output and the owner-private release evidence.\n' >> "$GITHUB_STEP_SUMMARY"

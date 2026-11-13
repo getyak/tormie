@@ -114,7 +114,8 @@ test('feedback freezes its original source, skips AI when unavailable and never 
   const run = f.store.transaction(() => f.service.insert(f.user.id, { kind: 'feedback', record_id: record.id }));
   f.store.updateRecord(f.user.id, record.id, { text: 'Later synthetic words.', expected_version: 1 }, 'later');
   f.service.start(); await until(() => f.service.get(f.user.id, run.id).status === 'complete');
-  const messages = f.store.listMessages(f.user.id, {}).messages;
+  assert.equal(f.store.listMessages(f.user.id, {}).messages.length, 0);
+  const messages = f.store.listMessages(f.user.id, {conversation_id:run.conversation_id}).messages;
   assert.equal(messages.length, 1); assert.equal(messages[0].role, 'assistant'); assert.equal(messages[0].sources[0].version, 1);
   const unavailable = fixture(t, async () => { throw new Error('must not dispatch'); }, { enabled: false });
   assert.equal(unavailable.enqueue().status, 'failed');
@@ -220,4 +221,124 @@ test('vision dispatch is current-message opt-in and never persisted as image byt
  assert.ok(!f.store.db.prepare('SELECT input FROM runs WHERE id=?').get(run.id).input.includes('base64,'));
  const second=f.enqueue('Follow up without a new photo.');f.service.wake();await until(()=>f.service.get(f.user.id,second.id).status==='complete');
  assert.ok(!JSON.stringify(bodies[1]).includes('data:image'));
+});
+
+test('native reaction tool is opt-in, bound to current message and committed with one complete reply', async t => {
+  const requests=[];
+  const f=fixture(t,async (_url,options)=>{
+    const request=JSON.parse(options.body);requests.push(request);
+    if (requests.length===1) return new Response(JSON.stringify({choices:[{message:{content:null,reasoning_content:'Synthetic provider state',tool_calls:[{id:'call_reaction',type:'function',function:{name:'react_to_current_message',arguments:'{"emoji":"🫶"}'}}]},finish_reason:'tool_calls'}]}),{headers:{'Content-Type':'application/json'}});
+    assert.equal(f.store.listMessages(f.user.id).messages[0].reactions.length,0,'No effect before final reply commit');
+    assert.equal(request.tool_choice,'none');
+    assert.equal(request.messages.at(-2).reasoning_content,'Synthetic provider state');
+    return streamResponse([delta('A synthetic reply.'),stop]);
+  });
+  const message=f.store.createMessage(f.user.id,{text:'A synthetic current message'},'tool-target');
+  const run=f.service.insert(f.user.id,{kind:'conversation',message_id:message.id,allow_reaction:true});f.service.start();
+  await until(()=>f.service.get(f.user.id,run.id).status==='complete');
+  assert.equal(requests.length,2);assert.equal(requests[0].tools.length,1);
+  const target=f.store.listMessages(f.user.id).messages.find(x=>x.id===message.id);
+  assert.equal(target.reactions[0].actor,'assistant');assert.equal(target.reactions[0].emoji,'🫶');
+  assert.equal(target.text,message.text);
+  assert.equal(f.service.get(f.user.id,run.id).metrics.reaction_tool_calls,1);
+});
+
+test('an emoji-only message remains exact original input and can complete without a reaction', async t => {
+  const text='👍🏽❤️👨‍👩‍👧‍👦🇨🇳1️⃣';
+  let count=0;
+  const f=fixture(t,async(_url,options)=>{
+    count++;
+    const request=JSON.parse(options.body);
+    assert.deepEqual(Buffer.from(request.messages.findLast(message=>message.role==='user').content),Buffer.from(text));
+    return streamResponse([delta('A synthetic ordinary reply.'),stop]);
+  });
+  const message=f.store.createMessage(f.user.id,{text},'emoji-only-current');
+  const run=f.service.insert(f.user.id,{kind:'conversation',message_id:message.id,allow_reaction:true});
+  f.service.start();
+  await until(()=>f.service.get(f.user.id,run.id).status==='complete');
+  assert.equal(count,1,'Expression is optional, including for an emoji-only current turn');
+  const saved=f.store.listMessages(f.user.id).messages.find(value=>value.id===message.id);
+  assert.deepEqual(Buffer.from(saved.text),Buffer.from(text));
+  assert.deepEqual(saved.reactions,[]);
+  assert.equal(f.service.get(f.user.id,run.id).status,'complete');
+});
+
+test('streamed reaction arguments are bounded and a failed continuation cannot leave an action', async t => {
+  let count=0;
+  const f=fixture(t,async()=>{
+    count++;
+    if(count%2===0)return new Response('unavailable',{status:400});
+    const part=(tool,finish_reason=null)=>'data: '+JSON.stringify({choices:[{delta:tool?{tool_calls:[tool]}:{},finish_reason}]})+'\n\n';
+    return streamResponse([
+      part({index:0,id:'reaction_stream',type:'function',function:{name:'react_to_current_message',arguments:'{"emoji":'}}),
+      part({index:0,function:{arguments:'"👍"}'}}),part(null,'tool_calls'),'data: [DONE]\n\n'
+    ]);
+  });
+  const message=f.store.createMessage(f.user.id,{text:'Synthetic stream target'},'stream-target');
+  const run=f.service.insert(f.user.id,{kind:'conversation',message_id:message.id,allow_reaction:true});f.service.start();
+  await until(()=>f.service.get(f.user.id,run.id).status==='failed');
+  assert.equal(f.store.listMessages(f.user.id).messages.find(x=>x.id===message.id).reactions.length,0);
+  assert.equal(count,2);
+});
+
+test('feedback on older messages reaches the next run with bounded target context and current removal state', t=>{
+  const f=fixture(t,async()=>{throw new Error('No provider dispatch expected');});
+  const target=f.store.createMessage(f.user.id,{text:'OLD_REACTION_TARGET'},'old-reaction-target');
+  for(let i=0;i<30;i++)f.store.createMessage(f.user.id,{text:'Synthetic later turn '+i},'later-reaction-'+i);
+  f.store.setMessageReaction(f.user.id,target.id,'👍','user');
+  let run=f.enqueue('A follow-up after reacting');let row=f.service.owned(f.user.id,run.id);
+  let compiled=f.service.context(row,JSON.parse(row.input));
+  assert.match(JSON.stringify(compiled.messages),/OLD_REACTION_TARGET/);
+  assert.match(JSON.stringify(compiled.messages),/target_excerpt/);
+  f.store.setMessageReaction(f.user.id,target.id,null,'user');
+  run=f.enqueue('A follow-up after removal');row=f.service.owned(f.user.id,run.id);
+  compiled=f.service.context(row,JSON.parse(row.input));
+  assert.match(JSON.stringify(compiled.messages),/message.reaction.remove/);
+  assert.doesNotMatch(JSON.stringify(compiled.messages),/👍/);
+});
+
+test('an initial note-grounded run receives exact citation rules before any source retrieval',t=>{
+  const f=fixture(t,async()=>{throw new Error('No provider dispatch expected');});
+  const run=f.enqueue('Compare the permitted notes.'),row=f.service.owned(f.user.id,run.id),input=JSON.parse(row.input);
+  input.note_grounding=true;
+  assert.deepEqual(input.sources,[]);
+  const compiled=f.service.context(row,input),rules=compiled.messages[0].content;
+  assert.match(rules,/\[short label\]\(#tormie-source\/UUID\/VERSION\/COORDINATE\)/);
+  assert.match(rules,/Search and group candidates are not inspected evidence/);
+  assert.match(rules,/requires note-grounded answers/);
+});
+
+test('reaction context obeys causal ordering and binds inherited source deletion checks',t=>{
+  const f=fixture(t,async()=>{throw new Error('No dispatch');});
+  const source=f.store.createRecord(f.user.id,{text:'SYNTHETIC REACTION SOURCE'},'reaction-source');
+  const target=f.store.createMessage(f.user.id,{text:'SOURCED REACTION TARGET',sources:[{record_id:source.id,version:1}]},'sourced-target');
+  f.store.setMessageReaction(f.user.id,target.id,'👍','user');
+  const first=f.enqueue('Earlier causal request');
+  const future=f.store.createMessage(f.user.id,{text:'FUTURE REACTION SECRET'},'future-reaction');
+  f.store.setMessageReaction(f.user.id,future.id,'❤️','user');
+  const row=f.service.owned(f.user.id,first.id),input=JSON.parse(row.input);
+  const compiled=f.service.context(row,input);
+  assert.doesNotMatch(JSON.stringify(compiled.messages),/FUTURE REACTION SECRET/);
+  assert.ok(input.context_sources.some(ref=>ref.record_id===source.id));
+  f.store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(),source.id);
+  assert.throws(()=>f.service.sources(row,input),e=>e.code==='source_unavailable');
+});
+
+test('an earlier actor cannot carry another actor’s future reaction into an old run',t=>{
+  const f=fixture(t,async()=>{throw new Error('No dispatch');});
+  const message=f.store.createMessage(f.user.id,{text:'SYNTHETIC DUAL ACTOR TARGET'},'dual-target');
+  f.store.setMessageReaction(f.user.id,message.id,'👍','user');
+  const run=f.enqueue('Earlier request');
+  f.store.setMessageReaction(f.user.id,message.id,'🔥','assistant');
+  f.store.db.prepare('UPDATE message_reactions SET updated_at=? WHERE actor=? AND message_id=?').run('2099-01-01T00:00:00.000Z','assistant',message.id);
+  const row=f.service.owned(f.user.id,run.id);
+  const compiled=f.service.context(row,JSON.parse(row.input));
+  assert.match(JSON.stringify(compiled.messages),/👍/);
+  assert.doesNotMatch(JSON.stringify(compiled.messages),/🔥/);
+});
+
+test('streaming accepts an absent reasoning delta represented by null while preserving strict non-null types',async()=>{
+ const parser=Object.create(RunService.prototype);const response=value=>streamResponse(['data: '+JSON.stringify({choices:[{delta:{reasoning_content:value,content:'Synthetic visible reply.'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n']);
+ let text='';await parser.readSse(response(null),new AbortController().signal,value=>{text+=value;},{});assert.equal(text,'Synthetic visible reply.');
+ await assert.rejects(parser.readSse(response(42),new AbortController().signal,()=>{},{}),error=>error.code==='provider_protocol');
 });

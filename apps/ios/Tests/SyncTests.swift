@@ -28,6 +28,33 @@ private final class FeedInvalidation: @unchecked Sendable {
     let origin = URL(string: CommandLine.arguments[1])!
     let user = ServiceUser(id: UUID(), email: "synthetic-sync@example.test", providers: ["email"])
     let identity = try WorkspaceIdentity(baseURL: origin, userID: user.id)
+    let isolatedDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("agent-chat")))
+    let isolatedChat = WorkspaceStore(cache: isolatedDisk)
+    isolatedChat.serverAddress = origin.absoluteString
+    isolatedChat.session = ServiceSession(user: user, accessToken: "synthetic-agent-sync", expiresAt: nil)
+    isolatedChat.state = CachedWorkspace(identity: identity)
+    let foreignCached = ServiceMessage(id: "custom-agent-reply", conversationID: "custom-conversation",
+      role: "assistant", text: "Synthetic foreign cached reply", sources: [], createdAt: "2026-10-30T01:02:03Z")
+    let earlierPrimary = ServiceMessage(id: "earlier-primary", conversationID: "primary-conversation",
+      role: "user", text: "Synthetic earlier primary message", sources: [], createdAt: "2026-10-30T01:01:03Z")
+    isolatedChat.state?.messages = [earlierPrimary, foreignCached]
+    await isolatedChat.synchronize()
+    check(Set(isolatedChat.messages.map(\.id)) == ["earlier-primary", "primary-chat"],
+      "Account-wide Agent task events cannot enter primary chat or discard its older history")
+    check(isolatedChat.state?.syncCursor == "1",
+      "Ignoring a foreign conversation still durably advances the account sync cursor")
+    let isolatedSaved = try await isolatedDisk.load(identity: identity)
+    check(isolatedSaved?.primaryConversationID == "primary-conversation"
+      && isolatedSaved?.messages.contains(where: { $0.id == foreignCached.id }) == false,
+      "Primary conversation ownership persists and removes foreign messages from an older cache")
+    let legacyChat = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("legacy-agent-chat"))))
+    legacyChat.serverAddress = origin.absoluteString
+    legacyChat.session = ServiceSession(user: user, accessToken: "synthetic-agent-sync-legacy", expiresAt: nil)
+    legacyChat.state = CachedWorkspace(identity: identity)
+    legacyChat.state?.messages = [foreignCached]
+    await legacyChat.synchronize()
+    check(legacyChat.messages.isEmpty && legacyChat.state?.syncCursor == "1",
+      "An older service with an empty primary page cannot admit another Agent's sync messages")
     let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("working")))
     let store = WorkspaceStore(cache: disk)
     store.serverAddress = origin.absoluteString
@@ -444,6 +471,8 @@ private final class FeedInvalidation: @unchecked Sendable {
     var sameReady = sameContextReady.stream.makeAsyncIterator()
     _ = await sameReady.next()
     let sameContextSend = WorkspaceStore(cache: sameContextCache)
+    sameContextSend.serverAddress = origin.absoluteString
+    sameContextSend.session = ServiceSession(user: user, accessToken: "synthetic-session", expiresAt: nil)
     sameContextSend.state = CachedWorkspace(identity: identity)
     sameContextSend.syncing = true
     sameContextSend.referenceRecord(imageRecord)
@@ -587,6 +616,25 @@ private final class FeedInvalidation: @unchecked Sendable {
     check(
       wrongOwnerRejected && audioWorkspace.records.isEmpty,
       "Audio confirmation cannot apply or send through another owner workspace")
+    let stagedFile = root.appendingPathComponent("synthetic-record-attachment.txt")
+    try Data("Synthetic local original".utf8).write(to: stagedFile)
+    let stagedStore = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("record-staging"))))
+    stagedStore.serverAddress = origin.absoluteString
+    stagedStore.session = ServiceSession(user: user, accessToken: "synthetic-staging", expiresAt: nil)
+    stagedStore.state = CachedWorkspace(identity: identity)
+    stagedStore.recordDraft = "Synthetic caption before selection"
+    let stagedCapture = await stagedStore.stageRecordAttachment(stagedFile, mime: "text/plain", owner: identity)
+    check(stagedCapture != nil && stagedStore.pending.isEmpty, "Choosing an attachment journals a draft without sending or uploading")
+    if let stagedCapture {
+      stagedStore.updateUnsentCapture(stagedCapture.id, text: "Edited synthetic caption", immediate: true)
+      check(stagedStore.captureDrafts.first?.text == "Edited synthetic caption", "Caption edits follow the durable attachment draft")
+      let local = try await stagedStore.chatMediaURL(stagedCapture.localMedia!)
+      let original = try Data(contentsOf: local)
+      check(original == Data("Synthetic local original".utf8), "Record staging retains original bytes separately from its caption")
+    }
+    let rejectedStage = await stagedStore.stageRecordAttachment(stagedFile, mime: "text/plain", owner: differentOwner)
+    check(rejectedStage == nil && stagedStore.captureDrafts.count == 1, "Another account cannot stage an original through the current workspace")
+    stagedStore.pause()
     audioWorkspace.pause()
     ordering.pause()
     store.pause()

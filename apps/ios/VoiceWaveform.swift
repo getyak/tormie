@@ -1,0 +1,281 @@
+import AVFoundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+private struct VoiceWaveformsEnabled: EnvironmentKey { static let defaultValue = false }
+private struct SharedVoiceJobsEnabled: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+  var voiceWaveformsEnabled: Bool {
+    get { self[VoiceWaveformsEnabled.self] }
+    set { self[VoiceWaveformsEnabled.self] = newValue }
+  }
+  var sharedVoiceJobsEnabled: Bool {
+    get { self[SharedVoiceJobsEnabled.self] }
+    set { self[SharedVoiceJobsEnabled.self] = newValue }
+  }
+}
+
+/// Each AVFoundation request reads bounded authenticated HTTP ranges. The
+/// synthetic asset URL never contains a bearer token or a service address.
+@MainActor final class AuthenticatedVoiceStream: NSObject, AVAssetResourceLoaderDelegate {
+  let client: ServiceClient
+  let source: ServiceAsset
+  let owner: WorkspaceIdentity
+  private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+  private var length: Int64?
+  init(client: ServiceClient, source: ServiceAsset, owner: WorkspaceIdentity) {
+    self.client = client; self.source = source; self.owner = owner
+  }
+  func playerItem() -> AVPlayerItem {
+    let url = URL(string: "tormie-audio://original/" + source.id)!
+    let asset = AVURLAsset(url: url)
+    asset.resourceLoader.setDelegate(self, queue: .main)
+    let item = AVPlayerItem(asset: asset)
+    item.preferredForwardBufferDuration = 5
+    return item
+  }
+  func cancel() { tasks.values.forEach { $0.cancel() }; tasks = [:] }
+  nonisolated func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+    shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
+    MainActor.assumeIsolated { load(request) }
+    return true
+  }
+  nonisolated func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+    didCancel request: AVAssetResourceLoadingRequest) {
+    MainActor.assumeIsolated { tasks.removeValue(forKey: ObjectIdentifier(request))?.cancel() }
+  }
+  private func load(_ request: AVAssetResourceLoadingRequest) {
+    let key = ObjectIdentifier(request)
+    tasks[key] = Task { [weak self] in
+      guard let self else { return }
+      defer { tasks.removeValue(forKey: key) }
+      do {
+        if length == nil { length = try await client.audioRange(asset: source, owner: owner, start: 0, end: 0).totalBytes }
+        try Task.checkCancellation()
+        guard let length else { throw WorkspaceError.invalidResponse }
+        if let info = request.contentInformationRequest {
+          info.contentLength = length
+          info.contentType = UTType(mimeType: source.mimeType ?? "audio/mp4")?.identifier
+          info.isByteRangeAccessSupported = true
+        }
+        if let data = request.dataRequest {
+          var offset = max(data.requestedOffset, data.currentOffset)
+          let requestedEnd = data.requestsAllDataToEndOfResource ? length : min(length, data.requestedOffset + Int64(data.requestedLength))
+          while offset < requestedEnd {
+            try Task.checkCancellation()
+            let end = min(requestedEnd - 1, offset + 131_071)
+            let part = try await client.audioRange(asset: source, owner: owner, start: offset, end: end)
+            try Task.checkCancellation()
+            guard !request.isCancelled, part.totalBytes == length else { throw CancellationError() }
+            data.respond(with: part.data); offset += Int64(part.data.count)
+          }
+        }
+        if !request.isCancelled { request.finishLoading() }
+      } catch {
+        if !request.isCancelled { request.finishLoading(with: error) }
+      }
+    }
+  }
+}
+
+actor VoiceWaveformCache {
+  static let shared = VoiceWaveformCache()
+  private var entries: [String: VoiceWaveform] = [:]
+  private var order: [String] = []
+  func value(key: String) -> VoiceWaveform? { entries[key] }
+  func put(_ value: VoiceWaveform, key: String) {
+    guard value.status == "complete" else { return }
+    order.removeAll { $0 == key }; order.append(key); entries[key] = value
+    while order.count > 96 { entries.removeValue(forKey: order.removeFirst()) }
+  }
+}
+
+struct VoiceWaveformSeek: UIViewRepresentable {
+  let waveform: VoiceWaveform?
+  let duration: Double
+  let position: Double
+  let start: Double
+  let end: Double
+  var advancing = false
+  var playbackTime: (() -> Double?)? = nil
+  var onPreview: (Double?) -> Void
+  var onCommit: (Double) -> Void
+  func makeUIView(context: Context) -> VoiceWaveformControl { VoiceWaveformControl() }
+  func updateUIView(_ view: VoiceWaveformControl, context: Context) {
+    view.configure(waveform: waveform, duration: duration, position: position, start: start, end: end,
+      advancing: advancing, playbackTime: playbackTime)
+    view.onPreview = onPreview; view.onCommit = onCommit
+  }
+  static func dismantleUIView(_ view: VoiceWaveformControl, coordinator: ()) { view.tearDown() }
+}
+
+/// The run loop retains this proxy, which never retains the control or player.
+@MainActor private final class VoicePlayheadTarget: NSObject {
+  weak var control: VoiceWaveformControl?
+  init(_ control: VoiceWaveformControl) { self.control = control }
+  @objc func step(_ link: CADisplayLink) {
+    guard let control else { link.invalidate(); return }
+    control.advancePlayhead()
+  }
+}
+
+/// The waveform owns horizontal intent only. Vertical pans fail before they
+/// recognize; ancestor paging and row actions wait for this local decision.
+final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
+  private var waveform: VoiceWaveform?
+  private var duration = 0.0
+  private var position = 0.0
+  private var start = 0.0
+  private var end = 0.0
+  private var pendingPosition: Double?
+  private let unplayed = CAShapeLayer()
+  private let played = CAShapeLayer()
+  private let playedMask = CALayer()
+  private let playhead = CALayer()
+  private var previousSize = CGSize.zero
+  private var pan: UIPanGestureRecognizer!
+  private var advancing = false
+  private var playbackTime: (() -> Double?)?
+  private var displayLink: CADisplayLink?
+  var onPreview: ((Double?) -> Void)?
+  var onCommit: ((Double) -> Void)?
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isAccessibilityElement = true; accessibilityTraits = [.adjustable]
+    accessibilityLabel = "Playback position"; accessibilityIdentifier = "voice-seek"
+    isOpaque = false
+    layer.addSublayer(unplayed); layer.addSublayer(played); played.mask = playedMask
+    layer.addSublayer(playhead); playhead.cornerRadius = 1
+    pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
+    pan.delegate = self; addGestureRecognizer(pan)
+    let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+    tap.require(toFail: pan); tap.delegate = self; addGestureRecognizer(tap)
+    addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
+    registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: VoiceWaveformControl, _: UITraitCollection) in view.rebuild() }
+  }
+  required init?(coder: NSCoder) { nil }
+  func configure(waveform: VoiceWaveform?, duration: Double, position: Double, start: Double, end: Double,
+    advancing: Bool, playbackTime: (() -> Double?)?) {
+    let changed = self.waveform != waveform || self.start != start || self.end != end
+    self.waveform = waveform; self.duration = duration; self.position = position; self.start = start; self.end = end
+    self.advancing = advancing; self.playbackTime = playbackTime
+    if advancing, let seconds = playbackTime?(), seconds.isFinite { self.position = min(duration, max(0, seconds)) }
+    isUserInteractionEnabled = duration > 0
+    if changed { rebuild() }
+    updatePosition()
+    reconcilePlayheadUpdates()
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if previousSize != bounds.size { previousSize = bounds.size; rebuild() }
+    updatePosition()
+    reconcilePlayheadUpdates()
+  }
+  override func didMoveToWindow() { super.didMoveToWindow(); reconcilePlayheadUpdates() }
+  override func didMoveToSuperview() { super.didMoveToSuperview(); reconcilePlayheadUpdates() }
+  func tearDown() { advancing = false; playbackTime = nil; stopPlayheadUpdates() }
+  private var canAdvancePlayhead: Bool {
+    guard advancing, pendingPosition == nil, duration > 0, let window,
+      window.windowScene?.activationState == .foregroundActive,
+      bounds.width > 0, bounds.height > 0, convert(bounds, to: window).intersects(window.bounds) else { return false }
+    var ancestor: UIView? = self
+    while let view = ancestor {
+      if view.isHidden || view.alpha <= 0.001 { return false }
+      ancestor = view.superview
+    }
+    return true
+  }
+  private func reconcilePlayheadUpdates() {
+    guard canAdvancePlayhead else { stopPlayheadUpdates(); return }
+    guard displayLink == nil else { return }
+    let link = CADisplayLink(target: VoicePlayheadTarget(self), selector: #selector(VoicePlayheadTarget.step(_:)))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+    displayLink = link; link.add(to: .main, forMode: .common)
+  }
+  private func stopPlayheadUpdates() {
+    displayLink?.invalidate(); displayLink = nil
+  }
+  fileprivate func advancePlayhead() {
+    guard canAdvancePlayhead, let seconds = playbackTime?(), seconds.isFinite else { stopPlayheadUpdates(); return }
+    position = min(duration, max(0, seconds))
+    updatePosition(updatesAccessibility: false)
+  }
+  private func rebuild() {
+    let path = UIBezierPath()
+    let peaks = waveform?.status == "complete" ? waveform?.peaks ?? [] : []
+    if !peaks.isEmpty {
+      let step = bounds.width / CGFloat(peaks.count)
+      for (index, amplitude) in peaks.enumerated() {
+        let height = max(1, CGFloat(amplitude) * 22)
+        path.append(UIBezierPath(roundedRect: CGRect(x: CGFloat(index) * step, y: (bounds.height - height) / 2,
+          width: max(0.5, min(2, step * 0.65)), height: height), cornerRadius: 1))
+      }
+    } else {
+      // An unavailable envelope has one honest position track, never fake peaks.
+      path.append(UIBezierPath(roundedRect: CGRect(x: 0, y: bounds.midY - 1, width: bounds.width, height: 2), cornerRadius: 1))
+    }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    unplayed.path = path.cgPath; played.path = path.cgPath
+    unplayed.fillColor = UIColor.secondaryLabel.withAlphaComponent(0.35).cgColor
+    played.fillColor = UIColor(red: 0.22, green: 0.35, blue: 0.29, alpha: 1).resolvedColor(with: traitCollection).cgColor
+    playedMask.backgroundColor = UIColor.black.cgColor
+    playhead.backgroundColor = UIColor.label.cgColor
+    CATransaction.commit()
+  }
+  private func updatePosition(updatesAccessibility: Bool = true) {
+    let value = pendingPosition ?? position
+    let fraction = end > start ? min(1, max(0, (value - start) / (end - start))) : 0
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    playedMask.frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height)
+    playhead.frame = CGRect(x: max(0, min(bounds.width - 2, bounds.width * fraction - 1)), y: bounds.midY - 12, width: 2, height: 24)
+    CATransaction.commit()
+    if updatesAccessibility { accessibilityValue = "\(Int(value)) of \(Int(duration)) seconds" }
+  }
+  private func seconds(at point: CGPoint) -> Double {
+    start + min(1, max(0, Double(point.x / max(1, bounds.width)))) * max(0, end - start)
+  }
+  @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+    guard gesture.state == .ended else { return }
+    becomeFirstResponder(); onCommit?(seconds(at: gesture.location(in: self)))
+  }
+  @objc private func hovered(_ gesture: UIHoverGestureRecognizer) {
+    switch gesture.state {
+    case .began, .changed: pendingPosition = seconds(at: gesture.location(in: self)); onPreview?(pendingPosition)
+    default: pendingPosition = nil; onPreview?(nil)
+    }
+    updatePosition()
+    reconcilePlayheadUpdates()
+  }
+  @objc private func drag(_ gesture: UIPanGestureRecognizer) {
+    switch gesture.state {
+    case .began, .changed:
+      pendingPosition = seconds(at: gesture.location(in: self)); updatePosition(); onPreview?(pendingPosition)
+      reconcilePlayheadUpdates()
+    case .ended:
+      let value = seconds(at: gesture.location(in: self)); pendingPosition = nil; onPreview?(nil); onCommit?(value)
+      reconcilePlayheadUpdates()
+    case .cancelled, .failed:
+      pendingPosition = nil; updatePosition(); onPreview?(nil)
+      reconcilePlayheadUpdates()
+    default: break
+    }
+  }
+  override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard gestureRecognizer === pan else { return duration > 0 }
+    let velocity = pan.velocity(in: self)
+    return duration > 0 && abs(velocity.x) > abs(velocity.y) * 1.15
+  }
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+    guard gestureRecognizer === pan, other is UIPanGestureRecognizer, let view = other.view else { return false }
+    return isDescendant(of: view) && view !== self
+  }
+  override func accessibilityIncrement() { onCommit?(min(duration, position + 5)) }
+  override func accessibilityDecrement() { onCommit?(max(0, position - 5)) }
+  override var canBecomeFirstResponder: Bool { true }
+  override var keyCommands: [UIKeyCommand]? {
+    [UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: [], action: #selector(backward)),
+     UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: [], action: #selector(forward))]
+  }
+  @objc private func backward() { accessibilityDecrement() }
+  @objc private func forward() { accessibilityIncrement() }
+}

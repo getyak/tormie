@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {handleAccountAPI} from '../account-api.mjs';
+const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+function fixture(){const store={},calls=[];const account={epoch:7,store,session:{user:{id,email:'synthetic@example.test'}},current(epoch,s){return epoch===this.epoch&&s===this.store;},async signedInRequest(path,options,epoch){calls.push({path,options,epoch});return {synthetic:true};}};return {account,store,epoch:7,calls};}
+test('allowlisted common account routes retain exact payload, receipt and pinned epoch',async()=>{
+ const f=fixture(),body={text:'  Exact\n',sources:[{record_id:id,version:3,quote:'  Original\n'}],request_ai:false};
+ assert.deepEqual(await handleAccountAPI({...f,path:'/messages',method:'POST',body,headers:{'idempotency-key':'fixed-request'}}),{synthetic:true});
+ assert.deepEqual(f.calls[0],{path:'messages',options:{method:'POST',body,receipt:'fixed-request',chatTools:false},epoch:7});
+ for(const path of ['/agents','/agents/tormie/space','/agents/tormie/tasks/'+id+'/runs','/records/'+id,'/onboarding','/auth/session','/config'])await handleAccountAPI({...f,path,method:'GET'});
+});
+test('shared conversation and explicit per-Agent note policy cross the pinned Mac bridge',async()=>{
+ const f=fixture();await handleAccountAPI({...f,path:'/conversation-agents',method:'GET'});await handleAccountAPI({...f,path:'/conversation',method:'GET'});
+ await handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'GET'});
+ await handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'PATCH',body:{expected_generation:1,enabled:true,tools:['tormie_eval'],scope:{kind:'selected',refs:[]}},headers:{'idempotency-key':'synthetic-policy'}});
+ assert.equal(f.calls[0].path,'conversation-agents');assert.equal(f.calls[1].path,'conversation');assert.equal(f.calls[3].options.receipt,'synthetic-policy');
+ await assert.rejects(handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'POST',body:{}}));
+});
+test('adapter rejects traversal, authority overrides, auth/token administration and invalid methods before dispatch',async()=>{
+ const f=fixture();for(const path of ['https://evil.test/messages','//evil.test/messages','/records/../tokens','/records/%2e%2e/tokens','/tokens','/auth/refresh','/auth/exchange','/messages?owner='+id,'/messages?access_token=secret','/messages?limit=1&limit=2','/messages#x'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+ await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'PUT',body:{}}));
+ await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'POST',body:{},headers:{authorization:'Bearer caller'}}));
+ await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'POST',body:{user_id:id}}));
+ assert.equal(f.calls.length,0);
+});
+test('stale epoch/store and late account results are denied',async()=>{
+ const f=fixture();await assert.rejects(handleAccountAPI({...f,epoch:6,path:'/messages',method:'GET'}));
+ f.account.signedInRequest=async()=>{f.account.epoch++;return {text:'old result'};};
+ await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'GET'}));
+});
+test('binary originals keep bytes and safe headers and enforce explicit size bounds',async()=>{
+ const f=fixture(),body=Buffer.from([0,255,10]);
+ await handleAccountAPI({...f,path:'/assets',method:'POST',body,headers:{'content-type':'image/png','x-filename':encodeURIComponent('原图.png'),'x-content-sha256':'a'.repeat(64)}});
+ assert.deepEqual(f.calls[0].options.body,body);assert.equal(f.calls[0].options.contentType,'image/png');assert.equal(f.calls[0].options.filename,encodeURIComponent('原图.png'));
+ await handleAccountAPI({...f,path:'/assets/'+id,method:'GET'});assert.equal(f.calls[1].options.binary,true);
+ await assert.rejects(handleAccountAPI({...f,path:'/assets',method:'POST',body:Buffer.alloc(32*1024*1024+1)}));
+});
+test('explicit Agent connection routes allow only scoped operations and owned-service authorization handoffs',async()=>{
+ const f=fixture();f.account.origin='https://synthetic.tormie.test';
+ for(const [path,method] of [['/agents/tormie/connection-presets','GET'],['/agents/'+id+'/connections','GET'],['/agents/tormie/connections','POST'],['/agents/tormie/connections/'+id,'DELETE'],['/agents/tormie/connections/'+id+'/policy','PUT'],['/agents/tormie/connections/'+id+'/connect','POST'],['/agents/tormie/connections/'+id+'/call','POST']])await handleAccountAPI({...f,path,method,body:method==='GET'?undefined:{}});
+ const path='/agents/tormie/connections/'+id+'/connect',url=f.account.origin+'/api/v1/connections/oauth/start?state='+'a'.repeat(43);
+ f.account.signedInRequest=async()=>({authorization_url:url});assert.equal((await handleAccountAPI({...f,path,method:'POST',body:{}})).authorization_url,url);
+ for(const url of ['https://evil.test/start?token=x',f.account.origin+'/api/v1/connections/oauth/start?state='+'a'.repeat(43)+'&token=secret']){f.account.signedInRequest=async()=>({authorization_url:url});await assert.rejects(handleAccountAPI({...f,path,method:'POST',body:{}}));}
+});
+test('all query bytes are validated and valid embedded question marks forward canonically',async()=>{
+ const f=fixture();for(const path of ['/records?q=a?x&owner=other&limit=1&limit=2','/records?q=a?x&limit=1&limit=2'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+ assert.equal(f.calls.length,0);await handleAccountAPI({...f,path:'/records?q=a?x&limit=1',method:'GET'});assert.equal(f.calls[0].path,'records?q=a%3Fx&limit=1');
+});
+test('raw transcription supports codec MIME and preserves bounded original audio bytes',async()=>{
+ const f=fixture(),body=Buffer.from([0,1,255]);await handleAccountAPI({...f,path:'/voice/transcribe',method:'POST',body,headers:{'content-type':'audio/webm;codecs=opus','x-filename':'synthetic.webm'}});
+ assert.deepEqual(f.calls[0].options.body,body);assert.equal(f.calls[0].options.contentType,'audio/webm');
+ await handleAccountAPI({...f,path:'/voice/transcribe',method:'POST',body:{asset_id:id}});assert.deepEqual(f.calls[1].options.body,{asset_id:id});
+});
+test('link completion forces same-session identity metadata refresh',async()=>{
+ const f=fixture();let verified=0;f.account.verifySession=async(epoch,force)=>{assert.equal(epoch,7);assert.equal(force,true);verified++;};f.account.signedInRequest=async()=>({user:{id,email:'synthetic@example.test',providers:['email','google']},session:{expires_at:new Date(Date.now()+86400000).toISOString()}});
+ await handleAccountAPI({...f,path:'/auth/link/native/complete',method:'POST',body:{code:'a'.repeat(43)}});assert.equal(verified,1);
+});
+test('shared voice job admission and waveform views stay JSON and owner pinned',async()=>{
+ const f=fixture();await handleAccountAPI({...f,path:'/records/'+id+'/transcription',method:'POST',body:{expected_version:3},headers:{'idempotency-key':'stable-job'}});
+ await handleAccountAPI({...f,path:'/records/'+id+'/transcription',method:'GET'});
+ await handleAccountAPI({...f,path:'/assets/'+id+'/waveform?start=10&end=30',method:'GET'});
+ assert.equal(f.calls[0].options.receipt,'stable-job');assert.equal(f.calls[2].options.binary,undefined);
+ for(const query of ['start=-1&end=20','start=20&end=10','start=0&end=Infinity'])await assert.rejects(handleAccountAPI({...f,path:'/assets/'+id+'/waveform?'+query,method:'GET'}));
+});
+
+test('Trash listing and exact-cycle restoration cross only the pinned account boundary',async()=>{const f=fixture();await handleAccountAPI({...f,path:'/records/trash?limit=60&cursor=opaque',method:'GET'});await handleAccountAPI({...f,path:'/records/'+id+'/restore',method:'POST',body:{expected_deleted_at:'2026-11-11T00:00:00.000Z'},headers:{'Idempotency-Key':'restore-cycle'}});assert.equal(f.calls[0].path,'records/trash?limit=60&cursor=opaque');assert.equal(f.calls[1].options.receipt,'restore-cycle');assert.equal(f.calls[1].options.body.expected_deleted_at,'2026-11-11T00:00:00.000Z');await assert.rejects(handleAccountAPI({...f,epoch:6,path:'/records/trash',method:'GET'}));});
+test('native conversation workspace can inspect exact card context, archive and recover account work', async()=>{
+ const f=fixture();
+ for(const [path,method] of [
+  ['/conversations?view=workspace&activity=attention&archived=false','GET'],
+  ['/conversations/card-context?record_id='+id+'&version=1&coordinate=original_text&space_version=0','GET'],
+  ['/conversations/'+id,'GET'],['/conversations/'+id,'PATCH'],['/conversations/'+id+'/context','PATCH'],
+  ['/messages/'+id+'/inspection','GET'],['/messages/'+id+'/memory','GET'],['/record-work?record_ids='+id,'GET']
+ ])await handleAccountAPI({...f,path,method});
+ assert.equal(f.calls.length,8);
+});
+test('unified setup supports exact Skill versions, bounded resource reads and explicit migration routes',async()=>{
+ const f=fixture();
+ for(const [path,method] of [['/skills/'+id+'?version=2','GET'],['/skills/'+id+'/read','POST'],['/capability-migrations','GET'],['/capability-migrations/skills','POST'],['/capability-migrations/links','POST']])await handleAccountAPI({...f,path,method,...(method==='POST'?{body:{}}:{})});
+ assert.equal(f.calls.length,5);
+ for(const path of ['/messages?version=2','/skills/'+id+'?version=0','/skills/'+id+'?version=1&version=2','/capability-migrations/commands'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+});

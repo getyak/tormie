@@ -1,0 +1,246 @@
+{
+  "schema_version": "mori.dsh-business-sources.v0",
+  "checked_at": "2026-10-30",
+  "scope": "business boundary research; no source implementation audit claimed",
+  "sources": [
+    {
+      "id": "M1",
+      "kind": "local_design_proposal",
+      "path": "../../mori-research-v2/REPORT.md",
+      "sha256": "59e472302adf874997af63340c26b70a37fc8fc4119f871c59b751101bfc9839",
+      "read": "full",
+      "supports": "Mori recommended domain boundaries and v2 invariants",
+      "does_not_prove": "implemented, deployed or runtime verified behavior"
+    },
+    {
+      "id": "M2",
+      "kind": "local_design_proposal",
+      "path": "../../mori-research-v2/ARCHITECTURE-v2.md",
+      "sha256": "8055b1368999131ee140b8e202a9f32785f872afb311ef5d4be37004db414827",
+      "read": "full",
+      "supports": "Mori recommended domain boundaries and v2 invariants",
+      "does_not_prove": "implemented, deployed or runtime verified behavior"
+    },
+    {
+      "id": "M3",
+      "kind": "local_design_proposal",
+      "path": "../../mori-research-v2/CACHE-SPEC.md",
+      "sha256": "b0a86f542288d1a68beaad04edf72060b49b73ae02ef68c4f634c8059758e188",
+      "read": "full",
+      "supports": "Mori recommended domain boundaries and v2 invariants",
+      "does_not_prove": "implemented, deployed or runtime verified behavior"
+    },
+    {
+      "id": "M4",
+      "kind": "local_design_proposal",
+      "path": "../../mori-research-v2/contracts-v2.json",
+      "sha256": "40195750baaaa1a403cb6ecd6f87fda7f26082afcc75910e4811cb70724ef101",
+      "read": "full",
+      "supports": "Mori recommended domain boundaries and v2 invariants",
+      "does_not_prove": "implemented, deployed or runtime verified behavior"
+    },
+    {
+      "id": "D1",
+      "kind": "repository_ADR",
+      "path": "historical-local-source:cfd223770f8c90b9",
+      "sha256": "295edfec6f91dc4529a3be7796ca4a4a337d136d21210cf7ab3787a7da75828e",
+      "commit": "243e7c537d23eaf0536e1b51b73e4435fb166224",
+      "branch": "codex/design-core-input-refinement",
+      "url": "https://github.com/getyak/daypage/blob/243e7c537d23eaf0536e1b51b73e4435fb166224/docs/architecture/decisions/ADR-0014-deepseek-harness-host-adapter.md",
+      "read": "full_read_only",
+      "supports": "development host boundary",
+      "does_not_prove": "current implementation or production verification"
+    },
+    {
+      "id": "D2",
+      "kind": "repository_ADR",
+      "path": "historical-local-source:59c0f7f5d03a99f3",
+      "sha256": "22ce109f98dbb184215fa14799b9dd2fe5c84b70484811b0857031c3aaab1f7a",
+      "commit": "243e7c537d23eaf0536e1b51b73e4435fb166224",
+      "branch": "codex/design-core-input-refinement",
+      "url": "https://github.com/getyak/daypage/blob/243e7c537d23eaf0536e1b51b73e4435fb166224/docs/architecture/decisions/ADR-0018-backend-first-agent-data-plane.md",
+      "read": "full_read_only",
+      "supports": "backend authoritative derived data plane with local-first capture",
+      "does_not_prove": "current implementation or production verification"
+    },
+    {
+      "id": "S1",
+      "kind": "official_DSH_safety",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/SAFETY.md",
+      "checked_at": "2026-10-30",
+      "read": "official_page",
+      "supports": [
+        "experimental developer preview",
+        "no security audit",
+        "not sole security control"
+      ],
+      "does_not_prove": "a specifically designed isolated worker cannot be used safely in a synthetic PoC"
+    },
+    {
+      "id": "P1",
+      "kind": "official_provider_documentation",
+      "url": "https://api-docs.deepseek.com/guides/thinking_mode/",
+      "checked_at": "2026-10-30",
+      "read": "parameters and tool continuation rules",
+      "supports": [
+        "thinking with tools must pass reasoning_content for all previous turns",
+        "no-tools previous reasoning ignored"
+      ],
+      "does_not_prove": "correctness of a particular adapter or permission to retain user data"
+    },
+    {
+      "id": "P2",
+      "kind": "official_provider_documentation",
+      "url": "https://api-docs.deepseek.com/api/create-response/",
+      "checked_at": "2026-10-30",
+      "read": "API stateless description and input schema",
+      "supports": [
+        "responses/conversations not stored as session resources",
+        "client supplies complete input history"
+      ],
+      "does_not_prove": "zero retention, zero cache, deletion of provider copies"
+    },
+    {
+      "id": "P3",
+      "kind": "official_provider_documentation",
+      "url": "https://api-docs.deepseek.com/guides/responses_api/",
+      "checked_at": "2026-10-30",
+      "read": "compatibility table",
+      "supports": [
+        "previous_response_id/conversation/background unsupported",
+        "max_tool_calls ignored",
+        "parallel_tool_calls always enabled",
+        "prompt_cache_key/prompt_cache_retention unsupported",
+        "encrypted_content unsupported"
+      ],
+      "does_not_prove": "application budgets and parallel dispatch are enforced"
+    },
+    {
+      "id": "P4",
+      "kind": "official_provider_documentation",
+      "url": "https://api-docs.deepseek.com/guides/kv_cache/",
+      "checked_at": "2026-10-30",
+      "read": "default-on caching and clearing notes",
+      "supports": [
+        "automatic disk cache",
+        "best effort hit",
+        "unused cache usually clears over hours/days"
+      ],
+      "does_not_prove": [
+        "zero retention SLA",
+        "per-tenant isolation guarantees for a multi-tenant Mori key",
+        "user-triggered immediate purge"
+      ]
+    },
+    {
+      "id": "X1",
+      "kind": "same_run_source_research_cross_reference",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/bundle/sdk-minimal/cordis.patch.yml#L17-L24",
+      "checked_at": "2026-10-30",
+      "verification": "reported by source-research agent; this business review did not reread implementation",
+      "supports": [
+        "sdk-minimal enables session-log-deepseek by default"
+      ],
+      "does_not_prove": "product minimal composition has removed it"
+    },
+    {
+      "id": "X2",
+      "kind": "same_run_source_research_cross_reference",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/api/remote-access/README.md#L42",
+      "checked_at": "2026-10-30",
+      "verification": "reported by source-research agent; exact source details in source report",
+      "supports": [
+        "attachment grant can expose complete attachment store"
+      ],
+      "does_not_prove": "runtime session ID supplies tenant isolation"
+    },
+    {
+      "id": "X3",
+      "kind": "same_run_source_research_cross_reference",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/docs/architecture.md#L41-L47",
+      "checked_at": "2026-10-30",
+      "verification": "reported by source-research agent; official subprocess SDK path",
+      "supports": [
+        "SDK may communicate with a full runtime in separate stdio JSONRPC process"
+      ],
+      "does_not_prove": "separate process without network/storage controls is a secure product boundary"
+    },
+    {
+      "id": "X4",
+      "kind": "same_run_source_research_cross_reference",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-log-deepseek/README.md#L28-L51",
+      "checked_at": "2026-10-30",
+      "verification": "Exact path/line reported by /root/dsh_source_research; not independently reread in this business subtask",
+      "supports": [
+        "raw canonical session suffix sent separately from compacted model input",
+        "reenabling may backfill disabled-period events"
+      ],
+      "does_not_prove": "a minimal product composition has passed runtime negative tests"
+    },
+    {
+      "id": "X5",
+      "kind": "same_run_source_research_cross_reference",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/session/session-log-deepseek/src/index.ts#L81-L113",
+      "checked_at": "2026-10-30",
+      "verification": "Exact path/line reported by /root/dsh_source_research; not independently reread in this business subtask",
+      "supports": [
+        "event.data serialized without business redaction; further raw snapshot suffix path at L184-L210"
+      ],
+      "does_not_prove": "a minimal product composition has passed runtime negative tests"
+    },
+    {
+      "id": "X6",
+      "kind": "same_run_source_research_cross_reference",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/adapter.ts#L118-L165",
+      "checked_at": "2026-10-30",
+      "verification": "Exact path/line reported by /root/dsh_source_research; not independently reread in this business subtask",
+      "supports": [
+        "default DSH provider posts Messages protocol",
+        "extension payload merges into request payload"
+      ],
+      "does_not_prove": "a minimal product composition has passed runtime negative tests"
+    },
+    {
+      "id": "X7",
+      "kind": "same_run_source_research_cross_reference",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/sdk/server/src/server.ts#L154-L169",
+      "checked_at": "2026-10-30",
+      "verification": "Exact path/line reported by /root/dsh_source_research; not independently reread in this business subtask",
+      "supports": [
+        "runtime-wide session events forwarded by SDK server stream"
+      ],
+      "does_not_prove": "a minimal product composition has passed runtime negative tests"
+    },
+    {
+      "id": "X8",
+      "kind": "same_run_source_research_cross_reference",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/bundle/sdk-minimal/README.md#L10-L12",
+      "checked_at": "2026-10-30",
+      "verification": "Exact file/line reported by /root/dsh_source_research; not independently reread in business subtask",
+      "supports": [
+        "small coding-agent preset",
+        "danger-full-access",
+        "uncompressed JSONL"
+      ],
+      "does_not_prove": "business exactly-once execution or encrypted session storage"
+    },
+    {
+      "id": "X9",
+      "kind": "same_run_source_research_cross_reference",
+      "url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/bundle/sdk-minimal/README.md#L41",
+      "checked_at": "2026-10-30",
+      "verification": "Exact file/line reported by /root/dsh_source_research; not independently reread in business subtask",
+      "supports": [
+        "semantic checkpoints before model/tool/step",
+        "unflushed final response not guaranteed on forced termination"
+      ],
+      "does_not_prove": "business exactly-once execution or encrypted session storage"
+    }
+  ],
+  "open_questions": [
+    "Exact minimal embedding and protocol mapping must be confirmed by same-run source report and later wire-level PoC.",
+    "Provider data retention, deletion request handling and multi-tenant cache isolation guarantees require evidence beyond API statelessness.",
+    "Actual DayPage runtime behavior is outside this read-only ADR review.",
+    "Future PoC quality/latency/cost/maintenance thresholds must be registered before running comparative tests."
+  ]
+}

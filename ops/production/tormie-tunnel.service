@@ -1,0 +1,24 @@
+[Unit]
+Description=Tormie production HTTPS tunnel
+After=network-online.target tormie.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tormie
+Group=tormie
+LoadCredential=tunnel-token:/etc/tormie/tunnel.token
+ExecStart=/opt/tormie/runtime/cloudflared-2026.11.0 tunnel --no-autoupdate --metrics 127.0.0.1:18484 run --token-file %d/tunnel-token
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+CapabilityBoundingSet=
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

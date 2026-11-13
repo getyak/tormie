@@ -23,6 +23,42 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         path = parsed.path
+        if self.headers.get("Authorization") in ["Bearer synthetic-agent-sync", "Bearer synthetic-agent-sync-legacy"]:
+            legacy = self.headers.get("Authorization").endswith("legacy")
+            primary = dict(MESSAGE, id="primary-chat", conversation_id="primary-conversation", text="Synthetic primary reply.")
+            foreign = dict(MESSAGE, id="custom-agent-reply", conversation_id="custom-conversation", text="Synthetic other-agent task reply.")
+            if path == "/api/v1/messages":
+                return self.reply(200, {"messages": [], "next_cursor": None} if legacy else {
+                    "conversation_id": "primary-conversation", "messages": [primary], "next_cursor": None})
+            if path == "/api/v1/sync":
+                cursor = parse_qs(parsed.query).get("cursor", ["0"])[0]
+                return self.reply(200, {"changes": [] if cursor != "0" else [
+                    {"seq": 1, "entity": "message", "id": foreign["id"], "operation": "upsert", "data": foreign}],
+                    "cursor": "1", "has_more": False})
+        if path.startswith("/api/v1/transport/"):
+            # Only this route uses keep-alive. Existing preview fixtures retain
+            # their deliberate HTTP/1.0 EOF framing.
+            self.protocol_version = "HTTP/1.1"
+            self.close_connection = False
+            if path.endswith("slow"):
+                time.sleep(0.3)
+            data = json.dumps({"connection": self.client_address[1],
+                "authorization": self.headers.get("Authorization", ""),
+                "owner": self.headers.get("X-Tormie-User-ID", ""),
+                "cookie": self.headers.get("Cookie", "")}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Set-Cookie", "tormie_session=synthetic-cookie-must-not-replay; Path=/")
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+        self.protocol_version = "HTTP/1.0"
+        self.close_connection = True
         if path == "/api/v1/config":
             return self.reply(200, {"auth": {"mode": "server", "providers": {"email": True, "google": False, "apple": False}}, "capabilities": {"ai": False, "voice": False, "sync": True}})
         if path == "/api/v1/sync" and self.headers.get("Authorization") == "Bearer synthetic-ordering":
@@ -114,8 +150,33 @@ class Handler(BaseHTTPRequestHandler):
                 id="22222222-2222-4222-8222-222222222222", text="Synthetic latest original"), "versions": []})
         if path.startswith("/api/v1/records/"):
             return self.reply(200, {"record": RECORD, "versions": [{"version": 1, "text": "Earlier synthetic original."}]})
+        if path == "/api/v1/prefetch-stats":
+            return self.reply(200, getattr(self.server, "prefetch_counts", {}))
         if path == "/api/v1/records":
             query = parse_qs(parsed.query)
+            cursor = query.get("cursor", [""])[0]
+            if cursor in ["prefetch-success", "prefetch-failure", "prefetch-slow"]:
+                if not hasattr(self.server, "prefetch_counts"):
+                    self.server.prefetch_counts = {}
+                counts = self.server.prefetch_counts
+                counts[cursor] = counts.get(cursor, 0) + 1
+                if cursor == "prefetch-slow":
+                    time.sleep(0.2)
+                if cursor == "prefetch-failure" and counts[cursor] == 1:
+                    return self.reply(503, {"error": {"code": "unavailable", "message": "Synthetic page unavailable."}})
+                if query.get("limit") != ["30"]:
+                    return self.reply(422, {"error": {"code": "invalid", "message": "Expected thirty records."}})
+                records = [dict(RECORD, id=f"prefetch-{i}", text=f"Synthetic prefetched {i}") for i in range(60, 90)]
+                try:
+                    return self.reply(200, {"records": records, "total": 120, "next_cursor": "prefetch-done"})
+                except (BrokenPipeError, ConnectionResetError):
+                    # Only this delayed synthetic route deliberately exercises
+                    # a client that cancels before the response is written.
+                    if cursor != "prefetch-slow":
+                        raise
+                    return
+            if query.get("q") == ["synthetic-page-size"]:
+                return self.reply(200, {"records": [dict(RECORD, text=query.get("limit", ["missing"])[0])], "total": 61, "next_cursor": None})
             if query.get("q") == ["空 白 & ?"] and query.get("cursor") == ["next+cursor"]:
                 return self.reply(200, {"records": [RECORD], "total": 61, "next_cursor": None})
             return self.reply(200, {"records": [RECORD], "total": 61, "next_cursor": "next+cursor"})
@@ -148,12 +209,12 @@ class Handler(BaseHTTPRequestHandler):
             if expected_layer == "derived_transcript":
                 if meta["transcript"].get("derived") is not True or meta["transcript"].get("original_asset_id") != value.get("assets", [{}])[0].get("id"):
                     return self.reply(422, {"error": {"code": "invalid_transcript", "message": "Derived transcript must retain its original audio asset."}})
-            return self.reply(200, {"record": dict(RECORD, meta=meta, assets=value.get("assets", []), kind=value.get("kind", "text")), "feedback": {"status": "not_requested", "text": None}})
+            return self.reply(200, {"record": dict(RECORD, id=value["id"], meta=meta, assets=value.get("assets", []), kind=value.get("kind", "text")), "feedback": {"status": "not_requested", "text": None}})
         if path == "/api/v1/messages":
             refs = value.get("sources", [])
-            if refs != MESSAGE["sources"] or value.get("request_ai") is not False:
+            if refs != MESSAGE["sources"] or value.get("request_ai") is not False or self.headers.get("Idempotency-Key", "").lower() != value.get("id", "missing").lower():
                 return self.reply(422, {"error": {"code": "invalid", "message": "Exact source snapshot or AI choice changed."}})
-            return self.reply(200, {"message": MESSAGE, "run": {"id": "run-1", "status": "not_requested"}})
+            return self.reply(200, {"message": dict(MESSAGE, id=value["id"], role="user", text=value.get("text", "")), "run": {"id": "run-1", "status": "not_requested"}})
         return self.reply(404, {"error": {"code": "not_found", "message": "Not found."}})
 print("Native HTTP fixture: imports ready; binding loopback.", file=sys.stderr, flush=True)
 server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)

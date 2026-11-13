@@ -8,7 +8,11 @@ Tormie is an English-first product being designed for quick, voice-first capture
 
 Tormie now has a real shared service, a live Web client, a SwiftUI iOS client, CLI, scoped MCP and a bounded AI harness. The owner-private [running service](https://smile-m4-minimac-mini.tail25e61f.ts.net:18443/) uses the selected Mac mini and one account-scoped API. The supplied flomo archive has been imported and reconciled. See the [delivery and acceptance record](docs/delivery-2026-10-30.md) for actual checks and remaining gates.
 
-The public domain **tormie.com** remains registered without a public application deployment. Email/password login is active. Google and Apple are configured on the private service; owner linking and repeat Web sign-in were verified against the same account. Public Google availability, separate Apple private-relay cases and physical native sign-in remain unverified. A paper companion is the current visual implementation.
+The public [Tormie website](https://tormie.com/) presents the product and accepts TestFlight applications. The application service remains owner-private. Email/password login is active. Google and Apple are configured on the private service; owner linking and repeat Web sign-in were verified against the same account. Public Google availability, separate Apple private-relay cases and physical native sign-in remain unverified. A paper companion is the current visual implementation.
+
+## Public website
+
+The independent [official website source](apps/website/README.md) presents Tormie’s TestFlight stage with an interactive paper-world demonstration and an early-access application. It has its own Cloudflare Worker and application database; it does not expose the private application service or change TestFlight distribution. Actual public domain and deployment acceptance are recorded in [the website launch record](docs/website-2026-11-07.md). The later [iPhone presentation](docs/website-iphone-2026-11-07.md) records its motion and responsive acceptance.
 
 ## Working principles
 
@@ -25,9 +29,17 @@ The public domain **tormie.com** remains registered without a public application
 | [GitHub](https://github.com/getyak/tormie) | Product source and implementation review |
 | [Linear](https://linear.app/getyak/project/tormie-2be70138d87b) | Planned work and delivery status |
 | [Notion](https://app.notion.com/p/408a444a6c00817bbc4feb82b1dcd9d6?pvs=204) | Project knowledge and decisions |
-| [tormie.com](https://tormie.com) | Registered product domain; no application deployment is claimed |
+| [tormie.com](https://tormie.com) | Public product website and TestFlight application |
 
 Start with the [product baseline](docs/product.md), [decision record](docs/decisions.md), [design system](DESIGN.md) and [repository map](docs/structure.md). [AGENTS.md](AGENTS.md) is the shared working guidance; [CLAUDE.md](CLAUDE.md) is the Claude entry point.
+
+The [November 7 source integration](docs/source-sync-2026-11-07.md) records recovered onboarding, reviewed chat tools and tag navigation, fresh combined-source checks, and separate deployment limits.
+
+The [November 8 archive review](docs/untracked-archive-review-2026-11-08.md) records selected project-history recovery and publication provenance for the [research library](research/2026-10-30-agent-memory/README.md). The separate [native gesture correction](docs/reference-paging-direction-2026-11-08.md) documents leftward conversation paging, rightward Reference and the remaining UI acceptance gates.
+
+The [iOS system-capture research](docs/research/2026-11-04-ios-system-capture.md) and [proposed experience](docs/superpowers/specs/2026-11-04-ios-system-capture-design.md) explore faster capture, quiet notifications and recording Live Activities. They are design proposals, not shipped integrations.
+
+The [system-capture implementation record](docs/ios-system-capture-2026-11-04.md) describes the later branch implementation, extension packaging and bounded verification. System/device acceptance and distribution are recorded separately.
 
 ## Development
 
@@ -39,7 +51,9 @@ npx playwright install chromium
 npm run dev
 ```
 
-Open [the local service](http://127.0.0.1:4173) and [brand specimen](http://127.0.0.1:4173/brand/). Configure server-only keys using [.env.example](.env.example). Startup generates the specimen outside Git from [the portable specimen source](scripts/render-brand.mjs) and [shared tokens](design/tokens.css). The earlier synthetic browser exploration remains available only with `?demo=1`; the native equivalent uses `-demo`.
+Open [Web](http://127.0.0.1:4173). Normal startup redirects to the canonical shared HTTPS workspace used by the native clients, retaining its browser cookie and registered OAuth flows. It does not create another account database. `TORMIE_SHARED_SERVICE_URL` can select another explicit HTTPS service origin.
+
+Use `TORMIE_LOCAL_SERVICE=1 npm run dev` only for an independent development service; a configured `TORMIE_PUBLIC_URL` also selects authoritative service mode. Existing local data is preserved and stays separate. Server-only keys use [.env.example](.env.example). In isolated service mode the [brand specimen](http://127.0.0.1:4173/brand/) and explicit `?demo=1` exploration remain available; the native synthetic entry uses `-demo`. Startup generates the specimen outside Git from [its portable source](scripts/render-brand.mjs).
 
 ```sh
 npm run check
@@ -48,7 +62,7 @@ npm run test:ios
 npm run build:ios
 ```
 
-The browser retains plain HTML/CSS/JavaScript for future Web/macOS reuse. The backend uses Node 22, SQLite WAL, signed OAuth verification and provider adapters. Browser tests use Playwright; iOS commands need macOS and Xcode with the iOS 26 simulator SDK. [Native setup](apps/ios/README.md) explains the build and platform limits. Optional [proposal-contract checks](contracts/README.md) remain distinct from real runtime tests.
+Web and Mac consume the same desktop views, styles, sidebar/capture/column geometry, tag navigation and inline editor from `apps/web/desktop-*`. Host bindings retain browser cookies/outbox and native Keychain/system facilities. iOS retains SwiftUI and the same account API. The backend uses Node 22, SQLite WAL, signed OAuth verification and provider adapters. Browser tests use Playwright; iOS commands need macOS and Xcode with the iOS 26 simulator SDK. [Native setup](apps/ios/README.md) explains the build and platform limits. Optional [proposal-contract checks](contracts/README.md) remain distinct from real runtime tests.
 
 Saved records, versions, originals and messages belong to the authenticated shared account. Clients retain separately labeled local obligations for retry/recovery. Private notes, imports, media, exports, provider keys and access tokens stay outside Git. Provider tests use synthetic material; importing history does not trigger AI or ASR.
 
@@ -57,4 +71,4 @@ Use [user stories](docs/user-stories.md), [active API](docs/api-v1.md), [operati
 
 ## iPhone beta releases
 
-Push a semantic-version tag such as `v0.1.4` to build, sign, upload and distribute the app through internal TestFlight automatically. Version **0.1.4 (1005)** is available in Private Preview after verified signing, upload, Apple processing and internal distribution. It contains the reading and multimedia refinements; the earlier 0.1.2/0.1.3 attempts stopped before upload. See [the release guide](docs/testflight.md) for publication evidence, credentials, retries and physical-device limits.
+The normal internal TestFlight pipeline starts from an annotated semantic-version tag. Version **0.1.17 (1018)** is verified and available in the existing Private Preview group, with direct Chat Photos permission and composed record/conversation image sharing. It retains the published Watch app, quick capture entrances, original-only incoming sharing, recording Live Activities and exact-version reminders. For this release, GitHub billing prevented hosted execution, so publication used the owner's approved serial local verification, signing/export and upload path. Apple processing and internal installability were read back independently. See [the release guide](docs/testflight.md) for source, artifact, workflow and physical-device boundaries. The app uses the approved private-network service.

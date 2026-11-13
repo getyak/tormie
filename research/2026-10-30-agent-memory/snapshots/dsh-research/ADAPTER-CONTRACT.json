@@ -1,0 +1,179 @@
+{
+  "status": "research_draft_not_implemented",
+  "version": "mori-dsh-adapter.v0",
+  "ownership": {
+    "mori": [
+      "record revisions and source hashes",
+      "tenant and session identity",
+      "consent/grants and policy epochs",
+      "job/run lease and fencing",
+      "Memory current pointers and user confirmations",
+      "tool intents/idempotency/readback/effect receipts",
+      "canonical conversation and deletion manifests"
+    ],
+    "worker": [
+      "bounded model/tool iteration",
+      "provider protocol serialization",
+      "isolated continuation reference",
+      "candidate outputs and structured progress"
+    ]
+  },
+  "known_versions": {
+    "research_head": {
+      "release": "dsh-v0.2.2-alpha.2",
+      "commit": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "default_deepseek_protocol": "messages"
+    },
+    "daypage_reference": {
+      "version": "0.1.1-rc.2",
+      "commit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+      "default_deepseek_protocol": "chat_completions",
+      "adoption": "development_host_only"
+    }
+  },
+  "runtime_boundary": {
+    "supported_embedding": "official profile launcher in dedicated subprocess via stdio JSON-RPC",
+    "in_process_loop_mount": "not the official application launcher contract",
+    "mori_sdk_wrapper_methods_are_proposed": true,
+    "no_claim_of_configured_profile": true
+  },
+  "run_input": {
+    "run_id": "uuid",
+    "attempt_id": "uuid",
+    "tenant_ref": "server verified opaque tenant identity, never model supplied",
+    "source_manifest_ref": "immutable, fully expanded authorized source leaf set",
+    "source_manifest_hash": "sha256",
+    "grant_version": "server derived",
+    "policy_epoch": "decimal string",
+    "deletion_epoch": "decimal string",
+    "lease_fence": "decimal string",
+    "skill_checksum": "sha256",
+    "preset_checksum": "sha256",
+    "tool_schema_checksum": "sha256",
+    "provider_route": {
+      "api_family": "messages|chat_completions|responses",
+      "requested_model": "string",
+      "reported_model": "nullable string",
+      "observed_fingerprint": "nullable string; not immutable weight proof",
+      "effort": "disabled|low|high|max",
+      "recipient_grant_ref": "uuid"
+    },
+    "budget": {
+      "max_steps": "app enforced integer",
+      "max_tool_calls": "app enforced integer; provider param not trusted",
+      "max_effects": "default0",
+      "max_wall_seconds": "app enforced",
+      "max_output_tokens": "validated per API capability",
+      "cost_ceiling": "app budget, no hard billing guarantee for in-flight generation"
+    }
+  },
+  "worker_methods_proposed": {
+    "start_run": "verify preset and host identity, freeze scope, initialize runtime",
+    "drive_turn": "SDK session/prompt; scope-bound tool gateway",
+    "await_quiescence": "SDK session/wait where supported",
+    "cancel_run": "first revoke broker capability and publication, then quiesce/terminate dedicated worker; no official midturn cancel mapping assumed",
+    "resume_run": "only same tenant/preset/route/eligible sources/policy; otherwise new attempt from canonical input",
+    "collect_proposals": "validate schema and return candidates, no business writes"
+  },
+  "current_sdk_wire_methods": [
+    "initialize",
+    "session/prompt",
+    "session/resume",
+    "session/wait",
+    "session/working-directory/get",
+    "session/working-directory/set",
+    "shutdown"
+  ],
+  "tools_allowlist": [
+    {
+      "name": "search_sources",
+      "effect": "read",
+      "returns": "eligible revision IDs + bounded excerpts + source metadata"
+    },
+    {
+      "name": "read_source_revision",
+      "effect": "read",
+      "returns": "exact authorized source representation/hash"
+    },
+    {
+      "name": "read_current_memory",
+      "effect": "read",
+      "returns": "confirmed/eligible claims and provenance only"
+    },
+    {
+      "name": "propose_memory_patch",
+      "effect": "proposal_only",
+      "returns": "candidate revision; no current-pointer update"
+    },
+    {
+      "name": "propose_followup",
+      "effect": "proposal_only",
+      "returns": "draft open loop, no scheduled notification yet"
+    },
+    {
+      "name": "propose_action",
+      "effect": "proposal_only",
+      "returns": "ToolIntent draft with args hash; no external dispatch"
+    }
+  ],
+  "forbidden_default_capabilities": [
+    "session-log-deepseek",
+    "shell/subprocess arbitrary execution",
+    "unbounded filesystem and raw vault mount",
+    "unapproved MCP/network destinations",
+    "runtime plugin installation or self-edited grant/preset",
+    "database service credentials in worker",
+    "direct external writes before approval",
+    "host management UI exposed to customer"
+  ],
+  "continuation": {
+    "store": "separate encrypted sensitive blob or isolated encrypted volume; not DSH default",
+    "binding": [
+      "tenant",
+      "attempt",
+      "api_family",
+      "requested/reported model",
+      "preset checksum",
+      "source manifest hash",
+      "grant version",
+      "policy/deletion epoch"
+    ],
+    "contents": "exact provider continuation fields in adapter-native order; no invented reasoning text",
+    "chat_rule": "within same tool conversation retain required historical reasoning_content",
+    "messages_rule": "retain native thinking/replay metadata as required by pinned adapter; signature is not business proof; isolation/deletion covers thinking message bodies plus replay metadata, not replayState alone",
+    "responses_rule": "full supported input history, no previous_response_id state assumption",
+    "invalidate_on": [
+      "correction makes leaf stale",
+      "scope revoked",
+      "deletion",
+      "route/preset change",
+      "task epoch replacement"
+    ],
+    "rebuild": "end old conversation and assemble new one from currently eligible canonical sources; never silently delete required reasoning from same tool chain",
+    "audit": "IDs/hashes/status/receipts only; no raw provider reasoning in public logs/Memory/eval export"
+  },
+  "output": {
+    "type": "candidate_artifact|reply_candidate|action_proposal|needs_input|failed|cancelled",
+    "source_refs": "all factual claims resolve exact immutable eligible revision",
+    "no_success_without": "domain publication or external tool receipt/readback evidence",
+    "provider_completion_is_not": "business task completed"
+  },
+  "publish_gate": [
+    "tenant transaction barrier",
+    "same current source heads/eligibility",
+    "grant/epoch current",
+    "lease fence current",
+    "leaf set subset resolved grant",
+    "typed dependency DAG valid",
+    "artifact/source/edges/current pointer/event in one transaction"
+  ],
+  "known_gaps": [
+    "Mori preset not written",
+    "egress payload verifier not implemented",
+    "current SDK midturn cancel absent",
+    "provider API not called",
+    "DSH runtime not executed",
+    "cross-tenant process/storage boundary not tested",
+    "provider training/retention/cache purge commitments not established"
+  ]
+}

@@ -6,15 +6,23 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { createServer } = require('node:http');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { chromium, webkit } = require('playwright');
+const {useLegacyWorkspace}=require('./helpers/legacy-capabilities.cjs');
 
-async function fixture(t, { quotaFailure = false } = {}) {
+async function fixture(t, { quotaFailure = false, serviceWorkers = 'allow' } = {}) {
   const [{ createPreviewServer }, { createApplication }, { configuration }] = await Promise.all([import('../../scripts/serve.mjs'), import('../../server/http.mjs'), import('../../server/config.mjs')]);
   const directory = await mkdtemp(join(tmpdir(), 'tormie-outbox-synthetic-'));
   const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'none' }) });
   const a = app.store.createUser('synthetic-outbox-a@example.test', 'synthetic-outbox-password');
   const b = app.store.createUser('synthetic-outbox-b@example.test', 'synthetic-outbox-password');
+  // These account-switch tests keep the same mounted tab, including gated
+  // IndexedDB callbacks. Both fixtures represent established workspaces.
+  for (const user of [a, b]) {
+    (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user);
+    const progress = app.onboarding.get(user.id);
+    app.onboarding.save(user.id, { expected_version: progress.version, status: 'skipped', step: 'finish' }, 'synthetic-established-' + user.id);
+  }
   const preview = createPreviewServer(), writes = [], assetWrites = [];
   let dropRecordResponse = false, dropAssetResponse = false, asrCalls = 0;
   const server = createServer((request, response) => {
@@ -31,7 +39,8 @@ async function fixture(t, { quotaFailure = false } = {}) {
   // WebKit's ephemeral test sessions reject IndexedDB Blob writes with
   // UnknownError. Exercise disk-backed browser storage for durability proof.
   const browser = process.env.TORMIE_TEST_BROWSER === 'webkit' ? null : await chromium.launch({ headless: true });
-  const context = browser ? await browser.newContext({ acceptDownloads: true }) : await webkit.launchPersistentContext(join(directory, 'browser-profile'), { headless: true, acceptDownloads: true });
+  const context = browser ? await browser.newContext({ acceptDownloads: true, serviceWorkers }) : await webkit.launchPersistentContext(join(directory, 'browser-profile'), { headless: true, acceptDownloads: true, serviceWorkers });
+  await useLegacyWorkspace(context);
   if (quotaFailure) await context.addInitScript(() => {
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args) { if (this.name === 'items') throw new DOMException('Synthetic quota rejection', 'QuotaExceededError'); return put.apply(this, args); };
@@ -43,6 +52,18 @@ async function fixture(t, { quotaFailure = false } = {}) {
     await page.getByLabel('Email', { exact: true }).fill(account.email);
     await page.getByLabel('Password', { exact: true }).fill('synthetic-outbox-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.locator('#workspace').waitFor();
+    // These tests start from an established workspace. Explicitly skip the
+    // first-use guide through the real API instead of inferring it from records.
+    const progress = await context.request.get(origin + '/api/v1/onboarding', { headers: { 'X-Tormie-User-ID': account.id } });
+    assert.equal(progress.status(), 200);
+    const { onboarding } = await progress.json();
+    if (onboarding.status === 'active') {
+      const skipped = await context.request.put(origin + '/api/v1/onboarding', { headers: { 'Idempotency-Key': randomUUID(), 'X-Tormie-User-ID': account.id }, data: { expected_version: onboarding.version, status: 'skipped', step: 'finish' } });
+      assert.equal(skipped.status(), 200);
+      await page.reload();
+      await chooseView(page, 'records');
+    }
     await page.locator('#captureForm').waitFor();
   }
   async function signOut() { await page.getByRole('button', { name: 'Open account', exact: true }).click(); await page.getByRole('button', { name: 'Sign out', exact: true }).click(); await page.locator('#authForm').waitFor(); }
@@ -50,6 +71,175 @@ async function fixture(t, { quotaFailure = false } = {}) {
   await signIn(a);
   return { app, a, b, page, context, origin, writes, assetWrites, signIn, signOut, asrCalls: () => asrCalls, dropNextRecordResponse() { dropRecordResponse = true; }, dropNextAssetResponse() { dropAssetResponse = true; } };
 }
+
+// Keep gated requests outside the shell worker so WebKit also reaches the
+// Playwright response gates. Offline acceptance below keeps the real worker.
+test('an outbox opened offline restores Sync now on reconnect without closing the original', async t => {
+  const { page, context, app, a, writes } = await fixture(t, { serviceWorkers: 'block' });
+  await context.setOffline(true);
+  await page.getByLabel('Record text', { exact: true }).fill('Synthetic reconnect with the outbox still open.');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#captureInput').value === '');
+  await page.locator('#outboxButton').click();
+  await page.getByRole('dialog').getByText('Synthetic reconnect with the outbox still open.', { exact: true }).waitFor();
+  assert.equal(await page.locator('#syncOutbox').isDisabled(), true);
+  await context.setOffline(false);
+  await page.waitForFunction(() => navigator.onLine && !document.querySelector('#syncOutbox').disabled, null, { timeout: 2000 });
+  await page.locator('#syncOutbox').click();
+  await page.getByRole('dialog').getByText('No queued items for this account.', { exact: true }).waitFor();
+  assert.deepEqual(app.store.listRecords(a.id).records.map(record => record.text), ['Synthetic reconnect with the outbox still open.']);
+  assert.equal(writes.length, 1);
+});
+
+test('an old account finishing a delayed queue read restores the current account’s sync control', async t => {
+  const { page, b, signOut, signIn } = await fixture(t, { serviceWorkers: 'block' });
+  await page.getByRole('button', { name: 'Open account', exact: true }).click();
+  await page.locator('#accountOutbox').click();
+  await page.locator('#syncOutbox').waitFor();
+  await page.evaluate(async () => {
+    const { Outbox } = await import('/outbox.mjs');
+    const list = Outbox.prototype.list;
+    let hold = true;
+    const waiting = new Promise(resolve => { window.releaseSyntheticQueueRead = resolve; });
+    Outbox.prototype.list = async function (...args) {
+      const value = await list.apply(this, args);
+      if (hold) { hold = false; window.syntheticQueueReadHeld = true; await waiting; }
+      return value;
+    };
+  });
+  await page.locator('#syncOutbox').click();
+  await page.waitForFunction(() => window.syntheticQueueReadHeld);
+  try {
+    await page.locator('#closeDialog').click();
+    await signOut(); await signIn(b);
+    await page.getByRole('button', { name: 'Open account', exact: true }).click();
+    await page.locator('#accountOutbox').click();
+    await page.locator('#syncOutbox').waitFor();
+  } finally { await page.evaluate(() => window.releaseSyntheticQueueRead()); }
+  await page.waitForFunction(() => !document.querySelector('#syncOutbox').disabled, null, { timeout: 2000 });
+  assert.match(await page.getByRole('dialog').innerText(), /No queued items for this account/);
+});
+
+test('a slow account acknowledgement does not lock the next locally saved capture', async t => {
+  const { page, context, app, a, writes } = await fixture(t, { serviceWorkers: 'block' });
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  await context.route('**/api/v1/records', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    await waiting;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await page.getByLabel('Record text', { exact: true }).fill('Synthetic first slow capture.');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#captureInput').value === '');
+    await page.getByLabel('Record text', { exact: true }).fill('Synthetic second capture.');
+    assert.equal(await page.locator('#saveCapture').isEnabled(), true, 'local durability releases Save before the network acknowledgement');
+    assert.equal(await page.locator('#addFiles').isEnabled(), true);
+    assert.equal(await page.locator('#voiceButton').isEnabled(), true);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#captureInput').value === '');
+    await page.locator('#outboxButton').filter({ hasText: '2 waiting' }).waitFor();
+  } finally { release(); }
+  await page.waitForFunction(() => document.querySelector('#outboxSummary').hidden);
+  assert.deepEqual(app.store.listRecords(a.id).records.map(record => record.text).sort(), ['Synthetic first slow capture.', 'Synthetic second capture.']);
+  assert.equal(writes.length, 2);
+  assert.equal(new Set(writes).size, 2, 'each explicit local save has its own stable request identity');
+});
+
+test('a slow message acknowledgement does not lock the next locally saved message', async t => {
+  const { page, context, app, a } = await fixture(t, { serviceWorkers: 'block' });
+  await chooseView(page, 'chat');
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  await context.route('**/api/v1/messages', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    await waiting;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await page.getByLabel('Conversation input', { exact: true }).fill('Synthetic first slow message.');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#chatInput').value === '');
+    await page.getByLabel('Conversation input', { exact: true }).fill('Synthetic second message.');
+    assert.equal(await page.locator('#sendButton').isEnabled(), true, 'local durability releases Send before the network acknowledgement');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#chatInput').value === '');
+    await page.locator('#outboxButton').filter({ hasText: '2 waiting' }).waitFor();
+  } finally { release(); }
+  await page.waitForFunction(() => document.querySelector('#outboxSummary').hidden);
+  assert.deepEqual(app.store.listMessages(a.id).messages.filter(message => message.role === 'user').map(message => message.text).sort(), ['Synthetic first slow message.', 'Synthetic second message.']);
+});
+
+for (const kind of ['record', 'message']) test(`a delayed local ${kind} completion cannot lock the next account`, async t => {
+  const { page, a, b, signOut, signIn, app } = await fixture(t, { serviceWorkers: 'block' });
+  await page.evaluate(async () => {
+    const { Outbox } = await import('/outbox.mjs');
+    const enqueue = Outbox.prototype.enqueue;
+    let hold = true;
+    const waiting = new Promise(resolve => { window.releaseSyntheticEnqueue = resolve; });
+    Outbox.prototype.enqueue = async function (...args) {
+      const result = await enqueue.apply(this, args);
+      if (hold) { hold = false; window.syntheticEnqueueCommitted = true; await waiting; window.syntheticEnqueueReleased = true; }
+      return result;
+    };
+  });
+  const input = kind === 'record' ? '#captureInput' : '#chatInput';
+  const action = kind === 'record' ? '#saveCapture' : '#sendButton';
+  if (kind === 'message') await chooseView(page, 'chat');
+  await page.locator(input).fill('Synthetic delayed account A original.');
+  await page.locator(action).click();
+  await page.waitForFunction(() => window.syntheticEnqueueCommitted);
+  try {
+    if (kind === 'message') await chooseView(page, 'records');
+    await signOut(); await signIn(b);
+    if (kind === 'message') await chooseView(page, 'chat');
+    await page.locator(input).fill('Synthetic account B original.');
+    assert.equal(await page.locator(action).isEnabled(), true, 'a new account starts with its own local commit state');
+    await page.locator(action).click();
+    await page.waitForFunction(selector => document.querySelector(selector).value === '', input);
+    await page.waitForFunction(() => document.querySelector('#outboxSummary').hidden);
+  } finally { await page.evaluate(() => window.releaseSyntheticEnqueue()); }
+  await page.waitForFunction(() => window.syntheticEnqueueReleased);
+  const queuedA = await page.evaluate(async owner => {
+    const { Outbox } = await import('/outbox.mjs');
+    return (await new Outbox().list(owner)).map(item => item.body.text);
+  }, a.id);
+  assert.deepEqual(queuedA, ['Synthetic delayed account A original.']);
+  const savedB = kind === 'record' ? app.store.listRecords(b.id).records : app.store.listMessages(b.id).messages;
+  assert.deepEqual(savedB.map(item => item.text), ['Synthetic account B original.']);
+});
+
+test('an earlier message acknowledgement cannot replace a newer device-only save state', async t => {
+  const { page, context } = await fixture(t, { serviceWorkers: 'block' });
+  await chooseView(page, 'chat');
+  let releaseFirst, releaseSecond, firstStarted, firstFinished, secondStarted;
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+  const secondGate = new Promise(resolve => { releaseSecond = resolve; });
+  const started = new Promise(resolve => { firstStarted = resolve; });
+  const finished = new Promise(resolve => { firstFinished = resolve; });
+  const nextStarted = new Promise(resolve => { secondStarted = resolve; });
+  await context.route('**/api/v1/messages', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    const first = route.request().postDataJSON().text.includes('first');
+    if (first) { firstStarted(); await firstGate; }
+    else { secondStarted(); await secondGate; }
+    await route.fulfill({ response }).catch(() => {});
+    if (first) firstFinished();
+  });
+  try {
+    await page.locator('#chatInput').fill('Synthetic first delayed status.');
+    await page.locator('#sendButton').click(); await started;
+    await page.locator('#chatInput').fill('Synthetic second device-only status.');
+    await page.locator('#sendButton').click();
+    await page.locator('#outboxButton').filter({ hasText: '2 waiting' }).waitFor();
+    releaseFirst(); await finished; await nextStarted;
+    assert.match(await page.locator('#chatStatus').innerText(), /Saved on this device.*queued for sync/, 'an older run must not claim account acknowledgement for the latest message');
+  } finally { releaseFirst(); releaseSecond(); }
+});
 
 test('offline notes and frozen messages survive actual reload, stay isolated from account B, and sync once after A reauthenticates', async t => {
   const f = await fixture(t);
@@ -70,14 +260,17 @@ test('offline notes and frozen messages survive actual reload, stay isolated fro
   assert.equal(app.store.listRecords(a.id).records.length, 1);
   assert.equal(app.store.listMessages(a.id).messages.length, 0);
   await page.reload();
-  await page.getByText(/You are offline. Queued notes and messages remain on this device/).waitFor();
+  await page.getByRole('alert').filter({ hasText: /You are offline/ }).waitFor();
+  assert.equal(await page.locator('#authForm').count(), 0, 'offline recovery preserves sign-in without opening the login form');
   assert.equal(await page.getByText('Synthetic durable offline note.', { exact: true }).count(), 0);
   assert.equal(await page.locator('[data-record]').count(), 0);
   const cached = await page.evaluate(async () => { const names = await caches.keys(); return (await Promise.all(names.map(async name => (await (await caches.open(name)).keys()).map(request => new URL(request.url).pathname)))).flat(); });
   assert.ok(!cached.some(path => path.startsWith('/api/')), 'the offline shell must never cache authenticated API responses');
-  await context.setOffline(false);
+  // Revoke A before reconnecting: the online event now retries session
+  // discovery automatically and must observe revocation before any drain.
   await context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin, 'Idempotency-Key': 'synthetic-logout-a', 'X-Tormie-User-ID': a.id }, data: {} });
-  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await context.setOffline(false);
+  await page.locator('#authForm').waitFor();
   await f.signIn(b);
   await page.getByText('A place for your first note.', { exact: true }).waitFor();
   await new Promise(resolve => setTimeout(resolve, 1800));
@@ -210,9 +403,9 @@ test('offline original media survives reload and account isolation, offers binar
   assert.equal(exported.items[0].askFeedback, false, 'unread media without a typed caption never requests an interpretation');
   await f.page.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await f.page.reload(); await f.page.getByText(/You are offline/).waitFor();
-  await f.context.setOffline(false);
   await f.context.request.post(f.origin + '/api/v1/auth/logout', { headers: { Origin: f.origin, 'X-Tormie-User-ID': f.a.id }, data: {} });
-  await f.page.getByRole('button', { name: 'Try again', exact: true }).click(); await f.signIn(f.b);
+  await f.context.setOffline(false);
+  await f.page.locator('#authForm').waitFor(); await f.signIn(f.b);
   await new Promise(resolve => setTimeout(resolve, 1700));
   assert.equal(f.assetWrites.length, 0); assert.equal(f.app.store.listRecords(f.a.id).records.length, 0); assert.equal(f.app.store.listRecords(f.b.id).records.length, 0);
   assert.ok(!(await f.page.locator('body').innerText()).includes('synthetic-offline.bin'));
@@ -238,4 +431,89 @@ test('media above the device quota remains selected and downloadable without a s
   const original = await downloadBytes(f.page, () => f.page.getByRole('link', { name: 'Download original file', exact: true }).click());
   assert.equal(createHash('sha256').update(original).digest('hex'), createHash('sha256').update(bytes).digest('hex'));
   assert.equal(f.assetWrites.length, 0); assert.equal(f.writes.length, 0);
+});
+
+test('chat attachments commit with the referring message, sync exact originals and clear on account switch', async t => {
+  const f = await fixture(t, { serviceWorkers: 'block' });
+  const { page, context, app, a, b, origin } = f;
+  await chooseView(page, 'chat');
+  await context.setOffline(true);
+  const bytes = Buffer.from('Synthetic original chat attachment bytes.');
+  await page.locator('#chatAttachmentInput').setInputFiles({ name: 'synthetic-chat.txt', mimeType: 'text/plain', buffer: bytes });
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('#outboxButton').filter({ hasText: '2 waiting' }).waitFor();
+  assert.equal(app.store.listRecords(a.id).records.length, 0);
+  assert.equal(app.store.listMessages(a.id).messages.length, 0);
+  await context.setOffline(false);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await page.locator('.message.user').waitFor();
+  const sent = app.store.listMessages(a.id).messages.find(message => message.role === 'user');
+  assert.equal(sent.sources[0].purpose, 'attachment'); assert.equal(sent.sources[0].version, 1);
+  const original = app.store.listRecords(a.id).records.find(record => record.id === sent.sources[0].record_id);
+  assert.ok(original); assert.equal(original.text, '');
+  const downloaded = await context.request.get(origin + '/api/v1/assets/' + sent.sources[0].assets[0].id, { headers: { 'X-Tormie-User-ID': a.id } });
+  assert.deepEqual(await downloaded.body(), bytes);
+  assert.equal(f.asrCalls(), 0);
+  await page.locator('#chatAttachmentInput').setInputFiles({ name: 'synthetic-unsent.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic not sent.') });
+  await f.signOut(); await f.signIn(b); await chooseView(page, 'chat');
+  assert.equal(await page.locator('[data-chat-file]').count(), 0);
+  assert.equal(app.store.listRecords(b.id).records.length, 0);
+  assert.equal(app.store.listMessages(b.id).messages.length, 0);
+});
+
+test('an oversized chat attachment batch creates no partial upload obligation', async t => {
+  const { page, app, a, assetWrites, writes } = await fixture(t, { serviceWorkers: 'block' });
+  await chooseView(page, 'chat');
+  await page.locator('#chatAttachmentInput').setInputFiles([
+    { name: 'synthetic-first.txt', mimeType: 'text/plain', buffer: Buffer.alloc(5 * 1024 * 1024, 65) },
+    { name: 'synthetic-second.txt', mimeType: 'text/plain', buffer: Buffer.alloc(5 * 1024 * 1024, 66) }
+  ]);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByText('Message not saved yet.', { exact: true }).waitFor();
+  await page.waitForTimeout(2000); // Cross the normal polling interval.
+  assert.equal(await page.locator('[data-chat-file]').count(), 2);
+  assert.equal(app.store.listRecords(a.id).records.length, 0);
+  assert.equal(app.store.listMessages(a.id).messages.length, 0);
+  assert.equal(assetWrites.length, 0); assert.equal(writes.length, 0);
+  const queued = await page.evaluate(async owner => { const { Outbox } = await import('/outbox.mjs'); return (await new Outbox().list(owner)).length; }, a.id);
+  assert.equal(queued, 0);
+});
+
+test('messages waiting for a blocked original cannot starve an unrelated queued note', async t => {
+  const { page, context, app, a } = await fixture(t, { serviceWorkers: 'block' });
+  await context.setOffline(true);
+  await page.evaluate(async owner => {
+    const { Outbox } = await import('/outbox.mjs'); const box = new Outbox();
+    const source = crypto.randomUUID(), clock = Date.now();
+    await box.enqueue(owner, { id: source, key: crypto.randomUUID(), kind: 'record', body: { id: source, text: 'Synthetic blocked original.', kind: 'text', assets: [] } });
+    await box.block(owner, source, { code: 'synthetic_block', message: 'Synthetic upload needs review.' });
+    for (let index = 0; index < 10; index++) {
+      const id = crypto.randomUUID();
+      await box.enqueue(owner, { id, key: crypto.randomUUID(), kind: 'message', body: { id, text: 'Synthetic waiting reference.', sources: [{ record_id: source, version: 1 }], request_ai: false } });
+      await box.update(owner, id, item => ({ ...item, createdAt: new Date(clock + index).toISOString() }));
+    }
+    const id = crypto.randomUUID();
+    await box.enqueue(owner, { id, key: crypto.randomUUID(), kind: 'record', body: { id, text: 'Synthetic unrelated note gets through.', kind: 'text', assets: [] } });
+    await box.update(owner, id, item => ({ ...item, createdAt: new Date(clock + 100).toISOString() }));
+  }, a.id);
+  await context.setOffline(false); await page.evaluate(() => dispatchEvent(new Event('online')));
+  await page.getByText('Synthetic unrelated note gets through.', { exact: true }).waitFor();
+  assert.equal(app.store.listRecords(a.id).records.length, 1);
+  assert.equal(app.store.listMessages(a.id).messages.length, 0);
+});
+
+
+test('the legacy durable outbox retains the exact custom Agent recipient through real service delivery',async t=>{
+ const {app,a,page}=await fixture(t,{serviceWorkers:'block'});
+ const agent=app.agents.create(a.id,{name:'Synthetic scoped reader'},randomUUID());
+ const conversation=app.agents.conversation(a.id,agent.id);
+ const result=await page.evaluate(async({owner,agent,conversation})=>{
+  const {Outbox}=await import('/outbox.mjs'),box=new Outbox(),id=crypto.randomUUID(),key=crypto.randomUUID();
+  const item=await box.enqueue(owner,{id,key,kind:'message',body:{id,text:'Synthetic custom-Agent follow-up.',sources:[],request_ai:false,agent_id:agent,conversation_id:conversation}});
+  const saved=await fetch('/api/v1/messages',{method:'POST',headers:{'Content-Type':'application/json','X-Tormie-User-ID':owner,'Idempotency-Key':key},body:JSON.stringify(item.body)});
+  return {queued:item.body,status:saved.status,result:await saved.json()};
+ },{owner:a.id,agent:agent.id,conversation:conversation.id});
+ assert.equal(result.queued.agent_id,agent.id);assert.equal(result.status,201);
+ assert.equal(result.result.message.conversation_id,conversation.id);
+ assert.equal(app.agents.conversation(a.id,agent.id,conversation.id).id,conversation.id);
 });

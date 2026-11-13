@@ -1,0 +1,75 @@
+{
+  "status": "research_and_design_review_complete_runtime_unverified",
+  "date": "2026-10-30",
+  "summary": "基于44篇Notion研究线索，补9项共53参照，33款官方当前材料定向核对，16款深读。独立审查10项设计条件并修订架构、Memory、缓存、授权、同步和恢复契约。",
+  "artifacts": [
+    "REPORT.md",
+    "ARCHITECTURE-v2.md",
+    "CACHE-SPEC.md",
+    "research/REFERENCE-MAP.md",
+    "research/traditional/REPORT.md",
+    "research/ai/REPORT.md",
+    "research/ADJACENT.md",
+    "review/REVIEW.md",
+    "schema-v2.json",
+    "contracts-v2.json",
+    "constraints-draft.sql",
+    "SOURCE-REGISTER.json",
+    "QUALITY-GATES.json",
+    "model-checks.json",
+    "REVISION-MAP.json",
+    "historical-local-source:e14e07713af2262c"
+  ],
+  "checks": {
+    "coverage": {
+      "reference_products": 53,
+      "official_targeted": 33,
+      "deep_read": 16,
+      "runtime_tested_products": 0
+    },
+    "new_design_probes": {
+      "checks": 28,
+      "interleavings_per_model": 3
+    },
+    "old_design_probes": "10 independent review probes, see review/model-check-results.json",
+    "second_review": "review/RECHECK.json and research/ai/FINAL-CHECK.json; material clarifications applied",
+    "screenshots": "two old synthetic screenshots statically inspected; no new UI runtime check",
+    "chinese": "before/detection/labeled semantic candidates/minimal edits/retest/diff retained for all major reports"
+  },
+  "limitations": [
+    "Not a global exhaustive app inventory; Notion-only products remain historical inspiration",
+    "No third-party login, paid use, private content upload or cross-product task experiment",
+    "No DayPage changes or production configuration/database writes",
+    "No actual database migration or SQL draft execution",
+    "No real iPhone/Safari/multi-device/crash/media authorization test",
+    "No implemented or verified end-to-end encryption",
+    "No certified product score; targets are acceptance gates",
+    "JSON shape checks cannot enforce cross-object owner/lineage/eligibility invariants"
+  ],
+  "decisionsNeeded": [
+    {
+      "item": "cloud processing acceptance",
+      "recommendation": "local save by default; explicitly scoped cloud processing per recipient/purpose"
+    },
+    {
+      "item": "backup/purge retention periods",
+      "recommendation": "choose explicit device, service and provider periods before release"
+    },
+    {
+      "item": "first-release video limit and offline media policy",
+      "recommendation": "original+thumbnail first, quota and selectable offline retention"
+    },
+    {
+      "item": "standing Memory processing scope",
+      "recommendation": "future records excluded unless human chooses versioned selector"
+    }
+  ],
+  "next_steps": [
+    "scoped ADR and isolated migration plan",
+    "durable capture/export restore drill",
+    "tenant composite FK and true Postgres concurrency gates",
+    "correct/delete/cache/egress race tests",
+    "real UI/media/multi-device verification"
+  ],
+  "permissions": "all local private deliverables; no Notion mutation, no publication, no credentials read"
+}

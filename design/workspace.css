@@ -94,7 +94,7 @@ textarea::placeholder, input::placeholder { color: var(--tormie-muted); opacity:
 .connected-app .record-body:hover { background: transparent; }
 .connected-app .record-row { margin-bottom: 24px; gap: 18px; grid-template-columns: 42px minmax(0,1fr); content-visibility: auto; contain-intrinsic-size: auto 140px; }
 .connected-app .record-time { padding-top: 2px; }
-.connected-app .record-body p { font-size: 16px; line-height: 1.65; }
+.connected-app .record-body p { font-size: var(--tormie-text-body); line-height: var(--tormie-leading-body); }
 .connected-date { margin: 12px 0 26px; font-size: 18px; font-weight: 500; letter-spacing: -.3px; }
 .connected-date:not(:first-child) { margin-top: 38px; }
 .connected-record-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -106,7 +106,7 @@ textarea::placeholder, input::placeholder { color: var(--tormie-muted); opacity:
 .connected-app .companion-pane { margin: 0; background: #fff; border-radius: 0; }
 .connected-app .companion-pane::before { display: none; }
 .connected-app .companion-heading { height: 72px; }
-.connected-app #captureInput { width: 100%; min-height: 75px; max-height: 25dvh; resize: vertical; font-size: 16px; line-height: 1.65; padding: 2px 0 8px; }
+.connected-app #captureInput { width: 100%; min-height: 75px; max-height: 25dvh; resize: vertical; font-size: 16px; line-height: var(--tormie-leading-body); padding: 2px 0 8px; }
 .connected-app #captureInput:focus-visible, .connected-app #chatInput:focus-visible { outline: 2px solid var(--tormie-focus) !important; outline-offset: 3px; border-radius: 3px; }
 .capture-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .capture-controls .solid-button { margin-left: auto; min-width: 64px; min-height: 36px; }
@@ -115,7 +115,7 @@ textarea::placeholder, input::placeholder { color: var(--tormie-muted); opacity:
 .connected-app .capture-note { min-height: 18px; margin-bottom: 0; }
 .connected-app .chat-input-bottom { align-items: end; }
 .connected-app .chat-input-bottom > span { font-size: 11px; max-width: 75%; line-height: 1.55; }
-.connected-app .chat-input textarea { font-size: 16px; line-height: 1.65; max-height: 25dvh; resize: vertical; }
+.connected-app .chat-input textarea { font-size: 16px; line-height: var(--tormie-leading-body); max-height: 25dvh; resize: vertical; }
 .connected-app .prototype-footer { justify-content: space-between; padding-inline: 28px; gap: 16px; }
 .connected-app .prototype-footer button { font-size: 11px; white-space: nowrap; }
 .workspace-empty { padding: 48px 0; color: var(--tormie-muted); line-height: 1.7; }

@@ -101,6 +101,68 @@ import Foundation
         }
         matched.pause()
         print("PASS Online UUID/email proof gates legacy caches, clears rejected credentials and permits verified offline recovery")
+        for token in ["synthetic-slow-valid", "synthetic-service-restart", "synthetic-slow-drift"] {
+          try onlineCache.save(original)
+          UserDefaults.standard.removeObject(forKey: requiresSignIn)
+          let credential = ServiceSession(user: onlineUser, accessToken: token,
+            expiresAt: "2029-01-01T00:00:00Z", verifiedEmail: "synthetic@example.test")
+          try onlineVault.save(credential)
+          let returning = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache))
+          returning.serverAddress = onlineOrigin
+          let opening = Task { await returning.configure() }
+          for _ in 0..<100 {
+            if returning.session != nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+          }
+          guard returning.session?.accessToken == token, !returning.restoringSession,
+            returning.records.first?.id == "synthetic-private-cache" else {
+            print("FAIL Verified returning owner waited for the network before opening the cache")
+            exit(1)
+          }
+          await opening.value
+          if token == "synthetic-slow-drift" {
+            guard returning.session == nil, returning.state == nil, try onlineVault.read() == nil else {
+              print("FAIL Background identity mismatch retained an old workspace")
+              exit(1)
+            }
+          } else if token == "synthetic-service-restart" {
+            guard returning.session?.accessToken == token, returning.records.count == 1,
+              returning.error != nil, try onlineVault.read()?.accessToken == token else {
+              print("FAIL Temporary service failure discarded the saved sign-in")
+              exit(1)
+            }
+          } else {
+            guard returning.session?.expiresAt == "2030-01-01T00:00:00.000Z",
+              try onlineVault.read()?.expiresAt == "2030-01-01T00:00:00.000Z" else {
+              print("FAIL Silent renewal failed to persist the new offline expiry")
+              exit(1)
+            }
+          }
+          returning.pause()
+        }
+        print("PASS Verified cold start enters before slow proof; renewal persists, transient failure retains credentials, drift hides originals")
+        UserDefaults.standard.removeObject(forKey: requiresSignIn)
+        try onlineCache.save(original)
+        try onlineVault.save(ServiceSession(user: onlineUser, accessToken: "synthetic-slow-valid",
+          expiresAt: "2029-01-01T00:00:00Z", verifiedEmail: "synthetic@example.test"))
+        let cancelled = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache))
+        cancelled.serverAddress = onlineOrigin
+        let restoring = Task { await cancelled.configure() }
+        for _ in 0..<100 {
+          if cancelled.session != nil { break }
+          try await Task.sleep(for: .milliseconds(5))
+        }
+        await cancelled.logout(revoke: false)
+        await cancelled.discoverConfiguration()
+        await restoring.value
+        guard cancelled.session == nil, cancelled.state == nil, cancelled.config?.auth.providers["email"] == true,
+          try onlineVault.read() == nil else {
+          print("FAIL A late startup response undid explicit sign-out")
+          exit(1)
+        }
+        print("PASS Sign-out during restoration keeps a usable entrance; late proof cannot undo sign-out")
+        // Leave a residual credential to verify that the sign-out marker wins.
+        try onlineVault.save(ServiceSession(user: onlineUser, accessToken: "synthetic-valid"))
         UserDefaults.standard.set(true, forKey: requiresSignIn)
         let signedOut = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache))
         signedOut.serverAddress = onlineOrigin

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily verified Tormie production backup
+
+[Timer]
+OnCalendar=*-*-* 18:00:00 UTC
+Persistent=true
+RandomizedDelaySec=600
+Unit=tormie-backup.service
+
+[Install]
+WantedBy=timers.target

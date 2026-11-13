@@ -1,0 +1,504 @@
+{
+  "schema_version": "1.0",
+  "as_of": "2026-10-30",
+  "scope": "Official DeepSeek documentation and official model artifacts only; third-party search results excluded from evidence.",
+  "sources": [
+    {
+      "id": "S01",
+      "url": "https://api-docs.deepseek.com/",
+      "resolved_url": "https://api-docs.deepseek.com/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.449497+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "50490e85b6a47700cef1c847cfb505afb136a0d45ce48f519255960c7f63b9f3",
+      "bytes": 49316,
+      "title": "Your First API Call",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Model parameter and footnote 1"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S02",
+      "url": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "resolved_url": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.438309+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "b856a6e93fa4793ecc8f3fd03a01bb7d8f7572f78a4739da8ce6dbdb09328d66",
+      "bytes": 26043,
+      "title": "Models & Pricing",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Model Details: MODEL VERSION / THINKING MODE / CONTEXT LENGTH / MAX OUTPUT / FEATURES",
+        "Search & Fetch Pricing",
+        "Deduction Rules"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S03",
+      "url": "https://api-docs.deepseek.com/updates/",
+      "resolved_url": "https://api-docs.deepseek.com/updates/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.570496+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "9abda5ba89b86be5d82ad045864dbe5047e0908b45c161d8a4631d4d5fcb6f18",
+      "bytes": 52380,
+      "title": "Change Log",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "2026-10-17 (relevant entry)",
+      "evidence_locators": [
+        "Date: 2026-10-17 > DeepSeek-V4.1-Flash-1017 Update",
+        "Date: 2026-09-10 > explicit decision to continue V4 Pro after September 14",
+        "Date: 2026-04-24 > legacy aliases discontinued on July 24"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S04",
+      "url": "https://api-docs.deepseek.com/guides/thinking_mode/",
+      "resolved_url": "https://api-docs.deepseek.com/guides/thinking_mode/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.464404+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "7d9762238e92a7391173ba1726778e46ec11c7bc599e3e395265488f196618b7",
+      "bytes": 115902,
+      "title": "Thinking Mode",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Thinking Mode Toggle and Effort Control",
+        "Input and Output Parameters",
+        "Tool Calls: all subsequent requests, including turns without a tool call"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S05",
+      "url": "https://api-docs.deepseek.com/guides/tool_calls/",
+      "resolved_url": "https://api-docs.deepseek.com/guides/tool_calls/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.531733+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "75e870459ba551f018193f65dfe769eb95ec1d7b72523b319370fbecd26faf30",
+      "bytes": 73651,
+      "title": "Tool Calls",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Non-thinking Mode: model itself does not execute functions",
+        "Inserting Tool Calls Mid-Conversation",
+        "strict Mode (Beta)"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S06",
+      "url": "https://api-docs.deepseek.com/api/create-chat-completion/",
+      "resolved_url": "https://api-docs.deepseek.com/api/create-chat-completion/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.465347+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "5f89e4bafbec8808896d7890ad23ca4caaa8a19ff226d881efae63a61a12d169",
+      "bytes": 144485,
+      "title": "Chat Completions API",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Request: messages / reasoning_effort / response_format / stream_options / tools",
+        "Response: finish_reason / delta / system_fingerprint / usage"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S07",
+      "url": "https://api-docs.deepseek.com/guides/multi_round_chat/",
+      "resolved_url": "https://api-docs.deepseek.com/guides/multi_round_chat/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.428677+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "4318df2aa46c6aebf2df39b84b283446f24bf51c0b951305f0e0f8974560b314",
+      "bytes": 33945,
+      "title": "Multi-round Conversation",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Stateless /chat/completions API"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S08",
+      "url": "https://api-docs.deepseek.com/guides/responses_api/",
+      "resolved_url": "https://api-docs.deepseek.com/guides/responses_api/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.429307+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "1b44ce8ba1722ded24829329655602449800ea2b5ffd54fb0ae27c08cd4ad1b6",
+      "bytes": 59082,
+      "title": "Using the Responses API",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Streaming",
+        "Compatibility Details: Top-level Request Parameters / Input Items / Tools"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S09",
+      "url": "https://api-docs.deepseek.com/api/create-response/",
+      "resolved_url": "https://api-docs.deepseek.com/api/create-response/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.686844+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "00329e0291c2692a3bdbfa9794ae091fa8acabb7032f376f7169ad0ecbc7b0f0",
+      "bytes": 89199,
+      "title": "Responses API",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Stateless API introduction",
+        "Request: input.call_id / reasoning / text.format / user",
+        "Response: output / incomplete_details / usage"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S10",
+      "url": "https://api-docs.deepseek.com/guides/anthropic_api/",
+      "resolved_url": "https://api-docs.deepseek.com/guides/anthropic_api/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.618029+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "19b5e723f1c65f609c010999cdf3cc1929327c4369c54b0151e8ea82dc3dd033",
+      "bytes": 33800,
+      "title": "Using the Anthropic API",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Anthropic API Compatibility Details: thinking / output_config / tools / message fields"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S11",
+      "url": "https://api-docs.deepseek.com/guides/kv_cache/",
+      "resolved_url": "https://api-docs.deepseek.com/guides/kv_cache/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.544086+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "2d738124f30f07c768ade795cf5157c8584b705aaa0ef036383abad746185fb6",
+      "bytes": 34082,
+      "title": "Context Caching",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Cache Persistence and Hit Rules",
+        "Checking Cache Hit Status",
+        "Additional Notes"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S12",
+      "url": "https://api-docs.deepseek.com/guides/json_mode/",
+      "resolved_url": "https://api-docs.deepseek.com/guides/json_mode/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.569365+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "994044aeaa03eed19a93623931e1cce8a9dc22396063d1832ad21a412554385d",
+      "bytes": 33286,
+      "title": "JSON Output",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Notice"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S13",
+      "url": "https://api-docs.deepseek.com/quick_start/rate_limit/",
+      "resolved_url": "https://api-docs.deepseek.com/quick_start/rate_limit/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.570012+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "fcb7091406d058ab84f0969154e8bf8c32bca2c137af35884574093adb2dfaa6",
+      "bytes": 37679,
+      "title": "Rate Limit & Isolation",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "Concurrency Limit",
+        "user_id Isolation",
+        "Request Keep-Alive Mechanism"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S14",
+      "url": "https://api-docs.deepseek.com/quick_start/error_codes/",
+      "resolved_url": "https://api-docs.deepseek.com/quick_start/error_codes/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.766697+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "10381e2f6e9f89f37ec1f35888c380afe0529ccad33d131dfc650e7ec7c3a995",
+      "bytes": 22135,
+      "title": "Error Codes",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "400 / 401 / 402 / 422 / 429 / 500 / 503"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S15",
+      "url": "https://api-docs.deepseek.com/news/news260910/",
+      "resolved_url": "https://api-docs.deepseek.com/news/news260910/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.638860+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "43a9508b564cd2f901feda4f18c0a202f1e5c5102ae01b040aa50f78a1f6ca8a",
+      "bytes": 25736,
+      "title": "DeepSeek-V4.1-Flash Release",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "2026-09-10",
+      "evidence_locators": [
+        "V4.1-Flash is now live: September 14 routing announcement"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S16",
+      "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/raw/main/README.md",
+      "resolved_url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/raw/main/README.md",
+      "retrieved_at_utc": "2026-10-29T19:03:29.408012+00:00",
+      "http_status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "sha256": "b72b796e4f4c739eca5d0ad360a7679b39118ca7eb64891f7151a527b292c42a",
+      "bytes": 5231,
+      "title": "DeepSeek-V4.1-Flash-1017 model card",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "2026-10-17 (release identifier; README does not separately date every edit)",
+      "evidence_locators": [
+        "Prompt Encoding",
+        "License"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S17",
+      "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/raw/main/LICENSE",
+      "resolved_url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/raw/main/LICENSE",
+      "retrieved_at_utc": "2026-10-29T19:03:29.372791+00:00",
+      "http_status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "sha256": "f2c6c602815669d292889e5be8c802f2ed950653b77999b1584e8e6aed25d040",
+      "bytes": 1084,
+      "title": "DeepSeek-V4.1-Flash-1017 MIT License",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "MIT permission grant and copyright retention condition"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S18",
+      "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/raw/main/README.md",
+      "resolved_url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/raw/main/README.md",
+      "retrieved_at_utc": "2026-10-29T19:03:29.557305+00:00",
+      "http_status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "sha256": "22b9f57e1ece2df27f9de0e71377e19481f7a6892eca8bc23e73fcdffe1d845c",
+      "bytes": 7361,
+      "title": "DeepSeek-V3.2 model card",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "2025-12-01 (release; current raw main retrieved on research date)",
+      "evidence_locators": [
+        "Chat Template: drop_thinking=True example"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S19",
+      "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/raw/main/encoding/encoding_dsv32.py",
+      "resolved_url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/raw/main/encoding/encoding_dsv32.py",
+      "retrieved_at_utc": "2026-10-29T19:03:29.407406+00:00",
+      "http_status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "sha256": "5e068c2ba2a6e5ebe37a49bb005650c507e7935d77a32f3f7c11ee071498b370",
+      "bytes": 14317,
+      "title": "DeepSeek-V3.2 reference encoder",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "2025-12-01 release lineage; exact file edit date not established",
+      "evidence_locators": [
+        "render_message: assistant branch, index > last_user_idx",
+        "drop_thinking_messages",
+        "encode_messages drop_thinking=True"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S20",
+      "url": "https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html",
+      "resolved_url": "https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html",
+      "retrieved_at_utc": "2026-10-29T19:03:28.904985+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "2b433c53cbac75491959025eba5a27908f9f1886352dce0a05f3d5a936d87790",
+      "bytes": 33904,
+      "title": "DeepSeek Open Platform Terms of Service",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "released 2026-04-22; effective 2026-04-29",
+      "evidence_locators": [
+        "3.3 end-user privacy processing and rights",
+        "5.5 scope of Privacy Policy"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S21",
+      "url": "https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html",
+      "resolved_url": "https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html",
+      "retrieved_at_utc": "2026-10-29T19:03:28.928415+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "339984e36a795843ee2b5b917797072ec249f3c0e9ff7cbbfe754c01caa4f069",
+      "bytes": 48935,
+      "title": "DeepSeek Privacy Policy",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "2026-02-10",
+      "evidence_locators": [
+        "Introduction: downstream end-user processing excluded"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S22",
+      "url": "https://api-docs.deepseek.com/news/news250120/",
+      "resolved_url": "https://api-docs.deepseek.com/news/news250120/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.996961+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "f70e6b38079d64b0dc1adf56f027eb97d8c4e3c6fcaa12ef8f391358756da8d5",
+      "bytes": 22054,
+      "title": "DeepSeek-R1 Release",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "2025-01-20",
+      "evidence_locators": [
+        "API Access & Pricing: old deepseek-reasoner name"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S23",
+      "url": "https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/",
+      "resolved_url": "https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/",
+      "retrieved_at_utc": "2026-10-29T19:03:28.897266+00:00",
+      "http_status": 200,
+      "content_type": "text/html",
+      "sha256": "0b9a4c86e50c04754dcc8552789d4ab6bed58aeefb75381f7fed30943b4ccb9b",
+      "bytes": 115285,
+      "title": "思考模式（中文）",
+      "owner": "DeepSeek official",
+      "source_class": "primary_official",
+      "source_updated_or_published": "not stated on page; retrieved 2026-10-30",
+      "evidence_locators": [
+        "输入输出参数",
+        "工具调用"
+      ],
+      "used_for": "protocol capability or documented limitation",
+      "verification": "Public documentation read only. No authenticated API request, private user data, secret, installation, or service execution."
+    },
+    {
+      "id": "S24",
+      "title": "Pinned Harness Messages native replay metadata",
+      "url": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/replay.ts",
+      "citation_url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/replay.ts",
+      "source_class": "primary_official_pinned_source",
+      "owner": "DeepSeek official",
+      "commit": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "source_updated_or_published": "immutable commit; authored date not independently established here",
+      "retrieved_at_utc": "2026-10-29T19:08:11.277609+00:00",
+      "http_status": 200,
+      "sha256": "3edd01ffaedc422a148e1a66e8e93203ac07cb5aa558e35485501e564216f148",
+      "bytes": 3587,
+      "evidence_locators": [
+        "replayState lines 26-28",
+        "validateReplay lines 43-59"
+      ],
+      "verification": "Public source read only; code not installed or executed."
+    },
+    {
+      "id": "S25",
+      "title": "Pinned Harness Messages serializer",
+      "url": "https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/serialize.ts",
+      "citation_url": "https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/llm/llm-deepseek/src/serialize.ts",
+      "source_class": "primary_official_pinned_source",
+      "owner": "DeepSeek official",
+      "commit": "f3803c96974ad4a94195fb97e5c637e9c2a3afe3",
+      "source_updated_or_published": "immutable commit; authored date not independently established here",
+      "retrieved_at_utc": "2026-10-29T19:08:12.389275+00:00",
+      "http_status": 200,
+      "sha256": "2a9f9ae77bde951bf9dec21ceec36d87dbeb74e4a9d3f784496f19b55ccbe0a1",
+      "bytes": 9738,
+      "evidence_locators": [
+        "assistant lines 21-33",
+        "request serialization lines 112-140"
+      ],
+      "verification": "Public source read only; code not installed or executed."
+    }
+  ],
+  "negative_claim_scope": "Not publicly documented means not established within these reviewed sources; it is not proof that a private enterprise contract cannot provide it."
+}

@@ -1,6 +1,11 @@
 import CryptoKit
 import Foundation
 
+enum VoiceDeliveryStage { case uploading, transcribing, sending
+  var label: String { switch self { case .uploading: "Uploading…"; case .transcribing: "Transcribing…"; case .sending: "Sending…" } }
+}
+struct VoiceDeliveryActivity { let id: UUID; let stage: VoiceDeliveryStage }
+
 // A cache and its outbox belong to both the server origin and canonical user UUID.
 struct WorkspaceIdentity: Codable, Equatable, Sendable {
   let origin: String
@@ -62,7 +67,32 @@ struct SourceReference: Codable, Equatable, Sendable {
     case version, quote, purpose, kind, assets, coordinate, viewingAsset
   }
 }
-struct QueuedCapture: Codable, Identifiable, Sendable {
+struct CaptureLocationSnapshot: Codable, Equatable, Sendable {
+  var latitude: Double
+  var longitude: Double
+  var horizontalAccuracyMeters: Double
+  var capturedAt: String
+  var precision: String
+  var source = "device_one_shot"
+  var markdown: String {
+    let coordinate = String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
+    let link = String(format: "https://maps.apple.com/?ll=%.5f,%.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
+    return "Location: [\(coordinate)](\(link)) · ±\(Int(horizontalAccuracyMeters.rounded(.up))) m · \(capturedAt)"
+  }
+}
+struct RecordCaptureContext: Codable, Equatable, Sendable {
+  var format = "markdown"
+  var writingStartedAt = ISO8601DateFormatter().string(from: Date())
+  var timezone = TimeZone.current.identifier
+  var locale = Locale.current.identifier
+  var location: CaptureLocationSnapshot? = nil
+}
+struct RecordWritingDraft: Codable, Sendable {
+  var text: String
+  var context: RecordCaptureContext
+  var attachmentID: UUID? = nil
+}
+struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
   var createdAt: String
@@ -71,6 +101,17 @@ struct QueuedCapture: Codable, Identifiable, Sendable {
   var transcriptProvider: String? = nil
   var timezone: String? = nil
   var viewingAsset: ServiceAsset? = nil
+  var localMedia: ChatMediaDraft? = nil
+  var notBefore: Date? = nil
+  var frozenBody: Data? = nil
+  // A confirmed item validation failure needs an explicit retry. Global
+  // connectivity and storage errors never set this durable per-item flag.
+  var syncBlocked: Bool? = nil
+  // Permission belongs to this capture, never the default at delivery time.
+  // Older queues and recovered originals without a choice remain opt-out.
+  var askFeedback: Bool? = nil
+  var captureContext: RecordCaptureContext? = nil
+  func canUndo(at now: Date) -> Bool { localMedia != nil && notBefore.map { $0 != .distantFuture && now < $0 } == true }
 }
 struct CaptureOutbox: Codable, Sendable {
   var items: [QueuedCapture] = []
@@ -79,12 +120,101 @@ struct CaptureOutbox: Codable, Sendable {
   }
   mutating func acknowledge(_ id: UUID) { items.removeAll { $0.id == id } }
 }
+struct QueuedVoiceTranscription: Codable, Equatable, Identifiable, Sendable {
+  var id: UUID
+  var recordID: String
+  var expectedVersion: Int
+  var blocked: Bool? = nil
+  // Nil belongs only to an older admitted/retry body which omitted selection.
+  var assetID: String? = nil
+}
+struct QueuedVoiceFeedback: Codable, Identifiable, Sendable {
+  var id: UUID
+  var recordID: String
+  var expectedVersion: Int
+  var jobID: String? = nil
+  var needsReview: Bool? = nil
+  // New explicit post-ASR choices include that derived layer; older receipts
+  // retain the exact body omission they were originally admitted with.
+  var includeTranscript: Bool? = nil
+}
+struct CachedAgentConversation: Codable, Sendable {
+  var conversationID: String
+  var messages: [ServiceMessage] = []
+  var nextCursor: String? = nil
+  var agentName: String? = nil
+  var agentIdentity: AgentIdentity? = nil
+}
+struct RecordReplySummary: Codable, Equatable, Sendable {
+  var recordID: String
+  var count: Int
+  var latestMessageID: String
+  var latestCreatedAt: String? = nil
+  func hasUnread(lastReadMessageID: String?) -> Bool { count > 0 && latestMessageID != lastReadMessageID }
+  enum CodingKeys: String, CodingKey {
+    case recordID = "recordId", count, latestMessageID = "latestMessageId", latestCreatedAt
+  }
+  static func index(messages: [ServiceMessage], conversationID: String?, summaries: [String: Self] = [:]) -> [String: Self] {
+    guard let conversationID else { return [:] }
+    var grouped: [String: [String: ServiceMessage]] = [:]
+    for message in messages where message.role == "assistant" && (message.status == nil || message.status == "complete")
+      && message.conversationID == conversationID {
+      for id in Set((message.sources ?? []).map(\.recordID)) { grouped[id, default: [:]][message.id] = message }
+    }
+    var result: [String: Self] = [:]
+    for (recordID, values) in grouped {
+      let latest = values.values.max { $0.createdAt < $1.createdAt || ($0.createdAt == $1.createdAt && $0.id < $1.id) }!
+      result[recordID] = Self(recordID: recordID, count: values.count, latestMessageID: latest.id, latestCreatedAt: latest.createdAt)
+    }
+    for (recordID, summary) in summaries {
+      guard let boundary = summary.latestCreatedAt else {
+        if summary.count >= (result[recordID]?.count ?? 0) { result[recordID] = summary }
+        continue
+      }
+      let newer = (grouped[recordID] ?? [:]).values.filter {
+        $0.createdAt > boundary || ($0.createdAt == boundary && $0.id > summary.latestMessageID)
+      }
+      if let latest = newer.max(by: { $0.createdAt < $1.createdAt || ($0.createdAt == $1.createdAt && $0.id < $1.id) }) {
+        result[recordID] = Self(recordID: recordID, count: summary.count + newer.count, latestMessageID: latest.id, latestCreatedAt: latest.createdAt)
+      } else { result[recordID] = summary }
+    }
+    return result
+  }
+}
+
+struct RecordReplyContext: Identifiable, Sendable {
+  let record: ServiceRecord
+  let owner: WorkspaceIdentity
+  let sessionID: UUID
+  var id: String { record.id + "|" + sessionID.uuidString }
+}
+
+enum RecordReplyTimeline {
+  static func merging(_ cached: [ServiceMessage], with incoming: [ServiceMessage]) -> [ServiceMessage] {
+    var unique = Dictionary(cached.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    for message in incoming { unique[message.id] = message }
+    return unique.values.sorted { $0.createdAt > $1.createdAt || ($0.createdAt == $1.createdAt && $0.id > $1.id) }
+  }
+}
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
   var records: [ServiceRecord] = []
   var messages: [ServiceMessage] = []
+  var primaryConversationID: String? = nil
+  var sharedConversationID: String? = nil
+  var agentChats: [String: CachedAgentConversation]? = nil
+  var selectedConversationAgentID: String? = nil
+  var recordReplySummaries: [String: RecordReplySummary]? = nil
+  var recordReplyReadIDs: [String: String]? = nil
+  var recordReplyMessages: [String: [ServiceMessage]]? = nil
   var pending = CaptureOutbox()
+  var pendingTranscriptions: [QueuedVoiceTranscription]? = nil
+  var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil
   var pendingMessages: [QueuedMessage] = []
+  var mediaDrafts: [QueuedCapture]? = nil
+  var messageDrafts: [QueuedMessage]? = nil
+  var writingDraft: RecordWritingDraft? = nil
+  var recordTrashSyncBarriers: [String: Int]? = nil
   var syncCursor = "0"
 }
 struct WorkspaceCache: Sendable {
@@ -117,7 +247,7 @@ struct WorkspaceCache: Sendable {
 }
 // Wire models are defined alongside the service client.
 
-struct QueuedMessage: Codable, Identifiable, Sendable {
+struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
   var text: String
   var sources: [SourceReference]
@@ -126,6 +256,99 @@ struct QueuedMessage: Codable, Identifiable, Sendable {
   var attachments: [ChatMediaDraft]? = nil
   var wireBody: Data? = nil
   var analyzeImages: Bool? = nil
+  var notBefore: Date? = nil
+  // Frozen at admission, before uploads or other network work. Nil preserves
+  // the pre-Agent primary conversation contract for existing queued messages.
+  var agentID: String? = nil
+  var conversationID: String? = nil
+  func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
+}
+
+enum ChatMessageShare {
+  static func text(_ message: ServiceMessage) -> String {
+    if !message.text.isEmpty { return message.text }
+    let filenames = (message.sources ?? []).flatMap { $0.assets ?? [] }.compactMap(\.filename)
+    return filenames.isEmpty ? "Attached original" : filenames.joined(separator: "\n")
+  }
+}
+
+extension ServiceMessage {
+  var canPrepareReply: Bool {
+    UUID(uuidString: id) != nil && (role == "user" || role == "assistant") && (status == nil || status == "complete")
+  }
+}
+
+
+struct ChatTimelineRow: Identifiable {
+  enum Content { case message(ServiceMessage), pending(QueuedMessage), replying(String) }
+  let id: String
+  let content: Content
+  var partialText: String? = nil
+  var failure: String? = nil
+  var fromUser: Bool {
+    switch content { case .message(let message): message.role == "user"; case .pending: true; case .replying: false }
+  }
+  var timestamp: String? {
+    switch content { case .message(let message): message.createdAt; case .pending(let message): message.createdAt; case .replying: nil }
+  }
+  var message: ServiceMessage? { if case .message(let message) = content { message } else { nil } }
+}
+enum ChatTimeline {
+  static func timeGroups(_ rows: [ChatTimelineRow], calendar: Calendar) -> [String: Date] {
+    var result: [String: Date] = [:]
+    var previous: Date?
+    for row in rows {
+      guard let stamp = row.timestamp, let date = RecordTimestamp.date(stamp) else { continue }
+      if previous == nil || !calendar.isDate(date, inSameDayAs: previous!) || date.timeIntervalSince(previous!) >= 300 {
+        result[row.id] = date
+      }
+      previous = date
+    }
+    return result
+  }
+  static func rows(messages: [ServiceMessage], pending: [QueuedMessage], active: Set<String>,
+    drafts: [String: String], replyIDs: [String: String], order: [String], anchors: [String: String], errors: [String: String] = [:]) -> [ChatTimelineRow] {
+    func key(_ id: String) -> String { replyIDs[id.lowercased()].map { "run:" + $0 } ?? id.lowercased() }
+    let acknowledged = Set(messages.map { $0.id.lowercased() })
+    let slots = Set(order)
+    var completed: [String: ServiceMessage] = [:]
+    for message in messages { if let id = replyIDs[message.id.lowercased()] { completed[id] = message } }
+    var rows = messages.filter { replyIDs[$0.id.lowercased()].map { !slots.contains($0) } ?? true }
+      .map { ChatTimelineRow(id: key($0.id), content: .message($0)) }
+      + pending.filter { !acknowledged.contains($0.id.uuidString.lowercased()) }
+        .map { ChatTimelineRow(id: $0.id.uuidString.lowercased(), content: .pending($0)) }
+    let runs = order + active.union(drafts.keys).subtracting(slots).sorted()
+    var lastSlot: [String: String] = [:]
+    for id in runs {
+      let row: ChatTimelineRow
+      if let message = completed[id] { row = ChatTimelineRow(id: "run:" + id, content: .message(message)) }
+      else if active.contains(id) || drafts[id] != nil {
+        row = ChatTimelineRow(id: "run:" + id, content: .replying(id), partialText: drafts[id], failure: errors[id])
+      }
+      else { continue }
+      if let anchor = anchors[id]?.lowercased(),
+        let index = rows.firstIndex(where: { $0.id == (lastSlot[anchor] ?? key(anchor)) }) {
+        rows.insert(row, at: index + 1)
+        lastSlot[anchor] = row.id
+      } else { rows.append(row) }
+    }
+    return rows
+  }
+}
+
+/// Streamed text and selection changes reuse time groups without ISO parsing.
+final class ChatTimeGroupCache {
+  private struct Stamp: Equatable { let id: String; let timestamp: String? }
+  private var stamps: [Stamp] = []
+  private var calendar: Calendar?
+  private var value: [String: Date] = [:]
+  func groups(_ rows: [ChatTimelineRow], calendar: Calendar) -> [String: Date] {
+    let next = rows.map { Stamp(id: $0.id, timestamp: $0.timestamp) }
+    if self.calendar == calendar && stamps == next { return value }
+    stamps = next; self.calendar = calendar
+    value = ChatTimeline.timeGroups(rows, calendar: calendar)
+    return value
+  }
 }
 
 // Disk I/O and JSON encoding stay off the UI actor. Revision checks prevent a
@@ -137,11 +360,17 @@ actor WorkspaceDisk {
     self.cache = cache; chatDraftRoot = cache.root.appendingPathComponent("chat-drafts")
   }
   private var revisions: [String: Int] = [:]
+  private var erased: Set<String> = []
+  func erase(identity: WorkspaceIdentity) throws {
+    erased.insert(identity.storageKey)
+    let file=cache.root.appendingPathComponent(identity.storageKey + ".json")
+    if FileManager.default.fileExists(atPath:file.path) { try FileManager.default.removeItem(at:file) }
+  }
   func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
     try cache.load(identity: identity)
   }
   func save(_ value: CachedWorkspace, revision: Int) throws {
-    guard revision > (revisions[value.identity.storageKey] ?? -1) else { return }
+    guard !erased.contains(value.identity.storageKey), revision > (revisions[value.identity.storageKey] ?? -1) else { return }
     try cache.save(value)
     revisions[value.identity.storageKey] = revision
   }
@@ -152,8 +381,19 @@ enum RecordMerge {
     guard !incoming.isEmpty else { return existing }
     var map = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
     var changed = false
-    for record in incoming {
+    for var record in incoming {
       if let current = map[record.id], current.version > record.version { continue }
+      if let current = map[record.id], current.version == record.version,
+        let prior = current.voiceProcessing {
+        let before = RecordTimestamp.date(prior.updatedAt) ?? .distantPast
+        let after = record.voiceProcessing.flatMap { RecordTimestamp.date($0.updatedAt) } ?? .distantPast
+        let regressesSameJob = record.voiceProcessing.map {
+          $0.id == prior.id && before == after && ((!prior.isActive && $0.isActive) || (prior.status == "processing" && $0.status == "queued"))
+        } ?? false
+        if record.voiceProcessing == nil || before > after || regressesSameJob {
+          record.voiceProcessing = prior
+        }
+      }
       if map[record.id] == record { continue }
       map[record.id] = record
       changed = true
@@ -183,5 +423,50 @@ enum RecordTimestamp {
       format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
       locale: Locale(identifier: "en_US_POSIX"), timeZone: timeZone,
       calendar: Calendar(identifier: .gregorian)))
+  }
+}
+
+struct ProductionEndpointSelection: Equatable {
+  var address: String
+  var switchedFromLegacy: Bool
+  var showWorkspaceNotice: Bool
+}
+
+// This changes only a server preference. Credentials, caches, original records,
+// UUIDs and queues remain in their existing origin-bound stores.
+enum ProductionEndpoint {
+  static let production = "https://api.tormie.com"
+  static let legacyDefault = "https://smile-m4-minimac-mini.tail25e61f.ts.net:18443"
+  static let serverKey = "tormie.live.server"
+  static let appliedKey = "tormie.production.endpoint-selection.v1"
+  static let previousKey = "tormie.production.previous-server.v1"
+  static let noticeKey = "tormie.production.workspace-notice.v1"
+
+  static func select(bundleID: String?, environmentOverride: String?, defaults: UserDefaults) -> ProductionEndpointSelection {
+    // An explicit process setting is not a persisted user choice. QA/development
+    // overrides must not consume the production app's one-time selection.
+    if let environmentOverride {
+      return ProductionEndpointSelection(address: environmentOverride, switchedFromLegacy: false, showWorkspaceNotice: false)
+    }
+    var address = defaults.string(forKey: serverKey) ?? production
+    var switched = false
+    if bundleID == "com.tormie.app", !defaults.bool(forKey: appliedKey) {
+      if address == legacyDefault {
+        defaults.set(address, forKey: previousKey)
+        defaults.set(production, forKey: serverKey)
+        defaults.set(true, forKey: noticeKey)
+        address = production
+        switched = true
+      }
+      // Consume this once for every real production startup, including clean
+      // installs and custom origins. A later manual legacy recovery choice wins.
+      defaults.set(true, forKey: appliedKey)
+    }
+    let showNotice = bundleID == "com.tormie.app" && address == production && defaults.bool(forKey: noticeKey)
+    return ProductionEndpointSelection(address: address, switchedFromLegacy: switched, showWorkspaceNotice: showNotice)
+  }
+
+  static func acknowledgeNotice(defaults: UserDefaults) {
+    defaults.set(false, forKey: noticeKey)
   }
 }

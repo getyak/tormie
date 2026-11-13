@@ -1,0 +1,136 @@
+export const SHARE_DOWNLOAD_URL = 'https://tormie.com/download/';
+export const SHARE_STYLES = [
+  { id: 'paper', title: 'Paper', paper: '#fffdf8', ink: '#282d29', accent: '#56644f', leading: 1.65 },
+  { id: 'editorial', title: 'Book', paper: '#fbf7ed', ink: '#302d29', accent: '#776a56', serif: true, leading: 1.76, left: 108, right: 108, top: 108, sizes: [68, 58, 50], fontName: 'Tormie Book', fontAsset: '/design/fonts/TormieBook-Regular.woff2', family: '"Tormie Book", "Songti SC", Georgia, serif' },
+  { id: 'botanical', title: 'Marker', paper: '#f9fbf3', ink: '#2e3529', accent: '#66744f', marker: '#e5edc9', leading: 1.7 },
+  { id: 'midnight', title: 'Night', paper: '#25312d', ink: '#eeeee5', accent: '#bbc8b6', leading: 1.78, left: 108, right: 108 },
+  { id: 'terracotta', title: 'Letter', paper: '#fff5ed', ink: '#583f35', accent: '#8c6753', serif: true, leading: 1.88, left: 108, right: 108, top: 112, sizes: [68, 60, 52], fontName: 'Tormie Letter', fontAsset: '/design/fonts/TormieLetter-Regular.woff2', family: '"Tormie Letter", "Kaiti SC", Palatino, serif' },
+  { id: 'postcard', title: 'Field notes', paper: '#edf2ef', ink: '#2b3e37', accent: '#657b6b', leading: 1.62, left: 72, right: 72, top: 72, photoHeight: 840, photoGap: 36 },
+  { id: 'journal', title: 'Margin', paper: '#ffffff', ink: '#313832', accent: '#75806f', leading: 1.85, left: 160, right: 90, top: 104, family: '"Avenir Next", "PingFang SC", sans-serif', margin: true },
+  { id: 'typewriter', title: 'Typewriter', paper: '#f1f2ed', ink: '#303735', accent: '#68745f', leading: 1.7, left: 104, right: 104, sizes: [62, 54, 48], family: 'Menlo, "SFMono-Regular", "PingFang SC", monospace' },
+];
+export const SHARE_FORMATS = [
+  { id: 'auto', title: 'Fit content', height: 12000 },
+  { id: 'portrait', title: 'Portrait · 4:5', height: 1350 },
+  { id: 'square', title: 'Square · 1:1', height: 1080 },
+  { id: 'story', title: 'Story · 9:16', height: 1920 },
+];
+export function shareImages(assets = []) {
+  // Only attachments of the selected record; never follow source quotes or URLs.
+  return assets.filter(asset => asset && /^[\w-]+$/.test(asset.id || '') && /^image\//i.test(asset.mime_type || asset.mimeType || ''))
+    .map(asset => ({ id: asset.id, mime: asset.mime_type || asset.mimeType, size: asset.size_bytes || asset.sizeBytes }));
+}
+export function conversationDocument(messages, selected) {
+  const chosen = messages.filter(message => selected.has(message.id) && ['user', 'assistant'].includes(message.role));
+  return { kind: 'conversation', title: 'Conversation', date: chosen[0]?.created_at || chosen[0]?.createdAt,
+    blocks: chosen.map(message => ({ author: message.role === 'assistant' ? message.agent_name || (message.agent_id && message.agent_id !== 'tormie' ? 'Agent' : 'Tormie') : 'You', text: String(message.text ?? message.content ?? '') })) };
+}
+export function noteDocument(body, { derived = false, date, assets = [] } = {}) {
+  return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, blocks: [{ text: body, images: shareImages(assets) }] };
+}
+export function documentText(document) {
+  return document.blocks.map(block => (block.author ? block.author + '\n' : '') + block.text).join('\n\n');
+}
+export function shareFooterHeight(options = {}) {
+  const signature = options.showsSignature !== false, download = options.showsDownload !== false;
+  return (signature && download ? 540 : download ? 280 : signature ? 210 : 96) + (options.showsDate ? 48 : 0);
+}
+export function cardSettings(options = {}, document) {
+  const style = SHARE_STYLES.find(style => style.id === options.style) || SHARE_STYLES[0];
+  const format = SHARE_FORMATS.find(format => format.id === options.format) || SHARE_FORMATS[0];
+  const length = document ? Array.from(documentText(document)).length : 200;
+  const sizes = style.sizes || [64, 56, 48];
+  const automaticSize = sizes[length <= 56 ? 0 : length <= 180 ? 1 : 2];
+  const fontSize = options.autoSize === false || Number(options.textSize) > 0 ? Math.max(32, Math.min(72, Number(options.textSize) || 48)) : automaticSize;
+  const family = style.family || (style.serif ? '"Songti SC", "Noto Serif CJK SC", Georgia, serif' : '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif');
+  const footerHeight = shareFooterHeight(options);
+  return { style, format, footerHeight, fontSize, font: `${fontSize}px ${family}`, lineHeight: Math.ceil(fontSize * style.leading), width: 1080, height: format.height, sealModule: 5, left: style.left || 90, top: style.top || 96, bottom: format.height - footerHeight, contentWidth: 1080 - (style.left || 90) - (style.right || 90) };
+}
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const closing = /^[，。！？；：、）】》」』〉〕］｝,.!?;:%…]/u;
+const opening = /[（【《「『〈〔［｛]$/u;
+export function wrapText(text, width, measure) {
+  const units = Array.from(graphemes.segment(text), item => item.segment), lines = [];
+  let offset = 0;
+  while (offset < units.length) {
+    let end = offset, candidate = '', wordBreak = -1;
+    while (end < units.length) {
+      const next = units[end];
+      if (/^[\r\n]+$/.test(next)) { end++; break; }
+      if (candidate && measure(candidate + next) > width) {
+        if (wordBreak > offset) end = wordBreak;
+        // Move the preceding character with closing punctuation to the next line.
+        while (end > offset + 1 && (closing.test(units[end] || '') || opening.test(units[end - 1] || ''))) end--;
+        break;
+      }
+      candidate += next; end++;
+      if (/\s/u.test(next)) wordBreak = end;
+    }
+    if (end === offset) end++;
+    const raw = units.slice(offset, end).join('');
+    lines.push({ raw, text: raw.replace(/[\r\n]+$/, '') }); offset = end;
+  }
+  if (!lines.length || /[\r\n]$/.test(text)) lines.push({ raw: '', text: '' });
+  // Avoid a one- or two-character tail in Chinese paragraphs without rewriting text.
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i], previous = lines[i - 1];
+    const tail = Array.from(graphemes.segment(line.text), item => item.segment);
+    if (!/[\p{Script=Han}]/u.test(line.text) || tail.length > 3 || !line.text.trim() || /[\r\n]$/.test(previous.raw)) continue;
+    const prior = Array.from(graphemes.segment(previous.raw), item => item.segment);
+    let count = Math.min(5 - tail.length, Math.floor(prior.length / 2));
+    while (count < prior.length - 1 && closing.test(prior[prior.length - count] || '')) count++;
+    if (count <= 0) continue;
+    const moved = prior.splice(-count).join('');
+    previous.raw = previous.text = prior.join('');
+    line.raw = moved + line.raw; line.text = moved + line.text;
+  }
+  return lines;
+}
+export function layoutCards(document, options = {}, measure) {
+  let geometry = cardSettings(options, document);
+  const measuredBlocks = document.blocks.map(block => wrapText(block.text, geometry.contentWidth, measure));
+  const imageHeight = image => Math.round(image.height * Math.min(geometry.contentWidth / image.width, Math.min(geometry.style.photoHeight || 580, geometry.bottom - geometry.top) / image.height));
+  const estimated = geometry.top + geometry.footerHeight + document.blocks.reduce((height, block, index) => height + measuredBlocks[index].length * geometry.lineHeight + (block.author ? 52 : 0) + geometry.lineHeight * .55 + (options.includesImages === false ? 0 : (block.images || []).filter(image => image.bitmap).reduce((sum, image) => sum + imageHeight(image) + (geometry.style.photoGap || 48), 0)), 0);
+  if (geometry.format.id === 'auto' && options.showsSignature !== false && options.showsDownload !== false) {
+    const sealModule = estimated > 8000 ? 13 : estimated > 3200 ? 9 : 5;
+    const footerHeight = 540 * sealModule / 5 + (options.showsDate ? 48 : 0);
+    geometry = { ...geometry, sealModule, footerHeight, bottom: geometry.height - footerHeight };
+  }
+  const pages = [];
+  let current, y;
+  const fresh = () => { current = { lines: [], labels: [], images: [], geometry }; y = geometry.top; };
+  const occupied = () => current.lines.length || current.images.length;
+  const nextPage = () => { if (occupied()) pages.push(current); fresh(); };
+  fresh();
+  document.blocks.forEach((block, blockIndex) => {
+    if (options.includesImages !== false) for (const image of block.images || []) {
+      if (!image.bitmap) continue;
+      const scale = Math.min(geometry.contentWidth / image.width, Math.min(geometry.style.photoHeight || 580, geometry.bottom - geometry.top) / image.height);
+      const width = Math.round(image.width * scale), height = Math.round(image.height * scale);
+      if (y + height > geometry.bottom) nextPage();
+      current.images.push({ ...image, x: geometry.left + Math.round((geometry.contentWidth - width) / 2), y, width, height });
+      y += height + (geometry.style.photoGap || 48);
+    }
+    if (!block.text && !block.author) return;
+    const lines = measuredBlocks[blockIndex];
+    const label = block.author || (document.derived ? 'Derived transcript' : '');
+    const labelHeight = label ? 52 : 0;
+    if (y + labelHeight + geometry.lineHeight > geometry.bottom) nextPage();
+    if (label) { current.labels.push({ text: label, y }); y += labelHeight; }
+    for (const line of lines) {
+      if (y + geometry.lineHeight > geometry.bottom) {
+        nextPage();
+        if (block.author) { current.labels.push({ text: block.author + ', continued', y }); y += 52; }
+      }
+      current.lines.push({ ...line, block: blockIndex, y, height: geometry.lineHeight }); y += geometry.lineHeight;
+    }
+    y += geometry.lineHeight * 0.55;
+  });
+  if (occupied()) pages.push(current);
+  for (const page of pages) {
+    const bottom = Math.max(geometry.top, ...page.lines.map(l => l.y + l.height), ...page.images.map(i => i.y + i.height));
+    const height = geometry.format.id === 'auto' ? Math.min(geometry.height, Math.max(720, Math.ceil((bottom + geometry.footerHeight) / 2) * 2)) : geometry.height;
+    page.geometry = { ...geometry, height, bottom: height - geometry.footerHeight };
+  }
+  return pages;
+}

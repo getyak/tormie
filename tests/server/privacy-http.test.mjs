@@ -1,0 +1,97 @@
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import {request as httpRequest} from 'node:http';
+import {once} from 'node:events';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import {createApplication} from '../../server/http.mjs';
+import {configuration} from '../../server/config.mjs';
+
+async function fixture(t){
+ const directory=mkdtempSync(join(tmpdir(),'tormie-privacy-'));
+ let calls=0;
+ const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,DEEPSEEK_API_KEY:'synthetic-key',TORMIE_TRANSCRIPTION_PROVIDER:'doubao'}),fetchImpl:async()=>{calls++;throw new Error('Synthetic provider must not receive data');}});
+ const server=createServer(app.handle);await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const user=app.store.createUser('privacy@example.invalid','synthetic-password');const session=app.store.issueSession(user.id);const peer=app.store.createUser('peer@example.invalid','synthetic-password');
+ const request=async(path,{method='GET',body,token=session.token,owner=user.id,headers={}}={})=>{const response=await fetch(origin+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':owner,'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID(),...headers},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,data:await response.json()};};
+ t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));await app.close();rmSync(directory,{recursive:true,force:true});});
+ return {app,server,request,origin,user,peer,directory,session,calls:()=>calls};
+}
+test('privacy defaults off, names providers and requires the shown disclosure before enabling',async t=>{
+ const {request,user,calls,app}=await fixture(t);
+ const initial=await request('/privacy');assert.equal(initial.status,200);assert.equal(initial.data.user_id,user.id);assert.equal(initial.data.ai_processing,false);assert.equal(initial.data.voice_transcription,false);assert.match(initial.data.disclosure.ai.provider,/DeepSeek/);assert.match(initial.data.disclosure.voice.provider,/Doubao/);
+ assert.equal((await request('/messages',{method:'POST',body:{text:'Synthetic private text',request_ai:true}})).status,403);assert.equal(calls(),0);
+ assert.equal((await request('/privacy',{method:'PUT',body:{ai_processing:true,voice_transcription:false,disclosure_version:'old'}})).status,409);
+ const grant=await request('/privacy',{method:'PUT',body:{ai_processing:true,voice_transcription:false,disclosure_version:initial.data.disclosure.version}});assert.equal(grant.status,200);assert.equal(grant.data.ai_processing,true);assert.equal(calls(),0);
+ assert.equal((await request('/voice/transcribe',{method:'POST',body:{asset_id:crypto.randomUUID()}})).status,403);
+ const scoped=app.store.issueSession(user.id,{kind:'api',scopes:['*']});assert.equal((await request('/privacy',{token:scoped.token})).status,403);
+ await request('/privacy',{method:'PUT',body:{ai_processing:false,voice_transcription:false,disclosure_version:initial.data.disclosure.version}});assert.equal((await request('/messages',{method:'POST',body:{text:'Still synthetic',request_ai:true}})).status,403);assert.equal(calls(),0);
+});
+test('account deletion refuses active work, then erases owned data and all credentials without touching a peer',async t=>{
+ const {request,origin,user,peer,app,directory,session}=await fixture(t);const db=app.store.db;
+ const original=app.store.createRecord(user.id,{text:'Synthetic original'},'original');const other=app.store.createRecord(peer.id,{text:'Synthetic peer'},'other');
+ const peerSession=app.store.issueSession(peer.id);
+ const upload=async(token,owner,content)=>{const response=await fetch(origin+'/api/v1/assets',{method:'POST',headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':owner,'Content-Type':'text/plain','X-Filename':'synthetic.txt'},body:content});assert.equal(response.status,201);const {asset}=await response.json();return app.store.asset(owner,asset.id);};
+ const file=await upload(session.token,user.id,'Synthetic owned original bytes'),peerFile=await upload(peerSession.token,peer.id,'Synthetic peer original bytes');
+ assert.equal(existsSync(file.path),true);
+ const api=app.store.issueSession(user.id,{kind:'api'});const browser=app.store.issueSession(user.id);
+ const conversation=app.store.primaryConversation(user.id);const run=crypto.randomUUID();const now=new Date().toISOString();db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation','{}','awaiting_approval',?,?)").run(run,user.id,conversation.id,now,now);
+ assert.equal((await request('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}})).status,409);assert.equal(app.store.publicUser(user.id).id,user.id);
+ db.prepare('DELETE FROM runs WHERE id=?').run(run);
+ assert.equal((await request('/auth/account',{method:'DELETE',body:{confirmation:'delete'}})).status,400);
+ const result=await request('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}});assert.equal(result.status,200);assert.equal(result.data.deleted,true);
+ for(const token of [session.token,api.token,browser.token])assert.throws(()=>app.store.authenticate(token));
+ assert.equal(db.prepare('SELECT 1 FROM records WHERE id=?').get(original.id),undefined);assert.equal(app.store.getRecord(peer.id,other.id).record.text,'Synthetic peer');
+ assert.equal(db.prepare('SELECT id FROM account_deletions WHERE id=?').get(user.id).id,user.id);
+ assert.equal(existsSync(join(directory,'assets',user.id)),false);assert.equal(existsSync(file.path),false);assert.equal(existsSync(peerFile.path),true);
+});
+test('offline migration rehearsal starts no background Agent or provider workers',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'tormie-offline-rehearsal-'));let starts=0;
+ const runs={start(){starts++;},close(){}};
+ const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory}),runs,startBackgroundWork:false});
+ t.after(async()=>{await app.close();rmSync(directory,{recursive:true,force:true});});
+ assert.equal(starts,0);
+});
+test('revoking AI processing cancels owned queued/running work and prevents another provider dispatch',async t=>{
+ const {app,request,user,calls}=await fixture(t);const initial=(await request('/privacy')).data;
+ await request('/privacy',{method:'PUT',body:{ai_processing:true,voice_transcription:false,disclosure_version:initial.disclosure.version}});
+ const conversation=app.store.primaryConversation(user.id),id=crypto.randomUUID(),now=new Date().toISOString();
+ app.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,lease,created_at,updated_at) VALUES(?,?,?,'conversation','{}','running','synthetic-lease',?,?)").run(id,user.id,conversation.id,now,now);
+ const controller=new AbortController();app.runs.active.set(id,{controller,lease:'synthetic-lease',promise:Promise.resolve()});
+ await request('/privacy',{method:'PUT',body:{ai_processing:false,voice_transcription:false,disclosure_version:initial.disclosure.version}});
+ assert.equal(controller.signal.aborted,true);assert.equal(app.runs.get(user.id,id).status,'cancelled');assert.equal(calls(),0);app.runs.active.delete(id);
+});
+
+test('legacy Apple identity fails closed before deleting originals or sessions',async t=>{
+ const {app,user,request}=await fixture(t);app.store.resolveIdentity({provider:'apple',subject:'synthetic-legacy-apple',email:user.email,email_verified:true},user.id);
+ const record=app.store.createRecord(user.id,{text:'Synthetic Apple original'},'apple-original');
+ const result=await request('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}});assert.equal(result.status,409);assert.equal(result.data.error.code,'apple_reauthentication_required');assert.equal(app.store.getRecord(user.id,record.id).record.text,'Synthetic Apple original');assert.equal((await request('/privacy')).status,200);
+});
+
+test('an aborted upload keeps its account busy until owned filesystem work has finished',async t=>{
+ const {app,server,origin,request,user,session,directory}=await fixture(t);
+ const originalMkdir=fs.promises.mkdir;let release,arrive,closed;
+ const gate=new Promise(r=>{release=r}),reached=new Promise(r=>{arrive=r}),responseClosed=new Promise(r=>{closed=r});
+ fs.promises.mkdir=async(path,options)=>{if(path===join(directory,'assets',user.id)){arrive();await gate;}return originalMkdir(path,options);};syncBuiltinESMExports();
+ server.once('request',(req,res)=>res.once('close',closed));
+ const upload=httpRequest(origin+'/api/v1/assets',{method:'POST',headers:{Authorization:'Bearer '+session.token,'X-Tormie-User-ID':user.id,'Content-Type':'text/plain','X-Filename':'synthetic-aborted.txt'}});upload.on('error',()=>{});upload.end('Synthetic held original');
+ try{
+  await reached;upload.destroy();await responseClosed;
+  const busy=await request('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}});assert.equal(busy.status,409);assert.equal(busy.data.error.code,'account_busy');
+ }finally{fs.promises.mkdir=originalMkdir;syncBuiltinESMExports();release();}
+ for(let turn=0;turn<100&&(app.store.privacy.requests.get(user.id)||0)>0;turn++)await new Promise(r=>setTimeout(r,5));
+ const removed=await request('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}});assert.equal(removed.status,200);assert.equal(app.store.db.prepare('SELECT count(*) n FROM assets WHERE user_id=?').get(user.id).n,0);assert.equal(existsSync(join(directory,'assets',user.id)),false);
+});
+
+test('trusted Cloudflare clients keep independent authentication rate buckets on one loopback service',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'tormie-rate-clients-'));const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TORMIE_TRUST_CLOUDFLARE_PROXY:'1'}),startBackgroundWork:false});const server=createServer(app.handle);await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));await app.close();rmSync(directory,{recursive:true,force:true});});
+ const login=async(ip)=>fetch('http://127.0.0.1:'+server.address().port+'/api/v1/auth/email/login',{method:'POST',headers:{'Content-Type':'application/json','CF-Connecting-IP':ip},body:JSON.stringify({email:'synthetic-missing@example.invalid',password:'synthetic-password'})});
+ for(let i=0;i<20;i++){const response=await login('198.51.100.7');assert.equal(response.status,401);await response.arrayBuffer();}
+ const limited=await login('198.51.100.7');assert.equal(limited.status,429);await limited.arrayBuffer();
+ const peer=await login('198.51.100.8');assert.equal(peer.status,401);await peer.arrayBuffer();
+});

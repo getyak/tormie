@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import {Store,sha} from '../../server/store.mjs';
+import {AgentModule} from '../../server/agents.mjs';
+import {AgentCollaboration} from '../../server/agent-collaboration.mjs';
+import {RunService} from '../../server/runs.mjs';
+import {RemoteAgentChat} from '../../server/remote-agent-chat.mjs';
+import {createApplication} from '../../server/http.mjs';
+import {configuration} from '../../server/config.mjs';
+
+function fixture(t){
+ const directory=mkdtempSync(join(tmpdir(),'tormie-continuity-')),store=new Store(directory);
+ const user=store.createUser('continuity@synthetic.invalid','synthetic-password').id;
+ const peer=store.createUser('other@synthetic.invalid','synthetic-password').id;
+ const agents=new AgentModule(store),runs=new RunService({store,agents,config:{ai:{enabled:true,key:'synthetic',base_url:'http://127.0.0.1:9',model:'synthetic'}}});
+ const hosts=new AgentCollaboration({store,agents,runs}),chat=new RemoteAgentChat({store,agents,hosts,runs});hosts.remoteChat=chat;
+ t.after(()=>{chat.close();hosts.close();runs.close();store.close();rmSync(directory,{recursive:true,force:true});});
+ return {store,user,peer,agents,runs,hosts,chat};
+}
+
+test('explicit shared conversation admits owned responders while retaining legacy histories and account boundaries',t=>{
+ const f=fixture(t),one=f.agents.create(f.user,{name:'One'},'one'),two=f.agents.create(f.user,{name:'Two'},'two');
+ const legacy=f.agents.conversation(f.user,one.id);
+ f.store.createMessage(f.user,{conversation_id:legacy.id,text:'Keep this original legacy conversation.'},'old');
+ const shared=f.agents.sharedConversation(f.user);
+ assert.equal(shared.id,f.store.primaryConversation(f.user).id);
+ assert.equal(f.agents.conversation(f.user,one.id,shared.id).id,shared.id);
+ assert.equal(f.agents.conversation(f.user,two.id,shared.id).id,shared.id);
+ assert.equal(f.agents.conversation(f.user,one.id).id,legacy.id);
+ assert.equal(f.store.listMessages(f.user,{conversation_id:legacy.id}).messages.length,1);
+ assert.equal(f.store.listMessages(f.user,{conversation_id:shared.id}).messages.length,0);
+ assert.throws(()=>f.agents.conversation(f.peer,'tormie',shared.id),e=>e.status===404);
+ assert.throws(()=>f.agents.conversation(f.user,randomUUID(),shared.id),e=>e.status===404);
+ assert.throws(()=>f.agents.conversation(f.user,two.id,legacy.id),e=>e.code==='agent_conversation_mismatch');
+});
+
+test('a completed shared turn retains its frozen responder name after another Agent is selected or renamed',t=>{
+ const f=fixture(t),one=f.agents.create(f.user,{name:'Original responder'},'one'),two=f.agents.create(f.user,{name:'Second responder'},'two');
+ const conversation=f.agents.sharedConversation(f.user);
+ const original=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'A synthetic question.'},'message');
+ const run=f.runs.insert(f.user,{kind:'conversation',agent_id:one.id,message_id:original.id,conversation_id:conversation.id});
+ f.agents.conversation(f.user,two.id,conversation.id);
+ const space=f.agents.spaces.get(f.user,one.id);
+ f.agents.spaces.save(f.user,{...space,profile:{...space.profile,name:'Renamed later'},expected_version:space.version},'rename',one.id);
+ const lease=randomUUID();f.store.db.prepare("UPDATE runs SET status='running',lease=? WHERE id=?").run(lease,run.id);
+ const row=f.runs.owned(f.user,run.id);f.runs.complete(row,JSON.parse(row.input),'An answer by the original responder.',{});
+ const answer=f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.find(x=>x.role==='assistant');
+ assert.equal(answer.agent_id,one.id);assert.equal(answer.agent_name,'Original responder');
+ assert.equal(f.runs.get(f.user,run.id).agent_id,one.id);
+ assert.equal(f.runs.get(f.user,run.id).agent_name,'Original responder');
+ assert.equal(f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.length,2);
+});
+
+test('a confirmed remote answer enters the next cloud responders causal context',t=>{
+ const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
+ f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Pi',kind:'pi',revision:1,enabled:true,ready:true,busy:false}]});
+ const pi=f.chat.list(f.user)[0],conversation=f.agents.sharedConversation(f.user);
+ f.chat.send(f.user,session,{agent_id:pi.id,conversation_id:conversation.id,text:'First question',sources:[]});
+ const task=f.chat.claim(f.user,session,host).task;
+ f.chat.complete(f.user,session,host,task.id,{lease_id:task.lease_id,status:'complete',text:'Remember this confirmed Pi result.'});
+ const next=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'Continue the same discussion with Tormie.'},'next');
+ const run=f.runs.insert(f.user,{kind:'conversation',conversation_id:conversation.id,message_id:next.id});
+ const row=f.runs.owned(f.user,run.id),context=f.runs.context(row,JSON.parse(row.input));
+ assert.match(JSON.stringify(context.messages),/Remember this confirmed Pi result/);
+ assert.match(JSON.stringify(context.messages),/Pi/);
+});
+
+test('shared admission keeps later remote or cloud sends from overtaking an existing turn',t=>{
+ const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
+ f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Pi',kind:'pi',revision:1,enabled:true,ready:true,busy:false}]});
+ const pi=f.chat.list(f.user)[0],conversation=f.agents.sharedConversation(f.user);
+ const one=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'Earlier cloud question.'},'first');
+ const first=f.runs.insert(f.user,{kind:'conversation',message_id:one.id,conversation_id:conversation.id});
+ const count=f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.length;
+ assert.throws(()=>f.chat.send(f.user,session,{agent_id:pi.id,conversation_id:conversation.id,text:'Later Mac question.',sources:[]}),e=>e.code==='conversation_busy');
+ assert.equal(f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.length,count);
+ f.runs.cancel(f.user,first.id);
+ const sent=f.chat.send(f.user,session,{agent_id:pi.id,conversation_id:conversation.id,text:'Now admit the Mac turn.',sources:[]});
+ assert.throws(()=>f.store.receipt(f.user,'synthetic-cloud-admission','later',{},()=>{const later=f.store.insertMessage(f.user,{conversation_id:conversation.id,text:'Keep this draft until idle.'});return f.runs.insert(f.user,{kind:'conversation',message_id:later.id,conversation_id:conversation.id});}),e=>e.code==='conversation_busy');
+ assert.equal(f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.length,count+1);
+ assert.equal(f.chat.claim(f.user,session,host).task.id,JSON.parse(f.runs.owned(f.user,sent.run.id).input).remote_task_id);
+});
+
+test('an already admitted remote backlog waits for its earlier cloud turn and refreshes only causal history',async t=>{
+ const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
+ f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Pi',kind:'pi',revision:1,enabled:true,ready:true,busy:false}]});
+ const pi=f.chat.list(f.user)[0],conversation=f.agents.sharedConversation(f.user),note=f.store.createRecord(f.user,{text:'Synthetic selected source.'},'source');
+ const first=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'Earlier cloud question.'},'first');
+ const cloud=f.runs.insert(f.user,{kind:'conversation',message_id:first.id,conversation_id:conversation.id,sources:[{record_id:note.id,version:1}]});
+ // Reconstruct a durable backlog admitted before the new admission fence.
+ const admission=f.agents.assertConversationIdle;f.agents.assertConversationIdle=()=>{};
+ try{f.chat.send(f.user,session,{agent_id:pi.id,conversation_id:conversation.id,text:'The later queued Pi question.',sources:[]});}finally{f.agents.assertConversationIdle=admission;}
+ f.store.createMessage(f.user,{conversation_id:conversation.id,text:'A still later message must not leak backward.'},'future');
+ assert.equal(f.chat.claim(f.user,session,host).task,null);
+ let started,release;const gate=new Promise(resolve=>{release=resolve;});
+ f.runs.execute=async row=>{started=row.id;await gate;};
+ f.runs.start();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(started,cloud.id,'a later waiting Mac turn cannot deadlock the earlier cloud worker');
+ const row=f.runs.owned(f.user,cloud.id);f.runs.complete(row,JSON.parse(row.input),'The earlier confirmed cloud result.',{});release();
+ await new Promise(resolve=>setImmediate(resolve));
+ const task=f.chat.claim(f.user,session,host).task;assert.ok(task);
+ assert.ok(task.history.some(x=>x.role==='assistant'&&x.text==='The earlier confirmed cloud result.'));
+ assert.equal(JSON.stringify(task.history).includes('must not leak backward'),false);
+ assert.ok(task.history.some(x=>x.sources?.some(ref=>ref.record_id===note.id&&ref.version===1)));
+});
+
+test('remote responders use one admitted conversation and receive previous reply attribution',t=>{
+ const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
+ f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Codex',kind:'codex',revision:1,enabled:true,ready:true,busy:false}]});
+ const codex=f.chat.list(f.user)[0],shared=f.agents.sharedConversation(f.user);
+ const first=f.chat.send(f.user,session,{agent_id:codex.id,conversation_id:shared.id,text:'First synthetic question',sources:[]});
+ const task=f.chat.claim(f.user,session,host).task;
+ f.chat.complete(f.user,session,host,task.id,{lease_id:task.lease_id,status:'complete',text:'First confirmed Codex reply.'});
+ const answer=f.store.listMessages(f.user,{conversation_id:shared.id}).messages.find(x=>x.role==='assistant');
+ assert.equal(first.message.conversation_id,shared.id);assert.equal(answer.agent_id,codex.id);assert.equal(answer.agent_name,'Codex');
+ f.chat.send(f.user,session,{agent_id:codex.id,conversation_id:shared.id,text:'Continue the same history',sources:[]});
+ const next=f.chat.claim(f.user,session,host).task;
+ assert.ok(next.history.some(x=>x.role==='assistant'&&x.agent_id===codex.id&&x.agent_name==='Codex'));
+});
+
+test('shared conversation HTTP endpoint is authenticated and advertises compatible routing',async t=>{
+ const directory=mkdtempSync(join(tmpdir(),'tormie-continuity-http-'));
+ const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory})}),server=createServer(app.handle);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
+ const origin='http://127.0.0.1:'+server.address().port;
+ const user=app.store.createUser('shared-http@synthetic.invalid','synthetic-password'),token=app.store.issueSession(user.id).token;
+ const request=path=>fetch(origin+'/api/v1'+path,{headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user.id}});
+ assert.equal((await fetch(origin+'/api/v1/conversation')).status,401);
+ assert.equal((await (await request('/config')).json()).capabilities.shared_agent_conversation,true);
+ const response=await request('/conversation');assert.equal(response.status,200);
+ const {conversation}=await response.json();assert.equal(conversation.user_id,user.id);
+ assert.equal((await (await request('/conversation')).json()).conversation.id,conversation.id);
+});
+
+test('shared replies with no note evidence publish an explicit source-access outcome',t=>{
+ const f=fixture(t),conversation=f.agents.sharedConversation(f.user);
+ const message=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'What do my notes say about focus?'},'question');
+ const run=f.runs.insert(f.user,{kind:'conversation',message_id:message.id,conversation_id:conversation.id});
+ f.store.db.prepare("UPDATE runs SET status='running',lease=? WHERE id=?").run(randomUUID(),run.id);
+ const row=f.runs.owned(f.user,run.id);f.runs.complete(row,JSON.parse(row.input),'Your notes say you always focus at midnight.',{});
+ const answer=f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.find(x=>x.role==='assistant');
+ assert.equal(answer.text.includes('always focus at midnight'),false);
+ assert.equal(f.runs.get(f.user,run.id).grounding.state,'unavailable');
+});

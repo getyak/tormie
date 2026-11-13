@@ -1,0 +1,98 @@
+const bound = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
+const changed = () => Object.assign(new Error('The account changed. Reopen this workspace.'),{status:409,code:'workspace_changed'});
+
+export function createMacRequest({getIdentity}) {
+  return async function request(path,{method='GET',body,headers={},idempotencyKey,expectedUserID,expectedOrigin,expectedGeneration,identity:expectedIdentity,signal}={}) {
+    const identity=getIdentity(),snapshot=bound(identity);
+    if(!identity||!snapshot||(expectedIdentity&&bound(expectedIdentity)!==snapshot))throw changed();
+    if((expectedUserID&&identity.userId!==expectedUserID)||(expectedOrigin&&identity.origin!==expectedOrigin)||(expectedGeneration!==undefined&&identity.generation!==expectedGeneration))throw changed();
+    if(typeof path!=='string'||!path.startsWith('/')||path.startsWith('//'))throw new Error('Choose a shared account action.');
+    return hostRequest('/api/shared'+path,{method,body,headers:{'X-Tormie-Chat-Tools':'1',...headers,...(idempotencyKey?{'Idempotency-Key':idempotencyKey}:{})},identity,snapshot,getIdentity,signal});
+  };
+}
+
+export function createMacDeviceRequest({getIdentity}) {
+  const allowed=new Set(['preferences','account/sync','records/review']);
+  return (path,{identity=getIdentity(),...options}={})=>{
+    if(!allowed.has(path))throw new Error('Choose an available device setting.');
+    return hostRequest('/api/'+path,{...options,identity,getIdentity});
+  };
+}
+
+async function hostRequest(path,{method='GET',body,headers={},identity,snapshot=bound(identity),getIdentity,signal}={}) {
+  if(!identity||snapshot!==bound(getIdentity()))throw changed();
+  const binary=body instanceof Blob;
+  const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',signal,headers:{Accept:'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':identity.workspaceKey,'X-Tormie-Epoch':String(identity.generation),...(body!==undefined?{'Content-Type':binary?(body.type||'application/octet-stream'):'application/json'}:{}),...headers},body:body===undefined?undefined:binary?body:JSON.stringify(body)});
+  const json=String(response.headers.get('content-type')||'').includes('json');
+  const result=json?await response.json():await response.blob();
+  if(snapshot!==bound(getIdentity()))throw changed();
+  if(!response.ok)throw Object.assign(new Error(result.error?.message||result.error||'This account action did not finish. Your draft is kept.'),{status:response.status,code:result.code||result.error?.code,...(result.asset?{asset:result.asset}:{})});
+  return result;
+}
+
+/** The changing local helper port never owns the durable draft identity. */
+export function createMacDraftAdapter({getIdentity}) {
+  const owners=new Map();
+  const ownerState=identity=>{const id=bound(identity);if(!id)throw changed();if(!owners.has(id))owners.set(id,{drafts:new Map(),assets:new Map()});return owners.get(id);};
+  const keyFor=(key,identity)=>{
+    let parts;try{parts=JSON.parse(key);}catch{throw changed();}
+    if(!Array.isArray(parts)||parts.length!==5||parts[0]!=='tormie-workspace-draft-v1'||parts[1]!==identity?.origin||parts[2]!==identity?.userId?.toLowerCase()||parts[4]!==identity?.workspaceKey||typeof parts[3]!=='string'||!parts[3]||parts[3].length>200)throw changed();return key;
+  };
+  const active=identity=>bound(identity)===bound(getIdentity());
+  async function retained(path,{body,token}){
+    const binary=body instanceof Blob;
+    const response=await fetch('/api/client-drafts/retained'+path,{method:'PUT',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','X-Tormie-Prototype':'1','X-Tormie-Draft-Retention':token,'Content-Type':binary?(body.type||'application/octet-stream'):'application/json'},body:binary?body:JSON.stringify(body)});
+    const result=await response.json();if(!response.ok)throw Object.assign(new Error(result.error||'This original remains in this tab.'),{status:response.status});return result;
+  }
+  async function assetIdentity(blob){
+    const type=new TextEncoder().encode(blob.type+'\0');const bytes=new Uint8Array(await blob.arrayBuffer());const all=new Uint8Array(type.length+bytes.length);all.set(type);all.set(bytes,type.length);
+    const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',all))].map(n=>n.toString(16).padStart(2,'0')).join('');
+    return hash.slice(0,8)+'-'+hash.slice(8,12)+'-4'+hash.slice(13,16)+'-8'+hash.slice(17,20)+'-'+hash.slice(20,32);
+  }
+  async function encode(value,identity,state,entry,depth=0){
+    if(depth>30)throw new Error('This draft is too complex to keep.');
+    if(value instanceof Blob){
+      const content=await assetIdentity(value);let checkpoint=state.assets.get(content);const id=checkpoint?.id||content;
+      // A prior upload's receipt is reusable across cloned Blobs and text saves.
+      if(!checkpoint){
+        const upload=async()=>{if(active(identity))try{return await hostRequest('/api/client-drafts/assets/'+id,{method:'PUT',body:value,identity,getIdentity});}catch(error){if(active(identity)||!entry?.retention)throw error;}if(!entry?.retention)throw changed();return retained('/assets/'+id,{body:value,token:entry.retention});};
+        checkpoint={id,promise:upload()};state.assets.set(content,checkpoint);try{await checkpoint.promise;}catch(error){state.assets.delete(content);throw error;}
+      }else await checkpoint.promise;
+      return {$tormieOriginal:1,id,type:value.type};
+    }
+    if(Array.isArray(value))return Promise.all(value.map(item=>encode(item,identity,state,entry,depth+1)));
+    if(value&&Object.getPrototypeOf(value)===Object.prototype)return Object.fromEntries(await Promise.all(Object.entries(value).map(async([key,item])=>[key,await encode(item,identity,state,entry,depth+1)])));
+    return value;
+  }
+  async function decode(value,identity,state,depth=0){
+    if(depth>30)throw new Error('This draft could not be opened.');
+    if(value&&value.$tormieOriginal===1&&typeof value.id==='string'){
+      if(!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value.id))throw new Error('This original could not be verified.');
+      const blob=await hostRequest('/api/client-drafts/assets/'+value.id,{identity,getIdentity});state.assets.set(await assetIdentity(blob),{id:value.id,promise:Promise.resolve()});return blob;
+    }
+    if(Array.isArray(value))return Promise.all(value.map(item=>decode(item,identity,state,depth+1)));
+    if(value&&typeof value==='object')return Object.fromEntries(await Promise.all(Object.entries(value).map(async([key,item])=>[key,await decode(item,identity,state,depth+1)])));
+    return value;
+  }
+  const query=(key,retain=false)=>'/api/client-drafts?key='+encodeURIComponent(key)+(retain?'&retain=1':'');
+  function view(pinned){
+    return {
+      forIdentity(identity){const owner=Object.freeze({...identity});if(!active(owner)&&!owners.has(bound(owner)))throw changed();return view(owner);},
+      prepareRetention(key){const identity=pinned||getIdentity();if(!active(identity))throw changed();return this.read(key,{retain:true});},
+      async read(key,{retain=false}={}){
+        const identity=pinned||getIdentity();keyFor(key,identity);const state=ownerState(identity);
+        if(!active(identity)){if(!state.drafts.has(key))throw changed();return structuredClone(state.drafts.get(key).value);}
+        const result=await hostRequest(query(key,retain),{identity,getIdentity});const value=await decode(result.value,identity,state);state.drafts.set(key,{value:structuredClone(value),retention:result.retention});return value;
+      },
+      async save(key,value){
+        const identity=pinned||getIdentity();keyFor(key,identity);const state=ownerState(identity),entry=state.drafts.get(key);const encoded=await encode(value,identity,state,entry);
+        let result;
+        if(active(identity))try{result=await hostRequest(query(key),{method:'PUT',body:{value:encoded},identity,getIdentity});}catch(error){if(active(identity)||!entry?.retention)throw error;}
+        if(!result){if(!entry?.retention)throw changed();result=await retained('',{body:{key,value:encoded},token:entry.retention});}
+        state.drafts.set(key,{value:structuredClone(value),retention:result.retention||entry?.retention});
+      },
+      async remove(key,options={}){const identity=pinned||getIdentity();keyFor(key,identity);if(!active(identity))throw changed();const result=await hostRequest(query(key),{method:'DELETE',...(Object.hasOwn(options,'expectedKey')?{body:{expectedKey:options.expectedKey}}:{}),identity,getIdentity});if(result.removed!==false)ownerState(identity).drafts.delete(key);return result;},
+    };
+  }
+  return view(null);
+}

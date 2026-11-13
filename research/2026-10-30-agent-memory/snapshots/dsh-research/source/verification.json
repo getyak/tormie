@@ -1,0 +1,16 @@
+{
+  "status": "passed_static_consistency",
+  "evidence_records": 59,
+  "capabilities": 26,
+  "report_evidence_ids": 46,
+  "labeled_tone_candidates": 72,
+  "checks": [
+    "All report/capability evidence ids resolve",
+    "Pinned source files retain recorded SHA256",
+    "Every evidence range exists",
+    "Semantic candidates retain original entries and labeled dispositions",
+    "All deliverable JSON parses"
+  ],
+  "runtime_testing": false,
+  "upstream_code_execution": false
+}

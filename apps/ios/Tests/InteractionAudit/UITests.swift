@@ -1,0 +1,2022 @@
+import XCTest
+
+@MainActor final class InteractionQATests: XCTestCase {
+  let app = XCUIApplication(bundleIdentifier: "__AUDIT_BUNDLE__")
+  let root = "__AUDIT_ROOT__"
+  let phase = "__AUDIT_PHASE__"
+  var runName: String { phase + "-" + name.replacingOccurrences(of: " ", with: "_") }
+  var config: [String: Any] { (try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-config.json")))) as! [String: Any] }
+  var firstID: String { ((config["fixtures"] as! [[String: Any]]).first { $0["index"] as? Int == 0 }!["id"] as! String) }
+  var firstCard: XCUIElement { app.descendants(matching: .any)["record-card-" + firstID].firstMatch }
+  var workspaceIdentity: XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@ OR identifier == %@", "tormie-agent-space", "tormie-account-settings", "conversation-agent-picker")).firstMatch }
+  override func setUpWithError() throws { continueAfterFailure = false }
+  override func tearDownWithError() throws {
+    // A failed delayed-update assertion must not leave later cases offline/slow.
+    control("delay", ["milliseconds": 0])
+    control("capture-gate", ["hold": false])
+    control("shared-voice-gate", ["hold": false])
+    app.terminate()
+  }
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true) {
+    print("Audit harness phase: \(phase)")
+    app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
+    app.launch()
+    if voice { XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 20)) }
+    else {
+      XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
+      if requireFirstFixture { XCTAssertTrue(firstCard.waitForExistence(timeout: 40)) }
+      else {
+        // Earlier captures can push the old fixture outside List's realized
+        // cells at accessibility sizes. Chat needs a loaded current feed.
+        let records = app.descendants(matching: .any)["workspace-records"].firstMatch
+        let currentCard = records.descendants(matching: .any)
+          .matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-card-")).firstMatch
+        XCTAssertTrue(currentCard.waitForExistence(timeout: 40))
+        waitPage("Records", target: currentCard)
+      }
+    }
+  }
+  func snapshot(_ label: String) {
+    let screen = XCUIScreen.main.screenshot()
+    let attachment = XCTAttachment(screenshot: screen); attachment.name = phase + "-" + label; attachment.lifetime = .keepAlways; add(attachment)
+    try? screen.pngRepresentation.write(to: URL(fileURLWithPath: root + "/" + phase + "-" + label.replacingOccurrences(of: "baseline-", with: "") + ".png"))
+  }
+  func waitLabel(_ element: XCUIElement, _ label: String) {
+    let condition = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
+    XCTAssertEqual(XCTWaiter.wait(for: [condition], timeout: 4), .completed)
+  }
+  func waitPage(_ page: String, target: XCUIElement) {
+    let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", page), object: workspaceIdentity)
+    XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 8), .completed, "Expected settled \(page) page")
+    let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: target)
+    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 8), .completed, "\(page) controls must be reachable")
+  }
+  func assertFirstDragTrackedBeforeRelease() {
+    do {
+      let text = try String(contentsOfFile: root + "/events-" + runName + ".jsonl", encoding: .utf8)
+      let rows = try text.split(separator: "\n").map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any] }
+      guard let launch = rows.lastIndex(where: { $0["event"] as? String == "launch" }) else {
+        XCTFail("Missing current-launch QA events"); return
+      }
+      let current = Array(rows.dropFirst(launch + 1))
+      guard let begin = current.firstIndex(where: { $0["event"] as? String == "touch" && $0["phase"] as? Int == 0 }),
+        let end = current.indices.first(where: { $0 > begin && current[$0]["event"] as? String == "touch" && [3, 4].contains(current[$0]["phase"] as? Int ?? -1) }) else {
+        XCTFail("Missing first drag's delivered touch begin/end segment"); return
+      }
+      XCTAssertEqual(current[end]["phase"] as? Int, 3, "First forward drag must deliver touch-up")
+      let frames = current[(begin + 1)..<end].filter { $0["event"] as? String == "frame" && $0["pagerX"] is NSNumber && $0["pagerWidth"] is NSNumber }
+      XCTAssertFalse(frames.isEmpty, "Pager sampling unavailable during the first drag")
+      XCTAssertTrue(frames.contains { frame in
+        let x = (frame["pagerX"] as! NSNumber).doubleValue
+        let width = (frame["pagerWidth"] as! NSNumber).doubleValue
+        return x > 1 && x < width
+      }, "Native pager must move >1 point, below page width, before this drag's touch-up; release-only paging does not qualify")
+    } catch { XCTFail("Cannot inspect current-run QA events: \(error)") }
+  }
+  func conversation() {
+    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    snapshot("baseline-conversation-inspection")
+    try? app.debugDescription.write(toFile: root + "/" + phase + "-conversation-hierarchy.txt", atomically: true, encoding: .utf8)
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
+  }
+  func records() {
+    app.buttons["workspace-menu"].tap(); app.buttons["Back to records"].tap()
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 10))
+  }
+  func openChatAttachments(expectingPhotoPrompt: Bool = false) {
+    app.buttons["chat-attach"].tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    let appeared = alert.waitForExistence(timeout: expectingPhotoPrompt ? 8 : 2)
+    if expectingPhotoPrompt { XCTAssertTrue(appeared, "Opening + must request Photos access without another tap") }
+    if appeared {
+      let deny = alert.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Don't Allow", "Don’t Allow")).firstMatch
+      if !deny.exists {
+        let diagnostic = ["title": alert.label, "buttons": alert.buttons.allElementsBoundByIndex.map(\.label)] as [String: Any]
+        try? JSONSerialization.data(withJSONObject: diagnostic, options: .prettyPrinted).write(to: URL(fileURLWithPath: root + "/" + phase + "-photos-alert.json"))
+      }
+      XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "photo")).firstMatch.exists, "Expected a Photos-specific permission request")
+      XCTAssertTrue(deny.exists, "Expected the Photos permission alert")
+      snapshot("photos-permission-before-denial")
+      let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+      func tapDenial() {
+        let frame = deny.frame, window = springboard.frame
+        let point = springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+          dx: frame.midX - window.minX, dy: frame.midY - window.minY))
+        _ = point.screenPoint
+        point.tap()
+      }
+      tapDenial()
+      // The system permission presenter can ignore its first synthesized tap
+      // during transition, as in the full-access case below. Keep one bounded
+      // retry on this same Photos alert and the strict dismissal assertion.
+      if alert.waitForExistence(timeout: 1), deny.exists,
+        alert.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "photo")).firstMatch.exists {
+        snapshot("photos-permission-denial-retry")
+        tapDenial()
+      }
+      snapshot("photos-permission-after-denial")
+      XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+    }
+    XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
+  }
+  func drag(from: CGVector, to: CGVector, duration: TimeInterval = 0.2, velocity: Double = 500) {
+    app.coordinate(withNormalizedOffset: from).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: to), withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: duration)
+  }
+  func pageFromRecordGutter(short: Bool = false) {
+    // Keep coverage for the card-free paging route as well as card-origin drags.
+    drag(from: CGVector(dx: 0.985, dy: 0.35),
+      to: CGVector(dx: short ? 0.91 : 0.2, dy: 0.35),
+      duration: short ? 0.5 : 0.2, velocity: short ? 30 : 500)
+  }
+  func pageFromRecordCard(short: Bool = false) {
+    // Resolve the entire path before touch-down. A deliberate full-page drag
+    // travels beyond the midpoint even without flick momentum.
+    let card = firstCard.frame, appFrame = app.frame
+    let origin = app.coordinate(withNormalizedOffset: .zero)
+    let y = card.minY + card.height * 0.4 - appFrame.minY
+    let start = origin.withOffset(CGVector(dx: card.minX + card.width * (short ? 0.55 : 0.98) - appFrame.minX, dy: y))
+    let end = origin.withOffset(CGVector(dx: card.minX + card.width * (short ? 0.50 : 0.02) - appFrame.minX, dy: y))
+    _ = start.screenPoint; _ = end.screenPoint
+    start.press(forDuration: 0.01, thenDragTo: end,
+      withVelocity: XCUIGestureVelocity(rawValue: short ? 30 : 300),
+      thenHoldForDuration: short ? 0.5 : 0.2)
+  }
+  func revealFirstReference() {
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4))
+      .press(forDuration: 0.05,
+        thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.4)),
+        withVelocity: .slow, thenHoldForDuration: 0.2)
+    XCTAssertTrue(app.buttons["record-reference-" + firstID].waitForExistence(timeout: 5))
+    waitPage("Records", target: firstCard)
+  }
+  func currentRunEvents() throws -> [[String: Any]] {
+    let text = try String(contentsOfFile: root + "/events-" + runName + ".jsonl", encoding: .utf8)
+    let rows = try text.split(separator: "\n").map {
+      try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any]
+    }
+    guard let launch = rows.lastIndex(where: { $0["event"] as? String == "launch" }) else {
+      XCTFail("Missing current-launch events"); return []
+    }
+    return Array(rows.dropFirst(launch + 1))
+  }
+  func referenceSelections() throws -> [[String: Any]] {
+    try currentRunEvents().filter { $0["event"] as? String == "reference-selected" }
+  }
+  func referenceStatus() async throws -> [String: Any] {
+    let url = URL(string: (config["origin"] as! String) + "/qa/reference-status")!
+    let (data, response) = try await URLSession.shared.data(from: url)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    return try JSONSerialization.jsonObject(with: data) as! [String: Any]
+  }
+  func assertNoReferenceDispatch(since before: [String: Any]) async throws {
+    let after = try await referenceStatus()
+    for key in ["messages", "runs", "providerRequests"] {
+      XCTAssertEqual(try XCTUnwrap(after[key] as? Int), try XCTUnwrap(before[key] as? Int),
+        "Selecting or canceling a reference must not change synthetic service \(key)")
+    }
+  }
+  func assertExactUnsentSource(_ status: [String: Any]) throws {
+    let source = try XCTUnwrap(status["source"] as? [String: Any])
+    let version = try XCTUnwrap(source["version"] as? Int)
+    let text = try XCTUnwrap(source["text"] as? String)
+    XCTAssertEqual(source["id"] as? String, firstID)
+    let preview = app.buttons["Open unsent reference, version \(version)"]
+    XCTAssertTrue(preview.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
+    preview.tap()
+    XCTAssertTrue(app.navigationBars["Source"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Referenced record · version \(version)"].exists)
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", text)).firstMatch.exists,
+      "Source inspection must retain the complete selected original, not a summary or changed version")
+    app.navigationBars["Source"].buttons["Done"].tap()
+  }
+  func browseChatHistory() {
+    // Latest is distance-based. The first drag can dismiss a real keyboard;
+    // continue with bounded delivered gestures until history is far enough back.
+    for _ in 0..<6 {
+      drag(from: CGVector(dx: 0.5, dy: 0.30), to: CGVector(dx: 0.5, dy: 0.72), duration: 0.1)
+      if app.buttons["chat-latest"].isHittable { break }
+    }
+    XCTAssertTrue(app.buttons["chat-latest"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["chat-latest"].isHittable)
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+  }
+  func holdFirstCard(x: CGFloat, y: CGFloat) {
+    // Resolve AX geometry before touch-down. Lazy element coordinates can ask
+    // for another app snapshot during the hold and delay its native timer.
+    let card = firstCard.frame, window = app.frame
+    let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+      dx: card.minX + card.width * x - window.minX,
+      dy: card.minY + card.height * y - window.minY))
+    _ = point.screenPoint
+    point.press(forDuration: 0.65)
+  }
+  func test01TapAndDoubleTap() {
+    launch(); snapshot("baseline-records")
+    let expand = app.buttons["record-expand-" + firstID]
+    XCTAssertTrue(expand.exists)
+    for _ in 0..<3 { expand.tap(); waitLabel(expand, "Collapse"); expand.tap(); waitLabel(expand, "Show More") }
+    holdFirstCard(x: 0.3, y: 0.35)
+    XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["record-focus-share"].isHittable)
+    XCTAssertTrue(app.buttons["record-focus-reference"].isHittable)
+    XCTAssertFalse(app.buttons["record-expand-" + firstID].isHittable)
+    snapshot("focused-long-record")
+    app.buttons["record-focus-close"].tap()
+    waitLabel(expand, "Show More")
+    // The timestamp and card padding participate in the same hold.
+    holdFirstCard(x: 0.3, y: 0.08)
+    XCTAssertTrue(app.buttons["record-focus-close"].waitForExistence(timeout: 5))
+    app.buttons["record-focus-close"].tap()
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).tap()
+    waitLabel(expand, "Collapse")
+    expand.tap()
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35)).doubleTap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 8))
+    snapshot("baseline-editor")
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    snapshot("baseline-after-double-tap")
+  }
+  func test02HorizontalNavigation() {
+    launch()
+    for round in 0..<3 {
+      if round == 1 { pageFromRecordGutter() } else { pageFromRecordCard() }
+      snapshot("baseline-after-horizontal")
+      waitPage("Conversation", target: app.textFields["Message Tormie"])
+      if round == 0 { assertFirstDragTrackedBeforeRelease() }
+      drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.45))
+      waitPage("Records", target: firstCard)
+    }
+    pageFromRecordCard(short: true)
+    waitPage("Records", target: firstCard)
+    pageFromRecordGutter(short: true)
+    waitPage("Records", target: firstCard)
+    revealFirstReference()
+    snapshot("baseline-row-action")
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
+    waitPage("Records", target: firstCard)
+  }
+  func test03KeyboardComposerAndHistory() {
+    launch(); conversation()
+    let input = app.textFields["Message Tormie"]
+    input.tap(); input.typeText("SYNTHETIC GET-366 draft\nSecond line\nThird line")
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
+    XCTAssertTrue(app.buttons["Send message"].isHittable)
+    snapshot("baseline-keyboard")
+    app.swipeDown(velocity: .slow)
+    snapshot("baseline-history-with-draft")
+    app.buttons["Expand draft"].tap()
+    XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 5))
+    snapshot("baseline-full-draft")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(input.waitForExistence(timeout: 5))
+    XCTAssertTrue((input.value as? String ?? "").contains("SYNTHETIC GET-366"))
+    app.terminate(); app.launch()
+    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 30)); conversation()
+    XCTAssertTrue((input.value as? String ?? "").contains("SYNTHETIC GET-366"))
+  }
+  func test04UnicodeExpansionAndLargeText() {
+    launch(large: true)
+    let expand = app.buttons["record-expand-" + firstID]
+    XCTAssertTrue(expand.exists)
+    expand.tap(); waitLabel(expand, "Collapse")
+    snapshot("baseline-large-expanded")
+    app.swipeUp(velocity: .slow); app.swipeDown(velocity: .slow)
+    XCTAssertFalse(app.navigationBars["Edit record"].exists)
+  }
+  func test05ReducedMotionAndInterruptedControls() {
+    launch(reduced: true)
+    for _ in 0..<3 {
+      workspaceIdentity.tap()
+      XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 8))
+      snapshot("baseline-reduced-settings")
+      if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+      else { app.swipeDown(velocity: .slow) }
+      XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 8))
+    }
+  }
+  func test06ScrollingAndStableExpansion() {
+    launch()
+    for _ in 0..<7 { app.swipeUp(velocity: .fast) }
+    snapshot("baseline-deep-feed")
+    for _ in 0..<7 { app.swipeDown(velocity: .fast) }
+    XCTAssertFalse(app.navigationBars["Edit record"].exists)
+    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
+    for _ in 0..<3 { app.swipeDown(velocity: .fast); app.swipeUp(velocity: .fast) }
+    snapshot("baseline-chat-scroll")
+  }
+  func test07DirectButtonRoutingRegression() {
+    launch()
+    let search = app.buttons["workspace-search"]
+    XCTAssertTrue(search.waitForExistence(timeout: 5))
+    XCTAssertGreaterThanOrEqual(search.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(search.frame.height, 44)
+    search.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5), "Outer button area opens a visible search field")
+    XCTAssertTrue(field.isHittable)
+    field.tap(); field.typeText("SYNTHETIC")
+    snapshot("search-reachable")
+    app.buttons["Done"].tap()
+
+    let button = app.buttons["record-expand-" + firstID]
+    button.tap(); waitLabel(button, "Collapse")
+    let path = root + "/events-" + runName + ".jsonl"
+    let rows = (try! String(contentsOfFile: path, encoding: .utf8)).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    let start = rows.lastIndex { $0["event"] as? String == "launch" } ?? 0
+    let current = Array(rows[start...])
+    XCTAssertTrue(current.contains { $0["event"] as? String == "press-state" && $0["pressed"] as? Bool == true }, "Explicit expansion must use its Button press feedback")
+    XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
+  }
+  func control(_ route: String, _ body: [String: Any]) {
+    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/qa/" + route)!)
+    request.httpMethod = "POST"; request.httpBody = try! JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    let ready = expectation(description: "Synthetic fixture control completed")
+    URLSession.shared.dataTask(with: request) { _, response, error in
+      XCTAssertNil(error); XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200); ready.fulfill()
+    }.resume()
+    wait(for: [ready], timeout: 10)
+  }
+  func test08HistoryDuringDelayedUpdates() {
+    launch(); conversation()
+    let input = app.textFields["Message Tormie"]
+    input.tap(); input.typeText("SYNTHETIC GET-366 streaming viewport check")
+    app.buttons["Send message"].tap()
+    let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic reply")).firstMatch
+    XCTAssertTrue(reply.waitForExistence(timeout: 8))
+    // The live reply can grow between delivered gestures. Establish an actual
+    // visible history anchor before checking that later updates preserve it.
+    var visible: [XCUIElement] = []
+    for _ in 0..<6 {
+      drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+      visible = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SYNTHETIC GET-366 MESSAGE")).allElementsBoundByIndex.filter {
+        $0.isHittable && $0.frame.minY > 100 && $0.frame.minY < 550
+      }
+      if !visible.isEmpty { break }
+    }
+    snapshot("history-arrival")
+    XCTAssertFalse(visible.isEmpty, "A real historical message must be visible before the delayed-update check")
+    let anchor = visible[0]; let before = anchor.frame.minY
+    control("delay", ["milliseconds": 1500])
+    control("message", ["text": "This generated update must preserve historical reading."])
+    let settled = expectation(description: "Wait for synthetic stream and delayed sync")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 10) { settled.fulfill() }
+    wait(for: [settled], timeout: 12)
+    XCTAssertTrue(anchor.exists); XCTAssertEqual(anchor.frame.minY, before, accuracy: 8)
+    XCTAssertTrue(input.isHittable)
+    snapshot("baseline-history-during-stream")
+    control("delay", ["milliseconds": 0])
+  }
+  func test09CancelledRowReveal() throws {
+    launch()
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.4))
+      .press(forDuration: 0.05,
+        thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.69, dy: 0.4)),
+        withVelocity: XCUIGestureVelocity(rawValue: 30), thenHoldForDuration: 0.6)
+    waitPage("Records", target: firstCard)
+    XCTAssertFalse(app.buttons["record-reference-" + firstID].isHittable)
+    XCTAssertTrue(try referenceSelections().isEmpty, "A short canceled drag must not select a reference")
+    snapshot("baseline-canceled-reveal")
+    pageFromRecordCard()
+    let header = workspaceIdentity
+    let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Conversation"), object: header)
+    XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 6), .completed)
+  }
+  func test10ImageAndReferenceControls() {
+    launch()
+    let preview = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Image preview")).firstMatch
+    for _ in 0..<3 { if preview.exists { break }; app.swipeUp(velocity: .slow) }
+    XCTAssertTrue(preview.waitForExistence(timeout: 10))
+    for _ in 0..<3 where !preview.isHittable { app.swipeUp(velocity: .slow) }
+    XCTAssertTrue(preview.isHittable)
+    snapshot("image-before-tap")
+    preview.tap()
+    let photoOpened = app.navigationBars["Photo"].waitForExistence(timeout: 6)
+    snapshot("image-open-state")
+    XCTAssertTrue(photoOpened)
+    snapshot("baseline-photo-viewer")
+    app.buttons["Done"].tap()
+    for _ in 0..<4 { if firstCard.isHittable { break }; app.swipeDown(velocity: .fast) }
+    app.buttons["record-more-" + firstID].tap()
+    app.buttons["Reference in conversation"].tap()
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 8))
+    snapshot("baseline-unsent-reference")
+    XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
+    app.buttons["Remove unsent reference"].tap()
+    XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
+  }
+  func test11CloseRowBeforePaging() throws {
+    launch()
+    // This app retains owner-bound drafts across launches. Establish an empty
+    // reference through normal UI before testing whether a canceled swipe adds one.
+    conversation()
+    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
+    XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
+    records()
+    waitPage("Records", target: firstCard)
+    revealFirstReference()
+    // Reverse the partial leading reveal over the card body, not its action.
+    let y = firstCard.frame.midY / app.frame.height
+    drag(from: CGVector(dx: 0.8, dy: y), to: CGVector(dx: 0.3, dy: y))
+    waitPage("Records", target: firstCard)
+    XCTAssertFalse(app.buttons["record-reference-" + firstID].isHittable)
+    XCTAssertTrue(try referenceSelections().isEmpty, "Reversing a partial reveal must close it without selection")
+    pageFromRecordCard()
+    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
+  }
+  func test12ReturnToLatestAndAttachmentTray() {
+    app.resetAuthorizationStatus(for: .photos)
+    // Earlier cases intentionally append replies. Name this case's actual
+    // latest message rather than assuming the seed's message 99 is still last.
+    let newestText = "Return-to-latest sentinel " + phase
+    control("message", ["text": newestText])
+    launch()
+    XCTAssertFalse(app.buttons["records-latest"].isHittable)
+    app.collectionViews.firstMatch.swipeUp()
+    app.collectionViews.firstMatch.swipeUp()
+    XCTAssertTrue(app.buttons["records-latest"].waitForExistence(timeout: 8))
+    snapshot("records-return-arrow")
+    app.buttons["records-latest"].tap()
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    XCTAssertTrue(firstCard.isHittable)
+    XCTAssertFalse(app.buttons["records-latest"].exists)
+    // A recycled/returned row must not leave the pager waiting on old cells.
+    pageFromRecordGutter()
+    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.45))
+    waitPage("Records", target: firstCard)
+    conversation()
+    openChatAttachments(expectingPhotoPrompt: true)
+    XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Files"].exists)
+    XCTAssertTrue(app.buttons["Message"].exists)
+    snapshot("attachment-tray")
+    app.buttons["Message"].tap()
+    let input = app.textFields["Message Tormie"]
+    input.typeText("x")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.keyboards.buttons["Return"].isHittable)
+    input.typeText(XCUIKeyboardKey.delete.rawValue)
+    browseChatHistory()
+    snapshot("chat-return-arrow")
+    app.buttons["chat-latest"].tap()
+    let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: app.buttons["chat-latest"])
+    XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed)
+    let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", newestText)).firstMatch
+    XCTAssertTrue(newest.isHittable)
+  }
+  func test13RapidPageReversal() {
+    launch()
+    for _ in 0..<3 {
+      app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+      // Intervene in the 360 ms settlement with a real touch and reverse drag.
+      drag(from: CGVector(dx: 0.15, dy: 0.45), to: CGVector(dx: 0.9, dy: 0.45), duration: 0.05, velocity: 700)
+      if workspaceIdentity.value as? String == "Conversation" { records() }
+      waitPage("Records", target: firstCard)
+      pageFromRecordGutter(short: true)
+      waitPage("Records", target: firstCard)
+    }
+    snapshot("rapid-reversal")
+  }
+
+  func test14RecoveredVoiceDraftAndPlayback() {
+    launch(undo: true)
+    XCTAssertFalse(app.buttons["capture-undo-voice-queued"].exists)
+    app.buttons["workspace-menu"].tap(); app.buttons["Unsent captures"].tap()
+    app.buttons.containing(.staticText, identifier: "Voice draft").firstMatch.tap()
+    let editor = app.textViews["capture-edit-text"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    let play = app.buttons["voice-play"].firstMatch
+    XCTAssertTrue(play.waitForExistence(timeout: 8))
+    play.tap()
+    let waveform = app.descendants(matching: .any)["voice-seek"].firstMatch
+    XCTAssertTrue(waveform.waitForExistence(timeout: 8))
+    waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    editor.tap(); editor.typeText("Synthetic caption retained after restart")
+    app.buttons["Done"].tap()
+    app.terminate(); launch(undo: true)
+    app.buttons["workspace-menu"].tap(); app.buttons["Unsent captures"].tap()
+    app.buttons.containing(.staticText, identifier: "Synthetic caption retained after restart").firstMatch.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    XCTAssertEqual(editor.value as? String, "Synthetic caption retained after restart")
+    snapshot("voice-recovered-editor")
+    app.buttons["capture-edit-send"].tap()
+    XCTAssertFalse(app.buttons["capture-undo-voice-queued"].exists)
+    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 8))
+    let card = app.descendants(matching: .any)["record-card-deead372-0000-4000-8000-000000000001"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 20))
+    XCTAssertTrue(card.buttons["voice-play"].firstMatch.exists)
+    snapshot("voice-saved-card")
+    card.press(forDuration: 0.7)
+    XCTAssertTrue(app.buttons["record-focus-original"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-focus-transcribe"].exists, "An original written caption must not offer replacement by ASR")
+    app.buttons["record-focus-close"].tap()
+  }
+
+  // Explicitly opt-in: files are prepared only after confirming the dedicated
+  // assistant account. The generated QA client routes this test's messages to
+  // its isolated conversation; release sources and provider settings are used.
+  func launchLiveChat(accessibility: Bool = false, reduced: Bool = false) throws -> [String: Any] {
+    let file = URL(fileURLWithPath: root + "/live-chat-config.json")
+    guard FileManager.default.fileExists(atPath: file.path) else { throw XCTSkip("Real synthetic chat demo was not configured") }
+    let live = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+    app.launchEnvironment = ["TORMIE_SERVICE_URL": live["origin"] as! String,
+      "TORMIE_QA_AUTH": root + "/live-chat-auth.json", "TORMIE_QA_RUN": runName,
+      "TORMIE_QA_CONVERSATION": live["conversation_id"] as! String,
+      "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0",
+      "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0"]
+    app.launch()
+    XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
+    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
+    return live
+  }
+
+  func liveMessages(_ live: [String: Any]) async throws -> [[String: Any]] {
+    let auth = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/live-chat-auth.json"))) as! [String: Any]
+    var url = URLComponents(string: (live["origin"] as! String) + "/api/v1/messages")!
+    url.queryItems = [URLQueryItem(name: "conversation_id", value: live["conversation_id"] as? String)]
+    var request = URLRequest(url: url.url!)
+    request.setValue("Bearer " + (auth["access_token"] as! String), forHTTPHeaderField: "Authorization")
+    request.setValue((auth["user"] as! [String: Any])["id"] as? String, forHTTPHeaderField: "X-Tormie-User-ID")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    return (try JSONSerialization.jsonObject(with: data) as! [String: Any])["messages"] as! [[String: Any]]
+  }
+  func waitLiveReplies(_ live: [String: Any], count: Int) async throws -> [[String: Any]] {
+    for _ in 0..<180 {
+      let messages = try await liveMessages(live)
+      if messages.filter({ $0["role"] as? String == "assistant" }).count >= count { return messages }
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    throw NSError(domain: "NativeChatDemo", code: 1, userInfo: [NSLocalizedDescriptionKey: "This real provider turn did not complete"])
+  }
+  func showReplyActions(_ actions: XCUIElement) {
+    for _ in 0..<8 {
+      if actions.isHittable { return }
+      let latest = app.buttons["chat-latest"]
+      if latest.isHittable { latest.tap() }
+      else { drag(from: CGVector(dx: 0.5, dy: 0.4), to: CGVector(dx: 0.5, dy: 0.22), duration: 0.1) }
+    }
+    XCTAssertTrue(actions.isHittable, "The reply menu must be reachable after returning through real scroll gestures")
+  }
+  func test15RealMarkdownReplyAndQuote() async throws {
+    let live = try launchLiveChat()
+    let initial = try await liveMessages(live)
+    XCTAssertTrue(initial.isEmpty, "This send demo requires a fresh isolated conversation")
+    let input = app.textFields["Message Tormie"]
+    if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
+    if let existing = input.value as? String, !existing.isEmpty, existing != "Message Tormie" {
+      input.tap(); input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+    }
+    input.tap(); input.typeText(live["prompt"] as! String)
+    snapshot("real-markdown-before-send")
+    app.buttons["message-send"].tap()
+    snapshot("real-markdown-replying")
+    let firstMessages = try await waitLiveReplies(live, count: 1)
+    let firstReply = firstMessages.first { $0["role"] as? String == "assistant" }!
+    let replyID = firstReply["id"] as! String
+    let actions = app.descendants(matching: .any).matching(identifier: "chat-message-" + replyID).firstMatch
+    XCTAssertTrue(actions.waitForExistence(timeout: 20), "The native UI must display this exact newly completed real reply")
+    try (firstReply["text"] as! String).write(toFile: root + "/" + phase + "-real-ui-markdown-reply.md", atomically: true, encoding: .utf8)
+    snapshot("real-markdown-bottom-keyboard")
+    let headers = (firstReply["text"] as! String).components(separatedBy: "\n")
+      .first { $0.trimmingCharacters(in: .whitespaces).hasPrefix("|") }?
+      .split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) } ?? []
+    let table = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "markdown-table-")).firstMatch
+    if headers.count >= 3, table.exists {
+      for _ in 0..<4 {
+        if table.isHittable { break }
+        drag(from: CGVector(dx: 0.5, dy: 0.4), to: CGVector(dx: 0.5, dy: 0.22), duration: 0.1)
+      }
+      table.swipeLeft(velocity: .slow)
+      let third = app.staticTexts[headers[2]].firstMatch
+      XCTAssertTrue(third.isHittable, "The real reply's third column must be horizontally reachable")
+      XCTAssertLessThanOrEqual(third.frame.midX, table.frame.maxX)
+      XCTAssertEqual(workspaceIdentity.value as? String, "Conversation")
+      snapshot("real-markdown-third-column")
+    } else { XCTFail("The requested real three-column table is missing") }
+    drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+    snapshot("real-markdown-table-code")
+    drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+    snapshot("real-markdown-lists")
+    drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+    snapshot("real-markdown-heading")
+    showReplyActions(actions)
+    actions.press(forDuration: 0.65); app.buttons["Reply"].tap()
+    XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
+    input.tap(); input.typeText("Synthetic follow-up.\nPlease summarize the quoted example in one sentence.")
+    let typed = input.value as? String ?? ""
+    snapshot("real-quote-composer")
+    app.buttons["chat-remove-quote"].tap()
+    XCTAssertEqual(input.value as? String, typed, "Removing a quote must preserve the typed reply")
+    showReplyActions(actions)
+    actions.press(forDuration: 0.65); app.buttons["Reply"].tap()
+    app.buttons["Expand draft"].tap()
+    let editor = app.textViews["Complete message draft"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertFalse((editor.value as? String ?? "").contains("tormie://"))
+    snapshot("real-quote-expanded")
+    app.buttons["Done"].tap()
+    app.buttons["message-send"].tap()
+    let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["chat-remove-quote"])
+    XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 10), .completed)
+    let final = try await waitLiveReplies(live, count: 2)
+    XCTAssertEqual(final.filter { $0["role"] as? String == "user" }.count, 2)
+    let quoted = final.last { $0["role"] as? String == "user" }!["text"] as! String
+    XCTAssertTrue(quoted.contains("tormie://message/" + replyID), "The real sent quote must retain the original reply identity")
+    let lastReply = final.last { $0["role"] as? String == "assistant" }!["id"] as! String
+    XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "chat-message-" + lastReply).firstMatch.waitForExistence(timeout: 20))
+    let receipt: [String: Any] = ["synthetic_content": true, "real_service": true, "real_provider": true,
+      "conversation_id": live["conversation_id"]!, "messages": final.map { ["id": $0["id"]!, "role": $0["role"]!, "text": $0["text"]!] }]
+    try JSONSerialization.data(withJSONObject: receipt, options: .prettyPrinted).write(to: URL(fileURLWithPath: root + "/" + phase + "-real-ui-message-receipt.json"))
+    snapshot("real-quote-sent")
+  }
+
+  func test16RealChatKeyboardCycles() throws {
+    _ = try launchLiveChat()
+    let input = app.textFields["Message Tormie"]
+    for index in 0..<5 {
+      input.tap()
+      input.typeText("x")
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+      let keyboard = app.keyboards.firstMatch
+      XCTAssertGreaterThan(keyboard.frame.intersection(app.frame).height, 160)
+      XCTAssertLessThanOrEqual(keyboard.frame.maxY, app.frame.maxY + 2)
+      XCTAssertTrue(app.keyboards.buttons["Return"].firstMatch.isHittable)
+      XCTAssertTrue(app.buttons["message-send"].exists)
+      snapshot("keyboard-focus-\(index)")
+      input.typeText(XCUIKeyboardKey.delete.rawValue)
+      drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+      let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+      XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed, "Each cycle must actually dismiss its keyboard")
+      snapshot("keyboard-dismiss-\(index)")
+    }
+  }
+
+  func test17RealMarkdownAccessibilityAndReducedMotion() throws {
+    _ = try launchLiveChat(accessibility: true, reduced: true)
+    snapshot("real-accessibility-bottom")
+    let input = app.textFields["Message Tormie"]
+    input.tap()
+    input.typeText("x")
+    XCTAssertTrue(app.buttons["Send message"].exists)
+    snapshot("real-accessibility-keyboard")
+    input.typeText(XCUIKeyboardKey.delete.rawValue)
+    app.swipeDown(velocity: .slow)
+    app.swipeDown(velocity: .slow)
+    snapshot("real-accessibility-markdown")
+  }
+
+  func test18OpenSavedQuoteAndReadCode() async throws {
+    let live = try launchLiveChat()
+    let messages = try await liveMessages(live)
+    let id = try XCTUnwrap(messages.first { $0["role"] as? String == "assistant" }?["id"] as? String)
+    let quote = app.buttons["quoted-reply-" + id]
+    for _ in 0..<6 {
+      if quote.isHittable { break }
+      drag(from: CGVector(dx: 0.5, dy: 0.28), to: CGVector(dx: 0.5, dy: 0.5), duration: 0.1)
+    }
+    XCTAssertTrue(quote.isHittable)
+    quote.tap()
+    XCTAssertTrue(app.staticTexts["Native Markdown specimen"].waitForExistence(timeout: 8))
+    snapshot("saved-quote-original")
+    let copy = app.buttons["Copy code"].firstMatch
+    for _ in 0..<6 {
+      if copy.isHittable { break }
+      drag(from: CGVector(dx: 0.5, dy: 0.4), to: CGVector(dx: 0.5, dy: 0.22), duration: 0.1)
+    }
+    XCTAssertTrue(copy.isHittable)
+    snapshot("saved-quote-code-and-markers")
+  }
+
+  func test15FocusedRecordReadingAndActions() {
+    launch()
+    app.buttons["record-more-" + firstID].tap()
+    let content = app.scrollViews["record-focus-content"]
+    XCTAssertTrue(content.waitForExistence(timeout: 5))
+    let original = app.staticTexts["record-full-text"]
+    XCTAssertTrue(original.label.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("A calm place to keep an original thought."))
+    let focused = app.descendants(matching: .any)["focused-record-card-" + firstID].firstMatch
+    XCTAssertFalse(focused.buttons["Show More"].exists)
+    XCTAssertFalse(app.buttons["record-focus-transcribe"].exists, "Ordinary text has no audio to transcribe")
+    content.swipeUp()
+    XCTAssertTrue(app.buttons["record-focus-edit"].isHittable)
+    XCTAssertTrue(app.buttons["record-focus-original"].isHittable)
+    app.buttons["record-focus-copy"].tap()
+    XCTAssertTrue(app.staticTexts["Copied"].exists)
+    app.buttons["record-focus-share"].tap()
+    XCTAssertTrue(app.navigationBars["Share a moment"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.images["share-card-preview"].waitForExistence(timeout: 5) || app.otherElements["share-card-preview"].waitForExistence(timeout: 5))
+    snapshot("focused-record-share")
+    let closeShare = app.navigationBars["Share a moment"].buttons["Done"]
+    XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
+    closeShare.tap()
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["record-focus-edit"])
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+    app.buttons["record-focus-edit"].tap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForExistence(timeout: 8))
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+  }
+  func test26LongPressVoiceRetranscription() {
+    app.launchEnvironment = ["TORMIE_QA_RECORD_TRANSCRIPTION": "1", "TORMIE_QA_RUN": runName]
+    app.launch()
+    let card = app.descendants(matching: .any)["record-card-39700000-0000-4000-8000-000000000001"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 15)); card.press(forDuration: 0.7)
+    snapshot("voice-held-before-assertion")
+    let action = app.buttons["record-focus-transcribe"]
+    XCTAssertTrue(action.waitForExistence(timeout: 5)); XCTAssertTrue(action.isHittable)
+    XCTAssertTrue(action.label.contains("Transcribe again")); action.tap()
+    let busy = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: action)
+    XCTAssertEqual(XCTWaiter.wait(for: [busy], timeout: 2), .completed)
+    XCTAssertTrue(app.staticTexts["record-full-text"].label.contains("previous recognized words"))
+    XCTAssertTrue(app.staticTexts["Your audio and previous text are kept. Try again later."].waitForExistence(timeout: 6))
+    snapshot("voice-retranscription-failed")
+    XCTAssertTrue(action.isEnabled); action.tap()
+    let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'revised recognized words'"), object: app.staticTexts["record-full-text"])
+    XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 6), .completed)
+    XCTAssertTrue(action.isEnabled)
+    snapshot("voice-retranscription-updated")
+  }
+  private func launchSharedVoice(cancelGesture: Bool = false) {
+    app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String,
+      "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName,
+      "TORMIE_QA_SHARED_VOICE": "1", "TORMIE_QA_WAVEFORM_CANCEL": cancelGesture ? "1" : "0"]
+    app.launch()
+    let found = app.descendants(matching: .any)["voice-seek"].firstMatch.waitForExistence(timeout: 30)
+    if !found {
+      snapshot("shared-voice-startup-failed")
+      if app.state == .runningForeground || app.state == .runningBackground {
+        try? app.debugDescription.write(toFile: root + "/" + runName + "-startup-hierarchy.txt", atomically: true, encoding: .utf8)
+      }
+    }
+    XCTAssertTrue(found)
+  }
+  private func sharedVoiceStatus() async throws -> [String: Any] {
+    let url = URL(string: (config["origin"] as! String) + "/qa/shared-voice-status")!
+    let (data, response) = try await URLSession.shared.data(from: url)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    return try JSONSerialization.jsonObject(with: data) as! [String: Any]
+  }
+  private func sharedVoiceEvents() throws -> [[String: Any]] {
+    let text = try String(contentsOfFile: root + "/events-" + runName + ".jsonl", encoding: .utf8)
+    return try text.split(separator: "\n").map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any] }
+  }
+  func testSharedVoiceCancelledGesture() async throws {
+    launchSharedVoice(cancelGesture: true)
+    let waveform = app.descendants(matching: .any)["voice-seek"].firstMatch
+    let before = try await sharedVoiceStatus()
+    let position = waveform.value as? String
+    waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.05,
+      thenDragTo: waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)),
+      withVelocity: XCUIGestureVelocity(rawValue: 60), thenHoldForDuration: 0.3)
+    let events = try sharedVoiceEvents()
+    XCTAssertTrue(events.contains { $0["event"] as? String == "waveform-cancel-injected" }, "The generated QA build must actually cancel an accepted UIKit waveform pan")
+    XCTAssertTrue(events.contains { $0["event"] as? String == "waveform-cancelled" }, "The production cancelled branch must run")
+    XCTAssertFalse(events.contains { $0["event"] as? String == "waveform-commit" })
+    XCTAssertEqual(waveform.value as? String, position)
+    XCTAssertTrue(app.buttons["voice-play"].firstMatch.label.hasPrefix("Play"))
+    let after = try await sharedVoiceStatus()
+    XCTAssertEqual(after["ranges"] as? Int, before["ranges"] as? Int, "Cancelled seeking cannot load original bytes")
+    XCTAssertEqual(after["provider"] as? Int, before["provider"] as? Int)
+    XCTAssertEqual(app.staticTexts["qa-shared-page"].label, "Records")
+    snapshot("shared-voice-cancelled")
+  }
+  func testSharedVoiceWaveformAndJobSync() async throws {
+    control("shared-voice-gate", ["hold": true])
+    launchSharedVoice()
+    let waveform = app.descendants(matching: .any)["voice-seek"].firstMatch
+    var status = try await sharedVoiceStatus()
+    for _ in 0..<100 {
+      if status["waveform_status"] as? String == "complete" { break }
+      try await Task.sleep(for: .milliseconds(100)); status = try await sharedVoiceStatus()
+    }
+    XCTAssertEqual(status["waveform_status"] as? String, "complete", "The actual service must complete its deterministic waveform worker")
+    XCTAssertGreaterThan(status["waveforms"] as? Int ?? 0, 0)
+    XCTAssertTrue(try sharedVoiceEvents().contains { $0["event"] as? String == "waveform-data" && $0["status"] as? String == "complete" && ($0["bins"] as? Int ?? 0) > 0 }, "The production waveform must receive the analyzed envelope")
+    XCTAssertEqual(status["ranges"] as? Int, 0, "Visible waveform reads must not load original media")
+    let before = waveform.value as? String
+    let rowBefore = app.staticTexts["SYNTHETIC scroll row 0"].frame.minY
+    let point = waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    point.press(forDuration: 0.05, thenDragTo: point.withOffset(CGVector(dx: 0, dy: -60)),
+      withVelocity: XCUIGestureVelocity(rawValue: 100), thenHoldForDuration: 0.1)
+    XCTAssertEqual(waveform.value as? String, before, "Vertical scrolling cannot seek")
+    XCTAssertLessThan(app.staticTexts["SYNTHETIC scroll row 0"].frame.minY, rowBefore - 5, "Vertical waveform-origin dragging must actually scroll the native List")
+    XCTAssertEqual(app.staticTexts["qa-shared-page"].label, "Records")
+    XCTAssertFalse(try sharedVoiceEvents().contains { $0["event"] as? String == "waveform-commit" })
+    waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.05,
+      thenDragTo: waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)),
+      withVelocity: XCUIGestureVelocity(rawValue: 150), thenHoldForDuration: 0.15)
+    let play = app.buttons["voice-play"].firstMatch
+    let started = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Pause'"), object: play)
+    XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 12), .completed)
+    XCTAssertEqual(app.staticTexts["qa-shared-page"].label, "Records", "Waveform dragging must win over card paging")
+    XCTAssertFalse(app.buttons["Reference"].exists, "Waveform seeking cannot reveal the native record action")
+    let commits = try sharedVoiceEvents().filter { $0["event"] as? String == "waveform-commit" }
+    XCTAssertEqual(commits.count, 1)
+    XCTAssertEqual((commits.first?["seconds"] as? NSNumber)?.doubleValue ?? -1, 7.8, accuracy: 1.0)
+    status = try await sharedVoiceStatus()
+    for _ in 0..<100 {
+      if (status["ranges"] as? Int ?? 0) > 0 { break }
+      try await Task.sleep(for: .milliseconds(100)); status = try await sharedVoiceStatus()
+    }
+    XCTAssertGreaterThan(status["ranges"] as? Int ?? 0, 0, "Playback must use actual authenticated HTTP byte ranges")
+    try await Task.sleep(for: .milliseconds(1100))
+    play.tap()
+    let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Play'"), object: play)
+    XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 5), .completed)
+    try await Task.sleep(for: .milliseconds(100))
+    app.buttons["qa-playhead-probe"].tap()
+    let activeProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
+    XCTAssertGreaterThanOrEqual(activeProbe["samples"] as? Int ?? 0, 10, "An active original must advance its UIKit playhead substantially faster than the coarse 4 Hz text observer")
+    XCTAssertGreaterThan((activeProbe["last"] as? Double ?? 0) - (activeProbe["first"] as? Double ?? 0), 0.25, "Playhead frames must sample actual advancing AVPlayer media time")
+    try await Task.sleep(for: .milliseconds(400))
+    app.buttons["qa-playhead-probe"].tap()
+    let pausedProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
+    XCTAssertEqual(pausedProbe["ticks"] as? Int, activeProbe["ticks"] as? Int, "Paused playback must leave no display-link loop")
+    let prepareCount = try sharedVoiceEvents().filter { $0["event"] as? String == "voice-player-prepare" }.count
+    app.buttons["qa-shared-transcribe"].tap()
+    for _ in 0..<100 {
+      status = try await sharedVoiceStatus()
+      if (status["job"] as? [String: Any])?["status"] as? String == "processing" { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    XCTAssertEqual((status["job"] as? [String: Any])?["status"] as? String, "processing")
+    XCTAssertEqual(status["version"] as? Int, 1)
+    XCTAssertEqual(app.staticTexts["qa-shared-version"].label, "Version 1")
+    XCTAssertTrue(app.staticTexts["Turning audio into text…"].waitForExistence(timeout: 8), "Same-version job updates must reach the production card")
+    control("shared-voice-gate", ["hold": false])
+    XCTAssertTrue(app.staticTexts["SYNTHETIC shared recognized words."].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC typed voice caption.")).firstMatch.exists)
+    XCTAssertEqual(app.staticTexts["qa-shared-version"].label, "Version 2")
+    XCTAssertEqual(try sharedVoiceEvents().filter { $0["event"] as? String == "voice-player-prepare" }.count, prepareCount, "Progress and new words must retain the actual original player")
+    snapshot("shared-voice-text-first-complete")
+    waveform.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let resumed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Pause'"), object: play)
+    XCTAssertEqual(XCTWaiter.wait(for: [resumed], timeout: 5), .completed)
+    var resumedSamples = pausedProbe["samples"] as? Int ?? 0
+    for _ in 0..<8 {
+      try await Task.sleep(for: .milliseconds(100))
+      app.buttons["qa-playhead-probe"].tap()
+      resumedSamples = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }?["samples"] as? Int ?? 0
+      if resumedSamples > (pausedProbe["samples"] as? Int ?? 0) { break }
+    }
+    XCTAssertGreaterThan(resumedSamples, pausedProbe["samples"] as? Int ?? 0, "Actual playing must restart the playhead link after a paused seek")
+    app.buttons["qa-playhead-toggle"].tap()
+    XCTAssertTrue(waveform.waitForNonExistence(timeout: 5))
+    try await Task.sleep(for: .milliseconds(100))
+    app.buttons["qa-playhead-probe"].tap()
+    let removedProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
+    try await Task.sleep(for: .milliseconds(400))
+    app.buttons["qa-playhead-probe"].tap()
+    let settledProbe = try sharedVoiceEvents().last { $0["event"] as? String == "voice-playhead-probe" }!
+    XCTAssertEqual(settledProbe["ticks"] as? Int, removedProbe["ticks"] as? Int, "Dismantled waveform views must invalidate their display link")
+  }
+  func test16FocusedRecordLargeTextAndReducedMotion() {
+    launch(reduced: true, large: true, accessibility: true)
+    app.buttons["record-more-" + firstID].tap()
+    let content = app.scrollViews["record-focus-content"]
+    XCTAssertTrue(content.waitForExistence(timeout: 5))
+    content.swipeUp()
+    XCTAssertTrue(app.buttons["record-focus-close"].isHittable)
+    XCTAssertTrue(app.buttons["record-focus-share"].isHittable)
+    snapshot("focused-record-large-reduced")
+    app.buttons["record-focus-close"].tap()
+    XCTAssertTrue(firstCard.isHittable)
+  }
+  func test17SyntheticGlassVoiceAndLiveText() {
+    launch(voice: true)
+    XCTAssertTrue(app.staticTexts["voice-live-transcript"].label.contains("明天"))
+    snapshot("synthetic-glass-voice-before-toggle")
+    try? app.debugDescription.write(toFile: root + "/" + phase + "-voice-hierarchy.txt", atomically: true, encoding: .utf8)
+    let liveText = app.descendants(matching: .any)["voice-live-captions"].firstMatch
+    XCTAssertTrue(liveText.waitForExistence(timeout: 5))
+    XCTAssertTrue(["on", "1"].contains((liveText.value as? String ?? "").lowercased()))
+    liveText.tap()
+    XCTAssertTrue(["off", "0"].contains((liveText.value as? String ?? "").lowercased()))
+    liveText.tap()
+    XCTAssertTrue(["on", "1"].contains((liveText.value as? String ?? "").lowercased()))
+    XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    snapshot("synthetic-glass-voice-live-text")
+    app.buttons["capture-voice-cancel"].tap()
+    XCTAssertTrue(app.staticTexts["Synthetic recording closed"].waitForExistence(timeout: 5))
+  }
+  func test18SyntheticGlassVoiceLargeDark() throws {
+    launch(reduced: true, large: true, voice: true, dark: true, accessibility: true)
+    XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    snapshot("synthetic-glass-voice-large-dark")
+    try app.debugDescription.write(toFile: root + "/" + phase + "-voice-large-settings-hierarchy.txt", atomically: true, encoding: .utf8)
+    let module = app.otherElements["capture-voice-module"]
+    let content = module.scrollViews.firstMatch
+    XCTAssertTrue(content.waitForExistence(timeout: 5), "Settings must belong to the recording module's real ScrollView")
+    let liveText = try XCTUnwrap((app.buttons.matching(identifier: "voice-live-captions").allElementsBoundByIndex
+      + app.switches.matching(identifier: "voice-live-captions").allElementsBoundByIndex).first,
+      "Live text must expose an actual button or switch, not only an accessibility wrapper")
+    let transcription = try XCTUnwrap((app.buttons.matching(identifier: "voice-transcribe-choice").allElementsBoundByIndex
+      + app.switches.matching(identifier: "voice-transcribe-choice").allElementsBoundByIndex).first,
+      "Transcription must expose an actual button or switch, not only an accessibility wrapper")
+    let liveValue = liveText.value as? String, transcriptionValue = transcription.value as? String
+    for _ in 0..<4 {
+      // Both points remain inside the module's scrollable body, above its
+      // separate Send/Cancel footer. This never taps a processing setting.
+      XCTAssertTrue(content.isHittable)
+      content.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.75))
+        .press(forDuration: 0.05, thenDragTo: content.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.25)),
+          withVelocity: .slow, thenHoldForDuration: 0.05)
+      if liveText.isHittable && transcription.isHittable { break }
+    }
+    XCTAssertTrue(liveText.isHittable && liveText.isEnabled, "The actual live-text setting remains reachable at large text")
+    XCTAssertTrue(transcription.isHittable && transcription.isEnabled, "The actual transcription setting remains reachable at large text")
+    XCTAssertEqual(liveText.value as? String, liveValue)
+    XCTAssertEqual(transcription.value as? String, transcriptionValue)
+    XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    snapshot("synthetic-glass-voice-large-dark-settings")
+  }
+
+  func test19UnicodeAndHugeFocus() {
+    launch()
+    for index in [1, 3] {
+      let fixtures = config["fixtures"] as! [[String: Any]]
+      let id = fixtures.first { $0["index"] as? Int == index }!["id"] as! String
+      let more = app.buttons["record-more-" + id]
+      for _ in 0..<8 {
+        if more.isHittable { break }
+        app.swipeUp(velocity: .slow)
+      }
+      XCTAssertTrue(more.isHittable)
+      more.tap()
+      let text = app.staticTexts["record-full-text"]
+      XCTAssertTrue(text.waitForExistence(timeout: 5))
+      if index == 1 { XCTAssertTrue(text.label.contains("👨‍👩‍👧‍👦 日本語 العربية")) }
+      else { XCTAssertGreaterThan(text.label.count, 100_000) }
+      app.scrollViews["record-focus-content"].swipeUp()
+      XCTAssertTrue(app.buttons["record-focus-reference"].isHittable)
+      snapshot(index == 1 ? "focused-unicode" : "focused-huge")
+      app.buttons["record-focus-close"].tap()
+    }
+  }
+  func test20RepeatedKeyboardDismissal() {
+    launch(); conversation()
+    for round in 0..<3 {
+      openChatAttachments()
+      XCTAssertTrue(app.buttons["Message"].waitForExistence(timeout: 4))
+      app.buttons["Message"].tap()
+      let input = app.textFields["Message Tormie"]
+      input.typeText("x")
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+      XCTAssertGreaterThan(app.keyboards.firstMatch.frame.intersection(app.frame).height, 160)
+      XCTAssertTrue(app.keyboards.buttons["Return"].isHittable)
+      snapshot("repeated-keyboard-focus-\(round)")
+      input.typeText(XCUIKeyboardKey.delete.rawValue)
+      browseChatHistory()
+      snapshot("repeated-keyboard-\(round)")
+      app.buttons["chat-latest"].tap()
+      let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: app.buttons["chat-latest"])
+      XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed)
+    }
+  }
+  func test21NewRepliesKeepFollowing() {
+    launch(); conversation()
+    let marker = "TAIL-" + UUID().uuidString
+    let input = app.textFields["Message Tormie"]
+    input.tap(); input.typeText("\nSYNTHETIC GET-386 tail-follow check " + marker)
+    app.buttons["Send message"].tap()
+    let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC COMPLETE " + marker)).firstMatch
+    XCTAssertTrue(reply.waitForExistence(timeout: 25))
+    snapshot("new-reply-before-settlement-assertion")
+    let path = root + "/events-" + runName + ".jsonl"
+    let atBottom = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return false }
+      let rows = text.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+      guard let complete = rows.last(where: { $0["event"] as? String == "chat-reply-complete" && $0["marker"] as? String == marker }),
+        let time = complete["time"] as? Double else { return false }
+      return rows.contains { row in
+        row["event"] as? String == "chat-reply-viewport" && row["marker"] as? String == marker
+          && row["probe"] as? Int == 3 && (row["time"] as? Double ?? 0) > time
+          && (row["distance"] as? Double ?? .infinity) <= 2
+      }
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [atBottom], timeout: 8), .completed)
+    XCTAssertFalse(app.buttons["chat-latest"].isHittable)
+    snapshot("new-reply-follow")
+  }
+
+  func test24PhotosFullAccessAndForegroundRefresh() {
+    app.resetAuthorizationStatus(for: .photos)
+    launch(); conversation()
+    app.buttons["chat-attach"].tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    XCTAssertTrue(alert.waitForExistence(timeout: 8))
+    let allow = alert.buttons["Allow Full Access"]
+    XCTAssertTrue(allow.exists)
+    allow.tap()
+    if alert.waitForExistence(timeout: 1), alert.buttons["Allow Full Access"].exists { alert.buttons["Allow Full Access"].tap() }
+    XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+    let recents = app.descendants(matching: .any)["chat-recent-photos"].firstMatch
+    XCTAssertTrue(recents.waitForExistence(timeout: 3) || app.staticTexts["No recent photos yet."].waitForExistence(timeout: 3))
+    XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertTrue(app.buttons["Photos"].waitForExistence(timeout: 5))
+    XCTAssertTrue(recents.exists || app.staticTexts["No recent photos yet."].exists)
+    app.navigationBars["Add to message"].buttons["Done"].tap()
+  }
+
+  func test25DeniedPhotosKeepsSystemPickerAndDoesNotReprompt() {
+    app.resetAuthorizationStatus(for: .photos)
+    launch(); conversation()
+    openChatAttachments(expectingPhotoPrompt: true)
+    app.buttons["Photos"].tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), "The system Photos picker must remain usable after denying full-library access")
+    cancel.tap()
+    XCTAssertTrue(app.buttons["chat-attach"].waitForExistence(timeout: 5))
+    app.buttons["chat-attach"].tap()
+    let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    XCTAssertFalse(alert.waitForExistence(timeout: 2), "Denied access must not prompt repeatedly")
+    XCTAssertFalse(app.buttons["chat-enable-recent-photos"].exists)
+    XCTAssertTrue(app.buttons["Photos"].exists)
+    app.navigationBars["Add to message"].buttons["Done"].tap()
+  }
+
+  func test23ShareCardFormatsAndSystemCancellation() {
+    launch()
+    app.buttons["record-more-" + firstID].tap()
+    XCTAssertTrue(app.buttons["record-focus-share"].waitForExistence(timeout: 5))
+    app.buttons["record-focus-share"].tap()
+    let studio = app.navigationBars["Share a moment"]
+    XCTAssertTrue(studio.waitForExistence(timeout: 8))
+    for format in ["Square · 1:1", "Story · 9:16", "Portrait · 4:5"] {
+      let picker = app.buttons["share-card-format"]
+      for _ in 0..<4 {
+        if picker.isHittable, picker.frame.maxY < app.buttons["Share image"].frame.minY - 8 { break }
+        app.swipeUp(velocity: .slow)
+      }
+      XCTAssertTrue(picker.isHittable)
+      XCTAssertLessThan(picker.frame.maxY, app.buttons["Share image"].frame.minY - 8, "Scroll the picker above the fixed export actions before tapping")
+      picker.tap()
+      app.buttons[format].tap()
+      let share = app.buttons["Share image"]
+      let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: share)
+      XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
+      share.tap()
+      let close = app.buttons["Close"].firstMatch
+      XCTAssertTrue(close.waitForExistence(timeout: 10))
+      snapshot("share-system-" + format.components(separatedBy: " ").first!.lowercased())
+      close.tap()
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: share)], timeout: 8), .completed)
+      XCTAssertTrue(studio.exists)
+    }
+    studio.buttons["Done"].tap()
+    XCTAssertTrue(app.buttons["record-focus-edit"].waitForExistence(timeout: 5))
+  }
+
+  func test22QuietMessageActionsAndReaction() async throws {
+    let sentinel = "SYNTHETIC GET-389 quiet action " + UUID().uuidString
+    control("message", ["text": sentinel])
+    let initial = try await syntheticSavedMessages()
+    let targetID = try XCTUnwrap(initial.first { ($0["text"] as? String)?.contains(sentinel) == true }?["id"] as? String)
+    launch(); conversation()
+    let before = try await referenceStatus()
+    let target = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", sentinel)).firstMatch
+    XCTAssertTrue(target.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "reply-actions-")).firstMatch.exists)
+    target.press(forDuration: 0.65)
+    XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Share card"].exists)
+    XCTAssertTrue(app.buttons["Select messages"].exists)
+    app.buttons["React"].tap()
+    XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
+    app.buttons["React with 👍"].tap()
+    XCTAssertTrue(app.buttons["Your reaction, 👍"].waitForExistence(timeout: 8))
+    try await assertSavedUserReaction(targetID, "👍")
+    try await assertNoReferenceDispatch(since: before)
+    target.press(forDuration: 0.65); app.buttons["React"].tap()
+    XCTAssertTrue(app.navigationBars["Reaction"].waitForExistence(timeout: 4))
+    app.buttons["React with ❤️"].tap()
+    XCTAssertTrue(app.buttons["Your reaction, ❤️"].waitForExistence(timeout: 8))
+    try await assertSavedUserReaction(targetID, "❤️")
+    XCTAssertFalse(app.buttons["Your reaction, 👍"].exists)
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("quiet-reaction")
+    target.press(forDuration: 0.65)
+    app.buttons["Select messages"].tap()
+    XCTAssertTrue(app.staticTexts["1 selected"].waitForExistence(timeout: 4))
+    XCTAssertFalse(app.textFields["Message Tormie"].exists)
+    snapshot("quiet-multi-selection")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 4))
+    target.press(forDuration: 0.65)
+    app.buttons["React"].tap()
+    app.buttons["Remove my reaction"].tap()
+    let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["Your reaction, ❤️"])
+    XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 8), .completed)
+    try await assertSavedUserReaction(targetID, nil)
+    try await assertNoReferenceDispatch(since: before)
+  }
+
+  func test27LocalCaptureWhileAcknowledgementIsHeld() {
+    launch()
+    let token = UUID().uuidString
+    let first = "SYNTHETIC GET-334 first retained original " + token
+    let second = "SYNTHETIC GET-334 second retained original " + token
+    control("capture-gate", ["hold": true, "texts": [first, second]])
+    let write = app.buttons["capture-shortcut-write"]
+    let editor = app.textViews["record-draft"]
+    for text in [first, second] {
+      write.tap(); XCTAssertTrue(editor.waitForExistence(timeout: 5))
+      editor.tap(); editor.typeText(text); app.buttons["record-save"].tap()
+      let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: editor)
+      XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "Local commit must dismiss its editor without HTTP")
+      let available = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: write)
+      XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 5), .completed, "The next capture must be usable while HTTP is held")
+      // The card identifier propagates through SwiftUI's wrappers. Read the
+      // actual receipt text rather than relying on a child identifier.
+      let statuses = app.staticTexts.matching(NSPredicate(format: "label IN %@", [
+        "Saving on this device…", "Saved here · waiting to send", "Sending…", "Saved here · needs attention"
+      ]))
+      XCTAssertTrue(statuses.firstMatch.waitForExistence(timeout: 5))
+      let committed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        !statuses.allElementsBoundByIndex.contains { $0.label.contains("Saving on this device") }
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [committed], timeout: 5), .completed, "A committed capture cannot keep showing local saving")
+    }
+    let pending = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "pending-record-"))
+    // SwiftUI exposes several accessibility wrappers for one card. Count its
+    // stable capture identity, then require those exact identities on reopen.
+    let capturedIDs = Set(pending.allElementsBoundByIndex.map(\.identifier))
+    XCTAssertEqual(capturedIDs.count, 2, "Both durable originals must be immediately visible")
+    let held = expectation(description: "Verify the actual server write gate is holding")
+    URLSession.shared.dataTask(with: URL(string: (config["origin"] as! String) + "/qa/capture-status")!) { data, _, error in
+      XCTAssertNil(error)
+      let result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+      XCTAssertGreaterThan(result?["held"] as? Int ?? 0, 0)
+      XCTAssertEqual((result?["records"] as? [[String: String]] ?? []).count, 0)
+      held.fulfill()
+    }.resume()
+    wait(for: [held], timeout: 10)
+    snapshot("local-captures-held-network")
+    app.terminate(); launch()
+    XCTAssertEqual(Set(pending.allElementsBoundByIndex.map(\.identifier)), capturedIDs, "Relaunch must restore the same two local obligations")
+    snapshot("local-captures-reopened")
+    control("capture-gate", ["hold": false])
+    let synced = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in pending.count == 0 }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [synced], timeout: 15), .completed)
+    let checked = expectation(description: "Read actual synthetic originals after recovery")
+    URLSession.shared.dataTask(with: URL(string: (config["origin"] as! String) + "/qa/capture-status")!) { data, _, error in
+      XCTAssertNil(error)
+      let result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+      let records = result?["records"] as? [[String: String]] ?? []
+      XCTAssertEqual(records.count, 2, "Recovered retries must not duplicate either original")
+      XCTAssertEqual(Set(records.compactMap { $0["text"] }), Set([first, second]))
+      XCTAssertEqual(Set(records.compactMap { $0["id"] }).count, 2)
+      checked.fulfill()
+    }.resume()
+    wait(for: [checked], timeout: 10)
+    snapshot("local-captures-synced")
+  }
+
+  func test28PartialNativeReferenceStaysUnsent() async throws {
+    launch()
+    let before = try await referenceStatus()
+    revealFirstReference()
+    XCTAssertTrue(try referenceSelections().isEmpty, "Partial reveal alone cannot select or send")
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("reference-partial-native-action")
+    app.buttons["record-reference-" + firstID].tap()
+    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    let selections = try referenceSelections()
+    XCTAssertEqual(selections.count, 1)
+    XCTAssertEqual(selections.first?["id"] as? String, firstID)
+    try assertExactUnsentSource(before)
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("reference-partial-selected-unsent")
+    app.buttons["Remove unsent reference"].tap()
+  }
+
+  func test29FullNativeReferenceOncePreservesDraft() async throws {
+    launch(); conversation()
+    let input = app.textFields["Message Tormie"]
+    if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
+    input.tap()
+    let old = (input.value as? String).flatMap { ["Message Tormie", "Type or hold to talk"].contains($0) ? nil : $0 } ?? ""
+    let draft = "SYNTHETIC GET-410 keep this typed question " + UUID().uuidString
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + draft)
+    records()
+    let before = try await referenceStatus()
+    let initialSelections = try referenceSelections().count
+    for attempt in 1...2 {
+      firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4))
+        .press(forDuration: 0.05,
+          thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.4)),
+          withVelocity: .slow, thenHoldForDuration: 0.2)
+      waitPage("Conversation", target: input)
+      XCTAssertEqual(input.value as? String, draft, "Reference must preserve the typed draft")
+      let selections = try referenceSelections()
+      XCTAssertEqual(selections.count, initialSelections + attempt,
+        "Each native full swipe must invoke Reference exactly once")
+      XCTAssertEqual(selections.last?["id"] as? String, firstID)
+      let source = try XCTUnwrap(before["source"] as? [String: Any])
+      XCTAssertEqual(selections.last?["version"] as? Int, source["version"] as? Int)
+      try assertExactUnsentSource(before)
+      let attach = app.buttons["chat-attach"]
+      let send = app.buttons["message-send"]
+      let composerReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        input.exists && input.isHittable && (input.value as? String) == draft
+          && [attach, send].allSatisfy { $0.exists && $0.isHittable }
+          && send.isEnabled
+      }, object: nil)
+      await fulfillment(of: [composerReady], timeout: 8)
+      XCTAssertEqual(input.value as? String, draft, "Closing Source must preserve the typed draft")
+      for action in [attach, send] {
+        XCTAssertTrue(action.exists)
+        XCTAssertTrue(action.isHittable)
+      }
+      XCTAssertTrue(send.isEnabled, "The existing draft must remain ready to send without sending it")
+      XCTAssertFalse(app.buttons["chat-voice"].exists, "Typed content keeps one Send primary")
+      openChatAttachments()
+      XCTAssertTrue(app.buttons["chat-voice-fallback"].isHittable, "Typed drafts retain voice through +")
+      app.buttons["Done"].tap()
+      XCTAssertEqual(input.value as? String, draft)
+
+      try await assertNoReferenceDispatch(since: before)
+      snapshot("reference-full-once-\(attempt)")
+      if attempt == 1 { records() }
+    }
+    app.buttons["Remove unsent reference"].tap()
+    input.tap(); input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
+  }
+
+  func syntheticSavedMessages() async throws -> [[String: Any]] {
+    let auth = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as! [String: Any]
+    var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/api/v1/messages")!)
+    request.setValue("Bearer " + (auth["access_token"] as! String), forHTTPHeaderField: "Authorization")
+    request.setValue((auth["user"] as! [String: Any])["id"] as? String, forHTTPHeaderField: "X-Tormie-User-ID")
+    let (data, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    return try XCTUnwrap(body?["messages"] as? [[String: Any]])
+  }
+
+  func visibleMenuAction(_ title: String) -> XCUIElement? {
+    for item in [app.menuItems[title].firstMatch, app.buttons[title].firstMatch]
+      where item.exists && item.isHittable { return item }
+    return nil
+  }
+
+  func replaceChatDraft(_ input: XCUIElement, with text: String, exerciseWordSelection: Bool = false) {
+    // Forced word-selection setup has its own bounded test-only preparation.
+    // Ordinary calls keep one eight-second budget from entry through selection.
+    let setupDeadline = ProcessInfo.processInfo.systemUptime + 8
+    func body() -> String? {
+      guard input.exists, let value = input.value as? String else { return nil }
+      return ["Message Tormie", "Type or hold to talk"].contains(value) ? "" : value
+    }
+    func evidence(_ reason: String) {
+      let label = "draft-selection-" + reason + "-" + UUID().uuidString
+      snapshot(label)
+      try? app.debugDescription.write(toFile: root + "/" + phase + "-" + label + ".txt",
+        atomically: true, encoding: .utf8)
+    }
+    func fail(_ reason: String) {
+      evidence("failed")
+      XCTFail("Native draft replacement stopped: " + reason)
+    }
+    func waitUntil(until deadline: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
+      guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
+      if condition() { return ProcessInfo.processInfo.systemUptime < deadline }
+      let remaining = deadline - ProcessInfo.processInfo.systemUptime
+      guard remaining > 0 else { return false }
+      let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+      return XCTWaiter.wait(for: [ready], timeout: remaining) == .completed
+        && ProcessInfo.processInfo.systemUptime < deadline
+    }
+    func editableMenu() -> Bool {
+      self.visibleMenuAction("Cut") != nil && self.visibleMenuAction("Copy") != nil
+    }
+
+    guard input.exists && input.isHittable else { fail("The draft field is unavailable"); return }
+    input.tap()
+    guard let original = body() else { fail("The original draft cannot be read"); return }
+    let originalBytes = Data(original.utf8)
+    func unchanged() -> Bool { body().map { Data($0.utf8) } == originalBytes }
+
+    if !original.isEmpty {
+      guard ProcessInfo.processInfo.systemUptime < setupDeadline else { fail("Initial menu setup deadline expired"); return }
+      input.press(forDuration: 1.0)
+      if exerciseWordSelection {
+        guard waitUntil(until: setupDeadline, { self.visibleMenuAction("Select") != nil || editableMenu() }) else { fail("The native word-selection menu missed the setup deadline"); return }
+        guard unchanged() else { fail("Word-selection setup changed the original draft bytes"); return }
+        if let select = visibleMenuAction("Select") { select.tap() }
+        guard waitUntil(until: setupDeadline, { editableMenu() }) else {
+          fail("Native Cut and Copy did not appear before the word-setup deadline"); return
+        }
+        guard unchanged() else { fail("Native word selection changed the original draft bytes"); return }
+        // Optional QA metadata is read-only; the native menu remains the authority.
+        let probe = app.staticTexts["chat-input-state"]
+        if probe.exists {
+          guard waitUntil(until: setupDeadline, {
+            guard probe.exists else { return false }
+            let selection = probe.label.components(separatedBy: ";")
+              .first { $0.hasPrefix("selection=") }?
+              .dropFirst("selection=".count).split(separator: ":").compactMap { Int($0) } ?? []
+            return selection.count == 2 && selection[0] >= 0 && selection[1] > 0
+              && selection[0] <= original.utf16.count
+              && selection[1] <= original.utf16.count - selection[0]
+              && selection[1] < original.utf16.count
+          }) else {
+            fail("The partial-selection witness missed the word-setup deadline"); return
+          }
+        }
+        snapshot("draft-word-witness-" + UUID().uuidString)
+        guard unchanged() else { fail("The word-selection witness changed the original draft bytes"); return }
+        guard ProcessInfo.processInfo.systemUptime < setupDeadline else {
+          fail("The word-selection witness exhausted the setup deadline"); return
+        }
+      }
+      let selectionDeadline = exerciseWordSelection
+        ? ProcessInfo.processInfo.systemUptime + 8 : setupDeadline
+
+      guard waitUntil(until: selectionDeadline, { self.visibleMenuAction("Select All") != nil || editableMenu() }) else {
+        fail("No editable native selection menu appeared before the core deadline"); return
+      }
+      guard unchanged() else { fail("The native selection menu changed the original draft bytes"); return }
+      if visibleMenuAction("Select All") == nil {
+        guard unchanged() else { fail("The draft bytes changed before caret recovery"); return }
+        guard editableMenu() else { fail("Caret recovery requires native Cut and Copy"); return }
+        guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
+          fail("The core deadline expired before caret recovery"); return
+        }
+        // Collapse the partial selection at one physical window point, then
+        // reopen at that same point. Never retarget after keyboard reflow.
+        let window = app.windows.firstMatch
+        guard window.exists else { fail("The current window is unavailable"); return }
+        let field = input.frame
+        let windowFrame = window.frame
+        guard !field.isEmpty, !field.isNull, !field.isInfinite, field.width > 16 else {
+          fail("The draft frame is unavailable"); return
+        }
+        let point = CGPoint(x: field.maxX - 2, y: field.maxY - 2)
+        guard field.contains(point), windowFrame.contains(point) else {
+          fail("The caret point is outside the draft field or window"); return
+        }
+        let caret = window.coordinate(withNormalizedOffset: .zero)
+          .withOffset(CGVector(dx: point.x - windowFrame.minX, dy: point.y - windowFrame.minY))
+        caret.tap()
+        guard unchanged() else { fail("The draft bytes changed during caret recovery"); return }
+        guard input.isHittable, input.frame.contains(point) else {
+          fail("The field moved during caret recovery"); return
+        }
+        guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
+          fail("The core deadline expired after the caret tap"); return
+        }
+        caret.press(forDuration: 1.0)
+      }
+      guard waitUntil(until: selectionDeadline, { self.visibleMenuAction("Select All") != nil }) else {
+        fail("Native Select All was unavailable before the core deadline"); return
+      }
+      guard unchanged() else { fail("The draft bytes changed before Select All"); return }
+      guard let selectAll = visibleMenuAction("Select All") else {
+        fail("Native Select All disappeared before its tap"); return
+      }
+      guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
+        fail("The core deadline expired before the Select All tap"); return
+      }
+      selectAll.tap()
+      guard unchanged() else { fail("Selecting all changed the original draft bytes"); return }
+      guard ProcessInfo.processInfo.systemUptime < selectionDeadline else {
+        fail("The core deadline expired after Select All; no replacement was typed"); return
+      }
+      input.typeText(text.isEmpty ? XCUIKeyboardKey.delete.rawValue : text)
+    } else if !text.isEmpty { input.typeText(text) }
+
+    guard let replaced = body() else { fail("The replacement cannot be read"); return }
+    guard replaced == text, Data(replaced.utf8) == Data(text.utf8) else {
+      fail("Native replacement did not establish the exact intended body and UTF-8 bytes"); return
+    }
+    XCTAssertEqual(replaced, text, "Native replacement must establish the exact intended draft")
+    XCTAssertEqual(Data(replaced.utf8), Data(text.utf8), "Native replacement must preserve exact UTF-8 bytes")
+  }
+
+  func test30ChatTimeThenFullReplyPreservesDraft() async throws {
+    let sentinel = "SYNTHETIC GET-411 short saved message " + UUID().uuidString
+    control("message", ["text": sentinel])
+    let messages = try await syntheticSavedMessages()
+    let saved = try XCTUnwrap(messages.first { ($0["text"] as? String)?.contains(sentinel) == true })
+    let id = try XCTUnwrap(saved["id"] as? String)
+    launch(); conversation()
+    let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch
+    let input = app.textFields["Message Tormie"]
+    if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
+    let draft = "SYNTHETIC GET-411 retain this body " + UUID().uuidString
+    let old = (input.value as? String).flatMap { ["Message Tormie", "Type or hold to talk"].contains($0) ? nil : $0 } ?? ""
+    replaceChatDraft(input, with: draft)
+    showReplyActions(target)
+    let before = try await referenceStatus()
+    let selectedBefore = try currentRunEvents().filter { $0["event"] as? String == "chat-reply-selected" }.count
+    let start = target.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -56, dy: 0)),
+      withVelocity: .slow, thenHoldForDuration: 1.2)
+    XCTAssertFalse(app.buttons["chat-remove-quote"].exists, "A time-only drag cannot prepare a quote")
+    XCTAssertEqual(input.value as? String, draft)
+    snapshot("chat-short-time-released")
+    for attempt in 1...2 {
+      showReplyActions(target)
+      let fullStart = target.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
+      fullStart.press(forDuration: 0.05, thenDragTo: fullStart.withOffset(CGVector(dx: -160, dy: 0)),
+        withVelocity: .slow, thenHoldForDuration: 1.2)
+      XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
+      XCTAssertEqual(input.value as? String, draft, "Full Reply must retain the typed body")
+      let events = try currentRunEvents().filter { $0["event"] as? String == "chat-reply-selected" }
+      XCTAssertEqual(events.count, selectedBefore + attempt, "Each independent full gesture selects exactly once")
+      XCTAssertEqual(events.last?["id"] as? String, id)
+      XCTAssertTrue(app.keyboards.firstMatch.exists, "An intentional Reply refocuses its composer")
+      try await assertNoReferenceDispatch(since: before)
+      snapshot("chat-full-reply-\(attempt)")
+    }
+    app.buttons["chat-remove-quote"].tap()
+    showReplyActions(target); target.press(forDuration: 0.65)
+    XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4))
+    app.buttons["Reply"].tap()
+    XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 4))
+    try await assertNoReferenceDispatch(since: before)
+    app.buttons["chat-remove-quote"].tap()
+    replaceChatDraft(input, with: old)
+  }
+
+  func test31LongChatReplyWithLargeTextAndReducedMotion() async throws {
+    let sentinel = "SYNTHETIC GET-411 long saved message " + UUID().uuidString
+    control("message", ["text": sentinel + "\n\n" + String(repeating: "A long synthetic paragraph keeps its original words. 中文 🌿\n\n", count: 70)])
+    let messages = try await syntheticSavedMessages()
+    let saved = try XCTUnwrap(messages.first { ($0["text"] as? String)?.contains(sentinel) == true })
+    let id = try XCTUnwrap(saved["id"] as? String)
+    launch(reduced: true, accessibility: true, requireFirstFixture: false); conversation()
+    if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
+    let before = try await referenceStatus()
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.42))
+    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -56, dy: 0)),
+      withVelocity: .slow, thenHoldForDuration: 1.2)
+    XCTAssertFalse(app.buttons["chat-remove-quote"].exists)
+    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -160, dy: 0)),
+      withVelocity: .slow, thenHoldForDuration: 1.2)
+    XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
+    let events = try currentRunEvents().filter { $0["event"] as? String == "chat-reply-selected" }
+    XCTAssertEqual(events.count, 1)
+    XCTAssertEqual(events.last?["id"] as? String, id)
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("chat-long-large-reduced-reply")
+    app.buttons["chat-remove-quote"].tap()
+  }
+
+  func clearComposer(_ input: XCUIElement, exerciseWordSelection: Bool = false) {
+    if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
+    if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
+    replaceChatDraft(input, with: "", exerciseWordSelection: exerciseWordSelection)
+  }
+
+  func openEmojiPalette() throws {
+    let button = app.buttons["chat-emoji"]
+    XCTAssertTrue(button.isEnabled && button.isHittable)
+    XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+    button.tap()
+    guard app.buttons["chat-emoji-choice-0"].waitForExistence(timeout: 5) else {
+      snapshot("emoji-presentation-rejected-" + runName)
+      try? app.debugDescription.write(toFile: root + "/" + runName + "-emoji-presentation-hierarchy.txt", atomically: true, encoding: .utf8)
+      let state = app.staticTexts["chat-input-state"]
+      XCTFail("Emoji palette did not appear. Native field: " + (state.exists ? state.label : "missing QA state"))
+      throw NSError(domain: "EmojiInteractionAudit", code: 1)
+    }
+    XCTAssertTrue(app.scrollViews["chat-emoji-palette"].isHittable)
+    XCTAssertTrue(app.buttons["chat-emoji-done"].isHittable)
+  }
+  func chooseEmoji(_ index: Int) {
+    let palette = app.scrollViews["chat-emoji-palette"]
+    XCTAssertTrue(palette.waitForExistence(timeout: 5) && palette.isHittable)
+    let choice = app.buttons["chat-emoji-choice-\(index)"]
+    for _ in 0..<5 {
+      if choice.isHittable { break }
+      palette.swipeUp(velocity: .slow)
+    }
+    XCTAssertTrue(choice.isHittable)
+    choice.tap()
+  }
+  func assertSavedUserReaction(_ id: String, _ emoji: String?) async throws {
+    let messages = try await syntheticSavedMessages()
+    let target = try XCTUnwrap(messages.first { $0["id"] as? String == id })
+    let reactions = (target["reactions"] as? [[String: Any]] ?? []).filter { $0["actor"] as? String == "user" }
+    XCTAssertEqual(reactions.count, emoji == nil ? 0 : 1, "Reaction belongs to the exact selected original message")
+    if let emoji { XCTAssertEqual(reactions.first?["emoji"] as? String, emoji) }
+  }
+  func assertComposerBytes(_ input: XCUIElement, _ expected: String) throws {
+    let actual = try XCTUnwrap(input.value as? String)
+    XCTAssertEqual(Array(actual.utf8), Array(expected.utf8), "Native editing must retain exact original Unicode bytes")
+  }
+
+  func test37EmojiInsertionSelectionDeletionAndExplicitSend() async throws {
+    launch(composerVoice: true); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    records(); waitPage("Records", target: firstCard)
+    conversation(); waitPage("Conversation", target: input)
+    let keyboardHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+    XCTAssertEqual(XCTWaiter.wait(for: [keyboardHidden], timeout: 5), .completed,
+      "Emoji-first input must work without first typing a character")
+    let before = try await referenceStatus()
+    try openEmojiPalette(); chooseEmoji(1); app.buttons["chat-emoji-done"].tap()
+    try assertComposerBytes(input, "👍🏽")
+    try await assertNoReferenceDispatch(since: before)
+    replaceChatDraft(input, with: "")
+    let prefix = "中文 e\u{301} EN "
+    input.typeText(prefix)
+    try openEmojiPalette()
+    for index in [1, 0, 10, 11, 12] {
+      chooseEmoji(index)
+      XCTAssertTrue(app.buttons["chat-emoji-done"].isHittable, "Repeated insertion keeps the palette open")
+    }
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("emoji-repeated-complex-originals")
+    app.buttons["chat-emoji-done"].tap()
+    try assertComposerBytes(input, prefix + "👍🏽❤️👨‍👩‍👧‍👦🇨🇳1️⃣")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+    try assertComposerBytes(input, prefix)
+
+    // Use the native edit menu, not an unverified hardware shortcut, to establish
+    // a real selected range before opening the palette.
+    input.press(forDuration: 1)
+    let item = app.menuItems["Select All"].firstMatch
+    let button = app.buttons["Select All"].firstMatch
+    let selection = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in item.isHittable || button.isHittable }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [selection], timeout: 5), .completed)
+    if item.isHittable { item.tap() } else if button.isHittable { button.tap() }
+    else { XCTFail("The native Select All action disappeared before delivery"); return }
+    let nativeSelection = app.staticTexts["chat-input-state"]
+    let selectedRange = "marked=false;focused=true;exact=true;selection=0:\(prefix.utf16.count)"
+    let selectedNativeInput = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", selectedRange), object: nativeSelection)
+    XCTAssertEqual(XCTWaiter.wait(for: [selectedNativeInput], timeout: 5), .completed,
+      "The real owned field must expose the exact selected UTF-16 range before Emoji presentation")
+    try openEmojiPalette()
+    app.buttons["chat-emoji-choice-1"].tap()
+    app.buttons["chat-emoji-done"].tap()
+    try assertComposerBytes(input, "👍🏽")
+    XCTAssertTrue(app.buttons["message-send"].isEnabled)
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("emoji-selected-replacement-unsent")
+
+    let oldIDs = Set(try await syntheticSavedMessages().compactMap { $0["id"] as? String })
+    app.buttons["message-send"].tap()
+    var saved = try await syntheticSavedMessages()
+    for _ in 0..<60 {
+      if saved.contains(where: { !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "user" }) { break }
+      try await Task.sleep(for: .milliseconds(100)); saved = try await syntheticSavedMessages()
+    }
+    let sent = saved.filter { !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "user" }
+    XCTAssertEqual(sent.count, 1, "Only explicit Send creates one original Emoji message")
+    XCTAssertEqual(Array(try XCTUnwrap(sent.first?["text"] as? String).utf8), Array("👍🏽".utf8))
+    // Settle this explicit synthetic turn before a later no-dispatch case takes
+    // its baseline. This provider is the harness's loopback fixture only.
+    for _ in 0..<80 {
+      if saved.contains(where: { !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "assistant" }) { break }
+      try await Task.sleep(for: .milliseconds(200)); saved = try await syntheticSavedMessages()
+    }
+    XCTAssertEqual(saved.filter { !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "assistant" }.count, 1)
+    XCTAssertEqual(saved.filter { !oldIDs.contains($0["id"] as? String ?? "") && $0["role"] as? String == "user" }.count, 1)
+    snapshot("emoji-original-message-sent")
+  }
+
+  func test38EmojiPreservesReplyReferenceAndPagedDraft() async throws {
+    let sentinel = "SYNTHETIC GET-413 quoted original " + UUID().uuidString
+    control("message", ["text": sentinel])
+    let messages = try await syntheticSavedMessages()
+    let saved = try XCTUnwrap(messages.first { ($0["text"] as? String)?.contains(sentinel) == true })
+    let id = try XCTUnwrap(saved["id"] as? String)
+    launch(); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input, exerciseWordSelection: true)
+    let text = "SYNTHETIC GET-413 中文 e\u{301} keep this body "
+    input.typeText(text)
+    let before = try await referenceStatus()
+    records(); waitPage("Records", target: firstCard)
+    let recordList = app.descendants(matching: .any)["workspace-records"].firstMatch
+    func referenceTargetIsFullyReachable() -> Bool {
+      let viewport = recordList.frame.intersection(app.frame)
+      let top = max(viewport.minY, app.buttons["workspace-menu"].frame.maxY) + 16
+      let visibleDock = ["capture-shortcut-write", "capture-direct-voice", "capture-shortcut-add"]
+        .map { app.buttons[$0] }.filter { $0.exists && $0.isHittable }
+      guard let dockTop = visibleDock.map({ $0.frame.minY }).min() else { return false }
+      let bottom = min(viewport.maxY, dockTop) - 16
+      guard viewport.width > 0, bottom > top else { return false }
+      let safe = CGRect(x: viewport.minX, y: top,
+        width: viewport.width, height: bottom - top)
+      let card = firstCard.frame
+      let start = CGPoint(x: card.minX + card.width * 0.85, y: card.minY + card.height * 0.4)
+      let end = CGPoint(x: card.midX, y: card.minY + card.height * 0.4)
+      return card.width > 0 && card.height > 0 && safe.contains(card)
+        && safe.contains(start) && safe.contains(end)
+    }
+    // Earlier captures remain in the shared feed; locate this exact original.
+    snapshot("emoji-reference-target-before-scroll")
+    for _ in 0..<4 {
+      if referenceTargetIsFullyReachable() { break }
+      recordList.swipeUp(velocity: .slow)
+    }
+    guard referenceTargetIsFullyReachable() else {
+      snapshot("emoji-reference-target-unreachable")
+      try? app.debugDescription.write(toFile: root + "/" + runName + "-reference-target-unreachable.txt", atomically: true, encoding: .utf8)
+      XCTFail("The original Reference card and both swipe points must be inside the visible List above capture controls")
+      throw NSError(domain: "EmojiInteractionAudit", code: 2)
+    }
+    snapshot("emoji-reference-target-visible")
+    revealFirstReference()
+    app.buttons["record-reference-" + firstID].tap()
+    waitPage("Conversation", target: input)
+    let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch
+    showReplyActions(target); target.press(forDuration: 0.65)
+    XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 4)); app.buttons["Reply"].tap()
+    XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
+    try openEmojiPalette(); chooseEmoji(14); app.buttons["chat-emoji-done"].tap()
+    try assertComposerBytes(input, text + "🌱")
+    XCTAssertTrue(app.buttons["chat-remove-quote"].exists)
+    try assertExactUnsentSource(before)
+    try assertComposerBytes(input, text + "🌱")
+    try await assertNoReferenceDispatch(since: before)
+    records(); waitPage("Records", target: firstCard)
+    conversation(); waitPage("Conversation", target: input)
+    try assertComposerBytes(input, text + "🌱")
+    XCTAssertTrue(app.buttons["chat-remove-quote"].exists)
+    XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
+    snapshot("emoji-reply-reference-retained")
+    try await assertNoReferenceDispatch(since: before)
+    clearComposer(input, exerciseWordSelection: true)
+  }
+
+  func test39EmojiLargeTextReducedMotionAndVoiceExclusion() async throws {
+    launch(reduced: true, dark: true, accessibility: true, composerVoice: true, requireFirstFixture: false); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    let before = try await referenceStatus()
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["chat-emoji"].exists)
+    XCTAssertFalse(app.buttons["chat-emoji"].isEnabled, "A palette cannot cover active capture")
+    XCTAssertFalse(app.buttons["chat-emoji-done"].exists)
+    app.buttons["capture-voice-cancel"].tap()
+    let text = "SYNTHETIC GET-413 大字 draft "
+    input.tap(); input.typeText(text)
+    snapshot("emoji-large-dark-typed")
+    try openEmojiPalette()
+    let first = app.buttons["chat-emoji-choice-0"]
+    let targetReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      first.isHittable && first.frame.width >= 44 && first.frame.height >= 44
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [targetReady], timeout: 8), .completed,
+      "The complete Emoji target must reach at least 44 pt after native presentation")
+    XCTAssertGreaterThanOrEqual(first.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(first.frame.height, 44)
+    // Tap the cell's corner, outside the visible glyph, to exercise its full
+    // touch region rather than a center hit on the Emoji drawing alone.
+    first.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+    let last = app.buttons["chat-emoji-choice-15"]
+    for _ in 0..<5 {
+      if last.isHittable { break }
+      app.scrollViews["chat-emoji-palette"].swipeUp(velocity: .slow)
+    }
+    XCTAssertTrue(last.isHittable)
+    last.tap()
+    XCTAssertTrue(app.buttons["chat-emoji-done"].isHittable)
+    snapshot("emoji-large-dark-palette")
+    app.buttons["chat-emoji-done"].tap()
+    let composerReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      !self.app.buttons["chat-emoji-done"].exists && !self.app.scrollViews["chat-emoji-palette"].exists
+        && input.isHittable && self.app.keyboards.firstMatch.exists
+        && ["chat-attach", "chat-emoji", "chat-expand-draft", "message-send"].allSatisfy { self.app.buttons[$0].isHittable }
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [composerReady], timeout: 8), .completed,
+      "Closing the palette must expose the current composer and native keyboard")
+    try assertComposerBytes(input, text + "❤️✅")
+    for id in ["chat-attach", "chat-emoji", "chat-expand-draft", "message-send"] {
+      XCTAssertTrue(app.buttons[id].isHittable, "Large-text composer action \(id) remains reachable")
+    }
+    // This is a rendering allowance after observable dismissal, not evidence
+    // that IME composition or any input authority has settled.
+    try await Task.sleep(for: .milliseconds(400))
+    snapshot("emoji-large-dark-composer")
+    try await assertNoReferenceDispatch(since: before)
+    clearComposer(input)
+  }
+
+  func test32ComposerPrimaryNewlinesAndVoiceFallback() async throws {
+    launch(composerVoice: true); conversation()
+    XCTAssertTrue(app.staticTexts["qa-synthetic-chat-voice"].exists)
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    XCTAssertTrue(app.buttons["chat-voice"].isHittable)
+    XCTAssertFalse(app.buttons["message-send"].exists)
+    let before = try await referenceStatus()
+    let text = "SYNTHETIC GET-412 first line\nSecond line 中文 🌿"
+    input.typeText(text)
+    XCTAssertEqual(input.value as? String, text, "Return inserts a native newline without sending")
+    XCTAssertTrue(app.buttons["message-send"].isEnabled)
+    XCTAssertFalse(app.buttons["chat-voice"].exists)
+    snapshot("composer-multiline-send-primary")
+    openChatAttachments()
+    let fallback = app.buttons["chat-voice-fallback"]
+    XCTAssertTrue(fallback.isHittable)
+    fallback.tap()
+    if app.buttons["Attach original recording"].waitForExistence(timeout: 1) {
+      app.buttons["Start recording"].tap()
+    }
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    app.buttons["capture-voice-cancel"].tap()
+    app.buttons["Close"].tap()
+    XCTAssertEqual(input.value as? String, text, "Cancelling fallback recording preserves the complete native draft")
+    try await assertNoReferenceDispatch(since: before)
+    records(); conversation()
+    XCTAssertEqual(input.value as? String, text, "Paging preserves the multiline unsent draft")
+    clearComposer(input)
+    input.typeText(" ")
+    XCTAssertTrue(app.buttons["message-send"].exists)
+    XCTAssertFalse(app.buttons["message-send"].isEnabled, "Whitespace retains disabled Send, never a surprise recorder")
+    XCTAssertFalse(app.buttons["chat-voice"].exists)
+    replaceChatDraft(input, with: "")
+  }
+
+  func test33ComposerHeldVoiceTracksWithKeyboard() async throws {
+    launch(composerVoice: true); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input); input.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+    let before = try await referenceStatus()
+    let mic = app.buttons["chat-voice"]
+    XCTAssertTrue(mic.isHittable)
+    XCTAssertGreaterThanOrEqual(mic.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(mic.frame.height, 44)
+    mic.press(forDuration: 0.65)
+    let rows = try currentRunEvents()
+    let began = try XCTUnwrap(rows.lastIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" })
+    let ended = try XCTUnwrap(rows.indices.first { $0 > began && rows[$0]["event"] as? String == "chat-voice-touch" && rows[$0]["phase"] as? String == "end" })
+    let view = rows[began]["view"] as? String
+    XCTAssertEqual(rows[ended]["view"] as? String, view, "Touch down/up belong to the same UIKit control")
+    let held = Array(rows[(began + 1)..<ended])
+    XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-action" && $0["action"] as? String == "start" && $0["view"] as? String == view })
+    XCTAssertTrue(held.contains { $0["event"] as? String == "chat-voice-update" && $0["active"] as? Bool == true && $0["tracking"] as? Bool == true && $0["view"] as? String == view },
+      "Inline module must appear while the original UIKit view still tracks the held finger")
+    XCTAssertFalse(held.contains { $0["event"] as? String == "chat-voice-action" && ["lock", "cancel"].contains($0["action"] as? String ?? "") },
+      "Stationary held input cannot become lock/cancel because layout moved")
+    var after = try await referenceStatus()
+    for _ in 0..<60 {
+      if (after["messages"] as? Int ?? 0) == (before["messages"] as? Int ?? 0) + 1 { break }
+      try await Task.sleep(for: .milliseconds(100)); after = try await referenceStatus()
+    }
+    XCTAssertEqual(after["messages"] as? Int, (before["messages"] as? Int ?? 0) + 1, "One release hands off one original message")
+    XCTAssertEqual(after["providerRequests"] as? Int, before["providerRequests"] as? Int, "Synthetic recorder acceptance does not call a model")
+    XCTAssertTrue(app.buttons["chat-voice"].isHittable, "The next empty composer returns after local handoff")
+    snapshot("composer-held-keyboard-original-sent")
+  }
+
+  func test34ComposerPendingPermissionReleaseAndPageExit() async throws {
+    launch(composerVoice: true, delayedVoice: true); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    let before = try await referenceStatus()
+    app.buttons["chat-voice"].press(forDuration: 1.2)
+    try await Task.sleep(for: .milliseconds(1400))
+    let pendingRows = try currentRunEvents()
+    let permissionIndex = try XCTUnwrap(pendingRows.firstIndex { $0["event"] as? String == "chat-voice-permission" },
+      "This hold must actually enter the permission await; cancelling an unstarted task is a different valid boundary")
+    let releaseIndex = try XCTUnwrap(pendingRows.firstIndex { $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "end" })
+    XCTAssertLessThan(permissionIndex, releaseIndex, "Permission must be pending before normal touch release")
+    XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission-returned" }.count, 1,
+      "Release must actually cancel the pending await, not merely leave permission unresolved")
+    XCTAssertEqual(pendingRows.last { $0["event"] as? String == "chat-voice-permission-returned" }?["cancelled"] as? Bool, true)
+    XCTAssertFalse(try currentRunEvents().contains { $0["event"] as? String == "chat-voice-started" }, "Permission granted after normal release cannot start audio")
+    XCTAssertTrue(app.buttons["chat-voice"].isHittable)
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    records()
+    try await Task.sleep(for: .milliseconds(1400))
+    conversation()
+    XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission-returned" }.count, 2,
+      "Page exit must cancel the second pending start task")
+    XCTAssertFalse(try currentRunEvents().contains { $0["event"] as? String == "chat-voice-started" }, "Leaving a mounted Chat page invalidates pending hands-free permission")
+    XCTAssertFalse(app.otherElements["capture-voice-module"].exists)
+    try await assertNoReferenceDispatch(since: before)
+    snapshot("composer-pending-permission-page-exit")
+  }
+
+  func test35ComposerLargeTextLockAndExplicitCancel() async throws {
+    launch(reduced: true, accessibility: true, composerVoice: true, requireFirstFixture: false); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    let before = try await referenceStatus()
+    let mic = app.buttons["chat-voice"]
+    let start = mic.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.4, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.staticTexts["Hands-free"].exists)
+    XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
+    XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
+    snapshot("composer-large-reduced-handsfree")
+    app.buttons["capture-voice-cancel"].tap()
+    XCTAssertFalse(app.otherElements["capture-voice-module"].exists)
+    let next = mic.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    next.press(forDuration: 0.4, thenDragTo: next.withOffset(CGVector(dx: -110, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+    XCTAssertFalse(app.otherElements["capture-voice-module"].exists, "Explicit left release cancels rather than sends")
+    try await assertNoReferenceDispatch(since: before)
+  }
+
+  func latestSyntheticVoiceID() throws -> String {
+    try XCTUnwrap(currentRunEvents().last(where: { $0["event"] as? String == "chat-voice-started" })?["id"] as? String)
+  }
+  func assertSyntheticVoicePreserved(_ id: String) throws {
+    let state = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "chat-voice-stopped" && $0["id"] as? String == id },
+      "The actual capture must stop; hiding its accessibility element behind a sheet is insufficient")
+    XCTAssertEqual(state["recording"] as? Bool, false)
+    XCTAssertEqual(state["starting"] as? Bool, false)
+    XCTAssertEqual(state["attemptAccepted"] as? Bool, false, "The old permission attempt is invalidated")
+    XCTAssertEqual(state["phase"] as? String, "ready", "System presentation preserves recoverable original phase")
+    XCTAssertEqual(state["bytesRetained"] as? Bool, true, "Original bytes remain after presentation stops the microphone")
+  }
+  func test36ComposerPresentationPreservesVoiceAndVisiblePrimaryFinishes() async throws {
+    launch(composerVoice: true); conversation()
+    let input = app.textFields["Message Tormie"]
+    clearComposer(input)
+    let before = try await referenceStatus()
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    let editorVoiceID = try latestSyntheticVoiceID()
+    let draft = "SYNTHETIC GET-412 retained editor text\nSecond native line"
+    input.tap(); input.typeText(draft)
+    app.buttons["chat-expand-draft"].tap()
+    XCTAssertTrue(app.navigationBars["Message draft"].waitForExistence(timeout: 5))
+    try assertSyntheticVoicePreserved(editorVoiceID)
+    XCTAssertEqual(app.textViews.firstMatch.value as? String, draft)
+    snapshot("composer-editor-preserved-original")
+    app.buttons["Done"].tap()
+    XCTAssertEqual(input.value as? String, draft)
+    try await assertNoReferenceDispatch(since: before)
+
+    let startsBeforeReview = try currentRunEvents().filter { $0["event"] as? String == "chat-voice-started" }.count
+    let permissionsBeforeReview = try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission" }.count
+    openChatAttachments()
+    app.buttons["chat-voice-fallback"].tap()
+    XCTAssertTrue(app.buttons["Attach original recording"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["voice-play"].exists, "Recovered original is visible for review without starting another recording")
+    XCTAssertTrue(app.buttons["Start recording"].isHittable, "Starting a replacement original requires an explicit action")
+    let recovery = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "chat-voice-review-entry" })
+    XCTAssertEqual(recovery["id"] as? String, editorVoiceID)
+    for key in ["active", "recording", "starting"] { XCTAssertEqual(recovery[key] as? Bool, false) }
+    XCTAssertEqual(recovery["phase"] as? String, "ready")
+    XCTAssertEqual(recovery["bytesRetained"] as? Bool, true)
+    XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "chat-voice-started" }.count, startsBeforeReview)
+    XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "chat-voice-permission" }.count, permissionsBeforeReview,
+      "Opening recovery must not even begin another microphone-permission attempt")
+    try assertSyntheticVoicePreserved(editorVoiceID)
+    snapshot("composer-recovered-voice-review")
+    try await assertNoReferenceDispatch(since: before)
+    app.buttons["Start recording"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    XCTAssertNotEqual(try latestSyntheticVoiceID(), editorVoiceID)
+    app.buttons["capture-voice-cancel"].tap()
+    app.buttons["Close"].tap()
+    XCTAssertEqual(input.value as? String, draft)
+    try await assertNoReferenceDispatch(since: before)
+
+    clearComposer(input)
+    app.buttons["chat-voice"].tap()
+    XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
+    let primaryVoiceID = try latestSyntheticVoiceID()
+    let newer = "SYNTHETIC GET-412 new words while speaking"
+    input.tap(); input.typeText(newer)
+    XCTAssertEqual(input.value as? String, newer)
+    let startedEvents = try currentRunEvents()
+    let primaryStart = try XCTUnwrap(startedEvents.lastIndex {
+      $0["event"] as? String == "chat-voice-started" && $0["id"] as? String == primaryVoiceID
+    })
+    let voicePrimary = app.buttons["chat-voice"]
+    XCTAssertEqual(voicePrimary.label, "Send recording")
+    XCTAssertTrue(voicePrimary.isEnabled && voicePrimary.isHittable, "The current visible primary must finish the active recording")
+    let tapBoundary = try currentRunEvents().count
+    voicePrimary.tap()
+    let attached = app.staticTexts["chat-voice-notice"]
+    XCTAssertTrue(attached.waitForExistence(timeout: 5))
+    XCTAssertEqual(attached.label, "Recording attached. Send when you’re ready.")
+    let finishedEvents = try currentRunEvents()
+    let ownEvents = Array(finishedEvents.dropFirst(primaryStart + 1))
+    let finishes = ownEvents.filter {
+      $0["event"] as? String == "chat-voice-action" && $0["action"] as? String == "finish"
+    }
+    XCTAssertEqual(finishes.count, 1, "This recording receives exactly one finish from the real UIKit tracker")
+    let nativeFinish = try XCTUnwrap(finishes.first)
+    let controlID = try XCTUnwrap(nativeFinish["view"] as? String)
+    let tapEvents = Array(finishedEvents.dropFirst(tapBoundary))
+    let finishIndex = try XCTUnwrap(tapEvents.firstIndex {
+      $0["event"] as? String == "chat-voice-action" && $0["action"] as? String == "finish" && $0["view"] as? String == controlID
+    })
+    XCTAssertTrue(tapEvents[..<finishIndex].contains {
+      $0["event"] as? String == "chat-voice-touch" && $0["phase"] as? String == "begin" && $0["view"] as? String == controlID
+    }, "The finish must follow actual tracking on the tapped primary, not a direct controller call")
+    XCTAssertTrue(tapEvents.contains {
+      $0["event"] as? String == "touch" && $0["phase"] as? Int == 0 && ($0["views"] as? [String] ?? []).contains("VoiceTrackingButton")
+    }, "The primary tap must deliver a UIKit touch")
+    XCTAssertEqual(ownEvents.filter {
+      $0["event"] as? String == "chat-voice-stopped" && $0["id"] as? String == primaryVoiceID
+    }.count, 1, "Only the exact new original is stopped once")
+    try assertSyntheticVoicePreserved(primaryVoiceID)
+    XCTAssertEqual(input.value as? String, newer, "Finishing the visible voice primary cannot independently send newer typed content")
+    XCTAssertTrue(app.buttons["message-send"].isEnabled, "Changed context remains available for explicit Send")
+    try await assertNoReferenceDispatch(since: before)
+    let removeAudio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Remove ", ".m4a")).firstMatch
+    XCTAssertTrue(removeAudio.exists); removeAudio.tap()
+    clearComposer(input)
+
+    app.buttons["chat-voice"].tap()
+    let module = app.otherElements["capture-voice-module"]
+    XCTAssertTrue(module.waitForExistence(timeout: 4))
+    let actionVoiceID = try latestSyntheticVoiceID()
+    let messages = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-message-")).allElementsBoundByIndex
+    let target = try XCTUnwrap(messages.first { element in
+      let top = max(110, element.frame.minY), bottom = min(module.frame.minY - 8, element.frame.maxY)
+      return element.isHittable && bottom - top > 30
+    }, "A message above the recording module must remain inspectable")
+    let y = (max(110, target.frame.minY) + min(module.frame.minY - 8, target.frame.maxY)) / 2
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.frame.midX, dy: y)).press(forDuration: 0.65)
+    XCTAssertTrue(app.buttons["Show time"].waitForExistence(timeout: 4))
+    try assertSyntheticVoicePreserved(actionVoiceID)
+    app.buttons["Show time"].tap()
+    XCTAssertTrue(app.alerts["Message time"].waitForExistence(timeout: 4))
+    app.alerts["Message time"].buttons["Done"].tap()
+    try assertSyntheticVoicePreserved(actionVoiceID)
+    try await assertNoReferenceDispatch(since: before)
+  }
+
+  func test23CaptureButtonsAndTextDraft() {
+    launch()
+    snapshot("capture-dock-before-assertion")
+    try? app.debugDescription.write(toFile: root + "/" + phase + "-capture-dock-hierarchy.txt", atomically: true, encoding: .utf8)
+    let write = app.buttons["capture-shortcut-write"]
+    XCTAssertTrue(write.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["capture-direct-voice"].exists)
+    XCTAssertTrue(app.buttons["capture-shortcut-add"].exists)
+    XCTAssertFalse(app.buttons["capture-write"].exists, "Text belongs inside the configured three-button dock")
+    snapshot("capture-three-buttons")
+    write.tap()
+    let editor = app.textViews["record-draft"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["record-save"].isEnabled)
+    let draft = "## SYNTHETIC writing\n\n**A thought** to keep\n- Original item"
+    editor.tap(); editor.typeText(draft)
+    XCTAssertTrue(app.buttons["record-save"].isEnabled)
+    XCTAssertTrue(app.buttons["record-attach"].isHittable)
+    XCTAssertTrue(app.buttons["record-insert-image"].isHittable)
+    XCTAssertTrue(app.buttons["record-insert-location"].isHittable)
+    app.buttons["record-insert-location"].tap()
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let deny = system.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Don't Allow", "Don’t Allow")).firstMatch
+    if deny.waitForExistence(timeout: 5) { deny.tap() }
+    XCTAssertTrue(app.staticTexts["record-location-error"].waitForExistence(timeout: 25), "Denied/unavailable location offers recovery without losing writing")
+    XCTAssertEqual(editor.value as? String, draft, "Location permission failure never changes the original")
+    app.buttons["writing-source-mode"].tap()
+    XCTAssertEqual(editor.value as? String, draft, "Source toggle preserves exact Markdown")
+    app.buttons["writing-source-mode"].tap()
+    XCTAssertEqual(editor.value as? String, draft)
+    snapshot("capture-text-editor")
+    app.buttons["Close"].tap()
+    app.terminate(); launch(requireFirstFixture: false)
+    XCTAssertTrue(write.waitForExistence(timeout: 5)); write.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertTrue((editor.value as? String ?? "").contains(draft))
+    app.buttons["record-save"].tap()
+    XCTAssertTrue(write.waitForExistence(timeout: 10))
+    app.buttons["workspace-menu"].tap(); app.buttons["App settings"].tap()
+    let preview = app.buttons["capture-preview-0"]
+    for _ in 0..<5 where !preview.isHittable { app.swipeUp() }
+    XCTAssertTrue(preview.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["capture-preview-1"].exists)
+    XCTAssertTrue(app.buttons["capture-preview-2"].exists)
+    preview.tap(); app.buttons["capture-choice-0-search"].tap()
+    snapshot("capture-customized-buttons")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.buttons["capture-shortcut-search"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["capture-write"].exists)
+    // A custom dock without text retains a deliberate text entrance in the menu.
+    app.buttons["workspace-menu"].tap(); app.buttons["Write a record"].tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    app.buttons["Close"].tap()
+    app.buttons["workspace-menu"].tap(); app.buttons["App settings"].tap()
+    let restore = app.buttons["Restore default shortcuts"]
+    for _ in 0..<5 where !restore.isHittable { app.swipeUp() }
+    restore.tap(); app.buttons["Done"].tap()
+    XCTAssertTrue(write.waitForExistence(timeout: 8))
+  }
+}

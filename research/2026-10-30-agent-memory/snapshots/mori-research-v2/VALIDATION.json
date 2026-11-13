@@ -1,0 +1,13 @@
+{
+  "status": "passed",
+  "json_files_parsed": 71,
+  "main_artifact_paths_checked": 16,
+  "local_markdown_links_checked": 67,
+  "new_design_probes": {
+    "checks": 28,
+    "interleavings_per_model": 3
+  },
+  "independent_review_findings": 10,
+  "source_registry_unique_urls": 96,
+  "limitations": "document/shape/abstract checks only; SQL and real product runtime not tested"
+}

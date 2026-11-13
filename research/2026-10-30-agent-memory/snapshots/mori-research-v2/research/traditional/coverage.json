@@ -1,0 +1,192 @@
+{
+  "date": "2026-10-30",
+  "scope": "14 representative products across traditional journal, fast capture, local knowledge notes, mood logs and guided diary",
+  "exhaustive": false,
+  "deep_read": 8,
+  "targeted_comparison": 6,
+  "products": [
+    {
+      "product": "Day One",
+      "depth": "deep_read",
+      "notion_child_read": true,
+      "official_source_count": 4,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Apple Journal",
+      "depth": "deep_read",
+      "notion_child_read": true,
+      "official_source_count": 1,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Strflow",
+      "depth": "deep_read",
+      "notion_child_read": true,
+      "official_source_count": 3,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "flomo",
+      "depth": "deep_read",
+      "notion_child_read": true,
+      "official_source_count": 4,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Drafts",
+      "depth": "deep_read",
+      "notion_child_read": true,
+      "official_source_count": 4,
+      "official_runtime_test": false,
+      "database_internal_known": "官方CloudKit私库同步",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Twos",
+      "depth": "deep_read",
+      "notion_child_read": true,
+      "official_source_count": 4,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Bear",
+      "depth": "deep_read",
+      "notion_child_read": true,
+      "official_source_count": 2,
+      "official_runtime_test": false,
+      "database_internal_known": "官方SQLite",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Obsidian",
+      "depth": "deep_read",
+      "notion_child_read": true,
+      "official_source_count": 2,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Journey",
+      "depth": "targeted_comparison",
+      "notion_child_read": false,
+      "official_source_count": 1,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Diarium",
+      "depth": "targeted_comparison",
+      "notion_child_read": false,
+      "official_source_count": 2,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Daylio",
+      "depth": "targeted_comparison",
+      "notion_child_read": false,
+      "official_source_count": 4,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Grid Diary",
+      "depth": "targeted_comparison",
+      "notion_child_read": false,
+      "official_source_count": 2,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Daybook",
+      "depth": "targeted_comparison",
+      "notion_child_read": false,
+      "official_source_count": 2,
+      "official_runtime_test": false,
+      "database_internal_known": "官方政策列云数据库及若干处理者",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    },
+    {
+      "product": "Penzu",
+      "depth": "targeted_comparison",
+      "notion_child_read": false,
+      "official_source_count": 2,
+      "official_runtime_test": false,
+      "database_internal_known": "未公开或本轮未核到；不推测",
+      "gaps": [
+        "未统一登录实测",
+        "未验证实际同步/恢复/授权运行"
+      ]
+    }
+  ],
+  "blocked_or_uncertain": [
+    {
+      "source": "Apple support iPhone guide",
+      "status": "429，未重验iOS27写作提示可用性"
+    },
+    {
+      "source": "flomo /ai/memory without .html",
+      "status": "回退首页，后用真实 .html 正文读取"
+    },
+    {
+      "source": "Penzu privacy page",
+      "status": "不可读；未使用同名 penzu.com.in 页面冒充官方"
+    }
+  ],
+  "permissions": "read only public sites and specified Notion; no login, purchase, private upload or repo changes"
+}

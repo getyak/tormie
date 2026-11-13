@@ -14,6 +14,25 @@ environment. Create a scoped token through the authenticated CLI
 rejects session tokens, verifies the `tmk_` token with `/auth/session`, and
 advertises only tools whose scopes the backend actually granted.
 
+Set `TORMIE_EXPECTED_USER_ID` and/or `TORMIE_EXPECTED_EMAIL` to pin the intended
+account. A mismatch fails startup before record/message access. After startup,
+every API request carries the verified account UUID in `X-Tormie-User-ID`;
+accidentally replacing the client token cannot redirect an operation to another
+workspace. These optional expectations are configuration, not new grants.
+
+Call `tormie_workspace_status` first. It rechecks current authentication and
+returns account identity, expiry, effective scopes and bounded boolean service
+capabilities. Its compact action manifest separates discovery (`observe`), data
+reads (`extract`) and intentional writes (`act`), with required scopes,
+authorization/key requirements and actual service capability availability.
+Unavailable and unknown capabilities are distinct from available ones. This
+manifest is derived from registered tools and the current effective grant;
+discovery performs no listed action. The route is API-based and needs no
+foreground window. It reads no records or messages and invokes no provider. It is
+available even when no data scopes are enabled. A revoked token never returns
+a cached authenticated state. Choose API/MCP/CLI first, accessible DOM/native
+controls second, and vision only when a structured route is unavailable.
+
 `TORMIE_MCP_SCOPES` is a comma-separated local allowlist. Its default is
 `records:read,messages:read,feedback:read`. Adding a scope here cannot grant a scope that
 the token does not have. Scope checks, expiry, account isolation and token
@@ -21,13 +40,15 @@ revocation are enforced by the backend on every request.
 
 | Tool | Required scope | Behavior |
 | --- | --- | --- |
+| `tormie_workspace_status` | Valid scoped API token | Fresh identity, effective scopes and service capabilities |
 | `tormie_notes_list` | `records:read` | Up to 20 concise record previews |
 | `tormie_notes_search` | `records:read` | Up to 20 original-text/tag search previews |
 | `tormie_notes_read` | `records:read` | Exact original-version text chunks |
 | `tormie_notes_create` | `records:write` | Intentional original text save |
 | `tormie_conversations_list` | `messages:read` | Conversation list |
 | `tormie_messages_list` | `messages:read` | Up to 10 message/source previews |
-| `tormie_runs_read` | `agent:run` | Actual run state |
+| `tormie_message_react` | `messages:read`, `messages:write`, `agent:run` | Explicit assistant reaction, separate from the original |
+| `tormie_runs_read` | `agent:run` | Actual run state and saved message/conversation IDs; reply and provider error text are omitted. Read answers through the evidence-checked message tools with their separate grants. |
 | `tormie_conversations_create` | `messages:write` | Intentional conversation create |
 | `tormie_messages_create` | `messages:write` | Durable message, no AI request |
 | `tormie_feedback` | `feedback:read` or `feedback:write` | One tool: local draft, exact-confirmed file, on-demand check |
@@ -80,3 +101,50 @@ Protocol references: [official SDK v1 server guide](https://github.com/modelcont
 and [stdio transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
 
 Product feedback uses [the shared API contract](../../docs/feedback.md). Set the token grant and `TORMIE_MCP_SCOPES` explicitly; write actions require a stable `idempotency_key`. Show a draft summary and wait for the user to confirm its exact words before filing. Never infer authorization from a cited note. Context references remain local.
+
+## Write recovery (MCP 0.2.0)
+
+All note, conversation, message, reaction and agent writes require an explicit
+`idempotency_key` (1–200 visible ASCII characters, without whitespace). Invalid
+header keys fail as nonretryable input before sending a request. Feedback draft/file actions
+also require it; a feedback status check is read-only. Hosts using the earlier
+optional-key schemas must refresh tool discovery and supply the key.
+
+Generate one key per intentional action. If a response is lost, repeat the exact
+same arguments and key. Never generate a new key merely because a request timed
+out. The service returns its committed receipt; changing the input under a used
+key produces a conflict. After success, read the saved ID/version to verify an
+original, or poll the actual run ID for an AI result. Acceptance of a message or
+run does not mean model completion.
+
+An original save receipt provides a `verification` instruction with the exact
+`tormie_notes_read` arguments. If the local grant lacks `records:read`, it reports
+verification `unavailable` with that required scope; it does not widen access or
+recommend a tool the host cannot call.
+
+Operational errors retain `isError: true` and return redacted structured data
+under `data.error`: `code`, `http_status`, `retryable`, `write_outcome`,
+`next_action` and `message`. A failed write has `write_outcome: "unknown"`, never
+an invented rollback claim. `retry_same_input_and_key` means a retry with the
+original request; nonretryable errors require checking scope, identity or input.
+MCP schema-validation failures can be ordinary protocol errors before the
+operation runs. No operation automatically retries a write or dispatches AI.
+
+The [adaptation and verification record](../../docs/agent-interface-2026-11-10.md)
+describes the actual service/MCP/Web loop and native navigation evidence.
+
+### Rich shared card retrieval (November 12)
+
+On services advertising card tools, prefer `tormie_notes_search(query=...)` for
+match-centered original snippets, exact read arguments, frozen dates/source
+metadata, Chinese segmentation and conservative Latin spelling tolerance.
+Filters are structured and strict; use `mode="literal"` for exact substring
+matching. Semantic/hybrid requests continue to report literal fallback.
+
+`tormie_notes_read` accepts either one exact `record_id`/`version` or a `requests`
+array of up to twenty exact chunk requests. Follow `next_requests` until empty;
+metadata-only continuations preserve that flag. Reads retain layer/hash/scope
+validation for every member, including omitted requests. These two shared tools
+use 10,000-byte structural results within the existing 32 KiB MCP envelope.
+Legacy `q`-only search and pure `id` reads retain their old result shapes.
+See [the retrieval contract](../../docs/card-retrieval-quality-2026-11-12.md).

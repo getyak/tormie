@@ -1,0 +1,343 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from '../../server/store.mjs';
+import { CardTools, CARD_TOOL_NAMES, cardToolDefinitions } from '../../server/card-tools.mjs';
+
+const library = { kind: 'library' };
+const ref = record => ({ record_id: record.id, version: record.version });
+const size = value => Buffer.byteLength(JSON.stringify(value));
+function fixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-card-tools-'));
+  const store = new Store(directory);
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const user = store.createUser('card-synthetic@example.invalid', 'synthetic-password');
+  const other = store.createUser('card-other@example.invalid', 'synthetic-password');
+  const tools = new CardTools(store);
+  let sequence = 0;
+  const add = (text, extra = {}, owner = user.id) => store.createRecord(owner, { text, ...extra }, `card-${++sequence}`);
+  const run = (name, args = {}, options = {}) => tools.execute(user.id, name, args, { scope: library, ...options });
+  return { store, user, other, tools, add, run };
+}
+
+test('card tools deny absent scope and isolate every owned query', t => {
+  const { tools, user, other, add, run } = fixture(t);
+  const own = add('Synthetic Agent permission.');
+  const alien = add('Synthetic Agent private secret.', {}, other.id);
+  assert.throws(() => tools.execute(user.id, 'tormie_notes_search', {}), { code: 'card_scope_required' });
+  const found = run('tormie_notes_search', { query: 'Agent', mode: 'hybrid' });
+  assert.deepEqual(found.items.map(item => item.ref.record_id), [own.id]);
+  assert.equal(found.effective_mode, 'literal');
+  assert.equal(found.semantic_available, false);
+  assert.equal(found.coverage.indexed_revisions, 0);
+  assert.equal(JSON.stringify(found).includes(alien.id), false);
+  assert.throws(() => run('tormie_notes_read', { ...ref(alien) }), { status: 404 });
+  assert.equal(CARD_TOOL_NAMES.length, 11);
+  assert.deepEqual(cardToolDefinitions.map(item => item.name), CARD_TOOL_NAMES);
+});
+
+test('selected search uses frozen revisions and rejects broader reads and forged hashes', t => {
+  const { store, user, add, run } = fixture(t);
+  const original = add('Frozen Agent authority.');
+  const unselected = add('Unselected Agent authority.');
+  store.updateRecord(user.id, original.id, { text: 'Later unrelated wording.', expected_version: 1 }, 'edit-frozen');
+  const scope = { kind: 'selected', refs: [ref(original)] };
+  const found = run('tormie_notes_search', { query: 'Agent' }, { scope });
+  assert.deepEqual(found.items.map(item => item.ref.version), [1]);
+  assert.equal(found.items[0].preview, 'Frozen Agent authority.');
+  const read = run('tormie_notes_read', ref(original), { scope });
+  assert.equal(read.text, original.text);
+  assert.equal(read.ref.source_hash, store.db.prepare('SELECT hash FROM revisions WHERE record_id=? AND version=1').get(original.id).hash);
+  assert.throws(() => run('tormie_notes_read', { record_id: original.id, version: 2 }, { scope }), { code: 'card_out_of_scope' });
+  assert.throws(() => run('tormie_notes_read', ref(unselected), { scope }), { code: 'card_out_of_scope' });
+  assert.throws(() => run('tormie_notes_read', { ...ref(original), source_hash: 'invented' }), { code: 'source_hash_mismatch' });
+  store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run('2026-11-10T00:00:00.000Z', original.id);
+  assert.throws(() => run('tormie_notes_read', ref(original), { scope }), { status: 404 });
+  assert.equal(run('tormie_notes_search', { query: 'Agent' }, { scope }).items.length, 0);
+});
+
+test('exact reads preserve codepoint offsets, source hashes and derived coordinate', t => {
+  const { add, run } = fixture(t);
+  const original = add('A😀中éZ');
+  const first = run('tormie_notes_read', { ...ref(original), offset: 1, length: 3 });
+  assert.equal(first.text, '😀中e');
+  assert.deepEqual(first.range_codepoints, [1, 4]);
+  assert.equal(first.total_codepoints, 6);
+  assert.equal(first.next_offset, 4);
+  assert.equal(first.text_truncated, true);
+  const last = run('tormie_notes_read', { ...ref(original), offset: first.next_offset, length: 20 });
+  assert.equal(last.text, '́Z');
+  assert.equal(last.next_offset, null);
+  const transcript = add('Synthetic derived words.', { kind: 'audio', meta: { text_layer: 'derived_transcript', transcript: { derived: true } } });
+  assert.equal(run('tormie_notes_read', ref(transcript)).coordinate, 'derived_transcript');
+});
+
+test('literal filters handle normalized multilingual terms, metacharacters and historical tags', t => {
+  const { store, user, add, run } = fixture(t);
+  const own = add('ＡＧＥＮＴ café 100%_ permission 原文', { tags: ['#Research/Agent'], kind: 'text' });
+  add('agent cafe 100xxxx permission', { tags: ['#Researcher'], kind: 'text' });
+  add('agent café 100%_ permission', { tags: ['#Research/Agent'], kind: 'audio' });
+  const query = { query: 'agent CAFÉ 100%_', filters: { tags: ['#Research'], kinds: ['text'] } };
+  assert.deepEqual(run('tormie_notes_search', query).items.map(item => item.ref.record_id), [own.id]);
+  store.updateRecord(user.id, own.id, { text: 'Rewritten unrelated.', tags: ['#Elsewhere'], expected_version: 1 }, 'tag-edit');
+  assert.equal(run('tormie_notes_search', query).items.length, 0);
+  assert.equal(run('tormie_notes_search', query, { scope: { kind: 'selected', refs: [ref(own)] } }).items[0].ref.version, 1);
+  assert.throws(() => run('tormie_notes_search', { filters: { captured_at: { gte: 'nonsense' } } }), { code: 'invalid_card_filter' });
+});
+
+test('calendar dates resolve DST half-open boundaries without confusing mentioned dates', t => {
+  const { add, run } = fixture(t);
+  add('Synthetic before.', { captured_at: '2026-03-08T04:59:59.999Z' });
+  const start = add('Synthetic Agent at local start.', { captured_at: '2026-03-08T05:00:00.000Z' });
+  const end = add('Synthetic Agent just before next midnight.', { captured_at: '2026-03-09T03:59:59.999Z' });
+  add('Mentioned 2026-03-08 but captured outside.', { captured_at: '2026-03-09T04:00:00.000Z' });
+  const found = run('tormie_notes_on_date', { date: '2026-03-08', timezone: 'America/New_York' });
+  assert.deepEqual(found.items.map(item => item.ref.record_id), [end.id, start.id]);
+  assert.deepEqual(found.resolved_bounds, { field: 'captured_at', timezone: 'America/New_York', gte: '2026-03-08T05:00:00.000Z', lt: '2026-03-09T04:00:00.000Z' });
+  const fall = run('tormie_notes_on_date', { date: '2026-11-01', timezone: 'America/New_York' });
+  assert.equal(fall.resolved_bounds.gte, '2026-11-01T04:00:00.000Z');
+  assert.equal(fall.resolved_bounds.lt, '2026-11-02T05:00:00.000Z');
+  assert.throws(() => run('tormie_notes_on_date', { date: '2026-02-30', timezone: 'UTC' }), { code: 'invalid_card_date' });
+  assert.throws(() => run('tormie_notes_on_date', { date: '2026-03-08', timezone: 'Mars/Base' }), { code: 'invalid_card_timezone' });
+  assert.throws(() => run('tormie_notes_on_date', { date: '2026-03-08', field: 'mentioned_at' }), { code: 'invalid_card_filter' });
+});
+
+test('structural paging keeps the cursor after the last returned card', t => {
+  const { add, run, other, tools } = fixture(t);
+  const records = Array.from({ length: 7 }, (_, index) => add(`Synthetic Agent ${index} ` + '😀 permission '.repeat(60), { captured_at: `2026-11-0${index + 1}T00:00:00.000Z` }));
+  const seen = [];
+  let cursor = null;
+  do {
+    const found = run('tormie_notes_search', { query: 'Agent', limit: 20, cursor }, { budget: 1300 });
+    assert.ok(size(found) <= 1300);
+    assert.ok(found.items.length > 0);
+    seen.push(...found.items.map(item => item.ref.record_id));
+    cursor = found.next_cursor;
+    if (cursor) assert.throws(() => tools.execute(other.id, 'tormie_notes_search', { query: 'Agent', cursor }, { scope: library, budget: 1300 }), { code: 'invalid_card_cursor' });
+  } while (cursor);
+  assert.deepEqual(seen, records.toReversed().map(record => record.id));
+  const before = run('tormie_notes_search', { query: 'Agent', limit: 1 });
+  add('Another synthetic card.');
+  assert.throws(() => run('tormie_notes_search', { query: 'Agent', cursor: before.next_cursor }), { code: 'invalid_card_cursor' });
+  const read = run('tormie_notes_read', { ...ref(records[0]), length: 10000 }, { budget: 750 });
+  assert.ok(size(read) <= 750);
+  assert.equal([...records[0].text].slice(...read.range_codepoints).join(''), read.text);
+});
+
+test('literal terms return inspectable exact spans without invented synonyms', t => {
+  const { add, run } = fixture(t);
+  const original = add('😀Agent approval. Agent context. 权限审查');
+  const result = run('tormie_notes_terms', { refs: [ref(original)], max_terms: 5 });
+  assert.equal(result.method, 'literal_unicode_words');
+  const term = result.terms.find(term => term.term === 'Agent');
+  assert.ok(term);
+  assert.equal(term.occurrences.length, 2);
+  assert.deepEqual(term.occurrences[0].range_codepoints, [1, 6]);
+  for (const item of result.terms) for (const occurrence of item.occurrences) {
+    assert.equal([...original.text].slice(...occurrence.range_codepoints).join(''), item.term);
+    assert.equal(occurrence.ref.record_id, original.id);
+  }
+  assert.equal(JSON.stringify(result).includes('delegating authority'), false);
+});
+
+test('related retrieval excludes seeds and exact duplicates while retaining disagreement', t => {
+  const { add, run } = fixture(t);
+  const seed = add('Synthetic Agent should automatically reply.');
+  add(seed.text);
+  const opposing = add('Synthetic Agent should not automatically reply.');
+  const expansion = add('Synthetic permission review comes first.');
+  const found = run('tormie_notes_related', { seeds: [ref(seed)], query: 'Agent', expansions: ['permission'] });
+  assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([opposing.id, expansion.id]));
+  assert.equal(found.excluded.self, 1);
+  assert.equal(found.excluded.duplicates, 1);
+  assert.equal(found.items.find(item => item.ref.record_id === opposing.id).preview, opposing.text);
+  assert.equal(found.semantic_available, false);
+  assert.equal(found.relationships_inferred, false);
+});
+
+test('temporary groups reject invented membership and preserve duplicates and unassigned refs', t => {
+  const { add, run, store } = fixture(t);
+  const first = add('Synthetic supporting source.');
+  const second = add('Synthetic opposing source.');
+  const third = add('Synthetic other source.');
+  const before = store.db.prepare('SELECT count(*) AS count FROM changes').get().count;
+  const result = run('tormie_groups_preview', { candidates: [ref(first), ref(second), ref(third), ref(first)], groups: [{ title: 'Agent interpretation', members: [ref(first), ref(second)], rationale: 'Opposing statements on one topic.' }] });
+  assert.equal(result.temporary, true);
+  assert.equal(result.groups[0].inferred, true);
+  assert.deepEqual(result.unassigned.map(item => item.record_id), [third.id]);
+  assert.equal(result.duplicates.length, 1);
+  assert.equal(store.db.prepare('SELECT count(*) AS count FROM changes').get().count, before);
+  assert.throws(() => run('tormie_groups_preview', { candidates: [ref(first)], groups: [{ title: 'Bad', members: [ref(second)] }] }), { code: 'invalid_card_group' });
+});
+
+test('context prioritizes pins and reports exact inspected coverage within its serialized budget', t => {
+  const { add, run } = fixture(t);
+  const first = add('Synthetic automatically reply. ' + '😀 source '.repeat(100), { captured_at: '2026-11-01T00:00:00Z' });
+  const opposing = add('Synthetic do not automatically reply. ' + 'contrary source '.repeat(100), { captured_at: '2026-11-09T00:00:00Z' });
+  const other = add('Synthetic remaining evidence.');
+  const result = run('tormie_context_build', { task: 'Compare the disagreement', refs: [ref(first), ref(opposing), ref(other)], pinned_refs: [ref(opposing)] }, { budget: 1600 });
+  assert.ok(size(result) <= 1600);
+  assert.equal(result.byte_usage, size(result));
+  assert.equal(result.evidence[0].ref.record_id, opposing.id);
+  assert.equal(result.coverage.requested, 3);
+  assert.equal(result.coverage.included, result.evidence.length);
+  assert.equal(result.coverage.omitted, 3 - result.evidence.length);
+  assert.equal(result.truncated, true);
+  for (const item of result.evidence) {
+    const original = item.ref.record_id === opposing.id ? opposing : item.ref.record_id === first.id ? first : other;
+    assert.equal([...original.text].slice(...item.range_codepoints).join(''), item.preview);
+  }
+});
+
+test('context and terms revalidate frozen references after deletion or missing revision', t => {
+  const { add, run, store } = fixture(t);
+  const original = add('Synthetic immutable evidence.');
+  const exact = run('tormie_notes_read', ref(original)).ref;
+  store.db.prepare('DELETE FROM revisions WHERE record_id=? AND version=1').run(original.id);
+  assert.throws(() => run('tormie_context_build', { refs: [exact] }), { code: 'source_version_missing' });
+  assert.throws(() => run('tormie_notes_terms', { refs: [exact] }), { code: 'source_version_missing' });
+});
+
+test('collection saves require derivative authority and human review separate from source scope', t => {
+  const { add, run, store, user } = fixture(t);
+  const original = add('Synthetic collection evidence.');
+  const args = { title: 'Synthetic topic', reviewed: true, expected_revision: 0, draft: { refs: [ref(original)] } };
+  assert.throws(() => run('tormie_collection_save', args, { key: 'save-one' }), { code: 'collection_save_forbidden' });
+  const scope = { kind: 'selected', refs: [ref(original)], allowCollectionSave: true };
+  assert.throws(() => run('tormie_collection_save', { ...args, reviewed: false }, { scope, key: 'save-one' }), { code: 'collection_review_required' });
+  const first = run('tormie_collection_save', args, { scope, key: 'save-one' });
+  const again = run('tormie_collection_save', args, { scope, key: 'save-one' });
+  assert.equal(first.collection.id, again.collection.id);
+  assert.equal(first.collection.revision, 1);
+  assert.equal(first.collection.derived, true);
+  assert.equal(store.getRecord(user.id, original.id).record.text, original.text);
+  assert.throws(() => run('tormie_collection_save', { ...args, title: 'Changed' }, { scope, key: 'save-one' }), { code: 'idempotency_mismatch' });
+  const next = run('tormie_collection_save', { ...args, collection_id: first.collection.id, expected_revision: 1 }, { scope, key: 'save-two' });
+  assert.equal(next.collection.revision, 2);
+  assert.throws(() => run('tormie_collection_save', { ...args, collection_id: first.collection.id, expected_revision: 1 }, { scope, key: 'save-three' }), { code: 'collection_revision_conflict' });
+  store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run('2026-11-10T00:00:00Z', original.id);
+  assert.throws(() => run('tormie_collection_save', args, { scope, key: 'save-one' }), { status: 404 });
+});
+
+test('all source-taking tools reject another owner before returning derived metadata', t => {
+  const { add, run, other } = fixture(t);
+  const alien = add('Synthetic other account content.', {}, other.id);
+  for (const [name, args] of [
+    ['tormie_notes_terms', { refs: [ref(alien)] }],
+    ['tormie_notes_related', { seeds: [ref(alien)] }],
+    ['tormie_groups_preview', { candidates: [ref(alien)], groups: [] }],
+    ['tormie_context_build', { refs: [ref(alien)] }],
+    ['tormie_collection_save', { title: 'Synthetic', draft: { refs: [ref(alien)] }, reviewed: true, expected_revision: 0 }]
+  ]) assert.throws(() => run(name, args, { scope: { kind: 'library', allowCollectionSave: true }, key: name }), { status: 404 });
+});
+
+test('trusted save authority is accepted separately while model arguments cannot grant it', t => {
+  const { add, run } = fixture(t);
+  const original = add('Synthetic reviewed collection.');
+  const args = { title: 'Synthetic topic', draft: { refs: [ref(original)] }, reviewed: true, expected_revision: 0, allowCollectionSave: true };
+  assert.throws(() => run('tormie_collection_save', args, { key: 'save-model-flag' }), { code: 'collection_save_forbidden' });
+  const saved = run('tormie_collection_save', args, { allowCollectionSave: true, key: 'save-human-authority' });
+  assert.equal(saved.collection.source_count, 1);
+});
+
+test('tag navigation accepts unprefixed metadata paths consistently with the existing Store', t => {
+  const { add, run } = fixture(t);
+  const original = add('Synthetic original.', { tags: ['Research/Agent'] });
+  const found = run('tormie_notes_search', { filters: { tags: ['#Research'] } });
+  assert.deepEqual(found.items.map(item => item.ref.record_id), [original.id]);
+});
+
+test('complete short context with groups reports complete coverage and exact bytes', t => {
+  const { add, run } = fixture(t);
+  const original = add('Synthetic original.');
+  const result = run('tormie_context_build', { refs: [ref(original)], groups: [{ title: 'Synthetic interpretation', members: [ref(original)] }] });
+  assert.equal(result.truncated, false);
+  assert.equal(result.omitted_groups, 0);
+  assert.equal(result.byte_usage, size(result));
+  assert.equal(result.groups[0].members[0].record_id, original.id);
+});
+
+test('malformed collection evidence fails as a bounded client error before any write', t => {
+  const { add, run, store } = fixture(t);
+  const original = add('Synthetic original.');
+  const before = store.db.prepare('SELECT count(*) AS count FROM card_collections').get().count;
+  assert.throws(() => run('tormie_collection_save', { title: 'Synthetic', draft: { refs: [ref(original)], evidence: 'invented' }, reviewed: true, expected_revision: 0 }, { allowCollectionSave: true, key: 'bad-evidence' }), { code: 'invalid_card_arguments' });
+  assert.equal(store.db.prepare('SELECT count(*) AS count FROM card_collections').get().count, before);
+});
+
+test('cursor identity freezes Agent policy and exact filters while bounding every tool result', t => {
+  const { add, run } = fixture(t);
+  const originals = Array.from({ length: 4 }, (_, index) => add(`Synthetic Agent ${index} ` + '😀 permission '.repeat(40)));
+  const scope = { kind: 'library', agent_id: 'synthetic-agent', policy_generation: 1 };
+  const found = run('tormie_notes_search', { query: 'Agent', limit: 1 }, { scope });
+  assert.ok(found.next_cursor);
+  assert.throws(() => run('tormie_notes_search', { query: 'Agent', cursor: found.next_cursor }, { scope: { ...scope, policy_generation: 2 } }), { code: 'invalid_card_cursor' });
+  assert.throws(() => run('tormie_notes_search', { query: 'permission', cursor: found.next_cursor }, { scope }), { code: 'invalid_card_cursor' });
+  const cases = [
+    ['tormie_notes_on_date', { date: new Date().toISOString().slice(0, 10), timezone: 'UTC' }],
+    ['tormie_notes_terms', { refs: originals.map(ref), max_terms: 20 }],
+    ['tormie_notes_related', { seeds: [ref(originals[0])], query: 'Agent' }],
+    ['tormie_groups_preview', { candidates: originals.map(ref), groups: [{ title: 'Synthetic grouping', members: originals.map(ref), rationale: 'Synthetic rationale. '.repeat(30) }] }],
+    ['tormie_context_build', { refs: originals.map(ref) }]
+  ];
+  for (const [name, args] of cases) assert.ok(size(run(name, args, { budget: 1300 })) <= 1300, name);
+});
+
+test('calendar wrappers query explicit creation and modification fields from exact revisions', t => {
+  const { add, run } = fixture(t);
+  const oldCapture = add('Synthetic captured long ago.', { captured_at: '2001-01-01T00:00:00Z' });
+  const today = new Date().toISOString().slice(0, 10);
+  assert.equal(run('tormie_notes_on_date', { date: today, field: 'captured_at' }).items.length, 0);
+  assert.deepEqual(run('tormie_notes_on_date', { date: today, field: 'created_at' }).items.map(item => item.ref.record_id), [oldCapture.id]);
+  assert.equal(run('tormie_notes_on_date', { date: today, field: 'updated_at' }).resolved_bounds.field, 'updated_at');
+  assert.throws(() => run('tormie_notes_on_date', { date: today, timezone: '+08:00' }), { code: 'invalid_card_timezone' });
+});
+
+test('group shrinking labels omitted rationales rather than claiming a complete preview', t => {
+  const { add, run } = fixture(t);
+  const original = add('Synthetic original.');
+  const result = run('tormie_groups_preview', { candidates: [ref(original)], groups: [{ title: 'Synthetic grouping', members: [ref(original)], rationale: 'Synthetic rationale. '.repeat(30) }] }, { budget: 650 });
+  assert.equal(result.groups.length, 1);
+  assert.equal(result.groups[0].rationale, '');
+  assert.equal(result.truncated, true);
+  assert.equal(result.omitted_rationales, 1);
+});
+
+test('saving a group preview freezes both grouped and unassigned members without rewriting originals', t => {
+  const { add, run, store, user } = fixture(t);
+  const grouped = add('Synthetic grouped.'), unassigned = add('Synthetic unassigned.');
+  const draft = run('tormie_groups_preview', { candidates: [ref(grouped), ref(unassigned)], groups: [{ title: 'Synthetic interpretation', members: [ref(grouped)] }] });
+  const result = run('tormie_collection_save', { title: 'Synthetic reviewed preview', draft, reviewed: true, expected_revision: 0 }, { allowCollectionSave: true, key: 'save-preview' });
+  assert.equal(result.collection.source_count, 2);
+  const saved = JSON.parse(store.db.prepare('SELECT snapshot FROM card_collection_revisions WHERE collection_id=? AND user_id=?').get(result.collection.id, user.id).snapshot);
+  assert.deepEqual(new Set(saved.draft.refs.map(item => item.record_id)), new Set([grouped.id, unassigned.id]));
+});
+
+test('collection evidence rejects fabricated quotes and stale hashes without saving', t => {
+  const { add, run, store } = fixture(t);
+  const original = add('Synthetic exact quote.');
+  for (const evidence of [
+    { ref: ref(original), preview: 'Fabricated', range_codepoints: [0, 10] },
+    { ref: { ...ref(original), source_hash: 'forged' }, preview: 'Synthetic', range_codepoints: [0, 9] }
+  ]) assert.throws(() => run('tormie_collection_save', { title: 'Synthetic', draft: { refs: [ref(original)], evidence: [evidence] }, reviewed: true, expected_revision: 0 }, { allowCollectionSave: true, key: 'forged-evidence' }), error => ['invalid_source_quote', 'source_hash_mismatch'].includes(error.code));
+  assert.equal(store.db.prepare('SELECT count(*) AS count FROM card_collections').get().count, 0);
+});
+
+test('literal tag queries match tag content rather than serialized JSON punctuation', t => {
+  const { add, run } = fixture(t);
+  const original = add('Synthetic tag source.', { tags: ['Research'] });
+  assert.equal(run('tormie_notes_search', { query: '"Research"' }).items.length, 0);
+  assert.deepEqual(run('tormie_notes_search', { query: 'Research' }).items.map(item => item.ref.record_id), [original.id]);
+});
+
+test('paging a selection containing several versions of one card never skips a frozen revision',t=>{
+ const {store,user,add,run}=fixture(t);const first=add('Synthetic Agent first version.');
+ const second=store.updateRecord(user.id,first.id,{text:'Synthetic Agent second version.',expected_version:1},'cursor-version-edit');
+ const scope={kind:'selected',refs:[ref(first),ref(second)]};
+ const page1=run('tormie_notes_search',{query:'Agent',limit:1},{scope});
+ const page2=run('tormie_notes_search',{query:'Agent',limit:1,cursor:page1.next_cursor},{scope});
+ assert.equal(page1.items.length,1);assert.equal(page2.items.length,1);assert.equal(page2.next_cursor,null);
+ assert.deepEqual(new Set([...page1.items,...page2.items].map(x=>x.ref.version)),new Set([1,2]));
+});

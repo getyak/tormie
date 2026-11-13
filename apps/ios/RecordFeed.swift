@@ -1,5 +1,15 @@
 import Foundation
 
+extension ServiceRecord {
+  var hasOriginalAudio: Bool {
+    assets?.contains(where: { $0.mimeType?.lowercased().hasPrefix("audio/") == true }) == true
+  }
+  var canTranscribeOriginalAudio: Bool {
+    kind == "audio" && (text.isEmpty || bodyIsDerivedTranscript)
+      && assets?.contains(where: { $0.mimeType?.lowercased().hasPrefix("audio/") == true }) == true
+  }
+}
+
 struct RecordTextPreview: Equatable, Sendable {
   let text: String
   let hasOmittedText: Bool
@@ -15,6 +25,7 @@ struct RecordCardItem: Equatable, Identifiable, Sendable {
   let capturedDate: Date?
   let displayText: String
   let preview: RecordTextPreview
+  let attachedTranscriptPreview: RecordTextPreview?
   var id: String { record.id }
   init(_ record: ServiceRecord) {
     self.record = record
@@ -29,6 +40,7 @@ struct RecordCardItem: Equatable, Identifiable, Sendable {
     }
     displayText = String(record.text[..<end])
     preview = RecordTextPreview(displayText)
+    attachedTranscriptPreview = record.attachedTranscriptText.map(RecordTextPreview.init)
   }
 }
 struct RecordDaySection: Equatable, Identifiable, Sendable {
@@ -40,6 +52,21 @@ struct RecordFeedSnapshot: Equatable, Sendable {
   let identity: WorkspaceIdentity?
   let sections: [RecordDaySection]
   let count: Int
+  // Prepared once off the UI actor; every List element has one stable row.
+  let rows: [RecordCardItem]
+  private let positions: [String: Int]
+  init(identity: WorkspaceIdentity?, sections: [RecordDaySection], count: Int) {
+    self.identity = identity; self.sections = sections; self.count = count
+    rows = sections.flatMap(\.records)
+    positions = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
+  }
+  func shouldPrefetch(near recordID: String, total: Int) -> Bool {
+    guard total > count, let index = positions[recordID] else { return false }
+    return count - index - 1 <= ServiceClient.recordPageSize
+  }
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.identity == rhs.identity && lhs.count == rhs.count && lhs.sections == rhs.sections
+  }
   static let empty = RecordFeedSnapshot(identity: nil, sections: [], count: 0)
   var isEmpty: Bool { count == 0 }
 }

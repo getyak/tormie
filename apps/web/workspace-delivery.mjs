@@ -1,0 +1,319 @@
+import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
+
+const QUEUE = 'workspace-delivery-v1';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const localLocks = new Map();
+const uuid = () => crypto.randomUUID();
+const fail = (code, message) => Object.assign(new Error(message), { code });
+const copy = value => structuredClone(value);
+const kindFor = mime => mime.startsWith('audio/') ? 'audio' : mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file';
+const ownerKey = owner => JSON.stringify([owner.origin, owner.userId, owner.workspaceKey]);
+const hex = value => [...new Uint8Array(value)].map(n => n.toString(16).padStart(2, '0')).join('');
+const assetKeys = ['id','filename','mime_type','size_bytes','sha256','url','created_at'];
+const assetValue = asset => asset && UUID.test(asset.id || '') ? Object.fromEntries(assetKeys.filter(key => asset[key] !== undefined).map(key => [key, asset[key]])) : null;
+
+const selectedIDs = value => [...new Set(value || [])].sort();
+const sameSources = (left, right) => Array.isArray(left) && Array.isArray(right) && JSON.stringify(selectedIDs(left)) === JSON.stringify(selectedIDs(right));
+/** Pin an explicit follow-up to the admitted job, never the latest job on a card. */
+function validCard(card) {
+  return card && UUID.test(card.record_id || '') && Number.isSafeInteger(card.version) && card.version > 0 &&
+    ['original_text','derived_transcript'].includes(card.coordinate) &&
+    (card.space_version === undefined || (Number.isSafeInteger(card.space_version) && card.space_version >= 0));
+}
+function checkConversationReceipt(item, result, owner) {
+  const {body}=item, {message,conversation,run}=result, cid=message?.conversation_id;
+  if (!UUID.test(cid || '') || (body.conversation_id && cid !== body.conversation_id) ||
+      (run?.conversation_id && run.conversation_id !== cid) ||
+      (body.agent_id && [message?.agent_id,run?.agent_id].some(agent=>agent && agent!==body.agent_id)) ||
+      (conversation && (conversation.id !== cid || conversation.user_id && conversation.user_id !== owner.userId ||
+        conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
+    throw fail('delivery_ack','The service did not confirm the selected conversation.');
+  if(body.reply_to_message_id && message.reply_to_message_id!==body.reply_to_message_id)
+    throw fail('delivery_ack','The service did not confirm the selected reply. Your original delivery is kept.');
+  const card=body.card_context;
+  if (!card) return;
+  const sources=conversation ? [conversation.anchor] : message.sources || [];
+  if ((conversation && conversation.kind !== 'card') || !sources.some(ref=>ref?.record_id===card.record_id && ref.version===card.version && ref.coordinate===card.coordinate))
+    throw fail('delivery_ack','The service did not confirm this note version.');
+}
+export function transcriptionFollowup(recordID, body, receipt) {
+  const job = receipt?.job;
+  const ids = body?.asset_ids || (body?.asset_id ? [body.asset_id] : []);
+  const sources = job?.asset_ids || (job?.asset_id ? [job.asset_id] : []);
+  if (!job?.id || receipt?.record?.id !== recordID || job.record_id !== recordID || job.expected_version !== body?.expected_version || !ids.length || !sameSources(ids, sources)) return null;
+  return { record_id: recordID, job_id: job.id, expected_version: body.expected_version, asset_ids: selectedIDs(ids) };
+}
+export function transcriptionFeedbackCheckpoint(intent, receipt) {
+  const job = receipt?.job, record = receipt?.record;
+  const sources = job?.asset_ids || (job?.asset_id ? [job.asset_id] : []);
+  if (!intent || job?.id !== intent.job_id || job.record_id !== intent.record_id || record?.id !== intent.record_id || job.expected_version !== intent.expected_version || !sameSources(intent.asset_ids, sources)) return { stage: 'transcription_review' };
+  if (job.status === 'complete' && record.version === intent.expected_version + 1) return { stage: 'feedback', feedbackBody: { expected_version: record.version, include_transcript: true } };
+  if (['queued', 'processing'].includes(job.status) && record.version === intent.expected_version) return { stage: 'transcription_wait' };
+  return { stage: 'transcription_review' };
+}
+const reviewError = { code: 'transcription_followup_review', permanent: true, message: 'Original saved to your account. Review the saved record before requesting a brief response. This pending response will not run automatically.' };
+
+/** Durable original delivery, shared by Notes and Conversation.
+ * enqueueRecord({body,media=[],askFeedback=false,key?}) and
+ * enqueueMessage({body,media=[],key?}) commit before returning a queued receipt.
+ * Enqueue never starts network work. Call flush explicitly (including retries).
+ * media uses capture-media attachment values; original Blobs remain until the
+ * record acknowledgement. Explicitly created transcripts stay separate metadata.
+ * Every transport call binds expectedUserID, expectedOrigin and generation.
+ */
+export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedReplies = () => false, onChange = () => {} } = {}) {
+  if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Delivery requires an account request and identity.');
+  drafts ||= new WorkspaceDrafts({ getIdentity });
+  let disposed = false, pollTimer = null;const flights = new Set();
+  const identity = () => workspaceIdentity(getIdentity());
+  const current = bound => !disposed && identityKey(bound) === identityKey(identity());
+  const ensure = bound => { if (!bound || !current(bound)) throw fail('delivery_identity', 'The account changed. Pending originals remain with their original account.'); };
+  const storage = bound => drafts.forIdentity?.(bound) || drafts;
+  const notify = (bound, event) => { if (current(bound)) { try { onChange(event); } catch {} } };
+  async function locked(bound, task, phase = 'edit') {
+    const key = 'tormie-delivery:' + phase + ':' + ownerKey(bound);
+    if (globalThis.navigator?.locks?.request) return navigator.locks.request(key, task);
+    const prior = localLocks.get(key) || Promise.resolve();
+    const next = prior.catch(() => {}).then(task); localLocks.set(key, next);
+    try { return await next; } finally { if (localLocks.get(key) === next) localLocks.delete(key); }
+  }
+  async function read(bound) {
+    const value = (await storage(bound).read(QUEUE)) || { version: 1, sequence: 0, items: [] };
+    if (value.version !== 1 || !Array.isArray(value.items) || value.items.some(item => !item.owner || ownerKey(item.owner) !== ownerKey(bound))) throw fail('delivery_owner', 'This device queue could not verify its account. Originals are retained without delivery.');
+    return value;
+  }
+  async function change(bound, edit) {
+    return locked(bound, async () => {
+      const state = await read(bound); const result = edit(state);
+      await storage(bound).save(QUEUE, state); return result;
+    });
+  }
+  async function list() {
+    const bound = identity(); ensure(bound);
+    const result = (await read(bound)).items;
+    ensure(bound); return result;
+  }
+  async function mediaValues(input = []) {
+    if (!Array.isArray(input) || input.length > 20) throw fail('delivery_media', 'Choose at most 20 original files.');
+    const originals = [];
+    for (const item of input) {
+      if (!(item.blob instanceof Blob) || !item.blob.size || typeof item.filename !== 'string') throw fail('delivery_media', 'An original file is unavailable. Keep its current draft.');
+      const bytes = await item.blob.arrayBuffer(), mime = item.mime || item.blob.type || 'application/octet-stream';
+      const sha256 = hex(await crypto.subtle.digest('SHA-256', bytes));
+      const uploaded = assetValue(item.asset);
+      // A prior processing result may be used only when its receipt confirms
+      // the exact original bytes. Otherwise perform the stable original upload.
+      const asset = uploaded?.sha256 === sha256 && uploaded?.size_bytes === bytes.byteLength ? uploaded : null;
+      originals.push({ id: UUID.test(item.id || '') ? item.id : uuid(), key: item.key || uuid(), filename: item.filename.slice(0,512), mime, sha256, blob: new Blob([bytes], { type: mime }), asset,
+        transcript: item.transcript?.derived === true && typeof item.transcript.text === 'string' ? { text: item.transcript.text, provider: String(item.transcript.provider || ''), derived: true } : null,
+        transcriptionRequested:item.transcriptionRequested===true,transcriptionKey:item.transcriptionKey||uuid(),transcriptionAdmitted:false,recordID: uuid(), recordKey: uuid(), recordBody: null, record: null });
+    }
+    return originals;
+  }
+  async function enqueue(kind, input = {}) {
+    const bound = identity(); ensure(bound);
+    const given = input.body || input;
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','conversation_id','card_context','context_revision','agent_id','request_ai','allow_reaction','analyze_images'];
+    const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
+    body.id = given.id || input.id || uuid(); body.text ??= '';
+    if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
+    if (new TextEncoder().encode(body.text).byteLength > (kind === 'message' ? 256000 : 1024*1024)) throw fail('delivery_text_limit', kind === 'message' ? 'This message exceeds the 256,000-byte text limit. Keep the draft and shorten it before sending.' : 'This original exceeds the 1 MiB text limit.');
+    if (kind === 'message' && ((body.card_context ? !validCard(body.card_context) || body.conversation_id !== undefined : !UUID.test(body.conversation_id || '')) || !Array.isArray(body.sources || []) || (body.sources || []).some(source => !UUID.test(source.record_id || '') || !Number.isInteger(source.version) || source.version < 1 || typeof source.quote !== 'string' || (source.purpose && !['reference','attachment'].includes(source.purpose))))) throw fail('delivery_source', 'Choose a conversation and exact original source versions before sending.');
+    if(body.reply_to_message_id!==undefined){
+      if(!UUID.test(body.reply_to_message_id))throw fail('delivery_reply','Choose an existing message to reply to.');
+      if(!supportsTypedReplies())throw fail('typed_reply_unsupported','This service cannot save the selected reply. Your draft is kept.');
+    }
+    if(kind === 'message' && (body.sources || []).length + (input.media || []).length > 20) throw fail('delivery_source_limit','Use at most 20 references and original attachments in one message. Your draft is retained.');
+    const originals = await mediaValues(input.media || []); ensure(bound);
+    if (!body.text.trim() && !originals.length && !(body.assets || []).length && !(body.sources || []).length) throw fail('delivery_empty', 'Add words or an original file.');
+    if (kind === 'record') {
+      body.captured_at ||= new Date().toISOString();
+      body.kind ||= originals.length === 1 ? kindFor(originals[0].mime) : originals.length ? 'file' : 'text';
+      body.assets ||= []; body.meta ||= { source: 'web' };
+    } else {
+      body.sources ||= [];
+      // Attachment-only sending preserves the original without manufacturing a
+      // user sentence, model request or image understanding permission.
+      if (!body.text.trim()) { body.request_ai = false; body.analyze_images = false; body.allow_reaction = false; }
+      body.request_ai ??= false;
+    }
+    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback }))));
+    const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
+    const key = input.key || input.idempotencyKey || uuid();
+    const item = { id: body.id, key, kind, owner: bound, body, ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true, feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    const receipt = await change(bound, state => {
+      ensure(bound);
+      const prior = state.items.find(value => value.id === item.id);
+      if (prior) {
+        if (prior.key !== key || prior.fingerprint !== fingerprint&&!(prior.media.every(m=>m.transcriptionRequested===undefined)&&originals.every(m=>!m.transcriptionRequested)&&prior.fingerprint===legacyFingerprint)) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
+        return { id: prior.id, key: prior.key, kind: prior.kind, status: prior.status, owner: prior.owner };
+      }
+      if (state.items.length >= 100 || originals.reduce((n,m)=>n+m.blob.size,0) + state.items.reduce((n,value)=>n+value.media.reduce((s,m)=>s+(m.blob?.size||0),0),0) > 128*1024*1024) throw fail('delivery_quota', 'Device delivery storage is full. Keep this draft and sync pending originals first.');
+      item.sequence = ++state.sequence; state.items.push(item);
+      return { id: item.id, key: item.key, kind, status: 'queued', owner: bound };
+    });
+    ensure(bound); notify(bound, { type: 'queued', item, receipt }); return receipt;
+  }
+  async function update(bound, id, edit) {
+    return change(bound, state => {
+      const index = state.items.findIndex(item => item.id === id);
+      if (index < 0) return null;
+      const next = edit(state.items[index]);
+      if (next === null) state.items.splice(index,1); else state.items[index] = next;
+      return next;
+    });
+  }
+  async function call(bound, controller, path, options) {
+    ensure(bound); if (controller.signal.aborted) throw fail('delivery_identity', 'Delivery stopped. Originals are retained.');
+    const value = await request(path, { ...options, signal: controller.signal, expectedUserID: bound.userId, expectedOrigin: bound.origin, expectedGeneration: bound.generation, identity: copy(bound) });
+    ensure(bound); return value;
+  }
+  function checkRecord(record, id, bound) {
+    if (!record || record.id !== id || !Number.isInteger(record.version) || record.version < 1 || (record.user_id && record.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this original. Its device copy is retained.');
+    return record;
+  }
+  async function deliver(bound, controller, initial) {
+    let item = initial;
+    if(item.body.reply_to_message_id){
+      // A frozen offline item can outlive the service version that admitted
+      // its draft. Check before uploading any originals or sending the words.
+      const config=await call(bound,controller,'/config',{});
+      if(config?.capabilities?.typed_replies!==true)throw fail('typed_reply_unsupported','This service cannot confirm the selected reply. Your original delivery is kept.');
+    }
+    for (const original of item.media) {
+      if (!original.asset) {
+        const result = await call(bound, controller, '/assets', { method: 'POST', body: original.blob, headers: { 'Content-Type': original.mime, 'X-Filename': encodeURIComponent(original.filename), 'X-Content-SHA256': original.sha256 }, idempotencyKey: original.key });
+        const asset = assetValue(result.asset);
+        if (!asset || asset.sha256 !== original.sha256 || asset.size_bytes !== original.blob.size) throw fail('delivery_asset_ack', 'The service did not confirm the original bytes. The device copy is retained.');
+        item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, asset } : m) }));
+        if (!item) return;
+      }
+    }
+    if (item.kind === 'message') {
+      for (const original of item.media) {
+        if (original.record) continue;
+        if (!original.recordBody) {
+          const recordBody = { id: original.recordID, text: '', kind: kindFor(original.mime), captured_at: item.createdAt, assets: [original.asset], meta: { source: 'web', conversation_attachment: true,
+            ...(original.transcript ? { transcript: { ...original.transcript, original_asset_id: original.asset.id } } : {}) } };
+          item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, recordBody } : m) }));
+        }
+        const prepared = item.media.find(m => m.id === original.id);
+        const result = await call(bound, controller, '/records', { method: 'POST', body: prepared.recordBody, idempotencyKey: original.recordKey });
+        const record = checkRecord(result.record, original.recordID, bound);
+        item = await update(bound, item.id, value => ({ ...value, media: value.media.map(m => m.id === original.id ? { ...m, record: { id: record.id, version: record.version, text: record.text || '' } } : m) }));
+        notify(bound, { type: 'originalSaved', item, receipt: result });
+      }
+    }
+    if(item.kind==='message'){
+      for(const original of item.media.filter(m=>m.transcriptionRequested&&!m.transcriptionAdmitted)){
+        const admitted=await call(bound,controller,'/records/'+original.record.id+'/transcription',{method:'POST',body:{expected_version:original.record.version,asset_id:original.asset.id},idempotencyKey:original.transcriptionKey});
+        if(admitted.record?.id!==original.record.id||!admitted.job?.id)throw fail('delivery_transcription_ack','Original saved. Transcription admission was not confirmed.');
+        item=await update(bound,item.id,value=>({...value,media:value.media.map(m=>m.id===original.id?{...m,transcriptionAdmitted:true}:m)}));
+        notify(bound,{type:'transcription',item,receipt:admitted});
+      }
+    }
+    if (!item.deliveryBody) {
+      const transcripts = item.media.filter(m => m.transcript).map(m => ({ ...m.transcript, original_asset_id: m.asset.id }));
+      const derived = transcripts.length === 1 ? { transcript: transcripts[0] } : transcripts.length > 1 ? { transcripts: { ...(item.body.meta?.transcripts || {}), ...Object.fromEntries(transcripts.map(value => [value.original_asset_id,value])) } } : {};
+      const body = item.kind === 'record' ? { ...item.body, assets: [...item.body.assets, ...item.media.map(m => m.asset)], meta: { ...item.body.meta, ...derived } } : { ...item.body, sources: [...item.body.sources, ...item.media.map(m => ({ record_id: m.record.id, version: m.record.version, quote: m.record.text, purpose: 'attachment', coordinate: 'original_text' }))] };
+      item = await update(bound, item.id, value => ({ ...value, deliveryBody: body }));
+    }
+    let result = item.receipt;
+    if (!['feedback','transcription','transcription_wait','transcription_review'].includes(item.stage)) {
+      result = await call(bound, controller, item.kind === 'record' ? '/records' : '/messages', { method: 'POST', body: item.deliveryBody, idempotencyKey: item.key });
+      if (item.kind === 'record') checkRecord(result.record, item.id, bound);
+      else if (result.message?.id !== item.id || (result.message.user_id && result.message.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this message. Its device copy is retained.');
+      if (item.kind === 'message') {
+        checkConversationReceipt(item,result,bound);
+        if(item.body.card_context && item.draftScope)await storage(bound).save('conversation-draft-scope:'+result.message.conversation_id,{scope:item.draftScope});
+      }
+      if (item.kind === 'record' && (item.askFeedback||item.media.some(m=>m.transcriptionRequested))) {
+        item = await update(bound, item.id, value => ({ ...value, stage: value.media.some(m=>m.transcriptionRequested)?'transcription':'feedback', status: 'queued', media:[],transcriptionBody:value.media.some(m=>m.transcriptionRequested)?{expected_version:result.record.version,asset_ids:[...new Set(value.media.filter(m=>m.transcriptionRequested).map(m=>m.asset.id))]}:null, receipt: result, error: null }));
+        notify(bound, { type: 'saved', item, receipt: result });
+      } else {
+        await update(bound, item.id, () => null);
+        notify(bound, { type: 'saved', item, receipt: result }); return;
+      }
+    }
+    if(item.stage==='transcription'){
+      if(!item.transcriptionBody||!item.transcriptionKey)throw fail('delivery_transcription_selection','Originals saved. Review the selected originals before requesting transcription.');
+      const admitted=await call(bound,controller,'/records/'+item.id+'/transcription',{method:'POST',body:item.transcriptionBody,idempotencyKey:item.transcriptionKey});
+      if(admitted.record?.id!==item.id||!admitted.job?.id)throw fail('delivery_transcription_ack','Original saved. Transcription admission was not confirmed.');
+      notify(bound,{type:'transcription',item,receipt:admitted});
+      if(!item.askFeedback){await update(bound,item.id,()=>null);return;}
+      const intent=transcriptionFollowup(item.id,item.transcriptionBody,admitted);
+      item=await update(bound,item.id,value=>({...value,followupIntent:intent,stage:intent?'transcription_wait':'transcription_review',media:[],status:intent?'queued':'failed',reviewVersion:admitted.record?.version,error:intent?null:reviewError}));
+      // Admission is not completion. A later drain reads the same durable job.
+      return;
+    }
+    if(item.stage==='transcription_wait'){
+      const receipt=await call(bound,controller,'/records/'+item.id+'/transcription',{});
+      checkRecord(receipt.record,item.id,bound);
+      const checkpoint=transcriptionFeedbackCheckpoint(item.followupIntent,receipt);
+      item=await update(bound,item.id,value=>({...value,...checkpoint,status:checkpoint.stage==='transcription_review'?'failed':'queued',reviewVersion:receipt.record.version,error:checkpoint.stage==='transcription_review'?reviewError:null}));
+      notify(bound,{type:'transcription',item,receipt});
+      if(item.stage!=='feedback')return;
+    }
+    if(item.stage==='transcription_review')return;
+    const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: item.feedbackBody || {}, idempotencyKey: item.feedbackKey });
+    if(!feedback.run?.id)throw fail('delivery_feedback_ack','Original saved. The brief response acknowledgement was not confirmed.');
+    await update(bound, item.id, () => null); notify(bound, { type: 'feedback', item, receipt: feedback });
+  }
+  const confirmedBusy = error => Number(error?.status)===409 && error?.code==='conversation_busy';
+  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','context_revision_conflict','space_version_conflict','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
+  async function withdraw(id) {
+    const bound=identity();ensure(bound);
+    const item=await update(bound,id,value=>{
+      ensure(bound);if(value.status!=='failed')throw fail('delivery_active','Wait for the current delivery attempt before stopping retries.');
+      return {...value,status:'withdrawn',withdrawnAt:new Date().toISOString()};
+    });
+    ensure(bound);notify(bound,{type:'withdrawn',item});return item;
+  }
+  async function retry(id) {
+    const bound=identity();ensure(bound);
+    const item=await update(bound,id,value=>{
+      ensure(bound);if(value.status==='sending')throw fail('delivery_active','This delivery is already running.');
+      return {...value,status:'queued',error:null};
+    });
+    ensure(bound);notify(bound,{type:'queued',item});return item;
+  }
+  async function flush() {
+    const bound = identity(); ensure(bound);
+    clearTimeout(pollTimer);pollTimer=null;
+    for(const prior of flights)if(identityKey(prior.owner)!==identityKey(bound))prior.controller.abort();
+    const controller = new AbortController(),active={owner:bound,controller};flights.add(active);
+    try {
+      // A separate owner-level drain lock spans network + checkpoint + ack.
+      // Explicit later flush calls wait, then reread the queue. Edit locks stay
+      // independent, so durable enqueue remains available during slow uploads.
+      await locked(bound,async()=>{
+        if(!current(bound)||controller.signal.aborted)return;
+        const blocked = new Set();
+        const items = (await read(bound)).items.sort((a,b)=>a.sequence-b.sequence);
+        for (const snapshot of items) {
+          if (!current(bound) || controller.signal.aborted) break;
+          const item=(await read(bound)).items.find(value=>value.id===snapshot.id);
+          if(!item||item.status==='withdrawn'||item.stage==='transcription_review')continue;
+          const conversation=item.body.conversation_id || JSON.stringify([item.body.agent_id,item.body.card_context]);
+          if(item.kind==='message'&&blocked.has(conversation))continue;
+          if(item.status==='failed'&&item.error?.permanent){if(item.kind==='message')blocked.add(conversation);continue;}
+          try {
+            const claimed=await update(bound,item.id,value=>({...value,status:'sending'}));
+            if(claimed)await deliver(bound,controller,claimed);
+          } catch(error) {
+            if (!current(bound) || controller.signal.aborted) break;
+            if (item.kind === 'message') blocked.add(conversation);
+            const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), ...(confirmedBusy(error)?{confirmed_non_admission:true}:{}), message: confirmedBusy(error) ? 'Another reply prevented this message from being admitted. Review the retained draft before sending again.' : error.code==='space_version_conflict'?'The assistant settings changed. Your original message is kept here for review.':['card_context_changed','context_revision_conflict'].includes(error.code)?'Discussion context changed. Your words and originals are kept here. Reopen the discussion to review its selected notes before sending again.':value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
+            notify(bound, { type: 'failed', item: failed });
+          }
+        }
+        if (current(bound)) notify(bound, { type: 'change', items: await list() });
+      },'drain');
+    }finally{flights.delete(active);if(current(bound)&&!globalThis.document?.hidden&&(await read(bound)).items.some(item=>item.stage==='transcription_wait'&&item.status!=='withdrawn')){clearTimeout(pollTimer);pollTimer=setTimeout(()=>{pollTimer=null;if(current(bound)&&!globalThis.document?.hidden)void flush().catch(()=>{});},1500);}}
+  }
+  const resume=()=>{if(globalThis.document?.hidden){clearTimeout(pollTimer);pollTimer=null;}else if(!disposed&&identity())void flush().catch(()=>{});};
+  globalThis.document?.addEventListener('visibilitychange',resume);
+  function dispose() { disposed = true;clearTimeout(pollTimer);globalThis.document?.removeEventListener('visibilitychange',resume);for(const flight of flights)flight.controller.abort(); }
+  return { enqueueRecord: input => enqueue('record', input), enqueueMessage: input => enqueue('message', input), list, flush, withdraw, retry, dispose };
+
+}

@@ -1,0 +1,15 @@
+# macOS icon refinement
+
+Current revision: November 9, 2026, updated with the built-in image-generation tool following the owner's visual feedback. Restore the original expressive large eyes, increase the complete character's scale and retain the approved rounded-square exterior and restore the original muted green tile. The macOS-only asset is `macos-icon.png`; iOS artwork is unchanged. The alpha canvas is retained and the Mac package includes native 16–1024 pixel ICNS representations.
+
+## Current edit prompt
+
+Preserve the latest enlarged big-eyed folded-paper companion, its position, proportions, contours, ivory color and sage fold. Recolor only the surrounding rounded-square tile from white to the original muted forest/sage green, approximately #446c5c. Preserve the rounded corner curves and transparent outside canvas. No white halo, extra elements or typography.
+
+## Previous expressive-eye edit prompt
+
+Edit the existing Tormie macOS icon. The first reference is the composition/frame to preserve; the second is the original companion face. Bring back the original big expressive eyes, retain the rounded outer macOS tile and make the character larger. Keep the outer white porcelain squircle, corner curves, subtle edge, white color, dimensional shadow and transparent outside canvas unchanged. Change only the companion: restore large glossy black eyes with sage-green lower iris crescents, ivory circular catchlights, curved brows, tiny smile and peach cheek strokes. Preserve the folded-paper identity, sage top fold and curved hand. Enlarge the complete character about 30% relative to the previous version, occupying roughly 78–82% of the inner tile width and height with narrow balanced breathing room. Keep the complete outline within the tile; do not crop it. Do not import the original dark green background. Crisp dark contours, quiet ivory paper texture, consistent contact shadow. Single square native icon, no text, extra objects or surrounding UI.
+
+## Previous revision prompt
+
+Create one exquisitely finished macOS application Dock icon for Tormie, a quiet lightweight personal note capture app. Preserve the recognisable little folded-paper personality and muted sage folded top corner while simplifying it into a small-scale app mark. A complete small ivory folded-note companion, front-facing, compact simple silhouette, tiny calm friendly dark eyes and a subtle smile, one curved paper arm suggesting writing, no objects or lettering. It should read primarily as a beautiful folded paper note rather than a giant anime face. Center the full character, occupying about 62% of the icon tile with balanced margins. Authentic macOS rounded-square tile, about 84% of total canvas width, light porcelain white (#faf9f6), restrained graphite contour and soft subtle dimensional shadow. No glossy plastic, dark green background or bright gradients. One precise sage fold accent (#81968a), gentle paper shading, crisp ink curves. Transparent alpha outside the squircle; all corners transparent. Single square icon, no text, watermark or surrounding UI.
