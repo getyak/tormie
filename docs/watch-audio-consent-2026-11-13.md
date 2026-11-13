@@ -1,6 +1,6 @@
 # Watch audio permission and pending-original boundaries
 
-Status: implemented and locally verified on `codex/production-watch-privacy-20261113`. Final signed build, real paired-Simulator screenshots and Apple distribution are root release checks. The local implementation regressions below used synthetic content and did not operate a Simulator, production account or legacy archive.
+Status: implemented and verified in the final source, paired Simulator and signed replacement build 1030. The isolated implementation regressions below used synthetic content and did not operate the production API, old archive or live account. Subsequent root release acceptance is recorded separately below; physical-device acceptance and formal App Review remain separate states.
 
 ## Corrected behavior
 
@@ -36,10 +36,10 @@ After that two-file correction:
 
 The same 213 input paths remained identical throughout the final focused checks, with aggregate SHA-256 `1d0df77df373dab7925afa03eaaec72622019792fba9d20ef4d0a1d87e564438`. The earlier complete iOS host evidence is explicitly pre-receipt-correction; unrelated host modules were not recompiled again for this two-file delta. Private output receipts retain the per-file hashes and separate full/focused stages.
 
-The root release operator will replace the previously uploaded, unsubmitted build 1029 with the corrected build 1030 and perform the actual paired-Watch acceptance. These source/focused checks do not establish that the replacement bundle has been signed, uploaded, submitted or approved.
+The root release operator subsequently signed and uploaded replacement build 1030. Apple reported `VALID` and `APP_STORE_ELIGIBLE`, the existing internal group reached `IN_BETA_TESTING`, and the formal version now selects 1030. Signed source correspondence and the current submission boundary are recorded in [production delivery](production-delivery-2026-11-13.md). Source/focused tests alone are not distribution evidence.
 
 ## Paired-Simulator release acceptance
 
 The final source built successfully for iOS Simulator 26.4, including the main app, widget, Share extension and Watch companion. The dedicated test workspace was verified against the production service and the native account UI before operating its settings. A retained paired-Watch installation started with audio permission off and no live-text label. Allowing audio through the iPhone disclosure confirmation immediately displayed `Live text · Doubao` on Watch; revoking it removed the label. AI permission stayed off throughout. No microphone recording or provider processing was used for this check.
 
-The final 416 × 496 Watch screenshot is a direct RGB JPEG from the verified off state. The dedicated phone and task-created Watch were shut down after acceptance. This proves the tested Simulator permission transition; physical-device capture and end-to-end native identity-provider sign-in remain separate checks.
+The final 416 × 496 Watch screenshot is a direct RGB JPEG from the verified off state. The dedicated phone and task-created Watch were shut down after acceptance. The task pair was then unpaired and its temporary Watch removed, restoring the phone's previous unpaired state without erasing phone data. This proves the tested Simulator permission transition; physical-device capture and end-to-end native identity-provider sign-in remain separate checks.
