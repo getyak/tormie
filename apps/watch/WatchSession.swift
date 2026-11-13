@@ -108,7 +108,7 @@ enum WatchRoute: Hashable, Identifiable {
     }
     do {
       try journal.activate(next); binding = next; error = nil
-      if !next.liveTextAllowed { stopPreview(); captionPhase = .paused }
+      if !next.allowsLiveText(for: recorder.active) { stopPreview(); captionPhase = .paused }
       reload(); queueOriginals()
     } catch { self.error = error.localizedDescription }
   }
@@ -165,14 +165,15 @@ enum WatchRoute: Hashable, Identifiable {
   private func beginPreview(_ capture: WatchCaptureManifest, queue: LivePCMQueue?) {
     stopPreview()
     captionText = ""; captionPhase = .connecting
-    guard capture.liveText, let queue else { return }
+    guard binding?.allowsLiveText(for: capture) == true, let queue else { queue?.close(); return }
     stream(capture, queue: queue, prefix: "")
   }
   func retryPreview() {
-    guard let active = recorder.active, let queue = recorder.restartPreview() else { return }
+    guard let active = recorder.active, binding?.allowsLiveText(for: active) == true, let queue = recorder.restartPreview() else { return }
     let prefix = captionText; stopPreview(); stream(active, queue: queue, prefix: prefix)
   }
   private func stream(_ capture: WatchCaptureManifest, queue: LivePCMQueue, prefix: String) {
+    guard binding?.allowsLiveText(for: capture) == true else { queue.close(); return }
     let attempt = UUID()
     previewAttempt = attempt; previewCapture = capture; previewQueue = queue; captionPhase = .connecting
     previewTask = Task { [weak self] in
@@ -180,7 +181,7 @@ enum WatchRoute: Hashable, Identifiable {
       var accepted = WatchCaptionPreview(captureID: capture.id, attempt: attempt)
       @MainActor func apply(_ update: WatchCaptionUpdate?) throws {
         guard self.previewAttempt == attempt, self.recorder.active?.id == capture.id,
-          self.recorder.policy.phase == .recording else { throw CancellationError() }
+          self.recorder.policy.phase == .recording, self.binding?.allowsLiveText(for: capture) == true else { throw CancellationError() }
         guard let update, update.captureID == capture.id, update.attempt == attempt else { throw WatchCaptureError.damaged }
         try update.validate()
         if accepted.accept(captureID: update.captureID, attempt: update.attempt, sequence: update.sequence, text: update.text) {

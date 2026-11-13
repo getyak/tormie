@@ -50,7 +50,7 @@ import WatchKit
       guard policy.id == id, policy.phase == .preparing else { return }
       guard permission else { throw WatchRecorderError.microphone }
       guard try journal.binding() == expected else { throw WatchCaptureError.connect }
-      let draft = try journal.begin(id: id, liveText: expected.liveTextAllowed)
+      let draft = try journal.begin(id: id, liveText: expected.isLiveTextAuthorized)
       active = draft
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)
       try AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
@@ -132,7 +132,7 @@ import WatchKit
   }
   func restartPreview() -> LivePCMQueue? {
     guard policy.phase == .recording, active?.liveText == true,
-      (try? journal.binding().liveTextAllowed) == true, let engine, let sink else { return nil }
+      (try? journal.binding().allowsLiveText(for: active)) == true, let engine, let sink else { return nil }
     let queue = LivePCMQueue()
     guard sink.setCaptions(queue, format: engine.inputNode.outputFormat(forBus: 0)) else { return nil }
     return queue

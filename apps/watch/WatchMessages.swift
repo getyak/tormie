@@ -90,7 +90,7 @@ struct WatchRelayGate: Sendable {
   private(set) var bytes = 0
   init(capture: WatchCaptureManifest, attempt: UUID, current: WatchBinding) throws {
     try capture.validate()
-    guard current.isValid(), current.liveTextAllowed, capture.binding.liveTextAllowed,
+    guard current.isValid(), current.allowsLiveText(for: capture),
       capture.liveText, !capture.wasRecovered, capture.phase == .recording,
       current.account == capture.binding.account, current.generation == capture.binding.generation,
       Date().timeIntervalSince(capture.createdAt) >= -5, Date().timeIntervalSince(capture.createdAt) <= 305 else { throw WatchCaptureError.connect }
@@ -98,7 +98,7 @@ struct WatchRelayGate: Sendable {
   }
   mutating func accept(_ request: WatchRequest, current: WatchBinding) throws -> Data {
     try request.validate()
-    guard current.isValid(), current.liveTextAllowed, current.account == capture.binding.account,
+    guard current.isValid(), current.allowsLiveText(for: capture), current.account == capture.binding.account,
       current.generation == capture.binding.generation, request.binding == capture.binding,
       request.kind == .audio, request.captureID == capture.id, request.attempt == attempt,
       request.sequence == sequence + 1, let pcm = request.pcm, bytes + pcm.count <= 300 * 32000

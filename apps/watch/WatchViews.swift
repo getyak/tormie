@@ -56,8 +56,8 @@ struct WatchRootView: View {
     }
     let latest = session.recordings.first { $0.id == recorder.saved?.id } ?? recorder.saved
     return WatchFaceState(mode: mode, elapsed: recorder.elapsed, level: recorder.level,
-      liveText: recorder.active?.liveText ?? session.binding?.liveTextAllowed ?? false,
-      canRetryText: session.binding?.liveTextAllowed == true,
+      liveText: session.binding?.allowsLiveText(for: recorder.active) == true,
+      canRetryText: session.binding?.allowsLiveText(for: recorder.active) == true,
       caption: session.captionText, captionPhase: session.captionPhase,
       savedScope: latest.map { $0.phase == .onWatch ? "Saved on Watch" : $0.phase.label } ?? "Saved on Watch",
       note: recorder.error ?? session.error ?? (mode == .ready && !session.reachable ? "Works offline." : nil))

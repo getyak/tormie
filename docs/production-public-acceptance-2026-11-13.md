@@ -21,6 +21,10 @@ An additional native-like voice run passed 13 checks. Locally generated speech w
 
 The initial main-run harness had an expected-account header precedence error. Its disposable accounts were deleted, the harness was corrected without application/configuration changes, and the full 48-check run above was repeated with fresh accounts.
 
+## Live preview through the public tunnel
+
+A separate generated-PCM WebSocket run passed seven checks against the public production service. The default-off account was refused before opening a provider session; after a separate audio grant, the public tunnel and real Doubao streaming provider became ready and returned nonempty live captions. The client explicitly checked that its socket remained open before revocation, then observed closure and refused a new stream after permission was turned off. The disposable account and its sessions were deleted. No microphone was opened, and no speech-quality claim is made. The final harness exited zero; an earlier completed run left a client-side rejected-handshake handle open, which was corrected before this full repeat. Application source/configuration was not changed for this check.
+
 ## Social sign-in entry boundaries
 
 Both public OAuth starts returned 302 with callback origin `https://api.tormie.com`. No owner login, identity binding, consent submission or token callback exchange was attempted, and no state/nonce/flow URL was retained.

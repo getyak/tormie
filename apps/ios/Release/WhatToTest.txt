@@ -9,6 +9,7 @@ Explicit processing and account controls:
 • Open App settings > Privacy & account. AI replies and cloud transcription start off and have separate, named provider disclosures. Allowing them does not process older notes automatically.
 • Request a reply or transcription deliberately. Check source references, cancellation and changing permission while work is pending. Original notes and audio remain separate from derived replies and transcripts.
 • Delete only a disposable account from Privacy & account. Read the permanent deletion confirmation and verify that other accounts remain unaffected.
+• Connect Apple Watch while audio processing is off: originals remain available and live text stays off. Allow or revoke audio on iPhone and verify the Watch follows immediately. Reconnecting or allowing it again must not replay old pending recordings for transcription.
 
 Native capture and conversations:
 • Check scrolling, large text, keyboard navigation, microphone/speaker behavior, widgets, the Share extension and optional Apple Watch capture.

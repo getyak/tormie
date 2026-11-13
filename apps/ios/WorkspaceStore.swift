@@ -38,11 +38,11 @@ private struct SavedVoiceTextKey: Hashable {
     productionWorkspaceNoticePending && serverAddress == ProductionEndpoint.production
   }
   var requestedProcessingPrivacy = false
-  var processingPrivacy: ProcessingPrivacy?
+  var processingPrivacy: ProcessingPrivacy? { didSet { onVoiceProcessingPermissionChange?() } }
   var aiProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.aiProcessing == true }
   var voiceProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.voiceTranscription == true }
   var canUseLiveCaptions: Bool { voiceProcessingAllowed && config?.voice?.liveCaptions == true }
-  var config: ServiceConfig?
+  var config: ServiceConfig? { didSet { onVoiceProcessingPermissionChange?() } }
   private(set) var discoveringConfiguration = false
   var session: ServiceSession?
   private(set) var restoringSession = true
@@ -361,6 +361,7 @@ private struct SavedVoiceTextKey: Hashable {
   private func voiceTextKey(_ record: ServiceRecord, owner: WorkspaceIdentity) -> SavedVoiceTextKey {
     SavedVoiceTextKey(origin: owner.origin, userID: owner.userID, recordID: record.id, version: record.version)
   }
+  @ObservationIgnored var onVoiceProcessingPermissionChange: (() -> Void)?
   @ObservationIgnored private let endpointDefaults: UserDefaults
   @ObservationIgnored private let sessionVault: (String) -> any SessionPersistence
   @ObservationIgnored private let cache: WorkspaceDisk
