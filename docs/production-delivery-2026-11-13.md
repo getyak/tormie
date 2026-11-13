@@ -4,6 +4,8 @@ Status: production service enabled; 1.0.0 (1030) formally submitted on November 
 
 ## Data and release boundaries
 
+The fresh initialization below is historical. The owner subsequently requested a verified transfer of only their private Mac workspace on November 14; see [the completed scoped migration](production-owner-migration-2026-11-14.md). Existing production assistant/reviewer accounts and the submitted binary were retained.
+
 The owner authorized the existing Singapore server for production and then explicitly selected a new database. The public service is `https://api.tormie.com`. No legacy account, record, session, media or per-user encryption key initialized production. The original Mac database and its recovery archives remain separate. Fresh assistant and reviewer workspaces have distinct canonical identities and contain only synthetic examples.
 
 The iPhone release uses the public origin by default. Its one-time upgrade changes only the exact legacy default address, explains the new workspace and requires fresh sign-in; it preserves custom origins and origin-bound credentials, caches and queues. Development can select its own service explicitly. A new production database must never be replaced with a legacy preview database after it accepts writes.

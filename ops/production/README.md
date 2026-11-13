@@ -1,6 +1,8 @@
 # Fresh production deployment
 
-The owner selected a new empty production database on November 13, 2026. The canonical application data directory is `/var/lib/tormie/data`; the earlier `/var/lib/tormie/candidate/preflight-backup` is historical migration-rehearsal material and must never be promoted or copied into fresh production. Preserve the old Mac database, originals, releases, configuration and private archives untouched. The legacy-origin proxy is not activated in this run.
+The initial fresh-database instructions below describe November 13 setup. On November 14, the owner separately authorized recovery of only their private legacy workspace. That scoped, additive merge is documented in [owner migration acceptance](../../docs/production-owner-migration-2026-11-14.md). Do not interpret it as permission to restore a whole legacy database, merge different emails, replace production keys, or import old test/performance accounts. Singapore remains the only production writer; the old Mac entry now performs a navigation handoff without opening its retained database.
+
+The owner selected a new empty production database on November 13, 2026. The canonical application data directory is `/var/lib/tormie/data`; the earlier `/var/lib/tormie/candidate/preflight-backup` is historical migration-rehearsal material and must never be promoted or copied into fresh production. Preserve the old Mac database, originals, releases, configuration and private archives untouched. No legacy-origin proxy was activated during that initial fresh deployment; the subsequent owner recovery uses the navigation handoff described above.
 
 Run the application as `tormie`, bound only to `127.0.0.1:18483`, with public traffic entering through the approved Cloudflare tunnel at `https://api.tormie.com`. `TORMIE_TRUST_CLOUDFLARE_PROXY=1` is appropriate only for this exact loopback edge arrangement; direct requests and arbitrary forwarded headers are not an authentication boundary.
 
