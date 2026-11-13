@@ -479,7 +479,7 @@ export class RunService {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       this.sources(row, input);
-      if(input.note_grounding&&!['verified_sources','verified_metadata'].includes(prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools}).receipt.state))return;
+      if(input.note_grounding&&!['verified_sources','verified_metadata'].includes(prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools,connectionManagement:this.connectionManagement}).receipt.state))return;
       this.store.db.prepare("UPDATE runs SET partial_text=?,metrics=?,updated_at=? WHERE id=? AND status='running' AND lease=?").run(text, json(metrics), now(), row.id, row.lease);
       this.store.event(row.user_id, 'run', row.id, this.get(row.user_id, row.id));
     });
@@ -488,7 +488,7 @@ export class RunService {
     this.store.transaction(() => {
       if (!this.current(row)) return;
       let sources = this.sources(row, input);
-      if(input.note_grounding){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
+      if(input.note_grounding){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input,text,cardTools:this.cardTools,connectionManagement:this.connectionManagement});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
       const output = ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
       if (input.reaction_action) this.store.setMessageReaction(row.user_id,input.message_id,input.reaction_action.emoji,'assistant');
       const message = this.store.insertMessage(row.user_id, { conversation_id: row.conversation_id, text:output, sources, agent_id:input.agent_id||'tormie',agent_name:input.agent_name||'Tormie' }, 'assistant');

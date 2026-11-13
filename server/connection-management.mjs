@@ -6,6 +6,11 @@ import {emailReviewDigest} from './gmail.mjs';
 
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const stamp=()=>new Date().toISOString();
+// Created only after a service-owned management call. It proves metadata, not
+// a note citation, connection grant or successful external action.
+export function connectionManagementReceipt(name,call_id,args,result){
+ return {name,call_id,arguments:structuredClone(args),discovery_only:true,result_hash:sha(canonicalJSON(result)),...(result?.request?.id?{request_id:result.request.id}:{})};
+}
 import {connectionManagementDefinitions,connectionManagementNames} from '../packages/capabilities/connection-management.mjs';
 export {connectionManagementDefinitions,connectionManagementNames};
 const requestKey=value=>{if(typeof value!=='string'||!/^[\x21-\x7e]{1,200}$/.test(value))fail(400,'idempotency_key_required','Provide a stable request key.');return value;};
@@ -34,6 +39,25 @@ export class ConnectionManagement{
  }
  requireScope(session,scope){this.session(session);if(session.kind==='api'&&!session.scopes.includes(scope))fail(403,'scope_denied','This token does not permit connection management.');}
  agent(user,id){const agent=this.agents.resolve(user,id);if(this.capabilities.resolve(user,id).mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');return agent;}
+ metadataEvidence(user,agent,sessionHash,manifest,receipts){
+  if(!Array.isArray(receipts)||receipts.length>24)fail(409,'connection_metadata_changed','The connection metadata receipt is invalid.');
+  const session=this.store.db.prepare('SELECT * FROM sessions WHERE user_id=? AND hash=?').get(user,sessionHash||'');this.session(session,true);
+  this.agent(user,agent);if(manifest)this.capabilities.assertCurrent(user,agent,manifest);
+  const calls=new Set();
+  for(const receipt of receipts){
+   fields(receipt,['name','call_id','arguments','discovery_only','result_hash','request_id']);
+   if(!connectionManagementNames.has(receipt.name)||receipt.discovery_only!==true||typeof receipt.call_id!=='string'||!receipt.call_id||receipt.call_id.length>200||calls.has(receipt.call_id)||!object(receipt.arguments)||Buffer.byteLength(canonicalJSON(receipt.arguments))>32768||!/^[a-f0-9]{64}$/.test(receipt.result_hash||''))fail(409,'connection_metadata_changed','The connection metadata receipt is invalid.');
+   calls.add(receipt.call_id);let current;
+   if(receipt.name==='tormie_connections_catalog'){fields(receipt.arguments,[]);current=this.catalog();}
+   else if(receipt.name==='tormie_connections_list')current=this.list(user,agent,receipt.arguments);
+   else{
+    const row=this.owned(user,receipt.request_id);if(row.agent_id!==agent)fail(409,'connection_metadata_changed','The connection request belongs to another Agent.');
+    this.requester(row);current={request:this.view(row)};
+   }
+   if(sha(canonicalJSON(current))!==receipt.result_hash)fail(409,'connection_metadata_changed','The connection metadata changed before this reply completed.');
+  }
+  return receipts.length;
+ }
  owned(user,id){const row=this.store.db.prepare('SELECT * FROM connection_setup_requests WHERE user_id=? AND id=?').get(user,validateID(id));if(!row)fail(404,'not_found','Connection request not found.');return row;}
  requester(row){if(!this.store.db.prepare('SELECT 1 FROM sessions WHERE user_id=? AND hash=? AND expires_at>?').get(row.user_id,row.requester_hash,stamp()))fail(409,'connection_request_revoked','The requesting session or API token ended. Submit a new request.');}
  catalog(){return {presets:connectionPresets(!!this.config.managed_mcp?.url),custom:{supported:true,auth_types:['none','bearer','oauth'],requires_human_review:true}};}

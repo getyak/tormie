@@ -121,10 +121,17 @@ test('service Agent tool loop discovers and proposes setup without creating a co
   return Response.json({choices:[{message,finish_reason:turns===1?'tool_calls':'stop'}]});
  }});
  grantSyntheticProcessing(f.app,f.owner);
- const response=await fetch(f.origin+'/api/v1/messages',{method:'POST',headers:{Authorization:'Bearer '+f.session,'Content-Type':'application/json','Idempotency-Key':'service-loop','X-Tormie-Chat-Tools':'1'},body:JSON.stringify({text:'Please connect my Notion workspace.'})});
+ const shared=(await f.request('GET','/conversation')).body.conversation;
+ const response=await fetch(f.origin+'/api/v1/messages',{method:'POST',headers:{Authorization:'Bearer '+f.session,'Content-Type':'application/json','Idempotency-Key':'service-loop','X-Tormie-Chat-Tools':'1'},body:JSON.stringify({conversation_id:shared.id,text:'Please connect my Notion workspace.'})});
  assert.equal(response.status,201);const result=await response.json();
  f.app.runs.start();for(let i=0;i<100&&['pending','running'].includes(f.app.runs.get(f.owner.id,result.run.id).status);i++)await new Promise(r=>setTimeout(r,10));
  assert.equal(f.app.runs.get(f.owner.id,result.run.id).status,'complete',JSON.stringify(f.app.runs.get(f.owner.id,result.run.id).error));
+ assert.equal(f.app.runs.get(f.owner.id,result.run.id).partial_text,'The connection request is ready for your review.');
+ const run=f.app.runs.get(f.owner.id,result.run.id);
+ assert.equal(run.grounding.state,'connection_metadata');assert.equal(run.grounding.checked_sources,0);assert.equal(run.grounding.setup_metadata,1);
+ const visible=(await f.request('GET','/messages?conversation_id='+shared.id)).body.messages.find(message=>message.id===run.message_id);
+ assert.equal(visible.text,run.partial_text);
+ assert.equal(f.app.conversationTools.evidence.inspect(f.owner.id,visible,undefined,{agent_id:'tormie',capability_manifest:f.app.capabilities.resolve(f.owner.id,'tormie')}).state,'ineligible','Visible setup metadata must not become fresh note/history evidence.');
  assert.ok(requests[0].tools.some(t=>t.function.name==='tormie_connection_propose'));
  const toolResult=requests[1].messages.find(m=>m.role==='tool');assert.match(toolResult.content,/awaiting_review/);assert.match(toolResult.content,/review_url/);assert.doesNotMatch(toolResult.content,/connect_session|access_token|session_hash/);
  assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM connection_setup_requests').get().n,1);assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM agent_connections').get().n,0);
@@ -132,10 +139,11 @@ test('service Agent tool loop discovers and proposes setup without creating a co
 
 test('remote Mac Agent bridge advertises setup without selected connections and saves a human review request',async t=>{
  const f=await fixture(t);grantSyntheticProcessing(f.app,f.owner);
+ const shared=(await f.request('GET','/conversation')).body.conversation;
  const host=randomUUID(),local=randomUUID();
  assert.equal((await f.request('POST','/agent-hosts',{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Synthetic Codex',kind:'codex',revision:1,enabled:true,ready:true,busy:false}]})).status,200);
  const agent=(await f.request('GET','/conversation-agents')).body.agents.find(a=>a.location==='mac');
- const sent=await f.request('POST','/messages',{agent_id:agent.id,text:'Connect a service for me.',sources:[],request_ai:true});assert.equal(sent.status,201);
+ const sent=await f.request('POST','/messages',{conversation_id:shared.id,agent_id:agent.id,text:'Connect a service for me.',sources:[],request_ai:true});assert.equal(sent.status,201);
  const task=(await f.request('POST','/agent-hosts/'+host+'/chats/claim',{})).body.task;
  const prefix='/agent-hosts/'+host+'/chats/'+task.id+'/tools/';
  const base={lease_id:task.lease_id,runtime_id:'synthetic-setup-runtime'};
@@ -145,6 +153,67 @@ test('remote Mac Agent bridge advertises setup without selected connections and 
  const replay=await f.request('POST',prefix+'call',call);assert.equal(replay.body.result.request.id,proposed.body.result.request.id);
  assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM agent_connections').get().n,0);
  assert.equal(f.app.remoteAgentTools.evidence(f.app.remoteAgentTools.task(f.owner.id,task.id)).external_results,0,'Setup metadata is not note or service evidence.');
+ const completed=await f.request('POST','/agent-hosts/'+host+'/chats/'+task.id+'/result',{lease_id:task.lease_id,status:'complete',text:'The connection request is ready for your review.'});assert.equal(completed.status,200);
+ const run=f.app.runs.get(f.owner.id,sent.body.run.id);
+ assert.equal(run.partial_text,'The connection request is ready for your review.');
+ assert.equal(run.grounding.state,'connection_metadata');assert.equal(run.grounding.setup_metadata,1);assert.equal(run.grounding.external_results,0);assert.equal(run.grounding.checked_sources,0);
+ const visible=(await f.request('GET','/messages?conversation_id='+shared.id)).body.messages.find(message=>message.id===run.message_id);
+ assert.equal(visible.text,run.partial_text);
+ assert.equal(f.app.conversationTools.evidence.inspect(f.owner.id,visible,undefined,{agent_id:agent.id,capability_manifest:f.app.capabilities.resolve(f.owner.id,agent.id)}).state,'ineligible');
+});
+
+test('all four setup tools can explain current metadata in a shared conversation with no notes',async t=>{
+ let turn=0,requestID;
+ const names=['tormie_connections_catalog','tormie_connections_list','tormie_connection_propose','tormie_connection_status'];
+ const f=await fixture(t,{ai:true,fetchImpl:async(_url,options)=>{
+  const body=JSON.parse(options.body),last=body.messages.findLast(message=>message.role==='tool');
+  if(last){const value=JSON.parse(last.content);requestID=value.result?.request?.id||requestID;}
+  const n=turn++,name=names[n],args=n===2?{preset_id:'notion'}:n===3?{id:requestID}:{};
+  const message=name?{role:'assistant',content:null,tool_calls:[{id:'metadata-'+n,type:'function',function:{name,arguments:JSON.stringify(args)}}]}:{role:'assistant',content:'Review '+requestID+' before connecting.'};
+  return Response.json({choices:[{message,finish_reason:name?'tool_calls':'stop'}]});
+ }});
+ grantSyntheticProcessing(f.app,f.owner);const shared=(await f.request('GET','/conversation')).body.conversation;
+ const response=await fetch(f.origin+'/api/v1/messages',{method:'POST',headers:{Authorization:'Bearer '+f.session,'Content-Type':'application/json','Idempotency-Key':randomUUID(),'X-Tormie-Chat-Tools':'1'},body:JSON.stringify({conversation_id:shared.id,text:'Discover services, list my connections, and prepare a Notion request.'})});
+ assert.equal(response.status,201);const result=await response.json();f.app.runs.start();
+ let run;for(let i=0;i<200;i++){run=f.app.runs.get(f.owner.id,result.run.id);if(['complete','failed'].includes(run.status))break;await new Promise(r=>setTimeout(r,5));}
+ assert.equal(run.status,'complete',JSON.stringify(run.error));assert.equal(run.partial_text,'Review '+requestID+' before connecting.');
+ assert.equal(run.grounding.setup_metadata,4);assert.equal(run.grounding.checked_sources,0);assert.equal(run.tool_requests.length,0);
+ assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM records').get().n,0);assert.equal(f.app.store.db.prepare('SELECT count(*) n FROM agent_connections').get().n,0);
+});
+
+test('setup metadata is withheld when the session or Agent authority changes during model output',async t=>{
+ for(const invalidation of ['session','agent'])await t.test(invalidation,async t=>{
+  let turn=0,release,entered;const waiting=new Promise(resolve=>entered=resolve),gate=new Promise(resolve=>release=resolve);
+  const f=await fixture(t,{ai:true,fetchImpl:async(_url,options)=>{
+   if(turn++===0)return Response.json({choices:[{message:{role:'assistant',content:null,tool_calls:[{id:'setup',type:'function',function:{name:'tormie_connection_propose',arguments:'{"preset_id":"notion"}'}}]},finish_reason:'tool_calls'}]});
+   entered();await Promise.race([gate,new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}))]);
+   return Response.json({choices:[{message:{role:'assistant',content:'Do not release stale setup metadata.'},finish_reason:'stop'}]});
+  }});
+  t.after(()=>release());grantSyntheticProcessing(f.app,f.owner);const shared=(await f.request('GET','/conversation')).body.conversation;
+  const response=await fetch(f.origin+'/api/v1/messages',{method:'POST',headers:{Authorization:'Bearer '+f.session,'Content-Type':'application/json','Idempotency-Key':randomUUID(),'X-Tormie-Chat-Tools':'1'},body:JSON.stringify({conversation_id:shared.id,text:'Prepare a service request.'})});
+  assert.equal(response.status,201);const result=await response.json();f.app.runs.start();await waiting;
+  if(invalidation==='session')f.app.store.revoke(f.session);
+  else assert.equal((await f.request('PATCH','/agents/tormie/capabilities',{expected_revision:0,mode:'none'})).status,200);
+  release();let run;for(let i=0;i<200;i++){run=f.app.runs.get(f.owner.id,result.run.id);if(['complete','failed'].includes(run.status))break;await new Promise(r=>setTimeout(r,5));}
+  assert.equal(run.status,'failed');assert.equal(run.partial_text,'');assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM messages WHERE role='assistant'").get().n,0);
+ });
+});
+
+test('remote setup status rechecks its separate requester and current derived request view',async t=>{
+ for(const invalidation of ['requester','expiry','decision'])await t.test(invalidation,async t=>{
+ const f=await fixture(t);grantSyntheticProcessing(f.app,f.owner);const shared=(await f.request('GET','/conversation')).body.conversation;
+ const host=randomUUID(),local=randomUUID();assert.equal((await f.request('POST','/agent-hosts',{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Synthetic Codex',kind:'codex',revision:1,enabled:true,ready:true,busy:false}]})).status,200);
+ const agent=(await f.request('GET','/conversation-agents')).body.agents.find(a=>a.location==='mac');
+ const proposal=await f.request('POST','/connection-requests',{agent_id:agent.id,preset_id:'notion'},f.api);assert.equal(proposal.status,201);
+ const sent=await f.request('POST','/messages',{conversation_id:shared.id,agent_id:agent.id,text:'Check my pending request.',request_ai:true});assert.equal(sent.status,201);
+ const task=(await f.request('POST','/agent-hosts/'+host+'/chats/claim',{})).body.task;
+ const checked=await f.request('POST','/agent-hosts/'+host+'/chats/'+task.id+'/tools/call',{lease_id:task.lease_id,runtime_id:'status-runtime',call_id:'status',name:'tormie_connection_status',arguments:{id:proposal.body.request.id}});assert.equal(checked.status,200);
+ if(invalidation==='requester')f.app.store.revoke(f.api);
+ else if(invalidation==='expiry')f.app.store.db.prepare("UPDATE connection_setup_requests SET expires_at='2000-01-01T00:00:00.000Z' WHERE id=?").run(proposal.body.request.id);
+ else assert.equal((await f.request('POST','/connection-requests/'+proposal.body.request.id+'/decision',{approved:false,expected_revision:0})).status,200);
+ const completed=await f.request('POST','/agent-hosts/'+host+'/chats/'+task.id+'/result',{lease_id:task.lease_id,status:'complete',text:'Do not release revoked requester metadata.'});
+ assert.equal(completed.status,409);assert.notEqual(f.app.runs.get(f.owner.id,sent.body.run.id).status,'complete');
+ });
 });
 
 test('CLI and issued scopes expose durable setup, and management reconstruction preserves pending receipts',async t=>{
