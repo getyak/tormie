@@ -34,6 +34,8 @@ The real self-hosted Nango completed authorization-code consent against the [off
 
 A second isolated actual Tormie service ran the complete customer flow through its own HTTP APIs and an official SDK MCP client: external discovery and proposal, human review, real Nango browser consent, successful tool discovery, exact schema grant, external call proposal/approval/result, then real configured DeepSeek `deepseek-flash` discovery, exact-call approval, execution and confirmed reply. The workspace contained zero original records. Its disposable account was erased, the connection was removed, no broker cleanup remained pending and the browser profile was removed. Synthetic-only receipts are retained outside Git.
 
+The complete OAuth and tool flow also passed through the actual shared conversation with the current metadata-release checks, still with zero original records. After account erasure, no broker deletion remained pending; one encrypted late-grant watch and its original key were retained for recovery rather than deleting its private workspace. A separate run used the installed Codex CLI as the third-party MCP client and completed the scoped discovery, proposal, review and real tool-result path.
+
 The dedicated review page was exercised in Chromium at desktop and 390px phone sizes, including sign-in, refresh, tool selection and reload continuity. Both layouts had no observed page/console errors or overflow. This is browser evidence, not native distribution or physical-device acceptance.
 
 ## Regression evidence and release boundary

@@ -1,6 +1,7 @@
 """Reject incomplete CI evidence without launching Xcode or a simulator."""
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch, mock_open
 from types import SimpleNamespace
@@ -16,16 +17,22 @@ watch_spec.loader.exec_module(watch_ui)
 class SummaryTests(unittest.TestCase):
     def iphone(self):
         return {'result': 'Passed', 'failedTests': 0, 'expectedFailures': 0,
-                'totalTestCount': 44, 'passedTests': 40, 'skippedTests': 4}
+                'totalTestCount': 46, 'passedTests': 42, 'skippedTests': 4}
 
     def test_full_mandatory_suites_pass(self):
         native.validate_summary(self.iphone(), 'iphone')
         native.validate_summary({**self.iphone(), 'totalTestCount': 4, 'passedTests': 4, 'skippedTests': 0}, 'watch')
 
+    def test_phone_total_matches_checked_in_methods(self):
+        source = (native.REPO / 'apps/ios/Tests/InteractionAudit/UITests.swift').read_text()
+        methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', source, re.MULTILINE))
+        self.assertEqual(len(methods), self.iphone()['totalTestCount'])
+
     def test_zero_all_skip_cancelled_failed_and_incomplete_phone_fail(self):
         for delta in [{'result': 'Skipped'}, {'result': 'Cancelled'}, {'totalTestCount': 0, 'passedTests': 0, 'skippedTests': 0},
-                      {'passedTests': 0, 'skippedTests': 44}, {'passedTests': 39, 'skippedTests': 5},
-                      {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': 43}]:
+                      {'passedTests': 0, 'skippedTests': 46}, {'passedTests': 41, 'skippedTests': 5},
+                      {'failedTests': 1}, {'expectedFailures': 1}, {'totalTestCount': 45},
+                      {'totalTestCount': 44, 'passedTests': 40, 'skippedTests': 4}]:
             with self.subTest(delta=delta), self.assertRaises(ValueError):
                 native.validate_summary({**self.iphone(), **delta}, 'iphone')
 
