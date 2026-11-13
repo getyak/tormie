@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,chmodSync,rmSync,readFileSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,chmodSync,rmSync,readFileSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {CLIHarness} from '../cli-harness.mjs';
@@ -15,7 +15,7 @@ for(const kind of ['codex','claude'])test(kind+' protocol fixture streams a repl
  assert.equal(events.find(e=>e.type==='message_end').message.content[0].text,'A useful reply');
  assert.equal(events.filter(e=>e.type==='agent_settled').length,1);
  const captured=JSON.parse(readFileSync(input));assert.match(captured.text,/Remember only this conversation/);assert.match(captured.text,/A follow-up/);
- if(kind==='codex'){assert.ok(captured.args.includes('--ignore-user-config'));assert.ok(captured.args.includes('--ephemeral'));assert.ok(captured.args.includes('read-only'));assert.equal(captured.cwd.replace(/^\/private/,''),captured.runtime.replace(/^\/private/,''));assert.notEqual(captured.cwd,root);assert.ok(captured.args.includes('web_search="disabled"'));for(const feature of ['shell_tool','view_image','multi_agent','apps','memories'])assert.ok(captured.args.some((arg,index)=>arg==='--disable'&&captured.args[index+1]===feature));}
+ if(kind==='codex'){assert.ok(captured.args.includes('--ignore-user-config'));assert.ok(captured.args.includes('--ephemeral'));assert.ok(captured.args.includes('read-only'));assert.equal(realpathSync(captured.cwd),realpathSync(captured.runtime));assert.notEqual(realpathSync(captured.cwd),realpathSync(root));assert.ok(captured.args.includes('web_search="disabled"'));for(const feature of ['shell_tool','view_image','multi_agent','apps','memories'])assert.ok(captured.args.some((arg,index)=>arg==='--disable'&&captured.args[index+1]===feature));}
  else {assert.ok(captured.args.includes('--safe-mode'));assert.ok(captured.args.includes('--no-session-persistence'));assert.ok(captured.args.includes('--tools'));}
 });
 
