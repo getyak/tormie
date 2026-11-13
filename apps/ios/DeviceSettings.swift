@@ -147,3 +147,79 @@ private enum DeviceSignOut {
     case .device: "This session will lose access to your account and need to sign in again. This device stays signed in."
   } }
 }
+
+struct PrivacyAccountSettings: View {
+  @Bindable var store: WorkspaceStore
+  @Environment(\.dismiss) private var dismiss
+  @State private var value: ProcessingPrivacy?
+  @State private var boundSession = ""
+  @State private var busy = false
+  @State private var error: String?
+  @State private var pendingPermission: String?
+  @State private var deleting = false
+  @State private var confirmation = ""
+  private var sessionKey: String { store.serverAddress + "|" + store.userID + "|" + (store.session?.accessToken ?? "") }
+  private var isBound: Bool { boundSession == sessionKey && store.session != nil }
+  var body: some View {
+    Form {
+      if let value, isBound {
+        Section("AI replies") {
+          Text(value.disclosure.ai.provider).font(.headline)
+          if let model = value.disclosure.ai.model { Text(model).font(.caption).foregroundStyle(.secondary) }
+          Text(value.disclosure.ai.description).font(.subheadline)
+          Toggle("Allow AI processing", isOn: Binding(get:{ value.aiProcessing },set:{ permission("ai",enabled:$0) })).disabled(busy)
+        }
+        Section("Audio transcription") {
+          Text(value.disclosure.voice.provider).font(.headline)
+          Text(value.disclosure.voice.description).font(.subheadline)
+          Toggle("Allow audio transcription", isOn: Binding(get:{ value.voiceTranscription },set:{ permission("voice",enabled:$0) })).disabled(busy)
+        }
+        Section { Text(value.disclosure.terms).font(.footnote).foregroundStyle(.secondary) }
+      } else if busy { Section { HStack { ProgressView(); Text("Loading privacy settings…") } } }
+      if let error, isBound { Section { Text(error).font(.subheadline).foregroundStyle(.secondary); Button("Try again") { Task { await load() } }.disabled(busy) } }
+      Section {
+        Link("Privacy policy", destination:URL(string:"https://tormie.com/app-privacy/")!)
+        Link("Contact support", destination:URL(string:"https://tormie.com/support/")!)
+      }
+      Section {
+        Button("Delete account",role:.destructive) { deleting = true; confirmation = "" }.disabled(busy || !isBound)
+      } footer: {
+        Text("Permanently removes your account, notes, original media, conversations and connected-service credentials from the live service. Every Tormie session and API token is revoked. New production backups expire within 30 days; older private preview archives are handled separately under the privacy policy. Active work must finish or be canceled first.")
+      }
+    }
+    .navigationTitle("Privacy & account").navigationBarTitleDisplayMode(.inline)
+    .accessibilityIdentifier("privacy-settings")
+    .toolbar { ToolbarItem(placement:.topBarTrailing) { Button("Done") { dismiss() } } }
+    .task(id:sessionKey) { boundSession=sessionKey;value=nil;error=nil;pendingPermission=nil;deleting=false;busy=false;await load() }
+    .alert("Allow third-party processing?",isPresented:Binding(get:{ pendingPermission != nil && isBound },set:{ if !$0 { pendingPermission=nil } }),presenting:pendingPermission) { kind in
+      Button("Allow") { pendingPermission=nil;Task { await update(kind,enabled:true) } }
+      Button("Cancel",role:.cancel) { pendingPermission=nil }
+    } message: { kind in Text((kind == "voice" ? value?.disclosure.voice.description : value?.disclosure.ai.description) ?? "Review the provider and data disclosure before allowing processing.") }
+    .alert("Permanently delete account?",isPresented:$deleting) {
+      TextField("Type DELETE",text:$confirmation).textInputAutocapitalization(.characters).autocorrectionDisabled()
+      Button("Delete account",role:.destructive) { Task { await delete() } }.disabled(confirmation != "DELETE")
+      Button("Cancel",role:.cancel) { confirmation = "" }
+    } message: { Text("This cannot be undone. Type DELETE to confirm. Your originals and conversations will be removed, and all devices will be signed out.") }
+  }
+  private func permission(_ kind: String,enabled: Bool) { if enabled { pendingPermission=kind } else { Task { await update(kind,enabled:false) } } }
+  private func load() async {
+    guard !busy,isBound,let client=store.client else { return };let key=boundSession;busy=true
+    defer { if key == sessionKey { busy=false } }
+    do { let next=try await client.processingPrivacy();guard key == sessionKey,!Task.isCancelled else { return };value=next;store.processingPrivacy=next;error=nil }
+    catch { guard key == sessionKey else { return };self.error=error.localizedDescription }
+  }
+  private func update(_ kind: String,enabled: Bool) async {
+    guard !busy,isBound,let value,let client=store.client else { return };let key=boundSession;busy=true
+    defer { if key == sessionKey { busy=false } }
+    do {
+      let next=try await client.updateProcessingPrivacy(ai:kind == "ai" ? enabled:value.aiProcessing,voice:kind == "voice" ? enabled:value.voiceTranscription,disclosureVersion:value.disclosure.version)
+      guard key == sessionKey,!Task.isCancelled else { return };self.value=next;store.processingPrivacy=next;error=nil
+      if !next.aiProcessing { store.aiAfterCapture=false;UserDefaults.standard.set(false,forKey:"tormie.live.capture-ai") }
+    } catch { guard key == sessionKey else { return };self.error=error.localizedDescription }
+  }
+  private func delete() async {
+    guard !busy,isBound,confirmation == "DELETE",store.client != nil else { return };let key=boundSession;busy=true
+    do { try await store.deleteCurrentAccount(confirmation:confirmation);dismiss() }
+    catch { guard key == sessionKey else { return };self.error=error.localizedDescription;busy=false }
+  }
+}

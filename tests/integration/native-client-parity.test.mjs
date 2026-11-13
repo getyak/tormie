@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -65,6 +66,7 @@ test('Web, Mac and actual Swift clients share one voice job and native transcrip
   mac=new AccountSync({directory:join(directory,'mac'),origin,activate:async()=>{},changed:()=>{},vault:{read:async()=>vaultValue,save:async value=>{vaultValue=structuredClone(value);},clear:async()=>{vaultValue=null;}}});
   await mac.login({email:'shared-voice-parity@example.invalid',password:'synthetic-password'});assert.equal(mac.public().userId,created.userID);
   const macRequest=(path,options={})=>handleAccountAPI({account:mac,store:mac.store,epoch:mac.epoch,path,headers:{'idempotency-key':randomUUID()},...options});
+  grantSyntheticProcessing(app,created.userID);
   const path='/records/'+created.recordID+'/transcription';
   assert.equal((await macRequest(path)).job,null);assert.equal(calls,0,'Reading on another client cannot authorize ASR.');
   const admitted=await page.evaluate(async({path,assetID})=>api.request(path,{method:'POST',body:{expected_version:1,asset_id:assetID},idempotencyKey:'web-exact-voice'}),{path,assetID:created.assetID});

@@ -19,6 +19,7 @@ async function fixture(t, { quotaFailure = false, serviceWorkers = 'allow' } = {
   // These account-switch tests keep the same mounted tab, including gated
   // IndexedDB callbacks. Both fixtures represent established workspaces.
   for (const user of [a, b]) {
+    (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user);
     const progress = app.onboarding.get(user.id);
     app.onboarding.save(user.id, { expected_version: progress.version, status: 'skipped', step: 'finish' }, 'synthetic-established-' + user.id);
   }

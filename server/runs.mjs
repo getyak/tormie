@@ -145,6 +145,8 @@ export class RunService {
     const globalPending = this.store.db.prepare("SELECT count(*) AS n FROM runs WHERE status IN ('pending','running','awaiting_approval','waiting_for_agent')").get().n;
     const full = pending >= (this.config.ai?.max_pending_per_user || 16) || globalPending >= 100;
     const error = !configured ? json({ code: 'ai_unavailable', message: 'AI is not configured. Your original has been saved.', retryable: false }) : full ? json({ code: 'ai_queue_full', message: 'AI is busy. Your original has been saved; request a reply later.', retryable: true }) : null;
+    this.store.privacy?.require(user,'ai_processing');
+    if(this.store.privacy)input.privacy_disclosure_version=this.store.privacy.disclosure().version;
     this.store.db.prepare('INSERT INTO runs(id,user_id,conversation_id,kind,input,status,error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id, user, conversation.id, kind, json(input), error ? 'failed' : 'pending', error, date, date);
     const result = this.get(user, id);
     this.store.event(user, 'run', id, result);
@@ -501,6 +503,7 @@ export class RunService {
     const metrics = { attempt: row.attempt, started_at: now(), queued_ms: Math.max(0, began - Date.parse(row.created_at)), first_token_ms: null };
     let timer;
     try {
+      this.store.privacy?.requireRun(row.user_id,input);
       const images = await selectedImageParts({store: this.store, user: row.user_id,
         sources: input.analyze_images === true ? this.sources(row,{...input,context_sources:[]}) : [], authorized: row.kind === 'conversation' && input.analyze_images === true, config: this.config});
       if (controller.signal.aborted || !this.current(row)) return;
@@ -539,6 +542,7 @@ export class RunService {
           if (input.reaction_action) toolContext.tool_choice = 'none';
           const requestBody = json({ model: this.config.ai.model, ...toolContext, stream: true, stream_options: { include_usage: true }, max_tokens: metrics.output_token_limit });
           if(Buffer.byteLength(requestBody)>48*1024*1024) throw failure('vision_request_limit','Selected photos exceed the model request limit.');
+          this.store.privacy?.requireRun(row.user_id,input);
           const response = await abortable(this.fetch(endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${this.config.ai.key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'Idempotency-Key': `${row.id}:${row.attempt}:${toolRuntime.state.model_turns}` }, body: requestBody, redirect: 'error', signal: controller.signal }), controller.signal);
           if (!response.ok) {
             response.body?.cancel().catch(() => {});
@@ -585,7 +589,8 @@ export class RunService {
         const requestBody = json({ model: this.config.ai.model, messages: context.messages, stream: true, stream_options: { include_usage: true }, max_tokens: metrics.output_token_limit,
           ...(toolTurn ? {tools:[reactionTool],tool_choice:'auto',parallel_tool_calls:false}: {}) });
         if(Buffer.byteLength(requestBody)>48*1024*1024) throw failure('vision_request_limit','Selected photos exceed the model request limit.');
-        const response = await abortable(this.fetch(endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${this.config.ai.key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'Idempotency-Key': `${row.id}:${row.attempt}` }, body: requestBody, redirect: 'error', signal: controller.signal }), controller.signal);
+        this.store.privacy?.requireRun(row.user_id,input);
+          const response = await abortable(this.fetch(endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${this.config.ai.key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'Idempotency-Key': `${row.id}:${row.attempt}` }, body: requestBody, redirect: 'error', signal: controller.signal }), controller.signal);
         if (!response.ok) {
           response.body?.cancel().catch(() => {});
           throw failure(response.status === 429 ? 'provider_rate_limit' : 'provider_unavailable', 'The model provider could not complete the reply.', response.status === 429 || response.status >= 500);
@@ -613,6 +618,7 @@ export class RunService {
             stream_options:{include_usage:true},max_tokens:metrics.output_token_limit,tools:[reactionTool],tool_choice:'none'});
           if (Buffer.byteLength(nextBody)>48*1024*1024) throw failure('vision_request_limit','Selected photos exceed the model request limit.');
           this.sources(row,input);
+          this.store.privacy?.requireRun(row.user_id,input);
           const next=await abortable(this.fetch(endpoint.href,{method:'POST',headers:{Authorization:`Bearer ${this.config.ai.key}`,'Content-Type':'application/json',Accept:'text/event-stream, application/json','Idempotency-Key':`${row.id}:${row.attempt}:reaction-result`},body:nextBody,redirect:'error',signal:controller.signal}),controller.signal);
           if (!next.ok) { next.body?.cancel().catch(()=>{}); throw failure('provider_unavailable','The model provider could not complete the reaction reply.',next.status===429 || next.status>=500); }
           if (text && !/\s$/.test(text)) append('\n\n');

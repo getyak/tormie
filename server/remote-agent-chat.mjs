@@ -39,6 +39,7 @@ export class RemoteAgentChat {
  hasHostWork(user,host){return !!this.store.db.prepare("SELECT 1 FROM remote_chat_tasks t JOIN collaboration_hosts h ON h.id=t.host_id WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('queued','running') OR t.stop_requested=1)").get(user,this.hosts.installation(user,host));}
  contact(user,binding){const contact=this.hosts.list(user).find(item=>item.location==='mac'&&item.host_id===binding.host_id&&item.agent_id===binding.local_agent_id);return contact?{...contact,status:contact.chat_status||contact.status}:undefined;}
  send(user,session,input){
+  this.store.privacy?.require(user,'ai_processing');
   this.hosts.session(user,session);
   const binding=this.binding(user,input.agent_id);if(!binding)fail(404,'not_found','Agent not found.');
   const contact=this.contact(user,binding);
@@ -76,7 +77,7 @@ export class RemoteAgentChat {
   const payload={transport:'chat',prompt:message.text,sources,history};
   const admittedSources=[...sources,...history.flatMap(message=>message.sources||[])];
   const messageSequence=Number(this.store.db.prepare('SELECT rowid AS seq FROM messages WHERE id=? AND user_id=?').get(message.id,user).seq);
-  const runInput={...admitted,message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,remote_task_id:id,sources,tool_session_hash:session,...(this.tools?{remote_tool_grant:this.tools.freeze(user,input.agent_id,admittedSources)}:{})};
+  const runInput={...admitted,...(this.store.privacy?{privacy_disclosure_version:this.store.privacy.disclosure().version}:{}),message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,remote_task_id:id,sources,tool_session_hash:session,...(this.tools?{remote_tool_grant:this.tools.freeze(user,input.agent_id,admittedSources)}:{})};
   this.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,'waiting_for_agent',?,?)").run(runID,user,conversation.id,JSON.stringify(runInput),stamp,stamp);
   this.store.db.prepare("INSERT INTO remote_chat_tasks(id,user_id,session_hash,host_id,local_agent_id,revision,agent_id,run_id,payload,status,deadline_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)").run(id,user,session,binding.host_id,binding.local_agent_id,contact.revision,input.agent_id,runID,JSON.stringify(payload),this.now()+300000,stamp);
   const run=this.runs.get(user,runID);this.store.event(user,'run',runID,run);return {conversation:owned,message,run};
@@ -119,6 +120,7 @@ export class RemoteAgentChat {
   const contact=this.contact(row.user_id,{host_id:row.host_id,local_agent_id:row.local_agent_id});
   if(!contact||!['online','busy'].includes(contact.status)||contact.revision!==row.revision)fail(409,'remote_agent_changed','This Mac Agent is offline or its setup changed.');
   const payload=JSON.parse(row.payload),run=this.runs.owned(row.user_id,row.run_id);
+  this.store.privacy?.requireRun(row.user_id,JSON.parse(run.input));
   this.runs.sources(run,JSON.parse(run.input));
   this.store.validateSources(row.user_id,payload.sources);
   for(const message of payload.history)this.store.validateSources(row.user_id,message.sources||[]);

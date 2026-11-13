@@ -32,6 +32,9 @@ struct AudioDraftStore: Sendable {
     root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
       .first!.appendingPathComponent("Tormie-Account-Audio")
   ) { self.root = root }
+  func erase(identity: WorkspaceIdentity) throws {
+    let directory=folder(identity);if FileManager.default.fileExists(atPath:directory.path) { try FileManager.default.removeItem(at:directory) }
+  }
   func begin(identity: WorkspaceIdentity) throws -> AudioDraft {
     let draft = AudioDraft(
       id: UUID(), identity: identity, createdAt: ISO8601DateFormatter().string(from: Date()),

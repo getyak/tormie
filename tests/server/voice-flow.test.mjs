@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -24,6 +25,7 @@ async function fixture(t, fetchImpl) {
     return { status: response.status, body: await response.json() };
   }
   const { body: login } = await request('/auth/email/register', { email: 'synthetic@example.invalid', password: 'synthetic-password', client: 'cli' });
+  grantSyntheticProcessing(app, login.user);
   const wave = Buffer.alloc(64); wave.write('RIFF'); wave.write('WAVE', 8);
   const { body: uploaded } = await request('/assets', wave, login.access_token);
   return { app, request, token: login.access_token, asset: uploaded.asset, wave };
@@ -47,6 +49,7 @@ test('uploaded voice uses Doubao once, with Chinese output, owned-asset scopes a
   assert.equal((await f.request('/voice/transcribe', input, issued.token)).status, 403);
   assert.equal(calls, 1, 'Missing source read scope cannot dispatch a model');
   const { body: other } = await f.request('/auth/email/register', { email: 'other@example.invalid', password: 'synthetic-password', client: 'cli' });
+  grantSyntheticProcessing(f.app, other.user);
   assert.equal((await f.request('/voice/transcribe', input, other.access_token)).status, 404);
   assert.equal(calls, 1, 'Another account cannot transcribe the original');
 });

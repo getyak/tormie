@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -18,6 +19,7 @@ test('agent space API is versioned, private, and explicit about token access',as
   return {status:response.status,cache:response.headers.get('cache-control'),body:await response.json()};
  };
  const login=await request('/auth/email/register','POST',{email:'synthetic@example.invalid',password:'synthetic-password',client:'native'});
+ grantSyntheticProcessing(app,login.body.user);
  const token=login.body.access_token;
  assert.equal((await request('/agent-space')).status,401);
  const loaded=await request('/agent-space','GET',null,token);
@@ -58,6 +60,7 @@ test('run-result scopes apply to unsaved agent spaces, tasks and exact original 
  const server=createServer(app.handle);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
  const user=app.store.createUser('synthetic-scopes@example.invalid','synthetic-password').id;
+ grantSyntheticProcessing(app,user);
  const token=scopes=>app.store.issueSession(user,{kind:'api',scopes}).token;
  const request=async(path,bearer,method='GET')=>{
   const response=await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`,{method,headers:{Authorization:'Bearer '+bearer}});
@@ -93,6 +96,7 @@ test('assistant and sync Memory provenance require explicit space and original-s
  const server=createServer(app.handle);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
  const user=app.store.createUser('synthetic-provenance@example.invalid','synthetic-password').id;
+ grantSyntheticProcessing(app,user);
  const request=async(path,scopes)=>{
   const bearer=app.store.issueSession(user,{kind:'api',scopes}).token;
   const response=await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`,{headers:{Authorization:'Bearer '+bearer}});
@@ -137,6 +141,7 @@ test('message pages name their requested conversation even when empty while sync
  const server=createServer(app.handle);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
  const user=app.store.createUser('synthetic-conversations@example.invalid','synthetic-password').id;
+ grantSyntheticProcessing(app,user);
  const bearer=app.store.issueSession(user).token;
  const request=async path=>{
   const response=await fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`,{headers:{Authorization:'Bearer '+bearer}});

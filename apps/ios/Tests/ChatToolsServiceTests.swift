@@ -7,7 +7,9 @@ import Foundation
   defer{try? FileManager.default.removeItem(at:root)}
   let publicClient=try ServiceClient(baseURL:base)
   let auth=try await publicClient.signIn(email:"native-tools-\(UUID().uuidString)@synthetic.invalid",password:"synthetic-password",register:true)
-  let client=try ServiceClient(baseURL:base,token:auth.accessToken)
+  let client=try ServiceClient(baseURL:base,token:auth.accessToken,expectedUserID:auth.user!.id)
+  let privacy=try await client.processingPrivacy()
+  _=try await client.updateProcessingPrivacy(ai:true,voice:false,disclosureVersion:privacy.disclosure.version)
   struct Info:Decodable,Sendable{var remoteUrl:String;var calls:Int}
   let info:Info=try await client.request("__fixture_info")
   let body=try client.json(["name":"Synthetic native counter","url":info.remoteUrl,"auth":["type":"none"]])

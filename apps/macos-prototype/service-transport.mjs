@@ -1,7 +1,7 @@
 import https from 'node:https';
 import http from 'node:http';
 
-export const defaultServiceOrigin = 'https://smile-m4-minimac-mini.tail25e61f.ts.net:18443';
+export const defaultServiceOrigin = 'https://api.tormie.com';
 export class ServiceError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
   get authenticationLost() { return this.status === 401 || ['user_context_mismatch', 'user_context_required'].includes(this.code); }

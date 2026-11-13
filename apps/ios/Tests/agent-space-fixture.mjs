@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../../../tests/helpers/privacy.mjs';
 import {createServer} from 'node:http';
 import {writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
@@ -15,6 +16,7 @@ const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TOR
  return new Response(JSON.stringify({choices:[{message:{content:'Synthetic task result. Your originals have not changed.'},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:12,total_tokens:112}}),{headers:{'Content-Type':'application/json'}});
 }});
 const users=['owner','peer'].map(name=>app.store.createUser(`${name}@synthetic.invalid`,'synthetic-password'));
+grantSyntheticProcessing(app,users[0]);
 for(const [index,user] of users.entries()){
  const tokens=index===0?['tms_synthetic-space-session','tms_synthetic-slow-session']:['tms_synthetic-peer-session'];
  for(const token of tokens)app.store.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(sha(token),user.id,'session','["*"]',new Date(Date.now()+3600000).toISOString(),'Synthetic fixture',new Date().toISOString());

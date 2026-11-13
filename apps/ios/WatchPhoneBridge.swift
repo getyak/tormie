@@ -187,7 +187,7 @@ import WatchConnectivity
   }
   private func startCaption(_ request: WatchRequest, expected: SystemCaptureContext) throws -> WatchCaptionUpdate {
     guard let binding = try inbox.binding(context: expected), let capture = request.capture, let attempt = request.attempt,
-      let store, store.config?.voice?.liveCaptions == true, let client = store.client,
+      let store, store.canUseLiveCaptions, let client = store.client,
       let owner = store.identity, try inbox.backgroundBinding()?.account == capture.binding.account,
       capture.binding.generation == expected.generation else { throw WatchCaptureError.unavailable }
     if let caption, caption.gate.capture.id == capture.id, caption.gate.attempt == attempt { return caption.update }

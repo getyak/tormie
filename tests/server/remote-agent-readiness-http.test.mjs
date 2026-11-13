@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -15,6 +16,7 @@ async function fixture(t){
  const directory=mkdtempSync(join(tmpdir(),'tormie-readiness-http-')),app=createApplication({config:configuration({TORMIE_DATA_DIR:join(directory,'service')})}),server=createServer(app.handle);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
  const origin='http://127.0.0.1:'+server.address().port,user=app.store.createUser('readiness@synthetic.invalid','synthetic-password'),phoneToken=app.store.issueSession(user.id).token,hostToken=app.store.issueSession(user.id).token;
+ grantSyntheticProcessing(app,user);
  const request=async(path,{body,token=phoneToken,method=body?'POST':'GET'}={})=>{const response=await fetch(origin+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user.id,'Content-Type':'application/json','Idempotency-Key':randomUUID()},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,value:await response.json()};};
  return {directory,app,user,phoneToken,hostToken,request};
 }
@@ -29,7 +31,10 @@ test('OAuth Pi with no other Agent still claims cloud delegation while phone cha
  const space=await f.request('/agents/'+phone.id+'/space');assert.equal(space.status,200);assert.deepEqual(space.value.runtime.editable_fields,['profile.name','prompt']);
  const edit=await f.request('/agents/'+phone.id+'/space',{method:'PUT',body:{...space.value.space,expected_version:space.value.space.version,prompt:'New synthetic preferences'}});assert.equal(edit.status,202);assert.equal(edit.value.pending_update.status,'queued');await host.tick();
  const saved=await f.request('/agents/'+phone.id+'/space');assert.equal(saved.value.pending_update.status,'applied');assert.equal(saved.value.space.prompt,'New synthetic preferences');assert.equal(local.data.agents[0].revision,2);
- const conversation=f.app.agents.conversation(f.user.id),parent=randomUUID(),stamp=new Date().toISOString();f.app.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,'running',?,?)").run(parent,f.user.id,conversation.id,JSON.stringify({agent_id:'tormie',tools_authorized:true,tool_session_hash:sha(f.phoneToken),sources:[]}),stamp,stamp);
+ const conversation=f.app.agents.conversation(f.user.id);
+ const message=f.app.store.createMessage(f.user.id,{conversation_id:conversation.id,text:'Synthetic approved cloud delegation parent.'},'synthetic-delegation-parent');
+ const parent=f.app.runs.insert(f.user.id,{kind:'conversation',conversation_id:conversation.id,message_id:message.id,tools_authorized:true,tool_session_hash:sha(f.phoneToken)}).id;
+ f.app.store.db.prepare("UPDATE runs SET status='running' WHERE id=?").run(parent);
  const delegated=await f.app.agentTools.invokeTool({user:f.user.id,agent:'tormie',name:'tormie_agent_delegate',arguments:{target_id:general.id,prompt:'Approved synthetic delegated task',sources:[]},key:'synthetic-exact-approval',runId:parent,session_hash:sha(f.phoneToken),approved:true});assert.equal(delegated.pending,true);
  await host.tick();assert.equal(admitted,1);assert.ok(calls.includes('agent-hosts/'+local.data.agentHostID+'/claim'));assert.equal(calls.some(path=>path.endsWith('/chats/claim')),false);
  assert.equal(f.app.agentTools.getTask(f.user.id,delegated.delegation.id).status,'running');

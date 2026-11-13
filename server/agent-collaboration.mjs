@@ -268,6 +268,7 @@ export class AgentCollaboration {
     const parent = this.store.db.prepare('SELECT * FROM runs WHERE user_id=? AND id=?').get(row.user_id, row.parent_run_id);
     if (!parent || (!allowStoppedParent && !['running', 'waiting_for_agent', 'pending'].includes(parent.status))) fail(409, 'delegation_parent_inactive', 'The originating request is no longer active.');
     const input = JSON.parse(parent.input);
+    this.store.privacy?.requireRun(row.user_id,input);
     if (input.tool_session_hash !== row.session_hash || input.tools_authorized !== true) fail(403, 'delegation_session_mismatch', 'The originating request authority changed.');
     this.validateSources(row.user_id, JSON.parse(row.sources));
     const target = JSON.parse(row.target);

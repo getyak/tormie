@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -35,6 +36,7 @@ test('real retained cloud and remote history keep candidate dependencies separat
  t.after(async()=>{await app.close();rmSync(directory,{recursive:true,force:true});});
  for(const tool of ['tormie_notes_search','tormie_notes_read']){
   const user=app.store.createUser(tool+'@synthetic.invalid','synthetic-password').id;
+  grantSyntheticProcessing(app,user);
   const record=app.store.createRecord(user,{text:'Synthetic retained source for '+tool},'source');
   const sources=app.store.validateSources(user,[{record_id:record.id,version:1,quote:record.text}]);
   const conversation=app.agents.sharedConversation(user);

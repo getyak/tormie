@@ -1,0 +1,29 @@
+/* Public app information follows the existing website privacy page. */
+html { scroll-padding-top: 24px; }
+header { display: flex; flex-wrap: wrap; gap: 16px 28px; }
+header nav { display: flex; flex-wrap: wrap; gap: 16px; }
+main { margin-top: 36px; }
+h1 { font-size: clamp(46px, 8vw, 72px); line-height: 1.08; }
+h2 { scroll-margin-top: 24px; }
+li { font-size: 16px; line-height: 1.75; margin-bottom: 12px; }
+ul, ol { padding-left: 24px; }
+a { overflow-wrap: anywhere; }
+a:focus-visible { outline: 2px solid #375a4b; outline-offset: 5px; }
+.contents { border-block: 1px solid #d9ddd0; padding-block: 16px; margin-block: 32px; }
+.contents ol { columns: 2; margin: 0; }
+.contents li { break-inside: avoid; font-size: 14px; margin-bottom: 6px; }
+.contact { font-size: clamp(18px, 4vw, 24px); }
+.notice { padding-left: 18px; border-left: 2px solid #75816f; }
+footer { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+@media (max-width: 520px) {
+  header { padding-block: 24px; }
+  main { margin-top: 16px; margin-bottom: 64px; }
+  .contents ol { columns: 1; }
+}
+@media print {
+  :root { color: #000; background: #fff; }
+  header, .contents, footer { display: none; }
+  main { max-width: none; margin: 0; padding: 0; }
+  h1 { font-size: 36px; }
+  h2 { break-after: avoid; }
+}

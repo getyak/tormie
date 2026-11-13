@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -15,6 +16,7 @@ test('phone and host share durable local-Agent conversations without cloud AI',{
  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
  const origin='http://127.0.0.1:'+server.address().port;
  const user=app.store.createUser('phone@synthetic.invalid','synthetic-password');
+ grantSyntheticProcessing(app,user);
  const hostToken=app.store.issueSession(user.id).token,phoneToken=app.store.issueSession(user.id).token;
  const request=async(path,{body,token=phoneToken,key=randomUUID(),method=body?'POST':'GET'}={})=>{
   const response=await fetch(origin+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user.id,'Content-Type':'application/json','Idempotency-Key':key},...(body?{body:JSON.stringify(body)}:{})});

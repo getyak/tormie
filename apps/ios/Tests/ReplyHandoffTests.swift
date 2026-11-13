@@ -1,5 +1,15 @@
 import Foundation
 
+// These disposable fixtures deliberately exercise AI/ASR after account permission.
+@MainActor private func grantSyntheticProcessing(_ store: WorkspaceStore) {
+  guard let user = store.session?.user.id else { preconditionFailure("Synthetic processing requires a bound account") }
+  store.processingPrivacy = ProcessingPrivacy(userId: user, aiProcessing: true, voiceTranscription: true,
+    disclosure: .init(version: "synthetic-permission-v1",
+      ai: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test text."),
+      voice: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test audio."),
+      terms: "Synthetic local fixture; no real provider calls.", policyUrl: "https://tormie.com/app-privacy/"))
+}
+
 extension WorkspaceDisk {
   func holdReplyCheckpoint(ready: AsyncStream<Void>.Continuation, release: DispatchSemaphore) {
     ready.yield(); release.wait()
@@ -21,6 +31,7 @@ extension WorkspaceDisk {
       let value = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent(token))))
       value.serverAddress = origin.absoluteString
       value.session = ServiceSession(user: user, accessToken: token)
+      grantSyntheticProcessing(value)
       value.state = CachedWorkspace(identity: identity)
       value.state?.primaryConversationID = "33333333-3333-4333-8333-333333333333"
       value.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: true, voice: false, sync: true))
@@ -97,6 +108,7 @@ extension WorkspaceDisk {
     let held = WorkspaceStore(cache: heldDisk)
     held.serverAddress = origin.absoluteString
     held.session = ServiceSession(user: user, accessToken: "synthetic-slow-ack-disk")
+    grantSyntheticProcessing(held)
     held.state = CachedWorkspace(identity: identity)
     held.config = failed.config
     held.messageDraft = "Synthetic delayed acknowledgment checkpoint"

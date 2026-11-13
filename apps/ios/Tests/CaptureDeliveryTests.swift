@@ -1,5 +1,15 @@
 import Foundation
 
+// These disposable fixtures deliberately exercise AI/ASR after account permission.
+@MainActor private func grantSyntheticProcessing(_ store: WorkspaceStore) {
+  guard let user = store.session?.user.id else { preconditionFailure("Synthetic processing requires a bound account") }
+  store.processingPrivacy = ProcessingPrivacy(userId: user, aiProcessing: true, voiceTranscription: true,
+    disclosure: .init(version: "synthetic-permission-v1",
+      ai: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test text."),
+      voice: .init(provider: "Synthetic fixture", model: "synthetic", description: "Only explicit synthetic test audio."),
+      terms: "Synthetic local fixture; no real provider calls.", policyUrl: "https://tormie.com/app-privacy/"))
+}
+
 extension WorkspaceDisk {
   func holdReceipt(ready: AsyncStream<Void>.Continuation, release: DispatchSemaphore) { ready.yield(); release.wait() }
 }
@@ -18,6 +28,7 @@ extension WorkspaceDisk {
     let files = ChatMediaStore(root: root.appendingPathComponent("files"))
     let store = WorkspaceStore(cache: disk, chatFiles: files)
     store.serverAddress = url.absoluteString; store.session = ServiceSession(user: user, accessToken: "synthetic-session")
+    grantSyntheticProcessing(store)
     store.state = CachedWorkspace(identity: owner); store.aiAfterCapture = false
     let input = root.appendingPathComponent("synthetic.m4a")
     try Data("Explicitly synthetic audio-shaped fixture; no microphone or ASR".utf8).write(to: input)
@@ -79,6 +90,7 @@ extension WorkspaceDisk {
     try Data("Synthetic non-directory blocks cache creation".utf8).write(to: blockedPath)
     let failed = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: blockedPath)), chatFiles: files)
     failed.serverAddress = url.absoluteString; failed.session = ServiceSession(user: user, accessToken: "synthetic-session")
+    grantSyntheticProcessing(failed)
     failed.state = CachedWorkspace(identity: owner); failed.state?.messageDrafts = [reviewed]
     check(!(await failed.resendMessage(message, text: "Retry corrected message")), "A failed local write keeps the draft unsent")
     check(failed.unsentMessageDrafts.first?.attachments?.first?.transcript?.text == "Latest corrected words", "Storage failure restores the latest corrected transcript")
@@ -86,6 +98,7 @@ extension WorkspaceDisk {
     let slowDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("slow-cache")))
     let slow = WorkspaceStore(cache: slowDisk, chatFiles: files)
     slow.serverAddress = url.absoluteString; slow.session = ServiceSession(user: user, accessToken: "synthetic-session")
+    grantSyntheticProcessing(slow)
     slow.state = CachedWorkspace(identity: owner)
     let ready = AsyncStream<Void>.makeStream(); let release = DispatchSemaphore(value: 0)
     let hold = Task.detached { await slowDisk.holdReceipt(ready: ready.continuation, release: release) }

@@ -1,0 +1,28 @@
+[Unit]
+Description=Tormie production service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tormie
+Group=tormie
+WorkingDirectory=/opt/tormie/current
+ExecStart=/opt/tormie/runtime/node-v22.23.3-linux-x64/bin/node --env-file=/etc/tormie/production.env --max-old-space-size=768 scripts/serve.mjs
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=90
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tormie
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

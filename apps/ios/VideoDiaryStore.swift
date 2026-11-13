@@ -26,6 +26,7 @@ actor VideoDiaryStore {
   init(root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Tormie-Video-Diaries")) { self.root = root }
   func stage(_ input: URL, owner: WorkspaceIdentity) throws -> VideoDiaryDraft {
+    guard !erased.contains(owner.storageKey) else { throw ChatMediaError.wrongOwner }
     let access = input.startAccessingSecurityScopedResource()
     defer { if access { input.stopAccessingSecurityScopedResource() } }
     let ext = input.pathExtension.lowercased()
@@ -111,8 +112,14 @@ actor VideoDiaryStore {
     return current
   }
   private func folder(_ owner: WorkspaceIdentity) -> URL { root.appendingPathComponent(owner.storageKey) }
+  private var erased: Set<String> = []
+  func erase(owner: WorkspaceIdentity) throws {
+    erased.insert(owner.storageKey);let directory=folder(owner)
+    if FileManager.default.fileExists(atPath:directory.path) { try FileManager.default.removeItem(at:directory) }
+  }
   private func manifest(_ draft: VideoDiaryDraft) -> URL { folder(draft.owner).appendingPathComponent(draft.id.uuidString.lowercased() + ".json") }
   private func write(_ draft: VideoDiaryDraft) throws {
+    guard !erased.contains(draft.owner.storageKey) else { throw ChatMediaError.wrongOwner }
     let url = manifest(draft)
     try JSONEncoder().encode(draft).write(to: url, options: .atomic)
     try protect(url)

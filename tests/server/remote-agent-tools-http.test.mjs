@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -13,6 +14,7 @@ test('shared phone conversation executes scoped note tools over HTTP and commits
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});
  const user=app.store.createUser('tool-http@synthetic.invalid','synthetic-password'),hostToken=app.store.issueSession(user.id).token,phoneToken=app.store.issueSession(user.id).token;
+ grantSyntheticProcessing(app,user);
  const request=async(path,{body,token=phoneToken,method=body?'POST':'GET'}={})=>{const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user.id,'Content-Type':'application/json','Idempotency-Key':randomUUID()},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,value:await response.json()};};
  const host=randomUUID(),local=randomUUID();await request('/agent-hosts',{token:hostToken,body:{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Codex',kind:'codex',revision:1,enabled:true,ready:true,busy:false}]}});
  const agent=(await request('/conversation-agents')).value.agents.find(x=>x.location==='mac');

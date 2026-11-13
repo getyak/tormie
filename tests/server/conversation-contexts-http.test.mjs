@@ -1,3 +1,4 @@
+import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -15,6 +16,7 @@ async function fixture(t){
  t.after(async()=>{await new Promise(r=>server.close(r));await app.close();rmSync(dir,{recursive:true,force:true});});
  const owner=app.store.createUser('owner@example.invalid','synthetic-password').id;
  const peer=app.store.createUser('peer@example.invalid','synthetic-password').id;
+ grantSyntheticProcessing(app,owner);
  const token=app.store.issueSession(owner).token;
  async function request(path,method='GET',body,auth=token,key=randomUUID()){
   const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json','Idempotency-Key':key},body:body && JSON.stringify(body)});

@@ -1,0 +1,19 @@
+[Unit]
+Description=Verified Tormie production snapshot and bounded retention
+After=tormie.service
+
+[Service]
+Type=oneshot
+User=tormie
+Group=tormie
+WorkingDirectory=/opt/tormie/current
+ExecStart=/opt/tormie/runtime/node-v22.23.3-linux-x64/bin/node --env-file=/etc/tormie/production.env scripts/ops/backup-production.mjs
+UMask=0077
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tormie
+CapabilityBoundingSet=
