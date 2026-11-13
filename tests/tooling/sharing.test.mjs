@@ -2,6 +2,31 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const module = await import('../../apps/web/share-core.mjs').catch(() => ({}));
+test('share colophons use only selected source metadata and no fabricated dates or totals', () => {
+  const document = module.noteDocument('Synthetic', { date: '2026-11-14T02:30:00Z' });
+  const options = { showsDate: true, showsTime: true, showsCount: true };
+  const metadata = module.shareMetadata(document, options);
+  assert.match(metadata, /2026/);
+  assert.match(metadata, /\d{2}:\d{2}/);
+  assert.match(metadata, /1 record/);
+  assert.equal(module.shareMetadata({ ...document, date: undefined }, options), '1 record');
+  assert.equal(module.shareMetadata({ ...document, date: 'invalid' }, { showsDate: true, showsTime: true }), '');
+  const conversation = module.conversationDocument([{id:'one',role:'user',text:'One'},{id:'two',role:'assistant',text:'Two'},{id:'hidden',role:'user',text:'Private'}],new Set(['one','two']));
+  assert.equal(module.shareMetadata(conversation, { showsCount: true }), '2 messages');
+  assert.equal(module.documentText(document), 'Synthetic');
+});
+test('font and alignment are independent of theme, and metadata reflows into a small footer', () => {
+  const document = module.noteDocument('Synthetic words', { date:'2026-11-14T02:30:00Z' });
+  const geometry = module.cardSettings({style:'midnight',font:'cursive',alignment:'center',showsCount:true},document);
+  assert.equal(geometry.style.paper, '#25312d');
+  assert.match(geometry.font, /Tormie Cursive/);
+  assert.equal(geometry.alignment, 'center');
+  assert.ok(geometry.footerHeight < 250);
+  for(const options of [{}, {showsSignature:false}, {showsDate:true,showsTime:true,showsCount:true}, {font:'serif',alignment:'right'}]) {
+    const pages=module.layoutCards(document,options,text=>text.length*24);
+    assert.ok(pages.every(page=>page.lines.every(line=>line.y+line.height<=page.geometry.height-page.geometry.footerHeight)));
+  }
+});
 test('shared conversation cards retain the actual historical assistant author', () => {
   const doc=module.conversationDocument([{id:'a',role:'assistant',agent_id:'synthetic-pi',agent_name:'Pi',text:'Synthetic Pi reply'},{id:'b',role:'assistant',agent_id:'synthetic-codex',agent_name:'Codex',text:'Synthetic Codex reply'},{id:'c',role:'assistant',agent_id:'unknown',text:'Synthetic unnamed reply'}],new Set(['a','b','c']));
   assert.deepEqual(doc.blocks.map(block=>block.author),['Pi','Codex','Agent']);
@@ -36,7 +61,7 @@ test('a short note uses the card space as a composition', () => {
   const document = module.noteDocument('A synthetic short thought.');
   const pages = module.layoutCards(document, { format: 'portrait', textSize: 44 }, value => value.length * 22);
   assert.equal(pages.length, 1);
-  assert.equal(pages[0].lines[0].y, 96, 'words lead the card without a decorative title');
+  assert.ok(pages[0].lines[0].y > 96, 'short words sit in the open page without a decorative title');
   const fitted = module.layoutCards(document, { format: 'auto' }, value => value.length * 24);
   assert.ok(fitted[0].geometry.height < 1080);
   assert.equal(fitted[0].geometry.fontSize, 64);

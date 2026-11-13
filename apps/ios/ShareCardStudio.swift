@@ -29,20 +29,33 @@ struct ShareCardStudio: View {
             previewCard
             if (layout?.ranges.count ?? 1) > 1 { pageControls }
             stylePicker
-            Picker("Format", selection: $options.format) {
-              ForEach(ShareCardFormat.allCases) { Text($0.title).tag($0) }
-            }.pickerStyle(.menu).frame(minHeight: 44).accessibilityIdentifier("share-card-format")
+            HStack {
+              Text("Font"); Spacer()
+              Picker("Font", selection: $options.font) {
+                ForEach(ShareCardFont.allCases) { Text($0.title).tag($0) }
+              }.labelsHidden()
+            }.frame(minHeight: 44)
+            Picker("Alignment", selection: $options.alignment) {
+              ForEach(ShareCardAlignment.allCases) { Text($0.title).tag($0) }
+            }.pickerStyle(.segmented).accessibilityLabel("Alignment")
+            HStack {
+              Text("Format"); Spacer()
+              Picker("Format", selection: $options.format) {
+                ForEach(ShareCardFormat.allCases) { Text($0.title).tag($0) }
+              }.pickerStyle(.menu).labelsHidden().accessibilityIdentifier("share-card-format")
+            }.frame(minHeight: 44)
             Toggle("Automatic text size", isOn: Binding(get: { options.textSize == 0 }, set: { options.textSize = $0 ? 0 : options.resolvedTextSize(for: document) })).frame(minHeight: 44)
             HStack {
-              Image(systemName: "textformat.size").accessibilityHidden(true)
+              Text("Text size").font(.subheadline)
               Slider(value: Binding(get: { options.resolvedTextSize(for: document) }, set: { options.textSize = $0 }), in: 32...72, step: 2).accessibilityLabel("Card text size")
             }
             if !document.images.isEmpty { Toggle("Include photos", isOn: $options.includesImages).frame(minHeight: 44) }
             DisclosureGroup("Details") {
-              Toggle("Include date", isOn: $options.showsDate).frame(minHeight: 44)
+              Toggle("Record date", isOn: $options.showsDate).frame(minHeight: 44)
               Toggle("Tormie signature", isOn: $options.showsSignature).frame(minHeight: 44)
-              Toggle("Download QR code", isOn: $options.showsDownload).frame(minHeight: 44)
-              Text("Selected words and photos only. The QR code opens Tormie’s download page.")
+              Toggle("Record time", isOn: $options.showsTime).frame(minHeight: 44)
+              Toggle("Selection count", isOn: $options.showsCount).frame(minHeight: 44)
+              Text("Date and time belong to the selected original. Count includes only the records or messages you share.")
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
             if let error {
@@ -50,8 +63,10 @@ struct ShareCardStudio: View {
               Button("Retry preview") { Task { await updatePreview() } }.frame(minHeight: 44)
             }
           } else {
-            ContentUnavailableView("No text to turn into a card", systemImage: "photo.on.rectangle.angled",
-              description: Text("Add text or create a transcript first. You can export the original media from its original and versions view."))
+            VStack(spacing: 12) {
+              Text("No content to turn into a card").font(.headline)
+              Text("Add text or a photo first. You can export original media from its original and versions view.").foregroundStyle(.secondary)
+            }.padding(.vertical, 48)
           }
         }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity).disabled(exporting)
       }.background(Color(.secondarySystemBackground))
@@ -67,17 +82,18 @@ struct ShareCardStudio: View {
           if document.hasContent {
             VStack(spacing: 8) {
               Button { prepareExport(all: false) } label: {
-                Label(exporting ? "Preparing images…" : "Share image", systemImage: "square.and.arrow.up")
+                Text(exporting ? "Preparing images…" : "Share image")
                   .frame(maxWidth: .infinity, minHeight: 48)
               }.buttonStyle(.borderedProminent).tint(liveGreen)
               if (layout?.ranges.count ?? 0) > 1 {
                 Button("Share all \(layout?.ranges.count ?? 0) pages") { prepareExport(all: true) }.frame(minHeight: 44)
               }
             }.padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
-              .disabled(rendering || exporting || preview == nil)
+              .disabled(rendering || exporting || preview == nil || layout?.options != options)
           }
         }
     }
+    .tint(liveGreen)
     .task(id: ShareCardPreviewKey(options: options, page: page)) { await updatePreview() }
     .sheet(item: $export) { payload in ShareCardActivity(payload: payload) { error = $0 } }
     .onDisappear { exportTask?.cancel() }
@@ -100,10 +116,10 @@ struct ShareCardStudio: View {
   }
   private var pageControls: some View {
     HStack {
-      Button { page -= 1 } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+      Button { page -= 1 } label: { Text("Previous").frame(width: 44, height: 44) }
         .disabled(page == 0 || rendering).accessibilityLabel("Previous card page")
       Text("\(page + 1) / \(layout?.ranges.count ?? 1)").font(.footnote.monospacedDigit()).frame(maxWidth: .infinity)
-      Button { page += 1 } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+      Button { page += 1 } label: { Text("Next").frame(width: 44, height: 44) }
         .disabled(page + 1 >= (layout?.ranges.count ?? 1) || rendering).accessibilityLabel("Next card page")
     }
   }
@@ -113,7 +129,7 @@ struct ShareCardStudio: View {
         ForEach(ShareCardStyle.allCases) { style in
           Button { options.style = style } label: {
             VStack(spacing: 6) {
-              Text("字").font(.system(size: 26, design: style.serif ? .serif : .default))
+              Text("Aa").font(.system(size: 26, design: style.serif ? .serif : .default))
                 .foregroundStyle(Color(uiColor: ShareCardPalette(style).ink))
                 .frame(width: 70, height: 64).background(Color(uiColor: ShareCardPalette(style).paper), in: RoundedRectangle(cornerRadius: 8))
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(options.style == style ? liveGreen : .clear, lineWidth: 2) }
@@ -174,7 +190,7 @@ struct ShareCardStudio: View {
     }
   }
   private func prepareExport(all: Bool) {
-    guard isCurrent(), !exporting, !rendering, let layout else { return }
+    guard isCurrent(), !exporting, !rendering, let layout, layout.options == options else { return }
     exporting = true; error = nil
     let indices = all ? Array(layout.ranges.indices) : [page]
     exportTask = Task {

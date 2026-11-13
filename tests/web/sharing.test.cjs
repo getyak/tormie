@@ -6,6 +6,52 @@ const { join } = require('node:path');
 const { workspace } = require('./helpers/workspace.cjs');
 const { chooseView } = require('./helpers/ui.cjs');
 
+test('typographic sharing has text controls, real source details and current aligned image exports', async t => {
+  const { page, records } = await workspace(t, { count: 1 });
+  records[0].text = 'Synthetic: Keep a little room for the unexpected.\n合成示例：把今天慢慢记下来。';
+  records[0].captured_at = '2026-11-14T02:30:00Z';
+  await page.reload();
+  await page.evaluate(() => {
+    window.shareDraws = [];
+    const fill = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function(text, x, y, ...args) {
+      window.shareDraws.push({text, x, y, align:this.textAlign, font:this.font});
+      return fill.call(this, text, x, y, ...args);
+    };
+  });
+  await page.locator('[data-card-menu]').click(); await page.getByRole('menuitem',{name:'Share',exact:true}).click();
+  const studio = page.locator('.share-studio');
+  await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  assert.equal(await studio.locator('svg, img, [data-download]').count(), 0);
+  await studio.getByLabel('Font',{exact:true}).selectOption('cursive');
+  await studio.getByLabel('Alignment',{exact:true}).selectOption('center');
+  await studio.locator('.share-details summary').click();
+  await studio.getByLabel('Record time',{exact:true}).check();
+  await studio.getByLabel('Selection count',{exact:true}).check();
+  await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+  const draws = await page.evaluate(()=>window.shareDraws);
+  assert.ok(draws.some(d=>d.text.includes('Nov 14, 2026') && d.text.includes('10:30') && d.text.includes('1 record')));
+  assert.ok(draws.some(d=>d.text.includes('Synthetic:') && d.align==='center' && d.font.includes('Tormie Cursive')));
+  assert.equal(await studio.locator('pre').textContent(), records[0].text);
+  const expected = await studio.locator('canvas').evaluate(c=>c.toDataURL().split(',')[1]);
+  const downloading = page.waitForEvent('download'); await studio.getByRole('button',{name:'Save image',exact:true}).click();
+  const stream = await (await downloading).createReadStream(), chunks=[]; for await(const chunk of stream) chunks.push(chunk);
+  assert.equal(Buffer.concat(chunks).toString('base64'), expected);
+  if(process.env.TORMIE_SHARE_EVIDENCE) {
+    await mkdir(process.env.TORMIE_SHARE_EVIDENCE,{recursive:true});
+    await studio.getByLabel('Font',{exact:true}).selectOption('theme');
+    for(const style of ['paper','editorial','terracotta','midnight']) {
+      await studio.locator(`[data-style="${style}"]`).click();
+      await page.waitForFunction(()=>!document.querySelector('[data-save]').disabled);
+      await page.screenshot({path:join(process.env.TORMIE_SHARE_EVIDENCE,`typographic-${style}.png`)});
+      const png = await studio.locator('canvas').evaluate(c=>c.toDataURL().split(',')[1]);
+      await writeFile(join(process.env.TORMIE_SHARE_EVIDENCE,`card-${style}.png`),Buffer.from(png,'base64'));
+    }
+    await page.setViewportSize({width:375,height:812});
+    await page.screenshot({path:join(process.env.TORMIE_SHARE_EVIDENCE,'typographic-mobile.png')});
+  }
+});
+
 test('cards preview, export, recover and select conversations without exporting private sources', async t => {
   const { page, records, messages, calls } = await workspace(t, { count: 3 });
   const original = 'Synthetic note. 中文与组合 emoji 👩🏽‍🚀\n\n' + 'A quiet, meaningful moment. '.repeat(100);
@@ -200,13 +246,13 @@ test('failed photos block export until retry succeeds or photos are explicitly e
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   await studio.locator('details').filter({has:page.locator('[data-signature]')}).locator('summary').click();
   const initial=await studio.locator('canvas').evaluate(c=>c.toDataURL());
-  await studio.getByLabel('Download QR code',{exact:true}).uncheck();
+  await studio.getByLabel('Selection count',{exact:true}).check();
   await page.waitForFunction(() => !document.querySelector('[data-save]').disabled);
   assert.notEqual(await studio.locator('canvas').evaluate(c=>c.toDataURL()),initial);
 });
 
 
-test('long automatic cards keep reading width with a scrollable proof and a loaded scan seal', async t => {
+test('long automatic cards keep reading width with a scrollable proof and a text colophon', async t => {
   const { page, records } = await workspace(t, { count: 1 });
   const text = '合成示例：沿着河边多走一站，把今天看见的小事慢慢记下来。'.repeat(75);
   records[0].text = text;

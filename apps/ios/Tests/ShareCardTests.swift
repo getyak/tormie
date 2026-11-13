@@ -19,8 +19,17 @@ import Foundation
     precondition(ShareCardStyle.allCases.count == 8 && ShareCardFormat.allCases.count == 4)
     precondition(ShareCardFormat.story.height == 1920)
     precondition(ShareCardOptions().format == .auto && ShareCardOptions().textSize == 0)
-    precondition(ShareCardOptions().showsDownload && ShareCardOptions().includesImages)
-    precondition(ShareCardDocument.downloadURL == "https://tormie.com/download/")
+    precondition(ShareCardOptions().showsDate && ShareCardOptions().includesImages)
+    var metadataOptions = ShareCardOptions(); metadataOptions.showsCount = true; metadataOptions.showsTime = true
+    precondition(document.metadata(metadataOptions).contains("2 messages"))
+    precondition(document.metadata(metadataOptions).contains("2026"))
+    var missingDate = document; missingDate.date = nil
+    precondition(missingDate.metadata(metadataOptions) == "2 messages")
+    missingDate.date = "invalid"
+    precondition(missingDate.metadata(metadataOptions) == "2 messages")
+    metadataOptions.font = .cursive
+    precondition(metadataOptions.typography.fonts == ["TormieCursive-Regular", "TormieLetter-Regular"])
+    precondition(metadataOptions.footerHeight < 250)
     precondition(ShareCardDocument.record(record).automaticTextSize == 64)
     var photoRecord = record
     photoRecord.text = ""

@@ -1,11 +1,9 @@
-import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText } from './share-core.mjs';
+import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText, shareMetadata, shareTemplate } from './share-core.mjs';
 
-// CoreImage QR, correction M. Four quiet modules are added at draw time.
-const downloadQR = ["11111110101101110111101111111", "10000010110011001010001000001", "10111010001010001000101011101", "10111010110000110100101011101", "10111010001110101001001011101", "10000010010001011011101000001", "11111110101010101010101111111", "00000000111010011101000000000", "10110111010111010110001001011", "01001100110011110111111110001", "00010111001101001010101000110", "11001001101010001011111110001", "10111011001010110100000001100", "11001001000110101101001000111", "00101010110001011001111010111", "01011000001100101001100010010", "01001110000000111011100011010", "01100001001110101000000101110", "10101010110011111000101100100", "00001100011101100100001010100", "01101010001011101100111111100", "00000000101110011110100011111", "11111110110000110011101011010", "10000010101101110010100011001", "10111010000010001010111110101", "10111010101100000001010111010", "10111010100100100110100100101", "10000010011000010110110011010", "11111110100101000111111001010"];
 const fontLoads = new Map(), readyFonts = new Set();
 const templateReady = style => (style.fonts || []).every(font => readyFonts.has(font.name));
-export async function prepareShareTemplate(styleID) {
-  const style = SHARE_STYLES.find(style => style.id === styleID);
+export async function prepareShareTemplate(styleID, font = 'theme') {
+  const style = shareTemplate(styleID, font);
   await Promise.all((style?.fonts || []).map(font => {
     if (readyFonts.has(font.name)) return;
     if (!fontLoads.has(font.name)) {
@@ -17,7 +15,7 @@ export async function prepareShareTemplate(styleID) {
     return fontLoads.get(font.name);
   }));
 }
-export function renderCard(canvas, document, options, pages, index, companion, scanSeal) {
+export function renderCard(canvas, document, options, pages, index) {
   const page = pages[index];
   if (!page) throw new Error('Choose a card page to export.');
   const g = page.geometry || cardSettings(options, document), { style } = g;
@@ -26,52 +24,41 @@ export function renderCard(canvas, document, options, pages, index, companion, s
   if (!ctx) throw new Error('Image rendering is unavailable in this browser.');
   ctx.fillStyle = style.paper; ctx.fillRect(0, 0, g.width, g.height);
   for (const image of page.images || []) ctx.drawImage(image.bitmap, image.x, image.y, image.width, image.height);
-  if (style.margin) { ctx.fillStyle = '#cad4c5'; ctx.fillRect(104, g.top, 3, 72); }
+  if (style.margin) { ctx.fillStyle = '#cad4c5'; ctx.fillRect(104, page.lines[0]?.y ?? g.top, 3, 72); }
   ctx.textBaseline = 'top'; ctx.font = '500 28px -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillStyle = style.accent;
-  for (const label of page.labels) ctx.fillText(label.text, g.left, label.y);
+  const textX = g.alignment === 'center' ? g.left + g.contentWidth / 2 : g.alignment === 'right' ? g.left + g.contentWidth : g.left;
+  ctx.textAlign = g.alignment;
+  for (const label of page.labels) ctx.fillText(label.text, textX, label.y);
   ctx.font = g.font; ctx.fillStyle = style.ink;
   for (const line of page.lines) {
     if (style.marker && line.text.trim()) {
       ctx.fillStyle = style.marker;
-      ctx.fillRect(g.left - 4, line.y + g.fontSize * .22, ctx.measureText(line.text).width + 8, g.fontSize * 1.13);
+      const lineWidth = ctx.measureText(line.text).width;
+      const markerX = g.alignment === 'center' ? textX - lineWidth / 2 : g.alignment === 'right' ? textX - lineWidth : textX;
+      ctx.fillRect(markerX - 4, line.y + g.fontSize * .22, ctx.measureText(line.text).width + 8, g.fontSize * 1.13);
       ctx.fillStyle = style.ink;
     }
-    ctx.fillText(line.text, g.left, line.y + Math.ceil(g.fontSize * .12));
+    ctx.fillText(line.text, textX, line.y + Math.ceil(g.fontSize * .12));
   }
-  const signature = options.showsSignature !== false, download = options.showsDownload !== false;
-  const scale = (g.sealModule || 5) / 5, artSize = 420 * scale, artX = (1080 - artSize) / 2;
-  const sealY = g.height - 490 * scale;
-  ctx.fillStyle = style.accent;
-  if (signature && download && scanSeal) {
-    // Artwork is a carrier. The actual, unchanged QR matrix sits in its blank body.
-    ctx.drawImage(scanSeal, artX, sealY, artSize, artSize);
-  } else if (signature && !download) {
-    if (companion) ctx.drawImage(companion, 480, g.height - 190, 120, 120);
+  const metadata = shareMetadata(document, options), centered = style.id === 'terracotta';
+  const footerY = g.height - 104;
+  ctx.fillStyle = style.accent; ctx.font = '24px -apple-system, BlinkMacSystemFont, sans-serif';
+  if ((metadata || options.showsSignature !== false) && ['editorial', 'journal', 'typewriter'].includes(style.id)) {
+    ctx.globalAlpha = .3; ctx.fillRect(g.left, footerY - 30, g.contentWidth, 1); ctx.globalAlpha = 1;
   }
-  if (download) {
-    const module = g.sealModule || 5, size = (downloadQR.length + 8) * module;
-    const x = signature && scanSeal ? Math.round(artX + 118 * scale) : Math.round((g.width - size) / 2);
-    const y = signature && scanSeal ? Math.round(sealY + 176 * scale) : g.height - size - 80;
-    ctx.fillStyle = '#fff'; ctx.fillRect(x, y, size, size);
-    ctx.fillStyle = '#263c30';
-    downloadQR.forEach((row, j) => [...row].forEach((cell, i) => { if (cell === '1') ctx.fillRect(x + (i + 4) * module, y + (j + 4) * module, module, module); }));
-  }
-  if (signature) {
-    ctx.fillStyle = style.accent; ctx.font = '600 28px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.textAlign = 'center'; ctx.fillText('Tormie', 540, g.height - 62 * scale); ctx.textAlign = 'left';
-  }
-  if (options.showsDate) {
-    const date = new Date(document.date);
-    if (Number.isFinite(date.valueOf())) {
-      ctx.fillStyle = style.accent; ctx.font = '23px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(date.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' }), g.left, g.height - g.footerHeight + 10);
-    }
+  ctx.textAlign = centered ? 'center' : 'left';
+  if (metadata) ctx.fillText(metadata, centered ? 540 : g.left, footerY);
+  if (options.showsSignature !== false) {
+    ctx.font = '500 25px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.textAlign = centered ? 'center' : 'right';
+    ctx.fillText('Tormie', centered ? 540 : g.left + g.contentWidth, centered && metadata ? footerY + 42 : footerY);
   }
   if (pages.length > 1) {
-    ctx.fillStyle = style.accent; ctx.font = '23px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.textAlign = 'right'; ctx.fillText(`${index + 1} / ${pages.length}`, 990, g.height - 62); ctx.textAlign = 'left';
+    ctx.font = '23px -apple-system, BlinkMacSystemFont, sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(`${index + 1} / ${pages.length}`, g.left + g.contentWidth, footerY + 42);
   }
+  ctx.textAlign = 'left';
 }
 
 export async function readShareImage(asset, { signal, url, headers = {} } = {}) {
@@ -104,16 +91,16 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
   }
   const dialog = doc.createElement('dialog'); dialog.className = 'share-studio'; dialog.setAttribute('aria-labelledby', 'shareStudioTitle');
   dialog.innerHTML = `<header class="share-heading"><div><h2 id="shareStudioTitle">Share a moment</h2><p>Your words, ready to share.</p></div><button type="button" class="quiet-button" data-close aria-label="Close sharing">Close</button></header>
-    <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><div class="share-canvas-scroll"><canvas role="img" aria-label="Selected words as a share card"></canvas></div><div class="share-pages"><button class="quiet-button" data-previous aria-label="Previous card page">‹</button><output aria-live="polite"></output><button class="quiet-button" data-next aria-label="Next card page">›</button></div><details class="share-readable"><summary>Read selected text</summary><pre></pre></details></section>
-    <section class="share-settings" aria-label="Share design"><fieldset><legend>Style</legend><div class="share-styles"></div></fieldset>
-    <label>Format<select data-format aria-label="Format"></select></label><label class="share-toggle"><input type="checkbox" data-auto-size checked>Automatic text size</label><label>Text size<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="Text size"></label>
-    <label class="share-toggle" data-images-label hidden><input type="checkbox" data-images checked>Include photos</label><button type="button" class="quiet-button" data-retry hidden>Retry photos</button><details><summary>Details</summary><label class="share-toggle"><input type="checkbox" data-date>Include date</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><label class="share-toggle"><input type="checkbox" data-download checked>Download QR code</label><p class="share-scope">Selected words and photos only. The QR code opens Tormie’s download page.</p></details>
+    <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><div class="share-canvas-scroll"><canvas role="img" aria-label="Selected words as a share card"></canvas></div><div class="share-pages"><button class="quiet-button" data-previous aria-label="Previous card page">Previous</button><output aria-live="polite"></output><button class="quiet-button" data-next aria-label="Next card page">Next</button></div><details class="share-readable"><summary>Read selected text</summary><pre></pre></details></section>
+    <section class="share-settings" aria-label="Share design"><fieldset><legend>Theme</legend><div class="share-styles"></div></fieldset>
+    <div class="share-type-controls"><label>Font<select data-font aria-label="Font"><option value="theme">Theme default</option><option value="serif">Serif</option><option value="sans">Sans serif</option><option value="mono">Mono</option><option value="cursive">Cursive</option></select></label><label>Alignment<select data-alignment aria-label="Alignment"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label></div><label>Format<select data-format aria-label="Format"></select></label><label class="share-toggle"><input type="checkbox" data-auto-size checked>Automatic text size</label><label>Text size<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="Text size"></label>
+    <label class="share-toggle" data-images-label hidden><input type="checkbox" data-images checked>Include photos</label><button type="button" class="quiet-button" data-retry hidden>Retry photos</button><details class="share-details"><summary>Details</summary><label class="share-toggle"><input type="checkbox" data-date checked>Record date</label><label class="share-toggle"><input type="checkbox" data-time>Record time</label><label class="share-toggle"><input type="checkbox" data-count>Selection count</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><p class="share-scope">Date and time belong to the selected original. Count includes only the records or messages you share.</p></details>
     <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry-preview hidden>Retry preview</button></section></div><footer class="share-actions"><button class="solid-button" data-share>Share image</button><button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button></footer>`;
   doc.body.append(dialog);
   const $ = selector => dialog.querySelector(selector), canvas = $('canvas');
   let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null, layoutDirty = false;
-  let options = { style: 'paper', format: 'auto', textSize: 0, showsDate: false, showsSignature: true, showsDownload: true, includesImages: true };
-  let companion, scanSeal, loadingImages = false, imageError = false, loadingSeal = true, sealError = false, loadingFont = false;
+  let options = { style: 'paper', font: 'theme', alignment: 'left', format: 'auto', textSize: 0, showsDate: true, showsTime: false, showsCount: false, showsSignature: true, includesImages: true };
+  let loadingImages = false, imageError = false, loadingFont = false;
   const abort = new AbortController(), attachments = document.blocks.flatMap(block => block.images || []);
   $('[data-images-label]').hidden = !attachments.length;
   const urls = new Set(), revokeTimers = new Set();
@@ -135,24 +122,24 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     button.className = 'share-style'; button.setAttribute('aria-label', style.title + ' style');
     button.style.setProperty('--share-font', cardSettings({ style: style.id }).font.split("px ").slice(1).join("px "));
     button.style.setProperty('--share-paper', style.paper); button.style.setProperty('--share-ink', style.ink);
-    button.innerHTML = `<span class="share-style-sample" aria-hidden="true">${style.cursive ? 'Aa' : '字'}</span><span>${style.title}</span>${style.cursive ? '<small>Cursive</small>' : ''}`;
+    button.innerHTML = `<span class="share-style-sample" aria-hidden="true">Aa</span><span>${style.title}</span>${style.cursive ? '<small>Cursive</small>' : ''}`;
     button.onclick = () => { options.style = style.id; update(true); }; $('.share-styles').append(button);
   }
   for (const format of SHARE_FORMATS) { const option = doc.createElement('option'); option.value = format.id; option.textContent = format.title; $('[data-format]').append(option); }
   $('[data-format]').value = 'auto';
   $('[data-auto-size]').onchange = event => { options.textSize = event.target.checked ? 0 : Number($('[data-size]').value); update(true); };
-  $('[data-download]').onchange = event => { options.showsDownload = event.target.checked; update(); };
+  for (const key of ['font', 'alignment']) $('[data-' + key + ']').onchange = event => { options[key] = event.target.value; update(true); };
   $('[data-images]').onchange = event => { options.includesImages = event.target.checked; update(true); };
   $('[data-retry]').onclick = prepareImages;
   $('[data-retry-preview]').onclick = () => update(true);
   $('[data-format]').onchange = event => { options.format = event.target.value; update(true); };
   $('[data-size]').oninput = event => { options.textSize = Number(event.target.value); $('[data-auto-size]').checked = false; layoutDirty = true; currentBlob = null; revision++; clearTimeout(timer); controls(true); timer = setTimeout(() => update(true), 100); };
-  $('[data-date]').onchange = event => { options.showsDate = event.target.checked; update(); };
-  $('[data-signature]').onchange = event => { options.showsSignature = event.target.checked; update(); };
+  for (const [key, option] of [['date','showsDate'], ['time','showsTime'], ['count','showsCount']]) $('[data-' + key + ']').onchange = event => { options[option] = event.target.checked; update(true); };
+  $('[data-signature]').onchange = event => { options.showsSignature = event.target.checked; update(true); };
   $('[data-previous]').onclick = () => { index--; update(); };
   $('[data-next]').onclick = () => { index++; update(); };
   function controls(disabled = busy) {
-    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy])')) action.disabled = disabled || loadingFont || ((loadingSeal || sealError) && options.showsSignature && options.showsDownload) || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob;
+    for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy])')) action.disabled = disabled || loadingFont || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob;
     $('[data-copy]').disabled = !documentText(document).trim();
     $('[data-previous]').disabled = disabled || index === 0;
     $('[data-next]').disabled = disabled || index + 1 >= pages.length;
@@ -165,11 +152,11 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
       currentBlob = null; controls();
       $('[data-retry-preview]').hidden = true;
       for (const button of dialog.querySelectorAll('[data-style]')) button.setAttribute('aria-pressed', String(button.dataset.style === options.style));
-      const selectedStyle = SHARE_STYLES.find(style => style.id === options.style);
+      const selectedStyle = shareTemplate(options.style, options.font);
       if (!templateReady(selectedStyle)) {
         loadingFont = true; currentBlob = null; controls(); status('Preparing template…');
         const requestedRevision = revision;
-        void prepareShareTemplate(selectedStyle.id).then(() => {
+        void prepareShareTemplate(selectedStyle.id, options.font).then(() => {
           if (alive() && revision === requestedRevision) { loadingFont = false; update(true); }
         }).catch(() => { if (alive() && revision === requestedRevision) { loadingFont = false; $('[data-retry-preview]').hidden = false; status('Template font didn’t load. Choose another template or select this one to retry.'); controls(); } });
         return;
@@ -182,7 +169,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
       }
       if (!pages.length) { currentBlob = null; controls(); status(imageError ? 'Photos didn’t load. Retry or turn off Include photos to share text only.' : 'No content selected. Include photos to share this record.'); return; }
       if (options.textSize === 0) $('[data-size]').value = pages[index].geometry.fontSize;
-      renderCard(canvas, document, options, pages, index, companion, scanSeal);
+      renderCard(canvas, document, options, pages, index);
       currentBlob = null;
       const encodingRevision = revision;
       png(canvas).then(blob => {
@@ -193,7 +180,7 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
       $('.share-pages').hidden = pages.length < 2;
       $('.share-pages output').textContent = `${index + 1} / ${pages.length}`;
       $('[data-all]').hidden = pages.length < 2; $('[data-all]').textContent = `Save all ${pages.length} pages`;
-      status(sealError && options.showsSignature && options.showsDownload ? 'Signature artwork didn’t load. Turn off Tormie signature to export the QR code.' : loadingSeal && options.showsSignature && options.showsDownload ? 'Preparing Tormie signature…' : loadingImages && options.includesImages ? 'Preparing photos…' : imageError && options.includesImages ? 'Photos didn’t load. Retry or turn off Include photos to share text only.' : ''); controls();
+      status(loadingImages && options.includesImages ? 'Preparing photos…' : imageError && options.includesImages ? 'Photos didn’t load. Retry or turn off Include photos to share text only.' : ''); controls();
     } catch (error) { pages = []; currentBlob = null; $('[data-retry-preview]').hidden = false; controls(); status(error.message + ' Change a style or format to try again.'); }
   }
   function download(blob, page) {
@@ -204,13 +191,13 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
   }
   async function exportImage({ share = false, all = false } = {}) {
     if (!alive()) { dispose(); return; }
-    if (busy || loadingFont || ((loadingSeal || sealError) && options.showsSignature && options.showsDownload) || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob) return;
+    if (busy || loadingFont || (loadingImages && options.includesImages) || (imageError && options.includesImages) || !pages.length || !currentBlob) return;
     busy = true; controls(); const expected = revision;
     const output = all ? doc.createElement('canvas') : canvas;
     try {
       const indices = all ? pages.map((_, i) => i) : [index];
       for (const page of indices) {
-        if (all) { status(`Saving image ${page + 1} of ${pages.length}…`); renderCard(output, document, options, pages, page, companion, scanSeal); }
+        if (all) { status(`Saving image ${page + 1} of ${pages.length}…`); renderCard(output, document, options, pages, page); }
         // Current-page PNG is already encoded before the gesture, preserving
         // transient user activation for iOS/Safari's native share sheet.
         let blob = currentBlob;
@@ -256,13 +243,6 @@ export function openShareStudio({ document, isCurrent = () => true, onClose = ()
     } catch { if (alive()) imageError = true; }
     finally { if (alive()) { loadingImages = false; $('[data-retry]').hidden = !imageError; if (options.includesImages) update(true); else controls(); } }
   }
-  const artwork = new Image();
-  artwork.onload = () => { if (alive()) { companion = artwork; if (pages.length) update(); } };
-  artwork.src = '/design/assets/tormie/idle.png';
-  const sealArtwork = new Image();
-  sealArtwork.onload = () => { if (alive()) { loadingSeal = false; scanSeal = sealArtwork; if (pages.length) update(); } };
-  sealArtwork.onerror = () => { if (alive()) { loadingSeal = false; sealError = true; if (pages.length) update(); } };
-  sealArtwork.src = '/design/assets/tormie/scan-seal.png';
   if (!document.blocks.some(block => block.text.trim()) && !attachments.length) {
     $('.share-proof').textContent = 'This selection has no text to turn into a card. Add text or create a transcript first. Original media can be exported from its original and versions view.';
     $('.share-settings').hidden = true;

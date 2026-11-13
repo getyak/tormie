@@ -10,8 +10,8 @@ enum ShareCardStyle: String, CaseIterable, Identifiable, Sendable {
     case .editorial: ShareCardTypography(left: 108, right: 108, top: 108, leading: 1.76, sizes: [68, 58, 50], fonts: ["TormieBook-Regular"])
     case .botanical: ShareCardTypography(leading: 1.7)
     case .midnight: ShareCardTypography(left: 108, right: 108, leading: 1.78)
-    case .terracotta: ShareCardTypography(left: 108, right: 108, top: 112, leading: 1.88, sizes: [68, 60, 52], fonts: ["TormieLetter-Regular"])
-    case .postcard: ShareCardTypography(left: 72, right: 72, top: 72, leading: 1.62, photoHeight: 840, photoGap: 36)
+    case .terracotta: ShareCardTypography(left: 108, right: 108, top: 112, leading: 1.88, sizes: [68, 60, 52], fonts: ["TormieCursive-Regular", "TormieLetter-Regular"])
+    case .postcard: ShareCardTypography(left: 72, right: 72, top: 72, leading: 1.72, fonts: ["TormieCursive-Regular", "TormieLetter-Regular"], photoHeight: 840, photoGap: 36)
     case .journal: ShareCardTypography(left: 160, leading: 1.85, fonts: ["AvenirNext-Regular"])
     case .typewriter: ShareCardTypography(left: 104, right: 104, leading: 1.7, sizes: [62, 54, 48], fonts: ["Menlo-Regular"])
     }
@@ -37,18 +37,42 @@ enum ShareCardFormat: String, CaseIterable, Identifiable, Sendable {
 }
 struct ShareCardOptions: Equatable, Sendable {
   var style: ShareCardStyle = .paper
+  var font: ShareCardFont = .theme
+  var alignment: ShareCardAlignment = .left
   var format: ShareCardFormat = .auto
   var textSize: Double = 0
-  var showsDate = false
+  var showsDate = true
+  var showsTime = false
+  var showsCount = false
   var showsSignature = true
-  var showsDownload = true
   var includesImages = true
   func resolvedTextSize(for document: ShareCardDocument) -> Double {
     textSize > 0 ? textSize : style.typography.sizes[document.copyText.count <= 56 ? 0 : document.copyText.count <= 180 ? 1 : 2]
   }
   var footerHeight: Double {
-    (showsSignature && showsDownload ? 540 : showsDownload ? 280 : showsSignature ? 210 : 96) + (showsDate ? 48 : 0)
+    showsSignature || showsDate || showsTime || showsCount ? 180 : 96
   }
+  var typography: ShareCardTypography {
+    var metrics = style.typography
+    switch font {
+    case .theme: break
+    case .serif: metrics.fonts = ["TormieBook-Regular"]
+    case .sans: metrics.fonts = []
+    case .mono: metrics.fonts = ["Menlo-Regular"]
+    case .cursive: metrics.fonts = ["TormieCursive-Regular", "TormieLetter-Regular"]
+    }
+    return metrics
+  }
+}
+enum ShareCardFont: String, CaseIterable, Identifiable, Sendable {
+  case theme, serif, sans, mono, cursive
+  var id: String { rawValue }
+  var title: String { switch self { case .theme: "Theme default"; case .sans: "Sans serif"; default: rawValue.capitalized } }
+}
+enum ShareCardAlignment: String, CaseIterable, Identifiable, Sendable {
+  case left, center, right
+  var id: String { rawValue }
+  var title: String { rawValue.capitalized }
 }
 struct ShareCardBlock: Sendable {
   let text: String
@@ -64,8 +88,26 @@ struct ShareCardDocument: Identifiable, Sendable {
     blocks.map { block in block.author.map { $0 + "\n" + block.text } ?? block.text }.joined(separator: "\n\n")
   }
   var hasContent: Bool { hasWords || !images.isEmpty }
+  func metadata(_ options: ShareCardOptions) -> String {
+    var parts: [String] = []
+    if let date = date.flatMap(RecordTimestamp.date) {
+      if options.showsDate {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US"); formatter.dateFormat = "MMM d, yyyy"
+        parts.append(formatter.string(from: date))
+      }
+      if options.showsTime {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_GB"); formatter.dateFormat = "HH:mm"
+        parts.append(formatter.string(from: date))
+      }
+    }
+    if options.showsCount {
+      let count = title == "Conversation" ? blocks.count : 1
+      let noun = title == "Conversation" ? "message" : "record"
+      parts.append("\(count) \(noun)\(count == 1 ? "" : "s")")
+    }
+    return parts.joined(separator: "   /   ")
+  }
   var automaticTextSize: Double { let count = copyText.count; return count <= 56 ? 64 : count <= 180 ? 56 : 48 }
-  static let downloadURL = "https://tormie.com/download/"
   var hasWords: Bool { blocks.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
   static func record(_ record: ServiceRecord) -> Self {
     Self(title: record.bodyIsDerivedTranscript ? "Derived transcript" : "Note",
